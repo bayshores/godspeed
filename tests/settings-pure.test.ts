@@ -7,21 +7,19 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appearanceVars, derivedPalette, resolveAppearance, staleVarNames } from "../components/settings/appearance.tsx";
+import { appearanceVars, derivedPalette, resolveAppearance, staleVarNames } from "../src/components/settings/appearance.tsx";
 import {
 	PROMPT_IN_USE_HINT,
 	composePromptSwitch,
-	composeSearchEngine,
 	composeSlotModel,
 	composeTool,
 	composeQuizMechanics,
 	sectionedSegments,
-} from "../components/settings/agent-section.tsx";
-import { nextOverrides } from "../components/settings/keyboard-section.tsx";
-import { classifyKeys, keyStatusLine, type ProviderKeyInfo } from "../components/settings/keys-section.tsx";
-import type { AgentSettings, AuthKeyStatus, ModelsSettings } from "../src/core";
+} from "../src/components/settings/agent-section.tsx";
+import { nextOverrides } from "../src/components/settings/keyboard-section.tsx";
+import type { AgentSettings, ModelsSettings } from "../src/core";
 import { slotsConfigured } from "../src/core";
-import { setupStage } from "../components/setup-dialog.tsx";
+import { setupStage } from "../src/components/setup-dialog.tsx";
 
 describe("resolveAppearance — delta over factory", () => {
 	it("absent everything = the factory view", () => {
@@ -43,8 +41,9 @@ describe("resolveAppearance — delta over factory", () => {
 });
 
 describe("derivedPalette — the dark curve keeps today's relationships", () => {
-	it("the factory background reproduces today's palette EXACTLY", () => {
+	it("the dark curve keeps the palette's relationships EXACTLY", () => {
 		assert.deepEqual(derivedPalette("#141414"), {
+			"--lh-tip": "#282828",
 			"--background": "#141414",
 			"--card": "#1c1c1c",
 			"--popover": "#1c1c1c",
@@ -55,6 +54,14 @@ describe("derivedPalette — the dark curve keeps today's relationships", () => 
 			"--input": "#434343",
 			"--primary-foreground": "#141414",
 		});
+	});
+
+	it("OLED black derives the redesign's panel / tone / tooltip / tone-2", () => {
+		const p = derivedPalette("#000000");
+		assert.equal(p["--card"], "#080808");
+		assert.equal(p["--accent"], "#161616");
+		assert.equal(p["--lh-tip"], "#141414");
+		assert.equal(p["--border"], "#2f2f2f");
 	});
 
 	it("an off-factory background shifts every surface with it (clamped at 255)", () => {
@@ -183,17 +190,7 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 		assert.deepEqual(after2.strong, { model: { provider: "zai", id: "glm-4.7-flash" } }, "thinking dropped, model kept");
 	});
 
-	it("composeSearchEngine: null REMOVES the pin (auto-activation's resting state)", () => {
-		const withPin: AgentSettings = { search: { engine: "tavily" } };
-		const cleared = composeSearchEngine(withPin, null);
-		assert.equal(cleared.search, undefined);
-		// no pin to begin with → carried verbatim
-		assert.deepEqual(composeSearchEngine({ tools: { demo: true } }, null).tools, { demo: true });
-	});
 
-	it("composeSearchEngine: the explicit preference writes agent.search.engine", () => {
-		assert.deepEqual(composeSearchEngine(undefined, "brave").search, { engine: "brave" });
-	});
 
 	it("composePromptSwitch: on = explicit true, off = key REMOVED (absent = off)", () => {
 		assert.deepEqual(composePromptSwitch({ prompts: { a: true } }, "b", true).prompts, { a: true, b: true });
@@ -210,83 +207,6 @@ describe("nextOverrides — the rebind persistence map", () => {
 	it("null = reset that action to its default (key removed)", () => {
 		const next = nextOverrides({ "toggle-sidebar": "mod+b", find: "mod+f" }, "toggle-sidebar", null);
 		assert.deepEqual(next, { find: "mod+f" });
-	});
-});
-
-describe("classifyKeys — the Keys section's two-group projection", () => {
-	const synth = (id: string, present = false): AuthKeyStatus => ({
-		id,
-		info: null,
-		present,
-		masked: present ? `…${id.slice(-4)} (32 chars)` : null,
-		source: present ? "file" : "none",
-		shadowedByEnv: false,
-	});
-	const providers: ProviderKeyInfo[] = [
-		{ id: "groq", envVar: "GROQ_API_KEY", label: "Groq" },
-		{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" },
-		{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
-	];
-
-	it("OpenRouter is UN-pinned (wave-5 owner ruling): no row when absent, a row when stored", () => {
-		const none = classifyKeys([], providers);
-		assert.equal(none.providerRows.length, 0); // nothing synthesized
-		assert.ok(none.addable.some((p) => p.id === "openrouter")); // it's just an Add option
-		const stored = classifyKeys([synth("OPENROUTER_API_KEY", true)], providers);
-		assert.equal(stored.providerRows.length, 1);
-		assert.equal(stored.providerRows[0]!.id, "OPENROUTER_API_KEY");
-		assert.ok(!stored.addable.some((p) => p.id === "openrouter"));
-	});
-
-	it("stored provider keys land in providerRows; the Add dropdown drops them", () => {
-		const out = classifyKeys([synth("GROQ_API_KEY", true)], providers);
-		assert.equal(out.providerRows.length, 1);
-		assert.equal(out.providerRows[0]!.id, "GROQ_API_KEY");
-		// the Add dropdown no longer offers groq
-		assert.ok(!out.addable.some((p) => p.id === "groq"));
-		assert.ok(out.addable.some((p) => p.id === "deepseek"));
-	});
-
-	it("curated tool ids always render (synthesized when absent)", () => {
-		const out = classifyKeys([synth("DEEPGRAM_API_KEY", true)], undefined);
-		assert.deepEqual(out.toolRows.map((r) => r.id), [
-			"DEEPGRAM_API_KEY",
-			"TAVILY_API_KEY",
-			"BRAVE_API_KEY",
-		]);
-		assert.ok(out.toolRows[0]!.present);
-		assert.ok(!out.toolRows[1]!.present);
-	});
-
-	it("unknown file vars surface read-only, out of the provider rows", () => {
-		const out = classifyKeys([synth("PLANS_LOGIN_TOKEN", true)], providers);
-		assert.equal(out.unknownRows.length, 1);
-		assert.equal(out.providerRows.length, 0);
-	});
-
-	it("providers seam absent = addable empty, nothing crashes", () => {
-		const out = classifyKeys([], undefined);
-		assert.deepEqual(out.addable, []);
-	});
-});
-
-describe("keyStatusLine — the minimal at-a-glance state", () => {
-	it("present file key: tail + chars, no source suffix", () => {
-		assert.equal(
-			keyStatusLine({ id: "X", info: null, present: true, masked: "…ab12 (64 chars)", source: "file", shadowedByEnv: false }),
-			"…ab12 · 64",
-		);
-	});
-
-	it("env-owned key carries the 'env' marker (the row renders read-only)", () => {
-		assert.equal(
-			keyStatusLine({ id: "X", info: null, present: true, masked: "…ca10 (73 chars)", source: "env", shadowedByEnv: false }),
-			"…ca10 · 73 · env",
-		);
-	});
-
-	it("absent key reads 'not set'", () => {
-		assert.equal(keyStatusLine({ id: "X", info: null, present: false, masked: null, source: "none", shadowedByEnv: false }), "not set");
 	});
 });
 
@@ -319,11 +239,11 @@ describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", (
 		);
 	});
 
-	it("setupStage: keys before models (owner's dependency ordering)", () => {
-		assert.equal(setupStage(null), "keys", "fetch failed → the honest fallback");
-		assert.equal(setupStage([]), "keys", "no providers = keys");
-		assert.equal(setupStage([{ id: "zai", keyPresent: false }]), "keys", "provider present but keyless");
-		assert.equal(setupStage([{ id: "zai", keyPresent: false }, { id: "openai", keyPresent: true }]), "pickers", "one keyed provider widens the pickers");
+	it("setupStage: a connection before models (owner's dependency ordering)", () => {
+		assert.equal(setupStage(null), "connect", "fetch failed → the honest fallback");
+		assert.equal(setupStage([]), "connect", "no providers = connect");
+		assert.equal(setupStage([{ id: "chatgpt", connected: false }]), "connect", "provider listed but signed out");
+		assert.equal(setupStage([{ id: "chatgpt", connected: false }, { id: "xai-subscription", connected: true }]), "pickers", "one connected subscription widens the pickers");
 	});
 });
 
@@ -387,5 +307,16 @@ describe("composeQuizMechanics (the segmented control's write)", () => {
 			assert.equal(after.tools?.research, false, "the research toggle carries verbatim");
 			assert.deepEqual(after.prompts, before.prompts, "the prompts map carries verbatim");
 		}
+	});
+});
+
+describe("the outside agent has no thinking control (owner, 2026-10-26)", () => {
+	it("only the outside agent's provider hides the thinking level", async () => {
+		const { providerHidesThinking, OUTSIDE_AGENT_PROVIDER } = await import("../src/core/settings.ts");
+		const { AGENT_PROVIDER } = await import("../src/agent/agent-bridge.ts");
+		assert.equal(OUTSIDE_AGENT_PROVIDER, AGENT_PROVIDER, "the UI and the bridge name the same provider");
+		assert.equal(providerHidesThinking(AGENT_PROVIDER), true);
+		assert.equal(providerHidesThinking("chatgpt"), false);
+		assert.equal(providerHidesThinking(undefined), false);
 	});
 });

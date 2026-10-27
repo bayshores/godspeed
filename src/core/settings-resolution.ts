@@ -10,7 +10,7 @@
  * model chain that ends empty resolves to null/undefined and whatever
  * needs it refuses honestly (503 models_not_configured). This module
  * stays browser-safe/pure, so it imports config TYPES only, never the
- * runtime module (config.ts pulls node:path).
+ * runtime module (src/config.ts pulls node:path).
  *
  * Deliberately NOT resolved here (see settings.ts module doc):
  * - per-chat overrides: the chat record's ChatSettings applies via the
@@ -23,9 +23,8 @@
  */
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ModelRole } from "../../config.ts";
+import type { ModelRole } from "../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
-import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	FACTORY_SETTINGS,
@@ -45,7 +44,7 @@ import {
 
 /** A configured model slot: the tier's concrete model, with its optional
  *  thinking level. UNSET level is legal — the engine build resolves it
- *  from config.ts's DEFAULT_THINKING_ORDER (first entry the model
+ *  from src/config.ts's DEFAULT_THINKING_ORDER (first entry the model
  *  supports; owner, 2026-09-22). A slot is CONFIGURED iff its model is
  *  present; a level-only slot is inert (kept on disk, resolved as null). */
 export interface EffectiveSlot {
@@ -75,10 +74,6 @@ export interface EffectiveSettings {
 		tools: Record<string, boolean>;
 		/** Delta map as stored — absent key → override off. */
 		prompts: Record<string, boolean>;
-		/** The search-engine preference as stored (search wave, 2026-09-20):
-		 *  passthrough delta — engine resolution (pin → auto → unavailable)
-		 *  lives in server/search.ts, where keys are visible. */
-		search: { engine?: SearchEngineId };
 		/** Prober graph tools (wave 7): passthrough delta as stored —
 		 * absent/undefined enabled = ON; consumers use graphToolsEnabled. */
 		graphTools: { enabled?: boolean };
@@ -175,12 +170,12 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			activeClass: record?.general?.activeClass ?? FACTORY_SETTINGS.general.activeClass,
 		},
 		agent: {
 			models,
 			tools: agent.tools ?? {},
 			prompts: agent.prompts ?? {},
-			search: agent.search ?? {},
 			graphTools: agent.graphTools ?? {},
 		},
 		models: {
@@ -205,9 +200,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// the embedding/clustering/labeling rungs and the BYOK embeddingModel
 			// are gone (stale record keys are simply never read here).
 			enabled: graph.enabled ?? FACTORY_SETTINGS.graph.enabled,
-			// The RENDERING switch (owner, 2026-10-06): display-only — gates
-			// the home's main view (canvas vs chains), never the data.
-			rendering: graph.rendering ?? FACTORY_SETTINGS.graph.rendering,
 			// The chunk budget (extraction-UX redesign, 2026-09-24): absent
 			// (pre-redesign record, fresh install) resolves to the factory
 			// 4096; the sanitizer has already clamped/floored any stored value.
@@ -230,14 +222,6 @@ export function extractionEnabled(graph: { enabled: boolean }): boolean {
 	return graph.enabled;
 }
 
-/**
- * The RENDERING gate (owner, 2026-10-06): graph off = the home shows the
- * chains view, not the canvas. Display-only by construction — every data
- * path (ledgers, extraction, tools) never consults this.
- */
-export function renderingEnabled(graph: { rendering: boolean }): boolean {
-	return graph.rendering;
-}
 
 /**
  * The PROBER GRAPH TOOLS gate (wave 7, owner ruling 2026-09-23): the

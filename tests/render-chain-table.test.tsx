@@ -27,8 +27,8 @@ import React from "react";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
-import { ChainTableBody, ChainTableOverlay } from "../components/chain-table.tsx";
-import type { ChainSort } from "../components/chain-table.tsx";
+import { ChainTableBody, ChainTableOverlay } from "../src/components/chain-table.tsx";
+import type { ChainSort } from "../src/components/chain-table.tsx";
 import type { GraphChain, GraphNode } from "../src/core/contracts.ts";
 
 /** The fixture graph — two follows-chains + one standalone:
@@ -120,7 +120,7 @@ describe("ChainTableBody — clusters (the outermost layer)", () => {
 		// chat1: chains c1 (a, b, c1) + solo (solo) → 4 member ids
 		assert.ok(html.includes(">4</span>"), "chat1's proposition count");
 		assert.ok(html.includes("2026-09-20"), "the newest-member date");
-		assert.ok(html.includes(">notes</span>"), "the notes kind tag");
+		assert.ok(html.includes(">Notes</span>"), "the notes kind tag");
 	});
 });
 

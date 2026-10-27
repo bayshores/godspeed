@@ -12,7 +12,6 @@ import { describe, it } from "node:test";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
-	renderingEnabled,
 	resolveConversationSpec,
 	resolveModelSpec,
 	resolveRoleSpec,
@@ -24,10 +23,9 @@ import { BACKGROUND_MODEL_ROLES, type UserSettings } from "../src/core/settings.
 describe("resolveSettings", () => {
 	it("null record (first boot): non-model knobs land on factory defaults; every model view is EMPTY", () => {
 		const eff = resolveSettings(null);
-		assert.deepEqual(eff.general, { autoUpdate: true });
+		assert.deepEqual(eff.general, { autoUpdate: true, activeClass: "none" });
 		assert.deepEqual(eff.agent.tools, {});
 		assert.deepEqual(eff.agent.prompts, {});
-		assert.deepEqual(eff.agent.search, {});
 		// BYOK (owner, 2026-09-22): no factory floor — every role undefined,
 		// every slot null. No phantom ids anywhere.
 		for (const role of BACKGROUND_MODEL_ROLES) {
@@ -45,7 +43,7 @@ describe("resolveSettings", () => {
 		// wave 7 collapse: the master switch ONLY + the redesign's chunk
 		// budget — absent record resolves the factory 4096 (halved back
 		// from the digest-era 8192, owner, 2026-10-13)
-		assert.deepEqual(eff.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096 });
+		assert.deepEqual(eff.graph, { enabled: true, extractionChunkTokens: 4096 });
 	});
 
 	it("explicit record values win over every factory default", () => {
@@ -56,7 +54,6 @@ describe("resolveSettings", () => {
 				models: { researcher: { model: { provider: "openrouter", id: "qwen/qwen3.8-flash" } } },
 				tools: { research: false },
 				prompts: { "system-prompt.md": true },
-				search: { engine: "tavily" },
 			},
 			appearance: { mode: "light", proseFontSize: 20, mdRendering: { headingWeight: 600 } },
 			graph: { enabled: false },
@@ -70,7 +67,6 @@ describe("resolveSettings", () => {
 			// build resolves it from DEFAULT_THINKING_ORDER, not a pin).
 			thinkingLevel: undefined,
 		});
-		assert.deepEqual(eff.agent.search, { engine: "tavily" });
 		assert.deepEqual(eff.agent.tools, { research: false });
 		assert.deepEqual(eff.agent.prompts, { "system-prompt.md": true });
 		assert.equal(eff.appearance.mode, "light");
@@ -78,23 +74,17 @@ describe("resolveSettings", () => {
 		assert.equal(eff.appearance.mdRendering.headingWeight, 600);
 		// wave 7 collapse: the section IS the master switch (absent budget
 		// field = factory 4096 — a pre-redesign record resolves cleanly).
-		assert.deepEqual(eff.graph, { enabled: false, rendering: true, extractionChunkTokens: 4096 });
-		// The DISPLAY split (owner, 2026-10-06): extraction off leaves the
-		// rendering switch ON — the data channel and the view are separate.
-		assert.equal(renderingEnabled(eff.graph), true);
+		assert.deepEqual(eff.graph, { enabled: false, extractionChunkTokens: 4096 });
+		
 		// The chunk budget rides the same resolution: stored value wins.
 		const budgeted = resolveSettings({ version: 1, graph: { extractionChunkTokens: 2000 } });
-		assert.deepEqual(budgeted.graph, { enabled: true, rendering: true, extractionChunkTokens: 2000 });
+		assert.deepEqual(budgeted.graph, { enabled: true, extractionChunkTokens: 2000 });
 	});
 
-	it("graph rendering (2026-10-06): display-only — off resolves off, extraction untouched", () => {
-		const eff = resolveSettings({ version: 1, graph: { rendering: false } });
-		assert.equal(eff.graph.rendering, false, "stored off wins");
-		assert.equal(eff.graph.enabled, true, "the data channel is untouched");
-		assert.equal(renderingEnabled(eff.graph), false);
+	it("an old record's graph.rendering (removed 2026-10-27) is not read", () => {
+		const eff = resolveSettings({ version: 1, graph: { rendering: false } as never });
+		assert.deepEqual(eff.graph, { enabled: true, extractionChunkTokens: 4096 });
 		assert.equal(extractionEnabled(eff.graph), true);
-		// absent = factory ON (the home defaults to the canvas)
-		assert.equal(resolveSettings({ version: 1, graph: {} }).graph.rendering, true);
 	});
 
 	it("partial role override: thinkingLevel alone borrows the SLOT's model (or nothing, without one)", () => {

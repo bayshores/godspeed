@@ -3,14 +3,14 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Static, type TSchema } from "typebox";
 import { toToolResult } from "../tool-execute.ts";
-import type { ModelRole } from "../../../config.ts";
+import type { ModelRole } from "../../config.ts";
 import {
 	FACTORY_SETTINGS,
 	ModelsNotConfiguredError,
-	ProviderKeyMissingError,
+	ProviderNotConnectedError,
 	ROLE_SLOT,
 	type ModelSlotName,
-	type ProviderKeyMissing,
+	type ProviderNotConnected,
 } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
@@ -26,7 +26,6 @@ import type {
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
-import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { auditorGraphTools } from "../tools/graph.ts";
@@ -615,7 +614,7 @@ function runAuditor(
  *  audit+merge critical section is queued behind another job's; the
  *  extractor is done but the auditor may not start until the graph is
  *  stable. */
-export type ExtractionPhase = "queued" | "extracting" | "waiting" | "auditing" | "merging";
+export type ExtractionPhase = "queued" | "extracting" | "waiting" | "auditing" | "merging" | "grouping";
 
 /** One in-flight pipeline run. Module-level: one process, one registry.
  *  Exported for the status payload's consumer typing (the dock). */
@@ -632,7 +631,7 @@ export interface RunningExtraction {
 	/** Which front door the run came through — label + usage-persistence
 	 *  depend on it (chats bill their chat record; notes bill the source
 	 *  record). */
-	kind: "chat" | "notes";
+	kind: "chat" | "notes" | "topics";
 	/** Display label (the file path for notes imports); the status route
 	 *  falls back to the chat store for chat runs. */
 	label?: string;
@@ -688,6 +687,26 @@ export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
 
+/** A non-extraction background graph job (the topic grouper, redesign
+ *  2026-10-27) joins the same registry so the activity dock shows it and
+ *  its abort button works (abortExtraction by `key`). One entry per key;
+ *  a second start while one is registered returns the running controller.
+ *  Call finishBackgroundGraphRun on every exit. */
+export function startBackgroundGraphRun(key: string, label: string, phase: ExtractionPhase = "grouping"): AbortController {
+	const R = runs();
+	const prev = R.running.get(key);
+	if (prev) return prev.controller;
+	R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
+	const controller = new AbortController();
+	R.running.set(key, { chatId: key, kind: "topics", label, phase, startedAt: R.lastStartedAt, usage: {}, controller });
+	emit("activity-changed", {});
+	return controller;
+}
+
+export function finishBackgroundGraphRun(key: string): void {
+	if (runs().running.delete(key)) emit("activity-changed", {});
+}
+
 /** True cancellation of the in-flight run for a chat (the dock's abort
  *  button): the pending model call receives the signal — the provider
  *  cancels the request, spend stops — and the run ends like a failure:
@@ -724,8 +743,8 @@ export interface ExtractionModels {
 	 *  (null = run). Same injection discipline as the job runner's seam
 	 *  (the agent layer may not read the key store); absent in tests that
 	 *  inject engines directly (test engines never owe a key). A keyless
-	 *  stage refuses with ProviderKeyMissingError BEFORE any batch runs. */
-	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	 *  stage refuses with ProviderNotConnectedError BEFORE any batch runs. */
+	providerNotConnected?: (provider: string, tier: ModelSlotName) => ProviderNotConnected | null;
 }
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
@@ -736,6 +755,15 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  callers wire the live effective settings (extraction-UX redesign,
 	 *  2026-09-24). */
 	getChunkTokens?: () => number;
+	/** The graph a LESSON writes to (classes wave, 2026-10-26: its class's
+	 *  own graph, or "No class"). Absent = deps.graphStore for every chat
+	 *  (test fixtures, single-graph callers). */
+	graphStoreForChat?: (chatId: string) => GraphStore;
+	/** Called after a run that may have written a graph ends (done, partial
+	 *  or failed — the callee decides whether anything changed). The topic
+	 *  grouper's trigger (redesign 2026-10-27). Errors are logged, never
+	 *  thrown into the run. */
+	onGraphWritten?: (graphStore: GraphStore) => void;
 }
 
 export interface NotesImportInput {
@@ -744,6 +772,13 @@ export interface NotesImportInput {
 	filePath: string;
 	/** The file's raw content, VERBATIM — any format. */
 	text: string;
+	/** The graph to import into (classes wave: a class's own graph).
+	 *  Absent = deps.graphStore ("No class"). */
+	graphStore?: GraphStore;
+	/** An explicit source id (class files: src_ + hash of class + file id,
+	 *  so the same filename in two classes never collides). Absent = the
+	 *  path-hash id, as before. */
+	sourceId?: string;
 }
 
 /** A notes import did not finish. Earlier graph writes and billed usage are
@@ -799,8 +834,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		override ?? deps.engineFor?.(role);
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
-	 *  and whether a configured stage's provider key is gone (provider-key
-	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
+	 *  and whether a configured stage's provider is not connected — both
+	 *  refuse BEFORE any batch runs. */
 	function refuseIfStagesUnready(): void {
 		const stages: readonly [ModelRole, PiEngine | undefined][] = [
 			["extractor", stageEngine("extractor", deps.extractor)],
@@ -812,14 +847,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			console.info(`[extraction] refused — no model configured for: ${[...missing].join(", ")}`);
 			throw new ModelsNotConfiguredError([...missing]);
 		}
-		// Key-presence parity: first offender surfaces (extractor before
-		// auditor); fixing that key re-gates and the next run surfaces the
+		// Connection parity: first offender surfaces (extractor before
+		// auditor); connecting it re-gates and the next run surfaces the
 		// next offender, if any.
 		for (const [role, engine] of stages) {
-			const refusal = deps.providerKeyMissing?.(engine!.model.provider, ROLE_SLOT[role]);
+			const refusal = deps.providerNotConnected?.(engine!.model.provider, ROLE_SLOT[role]);
 			if (refusal) {
 				console.info(`[extraction] refused — ${JSON.stringify(refusal)}`);
-				throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
+				throw new ProviderNotConnectedError(refusal.provider, refusal.slots);
 			}
 		}
 	}
@@ -828,6 +863,17 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	// single-flight guard. No module-level state left in this factory.
 	const runningExtractions = runs().running;
 	const inFlight = runs().inFlight;
+
+	/** WHICH GRAPH a source writes to (classes wave, 2026-10-26 — owner
+	 *  ruling: writes never cross classes). A notes import registers its
+	 *  target for the run's lifetime; a chat resolves through its class. */
+	const sourceStores = new Map<string, GraphStore>();
+	function storeFor(sourceId: string): GraphStore {
+		const registered = sourceStores.get(sourceId);
+		if (registered) return registered;
+		if (sourceId.startsWith("src_")) return graphStore;
+		return deps.graphStoreForChat?.(sourceId) ?? graphStore;
+	}
 
 	function setPhase(
 		jobKey: string,
@@ -924,7 +970,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// on it. Serialized batches make this read the post-merge graph of
 		// every earlier batch (cross-source runs stay parallel — the
 		// digest is source-scoped, so only SAME-source order matters).
-		const graph = getGraph(graphStore);
+		const graph = getGraph(storeFor(sourceId));
 		const digest = sourceDigest(graph, sourceId);
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
 		console.info(
@@ -952,7 +998,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function audit(jobKey: string, sourceId: string, findings: SessionFindings): Promise<AuditVerdicts> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
-		const graph = getGraph(graphStore);
+		const sourceGraph = storeFor(sourceId);
+		const graph = getGraph(sourceGraph);
 		console.info(
 			`[extraction ${jobKey}] auditor starting (${findings.propositions.length} propositions, ` +
 				`${graph.nodes.length} graph nodes)`,
@@ -987,7 +1034,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				recordStep(jobKey, "auditor", callUsage(usage), model);
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
-			auditorGraphTools({ chatStore, graphStore }),
+			// Identity search stays inside the source's own class graph
+			// (owner ruling 2026-10-26: writes never cross classes).
+			auditorGraphTools({ chatStore, graphStore: sourceGraph }),
 		);
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
@@ -1034,7 +1083,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				auditor: run.usage.auditor ?? { model: "unknown", steps: [] },
 			},
 		};
-		if (run.kind === "notes") graphStore.appendSourceUsage(run.chatId, entry);
+		if (run.kind === "notes") storeFor(run.chatId).appendSourceUsage(run.chatId, entry);
 		else chatStore.appendExtractionUsage(run.chatId, entry);
 	}
 
@@ -1116,7 +1165,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// engines AND their providers' keys; a refusal lands BEFORE any
 			// stage runs (typed — the trigger skips, routes surface 503).
 			refuseIfStagesUnready();
-			const covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+			// The lesson's class graph, fixed for the whole run (a class
+			// move is refused while extraction runs).
+			const chatGraph = storeFor(chatId);
+			const covered = coverageOf(record.messages, chatGraph.readCoverage(), chatId);
 			const failedOutputCalls = failedOutputCallIds(record.messages);
 			if (covered.uncovered.length === 0) {
 				console.info(`[extraction ${chatId}] nothing uncovered — no-op`);
@@ -1190,15 +1242,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								// merges in), the stored fingerprint won't match its new
 								// one and it re-opens: honest by construction.
 								const foldedAt = new Date().toISOString();
-								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
+								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore: chatGraph }, {
 									foldedAt,
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
-								// The layout ledger evolves with the merge (sync — the
-								// next snapshot fetch must already reflect the new nodes).
-								settleGraphLayout(graphStore);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
 								);
@@ -1231,6 +1280,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		} finally {
 			inFlight.delete(chatId);
 			finishExtraction(chatId); // done or failed — no longer running
+			notifyGraphWritten(storeFor(chatId));
 		}
 	}
 
@@ -1277,7 +1327,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const view = notesView(input);
 		// Same digest law as the chat door (owner, 2026-09-30 evening): the
 		// chunk extractor continues its own source, ids verbatim.
-		const graph = getGraph(graphStore);
+		const graph = getGraph(storeFor(input.id));
 		const digest = sourceDigest(graph, input.id);
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
 		console.info(
@@ -1358,17 +1408,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									id,
 									findings,
 									auditResult,
-									{ chatStore, graphStore },
+									{ chatStore, graphStore: storeFor(id) },
 									{ foldedAt: input.importedAt },
 								);
-								// Capture the committed merge BEFORE layout/usage can fail.
+								// Capture the committed merge BEFORE usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;
 								if (merged.droppedChains)
 									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
-								// The layout ledger evolves with each merge — the next
-								// snapshot fetch reflects every finished chunk.
-								settleGraphLayout(graphStore);
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
 							});
@@ -1407,7 +1454,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			return stats;
 		} catch (err) {
 			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
-			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
+			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderNotConnectedError) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
@@ -1418,19 +1465,31 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	/** Every explicit import processes the whole file. Identity, source digest,
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
 	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
-		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
+		const id = input.sourceId ?? `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
+		const target = input.graphStore ?? graphStore;
+		sourceStores.set(id, target);
 		try {
 			const importedAt = new Date().toISOString();
-			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
-			return await runNotesExtraction({ id, ...input, importedAt });
+			target.upsertSource({ id, filePath: input.filePath, importedAt });
+			return await runNotesExtraction({ id, filePath: input.filePath, text: input.text, importedAt });
 		} catch (err) {
-			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
+			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderNotConnectedError) throw err;
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
 			inFlight.delete(id);
+			sourceStores.delete(id);
+			notifyGraphWritten(target);
+		}
+	}
+
+	function notifyGraphWritten(store: GraphStore): void {
+		try {
+			deps.onGraphWritten?.(store);
+		} catch (err) {
+			console.error("[extraction] onGraphWritten failed:", err);
 		}
 	}
 

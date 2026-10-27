@@ -35,6 +35,10 @@ export interface ChatRecord {
 	messages: LhMessage[];
 	/** The session's kind — absent = teach (pre-practice records). */
 	kind?: ChatKind;
+	/** The class this lesson belongs to (classes wave, 2026-10-26) —
+	 *  ABSENT = "No class" (pre-classes records never migrate; same rule as
+	 *  kind). Decides which graph the lesson's facts are written to. */
+	classId?: string;
 	/** The session's plan tree (vision §2) — written by plan tools via saveTree. */
 	tree?: PlanTree;
 	/** Append-only usage log (observability, 2026-09): one entry per model
@@ -64,7 +68,7 @@ export interface ChatRecord {
 export const CURRENT_CHAT_VERSION = 1;
 
 /** The conversation agents' runtime model choice (model-control wave,
- *  2026-09-12): a per-chat override of config.ts's pinned prober/teacher
+ *  2026-09-12): a per-chat override of src/config.ts's pinned prober/teacher
  *  spec. Absent fields fall back to config; written by the model picker
  *  (PUT /api/chats/[id]/settings) and read at turn composition — the
  *  agents are stateless per turn, so a change takes effect on the next
@@ -263,6 +267,8 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	/** The lesson's class — absent = "No class". */
+	classId?: string;
 	messageCount: number;
 	/** The session's current phase, derived from the stored plan tree. */
 	phase: Phase3;
@@ -296,8 +302,8 @@ export interface ChatListItem extends ChatSummary {
 // ─── Artifact renderer registry (client extension point) ────────────────────
 
 /**
- * components/chat.tsx renders any tool part it doesn't specially handle via
- * components/artifacts/index.ts's registry, keyed by tool name ("research",
+ * src/components/chat.tsx renders any tool part it doesn't specially handle via
+ * src/components/artifacts/index.ts's registry, keyed by tool name ("research",
  * "demo", "visual", …). Workers add renderers there — chat.tsx is off-limits
  * to artifact work. Renderer receives the raw tool part; it typically renders
  * an activity card while state is input-available (poll /api/jobs) and the

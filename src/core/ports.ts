@@ -20,11 +20,15 @@ import type {
 	JobRecord,
 	ExtractionRunUsage,
 	PlanTree,
-	Position,
 	CoverageEntry,
 	SessionCheckpoint,
 	TurnUsage,
 	NotesSource,
+	ClassExam,
+	ClassFile,
+	ClassRecord,
+	ClassSummary,
+	TopicSnapshot,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 
@@ -34,7 +38,7 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	createChat(title: string, kind?: "practice", classId?: string): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -63,6 +67,10 @@ export interface ChatStore {
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
 	 *  the DELETE route), not the store's. */
 	deleteChat(id: string): boolean;
+	/** Set or clear (null = "No class") the lesson's class. Quiet like
+	 *  rename: updatedAt stays put. The graph choreography of a move is the
+	 *  caller's (src/server/classes.ts). */
+	setChatClass(id: string, classId: string | null): ChatRecord;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────
@@ -101,16 +109,14 @@ export interface GraphStore {
 	upsertSource(source: NotesSource): void;
 	/** Every notes source record, by id order-insensitive. */
 	readSources(): NotesSource[];
+	/** Remove one notes source record (classes wave, 2026-10-26: a class
+	 *  file's facts are rebuilt or removed — core/graph-deletion.ts
+	 *  deleteSourceTraces owns the ledgers, this only drops the record).
+	 *  False when unknown. */
+	removeSource(id: string): boolean;
 	/** Append one run's usage to a source record — idempotent per
 	 *  startedAt, mirroring ChatRecord.extractions. */
 	appendSourceUsage(id: string, entry: ExtractionRunUsage): void;
-
-	/** The layout ledger (config.POSITIONS_FILE): nodeId → resting {x,y}.
-	 *  WRITTEN ONLY by the incremental settle after a merge (core/layout.ts
-	 *  settleGraphLayout) — read-only for everything else. */
-	readPositions(): Record<string, Position>;
-	/** Replace the whole ledger (the settle is a full-graph computation). */
-	writePositions(positions: Record<string, Position>): void;
 
 	/** THE DESTRUCTIVE SEAM (session-deletion wave 6, owner 2026-09-22 —
 	 *  the first non-append operation on these ledgers): atomically
@@ -120,12 +126,58 @@ export interface GraphStore {
 	 *  original); absent keys leave their ledger untouched. The pure
 	 *  computation is core/graph-deletion.ts — the store only makes the
 	 *  replacement atomic. */
+	/** The topic grouper's snapshots (topics.jsonl — append-only, each line
+	 *  a full snapshot). The LAST valid line, or null when none. Members
+	 *  are raw: readers drop ids that are no longer facts. */
+	readTopics(): TopicSnapshot | null;
+	/** Append one full topic snapshot. */
+	appendTopics(snapshot: TopicSnapshot): void;
+
 	rewriteLedgers(next: {
 		nodes?: GraphNode[];
 		chains?: GraphChain[];
 		coverage?: CoverageEntry[];
 		checkpoints?: SessionCheckpoint[];
 	}): void;
+}
+
+// ─── ClassStore — the classes' records + copied files (data/classes) ────────
+
+export interface ClassPatch {
+	name?: string;
+	description?: string;
+	archived?: boolean;
+	/** null unlinks. */
+	linkedFolder?: string | null;
+}
+
+export interface ClassStore {
+	createClass(init: { name: string; description?: string }): ClassRecord;
+	/** The full record, or null (unknown id, corrupt, or newer-stamped). */
+	getClass(id: string): ClassRecord | null;
+	/** Every class (archived included), most recently updated first. */
+	listClasses(): ClassSummary[];
+	/** Merge a patch; bumps updatedAt. Throws on unknown id. */
+	updateClass(id: string, patch: ClassPatch): ClassRecord;
+	/** Replace the whole file list (the file pipeline's write). Quiet: no
+	 *  updatedAt bump, no event. */
+	saveFiles(id: string, files: ClassFile[]): ClassRecord;
+	/** Add an exam (validated: non-empty name, a YYYY-MM-DD date, every
+	 *  file id one of the class's files). Bumps updatedAt. Throws
+	 *  ClassExamError on bad input, Error on unknown class. */
+	addExam(id: string, exam: { name: string; date: string; fileIds?: string[] }): ClassExam;
+	/** Patch one exam (same validation). Throws ClassExamError when the
+	 *  exam is unknown or the input is bad. */
+	updateExam(id: string, examId: string, patch: { name?: string; date?: string; fileIds?: string[] }): ClassExam;
+	/** Remove one exam. False when unknown. */
+	removeExam(id: string, examId: string): boolean;
+	/** Delete the class folder entirely (record, copied files, graph).
+	 *  False when unknown. Lessons are the caller's choreography. */
+	deleteClass(id: string): boolean;
+	/** The class's own folder for copied files (absolute). */
+	filesDir(id: string): string;
+	/** The class's own graph folder (absolute). */
+	graphDir(id: string): string;
 }
 
 // ─── JobStore — background sub-agent jobs (data/jobs) ─────────────────────────
@@ -200,25 +252,5 @@ export interface PromptOverrideStore {
 	/** Remove the override file, if present (switches are untouched — an
 	 *  on-switch with no file composes the source default, inert). */
 	deleteOverride(segmentPath: string): void;
-}
-
-// ─── AuthStore — BYOK provider keys (auth-keys wave, 2026-09-19) ────────────
-
-/**
- * The long-standing flat {VAR: value} auth.json map (config.AUTH_FILE) —
- * the same file the Electron app has always hand-edited, now first-class
- * server-managed. Values are opaque strings: shape validation is a
- * server-band concern (core/auth-keys.ts validateKeyShape — the store
- * persists what it is given); env precedence is a server-band concern
- * too (src/server/keys.ts). Unknown vars ride along verbatim.
- */
-export interface AuthStore {
-	/** The whole map — absent or corrupt file = {} ("no keys yet", the
-	 *  documented first-boot state). Never throws. */
-	authVars(): Record<string, string>;
-	/** Set one VAR (atomic write, mode 0600 always, other vars preserved). */
-	setAuthVar(name: string, value: string): void;
-	/** Remove one VAR if present (absent = no-op, still a silent success). */
-	deleteAuthVar(name: string): void;
 }
 

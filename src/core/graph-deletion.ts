@@ -43,10 +43,9 @@
  * aliases) are stripped and its provenance points removed (owner ruling
  * 2026-09-23: all traces, identity survives).
  *
- * Not touched, by design:
- *   - imported-notes sources (src_…) — a different front door with its
- *     own lifecycle (re-import dedupes by path hash); this wave deletes
- *     CHATS.
+ * Imported-notes sources (src_…) ride the same purge since the classes
+ * wave (deleteSourceTraces below): their id sits in the same provenance
+ * slot, so "this source never happened" is the same computation.
  *
  * Resurrection safety: the deletion runs as ONE synchronous block (no
  * awaits — atomic vs the event loop, so no extraction append can
@@ -210,26 +209,23 @@ export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: C
 		checkpoints,
 	});
 
-	// 4. Positions: prune dead nodes AND dead chains (an argument's derived
-	//    implication node carries the chain's arg_ id — stale resting spots
-	//    would pin nothing; pruning keeps the ledger honest and the
-	//    revision moving for exactly the right reason).
-	const deadChainIds = new Set(
-		chainLines
-			.filter((line) => !outChains.includes(line))
-			.map((line) => line.id),
-	);
-	const positions = graphStore.readPositions();
-	const knownNodeIds = new Set(nodeLines.map((line) => line.id));
-	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(
-			([id]) => (live.has(id) || !knownNodeIds.has(id)) && !deadChainIds.has(id),
-		),
-	);
-	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
-		graphStore.writePositions(prunedPositions);
-	}
+	return stats;
+}
 
+// ─── source deletion (classes wave, owner-approved 2026-10-26) ───────────────
+
+/**
+ * Remove one imported-notes source's traces — the class-file twin of a
+ * chat's delete-nodes (a class file was edited, deleted, switched to
+ * "course info", or its lesson moved class). Same survival law: a fact
+ * another lesson or file also produced survives with its identity; only
+ * this source's points, phrasings and orphans die. The source record goes
+ * too. Synchronous, idempotent.
+ */
+export function deleteSourceTraces(graphStore: GraphStore, sourceId: string): ChatDeletionStats {
+	if (!sourceId.startsWith("src_")) throw new Error(`Not a notes source id: ${sourceId}`);
+	const stats = deleteChatTraces(graphStore, sourceId, "delete-nodes");
+	graphStore.removeSource(sourceId);
 	return stats;
 }
 
@@ -295,11 +291,6 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 		const outChains = chainLines.filter((line) => line.id !== nodeId);
 		if (outChains.length === chainLines.length) return null; // unknown argument
 		graphStore.rewriteLedgers({ chains: outChains });
-		const positions = graphStore.readPositions();
-		if (positions[nodeId] !== undefined) {
-			const { [nodeId]: _dead, ...rest } = positions;
-			graphStore.writePositions(rest);
-		}
 		return { chainsRemoved: chainLines.length - outChains.length };
 	}
 
@@ -317,16 +308,6 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 		nodes: outNodes,
 		...(outChains.length !== chainLines.length ? { chains: outChains } : {}),
 	});
-
-	// The resting positions die with the node and every dead chain.
-	const deadChainIds = new Set(chainLines.filter((line) => !outChains.includes(line)).map((line) => line.id));
-	const positions = graphStore.readPositions();
-	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(([id]) => id !== nodeId && !deadChainIds.has(id)),
-	);
-	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
-		graphStore.writePositions(prunedPositions);
-	}
 
 	return {
 		chainsRemoved: chainLines.length - outChains.length,

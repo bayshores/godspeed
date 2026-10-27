@@ -15,14 +15,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Hint, hintText } from "../components/ui/hint.tsx";
-import { TOOLTIP_DELAY_MS } from "../components/ui/tooltip.tsx";
-import { AUTO_UPDATE_HINT } from "../components/settings/update-settings.tsx";
+import { Hint, hintText } from "../src/components/ui/hint.tsx";
+import { TOOLTIP_DELAY_MS } from "../src/components/ui/tooltip.tsx";
+import { AUTO_UPDATE_HINT } from "../src/components/settings/update-settings.tsx";
 import { IS_MAC } from "../src/core/keyboard.ts";
 
 describe("hintText — the parenthesized composition", () => {
 	it("a registry action appends the LIVE binding (override-aware source)", () => {
-		assert.equal(hintText("Dictate", "toggle-dictation"), IS_MAC ? "Dictate (⌘D)" : "Dictate (Ctrl+D)");
 		assert.equal(hintText("Settings", "open-settings"), IS_MAC ? "Settings (⌘,)" : "Settings (Ctrl+,)");
 		assert.equal(hintText("Search sessions", "sessions-search"), IS_MAC ? "Search sessions (⌘⇧F)" : "Search sessions (Ctrl+Shift+F)");
 	});
@@ -34,13 +33,13 @@ describe("hintText — the parenthesized composition", () => {
 
 	it("no shortcut = the label alone, no dangling dash", () => {
 		assert.equal(hintText("Home"), "Home");
-		assert.equal(hintText("Stop dictation (Esc)"), "Stop dictation (Esc)");
+		assert.equal(hintText("Close panel (Esc)"), "Close panel (Esc)");
 	});
 });
 
-describe("subtlety round pins (owner 2026-09-25)", () => {
-	it("the rest delay is 500ms — tooltips appear on pause, never in passing", () => {
-		assert.equal(TOOLTIP_DELAY_MS, 500);
+describe("hover delay (redesign 2026-10-27)", () => {
+	it("tooltips open after a 150ms hover (focus opens them at once — tests/tooltip-focus)", () => {
+		assert.equal(TOOLTIP_DELAY_MS, 150);
 	});
 });
 
@@ -55,13 +54,13 @@ describe("Hint — the mechanism (SSR: the tooltip itself stays closed)", () => 
 	it("asChild: no wrapper DOM — the control keeps its own testid and classes", () => {
 		const html = renderToStaticMarkup(
 			createElement(Hint, {
-				label: "Dictate",
-				action: "toggle-dictation",
-				children: createElement("button", { "data-testid": "dictation-toggle", className: "the-quiet-chrome" }, "Dictate"),
+				label: "Settings",
+				action: "open-settings",
+				children: createElement("button", { "data-testid": "settings-toggle", className: "the-quiet-chrome" }, "Settings"),
 			}),
 		);
 		assert.match(html, /^<button/, "the trigger IS the button — nothing wraps it");
-		assert.ok(html.includes('data-testid="dictation-toggle"'));
+		assert.ok(html.includes('data-testid="settings-toggle"'));
 		assert.ok(html.includes("the-quiet-chrome"));
 		assert.ok(!html.includes("<span"), "no portal content renders while closed");
 	});

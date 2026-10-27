@@ -14,7 +14,7 @@ import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "..
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
-import type { ModelRole } from "../../config.ts";
+import type { ModelRole } from "../config.ts";
 import {
 	deliverJobResult,
 	noteSteersDurable,
@@ -30,16 +30,17 @@ import {
 import { runPiTurn } from "./pi/ui-stream.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { effectiveSettings, stores } from "./stores.ts";
-import { searchAvailable, searchProvider } from "./search.ts";
-import { providerKeyPresent } from "./keys.ts";
+import { allGraphScopes, effectiveSettings, graphStoreFor, graphStoreForChat, scopeOfGraphStore, stores } from "./stores.ts";
+import { scheduleTopicGrouping } from "./topics.ts";
+import { classCardFor } from "./class-card.ts";
+import { providerConnected } from "./connections.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, type ProviderKeyMissing } from "../core/settings.ts";
+import { modelsNotConfigured, providerNotConnected as providerNotConnectedEnvelope } from "../core/settings.ts";
 import { beginTurn, endTurn } from "./turn-liveness.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
@@ -63,7 +64,7 @@ import type {CallUsage} from "../core/contracts.ts";
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
  * Request/Response) so tests can drive it directly with a scripted faux
- * engine — the Next route handler in app/api/chat is a one-line wrapper.
+ * engine — the Next route handler in src/app/api/chat is a one-line wrapper.
  *
  * THE INPUT-EVENTS CONTRACT (Wave B, owner ruling 2026-09-26): POST /api/chat
  * carries {chatId, input} — one explicit event (text / answer / verdict /
@@ -93,34 +94,37 @@ const jobRunner = createJobRunner({
 	// undefined and the runner refuses the spawn honestly.
 	engineFor: (role) =>
 		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
-	// reads the resolved engine's provider and asks THIS check (the agent
-	// layer may not read the key store); a missing key refuses the spawn
-	// with the 503-envelope family instead of dying mid-run.
-	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
-	// Search port wave (2026-09-20): the researcher's web_search runs on the
-	// injected port — resolved FRESH per job (key rotations land immediately).
-	// null = honestly unavailable; the dispatch-level drop (below) uses the
-	// same signal so keyless servers never see the research tool at all.
-	searchProvider,
+	// Connection gate: the runner reads the resolved engine's provider and
+	// asks THIS check (the agent layer may not read connection state); an
+	// unconnected provider refuses the spawn with the 503-envelope family
+	// instead of dying mid-run.
+	providerNotConnected: (provider, tier) =>
+		providerConnected(provider) ? null : providerNotConnectedEnvelope(provider, [tier]),
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:
  *  quiz-triggered session runs (turn-service) and notes imports
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
+	// Classes wave (2026-10-26): a lesson's facts land in ITS class's graph.
+	graphStoreForChat,
+	// Topics (redesign 2026-10-27): a run that wrote a CLASS graph queues a
+	// debounced topic-grouping run for that class ("No class" has none).
+	onGraphWritten: (store) => {
+		const scope = scopeOfGraphStore(store);
+		if (typeof scope === "string") scheduleTopicGrouping(scope);
+	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
 	// chain flows through as undefined and the pipeline refuses the run
 	// with the typed ModelsNotConfiguredError. Direct test values still win.
 	engineFor: (role) =>
 		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): same check
-	// the job runner gets — a stage engine whose provider key is gone
-	// refuses BEFORE any batch runs (the typed throw), never mid-run.
-	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	// Connection gate: same check the job runner gets — a stage engine whose
+	// provider is not connected refuses BEFORE any batch runs (the typed
+	// throw), never mid-run.
+	providerNotConnected: (provider, tier) =>
+		providerConnected(provider) ? null : providerNotConnectedEnvelope(provider, [tier]),
 });
 
 
@@ -202,12 +206,10 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
-	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
-	// pinned model is not enough — its PROVIDER's key must be present, or
-	// the turn dies mid-stream masked to a generic error. Truth is env-first
-	// (providerKeyPresent reads what pi-ai would read at request time), so
-	// an env-shadowed key passes. Same placement discipline as the models
-	// gate: BEFORE beginTurn (no liveness effects) and the write-ahead
+	// THE CONNECTION GATE (API keys removed — subscriptions only): a pinned
+	// model is not enough — its PROVIDER must be a connected subscription,
+	// or the turn dies mid-stream masked to a generic error. Same placement
+	// discipline as the models gate: BEFORE beginTurn (no liveness effects) and the write-ahead
 	// persist (nothing durable changes); wake-pipeline turns ride the same
 	// path. The affected tier is strong — the conversation chain's own tier
 	// (a chat.model override still resolves through it).
@@ -217,8 +219,8 @@ export async function handleChatInput(
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
 	}
-	if (!providerKeyPresent(conversation.provider)) {
-		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
+	if (!providerConnected(conversation.provider)) {
+		const envelope = providerNotConnectedEnvelope(conversation.provider, ["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
@@ -409,6 +411,20 @@ export async function handleChatInput(
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
+	// CLASSES WAVE (owner-approved 2026-10-26): the lesson's class scope.
+	// Writes (extraction, practice targets) stay in its OWN graph; the map
+	// readers see every class (reads may cross classes, writes never do);
+	// read_class serves its live card (lessons in a class only).
+	const lessonScope = record.classId ?? null;
+	const scopedGraphs = () =>
+		allGraphScopes().map((g) => ({ className: g.name, graphStore: graphStoreFor(g.scope), own: g.scope === lessonScope }));
+	const classCard =
+		lessonScope === null
+			? undefined
+			: () => {
+					const cls = stores.classStore.getClass(lessonScope);
+					return cls ? classCardFor(cls) : null;
+				};
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
 		: record.kind === "practice"
@@ -420,7 +436,9 @@ export async function handleChatInput(
 						// WHOLE graph fresh per pose — targets validate against every
 						// proposition, not just the session's picks (pickless sessions
 						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
+						// Classes wave: targets are the lesson's OWN class graph
+						// (owner ruling: writes never cross classes).
+						graphNodes: () => graphStoreFor(record.classId ?? null).readNodes(),
 						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 						// (same runner/gating as the teacher's — research honestly
 						// absent when no engine is live) and the map readers behind
@@ -429,9 +447,11 @@ export async function handleChatInput(
 							chatId,
 							jobStore: stores.jobStore,
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
-							searchAvailable,
-						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+							},
+						...(graphToolsEnabled(effective)
+							? { graph: { chatStore: stores.chatStore, graphStore: graphStoreFor(lessonScope), graphs: scopedGraphs } }
+							: {}),
+						...(classCard ? { classCard } : {}),
 					},
 					agentOpts,
 				)
@@ -442,9 +462,9 @@ export async function handleChatInput(
 						chatStore: stores.chatStore,
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
+						...(classCard ? { classCard } : {}),
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
-						searchAvailable,
 					},
 					agentOpts,
 				)
@@ -458,11 +478,11 @@ export async function handleChatInput(
 						// needs the same job wiring as the teacher's.
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						searchAvailable,
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: graphStoreFor(lessonScope), graphs: scopedGraphs } : {}),
+						...(classCard ? { classCard } : {}),
 					},
 					agentOpts,
 				);
@@ -555,7 +575,12 @@ export async function handleChatInput(
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+					triggerExtraction(
+						{ chatStore: stores.chatStore, graphStore: graphStoreFor(record.classId ?? null) },
+						extraction,
+						chatId,
+						effective.graph.extractionChunkTokens,
+					);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that

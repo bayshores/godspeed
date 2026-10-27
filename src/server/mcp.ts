@@ -1,0 +1,596 @@
+/**
+ * THE MCP SERVER: how outside agents (Claude Code, Codex, any MCP client)
+ * reach godspeed. Served at /api/mcp (Streamable HTTP, stateless),
+ * guarded by a bearer token (data/mcp-token — Settings → Outside agents).
+ *
+ * Two kinds of tools:
+ *  - THE WORK LOOP (wait_for_work / respond): when a lesson, helper job, or
+ *    graph-fact run uses the "Outside agent" model, the app parks the
+ *    request in agent-bridge.ts; the agent takes it, answers it, repeats.
+ *  - DIRECT ACCESS: list/read lessons, search the knowledge graph, import
+ *    notes, start a lesson.
+ *  - CLASSES (classes wave, owner-approved 2026-10-26): agents set up the
+ *    learner's classes — create/edit/archive, add files, link folders,
+ *    read them, start lessons inside them. Deleting a class is app-only
+ *    on purpose (owner ruling): no tool here can wipe a class.
+ */
+import { timingSafeEqual } from "node:crypto";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import {
+	AGENT_MODEL_ID,
+	AGENT_PROVIDER,
+	agentConnected,
+	pendingWorkCount,
+	respondToWork,
+	waitForWork,
+	type WorkView,
+} from "../agent/agent-bridge.ts";
+import { getGraph } from "../core/graph.ts";
+import { sessionMarkdown } from "../core/session-markdown.ts";
+import { parseClassScope, type ClassScope } from "../core/contracts.ts";
+import { deleteMcpToken, readMcpToken, writeNewMcpToken } from "../store/mcp-token.ts";
+import { extraction, handleChatInput } from "./chat-handler.ts";
+import { graphStoreFor, stores } from "./stores.ts";
+import {
+	addClassExam,
+	addCopiedFile,
+	addFileFromPath,
+	classFilePath,
+	createClass,
+	linkFolder,
+	removeClassExam,
+	removeFile,
+	setFileKind,
+	unlinkFolder,
+	updateClass,
+	updateClassExam,
+} from "./classes.ts";
+import { createLesson } from "./lessons.ts";
+import { isTurnRunning } from "./turn-liveness.ts";
+import packageMetadata from "../../package.json" with { type: "json" };
+
+/** Codex's default MCP tool timeout is 60 s — every wait stays under it. */
+const DEFAULT_WAIT_S = 45;
+const MAX_WAIT_S = 55;
+const READ_LIMIT_CHARS = 120_000;
+
+const INSTRUCTIONS = `godspeed is a learning app. You can act as its AI: the teacher in lessons, and the worker behind its helpers (research, demos, diagrams, PDF reading) and its knowledge-graph builder — for any of those the learner has set to "Outside agent (MCP)".
+
+The work loop:
+1. Call wait_for_work. It returns a work item (or "idle" after a while — then call it again).
+2. A work item holds "instructions" (your system prompt for this conversation — follow it exactly, it is the app's teaching method), "tools" (the tools you may call, with JSON schemas), and "messages" (the conversation so far). Later items in the same conversation have "continued": true and carry only the new messages.
+3. Answer with respond: your text and/or tool calls, exactly as a model would. The app runs the tools and, when it needs you again in the same conversation (e.g. tool results), respond returns the next work item directly.
+4. When respond says the turn is complete, the app is waiting on the learner (they read and answer in the godspeed window). Call wait_for_work again.
+
+Keep looping until the user tells you to stop. Never invent tool names; use only the tools listed in the work item. The learner never sees text you write outside respond.
+
+Classes: the learner can organize learning by class (a university course). Each class has its own lessons, its own knowledge graph, a description, and files. A file is either "study" material (notes, readings, transcripts, recordings: godspeed turns it into graph facts) or "info" (syllabus, assignments, logistics: the teacher can read it, it never becomes facts). A class can also link a folder on the learner's computer; new files there are added as study material automatically. A class can also have exams (name, date, and which of its files each exam covers): add them with add_class_exam, fix them with update_class_exam / remove_class_exam. Use list_classes / read_class to see them, create_class / update_class / add_class_file / set_class_file_kind / link_class_folder to set them up, and start_lesson with class_id to teach inside one. Lessons without a class live in "No class". Classes can only be deleted in the godspeed window.`;
+
+// ─── Class arguments ────────────────────────────────────────────────────────
+
+/** A tool's class_id argument: absent / "none" = No class; otherwise the
+ *  class must exist. A string = the error to report. */
+/** A tool's class_id argument, checked: the scope, or the refusal text.
+ *  (A class id is itself a string, so the two are kept apart.) */
+function classArg(classId: string | undefined): { scope: ClassScope } | { error: string } {
+	const scope = parseClassScope(classId);
+	if (scope === undefined) return { error: `"${classId}" is not a class id. Use list_classes.` };
+	if (scope !== null && !stores.classStore.getClass(scope)) return { error: `No class "${classId}". Use list_classes.` };
+	return { scope };
+}
+
+const CLASS_ID_ARG = z
+	.string()
+	.optional()
+	.describe('The class id from list_classes, or "none" for lessons without a class (the default).');
+
+// ─── Access control ─────────────────────────────────────────────────────────
+
+/** Token status for the settings screen. */
+export function mcpAccessStatus(): { enabled: boolean; token: string | null; agentConnected: boolean; pendingWork: number } {
+	const token = readMcpToken();
+	return { enabled: token !== null, token, agentConnected: agentConnected(), pendingWork: pendingWorkCount() };
+}
+
+export function enableMcpAccess(): string {
+	return readMcpToken() ?? writeNewMcpToken();
+}
+export const rotateMcpToken = writeNewMcpToken;
+export const disableMcpAccess = deleteMcpToken;
+
+function tokenMatches(supplied: string, expected: string): boolean {
+	const a = Buffer.from(supplied);
+	const b = Buffer.from(expected);
+	return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** null = allowed; otherwise the refusal response. */
+function refuse(req: Request): Response | null {
+	const json = (status: number, error: string) => Response.json({ error }, { status, headers: { "Cache-Control": "no-store" } });
+	// Only this computer: a page in a browser (which sends Origin) or a
+	// request addressed to another host name (DNS rebinding) is refused.
+	if (req.headers.get("origin")) return json(403, "Browser requests are not allowed.");
+	const host = (req.headers.get("host") ?? "").replace(/:\d+$/, "");
+	if (!LOCAL_HOSTS.has(host)) return json(403, "Only local connections are allowed.");
+	const expected = readMcpToken();
+	if (!expected) return json(403, "Outside-agent access is off. Turn it on in godspeed: Settings → Outside agents.");
+	const supplied = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+	if (!supplied || !tokenMatches(supplied, expected)) return json(401, "Missing or wrong access token (Settings → Outside agents).");
+	return null;
+}
+
+// ─── Tool helpers ───────────────────────────────────────────────────────────
+
+function result(value: unknown) {
+	return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
+}
+function failure(message: string) {
+	return { content: [{ type: "text" as const, text: message }], isError: true };
+}
+
+/** Name the conversation a work item belongs to. */
+function describe(view: WorkView) {
+	const chat = stores.chatStore.getChat(view.conversation);
+	const about = chat
+		? { lessonId: chat.id, lessonTitle: chat.title, kind: chat.kind ?? "lesson" }
+		: view.label
+			? { kind: "background task", task: view.label }
+			: { kind: "background task (a helper job or knowledge-graph run)" };
+	return { status: "work", workId: view.workId, ...about, continued: view.continued, ...(view.instructions !== undefined ? { instructions: view.instructions } : {}), ...(view.tools ? { tools: view.tools } : {}), messages: view.messages };
+}
+
+const IDLE = {
+	status: "idle",
+	note: "Nothing to do right now. Call wait_for_work again to keep waiting (the learner may be reading or answering).",
+};
+
+function waitMs(seconds: number | undefined): number {
+	return Math.min(Math.max(seconds ?? DEFAULT_WAIT_S, 1), MAX_WAIT_S) * 1000;
+}
+
+function searchTerms(query: string): string[] {
+	return query.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
+}
+
+// ─── The server ─────────────────────────────────────────────────────────────
+
+function buildServer(): McpServer {
+	const server = new McpServer(
+		{ name: "godspeed", version: packageMetadata.version },
+		{ instructions: INSTRUCTIONS },
+	);
+
+	server.registerTool(
+		"wait_for_work",
+		{
+			title: "Wait for work",
+			description: "Wait for the next request from godspeed (a lesson turn, a helper job, or a knowledge-graph run). Returns a work item, or status \"idle\" if nothing arrived in time — then call again.",
+			inputSchema: {
+				timeout_seconds: z.number().int().min(1).max(MAX_WAIT_S).optional().describe(`How long to wait (default ${DEFAULT_WAIT_S}).`),
+				lesson_id: z.string().optional().describe("Only take work from this lesson."),
+				full_context: z.boolean().optional().describe("Send the whole conversation and instructions again, even if you saw them before (use after losing your context)."),
+			},
+		},
+		async ({ timeout_seconds, lesson_id, full_context }) => {
+			const view = await waitForWork(waitMs(timeout_seconds), { full: full_context, conversation: lesson_id });
+			return result(view ? describe(view) : IDLE);
+		},
+	);
+
+	server.registerTool(
+		"respond",
+		{
+			title: "Respond to work",
+			description: "Answer a work item the way a model would: text for the learner (or the task), and/or calls to the tools listed in the work item. Returns the next work item in the same conversation when the app needs you again right away (for example with tool results), or status \"turn_complete\".",
+			inputSchema: {
+				work_id: z.string().describe("The workId from wait_for_work or a previous respond."),
+				text: z.string().optional().describe("Your message (markdown)."),
+				tool_calls: z
+					.array(z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) }))
+					.optional()
+					.describe("Tool calls, run in order. Use only tools listed in the work item."),
+				wait_seconds: z.number().int().min(0).max(MAX_WAIT_S).optional().describe("How long to wait for the follow-up (default 30)."),
+			},
+		},
+		async ({ work_id, text, tool_calls, wait_seconds }) => {
+			const answered = respondToWork(work_id, { text, toolCalls: tool_calls as { name: string; arguments: Record<string, never> }[] | undefined });
+			if (!answered.ok) return failure(answered.error);
+			const next = await waitForWork(Math.min(wait_seconds ?? 30, MAX_WAIT_S) * 1000, { conversation: answered.conversation });
+			if (next) return result(describe(next));
+			const chat = stores.chatStore.getChat(answered.conversation);
+			return result({
+				status: "turn_complete",
+				note: chat
+					? `Your turn is done. The learner is reading and will answer in the godspeed window. Call wait_for_work to continue (lesson_id "${chat.id}" to stay on this lesson).`
+					: "The task step is done. Call wait_for_work for more.",
+			});
+		},
+	);
+
+	server.registerTool(
+		"list_lessons",
+		{
+			title: "List lessons",
+			description: "List the learner's lessons and practice sessions, newest first, each with its class.",
+			inputSchema: {},
+			annotations: { readOnlyHint: true },
+		},
+		async () => {
+			const lessons = stores.chatStore
+				.listChats()
+				.map((c) => ({
+					id: c.id,
+					title: c.title,
+					kind: c.kind ?? "lesson",
+					classId: c.classId ?? "none",
+					className: c.classId ? (stores.classStore.getClass(c.classId)?.name ?? "Unknown class") : "No class",
+					phase: c.phase,
+					waitingForLearner: c.pendingQuestion || c.pendingProblem,
+					running: isTurnRunning(c.id),
+					model: c.settings?.model ? `${c.settings.model.provider}:${c.settings.model.id}` : null,
+					updatedAt: c.updatedAt,
+				}))
+				.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+			return result({ lessons });
+		},
+	);
+
+	server.registerTool(
+		"read_lesson",
+		{
+			title: "Read a lesson",
+			description: "Read one lesson as markdown: everything the teacher and learner said, quizzes and answers included.",
+			inputSchema: { lesson_id: z.string() },
+			annotations: { readOnlyHint: true },
+		},
+		async ({ lesson_id }) => {
+			const record = stores.chatStore.getChat(lesson_id);
+			if (!record) return failure(`No lesson "${lesson_id}". Use list_lessons.`);
+			const markdown = sessionMarkdown(record.messages, { title: record.title, anchors: false });
+			return result(markdown.length > READ_LIMIT_CHARS ? `${markdown.slice(-READ_LIMIT_CHARS)}\n\n[Showing the last ${READ_LIMIT_CHARS} characters.]` : markdown);
+		},
+	);
+
+	server.registerTool(
+		"search_graph",
+		{
+			title: "Search the knowledge graph",
+			description: "Search one class's knowledge graph (each class has its own): the facts (propositions) the learner has learned and the reasoning chains connecting them. Without a query, returns the most recent facts.",
+			inputSchema: {
+				query: z.string().optional().describe("Words to look for in fact names and statements."),
+				limit: z.number().int().min(1).max(200).optional().describe("Most facts to return (default 30)."),
+				class_id: CLASS_ID_ARG,
+			},
+			annotations: { readOnlyHint: true },
+		},
+		async ({ query, limit, class_id }) => {
+			const arg = classArg(class_id);
+			if ("error" in arg) return failure(arg.error);
+			const scope = arg.scope;
+			const graph = getGraph(graphStoreFor(scope));
+			const terms = searchTerms(query ?? "");
+			const scored = graph.nodes
+				.map((n) => {
+					const haystack = [n.name, n.statement, ...n.aliases].join(" ").toLowerCase();
+					return { node: n, score: terms.length ? terms.filter((t) => haystack.includes(t)).length : 1 };
+				})
+				.filter((s) => s.score > 0)
+				.sort((a, b) => b.score - a.score || b.node.createdAt.localeCompare(a.node.createdAt))
+				.slice(0, limit ?? 30);
+			const picked = new Set(scored.map((s) => s.node.id));
+			const names = new Map(graph.nodes.map((n) => [n.id, n.name]));
+			const chains = graph.chains
+				.filter((c) => picked.has(c.conclusion) || c.premises.some((p) => picked.has(p)))
+				.slice(0, 100)
+				.map((c) => `${c.premises.map((p) => names.get(p) ?? p).join(" + ")} ⟹ ${names.get(c.conclusion) ?? c.conclusion}`);
+			return result({
+				totalFacts: graph.nodes.length,
+				facts: scored.map(({ node }) => ({ id: node.id, name: node.name, statement: node.statement })),
+				chains,
+			});
+		},
+	);
+
+	server.registerTool(
+		"import_notes",
+		{
+			title: "Import notes",
+			description: "Add notes to a knowledge graph. godspeed turns them into facts in the background with its graph-fact model; if that model is \"Outside agent\", the work arrives through wait_for_work. Returns right away. With class_id the notes become a study file of that class (to add a file from disk, use add_class_file).",
+			inputSchema: {
+				name: z.string().describe("A file-like name for the notes, e.g. \"biology-ch3.md\". In a class, re-importing the same name replaces that file and rebuilds its facts; in No class it is processed again and adds to that import."),
+				text: z.string().min(1).describe("The notes."),
+				class_id: CLASS_ID_ARG,
+			},
+		},
+		async ({ name, text, class_id }) => {
+			const arg = classArg(class_id);
+			if ("error" in arg) return failure(arg.error);
+			const scope = arg.scope;
+			if (scope !== null) {
+				const fileName = /\.(md|markdown|txt)$/i.test(name) ? name : `${name}.md`;
+				const existing = stores.classStore.getClass(scope)?.files.find((f) => f.origin === "copied" && f.name === fileName);
+				if (existing) {
+					const removed = removeFile(scope, existing.id);
+					if (!removed.ok) return failure(removed.error);
+				}
+				const added = addCopiedFile(scope, fileName, new TextEncoder().encode(text), "study");
+				if (!added.ok) return failure(added.error);
+				return result({ status: "started", fileId: added.value.id, note: "Import started. Check progress with read_class." });
+			}
+			extraction.importNotes({ filePath: name, text }).catch((err: unknown) => {
+				console.error(`[mcp] import of ${name} failed:`, err);
+			});
+			return result({ status: "started", note: "Import started. Progress shows in the godspeed graph view." });
+		},
+	);
+
+	server.registerTool(
+		"start_lesson",
+		{
+			title: "Start a lesson",
+			description: "Start a new lesson (or practice session) in godspeed taught by you (the outside agent). The topic becomes the learner's first message. With class_id the lesson belongs to that class: it opens with the class's card and its facts go into that class's graph. Then call wait_for_work to teach it; the learner follows along in the godspeed window.",
+			inputSchema: {
+				topic: z.string().min(1).describe("What the learner wants to understand (or practice), in their words."),
+				class_id: CLASS_ID_ARG,
+				kind: z.enum(["teach", "practice"]).optional().describe('"teach" (default) or "practice".'),
+			},
+		},
+		async ({ topic, class_id, kind }) => {
+			const arg = classArg(class_id);
+			if ("error" in arg) return failure(arg.error);
+			const scope = arg.scope;
+			const created = createLesson({
+				title: topic,
+				kind: kind === "practice" ? "practice" : undefined,
+				classId: scope,
+				settings: { model: { provider: AGENT_PROVIDER, id: AGENT_MODEL_ID } },
+			});
+			if (!created.ok) return failure(created.error);
+			const chat = created.chat;
+			const started = await handleChatInput(chat.id, { type: "text", text: topic });
+			if (!started.ok) {
+				const body = await started.text();
+				return failure(`The lesson was created but could not start: ${body}`);
+			}
+			return result({ status: "started", lessonId: chat.id, title: chat.title, note: `Open the lesson in the godspeed window. Call wait_for_work with lesson_id "${chat.id}" to begin teaching.` });
+		},
+	);
+
+	registerClassTools(server);
+	return server;
+}
+
+/** A class as agents see it: summary, files with paths and states, lessons. */
+function classView(classId: string) {
+	const record = stores.classStore.getClass(classId);
+	if (!record) return null;
+	return {
+		id: record.id,
+		name: record.name,
+		description: record.description,
+		archived: record.archived,
+		linkedFolder: record.linkedFolder ?? null,
+		files: record.files.map((f) => ({
+			id: f.id,
+			name: f.name,
+			kind: f.kind,
+			origin: f.origin,
+			status: f.status,
+			...(f.error ? { error: f.error } : {}),
+			path: classFilePath(record, f),
+		})),
+		exams: (record.exams ?? []).map((e) => ({
+			id: e.id,
+			name: e.name,
+			date: e.date,
+			files: e.fileIds.map((id) => ({ id, name: record.files.find((f) => f.id === id)?.name ?? id })),
+		})),
+		lessons: stores.chatStore
+			.listChats()
+			.filter((c) => c.classId === record.id)
+			.map((c) => ({ id: c.id, title: c.title, kind: c.kind ?? "teach", updatedAt: c.updatedAt })),
+	};
+}
+
+const FILE_KIND = z
+	.enum(["study", "info"])
+	.describe('"study" = study material turned into graph facts (notes, readings, transcripts, recordings); "info" = course info the teacher can read but that never becomes facts (syllabus, assignments, logistics).');
+
+function registerClassTools(server: McpServer): void {
+	server.registerTool(
+		"list_classes",
+		{
+			title: "List classes",
+			description: "List the learner's classes (university courses), archived ones included, with file and lesson counts.",
+			inputSchema: {},
+			annotations: { readOnlyHint: true },
+		},
+		async () => {
+			const lessons = stores.chatStore.listChats();
+			const classes = stores.classStore.listClasses().map((c) => ({
+				id: c.id,
+				name: c.name,
+				description: c.description,
+				archived: c.archived,
+				linkedFolder: c.linkedFolder ?? null,
+				files: c.fileCount,
+				lessons: lessons.filter((l) => l.classId === c.id).length,
+			}));
+			return result({ classes, noClassLessons: lessons.filter((l) => !l.classId).length });
+		},
+	);
+
+	server.registerTool(
+		"read_class",
+		{
+			title: "Read a class",
+			description: "Read one class: its description, its files (kind, status, path on disk), its exams (date and the files each covers), and its lessons.",
+			inputSchema: { class_id: z.string() },
+			annotations: { readOnlyHint: true },
+		},
+		async ({ class_id }) => {
+			const view = classView(class_id);
+			return view ? result(view) : failure(`No class "${class_id}". Use list_classes.`);
+		},
+	);
+
+	server.registerTool(
+		"create_class",
+		{
+			title: "Create a class",
+			description: "Create a class for a course the learner is taking. The description is shown to the teacher in every lesson of the class: level, textbook, the professor's notation, what exams look like.",
+			inputSchema: {
+				name: z.string().min(1).describe('The course, e.g. "MATH 20C – Calculus III".'),
+				description: z.string().optional().describe("What the teacher should know about the course, in the learner's terms."),
+			},
+		},
+		async ({ name, description }) => result({ class: classView(createClass({ name, description }).id) }),
+	);
+
+	server.registerTool(
+		"update_class",
+		{
+			title: "Update a class",
+			description: "Rename a class, change its description, or archive / unarchive it (archiving hides it from the class switcher but keeps everything).",
+			inputSchema: {
+				class_id: z.string(),
+				name: z.string().min(1).optional(),
+				description: z.string().optional(),
+				archived: z.boolean().optional(),
+			},
+		},
+		async ({ class_id, name, description, archived }) => {
+			const outcome = updateClass(class_id, { name, description, archived });
+			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"add_class_file",
+		{
+			title: "Add a file to a class",
+			description: "Copy a file from this computer into a class. Supported: .md .txt .pdf .vtt .srt (transcripts) and .mp3 .m4a .wav .mp4 .mov (recordings, transcribed locally with whisper.cpp). Study files are turned into facts in the background; check progress with read_class.",
+			inputSchema: {
+				class_id: z.string(),
+				path: z.string().describe("The file's absolute path."),
+				kind: FILE_KIND,
+			},
+		},
+		async ({ class_id, path, kind }) => {
+			const outcome = addFileFromPath(class_id, path, kind);
+			return outcome.ok ? result({ file: outcome.value, note: "Added. Check progress with read_class." }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"set_class_file_kind",
+		{
+			title: "Set a class file's kind",
+			description: "Switch a class file between study material and course info. Study → info removes its facts; info → study builds them.",
+			inputSchema: { class_id: z.string(), file_id: z.string(), kind: FILE_KIND },
+		},
+		async ({ class_id, file_id, kind }) => {
+			const outcome = setFileKind(class_id, file_id, kind);
+			return outcome.ok ? result({ file: outcome.value }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"add_class_exam",
+		{
+			title: "Add an exam to a class",
+			description: "Add an exam to a class: its name, its date, and which of the class's files (lecture notes, readings) it covers. godspeed uses this to show the learner what to work on before the exam. Take the dates and the covered lectures from the syllabus; file ids come from read_class.",
+			inputSchema: {
+				class_id: z.string(),
+				name: z.string().min(1).describe('e.g. "Midterm 1", "Final".'),
+				date: z.string().describe("The exam day as YYYY-MM-DD."),
+				file_ids: z.array(z.string()).optional().describe("Ids of the class files the exam covers (from read_class)."),
+			},
+		},
+		async ({ class_id, name, date, file_ids }) => {
+			const outcome = addClassExam(class_id, { name, date, ...(file_ids ? { fileIds: file_ids } : {}) });
+			return outcome.ok ? result({ exam: outcome.value }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"update_class_exam",
+		{
+			title: "Update a class exam",
+			description: "Change an exam's name, date, or covered files. file_ids replaces the whole list.",
+			inputSchema: {
+				class_id: z.string(),
+				exam_id: z.string(),
+				name: z.string().min(1).optional(),
+				date: z.string().optional().describe("YYYY-MM-DD."),
+				file_ids: z.array(z.string()).optional(),
+			},
+		},
+		async ({ class_id, exam_id, name, date, file_ids }) => {
+			const outcome = updateClassExam(class_id, exam_id, {
+				...(name !== undefined ? { name } : {}),
+				...(date !== undefined ? { date } : {}),
+				...(file_ids !== undefined ? { fileIds: file_ids } : {}),
+			});
+			return outcome.ok ? result({ exam: outcome.value }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"remove_class_exam",
+		{
+			title: "Remove a class exam",
+			description: "Remove one exam from a class (its files and facts are not touched).",
+			inputSchema: { class_id: z.string(), exam_id: z.string() },
+		},
+		async ({ class_id, exam_id }) => {
+			const outcome = removeClassExam(class_id, exam_id);
+			return outcome.ok ? result({ removed: exam_id }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"link_class_folder",
+		{
+			title: "Link a folder to a class",
+			description: "Link a folder on this computer to a class. Its supported files are added as study material, and from then on new files dropped there are added automatically and edited files are rebuilt (checked every minute while godspeed is open). godspeed never changes the folder. Use set_class_file_kind afterwards for course-info files.",
+			inputSchema: { class_id: z.string(), path: z.string().describe("The folder's absolute path.") },
+		},
+		async ({ class_id, path }) => {
+			const outcome = linkFolder(class_id, path);
+			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+		},
+	);
+
+	server.registerTool(
+		"unlink_class_folder",
+		{
+			title: "Unlink a class's folder",
+			description: "Unlink the class's folder: its files leave the class together with their facts. The folder itself is not touched.",
+			inputSchema: { class_id: z.string() },
+		},
+		async ({ class_id }) => {
+			const outcome = unlinkFolder(class_id);
+			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+		},
+	);
+}
+
+/** The /api/mcp transport: one stateless server per request. */
+export async function handleMcpRequest(req: Request): Promise<Response> {
+	const refused = refuse(req);
+	if (refused) return refused;
+	const server = buildServer();
+	const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+	await server.connect(transport);
+	try {
+		return await transport.handleRequest(req);
+	} finally {
+		// JSON mode answers in one response; nothing stays open.
+		void server.close();
+	}
+}

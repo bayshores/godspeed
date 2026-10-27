@@ -1,13 +1,13 @@
 /**
- * THE CORE PUBLIC API — the only module the shell (app/, components/) may
+ * THE CORE PUBLIC API — the only module the shell (src/app/, src/components/) may
  * import. Everything exported here is browser-safe: pure logic + types,
  * no node builtins, no fs, no network.
  *
  * Server-side surfaces (chat streaming, store reads) live behind
  * src/server's barrel instead — the import law (eslint.config.mjs):
  *
- *   components/**  →  "@/src/core"        (this barrel, ONLY)
- *   app/**         →  "@/src/core" + "@/src/server"
+ *   src/components/**  →  "@/core"        (this barrel, ONLY)
+ *   src/app/**         →  "@/core" + "@/server"
  *
  * Server-only core modules (core/graph.ts emission/derivation) are pure
  * but need storage ports passed in by a server caller, so they are
@@ -18,19 +18,17 @@
 export * from "./contracts.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
-export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
-// through this barrel (shell law: pure core via @/src/core only).
+// through this barrel (shell law: pure core via @/core only).
 export * from "./events.ts";
 // clusters.ts (Louvain) is deliberately NOT re-exported: nothing in the
 // shell runs community detection — the snapshot carries the partition
 // from the server. Keeping it out keeps the heavy clustering deps out of the
 // client bundle (verified 2026-09-13: chunks contained it while this
-// line existed). Same logic as layout-settle.ts below.
-export * from "./layout.ts";
+// line existed).
 export * from "./plan-tree.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";
@@ -66,16 +64,15 @@ export * from "./settings.ts";
 // shape its success line describes, hence this type-only re-export.
 export type { ChatDeleteMode, ChatDeletionStats } from "./graph-deletion.ts";
 export * from "./settings-resolution.ts";
-export * from "./search.ts"; // search port (search wave, 2026-09-20)
 export * from "./session-find.ts";
 export * from "./session-navigation.ts";
-// auth-keys.ts (auth-keys wave, 2026-09-19): the curated key catalog +
-// shape rules + masking — pure, browser-safe (the auth page binds to the
-// /api/keys routes built on it).
-export * from "./auth-keys.ts";
 // keyboard.ts: the shortcut registry + binding normalization (pure, browser-safe).
 export * from "./keyboard.ts";
 export * from "./coverage.ts";
+// Redesign (2026-10-27): topics (the grouper's read/repair rules) and the
+// derived progress numbers — pure, browser-safe.
+export * from "./topics.ts";
+export * from "./progress.ts";
 // session-markdown.ts (2026-09-27 engine; first consumer 2026-10-06): the
 // ONE session→markdown formatter — the extractor's view and the user-facing
 // export share it. Pure, browser-safe.

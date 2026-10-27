@@ -39,6 +39,7 @@ import type {
 
 	NotesSource,
 	SessionCheckpoint,
+	TopicSnapshot,
 	SessionFindings,
 } from "../src/core/contracts.ts";
 import type { GraphStore } from "../src/core/ports.ts";
@@ -57,11 +58,11 @@ import {
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
 import { getGraph, simplifyChains } from "../src/core/graph.ts";
-import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
+import { ModelsNotConfiguredError, ProviderNotConnectedError, providerNotConnected, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { subscribe } from "../src/core/events.ts";
-import { PATHS } from "../config.ts";
+import { PATHS } from "../src/config.ts";
 
 // ─── fixtures ────────────────────────────────────────────────────────────────
 
@@ -84,7 +85,7 @@ function memoryLedgers() {
 	const checkpoints: SessionCheckpoint[] = [];
 	const coverage: CoverageEntry[] = [];
 	const sources = new Map<string, NotesSource>();
-	const positions = new Map<string, { x: number; y: number }>();
+	const topics: TopicSnapshot[] = [];
 		return {
 		appendNode: (n: GraphNode) => void nodes.push(n),
 		readNodes: () => nodes.map((n) => ({ ...n })),
@@ -102,6 +103,7 @@ function memoryLedgers() {
 			sources.set(s.id, { ...s, extractions: [...(prev?.extractions ?? [])] });
 		},
 		readSources: () => [...sources.values()].map((s) => ({ ...s, extractions: [...(s.extractions ?? [])] })),
+		removeSource: (id: string) => sources.delete(id),
 		appendSourceUsage: (id: string, entry: ExtractionRunUsage) => {
 			const source = sources.get(id);
 			if (!source) return;
@@ -110,12 +112,9 @@ function memoryLedgers() {
 			}
 		},
 		// Cluster labelings — mirrors the real store: append dedupes by id.
-		// The layout ledger — settleGraphLayout writes it after each merge.
-		readPositions: () => Object.fromEntries([...positions].map(([id, p]) => [id, { ...p }])),
-		writePositions: (next) => {
-			positions.clear();
-			for (const [id, p] of Object.entries(next)) positions.set(id, { x: p.x, y: p.y });
-		},
+		// Topic snapshots (redesign 2026-10-27) — the last one wins.
+		readTopics: () => topics.at(-1) ?? null,
+		appendTopics: (t: TopicSnapshot) => void topics.push(t),
 		// The destructive seam (wave 6 session deletion) — mirrors the real
 		// store: replace the provided ledgers' full contents.
 		rewriteLedgers: (next) => {
@@ -555,14 +554,14 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			graphStore: ledgers,
 			extractor,
 			auditor,
-			providerKeyMissing: (provider, tier) => {
+			providerNotConnected: (provider, tier) => {
 				seen.push([provider, tier]);
-				return providerKeyMissing(provider, [tier]);
+				return providerNotConnected(provider, [tier]);
 			},
 		});
 		await assert.rejects(pipeline.runExtraction(chatId), (err: unknown) => {
-			assert.ok(err instanceof ProviderKeyMissingError);
-			assert.equal(err.envelope.code, "provider_key_missing");
+			assert.ok(err instanceof ProviderNotConnectedError);
+			assert.equal(err.envelope.code, "provider_not_connected");
 			assert.equal(err.envelope.provider, extractor.model.provider, "the provider of the keyless engine");
 			assert.deepEqual(err.envelope.slots, ["cheap"], "extractor + auditor are the cheap tier");
 			return true;
@@ -582,10 +581,10 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			graphStore: ledgers,
 			extractor: fauxEngine([]),
 			auditor: fauxEngine([]),
-			providerKeyMissing: (provider, tier) => (calls++ < 1 ? null : providerKeyMissing(provider, [tier])),
+			providerNotConnected: (provider, tier) => (calls++ < 1 ? null : providerNotConnected(provider, [tier])),
 		});
 		await assert.rejects(pipeline.runExtraction(chatId), (err: unknown) => {
-			assert.ok(err instanceof ProviderKeyMissingError, "the auditor's refusal surfaces after the extractor passed");
+			assert.ok(err instanceof ProviderNotConnectedError, "the auditor's refusal surfaces after the extractor passed");
 			return true;
 		});
 		assert.equal(calls, 2, "both stages were checked, in order");
@@ -2360,7 +2359,7 @@ describe("notes import completion and retry reliability", () => {
 		assert.deepEqual(await make(ledgers, submitModel("submit_findings", { propositions: [], chains: [] })).importNotes(input), { nodes: 0, chains: 0 });
 		assert.deepEqual(await make(ledgers).importNotes({ ...input, text: " \n" }), { nodes: 0, chains: 0 });
 		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers }).importNotes({ ...input, text: "" }), ModelsNotConfiguredError);
-		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) }).importNotes(input), ProviderKeyMissingError);
+		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerNotConnected: () => providerNotConnected("openai", ["cheap"]) }).importNotes(input), ProviderNotConnectedError);
 	});
 
 	it("isolates an ordinary failed chunk, reports partial, and keeps earlier/later merges and usage", async () => {
@@ -2492,14 +2491,12 @@ describe("notes import completion and retry reliability", () => {
 		assert.equal(ledgers.readSources()[0]!.extractions?.length, 1);
 	});
 
-	for (const seam of ["layout", "usage"] as const) it(`a post-merge ${seam} failure is not false success and reports committed stats`, async () => {
+	it("a post-merge usage failure is not false success and reports committed stats", async () => {
 		const ledgers = memoryLedgers();
 		const originalUsage = ledgers.appendSourceUsage;
 		let failed = false;
 		const broken: GraphStore = { ...ledgers,
-			...(seam === "layout" ? { writePositions: () => { throw new Error("synthetic layout failure"); } } : {
-				appendSourceUsage: (id, entry) => { if (!failed) { failed = true; throw new Error("synthetic usage failure"); } originalUsage(id, entry); },
-			}),
+			appendSourceUsage: (id, entry) => { if (!failed) { failed = true; throw new Error("synthetic usage failure"); } originalUsage(id, entry); },
 		};
 		await assert.rejects(make(broken).importNotes(input), incomplete("failed", 1));
 		assert.equal(ledgers.readNodes().length, 1);
