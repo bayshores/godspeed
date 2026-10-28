@@ -2,14 +2,12 @@ import { agentCore } from "./engine-load.ts";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import type { Usage } from "@earendil-works/pi-ai";
-import { PATHS } from "../config.ts";
 import { APP_IDENTITY, agentEngine, type PiEngine } from "./models.ts";
 import { effectivePromptSegments } from "./prompt-segments.ts";
 import {
 	askUserQuestionTool,
 	createProberTools,
 	createTeacherTools,
-	type ProbeDoneContext,
 	type ProberToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
@@ -46,7 +44,7 @@ import { toLlmMessages, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
  *  composes ONLY its own directory — see prompt-segments.ts. */
-export type AgentKind = "prober" | "teacher" | "practice";
+type AgentKind = "prober" | "teacher" | "practice";
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments

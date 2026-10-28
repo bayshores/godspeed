@@ -57,7 +57,7 @@ function firstTextParts(parts: readonly LhViewPart[]): Set<string> {
 	return out;
 }
 
-export interface MessageRowProps {
+interface MessageRowProps {
 	message: LhViewMessage;
 	/** The message's position — arrival slots and the step-boundary rule. */
 	index: number;
@@ -67,14 +67,16 @@ export interface MessageRowProps {
 	streamingLast: boolean;
 	arrive: Arrive;
 	onOpenPlan: () => void;
+	/** The newest teacher message: Halley sits in the margin beside it. */
+	halleySlot?: boolean;
 }
 
 /**
- * ONE transcript row (redesign, Phase 7): memoized, so while a reply
+ * ONE transcript row: memoized, so while a reply
  * streams only the message being written redraws — every other row keeps
  * its previous message object (reuseUnchangedMessages) and skips.
  */
-export const MessageRow = memo(function MessageRow({ message: m, index: mi, teachSeam, streamingLast, arrive, onOpenPlan }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({ message: m, index: mi, teachSeam, streamingLast, arrive, onOpenPlan, halleySlot = false }: MessageRowProps) {
 	if (m.role === "user" && isSubagentSteer(m)) {
 		// Sub-agent delivery: no bubble — the artifact card sits in the column.
 		return (
@@ -121,7 +123,10 @@ export const MessageRow = memo(function MessageRow({ message: m, index: mi, teac
 	return (
 		<Fragment>
 			{seamStep === -1 && <PhaseDivider phase="teach" />}
-			<Message from="assistant" className="max-w-full">
+			<Message from="assistant" className="relative max-w-full">
+				{/* Halley's spot: in the 52px margin, 8px from the column's edge,
+				    centered on the first line (17/1.6). */}
+				{halleySlot && <span data-halley-slot="" aria-hidden className="pointer-events-none absolute top-[-4px] -left-11 size-9" />}
 				<MessageContent className="w-full">
 				{m.parts.map((part, pi) => (
 					<AssistantPart

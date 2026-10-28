@@ -6,26 +6,29 @@
   </picture>
 </p>
 
-<p align="center"><strong>An agent harness for learning, taught by the AI you already pay for.</strong></p>
+<p align="center"><strong>A free, open-source AI tutor for your classes, taught by the AI you already pay for.</strong></p>
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://learnatgodspeed.com/">Website</a> ·
   <a href="#whats-different-from-learnharness">What's different</a> ·
   <a href="#outside-agents-mcp">Outside agents</a> ·
   <a href="docs/development.md">Docs</a> ·
   <a href="https://github.com/bayshores/godspeed/issues">Issues</a>
 </p>
 
-godspeed is a fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist. The teaching method is the same: measure what you know, plan a path to your goal, teach one reasoning step at a time, then practice. The fork changes who does the teaching and what you study with it. Claude Code, Codex or any MCP app can be your teacher on your own plan, and your courses get their own files, graphs, exams and progress.
+godspeed is a study app for students and self-learners. Claude Code, Codex or any MCP app becomes your tutor: it checks what you already know, plans a path to your goal or exam, teaches one step at a time, then quizzes you. Every class gets its own lessons, files (PDFs, notes, lecture recordings), knowledge graph and exam prep. It runs on Mac, Windows and Linux, and needs no API keys.
 
-![A godspeed lesson: the plan step bar on top, the reading column on the left, and the Your turn panel on the right](docs/design/exports/lesson.png)
+godspeed is a fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist, and keeps its teaching method. The fork changes who teaches (an agent you already use) and adds classes, files, graphs and exams.
+
+![The old LearnHarness lesson and graph turning into the new godspeed lesson and topic graph as a before/after line slides across](docs/assets/learnharness-to-godspeed.gif)
 
 ## What's different from LearnHarness
 
 | | LearnHarness | godspeed |
 |---|---|---|
-| **Who teaches** | Models from 30+ providers, through your API keys | An agent you already use: Claude Code, Codex, or any MCP app |
-| **API keys** | Required | None. There is nowhere to paste one |
+| **Who teaches** | Models from 30+ providers, through your API keys or a ChatGPT sign-in | An agent you already use: Claude Code, Codex, or any MCP app |
+| **API keys and sign-ins** | An API key, or sign in with ChatGPT. Agents that can't be signed into, like Claude Code, are left out | Neither. godspeed is an MCP server, so there is no key to paste and no account to sign in to |
 | **Organization** | One graph for everything | Classes, each with its own lessons, knowledge graph, files and exams |
 | **Course files** | Import notes | Add PDFs, notes, transcripts and recordings (transcribed locally with whisper.cpp), or link a folder that's rescanned every minute |
 | **Graph** | A canvas of individual facts | A topic map. The AI groups facts into topics, colors each by how often you get it right, and draws arrows for "learn this first" |

@@ -7,7 +7,7 @@ import { resolveSourcePath } from "../tools/fs-shared.ts";
 import { agentEngine, type PiEngine, type ThinkingLevel } from "../models.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
+import { pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -62,7 +62,7 @@ const RENDER_BATCH_CAP = 6;
 /** Extract output ceiling — narrow the spec instead of dumping a book. */
 const EXTRACT_CAP = 24_000;
 
-export interface PdfReaderOptions {
+interface PdfReaderOptions {
 	engine?: PiEngine;
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
@@ -73,7 +73,7 @@ export interface PdfReaderOptions {
 	chatId?: string;
 }
 
-export interface PdfReaderInput extends PdfToolInput {}
+interface PdfReaderInput extends PdfToolInput {}
 
 /** The wire declarations (pi-ai Tool, TypeBox parameters). This loop owns
  *  execution itself — pdf_info/pdf_extract run via the plain pdfInfoText/

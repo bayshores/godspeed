@@ -1,21 +1,21 @@
 /**
- * Server-side observability surface — the barrel-approved exports the
- * transport layer (src/app/api/*) reads for background-process status.
+ * Server-side observability surface — what the transport layer
+ * (src/app/api/*) reads for background-process status.
  *
- * THE ACTIVITY FEED (2026-09 observability design): the bottom-right dock is
+ * THE ACTIVITY FEED: the bottom-right dock is
  * visible in every view, so it needs the complete running-process picture —
  * sub-agent jobs across ALL chats (not just the open one) plus the global
- * extraction runs — in one poll. The dock is BACKGROUND PROCESSES ONLY
- * (user decision, 2026-09-11): teaching sessions already have their own
- * observability, so in-flight teacher turns are deliberately NOT in the
- * feed. /api/jobs stays chat-scoped untouched: it is the transcript
+ * extraction runs — in one poll. The dock is BACKGROUND PROCESSES ONLY:
+ * teaching sessions already have their own observability, so in-flight
+ * teacher turns are deliberately NOT in the feed. /api/jobs stays
+ * chat-scoped: it is the transcript
  * machinery's poll and carries turnInFlight for the re-attach seam
  * (chat-transport); the dock is a different consumer with a different
  * shape, served here. Single sources of truth are unchanged: the job
  * store and the pipeline registry — this file only composes them.
  *
  * The extraction side of the dock's controls also surfaces here:
- * abortExtraction (true mid-run cancellation, user-decided) is exported
+ * abortExtraction (true mid-run cancellation) is exported
  * from the pipeline's module for the abort route to call.
  */
 
@@ -27,27 +27,27 @@ import { listJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
-export { abortExtraction, extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction.ts";
+export { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 export { chatStore } from "../store/chats.ts";
 
 /** A running sub-agent job, joined with its chat's title for the dock.
- *  contextLimit (context-meter amendment, owner 2026-09-23): the model's
+ *  contextLimit: the model's
  *  live catalog limit, resolved SERVER-SIDE from pi's catalog — the dock
  *  reads it off the feed instead of any client-side table. Null when the
  *  model is missing from the catalog (the blob then renders no context
  *  line — never a fake window). */
-export interface ActivityJob extends JobRecord {
+interface ActivityJob extends JobRecord {
 	costUsd: number | null;
 	title: string;
 	contextLimit: number | null;
 }
 
 /** One extraction-pipeline JOB (title joined), oldest first. Per-chunk
- *  jobs (owner, 2026-09-28): a multi-chunk source owns SEVERAL rows — id
+ *  jobs: a multi-chunk source owns SEVERAL rows — id
  *  is the unique job key (source id, or "src#i"), chatId stays the SOURCE
  *  id (abort + chat links are source-scoped), and the title carries the
  *  "· i/N" part suffix. */
-export interface ActivityExtraction {
+interface ActivityExtraction {
 	id: string;
 	chatId: string;
 	part?: { i: number; n: number };
@@ -56,19 +56,32 @@ export interface ActivityExtraction {
 	startedAt: number;
 }
 
+/** A job that ended with an error lately (Halley's @_@ and the panel's
+ *  error line). */
+interface ActivityFailedJob {
+	id: string;
+	kind: JobRecord["kind"];
+	chatId: string;
+	title: string;
+	error: string;
+	/** When it failed (the job's last update, ISO). */
+	at: string;
+}
+
+/** Failed jobs stay in the feed this long. */
+const FAILED_JOB_WINDOW_MS = 10 * 60_000;
+
 /** The dock's whole world in one payload: every running process, every view.
  *  Jobs are RUNNING-ONLY — finished jobs belong to their chat's transcript;
  *  the blob disappears when the process ends. Costs are joined here through
- *  the server-side Pi pricing adapter; clients never reconstruct rates. */
-/** The dock's whole world + the graph's version stamp (wave 6 session
- *  deletion): the payload carries graphRevision (max mtime across the
- *  graph data files — see server/graph.ts) so any view can detect "the
- *  graph changed underneath me" (a merge landed, a deletion purged) and
- *  refetch clusters/layout. Reads never move it; the DELETE response
- *  returns the same stamp. */
-export function activityFeed(): {
+ *  the server-side Pi pricing adapter; clients never reconstruct rates.
+ *  graphRevision (max mtime across the graph data files — see
+ *  server/graph.ts) lets any view detect "the graph changed underneath me"
+ *  and refetch. Reads never move it. */
+export function activityFeed(now = Date.now()): {
 	jobs: ActivityJob[];
 	extractions: ActivityExtraction[];
+	failed: ActivityFailedJob[];
 	graphRevision: number;
 } {
 	const chats = chatStore.listChats();
@@ -76,8 +89,12 @@ export function activityFeed(): {
 	const agentWindow = agentModel().contextWindow;
 	const agentModelId = `${agentModel().provider}:${agentModel().id}`;
 	const jobs: ActivityJob[] = [];
+	const failed: ActivityFailedJob[] = [];
 	for (const chat of chats) {
 		for (const job of listJobs(chat.id)) {
+			if (job.status === "error" && now - Date.parse(job.updatedAt) < FAILED_JOB_WINDOW_MS) {
+				failed.push({ id: job.id, kind: job.kind, chatId: job.chatId, title: chat.title ?? chat.id, error: job.error?.trim() || "Something went wrong", at: job.updatedAt });
+			}
 			if (job.status === "running") {
 				jobs.push({
 					...job,
@@ -106,6 +123,7 @@ export function activityFeed(): {
 	return {
 		jobs,
 		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
+		failed: failed.sort((a, b) => b.at.localeCompare(a.at)),
 		graphRevision: graphRevision(),
 	};
 }

@@ -14,7 +14,7 @@ import { ArrivalRow, type Arrive } from "./arrivals";
 import { MessageRow } from "./message-row";
 
 /**
- * THE READING PANE (redesign, lesson layout B): the lesson as one
+ * THE READING PANE: the lesson as one
  * document in a 640px column at the left of the pane — teacher text at
  * 17/1.6 with CMU headings (.lh-reading in globals.css), answered cards
  * inline. Each message is a memoized row, so streaming redraws only the
@@ -47,6 +47,7 @@ export function ReadingPane({
 	scrollContextRef: RefObject<StickToBottomContext | null>;
 }) {
 	const last = messages.length - 1;
+	const newestTeacher = messages.findLastIndex((m) => m.role === "assistant" && m.parts.length > 0);
 	return (
 		<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 			<SessionMessageNavigation />
@@ -66,6 +67,7 @@ export function ReadingPane({
 							streamingLast={status === "streaming" && mi === last}
 							arrive={arrive}
 							onOpenPlan={onOpenPlan}
+							halleySlot={mi === newestTeacher}
 						/>
 					))}
 					{/* Compaction holds the model gate: a visible session-wide state,

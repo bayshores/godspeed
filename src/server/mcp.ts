@@ -4,16 +4,15 @@
  * guarded by a bearer token (data/mcp-token — always present, shown in
  * Settings → Outside agents).
  *
- * Two kinds of tools:
+ * Three kinds of tools:
  *  - THE WORK LOOP (wait_for_work / respond): every lesson turn, helper
  *    job, and graph-fact run parks its model request in agent-bridge.ts;
  *    the agent takes it, answers it, repeats.
  *  - DIRECT ACCESS: list/read lessons, search the knowledge graph, import
  *    notes, start a lesson.
- *  - CLASSES (classes wave, owner-approved 2026-10-26): agents set up the
- *    learner's classes — create/edit/archive, add files, link folders,
- *    read them, start lessons inside them. Deleting a class is app-only
- *    on purpose (owner ruling): no tool here can wipe a class.
+ *  - CLASSES: agents set up the learner's classes — create/edit/archive,
+ *    add files, link folders, read them, start lessons inside them.
+ *    Deleting a class is app-only on purpose: no tool here can wipe a class.
  */
 import { timingSafeEqual } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -38,20 +37,22 @@ import { ensureMcpToken, writeNewMcpToken } from "../store/mcp-token.ts";
 import { extraction, handleChatInput } from "./chat-handler.ts";
 import { graphStoreFor, stores } from "./stores.ts";
 import {
-	addClassExam,
+	addClassDeadline,
 	addCopiedFile,
 	addFileFromPath,
 	classFilePath,
 	createClass,
 	linkFolder,
-	removeClassExam,
+	removeClassDeadline,
 	removeFile,
 	setFileKind,
 	unlinkFolder,
 	updateClass,
-	updateClassExam,
+	updateClassDeadline,
 } from "./classes.ts";
+import { localToday } from "./progress.ts";
 import { createLesson } from "./lessons.ts";
+import { recordAgentAction, type AgentActionInput } from "./agent-actions.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 
@@ -70,14 +71,12 @@ The work loop:
 
 Keep looping until the user tells you to stop. Never invent tool names; use only the tools listed in the work item. The learner never sees text you write outside respond.
 
-Classes: the learner can organize learning by class (a university course). Each class has its own lessons, its own knowledge graph, a description, and files. A file is either "study" material (notes, readings, transcripts, recordings: godspeed turns it into graph facts) or "info" (syllabus, assignments, logistics: the teacher can read it, it never becomes facts). A class can also link a folder on the learner's computer; new files there are added as study material automatically. A class can also have exams (name, date, and which of its files each exam covers): add them with add_class_exam, fix them with update_class_exam / remove_class_exam. Use list_classes / read_class to see them, create_class / update_class / add_class_file / set_class_file_kind / link_class_folder to set them up, and start_lesson with class_id to teach inside one. Lessons without a class live in "No class". Classes can only be deleted in the godspeed window.`;
+Classes: the learner can organize learning by class (a university course). Each class has its own lessons, its own knowledge graph, a description, and files. A file is either "study" material (notes, readings, transcripts, recordings: godspeed turns it into graph facts) or "info" (syllabus, assignments, logistics: the teacher can read it, it never becomes facts). A class can also link a folder on the learner's computer; new files there are added as study material automatically. A class can also have deadlines: exams, homework, quizzes and projects, each with a date, an optional time, and the class files it covers. Add them with add_class_deadline, and fix them, tick them done or remove them with update_class_deadline / remove_class_deadline. Take them from the syllabus or course info; when a date, time or the covered files aren't clear, ask the learner instead of guessing. Use list_classes / read_class to see them, create_class / update_class / add_class_file / set_class_file_kind / link_class_folder to set them up, and start_lesson with class_id to teach inside one. Lessons without a class live in "No class". Classes can only be deleted in the godspeed window.`;
 
 // ─── Class arguments ────────────────────────────────────────────────────────
 
-/** A tool's class_id argument: absent / "none" = No class; otherwise the
- *  class must exist. A string = the error to report. */
-/** A tool's class_id argument, checked: the scope, or the refusal text.
- *  (A class id is itself a string, so the two are kept apart.) */
+/** A tool's class_id argument, checked: absent / "none" = No class;
+ *  otherwise the class must exist. Returns the scope or the refusal text. */
 function classArg(classId: string | undefined): { scope: ClassScope } | { error: string } {
 	const scope = parseClassScope(classId);
 	if (scope === undefined) return { error: `"${classId}" is not a class id. Use list_classes.` };
@@ -124,6 +123,23 @@ function refuse(req: Request): Response | null {
 }
 
 // ─── Tool helpers ───────────────────────────────────────────────────────────
+
+/** Tell the window what the agent just changed (Halley). Never fails a tool. */
+function act(input: AgentActionInput): void {
+	try {
+		recordAgentAction({ ...input, agent: agentName() ?? undefined });
+	} catch (err) {
+		console.error("[mcp] agent-action failed:", err);
+	}
+}
+
+function deadlineName(classId: string, deadlineId: string): string {
+	return stores.classStore.getClass(classId)?.deadlines?.find((d) => d.id === deadlineId)?.name ?? "a deadline";
+}
+
+function folderName(path: string | undefined): string {
+	return path?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "a folder";
+}
 
 function result(value: unknown) {
 	return { content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] };
@@ -206,6 +222,8 @@ function buildServer(): McpServer {
 		async ({ work_id, text, tool_calls, wait_seconds }) => {
 			const answered = respondToWork(work_id, { text, toolCalls: tool_calls as { name: string; arguments: Record<string, never> }[] | undefined });
 			if (!answered.ok) return failure(answered.error);
+			const lesson = stores.chatStore.getChat(answered.conversation);
+			if (lesson) act({ label: `Replying in ${lesson.title}`, classId: lesson.classId ?? null, target: { kind: "lesson", id: lesson.id }, page: `/chat/${lesson.id}` });
 			const next = await waitForWork(Math.min(wait_seconds ?? 30, MAX_WAIT_S) * 1000, { conversation: answered.conversation });
 			if (next) return workResult(next);
 			const chat = stores.chatStore.getChat(answered.conversation);
@@ -326,8 +344,10 @@ function buildServer(): McpServer {
 				}
 				const added = addCopiedFile(scope, fileName, new TextEncoder().encode(text), "study");
 				if (!added.ok) return failure(added.error);
+				act({ label: `Reading ${fileName}`, classId: scope, target: { kind: "file", id: added.value.id }, page: "/class/files" });
 				return result({ status: "started", fileId: added.value.id, note: "Import started. Check progress with read_class." });
 			}
+			act({ label: `Reading ${name}`, classId: null, target: null, page: "/graph" });
 			extraction.importNotes({ filePath: name, text }).catch((err: unknown) => {
 				console.error(`[mcp] import of ${name} failed:`, err);
 			});
@@ -358,6 +378,7 @@ function buildServer(): McpServer {
 			});
 			if (!created.ok) return failure(created.error);
 			const chat = created.chat;
+			act({ label: `Starting ${chat.title}`, classId: scope, target: { kind: "lesson", id: chat.id }, page: `/chat/${chat.id}` });
 			const started = await handleChatInput(chat.id, { type: "text", text: topic });
 			if (!started.ok) {
 				const body = await started.text();
@@ -371,7 +392,15 @@ function buildServer(): McpServer {
 	return server;
 }
 
-/** A class as agents see it: summary, files with paths and states, lessons. */
+/** This computer's date and time, "YYYY-MM-DD HH:MM" (deadlines are in
+ *  the same local wall clock). */
+function localNow(now = new Date()): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${localToday(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/** A class as agents see it: summary, files with paths and states,
+ *  deadlines, lessons. */
 function classView(classId: string) {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return null;
@@ -390,11 +419,15 @@ function classView(classId: string) {
 			...(f.error ? { error: f.error } : {}),
 			path: classFilePath(record, f),
 		})),
-		exams: (record.exams ?? []).map((e) => ({
-			id: e.id,
-			name: e.name,
-			date: e.date,
-			files: e.fileIds.map((id) => ({ id, name: record.files.find((f) => f.id === id)?.name ?? id })),
+		today: localNow(),
+		deadlines: (record.deadlines ?? []).map((d) => ({
+			id: d.id,
+			kind: d.kind,
+			name: d.name,
+			date: d.date,
+			...(d.time !== undefined ? { time: d.time } : {}),
+			done: d.done,
+			files: d.fileIds.map((id) => ({ id, name: record.files.find((f) => f.id === id)?.name ?? id })),
 		})),
 		lessons: stores.chatStore
 			.listChats()
@@ -406,6 +439,8 @@ function classView(classId: string) {
 const FILE_KIND = z
 	.enum(["study", "info"])
 	.describe('"study" = study material turned into graph facts (notes, readings, transcripts, recordings); "info" = course info the teacher can read but that never becomes facts (syllabus, assignments, logistics).');
+
+const DEADLINE_KIND = z.enum(["exam", "homework", "quiz", "project"]).describe("What the deadline is.");
 
 function registerClassTools(server: McpServer): void {
 	server.registerTool(
@@ -435,7 +470,7 @@ function registerClassTools(server: McpServer): void {
 		"read_class",
 		{
 			title: "Read a class",
-			description: "Read one class: its description, its files (kind, status, path on disk), its exams (date and the files each covers), and its lessons.",
+			description: "Read one class: its description, its files (kind, status, path on disk), its deadlines (kind, date, time, done, and the files each covers), its lessons, and today's local date and time.",
 			inputSchema: { class_id: z.string() },
 			annotations: { readOnlyHint: true },
 		},
@@ -449,13 +484,17 @@ function registerClassTools(server: McpServer): void {
 		"create_class",
 		{
 			title: "Create a class",
-			description: "Create a class for a course the learner is taking. The description is shown to the teacher in every lesson of the class: level, textbook, the professor's notation, what exams look like.",
+			description: "Create a class for a course the learner is taking. The description is shown to the teacher in every lesson of the class: level, textbook, the professor's notation, what exams and assignments look like. Add the class's deadlines with add_class_deadline.",
 			inputSchema: {
 				name: z.string().min(1).describe('The course, e.g. "MATH 20C – Calculus III".'),
 				description: z.string().optional().describe("What the teacher should know about the course, in the learner's terms."),
 			},
 		},
-		async ({ name, description }) => result({ class: classView(createClass({ name, description }).id) }),
+		async ({ name, description }) => {
+			const created = createClass({ name, description });
+			act({ label: `Creating ${created.name}`, classId: created.id, target: { kind: "class", id: created.id }, page: "/class" });
+			return result({ class: classView(created.id) });
+		},
 	);
 
 	server.registerTool(
@@ -472,7 +511,11 @@ function registerClassTools(server: McpServer): void {
 		},
 		async ({ class_id, name, description, archived }) => {
 			const outcome = updateClass(class_id, { name, description, archived });
-			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			const cls = stores.classStore.getClass(class_id);
+			const verb = archived === true ? "Archiving" : archived === false ? "Unarchiving" : "Updating";
+			act({ label: `${verb} ${cls?.name ?? "a class"}`, classId: class_id, target: { kind: "class", id: class_id }, page: "/class" });
+			return result({ class: classView(class_id) });
 		},
 	);
 
@@ -489,7 +532,9 @@ function registerClassTools(server: McpServer): void {
 		},
 		async ({ class_id, path, kind }) => {
 			const outcome = addFileFromPath(class_id, path, kind);
-			return outcome.ok ? result({ file: outcome.value, note: "Added. Check progress with read_class." }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Adding ${outcome.value.name}`, classId: class_id, target: { kind: "file", id: outcome.value.id }, page: "/class/files" });
+			return result({ file: outcome.value, note: "Added. Check progress with read_class." });
 		},
 	);
 
@@ -502,61 +547,82 @@ function registerClassTools(server: McpServer): void {
 		},
 		async ({ class_id, file_id, kind }) => {
 			const outcome = setFileKind(class_id, file_id, kind);
-			return outcome.ok ? result({ file: outcome.value }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Marking ${outcome.value.name} as ${kind === "study" ? "study material" : "course info"}`, classId: class_id, target: { kind: "file", id: file_id }, page: "/class/files" });
+			return result({ file: outcome.value });
 		},
 	);
 
 	server.registerTool(
-		"add_class_exam",
+		"add_class_deadline",
 		{
-			title: "Add an exam to a class",
-			description: "Add an exam to a class: its name, its date, and which of the class's files (lecture notes, readings) it covers. godspeed uses this to show the learner what to work on before the exam. Take the dates and the covered lectures from the syllabus; file ids come from read_class.",
+			title: "Add a deadline to a class",
+			description:
+				"Add a deadline to a class: an exam, homework, quiz or project, with its date, its time if it has one, and which of the class's files (lecture notes, readings) it covers. godspeed uses this to show the learner what is due and what to work on first. Take the deadlines, their dates and times, and the covered lectures from the syllabus or course info; file ids come from read_class. If a date, a time or the covered files aren't clear, ask the learner instead of guessing.",
 			inputSchema: {
 				class_id: z.string(),
-				name: z.string().min(1).describe('e.g. "Midterm 1", "Final".'),
-				date: z.string().describe("The exam day as YYYY-MM-DD."),
-				file_ids: z.array(z.string()).optional().describe("Ids of the class files the exam covers (from read_class)."),
+				kind: DEADLINE_KIND,
+				name: z.string().min(1).describe('e.g. "Midterm 1", "Homework 5".'),
+				date: z.string().describe("The due day as YYYY-MM-DD."),
+				time: z.string().optional().describe('The due time as 24-hour "HH:MM" on this computer\'s clock. Leave it out when there is none (it then counts as due at the end of the day).'),
+				file_ids: z.array(z.string()).optional().describe("Ids of the class files it covers (from read_class)."),
 			},
 		},
-		async ({ class_id, name, date, file_ids }) => {
-			const outcome = addClassExam(class_id, { name, date, ...(file_ids ? { fileIds: file_ids } : {}) });
-			return outcome.ok ? result({ exam: outcome.value }) : failure(outcome.error);
+		async ({ class_id, kind, name, date, time, file_ids }) => {
+			const outcome = addClassDeadline(class_id, { kind, name, date, ...(time !== undefined ? { time } : {}), ...(file_ids ? { fileIds: file_ids } : {}) });
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Adding ${outcome.value.name}`, classId: class_id, target: { kind: "deadline", id: outcome.value.id }, page: "/" });
+			return result({ deadline: outcome.value });
 		},
 	);
 
 	server.registerTool(
-		"update_class_exam",
+		"update_class_deadline",
 		{
-			title: "Update a class exam",
-			description: "Change an exam's name, date, or covered files. file_ids replaces the whole list.",
+			title: "Update a class deadline",
+			description:
+				"Change a deadline's kind, name, date, time or covered files, or tick it done (done: true) or not done (done: false). file_ids replaces the whole list; time: null removes the time. Ask the learner instead of guessing when a change isn't clear.",
 			inputSchema: {
 				class_id: z.string(),
-				exam_id: z.string(),
+				deadline_id: z.string(),
+				kind: DEADLINE_KIND.optional(),
 				name: z.string().min(1).optional(),
 				date: z.string().optional().describe("YYYY-MM-DD."),
+				time: z.string().nullable().optional().describe('24-hour "HH:MM", or null to remove the time.'),
 				file_ids: z.array(z.string()).optional(),
+				done: z.boolean().optional(),
 			},
 		},
-		async ({ class_id, exam_id, name, date, file_ids }) => {
-			const outcome = updateClassExam(class_id, exam_id, {
+		async ({ class_id, deadline_id, kind, name, date, time, file_ids, done }) => {
+			const outcome = updateClassDeadline(class_id, deadline_id, {
+				...(kind !== undefined ? { kind } : {}),
 				...(name !== undefined ? { name } : {}),
 				...(date !== undefined ? { date } : {}),
+				...(time !== undefined ? { time } : {}),
 				...(file_ids !== undefined ? { fileIds: file_ids } : {}),
+				...(done !== undefined ? { done } : {}),
 			});
-			return outcome.ok ? result({ exam: outcome.value }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			const moved = (date !== undefined || time !== undefined) && kind === undefined && name === undefined && file_ids === undefined && done === undefined;
+			const label = done === true ? `Marking ${outcome.value.name} done` : done === false ? `Marking ${outcome.value.name} not done` : `${moved ? "Moving" : "Changing"} ${outcome.value.name}`;
+			act({ label, classId: class_id, target: { kind: "deadline", id: deadline_id }, page: "/" });
+			return result({ deadline: outcome.value });
 		},
 	);
 
 	server.registerTool(
-		"remove_class_exam",
+		"remove_class_deadline",
 		{
-			title: "Remove a class exam",
-			description: "Remove one exam from a class (its files and facts are not touched).",
-			inputSchema: { class_id: z.string(), exam_id: z.string() },
+			title: "Remove a class deadline",
+			description: "Remove one deadline from a class (its files and facts are not touched).",
+			inputSchema: { class_id: z.string(), deadline_id: z.string() },
 		},
-		async ({ class_id, exam_id }) => {
-			const outcome = removeClassExam(class_id, exam_id);
-			return outcome.ok ? result({ removed: exam_id }) : failure(outcome.error);
+		async ({ class_id, deadline_id }) => {
+			const removedName = deadlineName(class_id, deadline_id);
+			const outcome = removeClassDeadline(class_id, deadline_id);
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Removing ${removedName}`, classId: class_id, target: { kind: "deadline", id: deadline_id }, page: "/", removed: true });
+			return result({ removed: deadline_id });
 		},
 	);
 
@@ -569,7 +635,9 @@ function registerClassTools(server: McpServer): void {
 		},
 		async ({ class_id, path }) => {
 			const outcome = linkFolder(class_id, path);
-			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Linking ${folderName(path)}`, classId: class_id, target: { kind: "class", id: class_id }, page: "/class/files" });
+			return result({ class: classView(class_id) });
 		},
 	);
 
@@ -581,8 +649,11 @@ function registerClassTools(server: McpServer): void {
 			inputSchema: { class_id: z.string() },
 		},
 		async ({ class_id }) => {
+			const before = stores.classStore.getClass(class_id)?.linkedFolder;
 			const outcome = unlinkFolder(class_id);
-			return outcome.ok ? result({ class: classView(class_id) }) : failure(outcome.error);
+			if (!outcome.ok) return failure(outcome.error);
+			act({ label: `Unlinking ${folderName(before)}`, classId: class_id, target: { kind: "class", id: class_id }, page: "/class/files" });
+			return result({ class: classView(class_id) });
 		},
 	);
 }

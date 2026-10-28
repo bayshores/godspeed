@@ -1,5 +1,6 @@
 import { DumbbellIcon, SearchIcon } from "lucide-react";
 import { SidebarToggle } from "@/components/sidebar";
+import { FollowChip } from "@/components/halley/follow-chip";
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
 import { kbdEventForAction, type PlanStepBar } from "@/core";
@@ -8,7 +9,7 @@ import { StepBar } from "./step-bar";
 import type { useTitleRename } from "./use-title-rename";
 
 /**
- * THE LESSON TOP BAR (redesign, lesson layout B): a 56px window-drag band
+ * THE LESSON TOP BAR: a 56px window-drag band
  * over the reading pane and the Your-turn panel.
  * - Teaching with a plan: the plan step bar.
  * - Practice: the lesson name, one block per problem and "2 of 3 solved".
@@ -46,6 +47,7 @@ export function LessonTopBar({
 		>
 			<div className="flex min-w-0 flex-1 items-center gap-3">
 				<SidebarToggle />
+				<FollowChip />
 				{renaming ? (
 					<RenameInput rename={rename} />
 				) : kind === "practice" ? (

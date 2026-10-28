@@ -1,12 +1,10 @@
 import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { Type, type Static, type TSchema } from "typebox";
-import { toToolResult } from "../tool-execute.ts";
+import { Type, type Static } from "typebox";
 import type { ModelRole } from "../../config.ts";
 import { FACTORY_SETTINGS } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
-import { runSubagent } from "./pi-run.ts";
 import { withBgLlmSlot } from "./bg-llm-semaphore.ts";
 import type {
 	AuditVerdicts,
@@ -257,7 +255,6 @@ const auditSchema = Type.Object({
 // stay exactly as they were): one base findings type for both doors,
 // the anchor riding as an optional field.
 type NotesFindings = SessionFindings;
-type NotesAuditResult = AuditVerdicts;
 
 // ── the submit seam (owner, 2026-09-28; redesigned 2026-09-30) ──
 //
@@ -611,7 +608,7 @@ export type ExtractionPhase = "queued" | "extracting" | "waiting" | "auditing" |
 
 /** One in-flight pipeline run. Module-level: one process, one registry.
  *  Exported for the status payload's consumer typing (the dock). */
-export interface RunningExtraction {
+interface RunningExtraction {
 	/** The SOURCE id (chat id / notes src id) — the payload's identity and
 	 *  the abort key. The registry KEY adds "#i" for chunk jobs (a
 	 *  multi-chunk source owns several entries); this field stays the
@@ -719,7 +716,7 @@ export function abortExtraction(chatId: string): boolean {
 }
 // ─── the pipeline ───────────────────────────────────────────────────────────
 
-export interface ExtractionModels {
+interface ExtractionModels {
 	/** Test seam: a scripted engine per stage — checked FIRST, ahead of the
 	 *  engineFor chain (production wires no direct values). */
 	extractor?: PiEngine;
@@ -739,7 +736,7 @@ export class NoEngineError extends Error {
 	}
 }
 
-export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -802,7 +799,7 @@ export interface ExtractionPipeline {
  *  (the money channel's capture shape, contracts/chat.ts). Exported for
  *  the cluster namer — the same capture shape (2026-09 graph cost
  *  metrics wave). Module scope: no closure deps, pure projection. */
-export function callUsage(usage: Usage): CallUsage {
+function callUsage(usage: Usage): CallUsage {
 	return {
 		inputTokens: usage.input,
 		outputTokens: usage.output,

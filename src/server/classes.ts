@@ -1,5 +1,5 @@
 /**
- * CLASS ORCHESTRATION (classes wave, owner-approved 2026-10-26).
+ * CLASS ORCHESTRATION.
  *
  * The cross-store choreography behind every class action: the routes
  * (src/app/api/classes/*), the MCP tools, and the folder scanner all come
@@ -10,10 +10,10 @@
  *  - add, re-kind, retry, remove files; link / unlink a folder
  *  - the FILE PIPELINE: file → text (class-files.ts, transcribe.ts) → the
  *    existing notes pipeline into THE CLASS'S OWN graph. "study" files
- *    become facts; "info" files never do (owner ruling: per-file choice).
+ *    become facts; "info" files never do.
  *    A changed file rebuilds its facts; a removed one loses them.
- *  - the linked-folder scan: new files are added as study material
- *    (owner ruling: auto-add), every 60 s while the app runs
+ *  - the linked-folder scan: new files are added as study material,
+ *    every 60 s while the app runs
  *  - moving a lesson between classes (its facts leave the old graph and
  *    are rebuilt in the new one)
  *
@@ -26,9 +26,10 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { extractionStatuses, abortExtraction, NotesImportError } from "../agent/subagents/extraction.ts";
-import type { ClassExam, ClassFile, ClassFileKind, ClassRecord, ClassScope, ClassSummary } from "../core/contracts.ts";
-import { ClassExamError, DOCUMENT_EXTENSIONS, extensionOf, isRecordingFile, isSupportedClassFile, parseClassScope } from "../core/contracts.ts";
+import type { ClassDeadline, ClassFile, ClassFileKind, ClassRecord, ClassScope, ClassSummary } from "../core/contracts.ts";
+import { ClassDeadlineError, compareDeadlines, DOCUMENT_EXTENSIONS, extensionOf, isRecordingFile, isSupportedClassFile, parseClassScope } from "../core/contracts.ts";
 import { deleteChatTraces, deleteSourceTraces } from "../core/graph-deletion.ts";
+import type { DeadlineInit, DeadlinePatch } from "../core/ports.ts";
 import { extractionEnabled } from "../core/settings-resolution.ts";
 import { emit } from "../core/events.ts";
 import { extraction } from "./chat-handler.ts";
@@ -41,7 +42,7 @@ import { clearTurnFailure } from "./turn-runs.ts";
 import { applyClassCard } from "./class-card.ts";
 import { cancelTopicGrouping } from "./topics.ts";
 
-export type ClassOutcome<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
+type ClassOutcome<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
 const fail = (status: number, code: string, error: string): { ok: false; status: number; code: string; error: string } => ({
 	ok: false,
@@ -79,13 +80,13 @@ export function classFilePath(record: ClassRecord, file: ClassFile): string | nu
 
 /** Where a recording's transcript is kept (inside the app's own class
  *  folder — a linked folder is never written to). */
-export function transcriptPathOf(classId: string, fileId: string): string {
+function transcriptPathOf(classId: string, fileId: string): string {
 	return path.join(stores.classStore.filesDir(classId), "transcripts", `${fileId}.txt`);
 }
 
-/** Saved PDF text (speed plan, owner 2026-10-27): the extracted text of one
- *  version of a file, named by its content fingerprint, so a relaunch that
- *  re-processes an unfinished file skips re-reading an unchanged PDF. */
+/** Saved PDF text: the extracted text of one version of a file, named by
+ *  its content fingerprint, so a relaunch that re-processes an unfinished
+ *  file skips re-reading an unchanged PDF. */
 function isDocumentFile(name: string): boolean {
 	return (DOCUMENT_EXTENSIONS as readonly string[]).includes(extensionOf(name));
 }
@@ -183,47 +184,60 @@ export async function deleteClass(id: string): Promise<ClassOutcome<{ lessonsRem
 	return { ok: true, value: { lessonsRemoved } };
 }
 
-// ─── exams (redesign plan, owner-approved 2026-10-27) ───────────────────────
+// ─── deadlines ──────────────────────────────────────────────────────────────
 // Added by the learner (Edit class) or an outside agent from the syllabus
-// (MCP add_class_exam). The store validates; these map its refusals.
+// (MCP add_class_deadline). The store validates; these map its refusals.
 
-function examFailure(err: unknown): { ok: false; status: number; code: string; error: string } {
-	if (err instanceof ClassExamError) return fail(err.code === "exam_not_found" ? 404 : 400, err.code, err.message);
+function deadlineFailure(err: unknown): { ok: false; status: number; code: string; error: string } {
+	if (err instanceof ClassDeadlineError) return fail(err.code === "deadline_not_found" ? 404 : 400, err.code, err.message);
 	throw err;
 }
 
-export function listClassExams(classId: string): ClassOutcome<ClassExam[]> {
+export function listClassDeadlines(classId: string): ClassOutcome<ClassDeadline[]> {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return fail(404, "not_found", "No such class");
-	return { ok: true, value: record.exams ?? [] };
+	return { ok: true, value: record.deadlines ?? [] };
 }
 
-export function addClassExam(classId: string, exam: { name: string; date: string; fileIds?: string[] }): ClassOutcome<ClassExam> {
+export function addClassDeadline(classId: string, deadline: DeadlineInit): ClassOutcome<ClassDeadline> {
 	if (!stores.classStore.getClass(classId)) return fail(404, "not_found", "No such class");
 	try {
-		return { ok: true, value: stores.classStore.addExam(classId, exam) };
+		return { ok: true, value: stores.classStore.addDeadline(classId, deadline) };
 	} catch (err) {
-		return examFailure(err);
+		return deadlineFailure(err);
 	}
 }
 
-export function updateClassExam(
-	classId: string,
-	examId: string,
-	patch: { name?: string; date?: string; fileIds?: string[] },
-): ClassOutcome<ClassExam> {
+export function updateClassDeadline(classId: string, deadlineId: string, patch: DeadlinePatch): ClassOutcome<ClassDeadline> {
 	if (!stores.classStore.getClass(classId)) return fail(404, "not_found", "No such class");
 	try {
-		return { ok: true, value: stores.classStore.updateExam(classId, examId, patch) };
+		return { ok: true, value: stores.classStore.updateDeadline(classId, deadlineId, patch) };
 	} catch (err) {
-		return examFailure(err);
+		return deadlineFailure(err);
 	}
 }
 
-export function removeClassExam(classId: string, examId: string): ClassOutcome<null> {
+export function removeClassDeadline(classId: string, deadlineId: string): ClassOutcome<null> {
 	if (!stores.classStore.getClass(classId)) return fail(404, "not_found", "No such class");
-	if (!stores.classStore.removeExam(classId, examId)) return fail(404, "exam_not_found", `No exam "${examId}" in this class`);
+	if (!stores.classStore.removeDeadline(classId, deadlineId)) return fail(404, "deadline_not_found", `No deadline "${deadlineId}" in this class`);
 	return { ok: true, value: null };
+}
+
+/** One open deadline with the class it belongs to (GET /api/deadlines). */
+type OpenDeadline = ClassDeadline & { classId: string; className: string };
+
+/** Every deadline not yet done, across every class that is not archived,
+ *  soonest due first (Home and the sidebar's Due soon). */
+export function listOpenDeadlines(): OpenDeadline[] {
+	const out: OpenDeadline[] = [];
+	for (const summary of stores.classStore.listClasses()) {
+		if (summary.archived) continue;
+		const record = stores.classStore.getClass(summary.id);
+		for (const d of record?.deadlines ?? []) {
+			if (!d.done) out.push({ ...d, classId: summary.id, className: summary.name });
+		}
+	}
+	return out.sort((a, b) => compareDeadlines(a, b) || a.className.localeCompare(b.className));
 }
 
 // ─── file list mutation (sync read-modify-write) ────────────────────────────
@@ -379,9 +393,9 @@ export function unlinkFolder(classId: string): ClassOutcome<ClassRecord> {
 }
 
 /**
- * One scan of a class's linked folder (owner rulings: new files are added
- * as study material; edited files rebuild; deleted files lose their
- * facts). Sync except for the queued processing.
+ * One scan of a class's linked folder: new files are added as study
+ * material; edited files rebuild; deleted files lose their facts. Sync
+ * except for the queued processing.
  */
 export function scanLinkedFolder(classId: string): void {
 	const record = stores.classStore.getClass(classId);
@@ -531,8 +545,7 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 		return;
 	}
 
-	// REBUILD (owner ruling: edited files rebuild automatically): the old
-	// version's facts go first — shared facts survive by the deletion law.
+	// REBUILD: the old version's facts go first — shared facts survive by the deletion law.
 	const sourceId = sourceIdFor(classId, fileId);
 	if (stores.classStore.getClass(classId) === null) return;
 	deleteSourceTraces(store, sourceId);
@@ -554,7 +567,7 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 
 /** Re-check every class: linked folders rescanned, never-processed files
  *  queued (app start). */
-export function scanAllClasses(): void {
+function scanAllClasses(): void {
 	for (const summary of stores.classStore.listClasses()) {
 		if (summary.archived) continue;
 		const record = stores.classStore.getClass(summary.id);
@@ -581,8 +594,7 @@ export function startClassScanner(): void {
 	}, 60_000);
 	G.__lhClassScanTimer.unref?.();
 	// App start: catch up on files left pending by a previous run — 10 s
-	// later (speed plan, owner 2026-10-27), so it never competes with the
-	// window's first load.
+	// later, so it never competes with the window's first load.
 	setTimeout(() => {
 		try {
 			scanAllClasses();

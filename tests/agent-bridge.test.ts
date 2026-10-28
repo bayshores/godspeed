@@ -191,7 +191,7 @@ describe("the /api/mcp door", () => {
 		const tools = await (await mcp.handleMcpRequest(rpc(listTools, auth))).json();
 		const names = tools.result.tools.map((t: { name: string }) => t.name).sort();
 		assert.deepEqual(names, [
-			"add_class_exam",
+			"add_class_deadline",
 			"add_class_file",
 			"create_class",
 			"import_notes",
@@ -200,14 +200,14 @@ describe("the /api/mcp door", () => {
 			"list_lessons",
 			"read_class",
 			"read_lesson",
-			"remove_class_exam",
+			"remove_class_deadline",
 			"respond",
 			"search_graph",
 			"set_class_file_kind",
 			"start_lesson",
 			"unlink_class_folder",
 			"update_class",
-			"update_class_exam",
+			"update_class_deadline",
 			"wait_for_work",
 		]);
 		assert.ok(!names.some((n: string) => n.includes("delete")), "deleting a class is app-only (owner ruling)");
@@ -245,20 +245,31 @@ describe("the /api/mcp door", () => {
 		const searched = await call("search_graph", { class_id: id, query: "anything" });
 		assert.equal(searched.error, false, JSON.stringify(searched.body));
 
-		// Exams (redesign plan, 2026-10-27): add from the syllabus, fix, remove.
-		const exam = await call("add_class_exam", { class_id: id, name: "Midterm 1", date: "2026-11-05" });
-		assert.equal(exam.error, false, JSON.stringify(exam.body));
-		const examId = exam.body.exam.id as string;
-		assert.equal((await call("add_class_exam", { class_id: id, name: "Final", date: "next week" })).error, true);
-		assert.equal((await call("add_class_exam", { class_id: id, name: "Final", date: "2026-12-10", file_ids: ["f_nope"] })).error, true);
-		assert.equal((await call("add_class_exam", { class_id: "cls_missing", name: "Final", date: "2026-12-10" })).error, true);
-		const moved = await call("update_class_exam", { class_id: id, exam_id: examId, date: "2026-11-06" });
-		assert.equal(moved.body.exam.date, "2026-11-06");
-		const withExam = await call("read_class", { class_id: id });
-		assert.deepEqual(withExam.body.exams, [{ id: examId, name: "Midterm 1", date: "2026-11-06", files: [] }]);
-		assert.equal((await call("remove_class_exam", { class_id: id, exam_id: examId })).error, false);
-		assert.equal((await call("remove_class_exam", { class_id: id, exam_id: examId })).error, true);
-		assert.deepEqual((await call("read_class", { class_id: id })).body.exams, []);
+		// Deadlines (2026-10-28; exams before): add from the syllabus, fix, tick done, remove.
+		const added = await call("add_class_deadline", { class_id: id, kind: "homework", name: "HW 1", date: "2026-11-05", time: "17:00" });
+		assert.equal(added.error, false, JSON.stringify(added.body));
+		const deadlineId = added.body.deadline.id as string;
+		assert.match(deadlineId, /^ddl_/);
+		assert.equal((await call("add_class_deadline", { class_id: id, kind: "exam", name: "Final", date: "next week" })).error, true);
+		assert.equal((await call("add_class_deadline", { class_id: id, kind: "exam", name: "Final", date: "2026-12-10", time: "8am" })).error, true);
+		assert.equal((await call("add_class_deadline", { class_id: id, kind: "essay", name: "Final", date: "2026-12-10" })).error, true);
+		assert.equal((await call("add_class_deadline", { class_id: id, kind: "exam", name: "Final", date: "2026-12-10", file_ids: ["f_nope"] })).error, true);
+		assert.equal((await call("add_class_deadline", { class_id: "cls_missing", kind: "exam", name: "Final", date: "2026-12-10" })).error, true);
+		const moved = await call("update_class_deadline", { class_id: id, deadline_id: deadlineId, date: "2026-11-06", kind: "quiz", done: true });
+		assert.equal(moved.body.deadline.date, "2026-11-06");
+		assert.equal(moved.body.deadline.done, true);
+		const withDeadline = await call("read_class", { class_id: id });
+		assert.match(withDeadline.body.today, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, "read_class carries the local date and time");
+		assert.deepEqual(withDeadline.body.deadlines, [{ id: deadlineId, kind: "quiz", name: "HW 1", date: "2026-11-06", time: "17:00", done: true, files: [] }]);
+		const cleared = await call("update_class_deadline", { class_id: id, deadline_id: deadlineId, time: null, done: false });
+		assert.equal(cleared.error, false, JSON.stringify(cleared.body));
+		assert.deepEqual((await call("read_class", { class_id: id })).body.deadlines, [
+			{ id: deadlineId, kind: "quiz", name: "HW 1", date: "2026-11-06", done: false, files: [] },
+		]);
+		assert.equal((await call("update_class_deadline", { class_id: id, deadline_id: "ddl_nope", name: "x" })).error, true);
+		assert.equal((await call("remove_class_deadline", { class_id: id, deadline_id: deadlineId })).error, false);
+		assert.equal((await call("remove_class_deadline", { class_id: id, deadline_id: deadlineId })).error, true);
+		assert.deepEqual((await call("read_class", { class_id: id })).body.deadlines, []);
 	});
 });
 
@@ -318,5 +329,59 @@ describe("agent check-ins and images (phase 2, owner 2026-10-27)", () => {
 		} finally {
 			off();
 		}
+	});
+});
+
+describe("the [Today] note and the outside agent (plan 2026-10-28, Phase 2)", () => {
+	mcp.ensureMcpAccess();
+
+	async function turn(chatId: string, text: string) {
+		const ack = await handleChatInput(chatId, { type: "text", text });
+		assert.equal(ack.status, 200, await ack.clone().text());
+		const work = await bridge.waitForWork(5000, { conversation: chatId });
+		assert.ok(work, "the turn parked a request");
+		assert.ok(bridge.respondToWork(work.workId, { text: "Okay." }).ok);
+		await waitFor(() => !isTurnRunning(chatId), 8000, "turn settle");
+		return work;
+	}
+	const userTexts = (work: { messages: { role: string }[] }) =>
+		work.messages.filter((m) => m.role === "user").map((m) => ("text" in m ? (m as { text: string }).text : ""));
+
+	it("goes before the learner's first message, is skipped when nothing changed, and a new one keeps continued: true", async () => {
+		const { classStore } = await import("../src/store/classes.ts");
+		const cls = classStore.createClass({ name: "CSE 21" });
+		const chat = chatStore.createChat("Counting", undefined, cls.id);
+		chatStore.saveSettings(chat.id, { model: { provider: bridge.AGENT_PROVIDER, id: bridge.AGENT_MODEL_ID } });
+
+		const first = await turn(chat.id, "teach me counting");
+		assert.equal(first.continued, false);
+		const firstUsers = userTexts(first);
+		assert.match(firstUsers.at(-2) ?? "", /^\[Today\] \w{3} \w{3} \d{1,2} \d{4}, \d{1,2}:\d{2} [AP]M \(.+\)$/, "only the date line: no deadlines yet");
+		assert.equal(firstUsers.at(-1), "teach me counting");
+
+		const second = await turn(chat.id, "go on");
+		assert.equal(second.continued, true);
+		assert.deepEqual(userTexts(second), ["go on"], "same day, same deadlines: no new note");
+
+		classStore.addDeadline(cls.id, { kind: "homework", name: "HW 9", date: "2099-01-01", time: "23:59", fileIds: [] });
+		const third = await turn(chat.id, "and now?");
+		assert.equal(third.continued, true, "an appended note still sends only the new messages");
+		const [note, learner] = userTexts(third);
+		assert.match(note ?? "", /\n\nComing up in this class \(not marked done\):\n- HW 9 \(homework\), due Thu Jan 1 11:59 PM, in \d+ days\.$/);
+		assert.equal(learner, "and now?");
+
+		const record = chatStore.getChat(chat.id)!;
+		const notes = record.messages.filter((m) => m.role === "custom" && m.customType === "today-context");
+		assert.equal(notes.length, 2, "two notes in the record, the first never rewritten");
+		assert.ok(notes.every((n) => n.role === "custom" && n.display === false));
+	});
+
+	it("a practice lesson gets the note too; a lesson with no class gets only the date", async () => {
+		const practice = chatStore.createChat("Practice", "practice");
+		chatStore.saveSettings(practice.id, { model: { provider: bridge.AGENT_PROVIDER, id: bridge.AGENT_MODEL_ID } });
+		const work = await turn(practice.id, "practice counting");
+		const users = userTexts(work);
+		assert.match(users.at(-2) ?? "", /^\[Today\] [^\n]+$/);
+		assert.equal(users.at(-1), "practice counting");
 	});
 });

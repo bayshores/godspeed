@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { useChatSession } from "@/components/session";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { JobsContext } from "@/components/jobs-context";
+import { ChatActionsContext } from "@/components/chat-actions-context";
 import { StatsBar } from "@/components/stats-bar";
 import { WAITING_NOTICE, agentWaiting, useAgentStatus } from "@/components/agent-status";
 import { latestTree } from "@/components/plan-latest";
@@ -19,6 +20,7 @@ import { SessionFind } from "@/components/session-find";
 import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/thinking-block";
 import {
 	activeProblemOf,
+	answerOutcome,
 	dismissedAnswer,
 	findPendingToolCall,
 	kbdEventForAction,
@@ -38,6 +40,7 @@ import { useTitleRename } from "@/components/lesson/use-title-rename";
 import { LessonTopBar } from "@/components/lesson/lesson-top-bar";
 import { ReadingPane } from "@/components/lesson/reading-pane";
 import { YourTurnPanel } from "@/components/lesson/your-turn-panel";
+import { useHalley, useHalleyLesson } from "@/components/halley/halley-provider";
 
 // The plan popup (and dagre, its layout engine) loads on first open.
 const PlanPopup = dynamic(() => import("@/components/plan-block").then((m) => m.PlanPopup), { ssr: false });
@@ -46,22 +49,10 @@ export {
 	escAbortTarget,
 	initialPromptOwed,
 	revealArrival,
-	type EscAbortTarget,
 } from "@/components/lesson/chat-helpers";
 
 /**
- * Server-sync channel for artifact renderers: the jobs fetch calls
- * syncFromServer() when a background job settles; sendText feeds the demo
- * error-fix loop. (contracts.ts "THE ASYNC PROTOCOL" §4.)
- */
-export const ChatActionsContext = createContext<{
-	chatId: string;
-	syncFromServer: () => Promise<void>;
-	sendText: (text: string) => void;
-} | null>(null);
-
-/**
- * THE LESSON (redesign, layout B): the plan step bar on top, the reading
+ * THE LESSON: the plan step bar on top, the reading
  * pane on the left, the Your-turn panel on the right (below the text in
  * narrow windows). This component owns the lesson's state and wiring; the
  * pieces live in src/components/lesson/.
@@ -92,7 +83,7 @@ export function Chat({
 	// THE SESSION HOOK: the record is native history; the view is derived
 	// client-side (core/view.ts projectView).
 	const session = useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
-	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, setMessages, status, error, stop, clearError } = session;
+	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, error, stop } = session;
 	const { turnInFlight, localStreamRef, syncFromServer, jobs, turns, pricing, compacting } = useLessonServer({
 		chatId,
 		session,
@@ -143,6 +134,10 @@ export function Chat({
 	const waitingForAgent = busy && agentWaiting(agentStatus);
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
+	// Halley sits beside the newest teacher message: Talking while it is
+	// written, Thinking while the turn runs.
+	useHalleyLesson(status === "streaming", busy);
+	const halley = useHalley();
 
 	// The abort is always the remote kill (turns are server processes); a
 	// local view also detaches at once and keeps the partial.
@@ -163,7 +158,7 @@ export function Chat({
 	// A teach-phase check waits behind "Check your understanding".
 	const requiresReveal = pending !== null && questionNeedsReveal(pending.tool, pending.input, phase);
 
-	/* The reading-thinking channel (owner 2026-10-03): thoughts noted while
+	/* The reading-thinking channel: thoughts noted while
 	 * reading, riding the check's answer (or its dismissal) as the separate
 	 * readingThinking field. Reset per pending question. */
 	const [readingThinking, setReadingThinking] = useState("");
@@ -200,7 +195,7 @@ export function Chat({
 	const lastFigureRef = useRef(figureFocus);
 	if (figureFocus !== null) lastFigureRef.current = figureFocus;
 
-	// THE LAYERED ESC (owner, 2026-10-04): an open overlay claims Esc first;
+	// THE LAYERED ESC: an open overlay claims Esc first;
 	// then the abort chain opens its confirm (question → problem → turn).
 	// The handler reads refs — the window listener is mount-scoped.
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
@@ -260,7 +255,7 @@ export function Chat({
 		textRef.current = v;
 		setText(v);
 	}, []);
-	// Tab cycles the lesson's fields in visual order (owner, 2026-10-06).
+	// Tab cycles the lesson's fields in visual order.
 	const cycleChatFields = useCallback((): readonly HTMLElement[] => {
 		const pick = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel));
 		return [
@@ -276,7 +271,7 @@ export function Chat({
 	// waiting question or problem owns the panel; compaction gates sends.
 	const canSend = text.trim().length > 0 && !pending && !activeProblem && !compacting;
 
-	/* THE PRACTICE PAUSE (owner round 16): between problems, once a problem
+	/* THE PRACTICE PAUSE: between problems, once a problem
 	 * has ever been posed — Enter on an empty box (or anywhere) asks for the
 	 * next one. */
 	const posedAny = useMemo(
@@ -306,7 +301,7 @@ export function Chat({
 		[send],
 	);
 
-	/* STEER VS SEND (owner arc 2026-10-03): a send while a turn runs (ours or
+	/* STEER VS SEND: a send while a turn runs (ours or
 	 * a wake) steers it; idle takes the plain send (a raced settle 409s and
 	 * falls back to exactly that). */
 	const onSend = () => {
@@ -328,6 +323,10 @@ export function Chat({
 		saveQuestionDraft(pending.toolCallId, { readingThinking: readingThinkingRef.current });
 		const reading = readingThinkingRef.current.trim() || undefined;
 		submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output);
+		// Graded right or wrong: Halley reacts for a moment.
+		const outcome = answerOutcome(output);
+		if (outcome === "right") halley?.react("happy");
+		else if (outcome === "wrong") halley?.react("oops");
 	};
 
 	// ── the top bar's data ──

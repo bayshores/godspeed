@@ -1,5 +1,5 @@
 /**
- * One topic on the map (redesign plan, Phase 5): a ring sized by fact
+ * One topic on the map: a ring sized by fact
  * count, an arc + glow colored by % right (gray track only when
  * untested), the fact count in the middle, and the name + score under it.
  * Memoized — hovering one topic redraws only the topics whose state
@@ -11,16 +11,16 @@ import { RAMP_COLORS, type TopicProgress } from "@/core";
 import type { PlacedTopic } from "./layout.ts";
 import { OVERCONFIDENT_COLOR, scoreText } from "./derive.ts";
 
-/** Faded topics (not on the picked exam / not matching the search). */
+/** Faded topics (not on the picked deadline / not matching the search). */
 export const FADED_OPACITY = 0.22;
 
 /** The halo gradient id for a ramp color (defs live in the map). */
-export function haloId(color: string): string | null {
+function haloId(color: string): string | null {
 	const i = (RAMP_COLORS as readonly string[]).indexOf(color);
 	return i < 0 ? null : `topic-halo-${i}`;
 }
 
-export function topicAriaLabel(t: Pick<TopicProgress, "name" | "right" | "answered" | "overconfident" | "members">): string {
+function topicAriaLabel(t: Pick<TopicProgress, "name" | "right" | "answered" | "overconfident" | "members">): string {
 	const facts = `${t.members.length} ${t.members.length === 1 ? "fact" : "facts"}`;
 	if (t.answered === 0) return `${t.name}, not tested, ${facts}`;
 	return `${t.name}, ${t.right} of ${t.answered} right${t.overconfident ? ", overconfident" : ""}, ${facts}`;

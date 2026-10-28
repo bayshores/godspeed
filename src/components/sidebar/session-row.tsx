@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { ChatListItem } from "@/core";
 
 /**
- * ONE LESSON ROW (redesign 2026-10-27): the title (14.5px), then a short
+ * ONE LESSON ROW: the title (14.5px), then a short
  * meta line — "now", "5m", "1d", or "Working…" while the teacher writes.
  * A 6×6 white square in front of the meta means the lesson is waiting
  * for the learner's answer; hovering (or focusing) the row then explains
@@ -70,7 +70,7 @@ export function lessonWaiting(chat: ChatListItem): boolean {
 }
 
 /** The meta line's text. */
-export function sessionMeta(chat: ChatListItem, now = new Date()): string {
+function sessionMeta(chat: ChatListItem, now = new Date()): string {
 	if (chat.compacting) return "Compacting context…";
 	if (chat.busy) return "Working…";
 	return shortAgo(chat.updatedAt, now);
@@ -101,7 +101,7 @@ interface SessionRowProps {
 	kbdSelected?: boolean;
 	/** Right-click opens the lesson menu. */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => void;
-	/** A lesson that just appeared rises in once (motion wave). */
+	/** A lesson that just appeared rises in once. */
 	fresh?: boolean;
 }
 
@@ -128,6 +128,7 @@ export const SessionRow = memo(function SessionRow({
 				onClick={() => onOpen(chat.id)}
 				onContextMenu={onContextMenu ? (e) => onContextMenu(e, chat) : undefined}
 				data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
+				data-halley-target={`lesson:${chat.id}`}
 				data-active={active || undefined}
 				aria-current={active ? "page" : undefined}
 				className={cn(

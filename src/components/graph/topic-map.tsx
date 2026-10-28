@@ -1,5 +1,5 @@
 /**
- * THE TOPIC MAP (redesign plan, Phase 5): an SVG of the class's topics on
+ * THE TOPIC MAP: an SVG of the class's topics on
  * a dot grid, foundations on the left. Pan and zoom with d3-zoom (the
  * camera is applied straight to the DOM — panning never re-renders React).
  * The layout is computed once per data change (layout.ts, cached by its
@@ -17,10 +17,10 @@ import { MapTooltip } from "./map-tooltip.tsx";
 
 const TOOLTIP_WIDTH = 232;
 
-export interface TopicMapProps {
+interface TopicMapProps {
 	topics: readonly TopicProgress[];
 	links: readonly TopicLink[];
-	/** The topics that stay bright (on the picked exam, matching the
+	/** The topics that stay bright (on the picked deadline, matching the
 	 *  search); every other topic fades. null = all bright. */
 	focus: ReadonlySet<string> | null;
 	selectedId: string | null;

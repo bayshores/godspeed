@@ -1,6 +1,5 @@
 /**
- * THE EVENT BUS (push-architecture slice 1, owner ruling 2026-10-02: go
- * directly to the endgame — notify → fetch, no standing polls).
+ * THE EVENT BUS: notify → fetch, no standing polls.
  *
  * One bus, every layer: server emits turn lifecycle here, the store
  * adapters emit job/chat mutations, the agent layer's background
@@ -22,7 +21,26 @@
  * server, store, and agent may all depend on.
  */
 
-/** The full event vocabulary — fixed from day one (slice plan, 2026-10-02). */
+/** What an outside agent changed: every MCP tool
+ *  that changes something reports one, so the window can show it. */
+export interface AgentAction {
+	id: string;
+	/** ISO time. */
+	at: string;
+	/** The agent's display name ("Claude Code"). */
+	agent: string;
+	/** Short and plain: "Adding HW 5", "Reading syllabus.pdf". */
+	label: string;
+	classId: string | null;
+	/** The thing that changed, as tagged in the page (data-halley-target). */
+	target: { kind: "deadline" | "file" | "class" | "lesson"; id: string } | null;
+	/** The app path where it shows ("/", "/class", "/class/files", "/chat/<id>"). */
+	page: string;
+	/** The target was removed (it fades out after the visit). */
+	removed?: true;
+}
+
+/** The full event vocabulary. */
 export interface ServerEvents {
 	/** A teach turn began server-side (beginTurn) — client-initiated sends,
 	 *  wake turns, other-tab turns: every origin rides the same event. */
@@ -39,7 +57,7 @@ export interface ServerEvents {
 	/** The session list changed (create, delete, title). */
 	"chats-changed": Record<string, never>;
 	/** The class list or a class record changed (create, edit, archive,
-	 *  delete, files) — classes wave, 2026-10-26. */
+	 *  delete, files). */
 	"classes-changed": Record<string, never>;
 	/** The outside agent's status changed: it checked in, went quiet, or
 	 *  a request started or stopped waiting for it (agent-bridge.ts). */
@@ -48,12 +66,14 @@ export interface ServerEvents {
 	 *  Same notify-then-fetch contract as the turn events: open views of
 	 *  the chat refetch and adopt the durable record. */
 	"record-changed": { chatId: string };
-	/** A compaction started/finished for the chat (owner round 14,
-	 *  2026-10-05). running=true is the SEND GATE: while a compaction is
+	/** A compaction started/finished for the chat. running=true is the
+	 *  SEND GATE: while a compaction is
 	 *  in flight the server structurally refuses model interaction for
 	 *  the chat; the client mirrors it by disabling the composer/dock
 	 *  submit. */
 	"compaction-changed": { chatId: string; running: boolean };
+	/** An outside agent changed something (the payload is the action). */
+	"agent-action": AgentAction;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -71,14 +91,14 @@ export const SERVER_EVENT_TYPES = [
 	"agent-changed",
 	"record-changed",
 	"compaction-changed",
+	"agent-action",
 ] as const satisfies readonly ServerEventType[];
 
-/** One notification: the type discriminates the payload. */
-export type ServerEvent<K extends ServerEventType = ServerEventType> = {
-	type: K;
-} & ServerEvents[K];
+/** One notification: the type discriminates the payload (a real union,
+ *  so checking `type` narrows it). */
+export type ServerEvent<K extends ServerEventType = ServerEventType> = K extends ServerEventType ? { type: K } & ServerEvents[K] : never;
 
-export type ServerEventListener = (event: ServerEvent) => void;
+type ServerEventListener = (event: ServerEvent) => void;
 
 interface LhEventsGlobal {
 	__lhEventBus?: Set<ServerEventListener>;
