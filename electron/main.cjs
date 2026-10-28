@@ -16,18 +16,13 @@
  *     read-only and native .node/dylib can't dlopen from one);
  *   - all mutable state under userData (never inside the .app bundle —
  *     translocated apps are read-only);
- *   - secrets ride the child's ENV, never argv. There are no API keys:
- *     models come only from subscription sign-ins, which this shell owns
- *     (chatgpt.cjs / subscriptions.cjs) and serves to the child over IPC.
+ *   - secrets ride the child's ENV, never argv. There are no API keys and
+ *     no built-in sign-ins: the only AI is an outside agent (Claude Code,
+ *     Codex, any MCP client) that connects to the server's /api/mcp.
  */
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require("electron");
-const { createChatGPT, fileStore } = require("./chatgpt.cjs");
-const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
-const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
-const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
-const { desktopAPIHeaders } = require("./desktop-api.cjs");
-const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { desktopAPIHeaders, trustedSender } = require("./desktop-api.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -131,14 +126,13 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
-let chatgpt = null;
-let chatgptChild = null;
-let subscriptions = null;
-let subscriptionChild = null;
-// Per-launch request capability, never OAuth tokens and never renderer state.
+// Per-launch request capability, never renderer state.
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+// Packaged launch: resolves when the server first answers (null in dev).
+let serverUp = null;
+let serverReady = false;
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -229,50 +223,68 @@ function startServer(port) {
 					LH_DATA_DIR: DATA_DIR(),
 					LH_DESKTOP_SERVER: "1",
 					LH_DESKTOP_API_SECRET: desktopAPISecret,
+					// Node's on-disk compile cache: later launches skip re-compiling
+					// the server's code (measured: first page 1366 → 1157 ms).
+					NODE_COMPILE_CACHE: path.join(app.getPath("userData"), "compile-cache"),
 				},
-				stdio: ["ignore", "pipe", "pipe", "ipc"],
+				stdio: ["ignore", "pipe", "pipe"],
 			},
 		);
 		serverProcess = child;
-		chatgptChild = attachChatGPTChild(child, chatgpt);
-		subscriptionChild = attachSubscriptionChild(child, subscriptions);
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
 		child.stdout.on("data", fwd);
 		child.stderr.on("data", fwd);
 		child.on("exit", (code, signal) => {
 			log(`server exited (code=${code} signal=${signal})`);
 			serverProcess = null;
-			chatgptChild?.dispose();
-			chatgptChild = null;
-			subscriptionChild?.dispose();
-			subscriptionChild = null;
-			chatgpt?.close();
-			subscriptions?.close();
 		});
 		resolve(child);
 	});
 }
 
-/** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+/** No "ready" event exists — poll until the server answers (docs-confirmed).
+ *  The probe hits an /api path WITHOUT the desktop secret: proxy.ts answers
+ *  403 at once, so a probe never renders a page (polling "/" rendered the
+ *  whole home page per probe). Any answer means the server listens.
+ *  50 ms × 600 = the same 30 s budget as before. */
+function waitUntilUp(url, tries = 600) {
+	const probe = new URL("/api/ready", url);
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
-			const req = http.get(url, (res) => {
+			const req = http.get(probe, (res) => {
 				res.resume();
 				resolve(res.statusCode !== undefined);
 			});
 			req.on("error", () => {
 				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				else setTimeout(() => attempt(n - 1), 50);
 			});
 		};
 		attempt(tries);
 	});
 }
 
+/** The launch splash (speed plan, owner 2026-10-27): "godspeed" in the
+ *  CMU title font on the app background, shown the instant the window
+ *  exists, replaced by the app once the server answers. A data: URL with
+ *  the font inlined — a file:// page can't reliably load a font from
+ *  another directory, and the font ships with the server's public/. */
+function splashURL() {
+	let fontFace = "";
+	try {
+		const font = fs.readFileSync(path.join(path.dirname(serverEntry()), "public", "fonts", "cmunbx.ttf")).toString("base64");
+		fontFace = `@font-face{font-family:lh-cmu;src:url(data:font/ttf;base64,${font}) format("truetype");font-weight:700}`;
+	} catch {
+		/* no font: the serif fallback below */
+	}
+	const html = `<!doctype html><html><head><meta charset="utf-8"><title>${PRODUCT_NAME}</title><style>${fontFace}
+html,body{margin:0;height:100%;background:#141414;-webkit-app-region:drag;-webkit-user-select:none;cursor:default}
+body{display:flex;align-items:center;justify-content:center}
+h1{margin:0;font:700 40px lh-cmu,serif;color:#e5e5e5}</style></head><body><h1>${PRODUCT_NAME}</h1></body></html>`;
+	return `data:text/html;base64,${Buffer.from(html).toString("base64")}`;
+}
+
 function killServer() {
-	chatgpt?.close();
-	subscriptions?.close();
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
@@ -292,7 +304,7 @@ function killServer() {
  *    (Electron auto-approves by default, we do not);
  *  - will-navigate pinned to the app origin; window.open always denied —
  *    external links go to the real browser via shell.openExternal. */
-function createWindow(url) {
+function createWindow(url, serverUp = null) {
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
@@ -322,7 +334,6 @@ function createWindow(url) {
 			contextIsolation: true,
 			sandbox: true,
 			nodeIntegration: false,
-			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
 		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
@@ -376,7 +387,17 @@ function createWindow(url) {
 		return { action: "deny" };
 	});
 
-	void win.loadURL(url);
+	// serverUp (packaged launch while the server still boots): the splash
+	// first, the app the moment the server answers.
+	if (serverUp) {
+		void win.loadURL(splashURL());
+		serverUp.then(
+			() => { if (!win.isDestroyed()) void win.loadURL(url); },
+			() => { /* logged by main(); the splash stays */ },
+		);
+	} else {
+		void win.loadURL(url);
+	}
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
 	// covers ⌘= / layout variants the menu's ⌘Plus may not claim — menu-
@@ -638,8 +659,6 @@ function installMenu() {
 
 async function main() {
 	app.on("window-all-closed", () => {
-		chatgpt?.pause();
-		subscriptions?.pause();
 		// macOS convention: the app stays resident, reactivated from the Dock.
 		if (process.platform !== "darwin") app.quit();
 	});
@@ -663,57 +682,25 @@ async function main() {
 		session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
 			callback({ requestHeaders: desktopAPIHeaders(details, ownedOrigin, desktopAPISecret, [...trustedAppWindows]) });
 		});
-		chatgpt = createChatGPT({
-			store: fileStore(path.join(app.getPath("userData"), "chatgpt-credentials.json")),
-			openExternal: (target) => shell.openExternal(target),
-			onChange: (value) => {
-				chatgptChild?.send(value);
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:chatgpt:changed");
-			},
-		});
-		subscriptions = createSubscriptions({
-			directory: app.getPath("userData"),
-			loadSDK: () => loadSubscriptionSDK(path.dirname(serverEntry())),
-			openExternal: (target) => shell.openExternal(target),
-			onChange: (snapshot) => {
-				subscriptionChild?.send(snapshot);
-				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
-			},
-		});
-		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}`);
 		await startServer(new URL(url).port);
-		await waitUntilUp(url);
-		log(`server up: ${url}`);
+		serverUp = waitUntilUp(url).then(
+			() => {
+				serverReady = true;
+				log(`server up: ${url}`);
+				writeMcpEndpoint(url);
+			},
+			(err) => {
+				log(`${err?.message ?? err}`);
+				throw err;
+			},
+		);
 	} else {
 		log(`dev mode: ${devUrl}`);
+		serverReady = true;
+		writeMcpEndpoint(url);
 	}
-	writeMcpEndpoint(url);
-
-	// Renderer controls contain no token/URL/code operation. The separate server
-	// child is the only recipient of credential leases over inherited IPC.
-	ipcMain.handle("lh:chatgpt:control", async (event, command) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return { error: "Untrusted desktop request." };
-		if (!chatgpt || !serverProcess?.connected) return { available: false, pending: false, activeId: null, accounts: [], error: "ChatGPT sign-in requires the desktop app's private server connection." };
-		return chatGPTControl(command, chatgpt);
-	});
-
-	ipcMain.handle("lh:subscriptions:control", async (event, command) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		if (!subscriptions || !serverProcess?.connected) {
-			if (command?.op === "status") return [];
-			throw new Error("Subscription sign-in requires the desktop app's private server connection.");
-		}
-		return subscriptionControl(command, subscriptions);
-	});
-
-	// The dev shell has no browser tabs. Only a one-use action on its own
-	// Next server may be resolved here; never accept an arbitrary external URL.
-	ipcMain.handle("lh:subscriptions:web-browser", async (event, action) => {
-		if (!devUrl || !trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted development request.");
-		await openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: (target) => shell.openExternal(target) });
-	});
 
 	installMenu();
 
@@ -756,11 +743,11 @@ async function main() {
 		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	reopenWindow = () => createWindow(url, serverReady ? null : serverUp);
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
-	createWindow(url);
+	createWindow(url, serverReady ? null : serverUp);
 	log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
 	// No renderer subscription is required; late loads retrieve the snapshot.

@@ -21,9 +21,7 @@
  */
 
 import {
-	createContext,
 	useCallback,
-	useContext,
 	useEffect,
 	useRef,
 	useState,
@@ -43,17 +41,14 @@ import { useAppearance } from "./appearance.tsx";
 import { SettingsGroup, SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { AgentSection } from "./agent-section.tsx";
-import type { ModelsSettings } from "@/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { Hint } from "@/components/ui/hint";
 import { Tip } from "@/components/ui/tooltip";
-import { BotIcon, InfoIcon, KeyRoundIcon, KeyboardIcon, PaletteIcon, PlugIcon, SettingsIcon, XIcon } from "lucide-react";
+import { BotIcon, InfoIcon, KeyboardIcon, PaletteIcon, PlugIcon, SettingsIcon, XIcon } from "lucide-react";
 import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { AGENTS_SECTION_HINT, AgentsSection } from "./agents-section.tsx";
-import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
-import { NativeSubscriptionUIProvider, SubscriptionConnections } from "./subscription-connections.tsx";
 
 /** The left nav, in the redesign's order (docs/design/exports/settings.html).
  *  A section's hint shows as a tooltip on the info icon by its title.
@@ -61,7 +56,6 @@ import { NativeSubscriptionUIProvider, SubscriptionConnections } from "./subscri
 const SECTIONS = [
 	{ id: "agents", label: "Outside agents", icon: PlugIcon, hint: AGENTS_SECTION_HINT },
 	{ id: "agent", label: "Agent", icon: BotIcon },
-	{ id: "providers", label: "Providers", icon: KeyRoundIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
@@ -76,45 +70,20 @@ export function sectionFor(id: string | undefined): SectionId {
 	return SECTIONS.some((s) => s.id === id) ? (id as SectionId) : DEFAULT_SECTION;
 }
 
-/** `open(section?)` — lands the dialog on a section (default Outside agents). */
-const DialogContext = createContext<{ open: (section?: string) => void }>({ open: () => {} });
-
-/** AppShell-level mount: the sidebar row and the mod+, chord call this.
- *  `open(section)` lands the dialog on a specific section. */
-export function SettingsDialogProvider({
-	children,
-}: {
-	children: React.ReactNode;
-}) {
-	const [show, setShow] = useState(false);
-	const [landOn, setLandOn] = useState<SectionId>(DEFAULT_SECTION);
-	const open = useCallback((section?: string) => {
-		setLandOn(sectionFor(section));
-		setShow(true);
-	}, []);
-	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
-	return (
-		<ChatGPTUIProvider><NativeSubscriptionUIProvider><DialogContext.Provider value={{ open }}>
-			{children}
-			{/* Rendered always; `open` lets it fade out (motion wave). */}
-			<SettingsDialog open={show} onClose={() => setShow(false)} initialSection={landOn} />
-		</DialogContext.Provider></NativeSubscriptionUIProvider></ChatGPTUIProvider>
-	);
-}
-
-export function useSettingsDialog() {
-	return useContext(DialogContext);
-}
-
-function SettingsDialog({
+/** The modal (portal + backdrop + body). Loaded on demand by
+ *  settings-dialog-provider.tsx (speed plan, 2026-10-27): this module and
+ *  every section stay out of each page's startup code. `section` is the
+ *  requested id; sectionFor resolves it. */
+export function SettingsDialog({
 	open,
 	onClose,
-	initialSection,
+	section,
 }: {
 	open: boolean;
 	onClose: () => void;
-	initialSection: SectionId;
+	section: string | undefined;
 }) {
+	const initialSection = sectionFor(section);
 	const backdropDismiss = useBackdropDismiss(onClose);
 	// Exit motion (motion wave, owner 2026-10-26): mounted through its fade-out.
 	const presence = usePresence(open);
@@ -233,7 +202,7 @@ export function SettingsDialogBody({
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction",
+			section: "general" | "agent" | "appearance" | "graph" | "compaction",
 			body: object,
 		) => {
 			setError(null);
@@ -249,11 +218,9 @@ export function SettingsDialogBody({
 				setError(`${section}: ${detail.error ?? res.status}`);
 				return;
 			}
-			// Server truth, never the request body (fix wave, owner repro):
-			// the models section clamps pinned thinking levels on write
-			// (bd68486) — a swap that rides an unsupported level lands
-			// CLAMPED in the record, and the writing surface must show the
-			// stored value in this same interaction, not the optimistic one.
+			// Server truth, never the request body: the route may heal what
+			// it stores (orphaned prompt switches), and the writing surface
+			// must show the stored value in this same interaction.
 			const stored = (
 				(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 			)?.settings;
@@ -390,13 +357,6 @@ export function SettingsDialogBody({
 									</SettingsGroup>
 								</SettingsSection>
 							)}
-							{active === "providers" && (
-								<SettingsSection title="Providers" testid="section-providers">
-									<SettingsGroup label="Subscriptions" testid="group-subscriptions">
-										<SubscriptionConnections />
-									</SettingsGroup>
-								</SettingsSection>
-							)}
 							{active === "agent" && (
 								<SettingsSection
 									title="Agent"
@@ -404,12 +364,8 @@ export function SettingsDialogBody({
 								>
 									<AgentSection
 										agent={record.agent}
-										models={record.models}
 										graph={record.graph}
 										compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) =>
-											void write("models", next)
-										}
 										onSectionChange={(next: AgentSettings) =>
 											void write("agent", next)
 										}

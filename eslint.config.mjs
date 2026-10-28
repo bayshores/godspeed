@@ -24,7 +24,7 @@ import importPlugin from "eslint-plugin-import";
 const SHELL_MESSAGE =
 	"Browser shell imports ONLY the pure core barrel: `from \"@/core\"` (architecture: docs/architecture.md).";
 const APP_MESSAGE =
-	"src/app/ (transport + server components) imports ONLY the barrels: `@/core` and `@/server` (architecture: docs/architecture.md).";
+	"src/app/ (transport + server components) imports ONLY the barrels: `@/core` and `@/server` (plus `@/server/settings-read` for the layout's render-time reads) (architecture: docs/architecture.md).";
 
 export default defineConfig([
 	// electron/** — the desktop shell: plain Node, no framework, outside the
@@ -68,7 +68,9 @@ export default defineConfig([
 						{
 							target: "./src/app",
 							from: "./src/server",
-							except: ["./index.ts"],
+							// settings-read.ts: the light door for the layout's render-time reads
+							// (speed plan, owner 2026-10-27) — the full barrel loads the whole server.
+							except: ["./index.ts", "./settings-read.ts"],
 							message: APP_MESSAGE,
 						},
 						{
