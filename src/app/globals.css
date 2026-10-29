@@ -820,13 +820,13 @@ body {
 	transform: translate(740px, 330px) scale(0.7);
 	transition: opacity 400ms var(--lh-ease-in);
 }
-.ob-sky[data-mode="intro"] .ob-stars {
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-stars {
 	animation: ob-dim 500ms 2s var(--lh-ease-out) both;
 }
-.ob-sky[data-mode="intro"] .ob-link {
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-link {
 	animation: ob-link-draw 350ms var(--d) var(--lh-ease-out) both;
 }
-.ob-sky[data-mode="intro"] .ob-dot {
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-dot {
 	animation:
 		ob-dot-pop 250ms var(--d) var(--lh-ease-out) both,
 		ob-dot-lit 500ms calc(var(--d) + 0.3s) ease both;
@@ -839,6 +839,53 @@ body {
 }
 .ob-sky:not([data-mode="intro"]) .ob-comet {
 	opacity: 0;
+}
+/* The welcome screen (src/components/welcome/): "godspeed" fades in
+   centered, a comet flies in from the bottom-left and lands on its left,
+   and the word slides right to make room, forming the logo. Then the
+   status line and button rise. Base styles are the end state, so .ob-skip
+   and reduced motion show the logo at once. */
+.wl-word {
+	animation:
+		wl-fade-in 500ms 0.2s var(--lh-ease-out) both,
+		wl-make-room 600ms 1.6s var(--lh-ease-out) both;
+}
+.wl-comet {
+	animation: wl-fly 1.1s 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.wl-comet .wl-tail {
+	transform-origin: 0 0;
+	transform-box: view-box;
+	animation: wl-tail 1.1s 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.wl-rise {
+	animation: ob-rise 600ms 2.2s var(--lh-ease-out) both;
+}
+@keyframes wl-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+/* Half the comet's slot (its width plus the gap), so the word starts centered. */
+@keyframes wl-make-room {
+	from {
+		transform: translateX(-21px);
+	}
+}
+@keyframes wl-fly {
+	from {
+		opacity: 0;
+		transform: translate(-46vw, 46vh);
+	}
+	15% {
+		opacity: 1;
+	}
+}
+/* Like ob-tail: it only lengthens, so it stays as wide as the head. */
+@keyframes wl-tail {
+	from {
+		transform: scaleX(7);
+	}
 }
 .ob-sky[data-mode="bright"] .ob-stars {
 	opacity: 0.2;
@@ -904,20 +951,21 @@ body {
 		transform: translate(740px, 330px) scale(0.7);
 	}
 }
+/* The tail only lengthens, so it stays as wide as the head. */
 @keyframes ob-tail {
 	0%,
 	24% {
-		transform: scale(1);
+		transform: scaleX(1);
 	}
 	32% {
-		transform: scale(9);
+		transform: scaleX(7);
 	}
 	52% {
-		transform: scale(2);
+		transform: scaleX(2.5);
 	}
 	70%,
 	100% {
-		transform: scale(1);
+		transform: scaleX(1);
 	}
 }
 /* The name and button rise in as the constellation dims (2.0s). */
@@ -1176,22 +1224,11 @@ body {
 		opacity: 0;
 	}
 }
-/* The resting shadow breathes with the bob; it hides while flying. */
-.lh-halley .hy-shadow {
-	animation: hy-shadow 3.2s ease-in-out infinite;
+/* The halo hides while flying, so the trail reads clean. */
+.lh-halley .hy-halo {
 	transition: opacity 0.15s ease-out;
 }
-@keyframes hy-shadow {
-	0%,
-	100% {
-		transform: scaleX(1);
-	}
-	50% {
-		transform: scaleX(0.88);
-	}
-}
-.lh-halley[data-flying] .hy-shadow,
-.lh-halley:not([data-corner]) .hy-shadow {
+.lh-halley[data-flying] .hy-halo {
 	opacity: 0;
 }
 .lh-halley-bubble {
@@ -1209,5 +1246,51 @@ body {
 	.lh-halley-bubble {
 		animation: none !important;
 		transition: none !important;
+	}
+}
+
+/* The lesson's agent-at-work view (components/lesson/agent-at-work.tsx):
+   the page stack floats on two uneven loops so it never sits still, and
+   each new step rises into the list. */
+@keyframes lh-float-a {
+	0% {
+		transform: translate(0, 0) rotate(-1deg);
+	}
+	50% {
+		transform: translate(2px, -3px) rotate(-0.6deg);
+	}
+	100% {
+		transform: translate(-1px, 2px) rotate(-1.3deg);
+	}
+}
+@keyframes lh-float-b {
+	from {
+		transform: translateY(0) rotate(0);
+	}
+	to {
+		transform: translateY(-2px) rotate(0.3deg);
+	}
+}
+.lh-float {
+	transform: rotate(-1deg);
+	animation: lh-float-a 9s ease-in-out infinite alternate;
+}
+.lh-float-2 {
+	animation: lh-float-b 5.3s ease-in-out infinite alternate;
+}
+@keyframes lh-step-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+.lh-step-in {
+	animation: lh-step-in 0.32s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-float,
+	.lh-float-2,
+	.lh-step-in {
+		animation: none;
 	}
 }
