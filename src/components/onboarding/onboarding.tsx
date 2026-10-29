@@ -18,8 +18,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, CircleCheckIcon, CopyIcon, FolderDownIcon } from "lucide-react";
 import { useAgentStatus } from "@/components/agent-status";
+import { useSound } from "@/components/sounds";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { CLAUDE_CODE_SETUP, codexConfig, maskToken } from "@/components/settings/agents-section";
+import { CLAUDE_CODE_SETUP, codexConfig, maskToken } from "@/components/settings/connection-section";
 import { linkClassFolder, uploadClassFiles } from "@/components/files/class-files-api";
 import { CLASS_FILE_ACCEPT } from "@/components/files/files-model";
 import { cn } from "@/lib/utils";
@@ -63,7 +64,7 @@ function useReturn(onReturn: (() => void) | null) {
 }
 
 const PRIMARY =
-	"lh-press bg-ink px-7 py-3 text-[15px] font-bold text-black hover:bg-white disabled:cursor-default disabled:bg-tone disabled:text-ink-3";
+	"lh-press bg-ink px-7 py-3 text-[15px] font-bold text-background hover:bg-ink-max disabled:cursor-default disabled:bg-tone disabled:text-ink-3";
 const QUIET = "lh-press text-[14px] font-bold text-ink-2 hover:text-ink";
 
 export function Onboarding() {
@@ -127,10 +128,12 @@ export function Onboarding() {
 
 function Intro({ skipped, onSkip, onDone }: { skipped: boolean; onSkip: () => void; onDone: () => void }) {
 	const [played, setPlayed] = useState(false);
+	const play = useSound();
 	useEffect(() => {
+		play("intro");
 		const timer = setTimeout(() => setPlayed(true), INTRO_MS);
 		return () => clearTimeout(timer);
-	}, []);
+	}, [play]);
 	// Return during the animation jumps to its end; after it, continues.
 	useReturn(played || skipped ? onDone : onSkip);
 	return (
@@ -226,6 +229,10 @@ interface Access {
 function AgentStep({ connected, name, onNext }: { connected: boolean; name?: string; onNext: () => void }) {
 	const [tab, setTab] = useState<AgentTab>("claude");
 	const [access, setAccess] = useState<Access | null>(null);
+	const play = useSound();
+	useEffect(() => {
+		if (connected) play("connected");
+	}, [connected, play]);
 	useEffect(() => {
 		fetch("/api/mcp-access", { cache: "no-store" })
 			.then((r) => (r.ok ? (r.json() as Promise<Access>) : null))
@@ -489,6 +496,8 @@ function ClassStep({ onDone }: { onDone: (classId: string | null) => void }) {
 // ─── You're all set ─────────────────────────────────────────────────────────
 
 function DoneStep({ agentName, onStart, disabled }: { agentName?: string; onStart: () => void; disabled: boolean }) {
+	const play = useSound();
+	useEffect(() => play("all-set"), [play]);
 	useReturn(disabled ? null : onStart);
 	return (
 		<div data-testid="onboarding-done" className="ob-step m-auto flex flex-col items-center px-4 text-center">

@@ -29,6 +29,7 @@ import type { ClassSearch } from "../agent/tools/class.ts";
 import { readPassage, relatedFacts, searchClassFiles } from "./search-index.ts";
 import { currentTodayNote, todayNoteFor } from "./today-note.ts";
 import { extractionEnabled, graphToolsEnabled } from "../core/settings-resolution.ts";
+import { learnerRulesSection } from "../core/teaching-areas.ts";
 import { beginTurn, endTurn } from "./turn-liveness.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
@@ -110,6 +111,12 @@ setTurnRunner(async (chatId, input) => {
 	return res.status;
 });
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
+
+/** The lesson's class name and rules, for the learner's-rules section. */
+function lessonClassRules(classId: string | undefined): { name: string; rules: string[] } | undefined {
+	const cls = classId ? stores.classStore.getClass(classId) : null;
+	return cls ? { name: cls.name, rules: cls.rules ?? [] } : undefined;
+}
 
 /** The route-facing entry: parse {chatId, input} and run one turn. */
 export async function handleChatRequest(
@@ -308,10 +315,9 @@ export async function handleChatInput(
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
 		chatId,
-		// The prompt-override switches: same resolution
-		// point as the tool delta — the agent layer composes the system
-		// prompt fresh per turn, swapping in any enabled override segments.
-		promptSwitches: effective.agent.prompts,
+		// Read per turn, like the tool delta: a rule added mid-lesson applies
+		// on the next turn.
+		learnerRules: learnerRulesSection(effective.agent.rules, lessonClassRules(record.classId)),
 	};
 	// PRACTICE BRANCH: a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -339,6 +345,12 @@ export async function handleChatInput(
 		lessonScope === null
 			? undefined
 			: { searchFiles: (query, limit) => searchClassFiles(lessonScope, query, limit), readPassage: (ref) => readPassage(lessonScope, ref) };
+	// set_class_note: Halley's note on the class's cover.
+	const classNote = (text: string): string => {
+		if (lessonScope === null || !stores.classStore.getClass(lessonScope)) return "This lesson's class no longer exists.";
+		stores.classStore.updateClass(lessonScope, { note: { text: text.trim(), at: new Date().toISOString() } });
+		return "Saved. It shows on the class's cover.";
+	};
 	// The agent engine loads on the first turn, not at server start.
 	if (!buildAgent) await loadAgentCore();
 	const constructed: TeachingAgent = buildAgent
@@ -367,7 +379,7 @@ export async function handleChatInput(
 						...(graphToolsEnabled(effective)
 							? { graph: { chatStore: stores.chatStore, graphStore: graphStoreFor(lessonScope), graphs: scopedGraphs } }
 							: {}),
-						...(classCard ? { classCard, todayNote, classSearch } : {}),
+						...(classCard ? { classCard, todayNote, classSearch, classNote } : {}),
 					},
 					agentOpts,
 				)
@@ -378,7 +390,7 @@ export async function handleChatInput(
 						chatStore: stores.chatStore,
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						...(classCard ? { classCard, todayNote, classSearch } : {}),
+						...(classCard ? { classCard, todayNote, classSearch, classNote } : {}),
 						// The registry drop's signal: no live engine
 						// = no research tool in the teacher's registry.
 					},
@@ -397,7 +409,7 @@ export async function handleChatInput(
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
 						...(graphToolsEnabled(effective) ? { graphStore: graphStoreFor(lessonScope), graphs: scopedGraphs } : {}),
-						...(classCard ? { classCard, todayNote, classSearch } : {}),
+						...(classCard ? { classCard, todayNote, classSearch, classNote } : {}),
 					},
 					agentOpts,
 				);

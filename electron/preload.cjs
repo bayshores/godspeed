@@ -26,6 +26,8 @@
  *
  *   window.lh.reportBug() — opens a prefilled GitHub issue in the browser.
  *
+ *   window.lh.listFonts() — the installed font families (Appearance).
+ *
  *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
  *   subscribes after a window is reopened. Browser builds have no bridge.
  *
@@ -43,6 +45,8 @@ ipcRenderer.on("lh:open-settings", (_event, section) => {
 contextBridge.exposeInMainWorld("lh", {
 	platform: process.platform,
 	pickFolder: () => ipcRenderer.invoke("lh:pick-folder"),
+	showInFolder: (target) => ipcRenderer.invoke("lh:show-in-folder", target),
+	openFolder: (target) => ipcRenderer.invoke("lh:open-folder", target),
 	// A dropped file's or folder's path (onboarding's drop zone links a
 	// dropped folder). Path only — no file access crosses the bridge.
 	pathForFile: (file) => webUtils.getPathForFile(file),
@@ -62,6 +66,7 @@ contextBridge.exposeInMainWorld("lh", {
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),
 	reportBug: () => ipcRenderer.send("lh:report-bug"),
+	listFonts: () => ipcRenderer.invoke("lh:fonts"),
 	onOpenSettings: (cb) => {
 		openSettingsListener = cb;
 		if (pendingOpenSettings !== null) {
