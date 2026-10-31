@@ -4,12 +4,12 @@ import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 import { usePresence } from "@/components/presence";
 
 /**
- * The ESC-abort guard (owner, 2026-10-02): the global Esc → abort chain
- * opens this confirm popup EVERYWHERE — mid-stream aborts and pending-
- * question dismissals alike. Esc on the popup itself cancels (claimed —
- * it must never chain into another abort), which is also why Chat's
- * abort handler ignores events while this dialog is open: two window
- * listeners fire per Esc and stopPropagation alone cannot order them.
+ * The stop guard: the global Esc → abort chain and the Skip question and
+ * Discard problem buttons open this confirm popup. Esc on the popup
+ * itself cancels (claimed — it must never chain into another abort),
+ * which is also why Chat's abort handler ignores events while this
+ * dialog is open: two window listeners fire per Esc and stopPropagation
+ * alone cannot order them.
  *
  * MINIMAL, the delete-node dialog's tone: title, one line, Cancel +
  * action. No busy state — both actions are local (a fetch that fires
@@ -17,29 +17,29 @@ import { usePresence } from "@/components/presence";
  *
  * What "abort" means is mode-dependent: from a running turn it kills
  * the turn (partial stays); from a pending question there is no turn to
- * kill — abort IS dismissal (A2, 2026-10-03): the silent route writes
+ * kill — abort IS dismissal: the silent route writes
  * the skipped toolResult and wakes NOTHING; the session pauses until
  * the user's next plain message, which carries the dismissal to the
  * model in its context.
  */
 
-/** What Esc is aborting — drives copy and the confirm action. */
+/** What is being stopped, skipped or discarded: drives copy and the confirm action. */
 export type AbortMode = "turn" | "question" | "problem";
 
 const COPY: Record<AbortMode, { title: string; line: string; action: string }> = {
 	turn: {
-		title: "Abort this turn?",
-		line: "The partial answer stays in the transcript.",
-		action: "Abort",
+		title: "Stop this reply?",
+		line: "What the teacher wrote so far stays in the lesson.",
+		action: "Stop",
 	},
 	question: {
-		title: "Dismiss this question?",
-		line: "Skipped — the teacher moves on without it.",
-		action: "Dismiss",
+		title: "Skip this question?",
+		line: "The teacher moves on without it.",
+		action: "Skip",
 	},
 	problem: {
 		title: "Discard this problem?",
-		line: "The problem is dropped — no solution is revealed.",
+		line: "The problem is dropped. No solution is revealed.",
 		action: "Discard",
 	},
 };
@@ -56,10 +56,10 @@ export function AbortTurnBody({
 	mode: AbortMode;
 	onClose: () => void;
 	onConfirm: () => void;
-	/** The dismiss doubles as the abort when a turn is still running
-	 * (owner, 2026-10-04): the line says so. */
+	/** The dismiss doubles as the abort when a turn is still running;
+	 * the line says so. */
 	busy?: boolean;
-	/** Motion (motion wave): "closed" while the exit plays — inert. */
+	/** "closed" while the exit plays — inert. */
 	state?: "open" | "closed";
 }) {
 	const backdropDismiss = useBackdropDismiss(onClose);
@@ -86,7 +86,7 @@ export function AbortTurnBody({
 				</h2>
 				<p className="mt-1.5 text-xs text-muted-foreground" data-testid="abort-turn-line">
 					{copy.line}
-					{busy && mode !== "turn" ? " The working turn stops too." : ""}
+					{busy && mode !== "turn" ? " The teacher's reply stops too." : ""}
 				</p>
 				<div className="mt-4 flex justify-end gap-2">
 					<button
@@ -118,13 +118,13 @@ export function AbortTurnDialog({
 	onConfirm,
 	busy = false,
 }: {
-	/** What Esc is aborting; null = closed (nothing rendered). */
+	/** What is being stopped, skipped or discarded; null = closed (nothing rendered). */
 	mode: AbortMode | null;
 	onClose: () => void;
 	onConfirm: (mode: AbortMode) => void;
 	busy?: boolean;
 }) {
-	// Exit motion (motion wave, owner 2026-10-26): the last mode stays on
+	// Exit motion: the last mode stays on
 	// screen while the dialog fades out.
 	const presence = usePresence(mode !== null);
 	const [lastMode, setLastMode] = useState(mode);
@@ -136,8 +136,7 @@ export function AbortTurnDialog({
 		if (mode === null) return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
-				// THE ONE-ESC LAW (keyboard round 2026-10-06): claim at the
-				// document level — a window-level stopPropagation cannot stop
+				// Claim Esc at the document level: a window-level stopPropagation cannot stop
 				// the earlier-registered global window listener.
 				e.preventDefault();
 				e.stopPropagation();

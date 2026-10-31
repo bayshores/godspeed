@@ -1,5 +1,5 @@
 /**
- * THE ARTIFACT-UI ROUTE (owner, 2026-10-07): persists the learner's invert
+ * THE ARTIFACT-UI ROUTE: persists the learner's invert
  * switch onto a demo/figure steer message (details.ui.inverted) so it
  * survives session navigation and restarts. Modeled on the dismissal
  * route's SILENCE: no wake, no agent, no tokens, no SSE — the record is
@@ -14,10 +14,11 @@ import { getChat, stores } from "@/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
+	// Body before record: no await between the read and the save.
+	const body = (await req.json().catch(() => null)) as { input?: unknown } | null;
 	const chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
-	const body = (await req.json().catch(() => null)) as { input?: unknown } | null;
 	const input = body?.input as { messageId?: unknown; inverted?: unknown } | null | undefined;
 	if (
 		!input ||

@@ -1,6 +1,5 @@
 /**
- * The prompt-override STORE (settings-storage wave, 2026-09-19; P2
- * reconciliation same day): the override-file CRUD behind the core port —
+ * The prompt-override STORE: the override-file CRUD behind the core port —
  * list/read/write/delete under config.PROMPTS_OVERRIDE_DIR.
  *
  * The CANONICAL segment discovery + resolution (listSourceSegments,
@@ -31,6 +30,7 @@ import path from "node:path";
 import { PROMPTS_OVERRIDE_DIR } from "../config.ts";
 import { isValidSegmentPath } from "../core/prompt-segments.ts";
 import type { PromptOverrideStore } from "../core/ports.ts";
+import { writeFileAtomic } from "./write-file-atomic.ts";
 
 /** Absolute path for an override file (unchecked — validate first). */
 function overrideFileFor(segmentPath: string): string {
@@ -69,9 +69,7 @@ export const promptOverrides: PromptOverrideStore = {
 
 	writeOverride(segmentPath: string, text: string): void {
 		if (!isValidSegmentPath(segmentPath)) return;
-		const file = overrideFileFor(segmentPath);
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		fs.writeFileSync(file, text, "utf-8");
+		writeFileAtomic(overrideFileFor(segmentPath), text);
 	},
 
 	deleteOverride(segmentPath: string): void {

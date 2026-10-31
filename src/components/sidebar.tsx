@@ -15,14 +15,16 @@ import { useClasses } from "@/components/class-context";
 import { replayRise } from "@/components/sidebar/motion";
 import { ClassNav, HomeRow } from "@/components/sidebar/class-nav";
 import { DueSoon } from "@/components/sidebar/due-soon";
-import { useOpenDeadlines } from "@/components/use-open-deadlines";
+import { OpenDeadlinesProvider, useOpenDeadlines } from "@/components/use-open-deadlines";
 import { LessonsSection } from "@/components/sidebar/lessons-section";
 import { SidebarFooter } from "@/components/sidebar/sidebar-footer";
+import { toggledSidebar } from "@/components/sidebar-model";
 import { HalleyProvider } from "@/components/halley/halley-provider";
 import { Welcome } from "@/components/welcome/welcome";
+import { ResizeHandle, usePaneWidth } from "@/components/ui/resize-handle";
 
 export { useRiseOnChange } from "@/components/sidebar/motion";
-export { timeAgo, SessionRow, RenameRow } from "@/components/sidebar/session-row";
+export { SessionRow, RenameRow } from "@/components/sidebar/session-row";
 
 /**
  * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
@@ -64,8 +66,8 @@ declare global {
 			pickFolder?: () => Promise<string | null>;
 			/** Opens Finder (File Explorer) with this file selected. */
 			showInFolder?: (path: string) => Promise<void>;
-			/** Opens this folder in Finder (File Explorer). */
-			openFolder?: (path: string) => Promise<void>;
+			/** Opens this folder in Finder (File Explorer), or this PDF in its default app. */
+			openPath?: (path: string) => Promise<void>;
 			/** A dropped file's or folder's absolute path (onboarding drop zone). */
 			pathForFile?: (file: File) => string;
 			expandWindow: () => void;
@@ -143,22 +145,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	const toggle = useCallback(() => {
-		// Opening while narrow (auto-closed, or the user's own closed-at-
-		// narrow): ask the shell to widen to the threshold — the resize
-		// listener flips `narrow` and the sidebar appears. The preference
-		// persists like any other open, so a restart at a narrow width
-		// still auto-restores when widened.
-		if (narrow && !open) {
-			localStorage.setItem(STORAGE_KEY, "0");
-			setOpen(true);
-			window.lh?.expandWindow();
-			return;
-		}
-		setOpen((v) => {
-			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
-			return !v;
-		});
-	}, [narrow, open]);
+		const next = toggledSidebar(open, narrow);
+		localStorage.setItem(STORAGE_KEY, next.open ? "1" : "0");
+		setOpen(next.open);
+		// The resize listener then flips `narrow` and the sidebar appears.
+		if (next.expand) window.lh?.expandWindow();
+	}, [open, narrow]);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — one shared spelling,
@@ -202,7 +194,7 @@ export function SidebarToggle() {
 				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
 			)}
 		>
-			<Hint label="Open sidebar" action="toggle-sidebar">
+			<Hint label="Open sidebar">
 			<Button
 				variant="ghost"
 				size="icon"
@@ -221,6 +213,9 @@ export function SidebarToggle() {
 	);
 }
 
+/** The sidebar's width (drag its border line to change it). */
+const SIDEBAR_WIDTH = { initial: 256, min: 200, max: 360 };
+
 /** The sidebar's two buttons: tone blocks, 13.5px bold. */
 const NEW_BUTTON =
 	"lh-press flex flex-1 items-center justify-center gap-[7px] bg-tone py-[9px] text-[13.5px] font-bold text-ink hover:bg-tone-2";
@@ -236,20 +231,22 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const { active: activeClassId, activeClass } = useClasses();
 	const due = useOpenDeadlines();
+	const [width, setWidth] = usePaneWidth("sidebar", SIDEBAR_WIDTH);
 
 	return (
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden", SIDEBAR_MOTION, open ? "w-64" : "w-0")}
+			className={cn("sidebar-motion relative shrink-0 overflow-hidden", SIDEBAR_MOTION)}
+			style={{ width: open ? width : 0 }}
 			aria-hidden={!open}
 		>
-			<div className="flex h-full w-64 flex-col items-start gap-3.5 border-r border-tone-2 bg-background px-2.5 pb-3">
+			<div className="flex h-full flex-col items-start gap-3.5 border-r border-tone-2 bg-background px-2.5 pb-3" style={{ width }}>
 				{/* The window row: in Electron it is the window's drag surface and
 				    the native traffic lights sit in its left gutter
 				    (.lh-lights-gutter); the close toggle sits at the right edge.
 				    44px tall so the lights (centered 22px down) line up with it;
 				    -mb-2.5 keeps the design's 48px to the class switcher. */}
 				<div className="lh-drag lh-lights-gutter -mb-2.5 flex h-11 w-full shrink-0 items-center justify-end px-1">
-					<Hint label="Close sidebar" action="toggle-sidebar">
+					<Hint label="Close sidebar">
 						<button
 							type="button"
 							aria-label="Close sidebar"
@@ -285,6 +282,7 @@ function SessionsSidebar() {
 
 				<SidebarFooter />
 			</div>
+			{open && <ResizeHandle paneKey="sidebar" edge="right" width={width} bounds={SIDEBAR_WIDTH} onWidth={setWidth} label="Resize the sidebar" />}
 		</aside>
 	);
 }
@@ -324,6 +322,7 @@ export function AppShell({
 }) {
 	return (
 		<SettingsDialogProvider>
+			<OpenDeadlinesProvider>
 			<Welcome initialOpen={welcome} whatsNewSince={whatsNewSince} />
 			<HalleyProvider initialName={teacherName}>
 			<SessionsSidebar />
@@ -331,6 +330,7 @@ export function AppShell({
 				<ViewSwap>{children}</ViewSwap>
 			</main>
 			</HalleyProvider>
+			</OpenDeadlinesProvider>
 			{/* The single document-level keydown listener —
 			    after the content in the tree, but it's window-level so order only
 			    matters for the events it dispatches, never for DOM priority. */}

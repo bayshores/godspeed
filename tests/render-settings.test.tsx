@@ -8,7 +8,9 @@ import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TeachingSection } from "../src/components/settings/teaching-section.tsx";
 import { AppearanceSection } from "../src/components/settings/appearance-section.tsx";
@@ -114,10 +116,12 @@ describe("GeneralSection (SSR)", () => {
 	it("teacher name, the two sliders at their factory values, and the graph switch", () => {
 		const html = render({ version: 1 });
 		assert.ok(tagOf(html, "teacher-name").includes('placeholder="Halley"'));
-		assert.ok(tagOf(html, "slider-compaction").includes('value="150000"'));
-		assert.ok(html.includes("150k tokens"));
+		assert.ok(tagOf(html, "slider-compaction").includes('value="40000"'));
+		assert.ok(html.includes("about 80 pages"), "lesson length in pages, not tokens");
+		assert.ok(!html.includes("k tokens"));
 		assert.ok(tagOf(html, "slider-chunk-tokens").includes('value="4096"'));
 		assert.ok(tagOf(html, "toggle-build-the-graph").includes('aria-checked="true"'));
+		assert.match(html, /<span class="block text-xs text-ink-2">Shown in the window only</, "hints use the readable quiet color");
 	});
 
 	it("graph off: the switch shows off and the chunk slider is disabled", () => {
@@ -125,7 +129,7 @@ describe("GeneralSection (SSR)", () => {
 		assert.ok(tagOf(html, "toggle-build-the-graph").includes('aria-checked="false"'));
 		const slider = tagOf(html, "slider-chunk-tokens");
 		assert.ok(slider.includes('value="6000"') && slider.includes("disabled"));
-		assert.ok(html.includes("6k tokens"));
+		assert.ok(html.includes("about 12 pages"));
 	});
 });
 
@@ -146,6 +150,18 @@ describe("AppearanceSection (SSR)", () => {
 		assert.ok(tagOf(html, "theme-paper").includes('aria-pressed="true"'));
 		assert.ok(html.includes('aria-label="#b4541e"'));
 		assert.ok(!html.includes('aria-label="#f2c14e"'));
+	});
+
+	it("Tab onto a hidden color picker rings its visible tile", () => {
+		const css = fs.readFileSync("src/app/globals.css", "utf-8");
+		assert.ok(css.includes(':root[data-tab-focus] :has(> input[type="color"]:focus-visible)'), "the ring rule for a picker's tile");
+		const html = renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => {}} />);
+		const pickers = [...parseHTML(`<div>${html}</div>`).document.querySelectorAll('input[type="color"]')];
+		assert.equal(pickers.length, 2);
+		for (const input of pickers) {
+			assert.match(input.className, /opacity-0/, "the picker itself is invisible");
+			assert.match(input.parentElement!.className, /\bborder\b/, `${input.getAttribute("aria-label")} sits right in its tile`);
+		}
 	});
 });
 
@@ -168,7 +184,7 @@ describe("KeyboardSection (thin SSR)", () => {
 
 	it("displayOnly actions list but never offer Rebind", () => {
 		const html = renderToStaticMarkup(<KeyboardSection />);
-		assert.ok(html.includes("Fixed — part of this screen"));
+		assert.ok(html.includes("Fixed, part of this screen"));
 		assert.ok(!html.includes(`data-testid="kbd-rebind-question-next-row"`), "surface keys stay put");
 		// The model-menu entries are GONE entirely (owner, 2026-10-10):
 		// obvious in-field navigation, not settings material.

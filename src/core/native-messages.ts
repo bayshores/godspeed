@@ -44,6 +44,7 @@ import type { ClassFileStatus } from "./contracts/class.ts";
 import { compactAnswerForModel, type QuestionAnswerData } from "./question-core.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { newMessageId } from "./message-id.ts";
+import type { AttachmentPart } from "./attachments.ts";
 
 /** The hard-invariant wording for an aborted turn's unanswered calls.
  *  Keep it verbatim so the model's view never drifts. */
@@ -78,6 +79,8 @@ export interface LhMarkerMessage {
 		| "compaction";
 	/** The model-facing text ("" for plan blocks — UI-only). */
 	content: string;
+	/** Model-facing files after the text: a thinking submission's pictures and PDF notes. */
+	attachments?: AttachmentPart[];
 	display: boolean;
 	/** The UI payload — per-customType, never model-visible. */
 	details: unknown;
@@ -151,12 +154,13 @@ export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet
 // ─── constructors (the input-event → native append mapping lives in
 //     core/input-events.ts; steers in core/contracts/jobs.ts) ─────────────────
 
-/** A learner-authored user message (text input, verdict note). */
-export function newUserMessage(text: string): LhMessage & UserMessage {
+/** A learner-authored user message (text input, verdict note). Files ride
+ *  as content parts after the text; a message with files may have no text. */
+export function newUserMessage(text: string, attachments: readonly AttachmentPart[] = []): LhMessage & UserMessage {
 	return {
 		id: newMessageId(),
 		role: "user",
-		content: text,
+		content: attachments.length === 0 ? text : [...(text.trim() ? [{ type: "text" as const, text }] : []), ...attachments],
 		timestamp: Date.now(),
 	};
 }
@@ -363,12 +367,13 @@ export function newTodayContextMessage(text: string, day: string): LhMarkerMessa
  *  content label is the single "Your thinking"; `details` keeps the raw
  *  payload for the transcript card. One problem may carry many
  *  submissions. */
-export function newThinkingMessage(problemCallId: string, text: string): LhMarkerMessage {
+export function newThinkingMessage(problemCallId: string, text: string, attachments: readonly AttachmentPart[] = []): LhMarkerMessage {
 	return {
 		id: newMessageId(),
 		role: "custom",
 		customType: "practice-thinking",
 		content: `${THINKING_LABEL}:\n${text}`,
+		...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
 		display: true,
 		details: { problemCallId, text },
 		timestamp: Date.now(),
@@ -424,9 +429,9 @@ export function concludedByDismissalPair(
 	const callId = `call_conc_${problemCallId}`;
 	const now = Date.now();
 	// The stamps are placeholders by design: history serialization reads
-	// ONLY the content blocks (verified in pi-ai's converters), and the
-	// app's money channel is the parallel turns log, never message
-	// objects — so "synthetic" never corrupts a wire view or a cost fold.
+	// ONLY the content blocks (verified in pi-ai's converters), and usage
+	// lives in the parallel turns log, never message objects — so
+	// "synthetic" never corrupts a wire view or a usage fold.
 	const syntheticStamps = {
 		api: "faux",
 		provider: "synthetic",
@@ -682,8 +687,8 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			if (marker.customType === "compaction" && head !== null && marker.id === active!.id) continue;
 			out.push({
 				role: "user",
-				content: [{ type: "text", text: marker.content }],
-			timestamp: marker.timestamp,
+				content: [{ type: "text", text: marker.content }, ...(marker.attachments ?? [])],
+				timestamp: marker.timestamp,
 			});
 			continue;
 		}
@@ -738,15 +743,13 @@ export function danglingQuestionOf(
 	return null;
 }
 
-/** The probe→teach construction seam (chat-handler): a probe_done call in
- *  the transcript — any state — means the probe is concluded: teach. */
+/** The probe→teach construction seam (chat-handler): a probe_done call
+ *  whose result is neither an error nor a refusal means the probe is
+ *  concluded: teach. Anything else keeps probing, as phaseAt3Lh does. */
 export function hasProbeDone(messages: readonly LhMessage[]): boolean {
-	for (const m of messages) {
-		if ((m as { role?: string }).role !== "assistant") continue;
-		const assistant = m as AssistantMessage;
-		if (assistant.content.some((b) => b.type === "toolCall" && b.name === "probe_done")) return true;
-	}
-	return false;
+	return messages.some(
+		(m) => m.role === "toolResult" && m.toolName === "probe_done" && !m.isError && (m.details as { ok?: unknown } | undefined)?.ok !== false,
+	);
 }
 
 /** Every toolResult id in the record — answer-event validation (the call
@@ -777,24 +780,17 @@ export function endsInDismissal(messages: readonly LhMessage[]): boolean {
 	return last !== undefined && isDismissedResult(last);
 }
 
-type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
-/** Native causes only: flattened user roles, IDs' prefixes and prose confer no permission. */
-export function nativeInputCause(message: AgentMessage, history: readonly AgentMessage[]): NativeInputCause {
-	if (message.role === "user") return "learner";
-	if (message.role === "system" || message.role === "assistant") return "neutral";
-	if (message.role === "custom") {
-		if (["probe-handoff", "subagent-steer", "subagent-abort"].includes(message.customType)) return "automatic";
-		if (["practice-thinking", "practice-next"].includes(message.customType)) return "learner";
-		return ["graph-context", "class-context", "today-context", "plan-block", "problem-dismissed", "compaction"].includes(message.customType) ? "neutral" : "unrecognizable";
+/** The record a continue runs from: everything before a trailing failed or
+ *  stopped reply. pi can't continue from an assistant message, and the
+ *  providers skip those replies anyway. The saved record keeps them. */
+export function retryContext(messages: readonly LhMessage[]): LhMessage[] {
+	let end = messages.length;
+	while (end > 0) {
+		const m = messages[end - 1] as { role?: string; stopReason?: string };
+		if (m.role !== "assistant" || (m.stopReason !== "error" && m.stopReason !== "aborted")) break;
+		end--;
 	}
-	if (message.role === "toolResult") {
-		if (!(QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.isError || message.details == null || (message.details as { dismissed?: boolean }).dismissed) return "neutral";
-		const details = message.details as Partial<QuestionAnswerData>;
-		if (!["quiz", "ask", "explain"].includes(details.kind ?? "") || typeof details.questionText !== "string" || typeof details.dontKnow !== "boolean" || !Array.isArray(details.answers) || typeof details.answeredAt !== "string") return "unrecognizable";
-		const calls = history.flatMap((m) => m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall" && b.id === message.toolCallId) : []);
-		return calls.length === 1 && calls[0]?.type === "toolCall" && calls[0].name === message.toolName ? "learner" : "unrecognizable";
-	}
-	return "unrecognizable";
+	return messages.slice(0, end);
 }
 
 /**
@@ -809,7 +805,12 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
  * dangling question — the dock's domain — fails the all-answered rule and
  * never fires a turn).
  */
-export function needsContinuation(messages: readonly LhMessage[]): boolean {
+export function needsContinuation(record: readonly LhMessage[]): boolean {
+	// Compaction can append its marker between a question call and its
+	// answer; it is not part of the turn, so the fold reads past it.
+	const messages = record.filter(
+		(m) => !((m as { role?: string }).role === "custom" && (m as LhMarkerMessage).customType === "compaction"),
+	);
 	const last = messages[messages.length - 1];
 	if (!last || (last as { role?: string }).role !== "toolResult") return false;
 	// The trailing results batch (contiguous by construction — the agent

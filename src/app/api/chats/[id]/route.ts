@@ -1,19 +1,14 @@
-import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode } from "@/server";
+import { sessionCost } from "@/core";
+import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, stores, turnFailure, type ChatDeleteMode } from "@/server";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	const chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
-	// turnInFlight lets a returning client re-attach to a running turn
-	// (chat-handler write-ahead + registry — see src/server/turn-liveness.ts).
-	// coverage (extraction-UX redesign, 2026-09-24): the chat view's ring
-	// meter + sidebar block — THE coverage surface (the all-sessions GET
-	// route died with the redesign; the Extract POST stays). getChat
-	// already 404'd, so the block exists.
-	// Wave D (owner-approved 2026-09-26): the record's messages are native
-	// agent history, served VERBATIM — the client derives its view
-	// (core/view.ts projectView). turnInFlight lets a returning client
-	// re-attach to a running turn; coverage is the chat view's ring meter.
+	// The record's messages are native agent history, served verbatim; the
+	// client derives its view (core/view.ts projectView). turnInFlight lets a
+	// returning client re-attach to a running turn (src/server/turn-liveness.ts).
+	// coverage feeds the sidebar menu's coverage block.
 	return Response.json({
 		...chat,
 		messages: chat.messages,
@@ -22,12 +17,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 		// Also reaches idle views that missed the failing turn's stream.
 		turnError: turnFailure(id),
 		compacting: compactionInFlight(id),
-		coverage: sessionCoverage(id),
+		coverage: sessionCoverage(chat),
 	});
 }
 
 /**
- * Rename (2026-09-17): the header's click-to-edit title commits here.
+ * Rename: the header's click-to-edit title commits here.
  * Validation is a single rule — a non-empty string after trim (the store's
  * "Untitled session" floor is never reached from this route). updatedAt is
  * deliberately NOT bumped: a rename must not reorder the sidebar (same
@@ -46,8 +41,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 /**
- * DELETE /api/chats/[id]?mode=preserve-graph|delete-nodes — session deletion
- * (wave 6, owner rulings 2026-09-22/23). The mode is REQUIRED and explicit:
+ * DELETE /api/chats/[id]?mode=preserve-graph|delete-nodes — session
+ * deletion. The mode is REQUIRED and explicit:
  * no default, because the two differ in destructiveness —
  *
  *   preserve-graph  the session record, its jobs, and its extraction
@@ -55,7 +50,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
  *                   keeps every contribution the session merged.
  *   delete-nodes    "this session never happened": every ledger trace of
  *                   the session goes too — provenance, link lines,
- *                   events, mappings — and orphaned nodes die entirely
+ *                   coverage rows — and orphaned nodes die entirely
  *                   (shared nodes survive automatically, their other
  *                   sessions' content intact).
  *
@@ -63,7 +58,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
  * 409 while a turn or background job is running, 503 while the session's
  * extraction is winding down after its abort — both retryable. The
  * response carries what was removed plus the new graphRevision (the
- * version stamp the UI polls to refetch clusters/layout).
+ * version stamp that tells the UI to refetch the graph).
  */
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;

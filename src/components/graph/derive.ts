@@ -34,8 +34,8 @@ export const PANEL_ANSWER_COLOR: Record<AnswerOutcome, string> = {
 	dontKnow: "#5A5A5A",
 };
 
-/** Answer blocks in hover tooltips use the right/wrong tokens. */
-export const TIP_ANSWER_CLASS: Record<AnswerOutcome, string> = {
+/** The hovered topic's answer strip on the map uses the right/wrong tokens. */
+export const STRIP_ANSWER_CLASS: Record<AnswerOutcome, string> = {
 	right: "bg-ans-right",
 	wrong: "bg-ans-wrong",
 	dontKnow: "bg-ans-dontknow",
@@ -127,17 +127,6 @@ export function countdownText(days: number): string {
 	if (days === 0) return "Today";
 	if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} ago`;
 	return `${days} ${days === 1 ? "day" : "days"}`;
-}
-
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** "Thu Nov 5" for a YYYY-MM-DD date (calendar day, no time zone shift). */
-export function deadlineDateText(date: string): string {
-	const [y, m, d] = date.split("-").map(Number) as [number, number, number];
-	if (!y || !m || !d) return date;
-	const day = new Date(Date.UTC(y, m - 1, d));
-	return `${WEEKDAYS[day.getUTCDay()]} ${MONTHS[m - 1]} ${d}`;
 }
 
 /** What the deadline covers, short: the file's name when there is one,

@@ -1,28 +1,31 @@
 "use client";
 
 /**
- * FIRST-LAUNCH ONBOARDING (owner, 2026-10-27 — designs in the pen file:
- * "Onboarding — pick an opening" row D, "Onboarding — setup flow
- * (centered)"). Rendered by src/app/layout.tsx INSTEAD of the app shell while
- * src/server/onboarding.ts says it is needed:
+ * FIRST-LAUNCH ONBOARDING. Rendered by src/app/layout.tsx INSTEAD of the
+ * app shell while src/server/onboarding.ts says it is needed:
  *
  *   intro → 1 Connect your agent → 2 Add your first class → You're all set
  *
  * The agent step waits live for the agent's first check-in (the shared
  * agent status, src/components/agent-status.tsx); "I'll do this later" skips
- * it. The class step is optional. Finishing writes general.onboarded and
- * re-renders the layout, which then shows Home.
+ * it. The class step is optional. Without an agent, the done step's
+ * "Connect your agent" goes back to step 1, whose Continue then returns to
+ * the done step. Finishing writes general.onboarded and re-renders the
+ * layout, which then shows Home; if that save fails, the done step stays
+ * with Try again.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckIcon, CircleCheckIcon, CopyIcon, FolderDownIcon } from "lucide-react";
+import { CheckIcon, CircleCheckIcon, FolderDownIcon } from "lucide-react";
 import { useAgentStatus } from "@/components/agent-status";
 import { useSound } from "@/components/sounds";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { CLAUDE_CODE_SETUP, codexConfig, maskToken } from "@/components/settings/connection-section";
+import { ACCESS_ERROR, CLAUDE_CODE_SETUP, codexConfig, maskToken } from "@/components/settings/connection-section";
 import { linkClassFolder, uploadClassFiles } from "@/components/files/class-files-api";
 import { CLASS_FILE_ACCEPT } from "@/components/files/files-model";
+import { CopyButton } from "@/components/copy-button";
+import { showFocusRingAfterTab } from "@/components/focus-hygiene";
 import { cn } from "@/lib/utils";
 import { Constellation, type ConstellationMode } from "./constellation";
 
@@ -74,24 +77,38 @@ export function Onboarding() {
 	const [introSkipped, setIntroSkipped] = useState(false);
 	const [leaving, setLeaving] = useState(false);
 	const [classId, setClassId] = useState<string | null>(null);
+	// The class step is behind us: "Connect your agent" on the done step comes back here, not to it again.
+	const [classStepDone, setClassStepDone] = useState(false);
+	// Saving "onboarded" failed: stay on the done step (leaving would show the intro again).
+	const [saveFailed, setSaveFailed] = useState(false);
 	const status = useAgentStatus();
+	// The app shell's keyboard listener isn't mounted here yet.
+	useEffect(() => showFocusRingAfterTab(document), []);
 
 	const finish = useCallback(async () => {
+		setSaveFailed(false);
 		setLeaving(true);
+		let saved = false;
 		try {
-			const current = (await fetch("/api/settings", { cache: "no-store" }).then((r) => r.json())) as {
-				settings?: { general?: Record<string, unknown> } | null;
-			};
+			const read = await fetch("/api/settings", { cache: "no-store" });
+			if (!read.ok) throw new Error(String(read.status));
+			const current = (await read.json()) as { settings?: { general?: Record<string, unknown> } | null };
 			const general = { ...(current.settings?.general ?? {}), onboarded: true, ...(classId ? { activeClass: classId } : {}) };
 			const res = await fetch("/api/settings/general", {
 				method: "PUT",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify(general),
 			});
-			if (res.ok) notifySettingsSaved("general");
+			saved = res.ok;
 		} catch {
-			/* the next launch shows the end of onboarding again */
+			/* saved stays false */
 		}
+		if (!saved) {
+			setLeaving(false);
+			setSaveFailed(true);
+			return;
+		}
+		notifySettingsSaved("general");
 		await new Promise((r) => setTimeout(r, 600));
 		router.replace("/");
 		router.refresh();
@@ -109,16 +126,25 @@ export function Onboarding() {
 			<Constellation mode={sky} />
 			<div className={cn("relative flex min-h-0 flex-1 overflow-y-auto", leaving && "ob-leave")}>
 				{step === "intro" && <Intro skipped={introSkipped} onSkip={() => setIntroSkipped(true)} onDone={() => setStep("agent")} />}
-				{step === "agent" && <AgentStep connected={!!status?.connected} name={status?.name} onNext={() => setStep("class")} />}
+				{step === "agent" && <AgentStep connected={!!status?.connected} name={status?.name} onNext={() => setStep(classStepDone ? "done" : "class")} />}
 				{step === "class" && (
 					<ClassStep
 						onDone={(id) => {
 							setClassId(id);
+							setClassStepDone(true);
 							setStep("done");
 						}}
 					/>
 				)}
-				{step === "done" && <DoneStep agentName={status?.connected ? status.name : undefined} onStart={() => void finish()} disabled={leaving} />}
+				{step === "done" && (
+					<DoneStep
+						agent={status?.connected ? { name: status.name } : null}
+						onStart={() => void finish()}
+						onConnect={() => setStep("agent")}
+						disabled={leaving}
+						failed={saveFailed}
+					/>
+				)}
 			</div>
 		</div>
 	);
@@ -143,7 +169,6 @@ function Intro({ skipped, onSkip, onDone }: { skipped: boolean; onSkip: () => vo
 				<button type="button" data-testid="onboarding-start" className={PRIMARY} onClick={onDone}>
 					Get started
 				</button>
-				<p className="-mt-3 text-[12px] text-ink-3">or press Return</p>
 			</div>
 		</div>
 	);
@@ -177,33 +202,18 @@ function StepColumn({ at, title, sub, children }: { at: 1 | 2; title: string; su
 	);
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
-	const [copied, setCopied] = useState(false);
-	return (
-		<button
-			type="button"
-			aria-label={`Copy ${label}`}
-			className="lh-press flex items-center gap-1.5 text-[12.5px] font-bold text-ink-2 hover:text-ink"
-			onClick={() => {
-				void navigator.clipboard.writeText(text).then(() => {
-					setCopied(true);
-					setTimeout(() => setCopied(false), 1500);
-				});
-			}}
-		>
-			{copied ? <CheckIcon className="size-3.5" aria-hidden /> : <CopyIcon className="size-3.5" aria-hidden />}
-			{copied ? "Copied" : "Copy"}
-		</button>
-	);
-}
-
 /** A copyable code block: a header (label + Copy) and the lines. */
 function CodeBlock({ label, lines, copy }: { label: string; lines: string[]; copy: string }) {
 	return (
 		<div className="border border-tone-2 bg-panel">
 			<div className="flex items-center justify-between border-b border-tone-2 px-4 py-2.5">
 				<span className="text-[12.5px] text-ink-3">{label}</span>
-				<CopyButton text={copy} label={label} />
+				<CopyButton
+					text={copy}
+					icon
+					aria-label={`Copy ${label}`}
+					className="lh-press flex items-center gap-1.5 text-[12.5px] font-bold text-ink-2 hover:text-ink"
+				/>
 			</div>
 			<pre className="overflow-x-auto px-4 py-3.5 font-mono text-[13.5px] leading-[1.9] text-ink">{lines.join("\n")}</pre>
 		</div>
@@ -229,20 +239,25 @@ interface Access {
 function AgentStep({ connected, name, onNext }: { connected: boolean; name?: string; onNext: () => void }) {
 	const [tab, setTab] = useState<AgentTab>("claude");
 	const [access, setAccess] = useState<Access | null>(null);
+	const [error, setError] = useState<string | null>(null);
 	const play = useSound();
 	useEffect(() => {
 		if (connected) play("connected");
 	}, [connected, play]);
 	useEffect(() => {
 		fetch("/api/mcp-access", { cache: "no-store" })
-			.then((r) => (r.ok ? (r.json() as Promise<Access>) : null))
-			.then((body) => body && setAccess({ token: body.token, url: body.url }))
-			.catch(() => {});
+			.then((r) => {
+				if (!r.ok) throw new Error(`mcp-access ${r.status}`);
+				return r.json() as Promise<Access>;
+			})
+			.then(
+				(body) => setAccess({ token: body.token, url: body.url }),
+				// One plain message for every failure, so raw network errors never show.
+				() => setError(ACCESS_ERROR),
+			);
 	}, []);
 	useReturn(connected ? onNext : null);
 
-	const token = access?.token ?? "";
-	const url = access?.url ?? "";
 	let block: React.ReactNode;
 	if (tab === "claude") {
 		block = (
@@ -261,7 +276,15 @@ function AgentStep({ connected, name, onNext }: { connected: boolean; name?: str
 				<Numbered n={1}>
 					Add this to <span className="font-mono text-[13.5px]">~/.codex/config.toml</span>:
 				</Numbered>
-				<CodeBlock label="config.toml" lines={codexConfig(url, maskToken(token)).split("\n")} copy={codexConfig(url, token)} />
+				{access ? (
+					<CodeBlock
+						label="config.toml"
+						lines={codexConfig(access.url, maskToken(access.token)).split("\n")}
+						copy={codexConfig(access.url, access.token)}
+					/>
+				) : (
+					<p className="text-xs text-ink-2">{error ?? "Loading…"}</p>
+				)}
 				<Numbered n={2}>
 					Then ask Codex to teach you with the godspeed tools. Set Codex&apos;s approvals to Full Access first, so it never stops to ask your
 					permission.
@@ -272,11 +295,15 @@ function AgentStep({ connected, name, onNext }: { connected: boolean; name?: str
 		block = (
 			<>
 				<Numbered n={1}>Add a Streamable HTTP MCP server with this address and header:</Numbered>
-				<CodeBlock
-					label="MCP server"
-					lines={[url, `Authorization: Bearer ${maskToken(token)}`]}
-					copy={`${url}\nAuthorization: Bearer ${token}`}
-				/>
+				{access ? (
+					<CodeBlock
+						label="MCP server"
+						lines={[access.url, `Authorization: Bearer ${maskToken(access.token)}`]}
+						copy={`${access.url}\nAuthorization: Bearer ${access.token}`}
+					/>
+				) : (
+					<p className="text-xs text-ink-2">{error ?? "Loading…"}</p>
+				)}
 				<Numbered n={2}>
 					Then ask it to teach you with the godspeed tools. Let your agent use the godspeed tools without asking your permission.
 				</Numbered>
@@ -328,12 +355,9 @@ function AgentStep({ connected, name, onNext }: { connected: boolean; name?: str
 						I&apos;ll do this later
 					</button>
 				)}
-				<div className="flex items-center gap-4">
-					{connected && <span className="text-[12px] text-ink-3">or press Return</span>}
-					<button type="button" data-testid="onboarding-agent-continue" disabled={!connected} className={PRIMARY} onClick={onNext}>
-						Continue
-					</button>
-				</div>
+				<button type="button" data-testid="onboarding-agent-continue" disabled={!connected} className={PRIMARY} onClick={onNext}>
+					Continue
+				</button>
 			</div>
 		</StepColumn>
 	);
@@ -435,7 +459,7 @@ function ClassStep({ onDone }: { onDone: (classId: string | null) => void }) {
 				autoFocus
 				value={name}
 				onChange={(e) => setName(e.target.value)}
-				placeholder="e.g. CSE 21 — Discrete Math"
+				placeholder="e.g. CSE 21: Discrete Math"
 				className="mt-2 border border-tone-2 bg-panel px-4 py-3 text-[15px] text-ink outline-none placeholder:text-ink-3 focus:border-ink-2"
 			/>
 			<span className="mt-7 text-[13px] font-bold text-ink-2">Notes and slides (optional)</span>
@@ -468,7 +492,7 @@ function ClassStep({ onDone }: { onDone: (classId: string | null) => void }) {
 			>
 				<FolderDownIcon className="size-5 text-ink-2" aria-hidden />
 				<span className="text-[14.5px] text-ink">{summary ? "Drop to replace, or click to choose again" : "Drop files or a folder here"}</span>
-				<span data-testid="onboarding-drop-hint" className="max-w-full truncate text-[12.5px] text-ink-3">
+				<span data-testid="onboarding-drop-hint" className="max-w-full truncate text-[12.5px] text-ink-2">
 					{summary ?? "A linked folder keeps adding new notes by itself."}
 				</span>
 			</button>
@@ -495,7 +519,22 @@ function ClassStep({ onDone }: { onDone: (classId: string | null) => void }) {
 
 // ─── You're all set ─────────────────────────────────────────────────────────
 
-function DoneStep({ agentName, onStart, disabled }: { agentName?: string; onStart: () => void; disabled: boolean }) {
+export function DoneStep({
+	agent,
+	onStart,
+	onConnect,
+	disabled,
+	failed,
+}: {
+	/** The connected agent, or null when none is connected yet. */
+	agent: { name?: string } | null;
+	onStart: () => void;
+	/** Back to step 1, "Connect your agent". */
+	onConnect: () => void;
+	disabled: boolean;
+	/** Saving the finished onboarding failed. */
+	failed: boolean;
+}) {
 	const play = useSound();
 	useEffect(() => play("all-set"), [play]);
 	useReturn(disabled ? null : onStart);
@@ -504,11 +543,27 @@ function DoneStep({ agentName, onStart, disabled }: { agentName?: string; onStar
 			<span className="flex size-14 items-center justify-center border border-ans-right/50 bg-ans-right/10">
 				<CheckIcon className="size-6 text-ans-right" aria-hidden />
 			</span>
-			<h1 className="mt-6 font-title text-[44px] leading-tight text-ink">You’re all set.</h1>
-			<p className="mt-2 text-[15px] text-ink-2">Ask {agentName ?? "your agent"} to teach you anything, or type a topic in godspeed.</p>
-			<button type="button" data-testid="onboarding-finish" disabled={disabled} className={cn(PRIMARY, "mt-7")} onClick={onStart}>
-				Start learning
-			</button>
+			<h1 className="mt-6 font-title text-[44px] leading-tight text-ink">{agent ? "You’re all set." : "You’re almost set."}</h1>
+			<p className="mt-2 text-[15px] text-ink-2">
+				{agent
+					? `Ask ${agent.name?.trim() || "your agent"} to teach you anything, or type a topic in godspeed.`
+					: "Teaching starts once an agent is connected."}
+			</p>
+			{failed && (
+				<p role="alert" data-testid="onboarding-save-error" className="mt-4 text-[13px] text-ans-wrong">
+					Couldn&apos;t save your setup.
+				</p>
+			)}
+			<div className="mt-7 flex items-center gap-6">
+				{!agent && (
+					<button type="button" data-testid="onboarding-connect" className={QUIET} onClick={onConnect}>
+						Connect your agent
+					</button>
+				)}
+				<button type="button" data-testid="onboarding-finish" disabled={disabled} className={PRIMARY} onClick={onStart}>
+					{failed ? "Try again" : "Start learning"}
+				</button>
+			</div>
 		</div>
 	);
 }

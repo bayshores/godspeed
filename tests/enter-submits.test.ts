@@ -14,9 +14,10 @@ import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { describe, it } from "node:test";
 import { buttonKeepsNativeEnter } from "../src/components/enter-submits.ts";
-import { blurAfterPointerClick } from "../src/components/focus-hygiene.ts";
+import { blurAfterPointerClick, dialogTabTarget, showFocusRingAfterTab } from "../src/components/focus-hygiene.ts";
+import { nextField } from "../src/components/field-cycle.ts";
 
-const { document } = parseHTML("<html><body></body></html>");
+const { document, Event } = parseHTML("<html><body></body></html>");
 
 function buttonIn(attrs: Record<string, string>): HTMLElement {
 	const host = document.createElement("div");
@@ -78,5 +79,67 @@ describe("blurAfterPointerClick (focus hygiene)", () => {
 		};
 		blurAfterPointerClick({ detail: 0, currentTarget: b });
 		assert.equal(blurred, false);
+	});
+});
+
+describe("dialogTabTarget (Tab stays inside a modal dialog)", () => {
+	const [a, b, c] = ["a", "b", "c"];
+	const controls = [a, b, c];
+	it("Tab past the last control wraps to the first; Shift+Tab before the first wraps to the last", () => {
+		assert.equal(dialogTabTarget(controls, c, true, false), a);
+		assert.equal(dialogTabTarget(controls, a, true, true), c);
+	});
+	it("in the middle the browser moves focus as usual", () => {
+		assert.equal(dialogTabTarget(controls, a, true, false), null);
+		assert.equal(dialogTabTarget(controls, b, true, true), null);
+	});
+	it("from outside the dialog, Tab lands on its first control (Shift+Tab on its last)", () => {
+		assert.equal(dialogTabTarget(controls, "outside", false, false), a);
+		assert.equal(dialogTabTarget(controls, null, false, true), c);
+	});
+	it("a dialog with no controls gives nothing to focus", () => {
+		assert.equal(dialogTabTarget([], null, false, false), null);
+	});
+});
+
+describe("showFocusRingAfterTab (the keyboard focus ring)", () => {
+	const press = (type: string, key?: string) => {
+		const e = new Event(type);
+		if (key) Object.assign(e, { key });
+		document.dispatchEvent(e);
+	};
+	const on = () => document.documentElement.hasAttribute("data-tab-focus");
+	it("Tab turns the ring on; other keys don't; a pointer press turns it off", () => {
+		const stop = showFocusRingAfterTab(document);
+		press("keydown", "ArrowRight");
+		assert.equal(on(), false, "a clicked control doesn't light up at the arrow keys");
+		press("keydown", "Tab");
+		assert.equal(on(), true);
+		press("pointerdown");
+		assert.equal(on(), false);
+		press("keydown", "Tab");
+		stop();
+		assert.equal(on(), false, "the cleanup removes it");
+		press("keydown", "Tab");
+		assert.equal(on(), false, "and stops listening");
+	});
+});
+
+describe("nextField (Tab inside the lesson's text fields)", () => {
+	const field = () => {
+		const box = document.createElement("div");
+		box.appendChild(document.createElement("textarea"));
+		document.body.appendChild(box);
+		return box as unknown as HTMLElement;
+	};
+	const [thinking, composer] = [field(), field()];
+	const button = buttonIn({});
+	it("Tab in a field moves to the next field", () => {
+		assert.equal(nextField([thinking, composer], thinking.firstChild), composer);
+	});
+	it("from the last field, or outside the fields, Tab moves focus as usual", () => {
+		assert.equal(nextField([thinking, composer], composer), undefined);
+		assert.equal(nextField([thinking, composer], button), undefined);
+		assert.equal(nextField([], null), undefined);
 	});
 });

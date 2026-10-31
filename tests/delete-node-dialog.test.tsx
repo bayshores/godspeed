@@ -19,10 +19,10 @@ import { createElement } from "react";
  * word for graph objects (standardized everywhere, same ruling).
  */
 
-import { DeleteNodeBody, DeleteNodeDialog, EXTRACTION_RETRY_LINE } from "../src/components/delete-node-dialog.tsx";
+import { DeleteNodeBody, DeleteNodeDialog } from "../src/components/delete-node-dialog.tsx";
 
 /** The body — pure, so SSR pins everything the live dialog shows. */
-function bodyAt(nodes: { id: string; name: string }[], extra?: { failure?: { code: string; error: string } | null; busy?: boolean }) {
+function bodyAt(nodes: { id: string; name: string }[], extra?: { failure?: string | null; busy?: boolean }) {
 	return renderToStaticMarkup(
 		createElement(DeleteNodeBody, {
 			nodes,
@@ -33,12 +33,6 @@ function bodyAt(nodes: { id: string; name: string }[], extra?: { failure?: { cod
 		}),
 	);
 }
-
-describe("EXTRACTION_RETRY_LINE (the 409 phrasing, owner-locked)", () => {
-	it("names the activity dock — the surface the user watches drain", () => {
-		assert.equal(EXTRACTION_RETRY_LINE, "An extraction is running — try again when the activity dock drains.");
-	});
-});
 
 describe("DeleteNodeDialog (thin SSR)", () => {
 	it("null and empty nodes both render nothing — closed either way", () => {
@@ -68,7 +62,7 @@ describe("DeleteNodeBody — the minimal screen (owner, 2026-09-30)", () => {
 		assert.match(name, /font-mono text-sm/);
 		assert.ok(!name.includes("bg-muted"), "no code-block chrome — the font already says code");
 		assert.match(html, /data-testid="node-name-code"[^>]*>Kepler&#x27;s three laws</);
-		assert.match(html, /data-testid="node-permanence-line"[^>]*>This permanently deletes the node — this cannot be undone\./);
+		assert.match(html, /data-testid="node-permanence-line"[^>]*>This permanently deletes the node\. This cannot be undone\./);
 		assert.match(html, /data-testid="node-delete-cancel"/);
 		assert.match(html, /data-testid="node-delete-confirm"/);
 		// the Delete button carries the destructive red (owner, polish round)
@@ -94,7 +88,7 @@ describe("DeleteNodeBody — the minimal screen (owner, 2026-09-30)", () => {
 		assert.match(three, /data-testid="node-names-code"/);
 		assert.match(three, /Kepler&#x27;s three laws, Newton&#x27;s second law, Hooke&#x27;s law/);
 		assert.ok(!three.includes('data-testid="node-name-code"'), "the single-name testid is gone in multi");
-		assert.match(three, /This permanently deletes all 3 nodes — this cannot be undone\./);
+		assert.match(three, /This permanently deletes all 3 nodes\. This cannot be undone\./);
 		assert.ok(!three.includes("proposition"), "the old word is gone from the dialog");
 
 		// the cap: 10 names render 8 + ", and 2 more"
@@ -105,17 +99,18 @@ describe("DeleteNodeBody — the minimal screen (owner, 2026-09-30)", () => {
 		assert.match(ten, /, and 2 more/);
 	});
 
-	it("failure: the 409 renders the activity-dock line with a Try-again; other codes state themselves", () => {
+	it("failure: the server's sentence with a Try-again", () => {
+		const line = "Godspeed is still adding to your graph. Try again when Background jobs in Halley's panel is empty.";
 		const conflict = bodyAt([{ id: "kepler", name: "Kepler's three laws" }], {
-			failure: { code: "extraction_running", error: "server line" },
+			failure: line,
 		});
 		assert.match(conflict, /data-testid="node-delete-failure"/);
-		assert.match(conflict, new RegExp(EXTRACTION_RETRY_LINE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-		assert.doesNotMatch(conflict, /server line/); // the dock phrasing REPLACES the raw line for the known code
+		assert.ok(conflict.includes("Godspeed is still adding to your graph. Try again when Background jobs in Halley&#x27;s panel is empty."));
+		assert.ok(!conflict.includes("activity dock"));
 		assert.match(conflict, /data-testid="node-delete-retry"/);
 
 		const plain = bodyAt([{ id: "kepler", name: "Kepler's three laws" }], {
-			failure: { code: "not_found", error: "No such node" },
+			failure: "No such node",
 		});
 		assert.match(plain, /No such node/); // honest raw line otherwise
 	});

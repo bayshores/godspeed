@@ -10,11 +10,11 @@
  * software update that ADDS a knob (new
  * tool, new role, new appearance field) therefore needs no migration: old
  * records simply lack the new keys. `version` is a PRIVATE schema counter
- * for BREAKING shape changes only (field renamed / meaning changed) —
+ * for changes stored records must be upgraded for (CURRENT_SETTINGS_VERSION),
  * unrelated to the app release version. Migrations live in the adapter
  * (src/store/settings.ts), not here.
  *
- * Sanitizer contract (mirrors render-settings.ts discipline): whatever
+ * Sanitizer contract: whatever
  * arrives from disk or the network passes through sanitizeUserSettings
  * before use — never trusted raw. Strict on known fields, PRESERVES
  * unknown keys verbatim (a newer record must never be destroyed by an
@@ -29,16 +29,16 @@
 import { oneLine, sanitizeAreaRules, type AreaRules } from "./teaching-areas.ts";
 
 
-/** The schema version this code understands. Bump ONLY for breaking shape
- *  changes (a field renamed/meaning changed); pure additions never bump. */
-export const CURRENT_SETTINGS_VERSION = 1;
+/** The schema version this code understands. Bump ONLY when stored records need
+ *  upgrading (a field renamed, its meaning or its old default changed); pure
+ *  additions never bump. */
+export const CURRENT_SETTINGS_VERSION = 2;
 
 /** The outside agent's provider id (MCP bridge, src/agent/agent-bridge.ts) —
  *  the ONLY model provider. Every lesson and background job
- *  runs through the agent that connects over /api/mcp. Browser-safe home
- *  so the UI can recognise it. */
+ *  runs through the agent that connects over /api/mcp. */
 export const OUTSIDE_AGENT_PROVIDER = "agent";
-/** The outside agent's one model id (the provider:id stamp on lessons and usage). */
+/** The outside agent's one model id (the provider:id stamp on usage). */
 export const OUTSIDE_AGENT_MODEL_ID = "outside-agent";
 /** The context budget the app plans compaction around (and the lesson's
  *  context meter shows). Claude- and GPT-class agents both hold well over
@@ -141,12 +141,10 @@ export interface GraphSettings {
 	 *  explicit user value always wins.
 	 *
 	 *  FLOOR 500 (EXTRACTION_CHUNK_TOKENS_FLOOR): every run pays the graph-carrying
-	 *  prompt overhead out of the write channel's money — a budget below
-	 *  ~500 tokens would fire penny-batches that cost more per extracted
-	 *  token than the content is worth, so the sanitizer clamps and the
-	 *  PUT rejects below it. NO CEILING on purpose: a large budget just
-	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
-	 *  not a misconfiguration to police. */
+	 *  prompt overhead — a budget below ~500 tokens would fire tiny
+	 *  batches where the overhead outweighs the content, so the sanitizer
+	 *  clamps and the PUT rejects below it. NO CEILING on purpose: a large
+	 *  budget just delays extraction, a tradeoff the user may choose. */
 	extractionChunkTokens?: number;
 }
 
@@ -157,7 +155,8 @@ export interface GraphSettings {
  * on big models the setting rules; on small ones the
  * window rules before the provider overflows.
  *
- * FACTORY DEFAULT 150_000.
+ * FACTORY DEFAULT 40_000: the outside agent compacts its own context, and after
+ * that the app sends a lesson again in full, so a lesson must stay small.
  *
  * FLOOR 32_000: below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -211,7 +210,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 	},
 	graph: { enabled: true, extractionChunkTokens: 4096 },
-	compaction: { thresholdTokens: 150_000 },
+	compaction: { thresholdTokens: 40_000 },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -381,7 +380,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	// Unknown top-level keys ride along untouched (forward-compat). Known-
 	// DEAD keys are stripped instead of riding: `chat` (a removed default-
-	// settings section) and `models` (removed model slots) — a fossil copy
+	// settings section) and `models` (a removed section) — a fossil copy
 	// on disk must never resurrect through reads (and any later write
 	// flushes it for good).
 	for (const [key, value] of Object.entries(r)) {

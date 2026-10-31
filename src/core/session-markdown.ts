@@ -1,20 +1,14 @@
 /**
- * Session → markdown — the ONE formatting engine (owner ruling 2026-09-27).
- *
- * The extractor's view of a teaching session and the future user-facing
- * session export share this engine: a session is rendered as clean,
- * readable markdown — speaker headers, quiz/check-in blocks, tool notes —
- * with optional message-id anchors. Since the submit-schema slim
- * (2026-09-28) propositions no longer report message ids — the extractor
- * renders anchorless and provenance is chat-level — so the anchors today
- * serve only the future user-facing export; `anchors: false` mints the
- * same document without them.
+ * Session → markdown: formats a teaching session as clean, readable
+ * markdown (speaker headers, quiz/check-in blocks, tool notes) for the
+ * markdown export route and the MCP read_lesson tool. Message-id anchors
+ * are optional; `anchors: false` makes the same document without them.
  *
  * Pure core: native messages in (LhMessage), string out. Content parity
  * with the coverage line builder (core/coverage.ts messageViewLines) is
  * deliberate — every message that produces view lines produces a markdown
- * block, in the same order — but the formats are SEPARATE by design
- * (2026-09-27): coverage fingerprints hash the line format and stay stable
+ * block, in the same order — but the formats are SEPARATE by design:
+ * coverage fingerprints hash the line format and stay stable
  * (no mass re-extraction when presentation changes); markdown is
  * presentation. A failed tool call renders nothing (retry context, not
  * learning evidence); custom markers are invisible, same as the view.
@@ -30,9 +24,10 @@ import {
 	userFacingTextOf,
 } from "./native-messages.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { QuestionAnswerData } from "./question-core.ts";
+import { fencedCode } from "./code-question.ts";
 
-/** The practice join context (owner-approved, 2026-10-06 export round):
- *  practice tool RESULTS are acks — the statement, outcome, and verdict
+/** The practice join context: practice tool RESULTS are acks — the statement, outcome, and verdict
  *  all live in the assistant's call arguments, and the model solution
  *  commits at POSE time. The markdown blocks join them the same way the
  *  view seam folds cards (clean-only: a refused pose's result is errored
@@ -94,7 +89,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			result.toolName === "quiz"
 				? "Quiz"
 				: result.toolName === "probe"
-					? "Probe"
+					? "Warm-up"
 					: result.toolName === "recall"
 						? "Recall"
 						: "Recall check"; // explain — the teach free-recall name
@@ -107,6 +102,17 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
 		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
 		return { heading, body };
+	}
+
+	if (result.toolName === "write_code") {
+		const code = result.details as Partial<QuestionAnswerData> | undefined;
+		const body = [`**Q:** ${code?.questionText || "(no question text)"}`];
+		if (code?.dismissed === true) body.push("The learner skipped this question.");
+		else if (code?.dontKnow === true) body.push("The learner did not know.");
+		else if (typeof code?.code === "string") body.push(`The learner wrote:\n\n${fencedCode(code.code, code.language ?? "")}`);
+		const thinking = code?.thinking ?? code?.note;
+		if (thinking) body.push(`*(his thinking: ${thinking})*`);
+		return { heading: "Code", body };
 	}
 
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
@@ -124,7 +130,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
 		const label = outcome !== "" ? `**${outcomeLabel(outcome)}.**` : "**Concluded.**";
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
-		// The reveal (owner round, 2026-10-05): the solution committed at
+		// The reveal: the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.
 		const input = problemInputForConclude(ctx.messages, result.toolCallId);
 		const solution = typeof input?.modelSolution === "string" && input.modelSolution.trim() ? input.modelSolution.trim() : undefined;

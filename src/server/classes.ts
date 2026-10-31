@@ -27,22 +27,23 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { extractionStatuses, abortExtraction, NotesImportError } from "../agent/subagents/extraction.ts";
-import type { ClassDeadline, ClassFile, ClassFileKind, ClassRecord, ClassScope, ClassSignature, ClassSummary, FolderProblem } from "../core/contracts.ts";
+import type { ClassDeadline, ClassFile, ClassFileKind, ClassIcon, ClassRecord, ClassScope, ClassSignature, ClassSummary, FolderProblem } from "../core/contracts.ts";
 import { ClassDeadlineError, compareDeadlines, DOCUMENT_EXTENSIONS, extensionOf, isRecordingFile, isSupportedClassFile, parseClassScope, TRANSCRIPT_EXTENSIONS } from "../core/contracts.ts";
 import { deleteChatTraces, deleteSourceTraces } from "../core/graph-deletion.ts";
 import type { DeadlineInit, DeadlinePatch } from "../core/ports.ts";
 import { extractionEnabled } from "../core/settings-resolution.ts";
 import { emit } from "../core/events.ts";
 import { extraction } from "./chat-handler.ts";
-import { quiesceChatForRewrite } from "./chats.ts";
+import { quiesceChatForRewrite, runningWorkBlocker } from "./chats.ts";
 import { fileToText, fingerprintFile, walkLinkedFolder } from "./class-files.ts";
-import { dropClassFile, indexClassFile, isFileIndexed } from "./search-index.ts";
+import { dropClassFile, forgetClassSearch, indexClassFile, isFileIndexed } from "./search-index.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { effectiveSettings, forgetGraphStore, graphStoreFor, stores } from "./stores.ts";
 import { transcribeRecording, WhisperMissingError } from "./transcribe.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { applyClassCard } from "./class-card.ts";
 import { cancelTopicGrouping, scheduleTopicGrouping } from "./topics.ts";
+import { writeFileAtomic } from "../store/write-file-atomic.ts";
 
 type ClassOutcome<T> = { ok: true; value: T } | { ok: false; status: number; code: string; error: string };
 
@@ -52,6 +53,11 @@ const fail = (status: number, code: string, error: string): { ok: false; status:
 	code,
 	error,
 });
+
+/** The extraction_running refusal for the outside agent: the file's reading is a work item
+ *  waiting for that same agent, so it only finishes once the agent answers it. */
+export const AGENT_FILE_READING_REFUSAL =
+	"This file is still being turned into facts, and that work waits for you. Answer its work item with wait_for_work (or the waiter), then try again.";
 
 /** The class scope a request names with ?class=<id|none> (absent = No
  *  class). undefined = malformed, or a class that doesn't exist. */
@@ -123,10 +129,7 @@ function dropCachedTexts(classId: string, fileId: string): void {
 function writeCachedText(classId: string, fileId: string, fp: string, text: string): void {
 	try {
 		dropCachedTexts(classId, fileId);
-		fs.mkdirSync(textCacheDir(classId), { recursive: true });
-		const file = textCachePath(classId, fileId, fp);
-		fs.writeFileSync(`${file}.tmp`, text, "utf-8");
-		fs.renameSync(`${file}.tmp`, file);
+		writeFileAtomic(textCachePath(classId, fileId, fp), text);
 	} catch (err) {
 		console.error(`[classes] could not save text of ${fileId}:`, err);
 	}
@@ -140,13 +143,13 @@ export function sourceIdFor(classId: string, fileId: string): string {
 
 // ─── class lifecycle ────────────────────────────────────────────────────────
 
-export function createClass(init: { name: string; description?: string; signature?: ClassSignature }): ClassRecord {
+export function createClass(init: { name: string; description?: string; signature?: ClassSignature; icon?: ClassIcon }): ClassRecord {
 	return stores.classStore.createClass(init);
 }
 
 export function updateClass(
 	id: string,
-	patch: { name?: string; description?: string; archived?: boolean; signature?: ClassSignature | null; rules?: string[] },
+	patch: { name?: string; description?: string; archived?: boolean; signature?: ClassSignature | null; icon?: ClassIcon; rules?: string[] },
 ): ClassOutcome<ClassRecord> {
 	if (!stores.classStore.getClass(id)) return fail(404, "not_found", "No such class");
 	return { ok: true, value: stores.classStore.updateClass(id, patch) };
@@ -157,7 +160,7 @@ export function updateClass(
  * any of its lessons has a turn or job running; extractions are aborted
  * and waited out. A linked folder on the learner's computer is untouched.
  */
-export async function deleteClass(id: string): Promise<ClassOutcome<{ lessonsRemoved: number }>> {
+export async function deleteClass(id: string): Promise<ClassOutcome<{ lessonIds: string[] }>> {
 	const record = stores.classStore.getClass(id);
 	if (!record) return fail(404, "not_found", "No such class");
 	const lessons = stores.chatStore.listChats().filter((c) => c.classId === id);
@@ -165,29 +168,36 @@ export async function deleteClass(id: string): Promise<ClassOutcome<{ lessonsRem
 		const blocker = await quiesceChatForRewrite(lesson.id);
 		if (blocker) return fail(blocker.status, blocker.code, `${lesson.title}: ${blocker.error}`);
 	}
-	// The class's file imports: abort and wait them out.
-	const sourceIds = new Set(record.files.map((f) => f.sourceId).filter((s): s is string => !!s));
-	for (const sid of sourceIds) abortExtraction(sid);
+	// The class's file imports: abort and wait them out. Aborted again on
+	// every pass, since the queue can start the next file during the wait.
+	const sourceIds = new Set(record.files.map((f) => sourceIdFor(id, f.id)));
 	const deadline = Date.now() + 10_000;
 	while (extractionStatuses().some((run) => sourceIds.has(run.chatId))) {
+		for (const sid of sourceIds) abortExtraction(sid);
 		if (Date.now() > deadline) return fail(503, "extraction_winding_down", "The class's file imports are still stopping. Try again in a moment.");
 		await new Promise((r) => setTimeout(r, 50));
+	}
+	// A turn may have started during the waits above; recheck with no await before the sync block.
+	for (const lesson of lessons) {
+		const busy = runningWorkBlocker(lesson.id);
+		if (busy) return fail(busy.status, busy.code, `${lesson.title}: ${busy.error}`);
 	}
 	cancelledClasses.add(id);
 	cancelTopicGrouping(id);
 	// THE SYNC BLOCK: lessons → class folder.
-	let lessonsRemoved = 0;
+	const lessonIds: string[] = [];
 	for (const lesson of lessons) {
 		stores.jobStore.deleteJobsForChat(lesson.id);
 		if (stores.chatStore.deleteChat(lesson.id)) {
 			discardChatDeliveries(lesson.id);
 			clearTurnFailure(lesson.id);
-			lessonsRemoved++;
+			lessonIds.push(lesson.id);
 		}
 	}
 	stores.classStore.deleteClass(id);
 	forgetGraphStore(id);
-	return { ok: true, value: { lessonsRemoved } };
+	forgetClassSearch(id);
+	return { ok: true, value: { lessonIds } };
 }
 
 // ─── deadlines ──────────────────────────────────────────────────────────────
@@ -236,11 +246,10 @@ type OpenDeadline = ClassDeadline & { classId: string; className: string };
  *  soonest due first (Home and the sidebar's Due soon). */
 export function listOpenDeadlines(): OpenDeadline[] {
 	const out: OpenDeadline[] = [];
-	for (const summary of stores.classStore.listClasses()) {
-		if (summary.archived) continue;
-		const record = stores.classStore.getClass(summary.id);
-		for (const d of record?.deadlines ?? []) {
-			if (!d.done) out.push({ ...d, classId: summary.id, className: summary.name });
+	for (const record of stores.classStore.listClassRecords()) {
+		if (record.archived) continue;
+		for (const d of record.deadlines ?? []) {
+			if (!d.done) out.push({ ...d, classId: record.id, className: record.name });
 		}
 	}
 	return out.sort((a, b) => compareDeadlines(a, b) || a.className.localeCompare(b.className));
@@ -256,21 +265,22 @@ function mutateFiles(classId: string, fn: (files: ClassFile[]) => ClassFile[]): 
 	return next;
 }
 
-function patchFile(classId: string, fileId: string, patch: Partial<ClassFile>): void {
-	mutateFiles(classId, (files) =>
+/** Returns the patched file as stored. */
+function patchFile(classId: string, fileId: string, patch: Partial<ClassFile>): ClassFile | undefined {
+	return mutateFiles(classId, (files) =>
 		files.map((f) => {
 			if (f.id !== fileId) return f;
 			const next = { ...f, ...patch };
 			if (patch.error === undefined && "error" in patch) delete next.error;
 			return next;
 		}),
-	);
+	)?.files.find((f) => f.id === fileId);
 }
 
 const newFileId = () => `f_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 /** A filename safe to store (no folders, no control chars). */
-function safeName(name: string): string {
+export function safeName(name: string): string {
 	const base = path.basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f]/g, "").trim();
 	return base.length > 0 && base !== "." && base !== ".." ? base.slice(0, 200) : "file";
 }
@@ -302,6 +312,19 @@ export function addCopiedFile(classId: string, name: string, bytes: Uint8Array, 
 	return { ok: true, value: file };
 }
 
+/** Write new contents over a copied file, keeping its id so deadlines
+ *  that cover it still do; its facts are rebuilt. */
+export function replaceCopiedFile(classId: string, fileId: string, bytes: Uint8Array, kind: ClassFileKind): ClassOutcome<ClassFile> {
+	const record = stores.classStore.getClass(classId);
+	const file = record?.files.find((f) => f.id === fileId);
+	if (!record || file?.origin !== "copied") return fail(404, "not_found", "No such copied class file");
+	if (importRunning(classId, file)) return fail(409, "extraction_running", AGENT_FILE_READING_REFUSAL);
+	writeFileAtomic(classFilePath(record, file)!, bytes);
+	const patched = patchFile(classId, fileId, { kind, status: "pending", contentFp: "", error: undefined });
+	enqueueFile(classId, fileId);
+	return { ok: true, value: patched ?? file };
+}
+
 /** Copy a file from an absolute path on this computer (MCP). */
 export function addFileFromPath(classId: string, absPath: string, kind: ClassFileKind): ClassOutcome<ClassFile> {
 	if (!path.isAbsolute(absPath)) return fail(400, "bad_path", "Give the file's full (absolute) path");
@@ -321,11 +344,10 @@ export function setFileKind(classId: string, fileId: string, kind: ClassFileKind
 	const record = stores.classStore.getClass(classId);
 	const file = record?.files.find((f) => f.id === fileId);
 	if (!record || !file) return fail(404, "not_found", "No such class file");
-	if (file.kind !== kind) {
-		patchFile(classId, fileId, { kind, status: "pending", contentFp: "", error: undefined });
-		enqueueFile(classId, fileId);
-	}
-	return { ok: true, value: { ...file, kind } };
+	if (file.kind === kind) return { ok: true, value: file };
+	const patched = patchFile(classId, fileId, { kind, status: "pending", contentFp: "", error: undefined });
+	enqueueFile(classId, fileId);
+	return { ok: true, value: patched ?? file };
 }
 
 /** Re-run a failed (or any) file. */
@@ -347,18 +369,30 @@ export function removeFile(classId: string, fileId: string): ClassOutcome<null> 
 	if (file.origin === "linked") {
 		return fail(409, "linked_file", "This file is in your linked folder. Remove it from the folder (or switch it to course info) instead.");
 	}
-	if (file.sourceId && extractionStatuses().some((r) => r.chatId === file.sourceId)) {
+	if (importRunning(classId, file)) {
 		return fail(409, "extraction_running", "This file is being turned into facts. Try again when it finishes.");
 	}
 	dropFile(record, file);
 	return { ok: true, value: null };
 }
 
-/** The sync removal: facts, transcript, copy, list entry. */
+/** A file's import runs under sourceIdFor, which a first import has not saved on the file yet. */
+function importRunning(classId: string, file: ClassFile): boolean {
+	const sourceId = sourceIdFor(classId, file.id);
+	return extractionStatuses().some((r) => r.chatId === sourceId);
+}
+
+/** A recording's transcript and a document's saved text. */
+function dropFileTexts(classId: string, fileId: string): void {
+	fs.rmSync(transcriptPathOf(classId, fileId), { force: true });
+	dropCachedTexts(classId, fileId);
+}
+
+/** The sync removal: facts, transcript, copy, list entry. Facts go by
+ *  sourceIdFor, so an import that never saved its id leaves nothing. */
 function dropFile(record: ClassRecord, file: ClassFile): void {
-	if (file.sourceId) deleteSourceTraces(graphStoreFor(record.id), file.sourceId);
-	fs.rmSync(transcriptPathOf(record.id, file.id), { force: true });
-	dropCachedTexts(record.id, file.id);
+	deleteSourceTraces(graphStoreFor(record.id), sourceIdFor(record.id, file.id));
+	dropFileTexts(record.id, file.id);
 	dropClassFile(record.id, file.id).catch((err: unknown) => console.error(`[classes] could not drop ${file.id} from search:`, err));
 	if (file.origin === "copied") {
 		fs.rmSync(path.join(stores.classStore.filesDir(record.id), file.id), { recursive: true, force: true });
@@ -371,6 +405,8 @@ function dropFile(record: ClassRecord, file: ClassFile): void {
 export function linkFolder(classId: string, folder: string): ClassOutcome<ClassRecord> {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return fail(404, "not_found", "No such class");
+	// The scan skips archived classes, so a link here would add nothing.
+	if (record.archived) return fail(409, "archived", "This class is archived. Unarchive it first, then link the folder.");
 	if (!path.isAbsolute(folder)) return fail(400, "bad_path", "Give the folder's full (absolute) path");
 	try {
 		if (!fs.statSync(folder).isDirectory()) return fail(400, "not_a_folder", `${folder} is not a folder`);
@@ -389,8 +425,9 @@ export function linkFolder(classId: string, folder: string): ClassOutcome<ClassR
 export function unlinkFolder(classId: string): ClassOutcome<ClassRecord> {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return fail(404, "not_found", "No such class");
+	if (!record.linkedFolder) return fail(400, "no_folder", "This class has no linked folder");
 	const linked = record.files.filter((f) => f.origin === "linked");
-	if (linked.some((f) => f.sourceId && extractionStatuses().some((r) => r.chatId === f.sourceId))) {
+	if (linked.some((f) => importRunning(classId, f))) {
 		return fail(409, "extraction_running", "A linked file is being turned into facts. Try again when it finishes.");
 	}
 	for (const file of linked) dropFile(stores.classStore.getClass(classId)!, file);
@@ -419,11 +456,15 @@ export function scanLinkedFolder(classId: string): void {
 	const record = stores.classStore.getClass(classId);
 	if (!record?.linkedFolder || record.archived) return;
 	let present: string[];
+	let unreadable: string[];
+	let capped: boolean;
 	try {
 		if (!fs.statSync(record.linkedFolder).isDirectory()) throw new Error("not a folder");
 		const walk = walkLinkedFolder(record.linkedFolder);
 		present = walk.files;
-		setFolderProblem(classId, walk.capped ? "too-many-files" : null);
+		unreadable = walk.unreadable;
+		capped = walk.capped;
+		setFolderProblem(classId, capped ? "too-many-files" : null);
 	} catch {
 		// Folder gone (moved, renamed, drive unplugged): its files and facts
 		// stay, and the Files page says so.
@@ -433,11 +474,14 @@ export function scanLinkedFolder(classId: string): void {
 	const presentSet = new Set(present);
 	const known = new Map(record.files.filter((f) => f.origin === "linked").map((f) => [f.path, f]));
 	const toProcess: string[] = [];
-	// Removed from the folder → facts go.
+	// Removed from the folder → facts go. Files in a subfolder that can't be
+	// read, or past the file cap where the walk stopped, are not known to be
+	// gone, so they stay.
+	const inUnreadable = (rel: string) => unreadable.some((dir) => rel.startsWith(`${dir}/`));
 	for (const [rel, file] of known) {
-		if (!presentSet.has(rel) && !(file.sourceId && extractionStatuses().some((r) => r.chatId === file.sourceId))) {
-			dropFile(stores.classStore.getClass(classId)!, file);
-		}
+		if (presentSet.has(rel) || inUnreadable(rel) || importRunning(classId, file)) continue;
+		if (capped && fs.existsSync(path.join(record.linkedFolder, rel))) continue;
+		dropFile(stores.classStore.getClass(classId)!, file);
 	}
 	const added: ClassFile[] = [];
 	for (const rel of present) {
@@ -531,58 +575,75 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 		patchFile(classId, fileId, { status: "failed", error: "The file could not be found" });
 		return;
 	}
-	const st = fs.statSync(abs);
-	const statSig = `${st.mtimeMs}:${st.size}`;
-	const fp = await fingerprintFile(abs);
-	const store = graphStoreFor(classId);
-
-	if (file.kind === "info") {
-		if (file.sourceId) deleteSourceTraces(store, file.sourceId);
-		patchFile(classId, fileId, { status: "ready", contentFp: fp, statSig, sourceId: undefined, error: undefined });
-		await indexForSearch(classId, file, abs, fp);
-		return;
-	}
-	if (file.contentFp === fp && file.status === "ready" && file.sourceId) {
-		if (file.statSig !== statSig) patchFile(classId, fileId, { statSig });
-		return; // touched, not changed
-	}
-	if (!extractionEnabled(effectiveSettings().graph)) {
-		patchFile(classId, fileId, { status: "pending", statSig, error: "The knowledge graph is turned off in Settings → Graph" });
-		await indexForSearch(classId, file, abs, fp);
-		return;
-	}
-
-	patchFile(classId, fileId, { status: "extracting", statSig, error: undefined });
-	let text: string;
+	const stillThere = () => stores.classStore.getClass(classId)?.files.some((f) => f.id === fileId) === true;
+	// Saved on failure too, so the folder scan stops re-queuing an unreadable file until it changes.
+	let statSig: string | undefined;
 	try {
-		text = await fileText(classId, file, abs, fp);
-	} catch (err) {
-		if (err instanceof WhisperMissingError) {
-			patchFile(classId, fileId, { status: "needs-whisper", contentFp: fp, error: err.message });
-		} else {
-			patchFile(classId, fileId, { status: "failed", contentFp: fp, error: err instanceof Error ? err.message : String(err) });
-		}
-		return;
-	}
-	await indexForSearch(classId, file, abs, fp, text);
+		const st = fs.statSync(abs);
+		statSig = `${st.mtimeMs}:${st.size}`;
+		const fp = await fingerprintFile(abs);
+		const store = graphStoreFor(classId);
 
-	// REBUILD: the old version's facts go first — shared facts survive by the deletion law.
-	const sourceId = sourceIdFor(classId, fileId);
-	if (stores.classStore.getClass(classId) === null) return;
-	deleteSourceTraces(store, sourceId);
-	try {
-		await extraction.importNotes({ filePath: file.name, text, graphStore: store, sourceId });
-		patchFile(classId, fileId, { status: "ready", contentFp: fp, sourceId, error: undefined });
-	} catch (err) {
-		const message =
-			err instanceof NotesImportError
-					? `${err.outcome}: ${err.message}`
-					: err instanceof Error
-						? err.message
-						: String(err);
-		if (stores.classStore.getClass(classId)) {
-			patchFile(classId, fileId, { status: "failed", contentFp: fp, sourceId, error: message });
+		if (file.kind === "info") {
+			if (file.sourceId) deleteSourceTraces(store, file.sourceId);
+			patchFile(classId, fileId, { status: "ready", contentFp: fp, statSig, sourceId: undefined, error: undefined });
+			await indexForSearch(classId, file, abs, fp);
+			return;
 		}
+		if (file.contentFp === fp && file.status === "ready" && file.sourceId) {
+			if (file.statSig !== statSig) patchFile(classId, fileId, { statSig });
+			return; // touched, not changed
+		}
+		if (!extractionEnabled(effectiveSettings().graph)) {
+			patchFile(classId, fileId, { status: "pending", statSig, error: "The knowledge graph is turned off in Settings → Graph" });
+			await indexForSearch(classId, file, abs, fp);
+			return;
+		}
+
+		patchFile(classId, fileId, { status: "extracting", statSig, error: undefined });
+		let text: string;
+		try {
+			text = await fileText(classId, file, abs, fp);
+		} catch (err) {
+			if (err instanceof WhisperMissingError) {
+				patchFile(classId, fileId, { status: "needs-whisper", contentFp: fp, error: err.message });
+			} else {
+				patchFile(classId, fileId, { status: "failed", contentFp: fp, error: err instanceof Error ? err.message : String(err) });
+			}
+			return;
+		}
+		// Removed, or its class deleted, while the text was read: undo what the read wrote back.
+		if (!stillThere()) {
+			if (cancelledClasses.has(classId)) stores.classStore.deleteClass(classId);
+			else dropFileTexts(classId, fileId);
+			return;
+		}
+		await indexForSearch(classId, file, abs, fp, text);
+
+		// REBUILD: the old version's facts go first — shared facts survive by the deletion law.
+		const sourceId = sourceIdFor(classId, fileId);
+		if (!stillThere()) return;
+		deleteSourceTraces(store, sourceId);
+		try {
+			await extraction.importNotes({ filePath: file.name, text, graphStore: store, sourceId });
+			patchFile(classId, fileId, { status: "ready", contentFp: fp, sourceId, error: undefined });
+		} catch (err) {
+			const message =
+				err instanceof NotesImportError
+						? `${err.outcome}: ${err.message}`
+						: err instanceof Error
+							? err.message
+							: String(err);
+			if (stores.classStore.getClass(classId)) {
+				patchFile(classId, fileId, { status: "failed", contentFp: fp, sourceId, error: message });
+			}
+		}
+		// Removed while it was imported: the facts it merged go too.
+		if (stores.classStore.getClass(classId) && !stillThere()) deleteSourceTraces(store, sourceId);
+	} catch (err) {
+		// An unreadable file (or a failed graph write) shows as failed with a Retry, not stuck in progress.
+		if (!stillThere()) return;
+		patchFile(classId, fileId, { status: "failed", error: err instanceof Error ? err.message : String(err), ...(statSig ? { statSig } : {}) });
 	}
 }
 
@@ -639,10 +700,8 @@ async function indexUnindexedFiles(): Promise<void> {
 /** Re-check every class: linked folders rescanned, never-processed files
  *  queued (app start). */
 function scanAllClasses(): void {
-	for (const summary of stores.classStore.listClasses()) {
-		if (summary.archived) continue;
-		const record = stores.classStore.getClass(summary.id);
-		if (!record) continue;
+	for (const record of stores.classStore.listClassRecords()) {
+		if (record.archived) continue;
 		for (const file of record.files) {
 			if (file.status === "pending" || file.status === "extracting") enqueueFile(record.id, file.id);
 		}

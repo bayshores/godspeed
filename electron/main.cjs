@@ -1,5 +1,5 @@
 /**
- * godspeed — the Electron shell (wrapper milestone, 2026-09-17).
+ * godspeed — the Electron shell.
  *
  * What this process is and is not:
  *   IS:  a thin launcher + security guard around the app's real server —
@@ -8,22 +8,23 @@
  *   NOT: a host for any app logic. Everything — teacher turns, extraction,
  *        the graph — runs in the Next server, unchanged.
  *
- * Pattern (fact-checked 2026-09-17 against current Electron 44 / Next 16
- * docs — see .memory release-strategy + electron-wrapper notes):
+ * Pattern (Electron 44 / Next 16):
  *   - spawn via process.execPath + ELECTRON_RUN_AS_NODE=1 (Electron's
  *     bundled Node 24; the runAsNode fuse must stay enabled);
  *   - the server dir ships UNPACKED via extraResources (asar archives are
  *     read-only and native .node/dylib can't dlopen from one);
  *   - all mutable state under userData (never inside the .app bundle —
  *     translocated apps are read-only);
- *   - secrets ride the child's ENV, never argv. There are no API keys and
- *     no built-in sign-ins: the only AI is an outside agent (Claude Code,
- *     Codex, any MCP client) that connects to the server's /api/mcp.
+ *   - secrets ride the child's ENV, never argv. The only AI is an outside
+ *     agent (Claude Code, Codex, any MCP client) that connects to the
+ *     server's /api/mcp.
  */
 
 const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require("electron");
 const { desktopAPIHeaders, trustedSender } = require("./desktop-api.cjs");
+const { isWebLink, isAppBundle } = require("./open-guards.cjs");
 const { bugReportURL } = require("./bug-report.cjs");
+const { recordRestart } = require("./server-restarts.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -37,12 +38,9 @@ const SIDEBAR_AUTOCLOSE = 928;
 
 const PRODUCT_NAME = "godspeed";
 
-// APP NAME → userData (owner, 2026-10-10): the Application Support dir is
-// exactly "godspeed" in dev AND packaged. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "godspeed"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "godspeed-dev".
+// The Application Support dir is exactly "godspeed" in dev AND packaged:
+// productName metadata alone doesn't reach app.name. Must run before the
+// LH_DEV_URL suffix below — dev becomes "godspeed-dev".
 app.setName(PRODUCT_NAME);
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
@@ -56,7 +54,7 @@ function serverEntry() {
 }
 
 // ─── Single instance: two instances would fight over the data dir ─────────
-// ─── Browser-service helper (Wave E stage 3, owner 2026-10-10) ────────
+// ─── Browser-service helper ───────────────────────────────────────────
 // The render engines for agent jobs: PDFs and SVGs rasterize natively
 // (pdfjs+Skia, resvg — no browser); DEMOS execute JS and need one. The
 // app's own Chromium serves that via this helper — the server spawns
@@ -68,6 +66,20 @@ function serverEntry() {
 // instance of this very binary, and before the LH_DEV_URL redirect — the
 // helper owns no user data at all.
 if (process.argv.includes("--browser-service")) {
+	// A throwaway Chromium profile, never the running app's own. The pid
+	// keeps a dev helper and a packaged one apart.
+	const { helperProfileDir, removeStaleHelperProfiles } = require("./browser-service-profile.cjs");
+	removeStaleHelperProfiles(app.getPath("temp"));
+	const helperData = helperProfileDir(app.getPath("temp"), process.pid);
+	app.setPath("userData", helperData);
+	const removeHelperData = () => {
+		try {
+			fs.rmSync(helperData, { recursive: true, force: true });
+		} catch {
+			/* best effort: the next helper removes it */
+		}
+	};
+	app.once("will-quit", removeHelperData);
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
 	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
@@ -86,6 +98,10 @@ if (process.argv.includes("--browser-service")) {
 			// Must land before app-ready for Chromium to pick it up.
 			app.commandLine.appendSwitch("remote-debugging-port", String(port));
 			await app.whenReady();
+			// Demo pages are model-written: they get no permissions at all
+			// (Electron's default grants every request).
+			session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+			session.defaultSession.setPermissionCheckHandler(() => false);
 			// A hidden window keeps the app lifecycle ordinary on every
 			// platform (no window-all-closed handler is installed here).
 			const win = new BrowserWindow({ show: false });
@@ -97,6 +113,8 @@ if (process.argv.includes("--browser-service")) {
 		} catch (err) {
 			if (lifetime.signal.aborted) return; // Parent disconnect is normal.
 			console.error("browser-service failed:", err);
+			// app.exit skips will-quit, so clean up here too.
+			removeHelperData();
 			app.exit(1);
 		}
 	})();
@@ -134,6 +152,10 @@ const trustedAppWindows = new Set();
 // Packaged launch: resolves when the server first answers (null in dev).
 let serverUp = null;
 let serverReady = false;
+// Set once the app ends the server itself, so that exit is not a crash.
+let stoppingServer = false;
+// When the server was restarted after crashes (see server-restarts.cjs).
+let restartTimes = [];
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -182,37 +204,51 @@ function writeMcpEndpoint(baseUrl) {
 	}
 }
 
+const LOG_CAP_BYTES = 5 * 1024 * 1024;
+let logFile = null;
+
 function log(line) {
 	const stamp = new Date().toISOString();
-	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
-	// app launched with a consumer-owned pipe (a launcher that exits, a
-	// piped run) must not die on its next log line when the pipe breaks.
-	// The file below stays the durable channel.
+	// The stdout write is guarded: a packaged app launched with a
+	// consumer-owned pipe (a launcher that exits, a piped run) must not die
+	// on its next log line when the pipe breaks. The file below stays the
+	// durable channel.
 	try {
 		console.log(`[lh ${stamp}] ${line}`);
 	} catch {
 		/* stdout gone — userData/logs/main.log still carries it */
 	}
 	// Belt and braces: also append to userData/logs so a misbehaving child
-	// can be diagnosed after the window is gone. Best effort only.
+	// can be diagnosed after the window is gone. Best effort only. Appends
+	// stay synchronous so the last lines before a crash reach disk.
 	try {
-		const dir = path.join(app.getPath("userData"), "logs");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.appendFileSync(path.join(dir, "main.log"), `[${stamp}] ${line}\n`);
+		if (!logFile) {
+			const dir = path.join(app.getPath("userData"), "logs");
+			fs.mkdirSync(dir, { recursive: true });
+			const file = path.join(dir, "main.log");
+			// Rotate once per launch so the log can't grow forever.
+			if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > LOG_CAP_BYTES) fs.renameSync(file, path.join(dir, "main.old.log"));
+			logFile = file;
+		}
+		fs.appendFileSync(logFile, `[${stamp}] ${line}\n`);
 	} catch {
 		/* best effort */
 	}
 }
 
-function startServer(port) {
-	return new Promise((resolve, reject) => {
+/** `restarted`: the app is starting it again after a crash, so its first
+ *  page shows a notice instead of the welcome screen (src/server/welcome.ts). */
+function startServer(port, restarted = false) {
+	return new Promise((resolve) => {
 		const child = spawn(
 			process.execPath,
-			// Only the macOS backend needs this: Next's native title setter
-			// otherwise checks this Node-mode process in as a foreground app.
-			process.platform === "darwin"
-				? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs"), serverEntry()]
-				: [serverEntry()],
+			[
+				// Only the macOS backend needs this: Next's native title setter
+				// otherwise checks this Node-mode process in as a foreground app.
+				...(process.platform === "darwin" ? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs")] : []),
+				"--require", path.join(process.resourcesPath, "server-parent-guard.cjs"),
+				serverEntry(),
+			],
 			{
 				cwd: path.dirname(serverEntry()),
 				env: {
@@ -227,8 +263,11 @@ function startServer(port) {
 					// Node's on-disk compile cache: later launches skip re-compiling
 					// the server's code (measured: first page 1366 → 1157 ms).
 					NODE_COMPILE_CACHE: path.join(app.getPath("userData"), "compile-cache"),
+					...(restarted ? { LH_SERVER_RESTARTED: "1" } : {}),
 				},
-				stdio: ["ignore", "pipe", "pipe"],
+				// The IPC slot ties the server's lifetime to this process (see
+				// server-parent-guard.cjs), like the browser-service helper.
+				stdio: ["ignore", "pipe", "pipe", "ipc"],
 			},
 		);
 		serverProcess = child;
@@ -237,7 +276,9 @@ function startServer(port) {
 		child.stderr.on("data", fwd);
 		child.on("exit", (code, signal) => {
 			log(`server exited (code=${code} signal=${signal})`);
-			serverProcess = null;
+			if (serverProcess === child) serverProcess = null;
+			// A crash during the first start is handled where main() waits for it.
+			if (!stoppingServer && serverReady) void restartServer(port);
 		});
 		resolve(child);
 	});
@@ -247,18 +288,29 @@ function startServer(port) {
  *  The probe hits an /api path WITHOUT the desktop secret: proxy.ts answers
  *  403 at once, so a probe never renders a page (polling "/" rendered the
  *  whole home page per probe). Any answer means the server listens.
- *  50 ms × 600 = the same 30 s budget as before. */
-function waitUntilUp(url, tries = 600) {
+ *  Fails as soon as the server process exits, or when it never answers. */
+function waitUntilUp(url, child, tries = 600) {
 	const probe = new URL("/api/ready", url);
 	return new Promise((resolve, reject) => {
+		let done = false;
+		const exited = (code, signal) => {
+			if (done) return;
+			done = true;
+			reject(new Error(`server exited before answering (code=${code} signal=${signal})`));
+		};
+		if (child.exitCode !== null || child.signalCode !== null) return exited(child.exitCode, child.signalCode);
+		child.once("exit", exited);
 		const attempt = (n) => {
 			const req = http.get(probe, (res) => {
 				res.resume();
-				resolve(res.statusCode !== undefined);
+				done = true;
+				resolve();
 			});
 			req.on("error", () => {
-				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 50);
+				if (done) return;
+				if (n > 0) return void setTimeout(() => attempt(n - 1), 50);
+				done = true;
+				reject(new Error(`server never answered on ${url}`));
 			});
 		};
 		attempt(tries);
@@ -307,7 +359,54 @@ h1{margin:0;font:700 40px lh-cmu,serif;color:#e5e5e5;text-shadow:0 0 18px rgba(2
 	return `data:text/html;base64,${Buffer.from(html).toString("base64")}`;
 }
 
+/** Starts the crashed server again on the same port and reloads the windows
+ *  once it answers. Gives up with a dialog after too many restarts. */
+async function restartServer(port) {
+	const times = recordRestart(restartTimes, Date.now());
+	if (!times) return void showServerStopped();
+	restartTimes = times;
+	log(`restarting server (${times.length} in the last minute)`);
+	const url = `http://127.0.0.1:${port}`;
+	const child = await startServer(port, true);
+	try {
+		await waitUntilUp(url, child);
+	} catch (err) {
+		log(`${err?.message ?? err}`);
+		// An exit already started the next try. A server that never answered gets none.
+		if (serverProcess === child) void showServerStopped();
+		return;
+	}
+	log(`server up again: ${url}`);
+	for (const win of trustedAppWindows) if (!win.isDestroyed()) win.webContents.reload();
+}
+
+/** The server is gone for good: offer a relaunch, since the window can't work
+ *  without it. Reporting a bug opens the browser and asks again. */
+async function showServerStopped() {
+	if (stoppingServer) return; // quitting already
+	killServer();
+	let response;
+	do {
+		({ response } = await dialog.showMessageBox({
+			type: "error",
+			message: "godspeed stopped working",
+			detail: "The app's server stopped running.",
+			buttons: ["Relaunch", "Report a bug", "Quit"],
+			defaultId: 0,
+			cancelId: 2,
+		}));
+		if (response === 1) openBugReport();
+	} while (response === 1);
+	if (response === 0) {
+		app.relaunch();
+		app.exit(0);
+	} else {
+		app.quit();
+	}
+}
+
 function killServer() {
+	stoppingServer = true;
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
@@ -326,20 +425,16 @@ function killServer() {
  *  - deny-by-default permission handler allowing only our loopback origin
  *    (Electron auto-approves by default, we do not);
  *  - will-navigate pinned to the app origin; window.open always denied —
- *    external links go to the real browser via shell.openExternal. */
+ *    external web and mail links go to the real browser via
+ *    shell.openExternal, every other scheme is dropped. */
 function createWindow(url, serverUp = null) {
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
 		title: PRODUCT_NAME,
-		// Merged chrome (owner, 2026-09-17): the system title bar is gone;
-		// the app's own 60px header bands ARE the title bar. The traffic
-		// lights float over the sidebar's LH wordmark band, vertically
-		// Aligned to the PHASE PILL's drawn box, not the band's geometric
-		// center (owner ask, 2026-09-17): macOS centers each 12px circle at
-		// y+6.75, and the pill box center measures 29.25 in the running app
-		// (band 0–59.5, pill box 19–39.5) — y 22.5 lands the circles at
-		// 29.25, exactly on the pill. Wordmark gutter: src/components/sidebar.tsx.
+		// Merged chrome: the system title bar is gone; the app's own 60px
+		// header bands ARE the title bar. macOS centers each 12px traffic
+		// light at y+6.75, so y 22.5 puts them at 29.25, about mid-band.
 		// Dragging comes from the renderer's .lh-drag bands (src/app/globals.css).
 		...(process.platform === "darwin"
 			? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22.5 } }
@@ -362,7 +457,7 @@ function createWindow(url, serverUp = null) {
 			// without a click first.
 			autoplayPolicy: "no-user-gesture-required",
 		},
-		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
+		// Live-resize + first-paint flash: during a resize
 		// the native window surface changes size before Chromium's compositor
 		// has a frame at the new size, and the gap shows the window's NATIVE
 		// background — Electron's default is white, glaring on a dark app.
@@ -371,7 +466,7 @@ function createWindow(url, serverUp = null) {
 		// appears only once the page has actually rendered.
 		backgroundColor: "#141414",
 		show: false,
-		// Narrow-window behavior (owner, 2026-09-17): 640px is the floor —
+		// Narrow-window behavior: 640px is the floor —
 		// below it even a wrapped chrome row gets cramped and the chat header
 		// (lights gutter 92 + toggle + title) runs out of room. The sidebar
 		// auto-closes below 928 = 640 + 288 (sidebar) in the renderer
@@ -384,12 +479,10 @@ function createWindow(url, serverUp = null) {
 	trustedAppWindows.add(win);
 	win.once("closed", () => trustedAppWindows.delete(win));
 	const allowedOrigin = () => new URL(url).origin;
-	// Deny-by-default; the ONLY grants are clipboard-sanitized-write — the copy affordances in the transcript
-	// (md-blocks copy corners) call navigator.clipboard.writeText(), which
-	// Chromium only honors with that permission (chrome-melt tweaks wave,
-	// 2026-09-19; before this grant every copy silently rejected). Still
-	// loopback-origin only — Electron's default is auto-approve-everything,
-	// and we do not ship that.
+	// Deny-by-default; the ONLY grant is clipboard-sanitized-write: the copy
+	// buttons call navigator.clipboard.writeText(), which Chromium only
+	// honors with that permission. Still loopback-origin only — Electron's
+	// default is auto-approve-everything, and we do not ship that.
 	const allowedPermissions = new Set(["clipboard-sanitized-write"]);
 	const fromOwnOrigin = (origin, permission) =>
 		origin === allowedOrigin() && allowedPermissions.has(permission);
@@ -404,11 +497,11 @@ function createWindow(url, serverUp = null) {
 	win.webContents.on("will-navigate", (event, target) => {
 		if (new URL(target).origin !== allowedOrigin()) {
 			event.preventDefault();
-			void shell.openExternal(target);
+			if (isWebLink(target)) void shell.openExternal(target);
 		}
 	});
 	win.webContents.setWindowOpenHandler(({ url: target }) => {
-		void shell.openExternal(target);
+		if (isWebLink(target)) void shell.openExternal(target);
 		return { action: "deny" };
 	});
 
@@ -445,32 +538,26 @@ function createWindow(url, serverUp = null) {
 	return win;
 }
 
-/* ── Zoom (owner round 7, 2026-10-05): ⌘±/⌘0 as an OWNED ladder ──────────
- * The stock zoomIn/zoomOut roles change zoomLevel silently — the renderer
- * never learns the factor, and the native traffic lights (physical-fixed,
- * hiddenInset) drift out of relation to the scaled chrome: the graph
- * button rides away from them zoomed in, content slides under them
- * zoomed out. Here zoom is explicit: a factor ladder, applied through
- * setZoomFactor, and broadcast to the renderer ("lh:zoom" — it publishes
- * --lh-zoom so gutter lengths can divide by it and stay PHYSICAL-
- * constant). The traffic lights themselves stay at their construction
- * position ({x:16, y:22.5} — Electron 44 has NO runtime setter, only
- * the BrowserWindow option), which is HIG-correct anyway: native lights
- * hug the window corner while the web chrome compensates around them.
- * Vertical note: at large factors the taller bands' content centers
- * drift below the fixed lights — accepted (the alternative, moving the
- * lights, is impossible without rebuilding the window). */
+/* ── Zoom: ⌘±/⌘0 as an OWNED ladder ──────────────────────────────────────
+ * The stock zoomIn/zoomOut roles change zoomLevel silently, so the renderer
+ * never learns the factor and the fixed native traffic lights drift out of
+ * relation to the scaled chrome. Here each factor is applied through
+ * setZoomFactor and broadcast as "lh:zoom"; the renderer publishes
+ * --lh-zoom so gutters can divide by it and stay physically constant.
+ * The lights stay where the window was built: Electron 44 has no runtime
+ * setter for their position. At large factors the band content sits a
+ * little below the lights; that is accepted. */
 const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
-/* ── Auto-update (Wave C, owner 2026-10-10: silent download + restart ─────
- * banner; checks at startup + every 24h) ─────────────────────────────────
+/* ── Auto-update: silent download + restart banner; checks at startup ─────
+ * and every 24h ──────────────────────────────────────────────────────────
  *
  * Feed: GitHub Releases (electron/electron-builder.yml publish → app-update.yml,
  * baked + signed into the bundle). macOS needs the app signed (it is —
  * Developer ID) and updates ride the zip target (Squirrel.Mac); blockmaps
  * give differential downloads for free. Windows uses NSIS; Linux uses
- * AppImage or DebUpdater (6.8.9 supports deb; installation can request
- * administrator permission via the package manager — owner 2026-10-11).
+ * AppImage or DebUpdater (a deb install can ask for administrator
+ * permission via the package manager).
  *
  * Hard rules:
  *  - DEV NEVER UPDATES: !app.isPackaged skips the updater entirely — the
@@ -485,21 +572,27 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *
  * Install path: the downloaded update applies on quit (autoInstallOnAppQuit
  * — Squirrel.Mac stages natively and swaps on relaunch). The renderer
- * banner asks for an immediate restart via "lh:update-install"; we kill
- * the child server FIRST — deterministic ordering: the server lives
+ * banner asks for an immediate restart via "lh:update-install". The child
+ * server is killed on before-quit-for-update, which fires only once the
+ * install really proceeds and before the windows close: the server lives
  * inside the .app bundle Squirrel is about to replace (extraResources),
  * and before-quit alone would race the swap. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
 // Observational only: this snapshot NEVER gates a check, download or install.
 // The revision lets late subscribers reject an older in-flight IPC snapshot.
-let updateState = { status: "idle", version: null, revision: 0 };
+let updateState = { status: "idle", version: null, percent: null, revision: 0 };
 
-function reportUpdateStatus(status, version = null) {
+function reportUpdateStatus(status, version = null, percent = null) {
 	try {
 		// A later check/error must not hide an update already staged for quit.
 		if (updateState.status === "downloaded" && status !== "downloaded") return;
-		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1 };
+		updateState = {
+			status,
+			version: typeof version === "string" ? version : null,
+			percent: typeof percent === "number" ? percent : null,
+			revision: updateState.revision + 1,
+		};
 		for (const win of BrowserWindow.getAllWindows()) {
 			try {
 				win.webContents.send("lh:update-status", updateState);
@@ -546,12 +639,6 @@ function checkForUpdates({ manual = false } = {}) {
 }
 
 function installUpdateNow() {
-	// Kill the server BEFORE the quit-and-install (see block comment).
-	try {
-		killServer();
-	} catch {
-		/* already dead */
-	}
 	autoUpdater?.quitAndInstall();
 }
 
@@ -580,11 +667,17 @@ function setupAutoUpdater() {
 	autoUpdater.logger = {
 		info: (m) => log(`updater: ${m}`),
 		warn: (m) => log(`updater warn: ${m}`),
-		debug: (m) => {}, // too chatty for the persistent log
+		debug: () => {}, // too chatty for the persistent log
 		error: (m) => log(`updater error: ${m}`),
 	};
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
-	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version));
+	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version, 0));
+	// The pop-up's bar: one push per whole percent, not per chunk.
+	autoUpdater.on("download-progress", (progress) => {
+		const percent = Math.floor(progress?.percent ?? 0);
+		if (updateState.status !== "downloading" || updateState.percent === percent) return;
+		reportUpdateStatus("downloading", updateState.version, percent);
+	});
 	autoUpdater.on("update-not-available", () => reportUpdateStatus("up-to-date"));
 	autoUpdater.on("update-downloaded", (info) => {
 		log(`update downloaded: ${info?.version} — banner shown`);
@@ -594,6 +687,9 @@ function setupAutoUpdater() {
 		log(`updater error: ${err?.message ?? err}`);
 		reportUpdateStatus("error");
 	});
+	// Fires only when the install really goes ahead: a Restart click before
+	// Squirrel has the update must not leave the app without its server.
+	require("electron").autoUpdater.on("before-quit-for-update", killServer);
 }
 
 /** One result surface for manual checks. Preload buffers the navigation
@@ -660,9 +756,8 @@ function installMenu() {
 				{ role: "toggleDevTools" },
 				{ type: "separator" },
 				// OWNED zoom (see applyZoom): the roles change zoomLevel
-				// silently; these broadcast the factor and re-seat the
-				// traffic lights. The renderer's --lh-zoom depends on
-				// hearing every change.
+				// silently; these broadcast the factor, and the renderer's
+				// --lh-zoom depends on hearing every change.
 				{
 					label: "Actual Size",
 					accelerator: "CommandOrControl+0",
@@ -715,8 +810,7 @@ async function main() {
 		});
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}`);
-		await startServer(new URL(url).port);
-		serverUp = waitUntilUp(url).then(
+		serverUp = waitUntilUp(url, await startServer(new URL(url).port)).then(
 			() => {
 				serverReady = true;
 				log(`server up: ${url}`);
@@ -724,52 +818,50 @@ async function main() {
 			},
 			(err) => {
 				log(`${err?.message ?? err}`);
+				void showServerStopped();
 				throw err;
 			},
 		);
 	} else {
 		log(`dev mode: ${devUrl}`);
 		serverReady = true;
-		writeMcpEndpoint(url);
 	}
 
 	installMenu();
 
-	// Auto-update (Wave C): wire the updater before the window so the
-	// banner channel is live from first paint; the first check and the 24h
-	// interval fire after it below. setupAutoUpdater's contract: failures
-	// are log lines — this can never block boot.
+	// Wire the updater before the window so the banner channel is live from
+	// first paint. Its failures are log lines: it can never block boot.
 	setupAutoUpdater();
-	ipcMain.on("lh:update-install", () => installUpdateNow());
+	// Every IPC message must come from an app window's main frame, never a subframe.
+	const fromAppWindow = (event) =>
+		trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) && trustedSender(event, new URL(url).origin, BrowserWindow);
+	const untrusted = () => new Error("Untrusted desktop request.");
+	ipcMain.on("lh:update-install", (event) => {
+		if (fromAppWindow(event)) installUpdateNow();
+	});
 	ipcMain.handle("lh:update:get", (event) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (!fromAppWindow(event)) throw untrusted();
 		return updateState;
 	});
 	ipcMain.handle("lh:update:check", (event) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (!fromAppWindow(event)) throw untrusted();
 		checkForUpdates({ manual: true });
 	});
-	ipcMain.on("lh:report-bug", () => openBugReport());
+	ipcMain.on("lh:report-bug", (event) => {
+		if (fromAppWindow(event)) openBugReport();
+	});
 
-	// Sidebar-at-narrow-window (owner, 2026-09-17): the renderer auto-closes
-	// the sidebar below SIDEBAR_AUTOCLOSE (928px); opening it again at that
-	// width asks the window to widen instead — the layout never has to
-	// accommodate a narrow window + open sidebar. Top-left stays fixed, the
-	// window grows right. No-op when already wide.
-	// The renderer's first paint can race did-finish-load — it asks for
-	// the current factor itself (mirrors "lh:zoom" pushes).
-	// Classes wave (2026-10-26): the native folder picker for "Link folder…".
-	// Returns the chosen absolute path, or null when cancelled.
+	// The native folder picker for "Link folder…". Returns the chosen
+	// absolute path, or null when cancelled.
 	ipcMain.handle("lh:pick-folder", async (event) => {
-		const win = BrowserWindow.fromWebContents(event.sender);
-		const result = win
-			? await dialog.showOpenDialog(win, { properties: ["openDirectory"] })
-			: await dialog.showOpenDialog({ properties: ["openDirectory"] });
+		if (!fromAppWindow(event)) throw untrusted();
+		const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ["openDirectory"] });
 		return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
 	});
 	// Appearance → Reading font: the installed font families. Chromium's
 	// queryLocalFonts returns nothing in this Electron, so the OS is asked.
-	ipcMain.handle("lh:fonts", async () => {
+	ipcMain.handle("lh:fonts", async (event) => {
+		if (!fromAppWindow(event)) throw untrusted();
 		try {
 			const fonts = await require("font-list").getFonts({ disableQuoting: true });
 			return [...new Set(fonts)].sort((a, b) => a.localeCompare(b));
@@ -777,20 +869,39 @@ async function main() {
 			return [];
 		}
 	});
-	// Show in Finder (a class file, selected) and Open in Finder (the linked
-	// folder). Opening is limited to folders so nothing can be launched.
+	// Show in Finder (a class file, selected) and open in the default app
+	// (the linked folder, a PDF the learner sent). Opening is limited to
+	// folders and PDFs so nothing can be launched: an app bundle is a folder
+	// too, so it is only shown, and links are resolved before any check.
 	ipcMain.handle("lh:show-in-folder", (event, target) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (!fromAppWindow(event)) throw untrusted();
 		if (typeof target === "string" && path.isAbsolute(target)) shell.showItemInFolder(target);
 	});
-	ipcMain.handle("lh:open-folder", async (event, target) => {
-		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
-		if (typeof target === "string" && path.isAbsolute(target) && fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) await shell.openPath(target);
+	ipcMain.handle("lh:open-path", async (event, target) => {
+		if (!fromAppWindow(event)) throw untrusted();
+		if (typeof target !== "string" || !path.isAbsolute(target)) return;
+		let real;
+		try {
+			real = fs.realpathSync(target);
+		} catch {
+			return;
+		}
+		const stat = fs.statSync(real);
+		if (stat.isDirectory() && isAppBundle(real)) shell.showItemInFolder(real);
+		else if (stat.isDirectory() || (stat.isFile() && /\.pdf$/i.test(real))) await shell.openPath(real);
 	});
-	ipcMain.handle("lh:zoom:get",(event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
+	// The renderer's first paint can race did-finish-load, so it asks for
+	// the current factor itself (mirrors "lh:zoom" pushes).
+	ipcMain.handle("lh:zoom:get", (event) => {
+		if (!fromAppWindow(event)) throw untrusted();
+		return BrowserWindow.fromWebContents(event.sender).webContents.getZoomFactor();
+	});
+	// The renderer auto-closes the sidebar below SIDEBAR_AUTOCLOSE; opening
+	// it again at that width widens the window instead, so the layout never
+	// holds a narrow window and an open sidebar. Top-left stays fixed.
 	ipcMain.on("lh:expand-window", (event) => {
+		if (!fromAppWindow(event)) return;
 		const win = BrowserWindow.fromWebContents(event.sender);
-		if (!win) return;
 		const { x, y, width, height } = win.getBounds();
 		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });

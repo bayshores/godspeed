@@ -12,7 +12,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat-actions-context";
 import { StatsBar } from "@/components/stats-bar";
-import { WAITING_NOTICE, agentWaiting, useAgentStatus } from "@/components/agent-status";
+import { agentWaiting, useAgentStatus } from "@/components/agent-status";
 import { latestTree } from "@/components/plan-latest";
 import { MermaidOverlay, SessionMermaidContext } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
@@ -28,10 +28,14 @@ import {
 	planStepBar,
 	questionNeedsReveal,
 	toolQuestionKind,
+	type ChatAttachment,
 	type LhMessage,
 	type QuestionAnswerData,
 } from "@/core";
-import { escAbortTarget, initialPromptOwed } from "@/components/lesson/chat-helpers";
+import { escAbortTarget, initialPromptOwed, restoreUnsent, sendBlockedReason, stuckClaimMinutes, stuckRetry } from "@/components/lesson/chat-helpers";
+import { holdsDraft } from "@/components/lesson/lesson-drafts-model";
+import { lastLearnerText, lessonError, retryAction } from "@/components/lesson/lesson-error-model";
+import { useLessonDrafts } from "@/components/lesson/use-lesson-drafts";
 import { useArrivals } from "@/components/lesson/arrivals";
 import { LessonStepsContext, answerAnchorSelector } from "@/components/lesson/step-context";
 import { practiceProgress } from "@/components/lesson/practice-progress";
@@ -40,16 +44,11 @@ import { useTitleRename } from "@/components/lesson/use-title-rename";
 import { LessonTopBar } from "@/components/lesson/lesson-top-bar";
 import { ReadingPane } from "@/components/lesson/reading-pane";
 import { YourTurnPanel } from "@/components/lesson/your-turn-panel";
+import { useAttachmentDraft } from "@/components/lesson/attachment-tray";
 import { useHalley, useHalleyLesson } from "@/components/halley/halley-provider";
 
 // The plan popup (and dagre, its layout engine) loads on first open.
 const PlanPopup = dynamic(() => import("@/components/plan-block").then((m) => m.PlanPopup), { ssr: false });
-
-export {
-	escAbortTarget,
-	initialPromptOwed,
-	revealArrival,
-} from "@/components/lesson/chat-helpers";
 
 /**
  * THE LESSON: the plan step bar on top, the reading
@@ -83,7 +82,7 @@ export function Chat({
 	// THE SESSION HOOK: the record is native history; the view is derived
 	// client-side (core/view.ts projectView).
 	const session = useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
-	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, error, stop } = session;
+	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, status, error, stop, clearError, resumeStream } = session;
 	const { turnInFlight, localStreamRef, syncFromServer, jobs, turns, pricing, compacting } = useLessonServer({
 		chatId,
 		session,
@@ -126,17 +125,32 @@ export function Chat({
 	const activeProblem = useMemo(() => activeProblemOf(nativeMessages), [nativeMessages]);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
+	const activeProblemId = activeProblem?.toolCallId ?? null;
+	// Unsent text, saved per lesson so leaving or a reload never loses it.
+	const drafts = useLessonDrafts(chatId, nativeMessages, activeProblemId);
+	const { saveComposer, saveQuestion, saveProblem } = drafts;
 
-	const busy = status === "submitted" || status === "streaming" || turnInFlight;
+	// This view's own turn: send() drops input while it runs. A wake turn
+	// (turnInFlight alone) still takes sends; they wait it out.
+	const sessionBusy = status === "submitted" || status === "streaming";
+	const busy = sessionBusy || turnInFlight;
 	// The turn is waiting on the outside agent and none is connected: say so
 	// in the composer (it starts by itself once the agent connects).
 	const agentStatus = useAgentStatus();
 	const waitingForAgent = busy && agentWaiting(agentStatus);
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
-	// Halley rests in the reading pane: Talking while the teacher writes,
-	// Thinking while the turn runs.
-	useHalleyLesson(status === "streaming", busy);
+	// An agent took this turn and hasn't answered for a while: offer to stop
+	// it (the minutes refresh while the line shows).
+	const claimedAt = agentStatus?.claimedLessons.find((c) => c.lessonId === chatId)?.claimedAt;
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!claimedAt) return;
+		setNow(Date.now());
+		const t = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(t);
+	}, [claimedAt]);
+	const stuckMinutes = busy ? stuckClaimMinutes(claimedAt, now) : null;
 	const halley = useHalley();
 
 	// The abort is always the remote kill (turns are server processes); a
@@ -151,6 +165,18 @@ export function Chat({
 			/* transient — the turn settles on its own */
 		});
 	}, [chatId, stop, localStreamRef]);
+
+	// The stuck-turn line stops the turn and runs it again at once (its
+	// wording is the confirmation); send() waits until the stopped turn ends.
+	// The line hides at once, so a double click can't stop the new turn too.
+	const [retriedClaim, setRetriedClaim] = useState<string>();
+	const stuck = stuckMinutes !== null && claimedAt !== retriedClaim ? stuckRetry(nativeMessages) : null;
+	const stopAndRetry = () => {
+		if (!stuck) return;
+		setRetriedClaim(claimedAt);
+		abortInFlightTurn();
+		void send(stuck);
+	};
 
 	// The phase at every message (the teach seam) and the current phase.
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
@@ -169,10 +195,20 @@ export function Chat({
 	}, []);
 	const clearReadingThinking = useCallback(() => applyReadingThinking(""), [applyReadingThinking]);
 	const pendingQuestionId = pending?.toolCallId ?? null;
+	// Each question restores its own reading thoughts (once the drafts are read).
+	const draftsLoaded = drafts.draft !== null;
+	const draftRef = useRef(drafts.draft);
+	draftRef.current = drafts.draft;
 	useEffect(() => {
-		// A failed submission of THIS call restores its reading draft.
-		applyReadingThinking(pendingQuestionId ? questionDraft(pendingQuestionId)?.readingThinking ?? "" : "");
-	}, [pendingQuestionId, questionDraft, applyReadingThinking]);
+		applyReadingThinking(pendingQuestionId ? draftRef.current?.questions[pendingQuestionId]?.readingThinking ?? "" : "");
+	}, [pendingQuestionId, draftsLoaded, applyReadingThinking]);
+	const editReadingThinking = useCallback(
+		(v: string) => {
+			applyReadingThinking(v);
+			if (pendingQuestionId) saveQuestion(pendingQuestionId, { readingThinking: v });
+		},
+		[applyReadingThinking, pendingQuestionId, saveQuestion],
+	);
 
 	// ⌘T: set every "your thinking" row in the lesson to one state.
 	useEffect(() => {
@@ -255,6 +291,23 @@ export function Chat({
 		textRef.current = v;
 		setText(v);
 	}, []);
+	// Every change saves the draft: a send clears it, a refused send puts it back.
+	const editText = useCallback(
+		(v: string) => {
+			applyText(v);
+			saveComposer(v);
+		},
+		[applyText, saveComposer],
+	);
+	useEffect(() => {
+		if (draftsLoaded && draftRef.current?.composer) applyText(draftRef.current.composer);
+	}, [draftsLoaded, applyText]);
+
+	// Follow never takes the window away from unsent text.
+	const draftHeld = drafts.draft !== null && holdsDraft(drafts.draft, { questionId: pendingQuestionId, problemId: activeProblemId });
+	// Halley rests in the reading pane: Talking while the teacher writes,
+	// Thinking while the turn runs.
+	useHalleyLesson(status === "streaming", busy, draftHeld);
 	// Tab cycles the lesson's fields in visual order.
 	const cycleChatFields = useCallback((): readonly HTMLElement[] => {
 		const pick = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel));
@@ -267,9 +320,14 @@ export function Chat({
 	}, []);
 	useFieldCycle(cycleChatFields);
 
-	// A running turn never gates the box: Enter while busy STEERS it. A
-	// waiting question or problem owns the panel; compaction gates sends.
-	const canSend = text.trim().length > 0 && !pending && !activeProblem && !compacting;
+	const attachments = useAttachmentDraft();
+	const hasFiles = attachments.files.length > 0;
+
+	// A running turn never gates the box: Enter while busy STEERS it (text
+	// only, so waiting files hold the send). A waiting question or problem
+	// owns the panel; compaction gates sends.
+	const sendBlocked = sendBlockedReason({ pending: pending !== null, problem: activeProblem !== null, compacting });
+	const canSend = (text.trim().length > 0 || hasFiles) && !(busy && hasFiles) && sendBlocked === null;
 
 	/* THE PRACTICE PAUSE: between problems, once a problem
 	 * has ever been posed — Enter on an empty box (or anywhere) asks for the
@@ -293,10 +351,10 @@ export function Chat({
 	useEnterSubmits(sendNext);
 
 	const submitThinking = useCallback(
-		(t: string) => {
+		(t: string, files: ChatAttachment[]) => {
 			const problem = activeProblemRef.current;
-			if (!problem) return;
-			void send({ type: "thinking", problemCallId: problem.toolCallId, text: t });
+			if (!problem) return Promise.resolve(false);
+			return send({ type: "thinking", problemCallId: problem.toolCallId, text: t, ...(files.length > 0 ? { attachments: files } : {}) });
 		},
 		[send],
 	);
@@ -307,22 +365,32 @@ export function Chat({
 	const onSend = () => {
 		if (pending || compacting) return;
 		const t = textRef.current.trim();
-		if (!t) return;
-		applyText("");
+		const files = attachments.files.map((f) => f.attachment);
+		if (!t && files.length === 0) return;
 		if (busy) {
-			void steer(t);
+			if (files.length > 0) return;
+			editText("");
+			void steer(t).then((sent) => {
+				if (!sent) editText(restoreUnsent(t, textRef.current));
+			});
 			return;
 		}
-		void send({ type: "text", text: t });
+		const drafts = attachments.files;
+		editText("");
+		attachments.clear();
+		void send({ type: "text", text: t, ...(files.length > 0 ? { attachments: files } : {}) }).then((sent) => {
+			if (sent) return;
+			editText(restoreUnsent(t, textRef.current));
+			attachments.restore(drafts);
+		});
 	};
 
 	// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT: one input event, one
 	// turn. The reading-thinking draft rides along.
 	const onSubmitAnswer = (output: QuestionAnswerData) => {
 		if (!pending) return;
-		saveQuestionDraft(pending.toolCallId, { readingThinking: readingThinkingRef.current });
 		const reading = readingThinkingRef.current.trim() || undefined;
-		submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output);
+		submitAnswer(pending.toolCallId, reading ? { ...output, readingThinking: reading } : output);
 		// Graded right or wrong: Halley reacts for a moment.
 		const outcome = answerOutcome(output);
 		if (outcome === "right") halley?.react("happy");
@@ -349,14 +417,35 @@ export function Chat({
 		el.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
 	}, []);
 
+	// The demo's error report follows the message box's rules: never past a
+	// waiting question, problem or compaction, and a running turn is steered.
 	const chatActions = useMemo(
 		() => ({
 			chatId,
 			syncFromServer,
-			sendText: (t: string) => void send({ type: "text", text: t }),
+			sendBlocked,
+			sendText: (t: string) => {
+				if (sendBlocked !== null) return;
+				if (busyRef.current) void steer(t);
+				else void send({ type: "text", text: t });
+			},
 		}),
-		[chatId, syncFromServer, send],
+		[chatId, syncFromServer, send, steer, sendBlocked],
 	);
+
+	// The error banner's Try again: send again what didn't go through, run a
+	// failed reply again, or read the lesson again (and attach to a running reply).
+	const retry = () => {
+		if (!error) return;
+		const action = retryAction(lessonError(error.message).kind, { boxHasText: textRef.current.trim().length > 0, lastText: lastLearnerText(nativeMessages) });
+		if (action.type === "send-box") onSend();
+		else if (action.type === "resend") void send({ type: "text", text: action.text });
+		else if (action.type === "continue") void send({ type: "continue" });
+		else {
+			clearError();
+			resumeStream();
+		}
+	};
 	const mermaidActions = useMemo(
 		() => ({ openMermaid: setMermaidFocus, openFigure: (svg: string, inverted: boolean) => setFigureFocus({ svg, inverted }) }),
 		[],
@@ -378,41 +467,58 @@ export function Chat({
 									busy={busy}
 									turnInFlight={turnInFlight}
 									compacting={compacting}
+									waitingForAgent={waitingForAgent}
 									error={error}
+									onRetry={retry}
 									arrivalsLive={arrivalsLive}
 									arrive={arrive}
 									onOpenPlan={openPlan}
 									scrollContextRef={scrollContextRef}
 								/>
 								<YourTurnPanel
+									// Remounts once the saved drafts are read, so the forms start from them.
+									key={draftsLoaded ? "drafts" : "loading"}
 									pending={pending}
 									requiresReveal={requiresReveal}
-									initialQuestionDraft={pending ? questionDraft(pending.toolCallId)?.form : undefined}
+									initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}
 									onSaveQuestionDraft={(form) => {
-										if (pending) saveQuestionDraft(pending.toolCallId, { form });
+										if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
 									}}
 									onSubmitAnswer={onSubmitAnswer}
+									onSkipQuestion={() => setAbortAsk("question")}
 									readingThinking={readingThinking}
-									onReadingThinking={applyReadingThinking}
+									onReadingThinking={editReadingThinking}
 									practice={activeProblem}
 									practiceNumber={stablePractice?.currentNumber ?? null}
+									initialPracticeDraft={activeProblemId ? drafts.draft?.problems[activeProblemId] : undefined}
+									onSavePracticeDraft={(t) => {
+										if (activeProblemId) saveProblem(activeProblemId, t);
+									}}
 									onSubmitThinking={submitThinking}
+									onDiscardProblem={() => setAbortAsk("problem")}
+									sessionBusy={sessionBusy}
 									compacting={compacting}
 									composer={{
 										busy,
 										value: text,
-										onChange: applyText,
+										onChange: editText,
 										onSend,
 										onStop: abortInFlightTurn,
 										canSend,
 										nextProblem: nextReady,
 										onNext: sendNext,
 										queuedSteers: visibleQueuedSteers(steerQueue, nativeMessages),
-										notice: waitingForAgent ? (
-											<p data-testid="composer-waiting" className="text-xs text-ink-2">
-												{WAITING_NOTICE}
-											</p>
-										) : undefined,
+										attachments,
+										waitingForAgent,
+										notice:
+											stuck ? (
+												<p data-testid="turn-stuck" className="text-sm leading-5 text-ink-2">
+													Your agent took this {stuckMinutes} minutes ago and hasn't answered.{" "}
+													<button type="button" data-testid="turn-stuck-stop" onClick={stopAndRetry} className="lh-press font-bold text-ink underline-offset-2 hover:underline">
+														{stuck.type === "text" ? "Stop and send again?" : "Stop and try again?"}
+													</button>
+												</p>
+											) : undefined,
 									}}
 									stats={<StatsBar turns={turns} contextTokens={contextTokens} pricing={pricing} chatId={chatId} />}
 								/>

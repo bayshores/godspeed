@@ -8,13 +8,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ClassDeadline } from "../src/core/index.ts";
 import {
+	changedFields,
 	clockLabel,
 	deadlineDateLabel,
 	deadlineWrites,
 	draftProblem,
 	draftsFrom,
+	dropRemoved,
 	dueLabel,
 	filesLabel,
+	hasUnsavedChanges,
 	kindLabel,
 	toggleFile,
 	type DeadlineDraft,
@@ -85,6 +88,48 @@ describe("class-deadlines-model", () => {
 	it("a created draft (id set after its POST) is never added twice", () => {
 		const after: ClassDeadline[] = [{ id: "ddl_9", kind: "quiz", name: "Quiz", date: "2026-11-02", fileIds: [], done: false }];
 		assert.deepEqual(deadlineWrites(after, [draft({ id: "ddl_9" })]), []);
+	});
+
+	it("diffs against the seeded copy, so an agent's change while the dialog is open survives", () => {
+		// The agent added ddl_new and edited exm_1 after the drafts were seeded
+		// from SAVED; the learner only ticked HW 3 undone.
+		const drafts = draftsFrom(SAVED);
+		drafts[1] = { ...drafts[1]!, done: false };
+		assert.deepEqual(deadlineWrites(SAVED, drafts), [{ op: "update", key: "ddl_2", id: "ddl_2", body: { done: false } }]);
+	});
+
+	it("a draft whose deadline is gone from the saved copy is never added back as new", () => {
+		const drafts = draftsFrom(SAVED);
+		drafts[0] = { ...drafts[0]!, name: "Midterm A" };
+		assert.deepEqual(deadlineWrites([SAVED[1]!], drafts), []);
+	});
+
+	it("dropRemoved: a removed deadline the learner didn't edit leaves the drafts and the copy; an edited one stays", () => {
+		const drafts = draftsFrom(SAVED);
+		assert.equal(dropRemoved(SAVED, drafts, new Set()), null, "nothing removed");
+		assert.deepEqual(dropRemoved(SAVED, drafts, new Set(["ddl_2"])), { seeded: [SAVED[0]!], drafts: [drafts[0]!] });
+		const edited = [drafts[0]!, { ...drafts[1]!, done: false }];
+		assert.equal(dropRemoved(SAVED, edited, new Set(["ddl_2"])), null, "the learner's edit waits for Save");
+		const reordered = [{ ...drafts[0]!, fileIds: ["f2", "f1"] }, drafts[1]!];
+		assert.deepEqual(dropRemoved(SAVED, reordered, new Set(["exm_1"]))?.drafts, [drafts[1]!], "a reordered file list is not an edit");
+		assert.deepEqual(dropRemoved(SAVED, [drafts[0]!], new Set(["ddl_2"])), { seeded: [SAVED[0]!], drafts: [drafts[0]!] }, "already removed in the dialog");
+	});
+
+	it("hasUnsavedChanges: a field or a deadline differs; an untouched blank new row doesn't count", () => {
+		const seeded = { fields: { name: "CSE 21", rules: [] as string[] }, deadlines: SAVED };
+		const blank = draft({ name: "", date: "", kind: "homework" });
+		assert.equal(hasUnsavedChanges(seeded, { name: "CSE 21", rules: [] }, draftsFrom(SAVED)), false);
+		assert.equal(hasUnsavedChanges(seeded, { name: "CSE 21", rules: [] }, [...draftsFrom(SAVED), blank]), false);
+		assert.equal(hasUnsavedChanges(seeded, { name: "CSE 21", rules: [] }, [...draftsFrom(SAVED), { ...blank, name: "HW" }]), true);
+		assert.equal(hasUnsavedChanges(seeded, { name: "CSE 21", rules: ["Use LaTeX"] }, draftsFrom(SAVED)), true);
+		assert.equal(hasUnsavedChanges(seeded, { name: "CSE 21", rules: [] }, draftsFrom(SAVED).slice(1)), true, "a removed deadline");
+	});
+
+	it("changedFields: only fields that differ by value", () => {
+		const seeded = { name: "CSE 21", signature: null as { kind: string; value: string } | null, rules: ["a"] };
+		assert.deepEqual(changedFields(seeded, { ...seeded, rules: ["a"] }), {});
+		assert.deepEqual(changedFields(seeded, { ...seeded, name: "CSE 29", rules: ["a", "b"] }), { name: "CSE 29", rules: ["a", "b"] });
+		assert.deepEqual(changedFields({ ...seeded, signature: { kind: "math", value: "x" } }, seeded), { signature: null });
 	});
 
 	it("draftProblem: every deadline needs a name, a real date, and a real time or none", () => {

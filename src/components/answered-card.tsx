@@ -5,9 +5,9 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { useFold } from "@/components/use-fold";
 import { useStepNumber } from "@/components/lesson/step-context";
 import { cn } from "@/lib/utils";
-import { ToolContentResponse } from "@/components/ai-elements/message";
+import { MessageResponse, ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/core";
-import { answerForPresentation, confidenceLevel, parseAskInput, parseQuizInput } from "@/core";
+import { answerForPresentation, confidenceLevel, fencedCode, parseAskInput, parseQuizInput } from "@/core";
 
 /** Lesson prose at a given size/leading/color (the markdown renderer reads
  *  these variables). */
@@ -15,13 +15,14 @@ function proseVars(size: number, leading: number, ink: string): React.CSSPropert
 	return { "--lh-prose-size": `${size}px`, "--lh-prose-leading": `${leading / size}`, "--lh-ink-body": ink } as React.CSSProperties;
 }
 
-/** The card's label: the tool's own name first (probe-phase cards say
- *  Probe/Recall), then the kind. */
+/** The card's label: the opening questions first (Warm-up/Recall), then
+ *  the kind. */
 function kindLabel(answer: QuestionAnswerData): string {
-	if (answer.tool === "probe") return "Probe";
+	if (answer.tool === "probe") return "Warm-up";
 	if (answer.tool === "recall") return "Recall";
 	if (answer.kind === "quiz") return answer.questionType === "predict" ? "Prediction" : "Check";
 	if (answer.kind === "explain") return "Explain";
+	if (answer.kind === "code") return "Code";
 	return "Question";
 }
 
@@ -41,15 +42,16 @@ function ResultChip({ answer }: { answer: QuestionAnswerData }) {
 }
 
 /**
- * An answered question in the lesson (redesign, lesson layout B): one
+ * An answered question in the lesson: one
  * compact card — "Right · Check · step 10 · Sure 4 · Why ▾" over the
  * question. The rest opens under the toggle: the graded options and the
  * explanation (quiz), the committed answer (explain), the learner's
  * thinking.
  *
  * Quiz answers are GRADED; ask answers are a plain record of what was
- * said (never graded); explain answers are graded by the teacher in its
- * next reply, so the card shows no verdict (owner ruling 2026-09-27).
+ * said (never graded); explain and code answers are graded by the teacher
+ * in its next reply, so the card shows no verdict.
+ * A code answer shows the learner's code as a highlighted block.
  */
 export function AnsweredCard({
 	answer: savedAnswer,
@@ -68,7 +70,7 @@ export function AnsweredCard({
 	if (answer.dismissed) {
 		return (
 			<div data-testid="answered-card" className="bg-panel px-4 py-3.5 text-sm text-ink-3">
-				<span className="text-ink-2">{answer.questionText}</span> — skipped
+				<span className="text-ink-2">{answer.questionText}</span> (skipped)
 			</div>
 		);
 	}
@@ -76,9 +78,10 @@ export function AnsweredCard({
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
 	const isAsk = answer.kind === "ask";
+	const isCode = answer.kind === "code";
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
 	const correctIdx = new Set(answer.correctIndices ?? []);
-	// The question's own context rides the ORIGINAL CALL (owner, 2026-10-12):
+	// The question's own context rides the ORIGINAL CALL:
 	// the details line and ask option descriptions re-render from the call.
 	const askInput = isAsk ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (isQuiz ? parseQuizInput(input)?.details : undefined);
@@ -89,7 +92,9 @@ export function AnsweredCard({
 		? (answer.options?.length ?? 0) > 0 || !!answer.explanation || !!thinking
 		: isExplain
 			? !!answer.committed || !!thinking
-			: !!parsedDetails || descByIndex.size > 0 || !!thinking;
+			: isCode
+				? !!thinking
+				: !!parsedDetails || descByIndex.size > 0 || !!thinking;
 	// What an ask or explain learner said stays in view (it is the record).
 	const said = isAsk ? (answer.options ?? []).filter((o) => selectedIdx.has(o.index)) : [];
 
@@ -145,6 +150,12 @@ export function AnsweredCard({
 					</div>
 				)}
 				{answer.text && <div className="lh-prose whitespace-pre-wrap text-ink">“{answer.text}”</div>}
+				{isCode && answer.code && (
+					<div data-testid="answered-code">
+						<MessageResponse>{fencedCode(answer.code, answer.language ?? "")}</MessageResponse>
+					</div>
+				)}
+				{isCode && answer.dontKnow && <div className="text-[15px] text-ink-2">Answered “I don't know”.</div>}
 
 				{fold.mounted && (
 					<div className="lh-collapse" data-state={fold.state} data-testid="answer-details">

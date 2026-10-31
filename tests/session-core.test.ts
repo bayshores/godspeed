@@ -21,7 +21,7 @@
  */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { absorbed, pendingCallTool, SessionModel } from "../src/components/session-core.ts";
+import { absorbed, errorBodyMessage, pendingCallTool, SessionModel } from "../src/components/session-core.ts";
 import type { ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal } from "../src/core/native-messages.ts";
@@ -323,6 +323,35 @@ describe("send (one input event, verbatim consumption)", () => {
 		);
 	});
 
+	it("a refused text send resolves false and drops its optimistic card", async () => {
+		globalThis.fetch = (async () => new Response("scan.pdf is not a PDF.", { status: 400 })) as typeof globalThis.fetch;
+		const m = model();
+		assert.equal(await m.send({ type: "text", text: "my long paragraph" }), false);
+		assert.equal(m.getState().nativeMessages.length, 0, "the text goes back to the box, not the lesson");
+		assert.equal(m.status, "error");
+	});
+
+	it("a send refused after a Stop still resolves false and drops its card", async () => {
+		let refuse!: (res: Response) => void;
+		globalThis.fetch = (() => new Promise<Response>((resolve) => (refuse = resolve))) as typeof globalThis.fetch;
+		const m = model();
+		const sent = m.send({ type: "text", text: "my long paragraph" });
+		await new Promise((r) => setTimeout(r, 0));
+		m.stop();
+		refuse(new Response("scan.pdf is not a PDF.", { status: 400 }));
+		assert.equal(await sent, false);
+		assert.equal(m.getState().nativeMessages.length, 0);
+	});
+
+	it("a send whose acceptance is unknown resolves true and keeps its card", async () => {
+		globalThis.fetch = (async () => {
+			throw new TypeError("offline");
+		}) as typeof globalThis.fetch;
+		const m = model();
+		assert.equal(await m.send({ type: "text", text: "q" }), true, "restoring could send it twice");
+		assert.equal(m.getState().nativeMessages.length, 1);
+	});
+
 	it("the optimistic answer result attaches to the pending quiz part at once", async () => {
 		const quizCall = {
 			id: "call-1",
@@ -346,7 +375,7 @@ describe("send (one input event, verbatim consumption)", () => {
 			throw new Error(`unexpected fetch: ${String(input)}`);
 		}) as typeof globalThis.fetch;
 		const m = model({ initialMessages: [newUserMessage("hi"), quizCall] });
-		const pending = m.submitAnswer("quiz", "call-1", { correct: true } as never);
+		const pending = m.submitAnswer("call-1", { correct: true } as never);
 		// The dock's AnsweredCard state — before any server round-trip:
 		const state = m.getState();
 		const quizPart = state.messages
@@ -677,9 +706,10 @@ describe("provider-error banner (live and saved)", () => {
 		m.fetch = async () => new Response("request refused", { status: 500 });
 		await m.send({ type: "text", text: "retry" });
 		assert.equal(m.getState().error?.message, "request refused");
-		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error, null, "request errors are not fabricated as saved messages");
+		// The refused retry left no card, so the saved failure is still the record's last word.
+		assert.equal(model({ initialMessages: m.getState().nativeMessages }).getState().error?.message, "Google 500: fixture failure", "request errors are not fabricated as saved messages");
 		m.clearError();
-		assert.equal(m.getState().error, null);
+		assert.equal(m.getState().error?.message, "Google 500: fixture failure");
 	});
 });
 
@@ -819,7 +849,7 @@ describe("automatic continuation after recovery failure", () => {
 	it("a retained failure seeds the banner and blocks continuation even after banner dismissal", async () => {
 		let posts = 0;
 		const m = model({ initialMessages: answered, initialError: "The reply could not be saved.", fetch: dietFetch({ onPost: () => posts++, stream: () => sseResponse("[DONE]") }) });
-		assert.equal(SessionModel.needsContinuation(answered), true);
+		assert.equal(needsContinuation(answered), true);
 		assert.equal(m.getState().error?.message, "The reply could not be saved.");
 		await m.continueIfOwed(answered);
 		assert.equal(posts, 0);
@@ -876,32 +906,18 @@ describe("answer submission recovery", () => {
 			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
 			return Response.json({ messages: [question], turnInFlight: false });
 		} });
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(m.getState().messages[0]!.parts.find(p => p.toolCallId === "q1")!.state, "input-available");
 		assert.equal(m.status, "error");
 		m.clearError(); // dismissing the banner must not disable recovery
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(posts, 2, "error must not permanently close the send gate");
 		assert.deepEqual(calls.slice(0, 3), ["/api/chat", "/api/chats/chat_x", "/api/chat"]);
 	});
 
-	it("retains all submitted draft channels until the canonical answer resolves the call", async () => {
-		const form = { selection: { selected: new Set([1]), otherSelected: true, dontKnow: false }, thinking: "reasoning", other: "custom answer", text: "free text", confidenceIndex: 4 };
-		const m = model({ initialMessages: [question], fetch: async () => { throw new TypeError("offline"); } });
-		m.saveQuestionDraft("q1", { form });
-		m.saveQuestionDraft("q1", { readingThinking: "reading reasoning" });
-		await m.submitAnswer("quiz", "q1", answer);
-		assert.deepEqual(m.questionDraft("q1"), { form, readingThinking: "reading reasoning" });
-		m.setMessages([question]);
-		assert.deepEqual(m.questionDraft("q1"), { form, readingThinking: "reading reasoning" });
-		assert.equal(m.questionDraft("q2"), undefined, "a different question never inherits the draft");
-		m.adoptRecord([question, newAnswerResult("q1", "quiz", answer)]);
-		assert.equal(m.questionDraft("q1"), undefined, "only confirmed native resolution clears it");
-	});
-
 	it("a final 409 restores the question instead of leaving an optimistic answer", async () => {
 		const m = model({ initialMessages: [question], waitMaxMs: 0, fetch: async () => new Response("busy", { status: 409 }) });
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(m.getState().nativeMessages.length, 1);
 		assert.equal(m.status, "error");
 	});
@@ -913,8 +929,8 @@ describe("answer submission recovery", () => {
 			if (String(url) === "/api/chat") { posts++; throw new TypeError("failed fetch"); }
 			return Response.json({ messages: saved, turnInFlight: false });
 		} });
-		await m.submitAnswer("quiz", "q1", answer);
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(posts, 1);
 		assert.equal(m.status, "ready");
 		assert.deepEqual(m.getState().nativeMessages, saved);
@@ -928,8 +944,8 @@ describe("answer submission recovery", () => {
 			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
 			return Response.json({ messages: [question, newAnswerResult("q1", "quiz", answer)], turnInFlight: true });
 		} });
-		await m.submitAnswer("quiz", "q1", answer);
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.deepEqual(calls, ["/api/chat", "/api/chats/chat_x", "/api/chats/chat_x/stream"]);
 		assert.equal(m.status, "ready");
 	});
@@ -937,8 +953,8 @@ describe("answer submission recovery", () => {
 	it("keeps the question and makes no further POST while reconciliation is unreachable", async () => {
 		const calls: string[] = [];
 		const m = model({ initialMessages: [question], fetch: async (url) => { calls.push(String(url)); throw new TypeError("offline"); } });
-		await m.submitAnswer("quiz", "q1", answer);
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.deepEqual(calls, ["/api/chat", "/api/chats/chat_x"]);
 		assert.equal(m.status, "error");
 		assert.equal(m.getState().nativeMessages.some(m => m.role === "toolResult"), false);
@@ -957,6 +973,60 @@ describe("answer submission recovery", () => {
 		assert.equal((part.output as { dismissed: boolean }).dismissed, true);
 	});
 
+	it("posts a mid-turn dismissal (the route parks it) and appends its optimistic entry", async () => {
+		const dismissals: unknown[] = [];
+		let closeStream = () => {};
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			const u = String(url);
+			if (u === "/api/chat") return Response.json({ ok: true });
+			if (u === "/api/chats/chat_x/dismiss") {
+				dismissals.push(JSON.parse(String(init?.body)).input);
+				return Response.json({ ok: true, parked: true }, { status: 202 });
+			}
+			if (u === "/api/chats/chat_x/stream") {
+				return new Response(new ReadableStream<Uint8Array>({
+					start(c) {
+						c.enqueue(new TextEncoder().encode(sse(partial([{ type: "text", text: "writing" }]))));
+						closeStream = () => c.close();
+					},
+				}));
+			}
+			return Response.json({ messages: [question] });
+		} });
+		const sending = m.send({ type: "text", text: "go on" });
+		for (let i = 0; i < 100 && m.status !== "streaming"; i++) await new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.status, "streaming");
+		await m.dismissQuestion("q1", dismissedAnswer("quiz", "Q?"));
+		await m.dismissProblem("p1");
+		assert.deepEqual(dismissals.map((d) => (d as { type: string }).type), ["dismiss", "dismiss-problem"]);
+		const native = m.getState().nativeMessages as Array<{ role: string; toolCallId?: string; customType?: string }>;
+		assert.ok(native.some((x) => x.role === "toolResult" && x.toolCallId === "q1"), "the dismissed answer lands at once");
+		assert.ok(native.some((x) => x.customType === "problem-dismissed"), "the discard marker lands at once");
+		m.stop();
+		closeStream();
+		await sending;
+	});
+
+	it("posts a dismissal in the error status, and the banner shows the route's message, not its JSON", async () => {
+		const dismissals: unknown[] = [];
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			const u = String(url);
+			if (u === "/api/chat") return Response.json({ error: "Failed to start the turn" }, { status: 500 });
+			if (u === "/api/chats/chat_x/dismiss") {
+				dismissals.push(JSON.parse(String(init?.body)).input);
+				return Response.json({ ok: true });
+			}
+			throw new Error(`unexpected fetch: ${u}`);
+		} });
+		await m.send({ type: "text", text: "go on" });
+		assert.equal(m.status, "error");
+		assert.equal(m.getState().error?.message, "Failed to start the turn");
+		await m.dismissQuestion("q1", dismissedAnswer("quiz", "Q?"));
+		assert.equal(dismissals.length, 1);
+		const part = m.getState().messages.flatMap((x) => x.parts).find((p) => p.toolCallId === "q1")!;
+		assert.equal((part.output as { dismissed: boolean }).dismissed, true);
+	});
+
 	it("restores an unconfirmed optimistic answer when the post-ack record read fails", async () => {
 		let posts = 0;
 		let reads = 0;
@@ -966,10 +1036,10 @@ describe("answer submission recovery", () => {
 			if (++reads === 1) throw new TypeError("record read failed");
 			return Response.json({ messages: saved, turnInFlight: false });
 		} });
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(m.status, "error");
 		assert.equal(m.getState().nativeMessages.some(m => m.role === "toolResult"), false);
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(posts, 1, "the acknowledged answer must not be reposted");
 		assert.equal(m.status, "ready");
 		assert.deepEqual(m.getState().nativeMessages, saved);
@@ -1003,8 +1073,8 @@ describe("answer submission recovery", () => {
 			if (String(url) === "/api/chat") { posts++; throw new TypeError("failed fetch"); }
 			return Response.json({ messages: [question, newer], turnInFlight: false });
 		} });
-		await m.submitAnswer("quiz", "q1", answer);
-		await m.submitAnswer("quiz", "q1", answer);
+		await m.submitAnswer("q1", answer);
+		await m.submitAnswer("q1", answer);
 		assert.equal(posts, 1);
 		assert.deepEqual(m.getState().nativeMessages, [question, newer]);
 		assert.equal(m.status, "ready");
@@ -1417,6 +1487,23 @@ describe("needsContinuation (the native lastAssistantMessageIsCompleteWithToolCa
 	it("an orphan result (no asking assistant) never continues", () => {
 		assert.equal(needsContinuation([userText("u1", "topic"), resultMsg("call-x")]), false);
 	});
+
+	it("a compaction marker between a call and its answer does not hide the owed reaction", () => {
+		const marker = () =>
+			newCompactionMarker("summary", { firstKeptMessageId: "u1", tokensBefore: 100, model: "fixture", at: "2026-01-01T00:00:00Z" }) as LhMessage;
+		const quiz = assistantWithCall("a1", "call-q1", "quiz");
+		assert.equal(needsContinuation([userText("u1", "topic"), quiz, marker(), resultMsg("call-q1", "quiz")]), true);
+		const parallel = {
+			...assistantWithCall("a1", "call-a"),
+			content: [
+				{ type: "toolCall", id: "call-a", name: "quiz", arguments: {} },
+				{ type: "toolCall", id: "call-b", name: "quiz", arguments: {} },
+			],
+		} as unknown as LhMessage;
+		const split = [userText("u1", "topic"), parallel, resultMsg("call-a", "quiz"), marker()];
+		assert.equal(needsContinuation(split), false, "the open quiz still belongs to the dock");
+		assert.equal(needsContinuation([...split, resultMsg("call-b", "quiz")]), true);
+	});
 });
 
 // ─── the dismissal pause (owner design 2026-10-03, "A2") ────────────────────
@@ -1639,5 +1726,51 @@ describe("absorbed — the custom role (the doubled thinking card)", () => {
 		const customs = m.getState().nativeMessages.filter((x) => (x as { role?: string }).role === "custom");
 		assert.equal(customs.length, 1, "the server copy replaced the optimistic one — no doubling");
 		assert.equal((customs[0] as { id?: string }).id, "srv_1");
+	});
+});
+
+describe("errorBodyMessage (the banner never shows a JSON envelope)", () => {
+	it("unwraps an {error} envelope", () => {
+		assert.equal(errorBodyMessage('{"error":"Unknown chat"}'), "Unknown chat");
+	});
+
+	it("passes plain text through", () => {
+		assert.equal(errorBodyMessage("Your input could not be saved."), "Your input could not be saved.");
+	});
+
+	it("leaves an empty body or other JSON unchanged", () => {
+		assert.equal(errorBodyMessage(""), "");
+		assert.equal(errorBodyMessage('{"ok":true}'), '{"ok":true}');
+		assert.equal(errorBodyMessage('{"error":42}'), '{"error":42}');
+	});
+});
+
+describe("steer (the settle race)", () => {
+	it("resolves false and posts nothing when the 409 lands before the local stream is ready", async () => {
+		let posts = 0;
+		let closeStream = () => {};
+		const m = model({ fetch: async (url) => {
+			const u = String(url);
+			if (u === "/api/chat") { posts++; return Response.json({ ok: true }); }
+			if (u === "/api/chats/chat_x/steer") return new Response("settled", { status: 409 });
+			if (u === "/api/chats/chat_x/stream") {
+				return new Response(new ReadableStream<Uint8Array>({
+					start(c) {
+						c.enqueue(new TextEncoder().encode(sse(partial([{ type: "text", text: "writing" }]))));
+						closeStream = () => c.close();
+					},
+				}));
+			}
+			return Response.json({ messages: [] });
+		} });
+		const sending = m.send({ type: "text", text: "go on" });
+		for (let i = 0; i < 100 && m.status !== "streaming"; i++) await new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.status, "streaming");
+		assert.equal(await m.steer("wait, why?"), false, "the caller keeps the text");
+		assert.equal(posts, 1, "no plain send for the steer");
+		assert.deepEqual(m.getState().steerQueue, [], "the queued line is gone");
+		m.stop();
+		closeStream();
+		await sending;
 	});
 });

@@ -2,32 +2,52 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ActivitySection, formatElapsed, toBlobs, type ActivityFeed, type FeedExtraction } from "../src/components/activity-dock.tsx";
-import { formatTokens, formatUsd } from "../src/components/usage-format.ts";
-import { WAITING_NOTICE, agentWaiting, parseAgentStatus } from "../src/components/agent-status.tsx";
+import { formatTokens, pagesLabel } from "../src/components/usage-format.ts";
+import { agentWaiting, parseAgentStatus, sameAgentStatus, teachStep, waitingNotice, type AgentStatus } from "../src/components/agent-status.tsx";
 
 describe("the waiting-for-your-agent notice", () => {
-	it("shows only while work waits and no agent is connected", () => {
-		assert.equal(agentWaiting({ connected: false, pendingWork: 1 }), true);
-		assert.equal(agentWaiting({ connected: true, pendingWork: 1 }), false);
-		assert.equal(agentWaiting({ connected: false, pendingWork: 0 }), false);
+	const status = (over: Partial<AgentStatus> = {}): AgentStatus => ({ connected: false, teaching: false, pendingWork: 0, claimedLessons: [], ...over });
+	it("shows only while work waits and no agent is teaching", () => {
+		assert.equal(agentWaiting(status({ pendingWork: 1 })), true);
+		assert.equal(agentWaiting(status({ connected: true, teaching: true, pendingWork: 1 })), false);
+		assert.equal(agentWaiting(status({ connected: true, pendingWork: 1 })), true, "connected but not teaching still waits");
+		assert.equal(agentWaiting(status()), false);
 		assert.equal(agentWaiting(null), false);
 	});
+	it("names /godspeed:teach only for Claude Code or an unknown agent", () => {
+		assert.equal(waitingNotice(), "Waiting for your agent. Run /godspeed:teach in Claude Code.");
+		assert.equal(waitingNotice("Claude Code"), "Waiting for your agent. Run /godspeed:teach in Claude Code.");
+		assert.equal(waitingNotice("Codex"), "Waiting for your agent. Ask Codex to teach you with the godspeed tools.");
+		assert.equal(teachStep("Codex"), "Ask Codex to teach you with the godspeed tools.");
+	});
 	it("reads the /api/mcp-access body", () => {
-		assert.deepEqual(parseAgentStatus({ agentConnected: true, agentName: "Claude Code", pendingWork: 2 }), { connected: true, name: "Claude Code", pendingWork: 2 });
-		assert.deepEqual(parseAgentStatus({ agentConnected: false, agentName: null }), { connected: false, pendingWork: 0 });
+		assert.deepEqual(
+			parseAgentStatus({ agentConnected: true, agentTeaching: true, agentName: "Claude Code", pendingWork: 2, claimedLessons: [{ lessonId: "c1", claimedAt: "2026-10-30T12:00:00Z" }, { lessonId: 3 }] }),
+			{ connected: true, teaching: true, name: "Claude Code", pendingWork: 2, claimedLessons: [{ lessonId: "c1", claimedAt: "2026-10-30T12:00:00Z" }] },
+		);
+		assert.deepEqual(parseAgentStatus({ agentConnected: false, agentName: null }), status());
 		assert.equal(parseAgentStatus(null), null);
+	});
+	it("a poll with the same status keeps the old one", () => {
+		const s = status({ connected: true, teaching: true, name: "Claude Code", pendingWork: 2 });
+		assert.equal(sameAgentStatus(s, { ...s }), true);
+		assert.equal(sameAgentStatus(null, s), false);
+		assert.equal(sameAgentStatus(s, { ...s, connected: false }), false);
+		assert.equal(sameAgentStatus(s, { ...s, teaching: false }), false);
+		assert.equal(sameAgentStatus(s, { ...s, name: "Codex" }), false);
+		assert.equal(sameAgentStatus(s, { ...s, pendingWork: 3 }), false);
+		assert.equal(sameAgentStatus(s, { ...s, claimedLessons: [{ lessonId: "c1", claimedAt: "2026-10-30T12:00:00Z" }] }), false);
 	});
 	it("the activity panel shows the notice text", () => {
 		const html = renderToStaticMarkup(<ActivitySection feed={{ jobs: [], extractions: [] }} waiting />);
 		assert.ok(html.includes('data-testid="activity-waiting"'));
-		assert.ok(html.includes(WAITING_NOTICE));
-		assert.equal(WAITING_NOTICE, "Waiting for your agent — run /godspeed:teach");
+		assert.ok(html.includes(waitingNotice()));
 		assert.ok(!renderToStaticMarkup(<ActivitySection feed={{ jobs: [], extractions: [] }} />).includes("activity-waiting"));
 	});
 });
 
 // The section's pure layer: folds, formatting, and blob order — then the SSR
-// render (blobs, "—" doctrine, the abort affordance, the always-present
+// render (blobs, "–" doctrine, the abort affordance, the always-present
 // header — the sidebar's background-agents strip).
 
 const NOW = Date.parse("2026-09-09T12:00:00Z");
@@ -49,7 +69,6 @@ function job(over: Partial<ActivityFeed["jobs"][number]> = {}): ActivityFeed["jo
 		updatedAt: new Date(NOW - 1000).toISOString(),
 		title: "Limits lesson",
 		contextLimit: null,
-		costUsd: null,
 		...over,
 	};
 }
@@ -58,7 +77,7 @@ describe("activity dock pure layer", () => {
 	it("merges jobs + extractions oldest-first (the stable blob order)", () => {
 		const feed: ActivityFeed = {
 			jobs: [job({ id: "new", createdAt: new Date(NOW - 10_000).toISOString() })],
-			extractions: [{ id: "cx", chatId: "cx", title: "Old lesson", phase: "merging", startedAt: NOW - 100_000 }],
+			extractions: [{ id: "cx", chatId: "cx", kind: "chat", title: "Old lesson", phase: "merging", startedAt: NOW - 100_000 }],
 		};
 		const blobs = toBlobs(feed);
 		assert.equal(blobs.length, 2);
@@ -66,39 +85,20 @@ describe("activity dock pure layer", () => {
 		assert.equal(first.id, "cx"); // extraction started first
 		assert.equal(first.process, "extraction");
 		assert.equal(first.phase, "merging");
+		assert.equal(first.opensLesson, true, "a lesson's own run links to it");
 		assert.equal(blobs[1]!.id, "new");
 	});
 
 	it("per-chunk jobs (owner, 2026-09-28): one source, N rows — unique ids (React keys), one chatId, part-suffixed titles", () => {
 		const rows = [
-			{ id: "src_a#1", chatId: "src_a", part: { i: 1, n: 2 }, title: "notes.md · 1/2", phase: "extracting", startedAt: NOW - 1000 },
-			{ id: "src_a#2", chatId: "src_a", part: { i: 2, n: 2 }, title: "notes.md · 2/2", phase: "waiting", startedAt: NOW - 500 },
+			{ id: "src_a#1", chatId: "src_a", kind: "notes", part: { i: 1, n: 2 }, title: "notes.md · 1/2", phase: "extracting", startedAt: NOW - 1000 },
+			{ id: "src_a#2", chatId: "src_a", kind: "notes", part: { i: 2, n: 2 }, title: "notes.md · 2/2", phase: "waiting", startedAt: NOW - 500 },
 		] as FeedExtraction[];
 		const blobs = toBlobs({ jobs: [], extractions: rows });
 		assert.equal(blobs.length, 2, "one blob per chunk job");
 		assert.deepEqual(blobs.map((b) => b.id), ["src_a#1", "src_a#2"], "unique row ids — no duplicate React keys");
-		assert.ok(blobs.every((b) => b.chatId === "src_a"), "abort/link identity stays source-scoped");
-	});
-
-	it("uses the server's price projection; absent pricing is null, never zero", () => {
-		const priced = job({
-			usage: {
-				model: "openrouter:z-ai/glm-5.3-flash",
-				inputTokens: 10_000,
-				outputTokens: 1000,
-				cacheReadTokens: 5000,
-				cacheWriteTokens: 0,
-				reasoningTokens: 0,
-				steps: 2,
-			},
-			costUsd: 0.00215,
-		});
-		const blob = toBlobs({ jobs: [priced], extractions: [] })[0]!;
-		assert.equal(blob.cost, 0.00215, "the server's projection, verbatim");
-		const missingProjection = toBlobs({ jobs: [{ ...priced, costUsd: undefined }], extractions: [] })[0]!;
-		assert.equal(missingProjection.cost, null, "the browser must not invent a fallback price");
-		const absent = toBlobs({ jobs: [job()], extractions: [] })[0]!;
-		assert.equal(absent.cost, null);
+		assert.ok(blobs.every((b) => b.chatId === "src_a"), "abort identity stays source-scoped");
+		assert.ok(blobs.every((b) => !b.opensLesson), "a source id is no lesson: no link to a 404");
 	});
 
 	it("a failed job reads 'failed' with the runner's honest wording", () => {
@@ -126,7 +126,7 @@ describe("activity dock pure layer", () => {
 		const blob = toBlobs({ jobs: [withLast], extractions: [] })[0]!;
 		assert.equal(blob.context?.used, 92_000);
 		assert.equal(blob.context?.limit, 131_072);
-		// No lastStep yet (capture pending) → "—", even though usage exists.
+		// No lastStep yet (capture pending) → "–", even though usage exists.
 		const stripped = toBlobs({ jobs: [job({ usage: { ...base } })], extractions: [] })[0]!;
 		assert.equal(stripped.context, null);
 		// Model missing from the live catalog (historical session,
@@ -162,12 +162,11 @@ describe("activity dock pure layer", () => {
 		assert.equal(cached.context?.limit, 200_000);
 	});
 
-	it("extraction blobs carry no money/context (—, the doctrine)", () => {
+	it("extraction blobs carry no context (–, the doctrine)", () => {
 		const blob = toBlobs({
 			jobs: [],
-			extractions: [{ id: "cx", chatId: "cx", title: "T", phase: "extracting", startedAt: NOW }],
+			extractions: [{ id: "cx", chatId: "cx", kind: "chat", title: "T", phase: "extracting", startedAt: NOW }],
 		})[0]!;
-		assert.equal(blob.cost, null);
 		assert.equal(blob.context, null);
 	});
 
@@ -177,9 +176,9 @@ describe("activity dock pure layer", () => {
 		assert.equal(formatElapsed(4_320_000), "1h 12m");
 	});
 
-	it("formatUsd keeps four decimals under $1, two above", () => {
-		assert.equal(formatUsd(0.0014), "$0.0014");
-		assert.equal(formatUsd(1.5), "$1.50");
+	it("pagesLabel reads a token count as pages", () => {
+		assert.equal(pagesLabel(40_000), "about 80 pages");
+		assert.equal(pagesLabel(400), "about 1 page");
 	});
 
 	it("formatTokens trims (never 38.0k)", () => {
@@ -190,12 +189,8 @@ describe("activity dock pure layer", () => {
 });
 
 describe("activity section render", () => {
-	it("renders the ALWAYS-PRESENT header when idle — empty means empty, nothing hides", () => {
-		const html = renderToStaticMarkup(<ActivitySection feed={{ jobs: [], extractions: [] }} />);
-		assert.match(html, /data-testid="activity-section"/);
-		assert.match(html, /Background jobs/);
-		assert.doesNotMatch(html, /activity-blob-(job|extraction)/, "no rows while idle");
-		assert.doesNotMatch(html, /activity-total-cost/, "the cost span is population, not decoration");
+	it("renders nothing while idle", () => {
+		assert.equal(renderToStaticMarkup(<ActivitySection feed={{ jobs: [], extractions: [] }} />), "");
 	});
 
 	it("renders one blob per running process with cost, elapsed, and the abort affordance", () => {
@@ -203,7 +198,7 @@ describe("activity section render", () => {
 			<ActivitySection
 				feed={{
 					jobs: [job({ id: "j1", kind: "demo", activity: "building sandbox…", title: "Chain-rule demo" })],
-					extractions: [{ id: "cx", chatId: "cx", title: "Old lesson", phase: "merging", startedAt: NOW - 60_000 }],
+					extractions: [{ id: "cx", chatId: "cx", kind: "chat", title: "Old lesson", phase: "merging", startedAt: NOW - 60_000 }],
 				}}
 			/>,
 		);
@@ -212,14 +207,14 @@ describe("activity section render", () => {
 		assert.match(html, /data-testid="activity-blob-extraction"/);
 		assert.match(html, /Chain-rule demo/);
 		assert.match(html, /building sandbox…/);
-		assert.match(html, /Extraction — merging/);
-		// Unpriced job → "—", never $0.0000 (doctrine); both blobs show it.
-		assert.match(html, /activity-blob-cost[^>]*>—</);
+		assert.match(html, /Extraction: merging/);
+		// Unpriced job → "–", never $0.0000 (doctrine); both blobs show it.
+		assert.match(html, /activity-blob-cost[^>]*>–</);
 		assert.match(html, /data-testid="activity-abort"/, "END on the blob face, popover-independent");
 		assert.match(html, /\bEnd\b/, "the explicit END button");
 		assert.match(html, /Background jobs/);
-		// Total cost: nothing priced → "—" in the header.
-		assert.match(html, /activity-total-cost[^>]*>—</);
+		// Total cost: nothing priced → "–" in the header.
+		assert.match(html, /activity-total-cost[^>]*>–</);
 		// Truncation-reveals KEEP native title (tooltip wave mechanism rule):
 		// the truncated activity + title spans carry title= — a styled
 		// tooltip adds nothing over an ellipsis reveal.
@@ -227,9 +222,9 @@ describe("activity section render", () => {
 	});
 
 
-	it("shows total running cost when jobs are priced", () => {
+	it("shows the plan that pays for the running jobs", () => {
 		const usage = {
-			model: "openrouter:z-ai/glm-5.3-flash",
+			model: "agent:outside-agent",
 			inputTokens: 10_000,
 			outputTokens: 1000,
 			cacheReadTokens: 0,
@@ -241,14 +236,13 @@ describe("activity section render", () => {
 			<ActivitySection
 				feed={{
 					jobs: [
-						job({ id: "a", usage, costUsd: 0.002 }),
-						job({ id: "b", usage, costUsd: 0.002, createdAt: new Date(NOW - 20_000).toISOString() }),
+						job({ id: "a", usage }),
+						job({ id: "b", usage, createdAt: new Date(NOW - 20_000).toISOString() }),
 					],
 					extractions: [],
 				}}
 			/>,
 		);
-		// two priced jobs → 2 × $0.002 = $0.0040 total
-		assert.match(html, /activity-total-cost[^>]*>\$0\.0040</);
+		assert.match(html, /activity-total-cost[^>]*>Outside agent</);
 	});
 });

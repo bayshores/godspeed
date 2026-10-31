@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { OUTSIDE_AGENT_CONTEXT_WINDOW, subscriptionLabels, subscriptionLabel, type SessionPricing, type TurnUsage } from "@/core";
-import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
+import { formatTokens, planCostLabel, prettyModel } from "@/components/usage-format";
 import { usePresence } from "@/components/presence";
+import { usePopoverDismiss } from "@/components/popover-dismiss";
 
 export function formatContextMeasurement(tokens: number | null, limit: number | null): string {
 	const numerator = tokens === null ? "?" : formatTokens(tokens);
@@ -9,18 +10,13 @@ export function formatContextMeasurement(tokens: number | null, limit: number | 
 }
 
 /**
- * The below-composer stats bar (wave 4 observability): the session's
- * money/context footprint as one quiet row beneath the composer —
- * context window + session cost. Clicking it opens the per-turn detail
- * popover.
- *
- *  Without a session yet there is NO left side at all (owner,
- *  wave 7 sweep: the knowledge-context budget slider that used to live
- *  there died with the injection; a "— · —" summary over an empty
- *  popover is pure noise).
+ * The below-composer stats bar: the session's context window + usage as
+ * one quiet row beneath the composer. Clicking it opens the per-turn
+ * detail popover. Without a session yet the summary doesn't render: an
+ * empty summary over an empty popover is noise.
  *
  * Lessons run on the outside agent's own plan, so cost reads as the plan's
- * label; missing cost stays "—", never fake zero. Context is a separate
+ * label; missing cost stays "–", never fake zero. Context is a separate
  * completed-conversation measurement, never a money-log/summarizer fold or
  * transcript estimate; its denominator is the agent's context budget.
  * Successful compaction clears it to ?.
@@ -37,7 +33,7 @@ export function StatsBar({
 	pricing?: SessionPricing;
 	/** The bound session: present on the in-session bar. */
 	chatId?: string;
-	/** The row's LEFT edge (practice sessions, 2026-10-04): the home
+	/** The row's LEFT edge: the home
 	 *  composer's teach | practice switch rides here — before the session
 	 *  data (which renders nothing pre-chat on that surface). */
 	leadingSlot?: ReactNode;
@@ -46,59 +42,31 @@ export function StatsBar({
 	const detail = usePresence(open);
 	// Dropdown discipline: close on any pointerdown outside the bar or on Escape.
 	const barRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (e: PointerEvent) => {
-			if (barRef.current && !barRef.current.contains(e.target as Node)) setOpen(false);
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				// THE ONE-ESC LAW (keyboard round 2026-10-06): claim — the
-				// window chain must not also act under this popover.
-				e.preventDefault();
-				e.stopPropagation();
-				setOpen(false);
-			}
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", onPointerDown);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [open]);
+	const close = useCallback(() => setOpen(false), []);
+	usePopoverDismiss(barRef, open, close);
 	const contextLabel = formatContextMeasurement(contextTokens, OUTSIDE_AGENT_CONTEXT_WINDOW);
-	const { cost = 0, unpriced = turns.length, subscription = 0 } = pricing ?? {};
-	// Honest cost: show dollars only when at least one turn priced;
-	// otherwise "—" (never a fake $0.0000).
-	const pricedCount = turns.length - unpriced - subscription;
+	const { unpriced = turns.length, subscription = 0 } = pricing ?? {};
 	const providers = pricing?.subscriptionProviders ?? subscriptionLabels(turns.map((turn) => turn.model));
-	const costLabel = planCostLabel(pricedCount > 0 ? cost : null, providers);
+	const costLabel = planCostLabel(providers);
 
 	return (
 		<div
 			data-testid="stats-bar"
 			// pointer-events-auto: the sticky composer wrapper is pointer-events-none
-			// (so its transparent gradient area never blocks scrolling) — this row
-			// must re-enable events or every control on it is dead (the model-
-			// control wave caught this live: buttons rendered, clicks never landed).
+			// (so its transparent gradient area never blocks scrolling); this row
+			// must re-enable events or every control on it is dead.
 			className="pointer-events-auto relative flex items-center justify-between gap-3 px-3 pt-2 text-xs text-muted-foreground"
 		>
-			{/* The summary button + its popover: the popover anchors to this
-			    wrapper, CENTERED over the button itself (owner, stats round 2)
-			    — not over the whole bar row, which made it line up oddly. The
-			    outside-close ref anchors HERE too (owner, round 3): on the whole
-			    bar it wrapped the model control, so clicking model/thinking never
-			    counted as outside — the asymmetry the owner observed. */}
-			{/* The leading slot (2026-10-04): the leftmost control surface —
-			    the home composer's mode switch. */}
+			{/* The leading slot: the leftmost control surface, the home
+			    composer's mode switch. */}
 			{leadingSlot}
 			{/* The left side: the session-data summary — only once a session
 			    exists (turns). Pre-chat renders nothing (see the header). */}
 			{(chatId || turns.length > 0) && (
 			<div ref={barRef} className="relative">
-				{/* No tooltip — the numbers describe themselves and the popover
-			    speaks on click (owner, subtlety round 2026-09-25). */}
+				{/* The popover and the outside-close ref anchor to this wrapper,
+				    so the popover centers over the button, not the whole row.
+				    No tooltip: the numbers describe themselves. */}
 			<button
 				type="button"
 				onClick={() => setOpen((o) => !o)}
@@ -115,10 +83,9 @@ export function StatsBar({
 				{detail.mounted && (
 					<div
 						data-testid="stats-detail"
-						// Pops up out of the bar and back (motion wave, owner 2026-10-26).
 						data-side="up"
 						data-state={detail.state}
-						className="lh-pop absolute bottom-full left-1/2 z-40 mb-1.5 w-72 -translate-x-1/2 border bg-card p-3 text-xs shadow-xl"
+						className="lh-pop absolute bottom-full left-1/2 z-40 mb-1.5 w-72 -translate-x-1/2 lh-glass p-3 text-xs"
 					>
 						<div className="mb-2 text-xs font-semibold text-muted-foreground">
 							Session stats
@@ -147,20 +114,17 @@ export function StatsBar({
 									Turns
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-									{turns.map((turn, i) => {
-										const c = pricing?.turnCosts[turn.id] ?? null;
-										return (
-											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
-												<span className="truncate text-muted-foreground">
-													#{i + 1} · {prettyModel(turn.model, true)}
-												</span>
-												<span className="flex shrink-0 items-center gap-2 font-mono tabular-nums text-card-foreground">
-													<span className="text-muted-foreground">{turn.steps.length} steps</span>
-													<span>{subscriptionLabel(turn.model) ?? (c === null ? "—" : formatUsd(c))}</span>
-												</span>
-											</li>
-										);
-									})}
+									{turns.map((turn, i) => (
+										<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
+											<span className="truncate text-muted-foreground">
+												#{i + 1} · {prettyModel(turn.model)}
+											</span>
+											<span className="flex shrink-0 items-center gap-2 font-mono tabular-nums text-card-foreground">
+												<span className="text-muted-foreground">{turn.steps.length} steps</span>
+												<span>{subscriptionLabel(turn.model) ?? "–"}</span>
+											</span>
+										</li>
+									))}
 								</ul>
 							</>
 						)}

@@ -83,6 +83,8 @@ interface LessonPresence {
 	streaming: boolean;
 	/** A turn is in flight. */
 	working: boolean;
+	/** The learner has unsent text here: Follow stays on this lesson. */
+	draft: boolean;
 }
 
 interface HalleyApi {
@@ -117,12 +119,12 @@ export function useHalley(): HalleyApi | null {
 
 /** A lesson screen: Halley rests in the reading pane and talks while the
  *  teacher writes. */
-export function useHalleyLesson(streaming: boolean, working: boolean): void {
+export function useHalleyLesson(streaming: boolean, working: boolean, draft: boolean): void {
 	const api = useHalley();
 	const set = api?.setLesson;
 	useEffect(() => {
-		set?.({ streaming, working });
-	}, [set, streaming, working]);
+		set?.({ streaming, working, draft });
+	}, [set, streaming, working, draft]);
 	useEffect(() => () => set?.(null), [set]);
 }
 
@@ -259,8 +261,10 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 	// ── the lesson screen ──
 	const [lesson, setLessonState] = useState<LessonPresence | null>(null);
 	const setLesson = useCallback((p: LessonPresence | null) => {
-		setLessonState((prev) => (prev === p || (prev && p && prev.streaming === p.streaming && prev.working === p.working) ? prev : p));
+		setLessonState((prev) => (prev === p || (prev && p && prev.streaming === p.streaming && prev.working === p.working && prev.draft === p.draft) ? prev : p));
 	}, []);
+	const lessonRef = useRef(lesson);
+	lessonRef.current = lesson;
 
 	// ── recent changes ──
 	const [recent, setRecent] = useState<AgentAction[]>([]);
@@ -318,11 +322,12 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 	const ghosts = useRef(new Map<string, Ghost>());
 	const running = useRef(false);
 
-	const showPage = useCallback(async (action: AgentAction) => {
+	// asked: the learner clicked to go there, so unsent text doesn't hold it.
+	const showPage = useCallback(async (action: AgentAction, asked: boolean) => {
 		const page = safePage(action.page);
 		if (!page) return;
 		const { pathname: path, classes: cls, router: r } = live.current;
-		const moves = followMoves({ page, classId: action.classId }, { path, activeClass: cls.active });
+		const moves = followMoves({ page, classId: action.classId }, { path, activeClass: cls.active, lessonDraft: !asked && !!lessonRef.current?.draft });
 		if (moves.switchClass) cls.setActive(moves.switchClass.to);
 		if (moves.go) {
 			dispatchFollow({ type: "navigating", path: moves.go });
@@ -348,7 +353,7 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 			const following = go || followRef.current.on;
 			// The lesson you are reading: the reply is right here.
 			if (!go && action.page.startsWith("/chat/") && action.page === live.current.pathname) return;
-			if (following) await showPage(action);
+			if (following) await showPage(action, go);
 			const ghost = ghosts.current.get(action.id);
 			ghosts.current.delete(action.id);
 			let els = await waitForTarget(action.target, following ? 4000 : action.removed || ghost ? 0 : 1200, () => alive.current);
@@ -402,7 +407,7 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 			if (!engine) return;
 			const reduce = prefersReducedMotion();
 			const last = actions.at(-1);
-			if (followRef.current.on && last) await showPage(last);
+			if (followRef.current.on && last) await showPage(last, false);
 			for (const a of actions) ghosts.current.delete(a.id);
 			await sleep(300);
 			setTourBubble(summary);
@@ -427,36 +432,42 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 		const done: AgentAction[] = [];
 		try {
 			for (;;) {
-				if (!alive.current) return;
-				await waitUntilFollowReady();
-				const names = (id: string) => live.current.classes.classes.find((c) => c.id === id)?.name;
-				// A Recent click jumps the line and always goes to its page.
-				const forcedId = [...forced.current][0];
-				if (forcedId) {
-					forced.current.delete(forcedId);
-					const i = queue.current.findIndex((a) => a.id === forcedId);
-					const [action] = i >= 0 ? queue.current.splice(i, 1) : [];
-					if (action) await visit(action, true);
-					continue;
+				for (;;) {
+					if (!alive.current) return;
+					await waitUntilFollowReady();
+					const names = (id: string) => live.current.classes.classes.find((c) => c.id === id)?.name;
+					// A Recent click jumps the line and always goes to its page.
+					const forcedId = [...forced.current][0];
+					if (forcedId) {
+						forced.current.delete(forcedId);
+						const i = queue.current.findIndex((a) => a.id === forcedId);
+						const [action] = i >= 0 ? queue.current.splice(i, 1) : [];
+						if (action) await visit(action, true);
+						continue;
+					}
+					const step = nextStep(queue.current, names);
+					if (step.step === "done") break;
+					if (step.step === "burst") {
+						queue.current = [];
+						// The summary counts this run's earlier visits too ("Added 8").
+						const all = [...done, ...step.actions];
+						done.push(...step.actions);
+						await burst(step.actions, summarize(all, names));
+					} else {
+						queue.current = step.rest;
+						done.push(step.action);
+						await visit(step.action, false);
+					}
 				}
-				const step = nextStep(queue.current, names);
-				if (step.step === "done") break;
-				if (step.step === "burst") {
-					queue.current = [];
-					// The summary counts this run's earlier visits too ("Added 8").
-					const all = [...done, ...step.actions];
-					done.push(...step.actions);
-					await burst(step.actions, summarize(all, names));
-				} else {
-					queue.current = step.rest;
-					done.push(step.action);
-					await visit(step.action, false);
-				}
+				engineRef.current?.pointAt(null);
+				engineRef.current?.goHome();
+				await sleep(500);
+				// A change or Recent click that came in on the way home is visited
+				// now: its own run() returned early while this one held the lock.
+				if (alive.current && (queue.current.length > 0 || forced.current.size > 0)) continue;
+				setTourBubble(null);
+				break;
 			}
-			engineRef.current?.pointAt(null);
-			engineRef.current?.goHome();
-			await sleep(500);
-			setTourBubble(null);
 		} finally {
 			running.current = false;
 		}
@@ -694,7 +705,7 @@ function HalleyStage({
 					if (engineRef.current?.consumeDragClick()) return;
 					setPanelOpen(!panelOpen);
 				}}
-				className="lh-halley fixed left-0 top-0 z-40 cursor-pointer touch-none select-none border-0 bg-transparent p-0 outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+				className="lh-halley fixed left-0 top-0 z-40 cursor-pointer touch-none select-none border-0 bg-transparent p-0"
 				// The engine owns position and size from the first frame on; these
 				// never change, so React never writes over it.
 				style={{ width: SIZE, height: SIZE, transform: "translate(-200px, -200px)" }}
@@ -708,7 +719,7 @@ function HalleyStage({
 				role="status"
 				data-testid="halley-bubble"
 				className={cn(
-					"lh-halley-bubble pointer-events-none fixed left-0 top-0 z-40 flex items-center gap-[5px] whitespace-nowrap border border-tone-2 bg-tip px-2.5 py-1.5 font-ui text-[13px]",
+					"lh-halley-bubble pointer-events-none fixed left-0 top-0 z-40 flex items-center gap-[5px] whitespace-nowrap lh-glass px-2.5 py-1.5 font-ui text-[13px]",
 					text ? "opacity-100" : "opacity-0",
 				)}
 			>

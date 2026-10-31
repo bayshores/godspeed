@@ -12,7 +12,6 @@
 import type { LhMessage } from "./native-messages.ts";
 import type {
 	ChatRecord,
-	ChatSettings,
 	ChatSummary,
 	GraphChain,
 	GraphNode,
@@ -27,6 +26,7 @@ import type {
 	ClassDeadline,
 	DeadlineKind,
 	ClassFile,
+	ClassIcon,
 	ClassNote,
 	ClassRecord,
 	ClassSignature,
@@ -50,24 +50,23 @@ export interface ChatStore {
 	saveMessages(id: string, messages: LhMessage[]): void;
 	/** Persist the session plan tree (plan tools call this in execute). */
 	saveTree(id: string, tree: PlanTree): void;
-	/** Append one usage entry to the record's turn log (the money
-	 * channel): idempotent per turn id — each request carries its own, so
+	/** Append one usage entry to the record's turn log: idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which
 	 * share a response message id) each keep their usage. */
 	appendTurnUsage(id: string, entry: TurnUsage): void;
 	/** Append one extraction-run usage entry — idempotent per startedAt. */
 	appendExtractionUsage(id: string, entry: ExtractionRunUsage): void;
-	/** Persist the per-chat model/thinking settings (the model control).
-	 *  Replace-whole: the picker sends the complete settings object. */
-	saveSettings(id: string, settings: ChatSettings): void;
 	/** Rename a session (the header's click-to-edit title).
-	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
-	 * stays put, so sidebar order never churns on a rename. */
+	 * A rename is NOT conversation activity — updatedAt stays put, so
+	 * sidebar order never churns on a rename. */
 	renameChat(id: string, title: string): ChatRecord;
 	/** Delete the session record entirely. False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
 	 *  the DELETE route), not the store's. */
 	deleteChat(id: string): boolean;
+	/** Save a file the learner sent into the lesson's own folder (deleted
+	 *  with the lesson); returns its absolute path. */
+	saveAttachment(id: string, fileName: string, data: Uint8Array): string;
 	/** Set or clear (null = "No class") the lesson's class. Quiet like
 	 *  rename: updatedAt stays put. The graph choreography of a move is the
 	 *  caller's (src/server/classes.ts). */
@@ -147,6 +146,7 @@ export interface ClassPatch {
 	linkedFolder?: string | null;
 	/** null clears it. */
 	signature?: ClassSignature | null;
+	icon?: ClassIcon;
 	note?: ClassNote;
 	/** Replaces the class's rules; [] clears them. */
 	rules?: string[];
@@ -172,9 +172,11 @@ export interface DeadlinePatch {
 }
 
 export interface ClassStore {
-	createClass(init: { name: string; description?: string; signature?: ClassSignature }): ClassRecord;
+	createClass(init: { name: string; description?: string; signature?: ClassSignature; icon?: ClassIcon }): ClassRecord;
 	/** The full record, or null (unknown id, corrupt, or newer-stamped). */
 	getClass(id: string): ClassRecord | null;
+	/** Every class's full record (archived included), most recently updated first. */
+	listClassRecords(): ClassRecord[];
 	/** Every class (archived included), most recently updated first. */
 	listClasses(): ClassSummary[];
 	/** Merge a patch; bumps updatedAt. Throws on unknown id. */
@@ -223,6 +225,8 @@ export interface JobStore {
 	getJob(id: string): JobRecord | null;
 	/** Merge a patch into the record; null if unknown id. */
 	updateJob(id: string, patch: JobPatch): JobRecord | null;
+	/** Every job across all chats, newest activity first. */
+	listAllJobs(): JobRecord[];
 	/** All jobs for a chat, newest activity first. */
 	listJobs(chatId: string): JobRecord[];
 	/** The job fulfilling a given tool part, if any (spawn-hook dedup). */

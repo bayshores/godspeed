@@ -176,8 +176,8 @@ describe("the compaction service", () => {
 	it("effectiveThresholdTokens: the setting rules big windows; the window rule binds small ones", () => {
 		assert.equal(effectiveThresholdTokens(150_000, 200_000), 150_000);
 		assert.equal(effectiveThresholdTokens(150_000, 100_000), 100_000 - 16_384);
-		assert.equal(effectiveThresholdTokens(undefined, 200_000), 150_000);
-		assert.equal(effectiveThresholdTokens(undefined, undefined), 150_000);
+		assert.equal(effectiveThresholdTokens(undefined, 200_000), 40_000);
+		assert.equal(effectiveThresholdTokens(undefined, undefined), 40_000);
 	});
 
 	it("kickCompaction: fire-and-forget, registry-set, over-threshold only", async () => {
@@ -233,6 +233,37 @@ describe("the compaction service", () => {
 		const record = chatStore.getChat(id)!;
 		assert.ok(record.turns!.at(-1)!.steps[0]!.inputTokens! > 0);
 		assert.equal(measuredContextTokens(record.messages), null);
+	});
+
+	it("keeps what another writer saved while the summary was awaited", async () => {
+		const chatId = overThresholdChat("compact: concurrent write");
+		const late = newUserMessage("saved during the summary");
+		const deps = depsOf(40_000);
+		await ensureCompacted({
+			...deps,
+			summarize: async (prompt, engine) => {
+				chatStore.saveMessages(chatId, [...chatStore.getChat(chatId)!.messages, late]);
+				return deps.summarize!(prompt, engine);
+			},
+		}, chatId);
+		const messages = chatStore.getChat(chatId)!.messages;
+		assert.ok(messages.some((m) => m.id === late.id), "the concurrent write survives");
+		assert.equal((messages.at(-1) as { customType?: string }).customType, "compaction", "the marker is last");
+	});
+
+	it("skips the save when the kept message is gone after the summary", async () => {
+		const chatId = overThresholdChat("compact: rewritten");
+		const deps = depsOf(40_000);
+		await ensureCompacted({
+			...deps,
+			summarize: async (prompt, engine) => {
+				chatStore.saveMessages(chatId, [newUserMessage("rewritten")]);
+				return deps.summarize!(prompt, engine);
+			},
+		}, chatId);
+		const messages = chatStore.getChat(chatId)!.messages;
+		assert.equal(messages.length, 1);
+		assert.equal(activeCompactionOf(messages), null, "no marker on a rewritten record");
 	});
 
 	it("a summarizer failure leaves the record untouched and the gate re-arms", async () => {

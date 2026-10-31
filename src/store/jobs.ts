@@ -15,6 +15,7 @@ import { emit } from "../core/events.ts";
 import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
+import { writeFileAtomic } from "./write-file-atomic.ts";
 
 /** Background jobs (data/jobs). Not in src/config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(PATHS.data, "jobs");
@@ -25,9 +26,9 @@ function jobFile(id: string): string {
 }
 
 /** Writes announce on the events channel AFTER the write lands (the
- *  notify-after-write law, beginTurn precedent) — jobs-changed is what
- *  retires the view's interval poll (push S4, 2026-10-02): dispatch cards,
- *  progress lines, settles, and aborts all surface as one fetch. */
+ *  notify-after-write law, beginTurn precedent) — jobs-changed lets the view
+ *  skip polling: dispatch cards, progress lines, settles, and aborts all
+ *  surface as one fetch. */
 function createJob(init: CreateJobInit): JobRecord {
 	const now = new Date().toISOString();
 	const record: JobRecord = {
@@ -41,8 +42,7 @@ function createJob(init: CreateJobInit): JobRecord {
 		createdAt: now,
 		updatedAt: now,
 	};
-	fs.mkdirSync(JOBS_DIR, { recursive: true });
-	fs.writeFileSync(jobFile(record.id), JSON.stringify(record, null, "\t"), "utf-8");
+	writeFileAtomic(jobFile(record.id), JSON.stringify(record, null, "\t"));
 	emit("jobs-changed", { chatId: init.chatId });
 	return record;
 }
@@ -62,7 +62,7 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	const record = getJob(id);
 	if (!record) return null;
 	const next: JobRecord = { ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
-	fs.writeFileSync(jobFile(id), JSON.stringify(next, null, "\t"), "utf-8");
+	writeFileAtomic(jobFile(id), JSON.stringify(next, null, "\t"));
 	// EVERY write, not just status flips: progress-line updates must reach
 	// the dispatch cards (the view debounces the fetch bursts). A missing id
 	// wrote nothing and stays silent.
@@ -70,19 +70,24 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	return next;
 }
 
-/** All jobs for a chat, newest activity first. */
-function listJobs(chatId: string): JobRecord[] {
+/** Every job across all chats, newest activity first: one directory pass. */
+function listAllJobs(): JobRecord[] {
 	try {
 		fs.mkdirSync(JOBS_DIR, { recursive: true });
 		return fs
 			.readdirSync(JOBS_DIR)
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => getJob(f.slice(0, -5)))
-			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
+			.filter((j): j is JobRecord => j !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];
 	}
+}
+
+/** All jobs for a chat, newest activity first. */
+function listJobs(chatId: string): JobRecord[] {
+	return listAllJobs().filter((j) => j.chatId === chatId);
 }
 
 /** The job fulfilling a given tool part, if any (spawn-hook dedup). */
@@ -90,7 +95,7 @@ function findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | nu
 	return listJobs(chatId).find((j) => j.toolCallId === toolCallId) ?? null;
 }
 
-/** Delete every job record file for a chat (session-deletion wave 6) —
+/** Delete every job record file for a chat —
  *  running or finished, they are the chat's records and die with it.
  *  Returns how many files were removed. The deletion route refuses while
  *  jobs are still running, so every record here is terminal. */
@@ -114,6 +119,7 @@ export const jobStore: JobStore = {
 	createJob,
 	getJob,
 	updateJob,
+	listAllJobs,
 	listJobs,
 	findJobByToolCallId,
 	deleteJobsForChat,

@@ -15,16 +15,21 @@
  *     the appearance settings can reassign them.
  */
 
-/* No focus rings: the browser's default
-   focus/focus-visible outline appears NOWHERE in the app. Pointer focus
-   never showed it; any keypress while a clicked element still held focus
-   DID (:focus-visible re-evaluates on key input — a clicked sidebar
-   session lit up when the quiz's ←/→ were pressed). Surfaces carry their
-   own hover/active/selected affordances; the dock's keyboard walk uses
-   its own ring utilities, unaffected by an outline reset. */
+/* One focus ring, for keyboard focus only. The browser's own outline never
+   shows: a keypress lights :focus-visible on a clicked control too (a
+   clicked sidebar lesson lit up at the quiz's arrow keys), so the ring
+   waits for Tab (data-tab-focus, focus-hygiene.ts) and goes at the next
+   click. Text fields keep their own focus edge. A color picker is invisible
+   over its tile (Settings, Appearance), so the tile wears its ring.
+   Unlayered on purpose, so it wins over any outline-none utility. */
 *:focus,
 *:focus-visible {
 	outline: none;
+}
+:root[data-tab-focus] :focus-visible:not(textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"])),
+:root[data-tab-focus] :has(> input[type="color"]:focus-visible) {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
 }
 
 /* Palette: the OLED-black default — background
@@ -117,6 +122,18 @@
 	--lh-mark-bg: var(--border);
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
+}
+
+/* Pop-ups (menus, Halley's panel) are see-through glass over
+   the page: a soft light edge on top and a deep shadow instead of an
+   outline. Rows that hover with bg-tone get a see-through tone inside. */
+.lh-glass {
+	--accent: color-mix(in srgb, var(--foreground) 9%, transparent);
+	background-color: color-mix(in srgb, var(--lh-tip) 72%, transparent);
+	backdrop-filter: blur(18px) saturate(1.3);
+	box-shadow:
+		inset 0 1px 0 color-mix(in srgb, var(--foreground) 20%, transparent),
+		0 20px 50px rgb(0 0 0 / 0.6);
 }
 
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
@@ -1016,8 +1033,7 @@ body {
 
 /* ─────────────────────────────────────────────────────────────────────────
    Halley (src/components/halley/): the logo's comet as the on-screen
-   teacher. Design: docs/design/home/halley-preview.html and
-   teacher-preview.html. Bobbing,
+   teacher. Bobbing,
    blinking, one face per mood (data-mood on the svg). SVG lengths here are
    in the face's own units (the dot is 200 across).
    ───────────────────────────────────────────────────────────────────────── */
@@ -1339,4 +1355,15 @@ body {
 		transition: none;
 		animation: none;
 	}
+}
+
+/* A pane border is being dragged (ResizeHandle): the pane follows the
+   pointer with no slide, and the whole page keeps the resize cursor
+   without selecting text. */
+:root[data-lh-resizing] {
+	cursor: col-resize;
+	user-select: none;
+}
+:root[data-lh-resizing] .sidebar-motion {
+	transition: none;
 }

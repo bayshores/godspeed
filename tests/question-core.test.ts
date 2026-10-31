@@ -15,7 +15,7 @@ import {
 	dismissedAnswer,
 	coerceCorrectAnswer,
 	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
+	stepConfidence,
 	confidenceLevel,
 	levelPercent,
 	isCorrect,
@@ -35,7 +35,6 @@ import {
 	emptyDockSelection,
 	shuffleOptions,
 	type QuestionData,
-	toClientQuestion,
 } from "../src/core/question-core.ts";
 import { toolQuestionKind } from "../src/core/pending.ts";
 import { parseQuizInput } from "../src/core/tool-parts.ts";
@@ -197,21 +196,6 @@ describe("normalizeOptions", () => {
 
 	it("throws on duplicate option values", () => {
 		assert.throws(() => normalizeOptions([{ label: "a", value: "x" }, { label: "b", value: "x" }]), /duplicate/);
-
-		// GLM wobble guard (2026-09-26 gradient-descent session): the model
-		// sometimes emits `options` as a JSON-encoded string — 6 of 7 quiz
-		// validation failures in that session. The dock (and grading) coerce
-		// via the same parseOptionsIfString the server's prepareArguments
-		// runs pre-validation.
-		const asString = JSON.stringify([{ label: "Slope", value: "slope" }, { label: "Value", value: "value" }]);
-		const coerced = normalizeOptions(asString);
-		assert.deepEqual(coerced, [
-			{ label: "Slope", value: "slope", description: undefined },
-			{ label: "Value", value: "value", description: undefined },
-		], "a JSON-encoded string coerces to the same normalized options");
-		// Non-JSON strings pass through and behave like no options (the
-		// server's schema validation reports the honest error instead).
-		assert.deepEqual(normalizeOptions("not json"), []);
 	});
 
 it("quiz options carry NO description field; ask keeps it (owner nuke, 2026-09-26)", () => {
@@ -441,8 +425,15 @@ function quizData(overrides?: Partial<QuestionData>): QuestionData {
 describe("confidence stops", () => {
 	it("the 1–5 meter saves as 20/40/60/80/100 (redesign, 2026-10-27)", () => {
 		assert.deepEqual(CONFIDENCE_STOPS, [20, 40, 60, 80, 100]);
-		assert.equal(CONFIDENCE_STOPS[DEFAULT_CONFIDENCE_INDEX], 60, "rests on level 3");
 		assert.deepEqual(([1, 2, 3, 4, 5] as const).map(levelPercent), [20, 40, 60, 80, 100]);
+	});
+
+	it("arrows step from the middle when unrated, and stop at the ends", () => {
+		assert.equal(stepConfidence(undefined, 1), 3, "unrated → right lands on level 4");
+		assert.equal(stepConfidence(undefined, -1), 1, "unrated → left lands on level 2");
+		assert.equal(stepConfidence(0, -1), 0);
+		assert.equal(stepConfidence(4, 1), 4);
+		assert.equal(stepConfidence(1, 1), 2);
 	});
 
 	it("maps every stored percentage to its nearest level, ties to the lower one", () => {
@@ -504,7 +495,9 @@ describe("buildAnswer", () => {
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"], confidence: 90 }).confidence, 90);
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"], confidence: 150 }).confidence, 100);
 		assert.equal(buildAnswer(quizData(), { values: ["mercury"], confidence: -5 }).confidence, 0);
-		assert.equal(buildAnswer(quizData(), { values: ["mercury"] }).confidence, undefined);
+		const unrated = buildAnswer(quizData(), { values: ["mercury"] });
+		assert.ok(!("confidence" in unrated), "an unrated answer carries no confidence at all");
+		assert.ok(!("confidence" in compactAnswerForModel(unrated)), "and the model sees none");
 	});
 
 	it("drops confidence on dontKnow and on non-quiz kinds", () => {
@@ -611,21 +604,6 @@ describe("toolQuestionKind (tool→kind parity with the dock)", () => {
 		assert.equal(toolQuestionKind("anything-else"), "ask");
 	});
 });
-
-// ─── toClientQuestion (leak safety) ─────────────────────────────────────────
-
-describe("toClientQuestion", () => {
-	it("NEVER exposes correctIndices or explanation", () => {
-		const cq = toClientQuestion(quizData());
-		const raw = JSON.stringify(cq);
-		assert.ok(!raw.includes("correctIndices"));
-		assert.ok(!raw.includes("Mercury orbits closest"));
-		assert.equal(cq.id, "q_test");
-		assert.equal(cq.kind, "quiz");
-		assert.equal(cq.options.length, 2);
-	});
-});
-
 
 // ─── the dock selection state machine (multi-select Other coexistence) ──
 // The live bug: in a multi-select ask, picking the custom "Other…" row

@@ -18,7 +18,6 @@ process.env = {
 	...(originalEnv.NODE_OPTIONS ? { NODE_OPTIONS: originalEnv.NODE_OPTIONS } : {}),
 	NODE_ENV: "test",
 	LH_DATA_DIR: path.join(scratch, "data"),
-	LH_AUTH_FILE: path.join(scratch, "auth.json"),
 	HOME: path.join(scratch, "home"),
 };
 fs.mkdirSync(path.join(scratch, "home"), { recursive: true });
@@ -32,6 +31,7 @@ after(() => {
 });
 
 const mcp = await import("../src/server/mcp.ts");
+const { ensureMcpToken } = await import("../src/store/mcp-token.ts");
 const actions = await import("../src/server/agent-actions.ts");
 const route = await import("../src/app/api/agent-actions/route.ts");
 const { subscribe } = await import("../src/core/events.ts");
@@ -45,7 +45,7 @@ function rpc(body: unknown, headers: Record<string, string> = {}) {
 	});
 }
 
-const auth = () => ({ authorization: `Bearer ${mcp.ensureMcpAccess()}` });
+const auth = () => ({ authorization: `Bearer ${ensureMcpToken()}` });
 
 async function call(name: string, args: Record<string, unknown>) {
 	const res = await (await mcp.handleMcpRequest(rpc({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args } }, auth()))).json();
@@ -78,7 +78,7 @@ describe("agent actions from the MCP tools", () => {
 		await mcp.handleMcpRequest(rpc({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "1" } } }, auth()));
 		let classId = "";
 		const [created] = await heard(async () => {
-			classId = (await call("create_class", { name: "CSE 21" })).body.class.id;
+			classId = (await call("create_class", { name: "CSE 21", icon: "sigma" })).body.class.id;
 		});
 		assert.deepEqual({ ...created, id: undefined, at: undefined }, { id: undefined, at: undefined, agent: "Claude Code", label: "Creating CSE 21", classId, target: { kind: "class", id: classId }, page: "/class" });
 		assert.match(created!.id, /^act_/);
@@ -86,7 +86,7 @@ describe("agent actions from the MCP tools", () => {
 
 		let deadlineId = "";
 		const [added] = await heard(async () => {
-			deadlineId = (await call("add_class_deadline", { class_id: classId, kind: "homework", name: "HW 5", date: "2026-11-05" })).body.deadline.id;
+			deadlineId = (await call("add_class_deadline", { class_id: classId, deadlines: [{ kind: "homework", name: "HW 5", date: "2026-11-05" }] })).body.deadlines[0].id;
 		});
 		assert.equal(added!.label, "Adding HW 5");
 		assert.deepEqual(added!.target, { kind: "deadline", id: deadlineId });
@@ -103,22 +103,24 @@ describe("agent actions from the MCP tools", () => {
 	});
 
 	it("a refused change reports nothing", async () => {
-		const got = await heard(() => call("add_class_deadline", { class_id: "cls_missing", kind: "exam", name: "Final", date: "2026-12-10" }));
+		const got = await heard(() => call("add_class_deadline", { class_id: "cls_missing", deadlines: [{ kind: "exam", name: "Final", date: "2026-12-10" }] }));
 		assert.deepEqual(got, []);
 		const got2 = await heard(() => call("list_classes", {}));
 		assert.deepEqual(got2, [], "reading changes nothing");
 	});
 
 	it("files and notes point at the Files page", async () => {
-		const classId = (await call("create_class", { name: "CSE 29" })).body.class.id as string;
+		const classId = (await call("create_class", { name: "CSE 29", icon: "cpu" })).body.class.id as string;
 		const file = path.join(scratch, "syllabus.md");
 		fs.writeFileSync(file, "# Syllabus\n");
 		const [addedFile] = await heard(() => call("add_class_file", { class_id: classId, path: file, kind: "info" }));
 		assert.equal(addedFile!.label, "Adding syllabus.md");
 		assert.equal(addedFile!.target?.kind, "file");
 		assert.equal(addedFile!.page, "/class/files");
-		const [kind] = await heard(() => call("set_class_file_kind", { class_id: classId, file_id: addedFile!.target!.id, kind: "info" }));
+		const [kind] = await heard(() => call("set_class_file_kind", { class_id: classId, file_ids: [addedFile!.target!.id], kind: "info" }));
 		assert.equal(kind!.label, "Marking syllabus.md as course info");
+		const batch = await heard(() => call("add_class_deadline", { class_id: classId, deadlines: [{ kind: "quiz", name: "Quiz 1", date: "2026-11-02" }, { kind: "quiz", name: "Quiz 2", date: "2026-11-09" }] }));
+		assert.deepEqual(batch.map((a) => a.label), ["Adding Quiz 1", "Adding Quiz 2"], "one action per deadline in a batch");
 	});
 });
 
@@ -152,10 +154,10 @@ describe("the recent list", () => {
 		assert.equal(actions.recentAgentActions().length, 2);
 	});
 
-	it("labels are one short line, and an unnamed agent is 'Outside agent'", () => {
+	it("labels are one short line, and an unnamed agent is 'Your agent'", () => {
 		const a = actions.recordAgentAction({ label: `Reading  ${"x".repeat(200)}\nmore`, classId: null, target: null, page: "/graph" });
 		assert.ok(a.label.length <= 80);
 		assert.ok(!a.label.includes("\n"));
-		assert.equal(a.agent, "Outside agent");
+		assert.equal(a.agent, "Your agent");
 	});
 });

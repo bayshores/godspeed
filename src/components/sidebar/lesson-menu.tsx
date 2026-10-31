@@ -3,7 +3,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 
 /**
- * THE LESSON MENU (right-click a lesson row): Rename, Export as
+ * THE LESSON MENU (a lesson row's ⋯ button or a right-click): Rename, Export as
  * Markdown, Move to class, Delete (the destructive action last), then
  * below a hairline the extraction coverage block. MenuShell owns
  * placement, focus and arrow keys; the list owns dismissal.
@@ -34,7 +34,7 @@ export function LessonMenu({
 			anchorRef={anchorRef}
 			testid="session-context-menu"
 			preferredSide="down"
-			menuClass="flex w-52 flex-col gap-0.5 border border-tone-2 bg-panel p-1.5 text-[13px] shadow-xl"
+			menuClass="lh-glass flex w-52 flex-col gap-0.5 p-1.5 text-[13px]"
 		>
 			<button type="button" data-testid="ctx-rename" onClick={onRename} className={`${ITEM} text-ink`}>
 				Rename

@@ -1,33 +1,27 @@
 /**
- * runSubmitAgent — the shared single-submit agent seam (moved verbatim from
- * extraction.ts): one TypeBox-validated submit
- * call is the whole deliverable (a pi agent purely so the model can retry a
- * schema-invalid call). The submitted value is captured from the execute
- * seam, which only fires on a schema-valid call — the ??-fill (the old zod
- * defaults) applies at the capture.
+ * runSubmitAgent — the shared single-submit agent seam: one TypeBox-validated
+ * submit call is the whole deliverable (a pi agent purely so the model can
+ * retry a schema-invalid call). The submitted value is captured from the
+ * execute seam, which only fires on a schema-valid call; the ??-fill
+ * applies at the capture.
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
-import type { ModelRole } from "../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
 
-// ── the weak-model string-heal (owner, 2026-09-28; moved here from
-// extraction.ts with the digest-aware redesign, 2026-09-30 — the heal
-// is wire-format medicine shared by every submit agent) ──
+// ── the weak-model string-heal ──
 //
-// OpenRouter log evidence: weak models under a big submit payload often
-// emit a whole array as ONE JSON-STRING instead of a native array
-// ("propositions.0: must be object"). pi-agent-core runs
-// `prepareArguments` BEFORE TypeBox validation — the sanctioned shim
-// point (same doctrine as restoreMathEscapes at the display seam: heal
-// weak-model wire behavior, don't punish it with a retry). Best-effort:
+// Weak models under a big submit payload often emit a whole array as ONE
+// JSON-STRING instead of a native array ("propositions.0: must be
+// object"). pi-agent-core runs `prepareArguments` BEFORE TypeBox
+// validation, so heal it there instead of costing a retry. Best-effort:
 // heal only a string that parses to an array; anything else passes
-// through untouched and fails validation exactly as before.
+// through untouched and fails validation.
 export function healStringifiedArrays(raw: unknown): unknown {
 	if (typeof raw !== "object" || raw === null) return raw;
 	const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
@@ -45,12 +39,11 @@ export function healStringifiedArrays(raw: unknown): unknown {
 }
 
 export async function runSubmitAgent<T>(opts: {
-	role: ModelRole;
 	toolName: string;
 	toolDescription: string;
 	parameters: TSchema;
-	/** Weak-model tolerance: the old zod `.default()`s, applied to the
-	 *  schema-valid raw input at the submit seam. */
+	/** Weak-model tolerance: defaults for omitted optional fields,
+	 *  applied to the schema-valid raw input at the submit seam. */
 	fill: (input: any) => T;
 	systemPrompt: string;
 	prompt: string;
@@ -58,13 +51,11 @@ export async function runSubmitAgent<T>(opts: {
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
 	neverSubmitted: string;
-	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
-	chatId?: string;
 	/** The task's name on outside-agent work items (pi-run taskLabel). */
 	taskLabel?: string;
 	/** Weak-model argument heal at pi's prepareArguments seam (runs BEFORE
-	 *  TypeBox validation — the sanctioned shim point). Identity by
-	 *  default; extraction wires healStringifiedArrays here. */
+	 *  TypeBox validation). Identity by default; extraction wires
+	 *  healStringifiedArrays here. */
 	prepareArguments?: (args: unknown) => unknown;
 	/** Semantic validation at the submit seam: the value is schema-valid
 	 *  but may violate a PIPELINE law (coverage, echo-equality). Returning
@@ -81,9 +72,8 @@ export async function runSubmitAgent<T>(opts: {
 				description: opts.toolDescription,
 				parameters: opts.parameters,
 				prepareArguments: (args) =>
-					// The standard heal composes AFTER the caller's shim (the
-					// whitehead generalization, 2026-10-09) — extraction's
-					// healStringifiedArrays stays the inner pass.
+					// The standard heal composes AFTER the caller's shim;
+					// extraction's healStringifiedArrays stays the inner pass.
 					healEncodedArguments(
 						opts.prepareArguments ? opts.prepareArguments(args) : args,
 						opts.parameters,
@@ -98,20 +88,16 @@ export async function runSubmitAgent<T>(opts: {
 			} satisfies AgentTool<any>,
 		],
 		{
-			role: opts.role,
 			engine: opts.engine,
 			systemPrompt: opts.systemPrompt,
 			prompt: opts.prompt,
 			maxTurns: 4, // retry-only: the submit call is the whole deliverable
 			abortSignal: opts.signal,
-			chatId: opts.chatId,
 			taskLabel: opts.taskLabel,
 			onAssistantMessage: (message, step) =>
 				opts.onStep(
 					message.usage,
-					// Provider-qualified stamp (model slots wave, 2026-09-20):
-					// pi reports the bare id; usage stamps carry provider:id to
-					// match the price table's uniform keys.
+					// pi reports the bare model id; usage stamps carry provider:id.
 					`${message.provider}:${message.model}`,
 					step,
 					message.stopReason,

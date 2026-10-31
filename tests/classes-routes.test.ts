@@ -17,6 +17,7 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { MAX_LINKED_FILES } from "../src/core/contracts.ts";
 
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-routes-"));
 const LINKED = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-linked-"));
@@ -34,6 +35,8 @@ const openDeadlinesRoute = await import("../src/app/api/deadlines/route.ts");
 const chatsRoute = await import("../src/app/api/chats/route.ts");
 const moveRoute = await import("../src/app/api/chats/[id]/class/route.ts");
 const graphRoute = await import("../src/app/api/graph/route.ts");
+const mcp = await import("../src/server/mcp.ts");
+const { ensureMcpToken } = await import("../src/store/mcp-token.ts");
 
 const { extraction, stores, graphStoreFor, classIdle } = server;
 
@@ -102,6 +105,16 @@ describe("class routes", () => {
 		assert.equal(bad.status, 400);
 		const cleared = await classRoute.PUT(json(`/api/classes/${id}`, "PUT", { signature: null }), ctx({ id }));
 		assert.equal((await cleared.json()).class.signature, undefined);
+	});
+});
+
+describe("class icon route", () => {
+	it("sets a known icon and refuses an unknown one", async () => {
+		const id = await makeClass("CSE 29");
+		const set = await classRoute.PUT(json(`/api/classes/${id}`, "PUT", { icon: "cpu" }), ctx({ id }));
+		assert.equal((await set.json()).class.icon, "cpu");
+		const bad = await classRoute.PUT(json(`/api/classes/${id}`, "PUT", { icon: "rocket" }), ctx({ id }));
+		assert.equal(bad.status, 400);
 	});
 });
 
@@ -216,6 +229,12 @@ describe("the class file pipeline", () => {
 		assert.equal(graph.propositions?.length ?? graph.nodes.filter((n: { kind?: string }) => n.kind !== "implication").length, 1);
 	});
 
+	it("a body that is not a form is a 400", async () => {
+		const id = await makeClass("PHYS 2A");
+		const res = await filesRoute.POST(json(`/api/classes/${id}/files`, "POST", { kind: "study" }), ctx({ id }));
+		assert.equal(res.status, 400);
+	});
+
 	it("switching study → info removes the file's facts; unsupported types are refused", async () => {
 		const id = await makeClass("CHEM 6A");
 		const res = await (await upload(id, "study", [["atoms.md", "Atoms"], ["photo.png", "x"]])).json();
@@ -223,7 +242,9 @@ describe("the class file pipeline", () => {
 		await classIdle(id);
 		assert.equal(graphStoreFor(id).readNodes().length, 1);
 		const fileId = res.results[0].file.id;
-		await fileRoute.PUT(json("/x", "PUT", { kind: "info" }), ctx({ id, fileId }));
+		const switched = await fileRoute.PUT(json("/x", "PUT", { kind: "info" }), ctx({ id, fileId }));
+		const { file: switchedFile } = await switched.json();
+		assert.deepEqual([switchedFile.kind, switchedFile.status, switchedFile.contentFp], ["info", "pending", ""], "the reply shows the file as stored");
 		await classIdle(id);
 		assert.equal(graphStoreFor(id).readNodes().length, 0);
 		assert.equal(stores.classStore.getClass(id)!.files[0]!.sourceId, undefined);
@@ -263,6 +284,97 @@ describe("the class file pipeline", () => {
 		assert.ok(fs.existsSync(LINKED), "the learner's folder is never touched");
 	});
 
+	it("a file removed during its first import leaves no facts behind", async () => {
+		const id = await makeClass("CSE 110");
+		const stub = extraction.importNotes;
+		let entered!: () => void;
+		let release!: () => void;
+		const started = new Promise<void>((r) => (entered = r));
+		const gate = new Promise<void>((r) => (release = r));
+		extraction.importNotes = async (input) => {
+			entered();
+			await gate;
+			return stub(input);
+		};
+		try {
+			const up = await (await upload(id, "study", [["draft.md", "Sorting"]])).json();
+			await started;
+			const del = await fileRoute.DELETE(json("/x", "DELETE"), ctx({ id, fileId: up.results[0].file.id }));
+			assert.equal(del.status, 200);
+			release();
+			await classIdle(id);
+		} finally {
+			extraction.importNotes = stub;
+		}
+		assert.equal(stores.classStore.getClass(id)!.files.length, 0);
+		assert.deepEqual(getNames(id), [], "the facts it merged went with it");
+	});
+
+	it("a linked folder past the file cap keeps the files the walk no longer reaches", async () => {
+		const id = await makeClass("CSE 120");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-capped-"));
+		try {
+			for (let i = 1; i <= MAX_LINKED_FILES; i++) fs.writeFileSync(path.join(dir, `${String(i).padStart(3, "0")}.md`), `Topic ${i}`);
+			await folderRoute.PUT(json("/x", "PUT", { path: dir }), ctx({ id }));
+			await classIdle(id);
+			fs.writeFileSync(path.join(dir, "000.md"), "Syllabus");
+			server.scanLinkedFolder(id);
+			await classIdle(id);
+			const last = `${MAX_LINKED_FILES}.md`;
+			assert.ok(stores.classStore.getClass(id)!.files.some((f) => f.path === last), "the file past the cap stays");
+			assert.ok(getNames(id).includes(`Topic ${MAX_LINKED_FILES}`), "and so do its facts");
+			fs.rmSync(path.join(dir, last));
+			server.scanLinkedFolder(id);
+			await classIdle(id);
+			assert.ok(!getNames(id).includes(`Topic ${MAX_LINKED_FILES}`), "a file really deleted still loses its facts");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("unlinking a class with no folder is refused and changes nothing", async () => {
+		const id = await makeClass("CSE 30");
+		const before = stores.classStore.getClass(id)!.updatedAt;
+		const res = await folderRoute.DELETE(json("/x", "DELETE"), ctx({ id }));
+		assert.equal(res.status, 400);
+		assert.equal((await res.json()).code, "no_folder");
+		assert.equal(stores.classStore.getClass(id)!.updatedAt, before);
+	});
+
+	it("linking a folder to an archived class is refused and changes nothing", async () => {
+		const id = await makeClass("CSE 31");
+		await classRoute.PUT(json("/x", "PUT", { archived: true }), ctx({ id }));
+		const before = stores.classStore.getClass(id)!.updatedAt;
+		const res = await folderRoute.PUT(json("/x", "PUT", { path: LINKED }), ctx({ id }));
+		assert.equal(res.status, 409);
+		assert.equal((await res.json()).error, "This class is archived. Unarchive it first, then link the folder.");
+		const record = stores.classStore.getClass(id)!;
+		assert.equal(record.linkedFolder, undefined);
+		assert.equal(record.updatedAt, before);
+	});
+
+	it("import_notes under the same name keeps the file id, its deadlines and one copy, and rebuilds its facts", async () => {
+		const id = await makeClass("CSE 12");
+		const importNotes = async (name: string, text: string) => {
+			const req = new Request("http://127.0.0.1:3000/api/mcp", {
+				method: "POST",
+				headers: { host: "127.0.0.1:3000", "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${ensureMcpToken()}` },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "import_notes", arguments: { name, text, class_id: id } } }),
+			});
+			const body = await (await mcp.handleMcpRequest(req)).json();
+			return JSON.parse(body.result.content[0].text).fileId as string;
+		};
+		const fileId = await importNotes("week1/notes.md", "Stacks");
+		await classIdle(id);
+		await deadlinesRoute.POST(json("/x", "POST", { kind: "exam", name: "Midterm 1", date: "2026-11-10", fileIds: [fileId] }), ctx({ id }));
+		assert.equal(await importNotes(" notes.md", "Queues"), fileId);
+		await classIdle(id);
+		const record = stores.classStore.getClass(id)!;
+		assert.deepEqual(record.files.map((f) => [f.id, f.name, f.status]), [[fileId, "notes.md", "ready"]]);
+		assert.deepEqual(record.deadlines?.[0]?.fileIds, [fileId]);
+		assert.deepEqual(getNames(id), ["Queues"]);
+	});
+
 	it("a missing folder keeps its files and facts; picking the moved folder again keeps matching facts", async () => {
 		const id = await makeClass("CSE 21");
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-moved-"));
@@ -298,6 +410,72 @@ describe("the class file pipeline", () => {
 			assert.equal((await shown.json()).path, path.join(newDir, "a.md"));
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	// Root reads any file, and Windows ignores the mode bits.
+	const cannotLock = process.platform === "win32" || process.getuid?.() === 0;
+
+	it("an unreadable linked folder keeps its files and facts", { skip: cannotLock }, async () => {
+		const id = await makeClass("CSE 101");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-locked-"));
+		try {
+			fs.writeFileSync(path.join(dir, "a.md"), "Heaps");
+			await folderRoute.PUT(json("/x", "PUT", { path: dir }), ctx({ id }));
+			await classIdle(id);
+			const fileId = stores.classStore.getClass(id)!.files[0]!.id;
+			fs.chmodSync(dir, 0o000);
+			const res = await classRoute.GET(json(`/api/classes/${id}?scan=1`, "GET"), ctx({ id }));
+			assert.equal((await res.json()).folderProblem, "missing");
+			await classIdle(id);
+			assert.deepEqual(stores.classStore.getClass(id)!.files.map((f) => f.id), [fileId], "the file and its id stay");
+			assert.deepEqual(getNames(id), ["Heaps"], "and so do its facts");
+		} finally {
+			fs.chmodSync(dir, 0o755);
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("an unreadable subfolder keeps its files and facts", { skip: cannotLock }, async () => {
+		const id = await makeClass("CSE 103");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-locked-sub-"));
+		const sub = path.join(dir, "week1");
+		try {
+			fs.mkdirSync(sub);
+			fs.writeFileSync(path.join(sub, "a.md"), "Graphs");
+			await folderRoute.PUT(json("/x", "PUT", { path: dir }), ctx({ id }));
+			await classIdle(id);
+			const fileId = stores.classStore.getClass(id)!.files[0]!.id;
+			fs.chmodSync(sub, 0o000);
+			server.scanLinkedFolder(id);
+			await classIdle(id);
+			assert.deepEqual(stores.classStore.getClass(id)!.files.map((f) => f.id), [fileId], "the file and its id stay");
+			assert.deepEqual(getNames(id), ["Graphs"], "and so do its facts");
+		} finally {
+			fs.chmodSync(sub, 0o755);
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("an unreadable file shows as failed and is not re-queued by the scan", { skip: cannotLock }, async () => {
+		const id = await makeClass("CSE 105");
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-classes-unreadable-"));
+		const file = path.join(dir, "a.md");
+		try {
+			fs.writeFileSync(file, "Automata");
+			fs.chmodSync(file, 0o000);
+			await folderRoute.PUT(json("/x", "PUT", { path: dir }), ctx({ id }));
+			await classIdle(id);
+			const failed = stores.classStore.getClass(id)!.files[0]!;
+			assert.equal(failed.status, "failed");
+			assert.ok(failed.error, "the error is shown");
+			assert.ok(failed.statSig, "the scan can tell the file has not changed");
+			const idle = classIdle(id);
+			server.scanLinkedFolder(id);
+			assert.equal(classIdle(id), idle, "nothing new was queued");
+		} finally {
+			fs.chmodSync(file, 0o644);
+			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
 });
@@ -352,7 +530,7 @@ describe("lessons in classes", () => {
 		const lesson = await (await chatsRoute.POST(json("/api/chats", "POST", { title: "Gone", classId: id }))).json();
 		const res = await classRoute.DELETE(json("/x", "DELETE"), ctx({ id }));
 		assert.equal(res.status, 200);
-		assert.equal((await res.json()).lessonsRemoved, 1);
+		assert.deepEqual((await res.json()).lessonIds, [lesson.id]);
 		assert.equal(stores.chatStore.getChat(lesson.id), null);
 		assert.equal(fs.existsSync(path.join(TMP_DATA, "classes", id)), false);
 	});

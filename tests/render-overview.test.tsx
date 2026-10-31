@@ -97,6 +97,7 @@ function render(props: Partial<React.ComponentProps<typeof OverviewBody>> = {}) 
 			data={PAYLOAD}
 			nowMs={NOW}
 			busy={false}
+			startError={null}
 			onPractice={() => {}}
 			onLearn={() => {}}
 			{...props}
@@ -241,12 +242,12 @@ describe("Ready for what's due", () => {
 		assert.match(head, />2<\/span> of <span[^>]*>5<\/span> facts studied in/);
 	});
 
-	it("rings show the ready % in mono; a deadline with no files shows an empty ring with —", () => {
+	it("rings show the ready % in mono; a deadline with no files shows an empty ring with –", () => {
 		const html = renderRunway();
 		assert.match(section(html, "runway-ring-d1", "</button>"), /font-mono[^>]*>38%</);
 		assert.match(section(html, "runway-ring-d2", "</button>"), />72%</);
 		const empty = section(html, "runway-ring-d3", "</button>");
-		assert.match(empty, />—</);
+		assert.match(empty, />–</);
 		assert.doesNotMatch(empty, /runway-arc/);
 		assert.match(tag(html, "runway-ring-d3"), /disabled=""/);
 	});
@@ -442,6 +443,7 @@ describe("runway clicks", () => {
 					data={{ ...PAYLOAD, deadlines: DEADLINES, facts: FACTS }}
 					nowMs={NOW}
 					busy={false}
+					startError={null}
 					onPractice={onPractice}
 					onLearn={onLearn}
 				/>,
@@ -462,6 +464,13 @@ describe("runway clicks", () => {
 		const el = await mount(() => {}, (id) => learned.push(id));
 		await act(async () => (el.querySelector('[data-testid="runway-learn-this"]') as HTMLButtonElement).click());
 		assert.deepEqual(learned, ["t1"]);
+	});
+
+	it("a practice or lesson that didn't start says so under Learn this", () => {
+		const html = renderRunway(DEADLINES, { startError: "Couldn't start the lesson. Try again." });
+		const after = html.slice(html.indexOf('data-testid="runway-learn-this"'));
+		assert.match(after, /data-testid="runway-start-error"[^>]*>Couldn&#x27;t start the lesson\. Try again\.</);
+		assert.ok(!renderRunway(DEADLINES).includes("runway-start-error"));
 	});
 
 	it("rings and Learn this are disabled while a lesson is starting", () => {

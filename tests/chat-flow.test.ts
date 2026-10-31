@@ -6,8 +6,8 @@
  *   → faux model reacts → transcript persisted.
  *
  * Drives handleChatRequest directly (plain Request/Response — no Next server
- * needed) with a scripted pi engine (pi-ai's faux provider, docs/
- * pi-engine-swap.md §7). Wave B: POSTs carry ONE INPUT EVENT (never a client
+ * needed) with a scripted pi engine (pi-ai's faux provider,
+ * docs/archive/pi-engine-swap.md §7). Wave B: POSTs carry ONE INPUT EVENT (never a client
  * transcript), the record is pi-native agent history (read through the
  * projection where a part shape is pinned), and the answer arrives as the
  * question call's real tool result (fork 1, owner 2026-09-26).
@@ -237,11 +237,9 @@ function dismissPost(chatId: string, toolCallId: string, kind: "quiz" | "ask" | 
 	);
 }
 
-/** A scripted test chat: stamped with the outside agent's model like
- *  POST /api/chats does (the injected faux engine still runs the loop). */
+/** A scripted test chat (the injected faux engine runs the loop). */
 function createConfiguredChat(title: string) {
 	const chat = chatStore.createChat(title);
-	chatStore.saveSettings(chat.id, { model: { provider: "agent", id: "outside-agent" } });
 	// nodeId is required on teach quizzes (owner ruling 2026-09-26) — the
 	// scripted lessons quiz against this seeded tree.
 	chatStore.saveTree(chat.id, {
@@ -348,6 +346,36 @@ describe("teacher chat flow (scripted model)", () => {
 
 		// No pending question remains.
 		assert.equal(danglingQuestionOf(saved2.messages), null);
+	});
+
+	it("Try again after a failed reply to an answer: continue runs again from the answer, the failed reply stays saved", async () => {
+		const { engine, calls } = scriptedTeacher((calls) => [
+			...defaultLesson(calls).slice(0, 1),
+			() => {
+				throw new Error("provider down");
+			},
+			(context) => {
+				calls.push(context.messages.map((m) => (m as { role: string }).role));
+				return fauxAssistantMessage([fauxText("Right — Mercury it is.")]);
+			},
+		]);
+		const chat = createConfiguredChat("Test: retry a failed reply");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(engine));
+		await drainTurn(post(chat.id, { type: "answer", toolCallId: "call-1", answer: gradedAnswer(QUIZ_INPUT, ["Mercury"]) }), agentFactory(engine));
+		await waitFor(() => !isTurnRunning(chat.id), 8000, "failed reply settle");
+		const failed = chatStore.getChat(chat.id)!.messages.at(-1) as { role?: string; stopReason?: string };
+		assert.equal(failed.role, "assistant");
+		assert.equal(failed.stopReason, "error");
+
+		await drainTurn(post(chat.id, { type: "continue" }), agentFactory(engine));
+		await waitFor(() => !isTurnRunning(chat.id), 8000, "retry settle");
+		assert.equal(calls.at(-1)!.at(-1), "toolResult", "the retry's context ends at the learner's answer");
+		const saved = chatStore.getChat(chat.id)!.messages;
+		assert.deepEqual(
+			saved.slice(-3).map((m) => [(m as { role: string }).role, (m as { stopReason?: string }).stopReason ?? null]),
+			[["toolResult", null], ["assistant", "error"], ["assistant", "stop"]],
+		);
 	});
 
 	it("rejects unknown chats", async () => {
@@ -828,20 +856,6 @@ describe("chat store", () => {
 		assert.equal(loaded.messages.length, 1);
 		assert.equal(loaded.title, "Store test");
 	});
-
-	it("persist the per-chat model settings (replace-whole, no updatedAt churn)", async () => {
-		const chat = chatStore.createChat("Settings test");
-		createdChats.push(chat.id);
-		const before = chatStore.getChat(chat.id)!.updatedAt;
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" });
-		const saved = chatStore.getChat(chat.id)!;
-		assert.deepEqual(saved.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" });
-		assert.equal(saved.updatedAt, before, "a picker write is not conversation activity");
-		// replace-whole: a settings-less write clears the override (an empty
-		// object persists — every field absent = config defaults)
-		chatStore.saveSettings(chat.id, {});
-		assert.deepEqual(chatStore.getChat(chat.id)!.settings, {});
-	});
 });
 
 describe("canonical persistence failures", () => {
@@ -863,7 +877,7 @@ describe("canonical persistence failures", () => {
 			if (running) await new Response(running.subscribe()).text();
 			assert.equal(res.status, 500);
 			const client = new SessionModel({ chatId: chat.id, initialMessages: before, fetch: async () => res.clone() });
-			await client.submitAnswer("quiz", "call-1", gradedAnswer(QUIZ_INPUT, ["Mercury"]));
+			await client.submitAnswer("call-1", gradedAnswer(QUIZ_INPUT, ["Mercury"]));
 			assert.equal(client.getState().error?.message, "Your input could not be saved. Please try again.");
 			assert.equal(await res.text(), "Your input could not be saved. Please try again.");
 			assert.equal(builds, 0);
@@ -871,6 +885,19 @@ describe("canonical persistence failures", () => {
 			assert.equal(runningTurn(chat.id), undefined);
 			assert.deepEqual(chatStore.getChat(chat.id)!.messages, before);
 		} finally { chatStore.saveMessages = save; }
+	});
+
+	it("a failed agent build answers 500 and leaves the chat unlocked", async () => {
+		const chat = createConfiguredChat("Test: failed agent build");
+		createdChats.push(chat.id);
+		const res = await handleChatRequest(post(chat.id, { type: "text", text: "teach me" }), () => {
+			throw new Error("synthetic build failure");
+		});
+		assert.equal(res.status, 500);
+		assert.equal(isTurnRunning(chat.id), false, "the failed start released the turn");
+		const ok = await handleChatRequest(post(chat.id, { type: "text", text: "again" }), agentFactory(scriptedTeacher(defaultLesson).engine));
+		assert.equal(ok.status, 200, "the next send is not locked out");
+		await drain(ok);
 	});
 
 	it("reports a failed reply save before DONE while keeping the accepted answer durable", async () => {
@@ -1146,6 +1173,39 @@ describe("background-turn runner (owner ruling 2026-09-25: every turn is a serve
 
 		// Honest 409 semantics: there is nothing left to abort.
 		assert.deepEqual(abortTurn(chat.id), { ok: false, reason: "not_running" }, "second abort is not_running");
+	});
+
+	it("a stopped turn runs again with continue: the agent starts from before the stopped reply", async () => {
+		const roles: string[][] = [];
+		const faux = createFauxCore({});
+		faux.setResponses([
+			((_ctx: unknown, opts: { signal?: AbortSignal } | undefined) =>
+				new Promise((resolve) => {
+					if (opts?.signal?.aborted) return resolve(fauxAssistantMessage("late"));
+					opts?.signal?.addEventListener("abort", () => resolve(fauxAssistantMessage("late")), { once: true });
+				})) as unknown as FauxResponseStep,
+			(context) => {
+				roles.push(context.messages.map((m) => (m as { role: string }).role));
+				return fauxAssistantMessage([fauxText("Here it is.")]);
+			},
+		]);
+		const engine: PiEngine = { model: faux.getModel(), streamFn: faux.streamSimple };
+		const chat = createConfiguredChat("Test: stop and try again");
+		createdChats.push(chat.id);
+
+		const res = await handleChatRequest(post(chat.id, { type: "text", text: "wait forever" }), agentFactory(engine));
+		assert.equal(res.status, 200);
+		const viewText = new Response(runningTurn(chat.id)!.subscribe()).text();
+		assert.deepEqual(abortTurn(chat.id), { ok: true });
+		await viewText;
+		await waitFor(() => !isTurnRunning(chat.id), 8000, "stopped turn settle");
+		assert.equal((chatStore.getChat(chat.id)!.messages.at(-1) as { stopReason?: string }).stopReason, "aborted");
+
+		await drainTurn(post(chat.id, { type: "continue" }), agentFactory(engine));
+		await waitFor(() => !isTurnRunning(chat.id), 8000, "retry settle");
+		assert.equal(roles.at(-1)!.at(-1), "user", "the retry's context ends at the learner's message");
+		const saved = chatStore.getChat(chat.id)!.messages;
+		assert.deepEqual(saved.slice(-2).map((m) => (m as { stopReason?: string }).stopReason), ["aborted", "stop"]);
 	});
 
 	it("subscribe after settle: the cheap terminal tells the client the record is current", async () => {
@@ -1512,6 +1572,11 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 		assert.equal((await steerPost(chat.id, { input: { type: "text", text: "hi" } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "  " } })).status, 400);
 		assert.equal((await steerPost(chat.id, { input: { type: "steer", id: "steer_1", text: "hi" } })).status, 409);
+		const badJson = await steerRoute.POST(
+			new Request(`http://test/api/chats/${chat.id}/steer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" }),
+			{ params: Promise.resolve({ id: chat.id }) },
+		);
+		assert.equal(badJson.status, 400, "a body that is not JSON is a 400");
 	});
 
 	it("200 + the live steering queue when a turn runs; the drain lands the card and the model sees it", async () => {

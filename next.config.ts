@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
 	// The manual copies the docs require — public/ and .next/static — are
 	// done by scripts/build-server.mjs.
 	output: "standalone",
+	// Nothing uses next/image; this turns off its /_next/image resize endpoint.
+	images: { unoptimized: true },
 	// SAFETY (empirically verified 2026-09-17): without this, output file
 	// tracing sweeps the repo's real data/ — chat records, graph ledgers —
 	// INTO the standalone bundle. A shipped desktop app would carry the
@@ -91,6 +93,8 @@ const nextConfig: NextConfig = {
 			"node_modules/onnxruntime-node/package.json",
 			"node_modules/onnxruntime-node/dist/**/*.js",
 			"node_modules/onnxruntime-common/dist/cjs/**/*.js",
+			// Marks dist/cjs as CommonJS; without it Node reads it as ESM.
+			"node_modules/onnxruntime-common/dist/cjs/package.json",
 			`node_modules/onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/**/*`,
 			// transformers imports sharp; on Windows its .node needs the libvips
 			// DLLs beside it, which the tracer leaves out. npm installs only this
@@ -104,6 +108,9 @@ const nextConfig: NextConfig = {
 	// Framework-free core lives in src/ (plain TS, imported by routes and CLI alike).
 	// The pi engine must stay external: its providers are runtime-loaded Node
 	// code (undici streams, catalog data) that breaks when bundled into routes.
+	// The proxy (src/proxy.ts) buffers every API body, 10 MB by default; a
+	// lesson message may carry 5 PDFs of 30 MB each as base64 (src/core/attachments.ts).
+	experimental: { proxyClientMaxBodySize: "210mb" },
 	serverExternalPackages: [
 		"@earendil-works/pi-ai",
 		"@earendil-works/pi-agent-core",

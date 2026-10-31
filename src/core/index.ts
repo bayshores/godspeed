@@ -20,14 +20,13 @@ export * from "./ports.ts";
 export * from "./chains.ts";
 
 export * from "./question-core.ts";
+export * from "./code-question.ts";
 // The event bus: vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/core only).
 export * from "./events.ts";
-// clusters.ts (Louvain) is deliberately NOT re-exported: nothing in the
-// shell runs community detection — the snapshot carries the partition
-// from the server. Keeping it out keeps the heavy clustering deps out of the
-// client bundle.
+// clusters.ts is deliberately NOT re-exported: the snapshot carries the
+// partition from the server.
 export * from "./plan-tree.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";
@@ -39,6 +38,7 @@ export * from "./native-messages.ts";
 export * from "./today-note.ts";
 export * from "./compaction.ts";
 export * from "./input-events.ts";
+export * from "./attachments.ts";
 // The client view model — the grouping canon (one continuous assistant
 // document, step separators). Pure, browser-safe.
 export * from "./view.ts";
@@ -68,8 +68,8 @@ export * from "./coverage.ts";
 // numbers — pure, browser-safe.
 export * from "./topics.ts";
 export * from "./progress.ts";
-// session-markdown.ts: the ONE session→markdown formatter — the extractor's view and the user-facing
-// export share it. Pure, browser-safe.
+// session-markdown.ts: session to markdown, used by the markdown export
+// and the MCP read_lesson tool. Pure, browser-safe.
 export * from "./session-markdown.ts";
 // changelog.ts: the release notes (src/changelog.json)
 // and the version math the "What's new" dialog uses. Pure, browser-safe.

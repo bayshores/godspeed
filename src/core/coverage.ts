@@ -1,6 +1,6 @@
 /**
- * Extraction coverage — the pure core. THE TEACHER'S PROSE IS THE UNIT
- * (owner ruling, 2026-09-28): the extractor sees ONLY the teacher agent's
+ * Extraction coverage — the pure core. THE TEACHER'S PROSE IS THE UNIT:
+ * the extractor sees ONLY the teacher agent's
  * prose — ordinary text blocks and explicit send_to_user messages. No
  * learner messages, thinking, other tool calls/results, or quiz blocks.
  * Everything else is INVISIBLE to coverage: it neither opens nor joins a run, so answering a quiz or editing a learner
@@ -13,10 +13,7 @@
  * (fingerprint the current transcript, diff against the ledger) — never
  * dual-tracked. Runs are token-budgeted batches of the oldest uncovered
  * teacher-prose messages: greedy consecutive fill, a message is never
- * split, a single over-budget message rides alone. (The old
- * inseparability bond — call + results in one chunk — died with the
- * ruling: tool results are invisible now, so nothing needs keeping
- * together.)
+ * split, a single over-budget message rides alone.
  */
 
 import { createHash } from "node:crypto";
@@ -28,7 +25,7 @@ import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-
 /**
  * The extraction-relevant lines of ONE native message — the shared seam
  * between the extractor's prompt and messageFingerprint (coverage).
- * TEACHER PROSE ONLY (owner, 2026-09-28): an assistant message yields one
+ * TEACHER PROSE ONLY: an assistant message yields one
  * line per learner-facing prose block; everything else (user messages,
  * tool results, markers) yields NOTHING and is invisible to coverage.
  * `mid` is the message id — part of the hash input, so the same prose in two messages
@@ -45,22 +42,6 @@ export function messageViewLines(
 		lines.push(`TEACHER [${mid}] ${text.trim()}`);
 	}
 	return lines;
-}
-
-/**
- * The teacher's prose blocks of a transcript, in order — the extractor's
- * prompt material. SAME selection as messageViewLines (the parity
- * doctrine survives the ruling in this one function pair), rendered
- * without the provenance prefix: plain paragraphs.
- */
-export function teacherProseBlocks(messages: ReadonlyArray<LhMessage>): string[] {
-	const out: string[] = [];
-	const failedOutputCalls = failedOutputCallIds(messages);
-	for (const message of messages) {
-		if ((message as { role?: string }).role !== "assistant") continue;
-		for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls)) out.push(text.trim());
-	}
-	return out;
 }
 
 /** Tokens of a message's view — chars/4, ceil, the app-wide estimate. */
@@ -173,19 +154,4 @@ export function batchRuns(slots: ReadonlyArray<CoverageSlot>, uncovered: Readonl
 	}
 	flush();
 	return runs;
-}
-
-/**
- * A batch's deterministic tag: hash of its member fingerprints. This is the
- * observation-ref prefix for the run (obs:<tag>:<sourceId> in the merger):
- * re-running the SAME batch (crash recovery) produces the same refs and
- * dedupes; a re-opened (mutated) message changes the tag, so its fresh
- * understanding observations land as new events — the most-recent fold
- * sees the update. Run-local source ids ("p1"…) alone could never do this:
- * their positions shift between runs.
- */
-export function batchTag(batch: ReadonlyArray<CoverageSlot>): string {
-	const h = createHash("sha256");
-	for (const slot of batch) h.update(slot.fp);
-	return h.digest("hex").slice(0, 12);
 }

@@ -17,17 +17,20 @@ import { PATHS } from "../config.ts";
 import { emit } from "../core/events.ts";
 import { sanitizeRules } from "../core/teaching-areas.ts";
 import type { ClassPatch, ClassStore, DeadlineInit, DeadlinePatch } from "../core/ports.ts";
-import type { ClassDeadline, ClassFile, ClassNote, ClassRecord, ClassSignature, ClassSummary, DeadlineKind } from "../core/contracts.ts";
+import type { ClassDeadline, ClassFile, ClassIcon, ClassNote, ClassRecord, ClassSignature, ClassSummary, DeadlineKind } from "../core/contracts.ts";
 import {
 	ClassDeadlineError,
 	cleanSignature,
 	compareDeadlines,
 	CURRENT_CLASS_VERSION,
 	isCalendarDate,
+	isClassIcon,
 	isClassId,
 	isClockTime,
 	isDeadlineKind,
 } from "../core/contracts.ts";
+import { isRecord, isString } from "./guards.ts";
+import { writeFileAtomic } from "./write-file-atomic.ts";
 
 function classDir(id: string): string {
 	if (!isClassId(id)) throw new Error(`Invalid class id: ${id}`);
@@ -41,18 +44,8 @@ function recordFile(id: string): string {
 /** THE WRITE CHOKE POINT: every persist stamps the current version and goes
  *  through a temp file + rename (a torn write never replaces the record). */
 function writeClass(record: ClassRecord): void {
-	const file = recordFile(record.id);
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const tmp = `${file}.tmp-${crypto.randomUUID().slice(0, 8)}`;
-	fs.writeFileSync(tmp, JSON.stringify({ ...record, version: CURRENT_CLASS_VERSION }, null, "\t"), "utf-8");
-	fs.renameSync(tmp, file);
+	writeFileAtomic(recordFile(record.id), JSON.stringify({ ...record, version: CURRENT_CLASS_VERSION }, null, "\t"));
 }
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null;
-}
-
-const isString = (v: unknown): v is string => typeof v === "string";
 
 const isClassFile = (v: unknown): v is ClassFile =>
 	isRecord(v) &&
@@ -139,6 +132,7 @@ function getClass(id: string): ClassRecord | null {
 		files,
 		...(deadlines ? { deadlines: deadlines.map((d) => ({ ...d, fileIds: d.fileIds.filter((f) => fileIds.has(f)) })).sort(compareDeadlines) } : {}),
 		...(signature ? { signature } : {}),
+		...(isClassIcon(parsed.icon) ? { icon: parsed.icon } : {}),
 		...(isClassNote(parsed.note) ? { note: { text: parsed.note.text, at: parsed.note.at } } : {}),
 		...(rules.length ? { rules } : {}),
 		...(typeof parsed.version === "number" ? { version: parsed.version } : {}),
@@ -156,6 +150,7 @@ function summarize(record: ClassRecord): ClassSummary {
 		...(record.linkedFolder ? { linkedFolder: record.linkedFolder } : {}),
 		fileCount: record.files.length,
 		...(record.signature ? { signature: record.signature } : {}),
+		...(record.icon ? { icon: record.icon } : {}),
 		...(record.note ? { note: record.note } : {}),
 	};
 }
@@ -164,7 +159,7 @@ function cleanName(name: string): string {
 	return name.trim().replace(/\s+/g, " ").slice(0, 120) || "Untitled class";
 }
 
-function createClass(init: { name: string; description?: string; signature?: ClassSignature }): ClassRecord {
+function createClass(init: { name: string; description?: string; signature?: ClassSignature; icon?: ClassIcon }): ClassRecord {
 	const now = new Date().toISOString();
 	const record: ClassRecord = {
 		id: `cls_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -175,13 +170,14 @@ function createClass(init: { name: string; description?: string; signature?: Cla
 		archived: false,
 		files: [],
 		...(init.signature ? { signature: init.signature } : {}),
+		...(init.icon ? { icon: init.icon } : {}),
 	};
 	writeClass(record);
 	emit("classes-changed", {});
 	return { ...record, version: CURRENT_CLASS_VERSION };
 }
 
-function listClasses(): ClassSummary[] {
+function listClassRecords(): ClassRecord[] {
 	let entries: string[];
 	try {
 		entries = fs.readdirSync(PATHS.classes);
@@ -192,8 +188,11 @@ function listClasses(): ClassSummary[] {
 		.filter((name) => isClassId(name))
 		.map((name) => getClass(name))
 		.filter((r): r is ClassRecord => r !== null)
-		.map(summarize)
 		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function listClasses(): ClassSummary[] {
+	return listClassRecords().map(summarize);
 }
 
 function updateClass(id: string, patch: ClassPatch): ClassRecord {
@@ -215,6 +214,7 @@ function updateClass(id: string, patch: ClassPatch): ClassRecord {
 		if (patch.signature === null) delete record.signature;
 		else record.signature = patch.signature;
 	}
+	if (patch.icon !== undefined) record.icon = patch.icon;
 	if (patch.note !== undefined) record.note = patch.note;
 	// A new note alone doesn't count as an edit: the class list is ordered
 	// by updatedAt and shouldn't reshuffle after every lesson.
@@ -333,6 +333,7 @@ function deleteClass(id: string): boolean {
 export const classStore: ClassStore = {
 	createClass,
 	getClass,
+	listClassRecords,
 	listClasses,
 	updateClass,
 	saveFiles,

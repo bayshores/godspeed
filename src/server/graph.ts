@@ -10,7 +10,6 @@ import {
 } from "../core/graph-deletion.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { graphDirFor, graphStoreFor, stores } from "./stores.ts";
-import { callCost } from "./pricing.ts";
 
 /**
  * Server-side graph entry for the home view (GET /api/graph). A PURE READ:
@@ -22,16 +21,13 @@ export function graphView(scope: ClassScope = null): GraphSnapshot {
 	return graphSnapshot({ chatStore: stores.chatStore, graphStore: graphStoreFor(scope) });
 }
 
-/** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost
- *  pill): fold every usage channel into stage totals + recent runs. A pure
- *  read over the chat records (chat-front-door runs), the notes sources
- *  (notes-front-door runs), and the naming ledger (graph-global runs);
- *  dollars are inferred by the pure core fold (core/cost-summary.ts +
- *  prices.ts) — nothing here stores or caches money. */
+/** The graph view's cost surface (GET /api/graph/costs): a pure read of
+ *  the chat records (chat-front-door runs) and the notes sources
+ *  (notes-front-door runs), folded into stage totals + recent runs. */
 export function graphCosts(scope: ClassScope = null): GraphCostSummary {
 	const chats = stores.chatStore
 		.listChats()
-		// Classes wave: a graph's costs are its own class's lessons only.
+		// A graph's costs are its own class's lessons only.
 		.filter((summary) => (summary.classId ?? null) === scope)
 		.flatMap((summary) => {
 			const record = stores.chatStore.getChat(summary.id);
@@ -43,16 +39,15 @@ export function graphCosts(scope: ClassScope = null): GraphCostSummary {
 		.readSources()
 		.filter((s) => s.extractions?.length)
 		.map((s) => ({ filePath: s.filePath, extractions: s.extractions! }));
-	return graphCostSummary({ chats, sources }, callCost);
+	return graphCostSummary({ chats, sources });
 }
 
-/** The graph's version stamp (session-deletion wave 6): the max mtime
+/** The graph's version stamp: the max mtime
  * across every graph data file (the ledgers). Moves on ANY graph write
  * (merge append or a deletion's atomic rewrite),
  * never moves on reads, and needs no bookkeeping of its own: the fs
- * IS the counter. Consumers poll it (the activity feed
- *  carries it; the DELETE response returns it) to know the graph
- *  must refetch — the "graph changed underneath me" signal. */
+ * IS the counter. The DELETE responses return it so the graph
+ *  knows to refetch — the "graph changed underneath me" signal. */
 export function graphRevision(scope: ClassScope = null): number {
 	let revision = 0;
 	const files = graphFilesIn(graphDirFor(scope));
@@ -66,7 +61,7 @@ export function graphRevision(scope: ClassScope = null): number {
 	return revision;
 }
 
-// ─── single-node deletion (node interlude, owner-locked full-death) ──────────
+// ─── single-node deletion (full death) ───────────────────────────────────────
 
 /** What deleteGraphNode did — the route maps it straight to HTTP. */
 type NodeDeleteOutcome =
@@ -87,8 +82,7 @@ type NodeDeleteOutcome =
  *   - THE EXTRACTION GATE — 409 while ANY pipeline run is registered,
  *     anywhere. A mid-flight run holds findings extracted from
  *     transcripts that predate the deletion; its merges could re-add
- *     aliases, provenance, or events to the dying node (the
- *     re-reference risk the dispatch flags). Unlike chat deletion we
+ *     aliases, provenance, or events to the dying node. Unlike chat deletion we
  *     do NOT abort the run: it belongs to some session, and killing
  *     that session's spend is outside this deletion's blast radius —
  *     the UI retries once the dock drains. A run that starts AFTER
@@ -105,7 +99,7 @@ export function deleteGraphNode(nodeId: string, scope: ClassScope = null): NodeD
 			ok: false,
 			status: 409,
 			code: "extraction_running",
-			error: "An extraction is running — try again when it finishes",
+			error: "Godspeed is still adding to your graph. Try again when Background jobs in Halley's panel is empty.",
 		};
 	}
 	// THE SYNC BLOCK — no awaits below (the doc above): the gate and the

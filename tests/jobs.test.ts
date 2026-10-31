@@ -265,6 +265,9 @@ describe("job store", () => {
 		const listed = jobStore.listJobs("chat_storetest");
 		assert.ok(listed.some((j) => j.id === job.id));
 		assert.equal(jobStore.listJobs("chat_other").some((j) => j.id === job.id), false, "jobs are scoped to their chat");
+		const all = jobStore.listAllJobs();
+		assert.ok(all.some((j) => j.id === job.id), "listAllJobs spans every chat");
+		assert.deepEqual(all.filter((j) => j.chatId === "chat_storetest"), listed, "listJobs is listAllJobs for one chat");
 
 		const byTool = jobStore.findJobByToolCallId("chat_storetest", "call-store");
 		assert.equal(byTool?.id, job.id);
@@ -490,9 +493,6 @@ describe("dispatch (async protocol §2)", () => {
 	it("the research call resolves immediately with an ack; the turn continues and the runner steers", async () => {
 		const chat = chatStore.createChat("Test: research dispatch");
 		trackChat(chat.id);
-		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
-		// conversation model — the per-chat pin, exactly like the setup flow.
-		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 
 		const delivery = fakeDeliver();
 		const fetches = stubFetch();

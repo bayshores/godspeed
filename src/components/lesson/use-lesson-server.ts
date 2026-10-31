@@ -74,9 +74,14 @@ export function useLessonServer({
 	}, [syncTurns]);
 
 	const syncFromServer = useCallback(async () => {
-		const res = await fetch(`/api/chats/${chatId}`);
-		if (!res.ok) return;
-		const record = (await res.json()) as { messages?: LhMessage[]; turns?: TurnUsage[]; pricing?: SessionPricing; turnError?: string };
+		let record: { messages?: LhMessage[]; turns?: TurnUsage[]; pricing?: SessionPricing; turnError?: string };
+		try {
+			const res = await fetch(`/api/chats/${chatId}`);
+			if (!res.ok) return;
+			record = await res.json();
+		} catch {
+			return; // transient: the next record-changed / turn-settled event re-syncs
+		}
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		if (!Array.isArray(record.messages)) return;
@@ -143,8 +148,8 @@ export function useLessonServer({
 		prevStatusRef.current = status;
 		if (!transitioned) return;
 		void syncTurns();
-		// Canonize onto the record when our own turn's settle was announced
-		// (the duplicate-previous-message fix, 2026-10-02).
+		// Canonize onto the record when our own turn's settle was announced,
+		// so the previous message never shows twice.
 		if (settleAnnouncedRef.current) {
 			settleAnnouncedRef.current = false;
 			void syncFromServer();

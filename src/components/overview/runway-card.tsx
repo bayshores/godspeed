@@ -12,7 +12,7 @@ import { CARD, CARD_TITLE } from "./styles";
  * "READY FOR WHAT'S DUE" (Class Overview): a runway from Today through
  * the next 5 open deadlines. Every stop
  * is a 120px column on one strict grid; deadline stops are 88px rings of
- * their ready % (empty with "—" when nothing is covered). A 2px line joins
+ * their ready % (empty with "–" when nothing is covered). A 2px line joins
  * the stops through their centers, stopping 10px short of each, with the
  * days between them above it. Hover a ring: its topics, weakest first;
  * click: practice them. Below: "Most needed" with Learn this.
@@ -33,6 +33,7 @@ export const RunwayCard = memo(function RunwayCard({
 	nowMs,
 	facts,
 	busy,
+	startError,
 	onPractice,
 	onLearn,
 }: {
@@ -43,6 +44,8 @@ export const RunwayCard = memo(function RunwayCard({
 	/** Facts studied / all facts in the class. */
 	facts: { studied: number; total: number };
 	busy: boolean;
+	/** Why the last practice or lesson didn't start. */
+	startError: string | null;
 	onPractice: (deadline: DeadlineProgress) => void;
 	onLearn: (topicId: string) => void;
 }) {
@@ -106,6 +109,11 @@ export const RunwayCard = memo(function RunwayCard({
 			</div>
 
 			{needed && <MostNeededRow needed={needed} busy={busy} onLearn={onLearn} />}
+			{startError && (
+				<p role="alert" data-testid="runway-start-error" className="text-[13px] text-ans-wrong">
+					{startError}
+				</p>
+			)}
 		</section>
 	);
 });
@@ -198,11 +206,11 @@ function Ring({ deadline: d, busy, onPractice }: { deadline: DeadlineProgress; b
 					/>
 				)}
 			</svg>
-			<span className="relative font-mono text-[18px] font-bold tabular-nums text-ink">{covered ? `${percent(ready)}%` : "—"}</span>
+			<span className="relative font-mono text-[18px] font-bold tabular-nums text-ink">{covered ? `${percent(ready)}%` : "–"}</span>
 		</button>
 	);
 	return (
-		<Tip side="bottom" title={ringTitle(d)} body={<RingTipBody deadline={d} />} hint={canPractice ? "Click to practice these" : undefined}>
+		<Tip side="bottom" title={ringTitle(d)} body={<RingTipBody deadline={d} />}>
 			{ring}
 		</Tip>
 	);

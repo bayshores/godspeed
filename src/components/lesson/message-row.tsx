@@ -14,6 +14,8 @@ import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerDa
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
+	firstSourceTextParts,
+	isAttachmentPart,
 	messageAnchorId,
 	teachStepIndex,
 	textPartMessageId,
@@ -26,6 +28,7 @@ import {
 import { STEP_TOOLS } from "./agent-at-work-model";
 import type { Arrive } from "./arrivals";
 import { isSubagentSteer } from "./chat-helpers";
+import { MessageAttachments } from "./message-attachments";
 
 // A plan diagram (and dagre, its layout engine) loads only for lessons
 // that have one; server rendering keeps it in the first paint.
@@ -39,23 +42,6 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 			{children}
 		</div>
 	);
-}
-
-/** Each native message's FIRST non-empty text part gets the message's
- *  anchor id (the message navigation's targets). A native message lives
- *  in exactly one view group, so the row can decide this alone. */
-function firstTextParts(parts: readonly LhViewPart[]): Set<string> {
-	const seen = new Set<string>();
-	const out = new Set<string>();
-	for (const part of parts) {
-		if (part.type !== "text" || typeof part.text !== "string" || !part.text.trim() || !part.id) continue;
-		const source = textPartMessageId(part.id);
-		if (source && !seen.has(source)) {
-			seen.add(source);
-			out.add(part.id);
-		}
-	}
-	return out;
 }
 
 interface MessageRowProps {
@@ -94,33 +80,38 @@ export const MessageRow = memo(function MessageRow({ message: m, index: mi, teac
 			</div>
 		);
 	}
-	if (m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-"))) {
-		// Marker cards (custom messages): user-side scaffolding as cards.
+	if (m.role === "user" && m.parts.some((p) => p.type.startsWith("data-") && !isAttachmentPart(p))) {
+		// Marker cards (custom messages): user-side scaffolding as cards; a
+		// thinking card's files sit under it.
 		return (
 			<div className={cn("flex flex-col gap-4 empty:hidden", arrive(`${mi}`))}>
 				{m.parts.map((part, pi) => <MarkerPart key={pi} part={part} />)}
+				<MessageAttachments parts={m.parts} />
 			</div>
 		);
 	}
 	if (m.role === "user") {
 		// The document row: a full-width band with a "You" label, plain text
-		// (learner text never goes through the model's LaTeX pipeline).
+		// (learner text never goes through the model's LaTeX pipeline), then
+		// the learner's files.
+		const text = m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
 		return (
 			<div
 				data-testid="user-message"
 				className={cn("my-2 w-full border-l-2 border-tone-2 bg-panel py-2 pl-4 pr-4 font-ui text-sm", arrive(`${mi}`))}
 			>
 				<div className="text-[13px] font-bold text-ink-3">You</div>
-				<div className="lh-prose whitespace-pre-wrap text-ink">
-					{m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")}
-				</div>
+				{text && <div className="lh-prose whitespace-pre-wrap text-ink">{text}</div>}
+				<MessageAttachments parts={m.parts} />
 			</div>
 		);
 	}
 	// The teach seam's step: -1 = before the whole group; a later index =
 	// at that step boundary, replacing its plain hairline.
 	const seamStep = teachSeam ? teachStepIndex(m.parts) : null;
-	const anchors = firstTextParts(m.parts);
+	// A native message lives in exactly one view group, so the row can pick
+	// its anchors alone.
+	const anchors = new Set(firstSourceTextParts([m]).values());
 	return (
 		<Fragment>
 			{seamStep === -1 && <PhaseDivider phase="teach" />}
@@ -241,6 +232,7 @@ function AssistantPart({
 		case "tool-ask_user_question":
 		case "tool-explain":
 		case "tool-recall":
+		case "tool-write_code":
 			// Pending questions live in the Your-turn panel; answered ones
 			// render as graded records (the step bar jumps to them).
 			if (part.state !== "output-available") return null;

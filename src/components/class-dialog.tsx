@@ -1,11 +1,12 @@
 /**
- * THE CLASS DIALOG (docs/design/exports/edit-class-exams.html): create a
+ * THE CLASS DIALOG: create a
  * class (name and description) or edit one — name, description, signature,
  * its rules for the teacher and its Deadlines — with Archive and Delete class in the footer. The class's files live on the Files page (src/components/files/*).
  *
  * Deadline edits are drafts until Save (src/components/class-deadlines-model.ts
  * turns them into the deadline routes' writes). Every write goes to /api/classes/*;
- * the server announces classes-changed and the class list refetches.
+ * the server announces classes-changed and the class list refetches. Closing
+ * with unsaved changes (backdrop, Esc or X) asks "Discard your changes?" first.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,10 +17,12 @@ import { usePresence } from "@/components/presence";
 import { useClasses } from "@/components/class-context";
 import { DeadlinesEditor } from "@/components/class-deadlines";
 import { RuleChips } from "@/components/rule-chips";
-import { deadlineWrites, draftProblem, draftsFrom, type DeadlineDraft } from "@/components/class-deadlines-model";
+import { changedFields, deadlineWrites, draftProblem, draftsFrom, dropRemoved, hasUnsavedChanges, type DeadlineDraft } from "@/components/class-deadlines-model";
 import { jsonInit, send, useClassRecord } from "@/components/files/class-files-api";
-import type { ClassDeadline, ClassRecord, SignatureKind } from "@/core";
+import type { ClassDeadline, ClassIcon, ClassRecord, ClassSignature, SignatureKind } from "@/core";
 import { ClassSignatureField } from "@/components/class-signature-field";
+import { ClassIconField } from "@/components/class-icon-field";
+import { forgetLessonDraft } from "@/components/lesson/use-lesson-drafts";
 
 /** `newDeadline`: open with a new deadline row ready to fill (Home's Add deadline). */
 export type ClassDialogMode = { kind: "create" } | { kind: "edit"; classId: string; newDeadline?: boolean };
@@ -42,33 +45,43 @@ export function ClassDialog({ mode, onClose }: { mode: Mode | null; onClose: () 
 
 type MotionState = "open" | "closed";
 
+/** The class's own fields as the Edit class dialog sends them. */
+type ClassFields = { name: string; description: string; signature: ClassSignature | null; icon?: ClassIcon; rules: string[] };
+
 const LABEL = "text-[13px] font-bold text-ink-2";
 const FIELD =
 	"w-full bg-background px-3 py-2.5 text-[14.5px] leading-[21px] text-ink border border-tone-2 placeholder:text-ink-3 focus:border-ink-3";
 
 function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () => void; state: MotionState }) {
-	const { setActive } = useClasses();
+	const { active, setActive } = useClasses();
 	const classId = mode.kind === "edit" ? mode.classId : null;
 	const { record, reload } = useClassRecord(classId);
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	const [signature, setSignature] = useState<{ kind: SignatureKind; value: string }>({ kind: "math", value: "" });
+	const [icon, setIcon] = useState<ClassIcon | undefined>(undefined);
 	const [rules, setRules] = useState<string[]>([]);
 	const [drafts, setDrafts] = useState<DeadlineDraft[]>([]);
 	const [openDeadline, setOpenDeadline] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [confirmDiscard, setConfirmDiscard] = useState(false);
 	const newCount = useRef(0);
 
-	// First load fills the fields; later refreshes keep your edits.
-	const seeded = useRef(false);
+	// First load fills the fields; later refreshes keep your edits. Save
+	// writes only what changed since this first load (the seeded copy).
+	const seeded = useRef<{ fields: ClassFields; deadlines: ClassDeadline[] } | null>(null);
 	useEffect(() => {
 		if (record && !seeded.current) {
-			seeded.current = true;
+			seeded.current = {
+				fields: { name: record.name, description: record.description, signature: record.signature ?? null, icon: record.icon, rules: record.rules ?? [] },
+				deadlines: record.deadlines ?? [],
+			};
 			setName(record.name);
 			setDescription(record.description);
 			if (record.signature) setSignature(record.signature);
+			setIcon(record.icon);
 			setRules(record.rules ?? []);
 			const drafts = draftsFrom(record.deadlines);
 			if (mode.kind === "edit" && mode.newDeadline) {
@@ -80,21 +93,53 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 		}
 	}, [record, mode]);
 
+	// A deadline an agent removes while the dialog is open leaves it too,
+	// unless the learner edited it (then Save says it is gone).
+	const seenLive = useRef(new Set<string>());
+	useEffect(() => {
+		const seed = seeded.current;
+		if (!record || !seed) return;
+		const live = new Set((record.deadlines ?? []).map((d) => d.id));
+		for (const id of live) seenLive.current.add(id);
+		const next = dropRemoved(seed.deadlines, drafts, new Set([...seenLive.current].filter((id) => !live.has(id))));
+		if (!next) return;
+		seed.deadlines = next.seeded;
+		setDrafts(next.drafts);
+	}, [record, drafts]);
+
+	const fields: ClassFields = { name, description, signature: signature.value.trim() ? signature : null, icon, rules };
+	const unsaved =
+		mode.kind === "create"
+			? name.trim() !== "" || description.trim() !== ""
+			: !!seeded.current && hasUnsavedChanges(seeded.current, fields, drafts);
+	/** Backdrop, Esc and X: ask first when something would be lost. A save
+	 *  in flight stays open so its error can show. */
+	const requestClose = useCallback(() => {
+		if (busy) return;
+		if (unsaved) {
+			setConfirmDelete(false);
+			setConfirmDiscard(true);
+		} else onClose();
+	}, [busy, unsaved, onClose]);
+
 	const backdropDismiss = useBackdropDismiss(() => {
-		if (!busy) onClose();
+		if (!confirmDiscard) requestClose();
 	});
 	useEffect(() => {
 		if (state === "closed") return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
+				// Claimed even while saving, so Esc never reaches the abort-turn fallback.
 				e.preventDefault();
 				e.stopPropagation();
-				onClose();
+				// Esc on the discard question keeps editing.
+				if (confirmDiscard) setConfirmDiscard(false);
+				else requestClose();
 			}
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [onClose, state]);
+	}, [confirmDiscard, requestClose, state]);
 
 	const call = async (url: string, init: RequestInit): Promise<unknown | null> => {
 		setBusy(true);
@@ -120,31 +165,52 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 		setDrafts((ds) => ds.filter((d) => d.key !== key));
 	}, []);
 
-	/** Save the deadline drafts: each write in turn; a created deadline
-	 *  keeps its new id so a retried Save never adds it twice. */
-	const saveDeadlines = async (current: ClassRecord): Promise<string | null> => {
-		const base = `/api/classes/${encodeURIComponent(current.id)}/deadlines`;
-		for (const w of deadlineWrites(current.deadlines, drafts)) {
+	/** Save the deadline drafts: each write in turn, and each one that lands
+	 *  updates the seeded copy, so a retried Save sends only what is left.
+	 *  An edited deadline that was removed while the dialog was open is
+	 *  dropped and named in the returned message; it is never added back. */
+	const saveDeadlines = async (classId: string, seed: { deadlines: ClassDeadline[] }): Promise<string | null> => {
+		const base = `/api/classes/${encodeURIComponent(classId)}/deadlines`;
+		const settle = (id: string, deadline?: ClassDeadline) => {
+			seed.deadlines = seed.deadlines.flatMap((d) => (d.id !== id ? [d] : deadline ? [deadline] : []));
+		};
+		const gone = (body: unknown) => (body as { code?: string } | null)?.code === "deadline_not_found";
+		const removed: string[] = [];
+		for (const w of deadlineWrites(seed.deadlines, drafts)) {
 			if (w.op === "remove") {
-				const { error: failed } = await send(`${base}/${encodeURIComponent(w.id)}`, { method: "DELETE" });
-				if (failed) return failed;
+				const { error: failed, body } = await send(`${base}/${encodeURIComponent(w.id)}`, { method: "DELETE" });
+				// Already removed (by an agent) is what the learner asked for.
+				if (failed && !gone(body)) return failed;
+				settle(w.id);
 			} else if (w.op === "update") {
-				const { error: failed } = await send(`${base}/${encodeURIComponent(w.id)}`, jsonInit("PUT", w.body));
-				if (failed) return failed;
+				const { error: failed, body } = await send(`${base}/${encodeURIComponent(w.id)}`, jsonInit("PUT", w.body));
+				if (failed && !gone(body)) return failed;
+				if (failed) {
+					settle(w.id);
+					removed.push(drafts.find((d) => d.key === w.key)?.name.trim() || "A deadline");
+					setDrafts((ds) => ds.filter((d) => d.key !== w.key));
+					continue;
+				}
+				settle(w.id, (body as { deadline?: ClassDeadline } | null)?.deadline);
 			} else {
 				const { error: failed, body } = await send(base, jsonInit("POST", w.body));
 				if (failed) return failed;
 				const deadline = (body as { deadline?: ClassDeadline } | null)?.deadline;
 				if (!deadline) continue;
 				// A retried Save sees the new id; a ticked one then PUTs done.
+				seed.deadlines = [...seed.deadlines, deadline];
 				setDrafts((ds) => ds.map((d) => (d.key === w.key ? { ...d, id: deadline.id } : d)));
 				if (w.done) {
-					const { error: doneFailed } = await send(`${base}/${encodeURIComponent(deadline.id)}`, jsonInit("PUT", { done: true }));
+					const { error: doneFailed, body: doneBody } = await send(`${base}/${encodeURIComponent(deadline.id)}`, jsonInit("PUT", { done: true }));
 					if (doneFailed) return doneFailed;
+					settle(deadline.id, (doneBody as { deadline?: ClassDeadline } | null)?.deadline);
 				}
 			}
 		}
-		return null;
+		if (removed.length === 0) return null;
+		return removed.length === 1
+			? `${removed[0]} was removed while you were editing it, so your changes to it weren't saved.`
+			: `${removed.join(", ")} were removed while you were editing them, so your changes to them weren't saved.`;
 	};
 
 	const save = async () => {
@@ -160,7 +226,8 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 			}
 			return;
 		}
-		if (!record) return;
+		const seed = seeded.current;
+		if (!record || !seed) return;
 		const problem = draftProblem(drafts);
 		if (problem) {
 			setError(problem);
@@ -168,9 +235,13 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 		}
 		setBusy(true);
 		setError(null);
-		const body = { name, description, signature: signature.value.trim() ? signature : null, rules };
-		const { error: failed } = await send(`/api/classes/${encodeURIComponent(record.id)}`, jsonInit("PUT", body));
-		const deadlinesFailed = failed ?? (await saveDeadlines(record));
+		const body = changedFields(seed.fields, fields);
+		let failed: string | null = null;
+		if (Object.keys(body).length > 0) {
+			failed = (await send(`/api/classes/${encodeURIComponent(record.id)}`, jsonInit("PUT", body))).error;
+			if (!failed) seed.fields = fields;
+		}
+		const deadlinesFailed = failed ?? (await saveDeadlines(record.id, seed));
 		setBusy(false);
 		if (deadlinesFailed) {
 			setError(deadlinesFailed);
@@ -194,7 +265,14 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 			>
 				<div className="flex shrink-0 items-center justify-between px-5 py-[18px]">
 					<h2 className="text-base font-bold text-ink">{title}</h2>
-					<button type="button" aria-label="Close" data-testid="class-dialog-close" onClick={onClose} className="lh-press text-ink-2 hover:text-ink">
+					<button
+						type="button"
+						aria-label="Close"
+						data-testid="class-dialog-close"
+						disabled={busy}
+						onClick={requestClose}
+						className="lh-press text-ink-2 hover:text-ink disabled:opacity-60"
+					>
 						<XIcon className="size-4" aria-hidden />
 					</button>
 				</div>
@@ -224,6 +302,8 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 						/>
 					</label>
 
+					{mode.kind === "edit" && record && <ClassIconField icon={icon} disabled={busy} labelClass={LABEL} onChange={setIcon} />}
+
 					{mode.kind === "edit" && record && (
 						<ClassSignatureField
 							kind={signature.kind}
@@ -239,7 +319,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 						<div className="mt-2.5 flex flex-col gap-2">
 							<span className="flex items-baseline justify-between gap-3">
 								<span className={LABEL}>Rules for this class</span>
-								<span className="text-xs text-ink-3">Added to your rules in every {record.name} lesson</span>
+								<span className="text-xs text-ink-2">Added to your rules in every {record.name} lesson</span>
 							</span>
 							<RuleChips rules={rules} onChange={setRules} testid="class-rules" />
 						</div>
@@ -267,7 +347,30 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 					)}
 				</div>
 
-				{confirmDelete && record ? (
+				{confirmDiscard ? (
+					<div data-testid="class-discard-confirm" className="flex shrink-0 flex-col gap-2 border-t border-tone-2 px-5 py-3.5 text-[13px]">
+						<span className="text-sm font-bold text-ans-wrong">Discard your changes?</span>
+						<span className="text-ink-2">What you changed here hasn&apos;t been saved.</span>
+						<div className="flex justify-end gap-2">
+							<button
+								type="button"
+								data-testid="class-discard-cancel"
+								onClick={() => setConfirmDiscard(false)}
+								className="lh-press px-3 py-1.5 font-bold text-ink-2 hover:text-ink"
+							>
+								Keep editing
+							</button>
+							<button
+								type="button"
+								data-testid="class-discard-confirm-button"
+								onClick={onClose}
+								className="lh-press bg-ans-wrong px-3 py-1.5 font-bold text-white hover:bg-red-600"
+							>
+								Discard
+							</button>
+						</div>
+					</div>
+				) : confirmDelete && record ? (
 					<div data-testid="class-delete-confirm" className="flex shrink-0 flex-col gap-2 border-t border-tone-2 px-5 py-3.5 text-[13px]">
 						<span className="text-sm font-bold text-ans-wrong">Delete {record.name}?</span>
 						<span className="text-ink-2">
@@ -283,9 +386,10 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 								data-testid="class-delete-confirm-button"
 								disabled={busy}
 								onClick={() =>
-									void call(`/api/classes/${record.id}`, { method: "DELETE" }).then((ok) => {
-										if (ok) {
-											setActive(null);
+									void call(`/api/classes/${record.id}`, { method: "DELETE" }).then((body) => {
+										if (body) {
+											for (const id of (body as { lessonIds: string[] }).lessonIds) forgetLessonDraft(id);
+											if (record.id === active) setActive(null);
 											onClose();
 										}
 									})
@@ -308,7 +412,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 										onClick={() =>
 											void call(`/api/classes/${record.id}`, jsonInit("PUT", { archived: !record.archived })).then((ok) => {
 												if (ok && !record.archived) {
-													setActive(null);
+													if (record.id === active) setActive(null);
 													onClose();
 												}
 											})
@@ -379,6 +483,18 @@ function MoveLessonInner({
 	const backdropDismiss = useBackdropDismiss(() => {
 		if (!busy) onClose();
 	});
+	useEffect(() => {
+		if (state === "closed") return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				if (!busy) onClose();
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [busy, onClose, state]);
 	const move = async () => {
 		setBusy(true);
 		setError(null);
@@ -428,7 +544,7 @@ function MoveLessonInner({
 				</div>
 				<p className="text-muted-foreground">
 					Its facts leave the current class&apos;s graph (facts another lesson or file also taught stay) and are rebuilt in the new
-					class&apos;s graph. Rebuilding uses your background model.
+					class&apos;s graph. Rebuilding is done by your agent.
 				</p>
 				{error && <div className=" border border-destructive/50 px-3 py-2 text-destructive">{error}</div>}
 				<div className="flex justify-end gap-2">

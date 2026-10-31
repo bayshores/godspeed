@@ -1,26 +1,24 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
-// Subpath, not the package root (speed plan): the root loads every provider.
-import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import type { Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { agentEngine, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { agentEngine, type PiEngine } from "../models.ts";
+import { forgetConversation, labelConversation } from "../agent-bridge.ts";
 import type { VisualResult } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { streamOnce, toolText as textResult } from "./stream-once.ts";
 
 /**
- * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
- * brief, renders it to a PNG with the same rasterizer the transcript
- * will use, LOOKS at the
- * result, and iterates until correct — a direct port of the vault POC's
- * svg-maker doctrine ("the one rule that matters: verify by looking").
+ * The visual-maker sub-agent (docs/vision.md §2.5): authors ONE precise SVG
+ * from a brief, renders it to a PNG with the same rasterizer the transcript
+ * will use, LOOKS at the result, and iterates until correct ("the one rule
+ * that matters: verify by looking").
  *
- * LOOP SHAPE (decided in the W6 brief): hand-rolled with generateText + a
- * messages array, because the loop must feed an IMAGE back to the model after
- * each render. write_svg / render_svg are declared WITHOUT execute — when the
- * model calls them generateText stops with the tool calls, and this loop
- * appends the tool results itself, followed by a user message containing the
- * rendered PNG as a file part ("Here is the current render"). ToolLoopAgent's
- * execute-tool plumbing can't express that image-in-the-loop shape cleanly.
+ * LOOP SHAPE: hand-rolled with streamOnce + a messages array, because the
+ * loop must feed an IMAGE back to the model after each render. The tools
+ * are declared WITHOUT execute: the model call stops with the tool calls,
+ * and this loop appends the tool results itself, followed by a user
+ * message containing the rendered PNG ("Here is the current render"). The
+ * agent loop's execute-tool plumbing can't express that shape cleanly.
  *
  * Doctrine enforcement in code: if the model tries to finish while the
  * current SVG has never been rendered (or changed since its last render), the
@@ -35,20 +33,18 @@ interface VisualMakerInput {
 }
 
 interface VisualMakerOptions {
-	/** Test seam: scripted engine; production uses the visualMaker role. */
+	/** Test seam: scripted engine; production runs on the outside agent. */
 	engine?: PiEngine;
 	headless?: HeadlessApi;
 	/** Max model rounds (write/render cycles + final answer). Default 8. */
 	maxIterations?: number;
 	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
-	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
+	/** Kills the run mid-model-call. */
 	abortSignal?: AbortSignal;
-	/** Money channel: one call per loop iteration (streamSimple), folded
-	 * into JobRecord.usage. */
+	/** Token usage: one call per loop iteration, folded into
+	 * JobRecord.usage. */
 	onUsage?: (usage: Usage) => void;
-	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
-	chatId?: string;
 }
 
 const INSTRUCTIONS = `You are a visual maker — a diagram author + renderer for precise, spatial figures. You
@@ -140,8 +136,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const tools = createVisualTools();
 	const toolDeclarations = Object.values(tools);
 	const engine = opts.engine ?? agentEngine();
-	const reasoning = engine.level;
 	const sessionId = randomUUID();
+	labelConversation(sessionId, `Visual · ${brief.split("\n")[0]}`);
 	const prompt = [
 		"Brief for ONE precise figure (from the teacher, verbatim — it is everything you know):",
 		brief,
@@ -157,18 +153,16 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 
 	try {
 		for (let iteration = 0; iteration < maxIterations; iteration++) {
-			// One model call per iteration (streamSimple, no agent loop — this
-			// loop owns tool execution and the image-in-the-loop injection).
+			// One model call per iteration (no agent loop: this loop owns tool
+			// execution and the image-in-the-loop injection).
 			const result = await streamOnce(
 				engine,
 				INSTRUCTIONS,
 				messages,
 				toolDeclarations,
 				sessionId,
-				reasoning,
 				opts.abortSignal,
 			);
-			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
 			messages = [...messages, result];
 
@@ -247,7 +241,10 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						);
 						continue;
 					}
-					currentSvg = currentSvg.replace(edit.old_text, edit.new_text);
+					// A replacer function inserts new_text as written ("$&", "$$"
+					// in a string replacement would be expanded as patterns).
+					const newText = edit.new_text;
+					currentSvg = currentSvg.replace(edit.old_text, () => newText);
 					opts.onActivity?.("edit_svg: applied");
 					toolResults.push(toolText(call.id, call.name, "OK — replaced 1 occurrence. Call render_svg to look at the edited SVG."));
 				} else if (call.name === "render_svg") {
@@ -289,6 +286,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		return { svg: "", notes: `FAILED: the maker crashed — ${msg}` };
+	} finally {
+		forgetConversation(sessionId);
 	}
 
 	// Iteration limit: deliver the last written SVG only if it was looked at.
@@ -299,48 +298,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 }
 
 function toolText(toolCallId: string, toolName: string, value: string): ToolResultMessage {
-	return {
-		role: "toolResult",
-		toolCallId,
-		toolName,
-		content: [{ type: "text", text: value }],
-		isError: value.startsWith("ERROR:") || value.startsWith("RENDER ERROR"),
-		timestamp: Date.now(),
-	};
-}
-
-/** One raw model call (no agent loop): drain the event stream to the final
- *  AssistantMessage; provider errors and aborts throw so the loop's catch
- *  path keeps its old generateText semantics. */
-async function streamOnce(
-	engine: PiEngine,
-	systemPrompt: string,
-	messages: Message[],
-	tools: Tool[],
-	sessionId: string,
-	reasoning: ThinkingLevel | undefined,
-	abortSignal?: AbortSignal,
-): Promise<AssistantMessage> {
-	// 0.87.1: provider-facing contexts are TranscriptContexts — the prompt
-	// and tool declarations fold into a leading system message.
-	// normalizeContext is the library's only Context→TranscriptContext entry.
-	const stream = engine.streamFn(engine.model, normalizeContext({ systemPrompt, messages, tools }), {
-		sessionId,
-		reasoning: reasoning && reasoning !== "off" ? reasoning : undefined,
-		signal: abortSignal,
-	} as never);
-	for await (const event of stream) {
-		if (event.type === "done") return event.message;
-		if (event.type === "error") {
-			if (event.reason === "aborted") {
-				const err = new Error("aborted");
-				err.name = "AbortError";
-				throw err;
-			}
-			throw new Error(event.error.errorMessage ?? "the model call failed");
-		}
-	}
-	throw new Error("the model stream ended without a result");
+	return textResult(toolCallId, toolName, value, value.startsWith("ERROR:") || value.startsWith("RENDER ERROR"));
 }
 
 /** A 3-line numbered context window around the closest fuzzy match for a

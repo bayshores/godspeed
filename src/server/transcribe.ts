@@ -1,8 +1,7 @@
 /**
- * LOCAL TRANSCRIPTION (classes wave, owner-approved 2026-10-26, Phase 7):
- * recordings (.mp3 .m4a .wav .mp4 .mov) become text on the learner's own
- * computer with whisper.cpp — no API, no cost (owner ruling: the learner
- * installs it with `brew install whisper-cpp ffmpeg`; godspeed finds it).
+ * Local transcription: recordings (.mp3 .m4a .wav .mp4 .mov) become text on
+ * the learner's own computer with whisper.cpp, at no cost. The learner
+ * installs it with `brew install whisper-cpp ffmpeg`; godspeed finds it.
  *
  *   1. ffmpeg converts the recording to 16 kHz mono WAV (whisper's input)
  *   2. whisper-cli writes the transcript (.txt)
@@ -18,10 +17,12 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { PATHS } from "../config.ts";
+import { SPEECH_TOOL_INSTALL } from "../core/contracts.ts";
 
 /** Shown on a file's badge when the programs are missing. */
-const WHISPER_INSTALL_HINT = "Recordings need whisper.cpp and ffmpeg. Run `brew install whisper-cpp ffmpeg`, then retry the file.";
+const WHISPER_INSTALL_HINT = `Recordings need whisper.cpp and ffmpeg. Run \`${SPEECH_TOOL_INSTALL}\`, then retry the file.`;
 
 export class WhisperMissingError extends Error {
 	constructor(public readonly missing: string[]) {
@@ -91,18 +92,11 @@ async function ensureWhisperModel(signal?: AbortSignal): Promise<string> {
 	const response = await fetch(WHISPER_MODEL_URL, { signal });
 	if (!response.ok || !response.body) throw new Error(`Speech model download failed (HTTP ${response.status})`);
 	const tmp = `${file}.tmp-${crypto.randomUUID().slice(0, 8)}`;
-	const out = fs.createWriteStream(tmp);
 	try {
-		for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-			if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", () => r()));
-		}
-		await new Promise<void>((resolve, reject) => {
-			out.once("error", reject);
-			out.end(() => resolve());
-		});
+		// pipeline turns a write error (a full disk) into a rejection instead of a hang.
+		await pipeline(response.body as unknown as AsyncIterable<Uint8Array>, fs.createWriteStream(tmp));
 		fs.renameSync(tmp, file);
 	} catch (err) {
-		out.destroy();
 		fs.rmSync(tmp, { force: true });
 		throw err;
 	}

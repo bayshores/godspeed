@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { splitPages } from "../../core/work-pages.ts";
 import { serverExecute } from "../tool-execute.ts";
 import type TurndownService from "turndown";
 
@@ -10,7 +11,7 @@ import type TurndownService from "turndown";
  *   web_fetch(url) → readable markdown text (Readability + Turndown, Jina
  *                    Reader fallback for JS-rendered pages)
  *
- * Keyless by design: there is no search engine (API keys were removed).
+ * There is no search engine tool.
  *
  * Tool contract: NEVER throw into the agent loop — every failure path
  * returns a clear error STRING as the tool output, so the researcher can
@@ -21,15 +22,11 @@ import type TurndownService from "turndown";
 
 const USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-const FETCH_TIMEOUT_MS = 30_000;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
-/** Keep the researcher's context sane — long pages truncate with a marker. */
-const MAX_CONTENT_CHARS = 40_000;
 const MIN_USEFUL_CONTENT = 200;
 
 /** The page reader (Readability + linkedom + Turndown, ~1 MB of code),
- *  loaded on the first web_fetch (speed plan, 2026-10-27), not at server
- *  start. */
+ *  loaded on the first web_fetch, not at server start. */
 let reader: Promise<{
 	Readability: typeof import("@mozilla/readability").Readability;
 	parseHTML: typeof import("linkedom").parseHTML;
@@ -44,17 +41,20 @@ function loadReader() {
 	return reader;
 }
 
+/** At most one work page: the result comes back to the outside agent inside a work
+ *  item, and every page past the first costs it a read_work call. */
 function truncate(text: string): string {
-	if (text.length <= MAX_CONTENT_CHARS) return text;
-	return `${text.slice(0, MAX_CONTENT_CHARS)}\n\n[Truncated at ${MAX_CONTENT_CHARS} characters]`;
+	const pages = splitPages(text);
+	if (pages.length === 1) return text;
+	return `${pages[0]!}\n\n[Truncated: the page goes on]`;
 }
 
 /** Jina Reader fallback for JS-rendered pages (no deps — plain fetch). */
-async function fetchViaJina(url: string): Promise<string | null> {
+async function fetchViaJina(url: string, signal?: AbortSignal): Promise<string | null> {
 	try {
 		const res = await fetch(`https://r.jina.ai/${url}`, {
 			headers: { Accept: "text/markdown", "X-No-Cache": "true" },
-			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			signal,
 		});
 		if (!res.ok) return null;
 		const content = await res.text();
@@ -79,26 +79,26 @@ async function htmlToMarkdown(html: string): Promise<{ title: string; content: s
 	return { title: article.title ?? "", content: markdown };
 }
 
-async function fetchAndExtract(url: string): Promise<string> {
+/** `signal` is the tool guard's (its timeout or Stop): one deadline for the
+ *  page and the Jina fallback together, and an abandoned fetch is cancelled. */
+async function fetchAndExtract(url: string, signal?: AbortSignal): Promise<string> {
 	const resp = await fetch(url, {
 		headers: {
 			"User-Agent": USER_AGENT,
 			Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 			"Accept-Language": "en-US,en;q=0.9",
 		},
-		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+		signal,
 	});
 	if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
 
-	// Final URL after redirects + status — the researcher's only way to
-	// tell a real page from a 200-served error body (owner-reported
-	// "ill-formed request" case: the SITE answered, we just relayed it).
+	// Final URL after redirects + status: the researcher's only way to
+	// tell a real page from a 200-served error body.
 	const sourceLine = `Source: ${resp.url || url} (HTTP ${resp.status})`;
 
 	const contentType = resp.headers.get("content-type") ?? "";
 	if (contentType.includes("application/pdf")) {
-		// Pointer, not dead-end (researcher PDF wave, 2026-10-07): the
-		// researcher's web_fetch_pdf tool downloads + triages PDFs.
+		// Pointer, not dead-end: web_fetch_pdf downloads + triages PDFs.
 		return `web_fetch: this URL is a PDF document — call web_fetch_pdf on it to download and read it.`;
 	}
 	if (/image\/|audio\/|video\/|zip|octet-stream/.test(contentType)) {
@@ -108,16 +108,17 @@ async function fetchAndExtract(url: string): Promise<string> {
 	if (length > MAX_RESPONSE_BYTES) throw new Error("Response too large");
 
 	const text = await resp.text();
-	if (!contentType.includes("html")) return `${sourceLine}\n\n${truncate(text)}`; // plain text / markdown / code
+	if (!contentType.includes("html")) return truncate(`${sourceLine}\n\n${text}`); // plain text / markdown / code
 
 	const extracted = await htmlToMarkdown(text);
 	if (extracted) {
 		const header = extracted.title ? `# ${extracted.title}\n\n${sourceLine}\n\n---\n\n` : `${sourceLine}\n\n---\n\n`;
-		return header + truncate(extracted.content);
+		return truncate(header + extracted.content);
 	}
 	// Readability failed — likely JS-rendered. Try Jina Reader.
-	const jina = await fetchViaJina(url);
+	const jina = await fetchViaJina(url, signal);
 	if (jina) return truncate(jina);
+	signal?.throwIfAborted(); // say "aborted", not "could not extract"
 	throw new Error("Could not extract readable content (the page may be JavaScript-rendered)");
 }
 
@@ -135,20 +136,17 @@ export const webTools: Record<string, AgentTool<any>> = {
 			"Fetch a web page and extract its readable content as markdown (Readability). " +
 			"Handles HTML pages and plain text; JS-rendered pages fall back to a reader service.",
 		parameters: webFetchInput,
-		execute: serverExecute("web_fetch", webFetchInput, async ({ url }): Promise<string> => {
+		execute: serverExecute("web_fetch", webFetchInput, async ({ url }, { signal }): Promise<string> => {
 			try {
 				const parsed = new URL(url);
-				// URL.protocol carries a TRAILING COLON ("https:", WHATWG) — the
-				// colon-less comparison born from the py-harness port (urlparse's
-				// scheme has NO colon) rejected every valid URL ever fetched
-				// (owner-reported via OpenRouter logs, 2026-10-07).
+				// URL.protocol carries a TRAILING COLON ("https:", WHATWG).
 				if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
 					throw new Error("Only http(s) URLs are supported");
 			} catch {
 				return `web_fetch failed: invalid URL "${url}"`;
 			}
 			try {
-				return await fetchAndExtract(url);
+				return await fetchAndExtract(url, signal);
 			} catch (err) {
 				return `web_fetch failed for ${url}: ${err instanceof Error ? err.message : String(err)}`;
 			}

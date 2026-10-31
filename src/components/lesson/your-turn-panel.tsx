@@ -3,21 +3,25 @@ import { LightbulbIcon } from "lucide-react";
 import { PracticeDock } from "@/components/practice-dock";
 import { QuestionDock, questionKindLabel, type QuestionDockProps } from "@/components/question-dock";
 import { ReadingThinkingField } from "@/components/reading-thinking";
-import type { findPendingToolCall, QuestionAnswerData, QuestionFormDraft } from "@/core";
-import { revealArrival } from "./chat-helpers";
+import type { ChatAttachment, findPendingToolCall, QuestionAnswerData, QuestionFormDraft } from "@/core";
 import { PanelComposer } from "./panel-composer";
-import { ActionBar, KindChip, PanelBody, PanelHeader } from "./panel-parts";
+import { ActionBar, HeaderChip, KindChip, PanelBody, PanelHeader, skipExit } from "./panel-parts";
+import { ResizeHandle, usePaneWidth } from "@/components/ui/resize-handle";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
 
+/** The panel's width beside the reading pane (drag its border line). */
+const PANEL_WIDTH = { initial: 440, min: 340, max: 720 };
+
 /**
- * THE YOUR-TURN PANEL (redesign, lesson layout B): always on the right
+ * THE YOUR-TURN PANEL: always on the right
  * (440px), below the text in narrow windows. What it holds, in order:
  * - a teach-phase check waiting behind "Check your understanding" (the
  *   learner reads first, can note thoughts while reading, then opens it);
  * - a waiting question (QuestionDock);
  * - an active practice problem (PracticeDock);
- * - otherwise the message box (PanelComposer).
+ * - otherwise the message box (PanelComposer), under the last graded
+ *   answer's result.
  * The lesson's stats row sits at the foot of every state.
  */
 export function YourTurnPanel({
@@ -26,11 +30,16 @@ export function YourTurnPanel({
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	onSubmitAnswer,
+	onSkipQuestion,
 	readingThinking,
 	onReadingThinking,
 	practice,
 	practiceNumber,
+	initialPracticeDraft,
+	onSavePracticeDraft,
 	onSubmitThinking,
+	onDiscardProblem,
+	sessionBusy,
 	compacting,
 	composer,
 	stats,
@@ -41,16 +50,25 @@ export function YourTurnPanel({
 	initialQuestionDraft?: QuestionFormDraft;
 	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
+	/** Opens the skip confirm for the waiting question. */
+	onSkipQuestion: () => void;
 	readingThinking: string;
 	onReadingThinking: (v: string) => void;
 	practice: { toolCallId: string; input: unknown } | null;
 	practiceNumber: number | null;
-	onSubmitThinking: (text: string) => void;
+	initialPracticeDraft?: string;
+	onSavePracticeDraft: (thinking: string) => void;
+	onSubmitThinking: (text: string, attachments: ChatAttachment[]) => Promise<boolean>;
+	/** Opens the discard confirm for the active problem. */
+	onDiscardProblem: () => void;
+	/** This view's turn is running: a practice send now would be dropped. */
+	sessionBusy: boolean;
 	compacting: boolean;
 	/** The message-box state's props (everything but the stats footer). */
 	composer: Omit<React.ComponentProps<typeof PanelComposer>, "footer">;
 	stats: React.ReactNode;
 }) {
+	const [width, setWidth] = usePaneWidth("your-turn", PANEL_WIDTH);
 	// The reveal: false until the learner opens the check. Reset during
 	// render when a new question lands — open at once only when it follows
 	// another question (the reading already happened).
@@ -60,13 +78,13 @@ export function YourTurnPanel({
 	if (pendingId !== prevPendingIdRef.current) {
 		const wasQuestion = prevPendingIdRef.current !== null;
 		prevPendingIdRef.current = pendingId;
-		if (pendingId && requiresReveal) setRevealed(revealArrival(wasQuestion).revealed);
+		if (pendingId && requiresReveal) setRevealed(wasQuestion);
 	}
 	const revealPending = pending !== null && requiresReveal && !revealed;
 	const revealRef = useRef(() => setRevealed(true));
 
 	// Enter opens the waiting check from anywhere a typing surface or a
-	// button doesn't own it (owner, keyboard round 2026-10-06).
+	// button doesn't own it.
 	useEffect(() => {
 		if (!revealPending) return;
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -95,10 +113,12 @@ export function YourTurnPanel({
 					<PanelHeader
 						eyebrow="Your turn"
 						right={
-							<KindChip>
-								{label === "Prediction" && <LightbulbIcon aria-hidden className="size-3.5" />}
-								{label}
-							</KindChip>
+							<HeaderChip exit={skipExit(onSkipQuestion)}>
+								<KindChip>
+									{label === "Prediction" && <LightbulbIcon aria-hidden className="size-3.5" />}
+									{label}
+								</KindChip>
+							</HeaderChip>
 						}
 					/>
 					<div className="mt-3 flex min-h-0 flex-1 flex-col">
@@ -118,6 +138,7 @@ export function YourTurnPanel({
 				onSubmit={onSubmitAnswer}
 				initialDraft={initialQuestionDraft}
 				onSaveDraft={onSaveQuestionDraft}
+				onSkip={onSkipQuestion}
 				compactionRunning={compacting}
 				footer={footer}
 			/>
@@ -129,6 +150,10 @@ export function YourTurnPanel({
 				input={practice.input as { statement: string }}
 				number={practiceNumber}
 				onSubmit={onSubmitThinking}
+				initialDraft={initialPracticeDraft}
+				onSaveDraft={onSavePracticeDraft}
+				onDiscard={onDiscardProblem}
+				busy={sessionBusy}
 				compactionRunning={compacting}
 				footer={footer}
 			/>
@@ -141,8 +166,13 @@ export function YourTurnPanel({
 		<aside
 			data-testid="your-turn-panel"
 			data-mode={mode.split(":")[0]}
-			className="flex min-h-0 w-full shrink-0 flex-col border-t border-tone-2 bg-panel max-[1099px]:max-h-[55dvh] max-[1099px]:min-h-[280px] min-[1100px]:w-[440px] min-[1100px]:border-t-0 min-[1100px]:border-l"
+			className="relative flex min-h-0 w-full shrink-0 flex-col border-t border-tone-2 bg-panel max-[1099px]:max-h-[55dvh] max-[1099px]:min-h-[280px] min-[1100px]:w-(--lh-turn-w) min-[1100px]:border-t-0 min-[1100px]:border-l"
+			style={{ "--lh-turn-w": `${width}px` } as React.CSSProperties}
 		>
+			{/* Side by side only: stacked below 1100px, the panel is full width. */}
+			<div className="contents max-[1099px]:hidden">
+				<ResizeHandle paneKey="your-turn" edge="left" width={width} bounds={PANEL_WIDTH} onWidth={setWidth} label="Resize the Your turn panel" />
+			</div>
 			<div key={mode} className={`flex min-h-0 flex-1 flex-col${mode === initialModeRef.current ? "" : " lh-rise"}`}>
 				{body}
 			</div>

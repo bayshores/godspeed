@@ -1,6 +1,7 @@
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
+import type { ChatRecord } from "../core/contracts.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { graphRevision } from "./graph.ts";
 import { graphStoreFor, stores } from "./stores.ts";
@@ -10,11 +11,9 @@ import { discardChatDeliveries } from "./jobs.ts";
 
 /**
  * Server-side chat entries for the transport layer (src/app/api/chats*,
- * src/app/chat/[id]). Today these delegate straight to the ChatStore port; the
- * services stage carves the real orchestration behind this same surface.
+ * src/app/chat/[id]). Most delegate straight to the ChatStore port.
  *
- * deleteChatSession (wave 6, session deletion — the FIRST destructive
- * operation on the graph ledgers) is the one real orchestration here:
+ * deleteChatSession is the one real orchestration here:
  * gates → extraction wind-down → one synchronous deletion block. See
  * core/graph-deletion.ts for the ledger semantics and the atomicity
  * argument.
@@ -44,8 +43,7 @@ type ChatDeleteOutcome =
 	  };
 
 /**
- * Delete a session (owner rulings 2026-09-22/23): gates first, then the
- * purge. The owner-locked choreography:
+ * Delete a session: gates first, then the purge.
  *
  *   1. GATES — a turn in flight or a running background job refuses with
  *      409 (they write the chat record and steer into it; deleting
@@ -66,13 +64,13 @@ type ChatDeleteOutcome =
  *      the wind-down finds the chat gone at its merge and aborts with
  *      nothing merged.
  */
-function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status: 409 }> | null {
+export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status: 409 }> | null {
 	if (isTurnRunning(chatId)) {
 		return {
 			ok: false,
 			status: 409,
 			code: "turn_in_flight",
-			error: "A turn is running in this session — try again when it finishes",
+			error: "A turn is running in this lesson. Try again when it finishes.",
 			jobIds: [],
 		};
 	}
@@ -86,7 +84,7 @@ function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status
 			ok: false,
 			status: 409,
 			code: "jobs_running",
-			error: "Background jobs are still running in this session — try again when they finish",
+			error: "Background jobs are still running in this lesson. Try again when they finish.",
 			jobIds: runningJobs.map((job) => job.id),
 		};
 	}
@@ -94,7 +92,7 @@ function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status
 }
 
 /** Quiesce one lesson before a synchronous graph rewrite (deletion, or a
- *  class move — classes wave 2026-10-26): refuse while a turn or job runs,
+ *  class move): refuse while a turn or job runs,
  *  abort and wait out its extraction. Null = safe to run the sync block
  *  NOW (no await may sit between this and the rewrite). */
 export async function quiesceChatForRewrite(chatId: string): Promise<Extract<ChatDeleteOutcome, { ok: false }> | null> {
@@ -109,7 +107,7 @@ export async function quiesceChatForRewrite(chatId: string): Promise<Extract<Cha
 					ok: false,
 					status: 503,
 					code: "extraction_winding_down",
-					error: "The session's extraction is still winding down — try again in a moment",
+					error: "This lesson is still finishing its graph work. Try again in a moment.",
 				};
 			}
 			await new Promise((resolve) => setTimeout(resolve, WIND_DOWN_POLL_MS));
@@ -124,7 +122,7 @@ export async function quiesceChatForRewrite(chatId: string): Promise<Extract<Cha
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) {
-		return { ok: false, status: 404, code: "not_found", error: "No such session" };
+		return { ok: false, status: 404, code: "not_found", error: "No such lesson" };
 	}
 	const blocker = await quiesceChatForRewrite(chatId);
 	if (blocker) return blocker;
@@ -141,16 +139,12 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision(scope) };
 }
 
-/** One session's coverage read (extraction-UX redesign, owner dispatch
- *  2026-09-24): the chat view's ring meter + popover data, scoped to one
- *  chat (the all-sessions GET died with this redesign — nothing consumed
- *  it once the sidebar and ring read here; the Extract POST stays).
- *  Uncovered stays DERIVED per request (fingerprint the transcript,
- *  diff the coverage ledger — never dual-tracked).
+/** One session's coverage read, for the sidebar menu's coverage block.
+ *  Uncovered stays derived per request (fingerprint the transcript, diff
+ *  the coverage ledger), never tracked twice.
  *
- *  lastFoldedAt: the newest coverage row's fold timestamp — a cheap single
- *  pass over the chat's ledger rows (the ring popover's "last extraction"
- *  line); null before the session's first fold. */
+ *  lastFoldedAt: the newest coverage row's fold timestamp, from one pass
+ *  over the chat's ledger rows; null before the session's first fold. */
 interface SessionCoverage {
 	totalMessages: number;
 	coveredCount: number;
@@ -163,14 +157,12 @@ interface SessionCoverage {
 	lastFoldedAt: string | null;
 }
 
-/** The per-session coverage block (see SessionCoverage). Null when the
- *  chat doesn't exist — callers own the 404. */
-export function sessionCoverage(chatId: string): SessionCoverage | null {
-	const record = stores.chatStore.getChat(chatId);
-	if (!record) return null;
+/** The per-session coverage block (see SessionCoverage), from a record
+ *  the caller already read. */
+export function sessionCoverage(record: ChatRecord): SessionCoverage {
+	const chatId = record.id;
 	const entries = graphStoreFor(record.classId ?? null).readCoverage();
-	// Wave B: the record is native history — coverage reads through the
-	// projection (same view the extraction pipeline folds).
+	// Coverage reads through the same projection the extraction pipeline folds.
 	const cov = coverageOf(record.messages, entries, chatId);
 	let lastFoldedAt: string | null = null;
 	for (const entry of entries) {

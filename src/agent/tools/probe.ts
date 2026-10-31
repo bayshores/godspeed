@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { probeDoneInputSchema, PROBE_DONE_ACK_TEXT } from "../../core/contracts.ts";
-import { danglingQuestionOf, hasProbeDone, type LhMessage } from "../../core/native-messages.ts";
+import { danglingQuestionOf, hasProbeDone } from "../../core/native-messages.ts";
 import type { ChatStore } from "../../core/ports.ts";
 import { buildProbeHandoffSteer, type SteerMessage } from "../../core/contracts.ts";
 
@@ -15,15 +15,8 @@ export interface ProbeDoneContext {
 	deliver: (steer: SteerMessage) => void;
 }
 
-/** Does the transcript already carry a concluded probe (any state)?
- *  Wave B: the native scan (any probe_done tool call, any state) — same
- *  semantics the UIMessage part scan had. */
-function probeConcluded(messages: readonly LhMessage[]): boolean {
-	return hasProbeDone(messages);
-}
-
 /**
- * probe_done — the probe→planning seam (docs/probe-teach-split.md §2).
+ * probe_done — the probe→planning seam.
  *
  * SERVER-SIDE. The prober concludes the probe by authoring the learner
  * assessment (the tool INPUT — it streams to the learner live and is
@@ -35,15 +28,15 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  *     doctrine, same as nodeId validation).
  *   ok:true — the assessment is recorded, and the HANDOFF is queued: a
  *     steer through the wake pipeline that fires the teacher's first turn
- *     (plan authoring) the moment the prober's turn ends. Auto-wake is the
- *     user-decided trigger — the learner experiences assessment → plan as
- *     one continuous flow. CONTEXT-SLIM (owner, context diet 2026-10-09):
+ *     (plan authoring) the moment the prober's turn ends, so the learner
+ *     experiences assessment → plan as one continuous flow. CONTEXT-SLIM:
  *     the call's arguments already carry the assessment (durable, streamed
  *     live), so the agent sees the fixed PROBE_DONE_ACK_TEXT — never an
  *     echo. details = {ok:true} only.
  *
- * The first probe_done in the transcript is also the construction seam:
- * from that message on, every request builds the TEACHER agent.
+ * The first successful probe_done in the transcript is also the
+ * construction seam: from that message on, every request builds the
+ * TEACHER agent. A refusal concludes nothing, so the prober can retry.
  */
 export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<any>> {
 	return {
@@ -73,7 +66,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 							"probe_done only fires with no question outstanding.",
 					};
 				}
-				if (probeConcluded(record.messages)) {
+				if (hasProbeDone(record.messages)) {
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
 				try {
@@ -84,10 +77,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 					// constructs the teacher off the transcript seam) — record the
 					// assessment anyway; the wake is an optimization, not a gate.
 				}
-				// Context diet (owner, 2026-10-09): the assessment lives ONCE — as
-				// this call's arguments. content is the fixed ack (the agent never
-				// sees an echo); details = {ok:true} for the record/UI — the
-				// probe-done card reads the call's input, which it always preferred.
+				// The assessment lives once, as this call's arguments: content is
+				// the fixed ack (no echo for the agent), and the probe-done card
+				// reads the call's input.
 				return {
 					text: PROBE_DONE_ACK_TEXT,
 					details: { ok: true },

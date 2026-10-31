@@ -25,6 +25,7 @@ export function TopicPanel({
 	onSelectTopic,
 	onPractice,
 	practicing,
+	practiceError,
 }: {
 	topic: TopicProgress;
 	topics: readonly TopicProgress[];
@@ -34,6 +35,8 @@ export function TopicPanel({
 	onSelectTopic: (id: string) => void;
 	onPractice: (topicIds: string[]) => void;
 	practicing: boolean;
+	/** Why the last practice didn't start (shown under the button). */
+	practiceError: string | null;
 }) {
 	const byId = useMemo(() => new Map(topics.map((t) => [t.id, t])), [topics]);
 	const { needs, leadsTo } = useMemo(() => neighbors(topic.id, [...links], byId), [topic.id, links, byId]);
@@ -42,7 +45,7 @@ export function TopicPanel({
 	return (
 		<aside data-testid="topic-panel" className="flex h-full w-[400px] shrink-0 flex-col border-l border-tone-2 bg-panel">
 			<div className="min-h-0 flex-1 overflow-y-auto px-6 py-[22px]">
-				<Hint label="Close" binding="escape" side="bottom">
+				<Hint label="Close" side="bottom">
 					<button
 						type="button"
 						data-testid="topic-panel-close"
@@ -76,7 +79,7 @@ export function TopicPanel({
 				<div className="h-1.5" />
 				<FactList key={topic.id} facts={list} />
 			</div>
-			<PracticeBar testid="practice-topic" label="Practice this topic" busy={practicing} onClick={() => onPractice([topic.id])} />
+			<PracticeBar testid="practice-topic" label="Practice this topic" busy={practicing} error={practiceError} onClick={() => onPractice([topic.id])} />
 		</aside>
 	);
 }

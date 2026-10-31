@@ -13,6 +13,7 @@ import {
 	quizInputObject,
 	quizInputProblems,
 } from "../core/question-core.ts";
+import { writeCodeInputProblems, writeCodeInputSchema } from "../core/code-question.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
@@ -30,18 +31,17 @@ import type { GraphStore } from "../core/ports.ts";
 
 
 /**
- * The agent-split tool composition (docs/probe-teach-split.md §1): the
+ * The agent-split tool composition: the
  * PROBER and the TEACHER are different agents with different tool sets.
  * The question tools share a NAME but are genuinely DIFFERENT tools —
  * the prober's quiz has NO nodeId field at all (its declaration is built
  * from quizInputBase; the model's schema never mentions nodeId), the
- * teacher's carries the validated position field.
+ * teacher's carries the validated nodeId.
  *
  * - Question tools (quiz / ask_user_question): CLIENT-ANSWERED. Their
  *   execute validates the authoring refinements (the cross-field rules no
  *   schema carries — quizInputProblems / askOptionProblems; a failure
- *   throws ToolInputError, which pi's loop converts to an error tool
- *   result the model retries on), then returns the synthetic
+ *   returns an error result the model retries on), then returns the synthetic
  *   "question posed" placeholder (questionResult: terminate: true — the
  *   turn ends; the call streams to the browser in `input-available`
  *   state; the learner answers in the dock; the client grades and sends
@@ -56,14 +56,10 @@ import type { GraphStore } from "../core/ports.ts";
  *   only.
  */
 
-/** GLM wobble guard: models sometimes emit
- *  `options` as a JSON-encoded string instead of an array; pi runs this
- *  BEFORE schema validation, so a double-encoded call lands instead of
- *  bouncing back as a validation error + wasted retry turn. NOTE: pi
- *  persists the tool call with its RAW arguments — the client coerces
- *  again in normalizeOptions (question-core), the same parseOptionsIfString.
- *  Anything unparseable passes through untouched: validation then reports
- *  honestly and the agent retries with a real error to learn from. */
+/** Models sometimes emit `options` as a JSON-encoded string instead of an
+ *  array; pi runs this BEFORE schema validation, so a double-encoded call
+ *  lands instead of costing a retry turn. Anything unparseable passes
+ *  through untouched, so validation reports a real error. */
 function prepareQuestionArguments<T extends object>(args: unknown): T {
 	if (args && typeof args === "object" && !Array.isArray(args)) {
 		const o = args as { options?: unknown };
@@ -252,6 +248,26 @@ export const probeExplainTool: AgentTool<typeof explainInputBase> = {
 	},
 };
 
+/** The code question, the same tool in both phases (no plan position):
+ *  open to every quizzing mechanic, since the answer is code, not a pick. */
+export const writeCodeTool: AgentTool<typeof writeCodeInputSchema> = {
+	name: "write_code",
+	label: "write_code",
+	description:
+		"Ask the learner to WRITE CODE. He gets a code editor (line numbers, syntax highlighting) that starts with " +
+		"`starter`, an 'I don't know' choice, and an optional thinking field. The app never runs or grades the code: " +
+		'his answer returns to you as {"kind":"code","code":...,"language":...} (plus dontKnow: true instead of code ' +
+		"when he doesn't know, and thinking when he wrote some), and your next reply grades it. " +
+		"ONE question per turn: call a single write_code, then end your turn. His answer determines the next.",
+	parameters: writeCodeInputSchema,
+	executionMode: "sequential",
+	execute: async (_toolCallId, input) => {
+		const problems = writeCodeInputProblems(input);
+		if (problems.length > 0) return invalidInputResult("write_code", problems);
+		return questionResult();
+	},
+};
+
 /** The prober's registry context: the probe's own needs (probe_done —
  *  ProbeDoneContext) PLUS the job-dispatch wiring, since research + pdf
  *  are in the probe phase's registry too. */
@@ -316,6 +332,7 @@ export function createProberTools(
 			{
 				...quizzing,
 				ask_user_question: askUserQuestionTool,
+				write_code: writeCodeTool,
 				// The learner-filesystem set is always-on: the prober inspects
 				// and LOCATES learner-referenced files while assessing the edge.
 				// Read-only by construction.
@@ -343,7 +360,7 @@ export function createProberTools(
 		});
 }
 
-// ─── the teacher's question tools (quiz carries the position field) ──────────
+// ─── the teacher's question tools (quiz carries nodeId) ──────────────────────
 
 /** The nodeId-against-live-tree check the teacher's quiz chains after the
  *  shared authoring contract. */
@@ -400,17 +417,6 @@ export interface TeacherToolContext extends PlanToolContext {
 	classNote?: ClassToolContext["setNote"];
 }
 
-/**
- * Per-request teacher tool registry: teach questions (validated nodeId) +
- * plan tools + job tools, all closing over the ctx.
- *
- * `enabled` is the resolved settings seam (core/pending.ts EnabledTools —
- * Platform's chat-handler wiring passes it through from settings). Today
- * only the sub-agent tools (research/demo/visual) are user-toggleable, but
- * the filtering is GENERIC: any name explicitly false is dropped, so
- * future toggleables need no change here.
- * Absent/undefined = enabled — tests and old records see today's set.
- */
 /** The quizzing mechanics: `tools.explain === true` in the resolved
  *  settings ⇒ free-recall checks (explain armed, quiz dropped) — anything
  *  else ⇒ multiple choice. Mechanics-managed, NOT individually
@@ -428,6 +434,9 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	return rest;
 }
 
+/** Per-request teacher tool registry: teach questions (validated nodeId) +
+ *  plan tools + job tools, all closing over the ctx. Any tool `enabled`
+ *  sets explicitly false is dropped; absent = enabled. */
 export function createTeacherTools(
 	ctx: TeacherToolContext,
 	enabled?: EnabledTools,
@@ -446,6 +455,7 @@ export function createTeacherTools(
 			{
 			...quizzing,
 			ask_user_question: askUserQuestionTool,
+			write_code: writeCodeTool,
 			// The learner-filesystem set is always-on: the teacher locates and
 			// reads learner-referenced files on its own terms — nothing
 			// auto-injects. Read-only by construction (fs-shared.ts).

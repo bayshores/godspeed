@@ -62,6 +62,14 @@ describe("ClassStore", () => {
 		assert.equal(classStore.updateClass(cls.id, { linkedFolder: null }).linkedFolder, undefined);
 	});
 
+	it("listClassRecords gives the full records in listClasses order", () => {
+		const cls = classStore.createClass({ name: "CSE 12" });
+		classStore.addDeadline(cls.id, { kind: "exam", name: "Midterm", date: "2026-11-05" });
+		const records = classStore.listClassRecords();
+		assert.deepEqual(records.map((r) => r.id), classStore.listClasses().map((c) => c.id));
+		assert.equal(records.find((r) => r.id === cls.id)?.deadlines?.[0]?.name, "Midterm");
+	});
+
 	it("class rules are cleaned on save, and an empty list removes them", () => {
 		const cls = classStore.createClass({ name: "CSE 30" });
 		assert.equal("rules" in cls, false, "no rules, no field");
@@ -278,6 +286,16 @@ describe("deadlines (plan 2026-10-28; exams before that)", () => {
 		const raw = JSON.parse(fs.readFileSync(classFile(cls.id), "utf-8"));
 		fs.writeFileSync(classFile(cls.id), JSON.stringify({ ...raw, signature: { kind: "poem", value: "x" } }));
 		assert.equal(classStore.getClass(cls.id)?.signature, undefined);
+	});
+
+	it("keeps a subject icon; an unknown one on disk reads as none", () => {
+		const cls = classStore.createClass({ name: "BILD 1", icon: "dna" });
+		assert.equal(cls.icon, "dna");
+		assert.equal(classStore.listClasses().find((c) => c.id === cls.id)?.icon, "dna");
+		assert.equal(classStore.updateClass(cls.id, { icon: "brain" }).icon, "brain");
+		const raw = JSON.parse(fs.readFileSync(classFile(cls.id), "utf-8"));
+		fs.writeFileSync(classFile(cls.id), JSON.stringify({ ...raw, icon: "rocket" }));
+		assert.equal(classStore.getClass(cls.id)?.icon, undefined);
 	});
 
 	it("cleans a signature: one line, trimmed, a known kind, at most 60 characters", () => {

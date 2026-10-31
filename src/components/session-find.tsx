@@ -158,13 +158,13 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
 	};
 
-	// The bar fades in and out (motion wave, owner 2026-10-26).
+	// The bar fades in and out.
 	if (!presence.mounted) return null;
 	const buttonClass = "lh-press flex size-7 shrink-0 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 	return (
 		<div
 			role="search"
-			aria-label="Session Find"
+			aria-label="Find in lesson"
 			data-testid="session-find"
 			data-state={presence.state}
 			className="lh-fade lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"
@@ -184,8 +184,8 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			<SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
 			<input
 				ref={inputRef}
-				aria-label="Find in session"
-				placeholder="Find in session…"
+				aria-label="Find in lesson"
+				placeholder="Find in lesson…"
 				value={query}
 				onChange={(event) => setQuery(event.target.value)}
 				spellCheck={false}

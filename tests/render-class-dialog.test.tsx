@@ -31,7 +31,7 @@ Object.assign(globalThis, {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { ClassDialog } = await import("../src/components/class-dialog.tsx");
+const { ClassDialog, MoveLessonDialog } = await import("../src/components/class-dialog.tsx");
 const { ServerEventsProvider } = await import("../src/components/server-events.tsx");
 const { ClassProvider } = await import("../src/components/class-context.tsx");
 
@@ -55,6 +55,10 @@ const RECORD: ClassRecord = {
 
 const calls: { method: string; url: string; body?: unknown }[] = [];
 const originalFetch = globalThis.fetch;
+/** The record the server holds now (an agent may change it mid-test). */
+let served: ClassRecord = RECORD;
+/** The mounted dialog's server event handlers, by event name. */
+const events = new Map<string, (raw: string) => void>();
 function fakeFetch() {
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
@@ -62,7 +66,8 @@ function fakeFetch() {
 		const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 		if (method !== "GET") calls.push({ method, url, body });
 		if (url === "/api/classes") return Response.json({ classes: [{ id: "cls_a", name: "CSE 21" }] });
-		if (url === "/api/classes/cls_a" && method === "GET") return Response.json({ class: RECORD });
+		if (url === "/api/classes/cls_a" && method === "GET") return Response.json({ class: served });
+		if (url === "/api/classes/cls_a" && method === "DELETE") return Response.json({ ok: true, lessonIds: ["l1", "l2"] });
 		if (url === "/api/classes/cls_a/deadlines" && method === "POST")
 			return Response.json({ deadline: { id: "ddl_new", done: false, ...body } }, { status: 201 });
 		return Response.json({ ok: true });
@@ -72,11 +77,11 @@ function fakeFetch() {
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 let closed = 0;
-async function mount(mode: { kind: "create" } | { kind: "edit"; classId: string }) {
+async function mount(mode: { kind: "create" } | { kind: "edit"; classId: string; newDeadline?: boolean }) {
 	host = document.createElement("div");
 	document.body.append(host);
 	root = createRoot(host);
-	const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
+	const connect = () => ({ onEvent: (name: string, cb: (raw: string) => void) => events.set(name, cb), onOpen() {}, close() {} });
 	await act(async () => {
 		root!.render(
 			<ServerEventsProvider connect={connect as never}>
@@ -109,6 +114,15 @@ async function choose(el: HTMLElement | null, value: string) {
 		el.dispatchEvent(new window.Event("change", { bubbles: true }));
 	});
 }
+/** Esc on the document; returns whether something claimed it. */
+async function pressEscape() {
+	const esc = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+	Object.assign(esc, { key: "Escape" });
+	await act(async () => {
+		document.dispatchEvent(esc);
+	});
+	return esc.defaultPrevented;
+}
 /** linkedom's click doesn't flip a checkbox: flip it, then click. */
 async function check(el: HTMLElement | null) {
 	assert.ok(el, "missing checkbox");
@@ -127,6 +141,8 @@ afterEach(async () => {
 	host = undefined;
 	closed = 0;
 	calls.length = 0;
+	served = RECORD;
+	events.clear();
 	globalThis.fetch = originalFetch;
 });
 
@@ -208,7 +224,6 @@ describe("Edit class dialog — deadlines", () => {
 			await new Promise((r) => setTimeout(r, 10));
 		});
 		assert.deepEqual(calls, [
-			{ method: "PUT", url: "/api/classes/cls_a", body: { name: "CSE 21", description: "Discrete math", signature: null, rules: [] } },
 			{ method: "DELETE", url: "/api/classes/cls_a/deadlines/exm_2", body: undefined },
 			{ method: "PUT", url: "/api/classes/cls_a/deadlines/exm_1", body: { time: null, fileIds: ["f1", "f2", "f3"], done: true } },
 			{ method: "PUT", url: "/api/classes/cls_a/deadlines/ddl_3", body: { kind: "quiz", done: false } },
@@ -248,8 +263,99 @@ describe("Edit class dialog — deadlines", () => {
 		assert.deepEqual(calls[0], {
 			method: "PUT",
 			url: "/api/classes/cls_a",
-			body: { name: "CSE 21", description: "Discrete math", signature: { kind: "code", value: "int *p = &x;" }, rules: [] },
+			body: { signature: { kind: "code", value: "int *p = &x;" } },
 		});
+	});
+
+	it("Save writes only the learner's edits, never undoing an agent's change made while the dialog was open", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a" });
+		const [midterm, , final] = RECORD.deadlines!;
+		// The agent moves Midterm 1, removes HW 1, adds Quiz 1 and sets a signature.
+		served = {
+			...RECORD,
+			signature: { kind: "math", value: "n choose k" },
+			deadlines: [{ ...midterm!, date: "2026-10-30" }, final!, { id: "ddl_9", kind: "quiz", name: "Quiz 1", date: "2026-11-05", fileIds: [], done: false }],
+		};
+		assert.ok(events.has("classes-changed"));
+		await act(async () => {
+			events.get("classes-changed")!("{}");
+			await new Promise((r) => setTimeout(r, 20));
+		});
+		// The learner only renames the class.
+		await typeInto(q("class-name"), "CSE 21A");
+		await click(q("class-save"));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.deepEqual(calls, [{ method: "PUT", url: "/api/classes/cls_a", body: { name: "CSE 21A" } }]);
+		assert.equal(closed, 1);
+	});
+
+	it("a deadline an agent removes while the dialog is open leaves it, and Save never adds it back", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a" });
+		const [midterm, hw] = RECORD.deadlines!;
+		served = { ...RECORD, deadlines: [midterm!, hw!] };
+		await act(async () => {
+			events.get("classes-changed")!("{}");
+			await new Promise((r) => setTimeout(r, 20));
+		});
+		assert.equal(q("class-deadline-exm_2"), null, "the Final the learner didn't touch is gone from the list");
+		await click(q("class-save"));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.deepEqual(calls, [], "nothing to write: no POST of the Final, no DELETE");
+		assert.equal(closed, 1);
+	});
+
+	it("an edited deadline an agent removed: Save says so and drops it; a second Save adds nothing", async () => {
+		fakeFetch();
+		const fallback = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/api/classes/cls_a/deadlines/exm_1" && init?.method === "PUT") {
+				calls.push({ method: "PUT", url: String(input), body: JSON.parse(String(init.body)) });
+				return Response.json({ code: "deadline_not_found", error: "No such deadline" }, { status: 404 });
+			}
+			return fallback(input, init);
+		}) as typeof fetch;
+		await mount({ kind: "edit", classId: "cls_a" });
+		await click(q("class-deadline-exm_1"));
+		await typeInto(q("class-deadline-name"), "Midterm A");
+		const [, hw, final] = RECORD.deadlines!;
+		served = { ...RECORD, deadlines: [hw!, final!] };
+		await act(async () => {
+			events.get("classes-changed")!("{}");
+			await new Promise((r) => setTimeout(r, 20));
+		});
+		assert.ok(q("class-deadline-exm_1"), "an edited draft stays until Save");
+		await click(q("class-save"));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.equal(q("class-dialog-error")!.textContent, "Midterm A was removed while you were editing it, so your changes to it weren't saved.");
+		assert.equal(q("class-deadline-exm_1"), null);
+		assert.equal(closed, 0);
+		await click(q("class-save"));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.deepEqual(calls, [{ method: "PUT", url: "/api/classes/cls_a/deadlines/exm_1", body: { name: "Midterm A" } }], "no POST brings it back");
+		assert.equal(closed, 1);
+	});
+
+	it("the icon: pick a subject icon and save it", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a" });
+		assert.equal(q("class-icon-sigma")!.getAttribute("aria-checked"), "false");
+		await click(q("class-icon-sigma"));
+		assert.equal(q("class-icon-sigma")!.getAttribute("aria-checked"), "true");
+		await click(q("class-save"));
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.equal((calls[0] as { body: { icon?: string } }).body.icon, "sigma");
 	});
 
 	it("New class: name and description only", async () => {
@@ -258,6 +364,125 @@ describe("Edit class dialog — deadlines", () => {
 		assert.equal(q("class-dialog")!.getAttribute("aria-label"), "New class");
 		assert.equal(q("class-deadlines"), null);
 		assert.equal(q("class-signature"), null);
+		assert.equal(q("class-icon"), null);
 		assert.equal(q("class-save")!.textContent, "Create class");
+	});
+});
+
+describe("Delete class", () => {
+	it("drops the saved drafts of the class's lessons", async () => {
+		const store = new Map([["lh:lesson-draft:l1", "{}"], ["lh:lesson-draft:l2", "{}"], ["lh:lesson-draft:other", "{}"]]);
+		(globalThis as { localStorage?: unknown }).localStorage = { removeItem: (k: string) => store.delete(k) };
+		try {
+			fakeFetch();
+			await mount({ kind: "edit", classId: "cls_a" });
+			await click(q("class-delete"));
+			await click(q("class-delete-confirm-button"));
+			await act(async () => {
+				await new Promise((r) => setTimeout(r, 10));
+			});
+			assert.equal(`${calls[0]?.method} ${calls[0]?.url}`, "DELETE /api/classes/cls_a");
+			assert.equal(closed, 1);
+			assert.deepEqual([...store.keys()], ["lh:lesson-draft:other"], "another lesson's draft stays");
+		} finally {
+			delete (globalThis as { localStorage?: unknown }).localStorage;
+		}
+	});
+});
+
+describe("Esc on the class dialogs", () => {
+	it("Esc closes the class dialog", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a" });
+		assert.equal(await pressEscape(), true);
+		assert.equal(closed, 1);
+	});
+
+	it("with unsaved changes, Esc and X ask \"Discard your changes?\" first", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a" });
+		await typeInto(q("class-name"), "CSE 21A");
+		assert.equal(await pressEscape(), true);
+		assert.equal(closed, 0);
+		assert.match(q("class-discard-confirm")!.textContent!, /Discard your changes\?/);
+		assert.equal(q("class-save"), null, "the question takes the footer's place");
+		assert.equal(await pressEscape(), true, "Esc on the question keeps editing");
+		assert.equal(q("class-discard-confirm"), null);
+		assert.equal(closed, 0);
+		await click(q("class-dialog-close"));
+		await click(q("class-discard-cancel"));
+		assert.equal(q("class-discard-confirm"), null);
+		assert.equal((q("class-name") as HTMLInputElement).value, "CSE 21A", "Keep editing keeps the edit");
+		await click(q("class-dialog-close"));
+		await click(q("class-discard-confirm-button"));
+		assert.equal(closed, 1);
+		assert.deepEqual(calls, [], "nothing saved");
+	});
+
+	it("a deadline edit counts as a change; an untouched new deadline row doesn't", async () => {
+		fakeFetch();
+		await mount({ kind: "edit", classId: "cls_a", newDeadline: true });
+		assert.ok(q("class-deadline-name"), "Home's Add deadline opens a blank row");
+		await pressEscape();
+		assert.equal(closed, 1, "nothing typed: closes at once");
+		await act(async () => root?.unmount());
+		host?.remove();
+		closed = 0;
+		await mount({ kind: "edit", classId: "cls_a" });
+		await click(q("class-deadline-exm_1"));
+		await check(q("class-deadline-done"));
+		await pressEscape();
+		assert.equal(closed, 0);
+		assert.ok(q("class-discard-confirm"));
+	});
+
+	it("New class asks before throwing away a typed name", async () => {
+		fakeFetch();
+		await mount({ kind: "create" });
+		await typeInto(q("class-name"), "MATH 20C");
+		await click(q("class-dialog-close"));
+		assert.equal(closed, 0);
+		assert.ok(q("class-discard-confirm"));
+	});
+
+	it("while Save runs, Esc is claimed but the dialog stays open and the close button is off", async () => {
+		fakeFetch();
+		const saving = Promise.withResolvers<void>();
+		const fallback = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/api/classes/cls_a" && init?.method === "PUT") await saving.promise;
+			return fallback(input, init);
+		}) as typeof fetch;
+		await mount({ kind: "edit", classId: "cls_a" });
+		await typeInto(q("class-name"), "CSE 21A");
+		await click(q("class-save"));
+		assert.equal(await pressEscape(), true);
+		assert.equal(closed, 0);
+		assert.equal((q("class-dialog-close") as HTMLButtonElement).disabled, true);
+		await act(async () => {
+			saving.resolve();
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		assert.equal(closed, 1);
+	});
+
+	it("Esc closes the Move lesson dialog", async () => {
+		fakeFetch();
+		host = document.createElement("div");
+		document.body.append(host);
+		root = createRoot(host);
+		const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
+		await act(async () => {
+			root!.render(
+				<ServerEventsProvider connect={connect as never}>
+					<ClassProvider initialActive="cls_a">
+						<MoveLessonDialog lesson={{ id: "chat_1", title: "Counting" }} onClose={() => closed++} onMoved={() => {}} />
+					</ClassProvider>
+				</ServerEventsProvider>,
+			);
+		});
+		assert.ok(q("move-lesson-dialog"));
+		assert.equal(await pressEscape(), true);
+		assert.equal(closed, 1);
 	});
 });

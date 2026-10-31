@@ -2,11 +2,18 @@
 /**
  * godspeed MCP connector: a stdio MCP server that forwards every message
  * to the running godspeed app (its /api/mcp endpoint), adding the access
- * token from the app's data folder (found by target.mjs). No
- * dependencies — Node 18+.
+ * token from the app's data folder (found by target.mjs). Tool calls carry
+ * Claude Code's session id, so godspeed sends this session only the
+ * messages it hasn't seen yet. Messages in the 2026-07-28 MCP version get
+ * the headers that version requires. No dependencies — Node 18+.
  */
 import readline from "node:readline";
 import { NO_TOKEN, target } from "./target.mjs";
+
+const agent = process.env.CLAUDE_CODE_SESSION_ID;
+
+/** Request id → the request still waiting for godspeed's answer. */
+const inFlight = new Map();
 
 function send(message) {
 	process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -17,6 +24,18 @@ function replyError(id, text) {
 	send({ jsonrpc: "2.0", id, error: { code: -32000, message: text } });
 }
 
+/** A 2026-07-28 message (its version is in _meta) repeats its version,
+ *  method and tool name in headers; older messages send none. */
+function modernHeaders(message) {
+	const version = message?.params?._meta?.["io.modelcontextprotocol/protocolVersion"];
+	if (typeof version !== "string") return {};
+	return {
+		"mcp-protocol-version": version,
+		"mcp-method": message.method,
+		...(message.method === "tools/call" ? { "mcp-name": message.params.name } : {}),
+	};
+}
+
 async function forward(line) {
 	let message;
 	try {
@@ -24,12 +43,20 @@ async function forward(line) {
 	} catch {
 		return;
 	}
+	// Closing a cancelled call's request makes godspeed stop its wait, so it
+	// doesn't take a work item for an answer nobody reads.
+	if (message?.method === "notifications/cancelled") inFlight.get(message.params?.requestId)?.abort();
+	if (message?.method === "tools/call" && agent) {
+		message.params = { ...message.params, _meta: { ...message.params?._meta, "godspeed/agent": agent } };
+	}
 	const { url, token } = target();
 	if (!token) {
 		replyError(message.id, NO_TOKEN);
 		return;
 	}
-	let res;
+	const controller = new AbortController();
+	if (message.id !== undefined) inFlight.set(message.id, controller);
+	let res, body;
 	try {
 		res = await fetch(url, {
 			method: "POST",
@@ -37,18 +64,24 @@ async function forward(line) {
 				"content-type": "application/json",
 				accept: "application/json, text/event-stream",
 				authorization: `Bearer ${token}`,
+				...modernHeaders(message),
 			},
-			body: line,
+			body: JSON.stringify(message),
+			signal: controller.signal,
 		});
+		body = await res.text();
 	} catch {
-		replyError(message.id, `Can't reach godspeed at ${url}. Is the app open?`);
+		if (!controller.signal.aborted) replyError(message.id, `Can't reach godspeed at ${url}. Is the app open?`);
 		return;
+	} finally {
+		if (inFlight.get(message.id) === controller) inFlight.delete(message.id);
 	}
-	const body = await res.text();
 	if (!res.ok && res.status !== 202) {
 		let detail = body;
 		try {
-			detail = JSON.parse(body).error ?? body;
+			// godspeed's own refusals say { error: "..." }; MCP errors say { error: { message } }.
+			const { error } = JSON.parse(body);
+			detail = error?.message ?? error ?? body;
 		} catch {
 			/* plain text */
 		}

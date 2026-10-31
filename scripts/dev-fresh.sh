@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# THE EXACT NEW-USER SIMULATOR (owner, interlude 2026-09-22): one command,
-# a fresh instance with no sign-ins and zero data — setup stage 1, every
-# launch. The owner's repeatable first-run test bed.
+# THE EXACT NEW-USER SIMULATOR: one command, a fresh instance with zero
+# data — onboarding from the start, every launch. A repeatable first-run
+# test bed.
 #
 #   bash scripts/dev-fresh.sh            # http://localhost:3005
 #   npm run dev:fresh                    # the same, via package.json
@@ -64,12 +64,9 @@ case "$PORT" in
 	;;
 esac
 
+# --keep preserves prior sessions (multi-session testing).
 if [ "$KEEP" != "true" ]; then
 	rm -rf "$DATA_DIR"
-else
-	# --keep preserves prior sessions (multi-session testing); the dir is
-	# still created if this is the first run.
-	:
 fi
 mkdir -p "$DATA_DIR"
 
@@ -79,7 +76,6 @@ export PORT
 echo "── fresh-user instance ─────────────────────────────────"
 echo "  URL      : http://localhost:$PORT"
 echo "  data dir : $DATA_DIR ($( [ "$KEEP" = "true" ] && echo 'kept across runs' || echo 'wiped next launch unless --keep' ))"
-echo "  sign-ins : none (credentials live in the data dir)"
 echo "─────────────────────────────────────────────────────────"
 
 cd "$ROOT"

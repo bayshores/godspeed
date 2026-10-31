@@ -1,5 +1,5 @@
-// POST /api/chats/[id]/steer — the composer's mid-turn steering rail
-// (owner arc 2026-10-03). The learner's message for a RUNNING turn rides
+// POST /api/chats/[id]/steer — the composer's mid-turn steering rail.
+// The learner's message for a RUNNING turn rides
 // pi's steering queue: drained at the next response boundary INSIDE the
 // same run (agent.steer + steeringMode "all"), forwarded verbatim on the
 // live stream (the client upserts the card by the client-minted id), and
@@ -16,9 +16,14 @@ import { getChat, steerLiveChat } from "@/server";
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
 	if (!getChat(id)) return Response.json({ error: "unknown chat" }, { status: 404 });
+	let body: { input?: unknown } | null;
+	try {
+		body = await request.json();
+	} catch {
+		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+	}
 	let input;
 	try {
-		const body = (await request.json()) as { input?: unknown };
 		input = parseUserSteerInput(body?.input);
 	} catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });

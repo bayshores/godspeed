@@ -1,19 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PlusIcon } from "lucide-react";
 import type { ClassSummary, DeadlineProgress } from "@/core";
 import { useClasses } from "@/components/class-context";
 import { ClassDialog, type ClassDialogMode } from "@/components/class-dialog";
+import { LoadFailed } from "@/components/load-failed";
 import { useMinute } from "@/components/countdown";
 import { byDue, longDateLine } from "@/components/deadlines-model";
 import { MenuShell } from "@/components/menu-shell";
+import { useMenuDismiss } from "@/components/use-menu-dismiss";
 import { lessonHref } from "@/components/overview/overview-model";
 import { TopBar } from "@/components/top-bar";
 import { useOpenDeadlines } from "@/components/use-open-deadlines";
 import { ClassBlock } from "./class-block";
 import { ComingUp } from "./coming-up";
+import { classesSettled, classSlot } from "./home-page-model";
 import { useClassesProgress } from "./use-classes-progress";
 
 /**
@@ -26,21 +29,22 @@ export function HomePage() {
 	const router = useRouter();
 	const { classes, loaded, setActive } = useClasses();
 	const shown = useMemo(() => classes.filter((c) => !c.archived), [classes]);
-	const { deadlines, leaving, markDone } = useOpenDeadlines();
-	const progress = useClassesProgress(useMemo(() => shown.map((c) => c.id), [shown]));
+	const { deadlines, error: deadlinesError, leaving, markDone, reload: reloadDeadlines } = useOpenDeadlines();
+	const shownIds = useMemo(() => shown.map((c) => c.id), [shown]);
+	const classesProgress = useClassesProgress(shownIds);
 	// The blocks fill in together the first time; a class added later
 	// shows its own box until its progress arrives.
 	const [blocksReady, setBlocksReady] = useState(false);
-	if (!blocksReady && shown.length > 0 && shown.every((c) => progress.has(c.id))) setBlocksReady(true);
+	if (!blocksReady && shown.length > 0 && classesSettled(shownIds, classesProgress)) setBlocksReady(true);
 	const nowMs = useMinute();
 	const [dialog, setDialog] = useState<ClassDialogMode | null>(null);
 
 	// Each deadline's covers and ready %, from its class's progress.
 	const deadlineProgress = useMemo(() => {
 		const map = new Map<string, DeadlineProgress>();
-		for (const p of progress.values()) for (const d of p.deadlines) map.set(d.id, d);
+		for (const p of classesProgress.progress.values()) for (const d of p.deadlines) map.set(d.id, d);
 		return map;
-	}, [progress]);
+	}, [classesProgress]);
 	const nextDue = useMemo(() => {
 		const map = new Map<string, NonNullable<typeof deadlines>[number]>();
 		for (const d of byDue(deadlines ?? [])) if (!map.has(d.classId) && !leaving.has(d.id)) map.set(d.classId, d);
@@ -57,6 +61,8 @@ export function HomePage() {
 	const onContinue = useCallback((classId: string, chatId: string) => go(classId, lessonHref(chatId)), [go]);
 	const onNewLesson = useCallback((classId: string) => go(classId, "/new"), [go]);
 	const onOpenClass = useCallback((classId: string) => go(classId, "/class"), [go]);
+	const onOpenFiles = useCallback((classId: string) => go(classId, "/class/files"), [go]);
+	const onNewClass = useCallback(() => setDialog({ kind: "create" }), []);
 
 	return (
 		<div data-testid="home-page" className="flex h-full min-h-0 flex-col">
@@ -72,37 +78,49 @@ export function HomePage() {
 							{nowMs !== null ? longDateLine(nowMs) : ""}
 						</p>
 					</header>
-					{nowMs === null || !loaded || deadlines === null ? (
+					{nowMs === null || !loaded || (deadlines === null && deadlinesError === null) ? (
 						<div className="px-[52px]">
 							<LoadingBox height="h-[320px]" />
 						</div>
 					) : (
 						<div className="flex flex-col items-start gap-4 px-[52px] @4xl:flex-row">
 							<div className="w-full min-w-0 flex-1">
-								<ComingUp
-									deadlines={deadlines}
-									progress={deadlineProgress}
-									leaving={leaving}
-									nowMs={nowMs}
-									hasClasses={shown.length > 0}
-									onDone={markDone}
-								/>
+								{deadlines ? (
+									<ComingUp
+										deadlines={deadlines}
+										progress={deadlineProgress}
+										leaving={leaving}
+										nowMs={nowMs}
+										hasClasses={shown.length > 0}
+										onDone={markDone}
+										onNewClass={onNewClass}
+									/>
+								) : (
+									<LoadFailed message="Couldn't load your deadlines." onRetry={() => void reloadDeadlines()} />
+								)}
 							</div>
 							{shown.length > 0 && (
 								<div className="flex w-full flex-col gap-4 @4xl:w-[400px] @4xl:shrink-0">
 									{shown.map((c) => {
-										const p = progress.get(c.id);
-										return blocksReady && p ? (
-											<ClassBlock
-												key={c.id}
-												cls={c}
-												progress={p}
-												nextDue={nextDue.get(c.id) ?? null}
-												nowMs={nowMs}
-												onContinue={onContinue}
-												onNewLesson={onNewLesson}
-												onOpenClass={onOpenClass}
-											/>
+										const slot = classSlot(c.id, classesProgress, blocksReady);
+										const p = classesProgress.progress.get(c.id);
+										if (slot === "block" && p) {
+											return (
+												<ClassBlock
+													key={c.id}
+													cls={c}
+													progress={p}
+													nextDue={nextDue.get(c.id) ?? null}
+													nowMs={nowMs}
+													onContinue={onContinue}
+													onNewLesson={onNewLesson}
+													onOpenClass={onOpenClass}
+													onOpenFiles={onOpenFiles}
+												/>
+											);
+										}
+										return slot === "failed" ? (
+											<LoadFailed key={c.id} message={`Couldn't load ${c.name}.`} onRetry={classesProgress.reload} />
 										) : (
 											<LoadingBox key={c.id} height="h-[222px]" />
 										);
@@ -129,29 +147,8 @@ function LoadingBox({ height }: { height: string }) {
 function AddDeadline({ classes, onPick }: { classes: readonly ClassSummary[]; onPick: (classId: string) => void }) {
 	const [open, setOpen] = useState(false);
 	const anchorRef = useRef<HTMLButtonElement>(null);
-
-	// The menu contract: a pointerdown outside closes it; Esc is claimed.
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (e: PointerEvent) => {
-			const target = e.target as Node;
-			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
-			if (anchorRef.current?.contains(target)) return;
-			setOpen(false);
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.stopPropagation();
-				setOpen(false);
-			}
-		};
-		document.addEventListener("pointerdown", onPointerDown);
-		document.addEventListener("keydown", onKeyDown);
-		return () => {
-			document.removeEventListener("pointerdown", onPointerDown);
-			document.removeEventListener("keydown", onKeyDown);
-		};
-	}, [open]);
+	const close = useCallback(() => setOpen(false), []);
+	useMenuDismiss(open, close, anchorRef);
 
 	const single = classes.length === 1 ? classes[0]! : null;
 	return (
@@ -175,7 +172,7 @@ function AddDeadline({ classes, onPick }: { classes: readonly ClassSummary[]; on
 					testid="home-add-deadline-menu"
 					preferredSide="down"
 					align="right"
-					menuClass="flex w-[236px] flex-col gap-0.5 border border-tone-2 bg-panel p-1.5 shadow-xl"
+					menuClass="lh-glass flex w-[236px] flex-col gap-0.5 p-1.5"
 				>
 					{classes.map((c) => (
 						<button

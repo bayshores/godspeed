@@ -19,16 +19,13 @@
  * from the pipeline's module for the abort route to call.
  */
 
-import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/extraction.ts";
+import { extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction.ts";
 import { chatStore } from "../store/chats.ts";
-import { graphRevision } from "./graph.ts";
 import { agentModel } from "../agent/agent-bridge.ts";
-import { listJobs } from "./jobs.ts";
-import { jobCost } from "./pricing.ts";
+import { listAllJobs } from "./jobs.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
 export { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
-export { chatStore } from "../store/chats.ts";
 
 /** A running sub-agent job, joined with its chat's title for the dock.
  *  contextLimit: the model's
@@ -37,7 +34,6 @@ export { chatStore } from "../store/chats.ts";
  *  model is missing from the catalog (the blob then renders no context
  *  line — never a fake window). */
 interface ActivityJob extends JobRecord {
-	costUsd: number | null;
 	title: string;
 	contextLimit: number | null;
 }
@@ -50,6 +46,7 @@ interface ActivityJob extends JobRecord {
 interface ActivityExtraction {
 	id: string;
 	chatId: string;
+	kind: RunningExtraction["kind"];
 	part?: { i: number; n: number };
 	title: string;
 	phase: ExtractionPhase;
@@ -73,16 +70,11 @@ const FAILED_JOB_WINDOW_MS = 10 * 60_000;
 
 /** The dock's whole world in one payload: every running process, every view.
  *  Jobs are RUNNING-ONLY — finished jobs belong to their chat's transcript;
- *  the blob disappears when the process ends. Costs are joined here through
- *  the server-side Pi pricing adapter; clients never reconstruct rates.
- *  graphRevision (max mtime across the graph data files — see
- *  server/graph.ts) lets any view detect "the graph changed underneath me"
- *  and refetch. Reads never move it. */
+ *  the blob disappears when the process ends. */
 export function activityFeed(now = Date.now()): {
 	jobs: ActivityJob[];
 	extractions: ActivityExtraction[];
 	failed: ActivityFailedJob[];
-	graphRevision: number;
 } {
 	const chats = chatStore.listChats();
 	// Every job runs on the outside agent: one context window.
@@ -90,15 +82,21 @@ export function activityFeed(now = Date.now()): {
 	const agentModelId = `${agentModel().provider}:${agentModel().id}`;
 	const jobs: ActivityJob[] = [];
 	const failed: ActivityFailedJob[] = [];
+	// One read of every job, grouped by lesson; jobs of unlisted lessons stay out.
+	const jobsByChat = new Map<string, JobRecord[]>();
+	for (const job of listAllJobs()) {
+		const group = jobsByChat.get(job.chatId);
+		if (group) group.push(job);
+		else jobsByChat.set(job.chatId, [job]);
+	}
 	for (const chat of chats) {
-		for (const job of listJobs(chat.id)) {
+		for (const job of jobsByChat.get(chat.id) ?? []) {
 			if (job.status === "error" && now - Date.parse(job.updatedAt) < FAILED_JOB_WINDOW_MS) {
 				failed.push({ id: job.id, kind: job.kind, chatId: job.chatId, title: chat.title ?? chat.id, error: job.error?.trim() || "Something went wrong", at: job.updatedAt });
 			}
 			if (job.status === "running") {
 				jobs.push({
 					...job,
-					costUsd: jobCost(job),
 					title: chat.title ?? chat.id,
 					contextLimit: job.usage?.model === agentModelId ? agentWindow : null,
 				});
@@ -108,10 +106,10 @@ export function activityFeed(now = Date.now()): {
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
+		kind: run.kind,
 		part: run.part,
-		// The run's own label never reaches this feed (unlike the graph
-		// status route) — the chat store's title, or the bare id for notes
-		// sources, plus the chunk suffix when the source fanned out.
+		// The run's own label (a notes import's file path), else the chat's
+		// title, else the bare id, plus the chunk suffix when the source fanned out.
 		title:
 			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
@@ -124,6 +122,5 @@ export function activityFeed(now = Date.now()): {
 		jobs,
 		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
 		failed: failed.sort((a, b) => b.at.localeCompare(a.at)),
-		graphRevision: graphRevision(),
 	};
 }

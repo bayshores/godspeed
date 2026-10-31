@@ -3,7 +3,7 @@ import { LightbulbIcon } from "lucide-react";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { ConfidenceMeter } from "@/components/confidence-rail";
-import { ActionBar, FieldLabel, KindChip, PANEL_FIELD, PanelBody, PanelHeader } from "@/components/lesson/panel-parts";
+import { ActionBar, FieldLabel, KindChip, PANEL_FIELD, PanelBody, PanelHeader, HeaderChip, fieldKeys, skipExit } from "@/components/lesson/panel-parts";
 import { cn } from "@/lib/utils";
 import { useSound } from "@/components/sounds";
 import {
@@ -11,7 +11,6 @@ import {
 	buildAnswer,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
 	emptyDockSelection,
 	normalizeOptions,
 	resolveCorrect,
@@ -21,6 +20,8 @@ import {
 	parseAskInput,
 	parseQuizInput,
 	parseExplainInput,
+	parseWriteCodeInput,
+	stepConfidence,
 	toggleOption,
 	toggleOther,
 	type AnswerRequest,
@@ -34,29 +35,34 @@ import {
 	type QuestionMode,
 	type QuizToolInput,
 	type SelectMode,
+	type WriteCodeInput,
 } from "@/core";
+import { CodeQuestion } from "@/components/lesson/code-question";
 
 /**
- * THE QUESTION PANEL (redesign, lesson layout B): a waiting quiz/ask/
+ * THE QUESTION PANEL: a waiting quiz/ask/
  * explain fills the Your-turn panel — "Your turn" with the question's
  * kind, the question, numbered options (keys 1–n, 0 = I don't know), the
  * 5-bar confidence meter (quiz only; ←/→ or click), "Your thinking", and
- * the full-width "Submit answer · Enter" bar.
+ * the full-width "Submit answer" bar.
  *
  * "Your thinking" is the transfer channel of the whole product: never
  * called optional; Enter submits, Shift+Enter is a newline. The ask
  * "Other…" option is an editable row, so picking Other never displaces
- * the thinking.
+ * the thinking. A write_code question has its own form (CodeQuestion).
  */
 
 export interface QuestionDockProps {
-	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall";
+	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall" | "write_code";
 	toolCallId: string;
-	input: QuizToolInput | AskToolInput | ExplainToolInput;
+	input: QuizToolInput | AskToolInput | ExplainToolInput | WriteCodeInput;
 	onSubmit: (output: QuestionAnswerData) => void;
-	/** Restore only this call's unconfirmed submission after recovery. */
+	/** The form as the learner left it (this call's saved draft). */
 	initialDraft?: QuestionFormDraft;
+	/** Called on every change, so the form survives leaving the lesson. */
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
+	/** Opens the skip confirm. */
+	onSkip?: () => void;
 	/** Compaction is running for this chat: the answer would block on the
 	 *  server's compaction gate, so submit waits (the server is the real gate). */
 	compactionRunning?: boolean;
@@ -64,13 +70,14 @@ export interface QuestionDockProps {
 	footer?: React.ReactNode;
 }
 
-/** The kind chip's label. The probe-phase names keep their own labels
- *  (owner 2026-10-09); a predict-type quiz reads "Prediction". */
+/** The kind chip's label. The opening questions read "Warm-up"; a
+ *  predict-type quiz reads "Prediction". */
 export function questionKindLabel(toolName: QuestionDockProps["toolName"], input: unknown): string {
-	if (toolName === "probe") return "Probe";
+	if (toolName === "probe") return "Warm-up";
 	if (toolName === "recall") return "Recall";
 	if (toolName === "quiz") return normalizeQuizType((input as { type?: unknown } | null)?.type) === "predict" ? "Prediction" : "Check";
 	if (toolName === "explain") return "Explain";
+	if (toolName === "write_code") return "Code";
 	return "Question";
 }
 
@@ -82,22 +89,33 @@ export function QuestionDock(props: QuestionDockProps) {
 	// Parse, don't cast: the model authored this input. Anything that slips
 	// past the bridge's validation renders the quiet fallback, never a crash.
 	const parsed =
-		canonical === "quiz" ? parseQuizInput(input) : canonical === "explain" ? parseExplainInput(input) : parseAskInput(input);
+		canonical === "quiz"
+			? parseQuizInput(input)
+			: canonical === "explain"
+				? parseExplainInput(input)
+				: canonical === "write_code"
+					? parseWriteCodeInput(input)
+					: parseAskInput(input);
 	if (!parsed) {
 		return (
-			<PanelBody>
-				<PanelHeader eyebrow="Your turn" />
-				<div data-testid="malformed-question" className="mt-3 bg-tone px-3.5 py-3 text-sm text-ink-2">
-					This question arrived malformed — the transcript keeps the retry.
-				</div>
-			</PanelBody>
+			<div className="flex min-h-0 flex-1 flex-col">
+				<PanelBody>
+					<PanelHeader eyebrow="Your turn" />
+					<div data-testid="malformed-question" className="mt-3 bg-tone px-3.5 py-3 text-sm text-ink-2">
+						This question came through broken. Skip it and the teacher will ask again.
+					</div>
+				</PanelBody>
+				{props.onSkip && <ActionBar testId="skip-question" label="Skip question" onClick={props.onSkip} />}
+			</div>
 		);
 	}
-	return <QuestionDockForm {...props} input={parsed} />;
+	if (canonical === "write_code") return <CodeQuestion {...props} input={parsed as WriteCodeInput} />;
+	return <QuestionDockForm {...props} input={parsed as QuizToolInput | AskToolInput | ExplainToolInput} />;
 }
 
 /** A picked row inverts: ink background, page-colored text. */
 const PICKED_INK = "var(--background)";
+const PICKED_TINT = "color-mix(in srgb, var(--background) 12%, transparent)";
 
 /** Lesson prose at a given size and color (the markdown renderer reads
  *  these variables), for the question and option text. */
@@ -106,8 +124,9 @@ function proseVars(size: number, leading: number, ink?: string): React.CSSProper
 		"--lh-prose-size": `${size}px`,
 		"--lh-prose-leading": `${leading / size}`,
 		...(ink ? { "--lh-ink-body": ink, "--lh-ink-strong": ink, "--lh-ink-italic": ink } : {}),
-		// Bold words' shaded block, made readable on the inverted picked row.
-		...(ink === PICKED_INK ? { "--lh-mark-bg": "color-mix(in srgb, var(--background) 12%, transparent)" } : {}),
+		// Bold words' block and inline code's block, made readable on the
+		// inverted picked row (their dark fills would hide the dark text).
+		...(ink === PICKED_INK ? { "--lh-mark-bg": PICKED_TINT, "--muted": PICKED_TINT } : {}),
 	} as React.CSSProperties;
 }
 
@@ -139,9 +158,10 @@ function QuestionDockForm({
 	onSubmit,
 	initialDraft,
 	onSaveDraft,
+	onSkip,
 	compactionRunning = false,
 	footer,
-}: QuestionDockProps) {
+}: Omit<QuestionDockProps, "input"> & { input: QuizToolInput | AskToolInput | ExplainToolInput }) {
 	const kind = toolQuestionKind(toolName);
 	const play = useSound();
 
@@ -197,9 +217,17 @@ function QuestionDockForm({
 	// window-level Enter) reads these.
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
-	// Confidence: an index into CONFIDENCE_STOPS (level − 1), resting at 3.
-	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	// Confidence: an index into CONFIDENCE_STOPS (level − 1), unset until
+	// the learner picks one.
+	const [confIdx, setConfIdx] = useState<number | undefined>(initialDraft?.confidenceIndex);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
+
+	// Every change is saved, so leaving the lesson keeps the form.
+	const saveDraftRef = useRef(onSaveDraft);
+	saveDraftRef.current = onSaveDraft;
+	useEffect(() => {
+		saveDraftRef.current?.({ selection: sel, thinking, other, text, confidenceIndex: confIdx });
+	}, [sel, thinking, other, text, confIdx]);
 
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
 	const toggleDontKnow = () =>
@@ -218,34 +246,25 @@ function QuestionDockForm({
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
-			// Always sent on quiz answers; buildAnswer drops it on "I don't know".
-			confidence: kind === "quiz" ? CONFIDENCE_STOPS[confIdx] : undefined,
+			// Sent only once picked; buildAnswer drops it on "I don't know".
+			confidence: kind === "quiz" && confIdx !== undefined ? CONFIDENCE_STOPS[confIdx] : undefined,
 		};
-		// Snapshot before the optimistic submission unmounts the form.
-		onSaveDraft?.({
-			selection: { ...sel, selected: new Set(sel.selected) },
-			thinking: thinkingTextRef.current,
-			other,
-			text: answerTextRef.current,
-			confidenceIndex: confIdx,
-		});
 		const answer = buildAnswer(qd, req, toolName);
 		const sound = answerSound(answer);
 		if (sound) play(sound);
 		onSubmit(answer);
 	};
 
-	// Enter submits from anywhere outside a typing surface (owner round 6).
+	// Enter submits from anywhere outside a typing surface.
 	useEnterSubmits(submit);
 
 	const selectOther = () => setSel(toggleOther(selectMode, sel));
 
-	/* ── The keyboard machine (owner rounds 2026-09-17 → redesign) ──
+	/* ── The keyboard machine ──
 	   1–9 pick an option, 0 = "I don't know" (quiz). ↑/↓ walk every row,
 	   clamped at the ends; Space acts on the walked row like a click; Enter
 	   submits once an answer exists. ←/→ move the confidence level. Tab
-	   toggles focus between the rows and the thinking field (Shift+Tab is
-	   the global thinking-level cycle's). Keys typed into a field keep their
+	   from the rows goes to the thinking field. Keys typed into a field keep their
 	   meaning, and modifier combos are never ours. */
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const rootRef = useRef<HTMLFormElement>(null);
@@ -282,7 +301,10 @@ function QuestionDockForm({
 					t.tagName === "TEXTAREA" ||
 					t.isContentEditable);
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
-			if (rowCount > 0 && e.key === "Tab" && !e.shiftKey && !modded) {
+			// Tab is ours only from the rows or nowhere; elsewhere (the thinking
+			// field included) it moves on as usual, so Submit stays reachable.
+			const ownsTab = !t || t === document.body || !!t.closest?.("[data-kbdrow]");
+			if (rowCount > 0 && e.key === "Tab" && !e.shiftKey && !modded && ownsTab) {
 				e.preventDefault();
 				e.stopPropagation();
 				if (t?.closest?.("[data-kbdrow]")) thinkingRef.current?.focus();
@@ -322,7 +344,7 @@ function QuestionDockForm({
 				// Confidence; dead on "I don't know" (nothing is sent).
 				if (kind !== "quiz" || sel.dontKnow) return;
 				e.preventDefault();
-				setConfIdx((i) => Math.min(CONFIDENCE_STOPS.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1))));
+				setConfIdx((i) => stepConfidence(i, e.key === "ArrowRight" ? 1 : -1));
 			} else if (e.key === " ") {
 				if (kbdIdx === null) return; // plain Space keeps scrolling
 				e.preventDefault();
@@ -360,10 +382,12 @@ function QuestionDockForm({
 				<PanelHeader
 					eyebrow="Your turn"
 					right={
-						<KindChip testId="question-kind">
-							{label === "Prediction" && <LightbulbIcon aria-hidden className="size-3.5" />}
-							{label}
-						</KindChip>
+						<HeaderChip exit={skipExit(onSkip)}>
+							<KindChip testId="question-kind">
+								{label === "Prediction" && <LightbulbIcon aria-hidden className="size-3.5" />}
+								{label}
+							</KindChip>
+						</HeaderChip>
 					}
 				/>
 				<div data-session-find-root="" className="mt-3 shrink-0 font-bold text-ink" style={proseVars(18, 25, "var(--foreground)")}>
@@ -374,7 +398,7 @@ function QuestionDockForm({
 						<ToolContentResponse>{qd.context}</ToolContentResponse>
 					</div>
 				)}
-				{qd.mode === "multi-select" && <div className="mt-2 shrink-0 text-[13px] text-ink-3">Select all that apply</div>}
+				{qd.mode === "multi-select" && <div className="mt-2 shrink-0 text-[13px] text-ink-2">Select all that apply</div>}
 
 				{qd.mode !== "text" && (
 					<div className="mt-4 flex shrink-0 flex-col gap-0.5" role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
@@ -478,7 +502,7 @@ function QuestionDockForm({
 				{kind === "quiz" && (
 					<div className="mt-[18px] shrink-0">
 						<ConfidenceMeter
-							level={(confIdx + 1) as ConfidenceLevel}
+							level={confIdx === undefined ? null : ((confIdx + 1) as ConfidenceLevel)}
 							onChange={(level) => setConfIdx(level - 1)}
 							disabled={sel.dontKnow}
 						/>
@@ -519,23 +543,9 @@ function QuestionDockForm({
 			<ActionBar
 				type="submit"
 				testId="question-submit"
-				label={compactionRunning ? "Compacting the lesson…" : "Submit answer"}
+				label={compactionRunning ? "Summarizing the lesson…" : "Submit answer"}
 				disabled={!canSubmit || compactionRunning}
 			/>
 		</form>
 	);
-}
-
-/** The panel fields' keys: Esc stays in the field (it must not abort the
- *  turn); Enter submits, Shift+Enter is a newline, ⌘/Ctrl+Enter submits. */
-function fieldKeys(e: React.KeyboardEvent<HTMLTextAreaElement>, submit: () => void) {
-	if (e.key === "Escape") {
-		e.preventDefault();
-		e.stopPropagation();
-		return;
-	}
-	if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-		e.preventDefault();
-		submit();
-	}
 }

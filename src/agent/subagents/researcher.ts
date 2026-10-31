@@ -5,8 +5,8 @@ import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
 
 /**
- * The researcher sub-agent (vision §2.5): a SEPARATE ToolLoopAgent instance
- * from the teacher — an isolated loop with only web_fetch (+ the PDF
+ * The researcher sub-agent (docs/vision.md §2.5): a SEPARATE agent from
+ * the teacher — an isolated loop with only web_fetch (+ the PDF
  * tools), so raw fetch churn never touches the teacher's context window.
  * There is no search engine: the researcher fetches sources by URL.
  *
@@ -63,7 +63,7 @@ What couldn't be answered. Suggested next steps.`;
 
 interface ResearcherRunOptions {
 	engine?: PiEngine;
-	/** The researcher's PDF dir (PDF wave, 2026-10-07): when present, the
+	/** The researcher's PDF dir: when present, the
 	 *  toolset gains web_fetch_pdf + pdf_info/pdf_extract/pdf_search scoped
 	 *  to this per-job temp dir — PDFs from the web, read page-level. The
 	 *  runner owns its lifecycle (mkdtemp before, rm after). */
@@ -71,8 +71,8 @@ interface ResearcherRunOptions {
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
 	onToolStart?: (toolName: string, args: unknown) => void;
-	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
-	chatId?: string;
+	/** The task's name on outside-agent work items (pi-run taskLabel). */
+	taskLabel?: string;
 }
 
 /**
@@ -84,7 +84,6 @@ export async function runResearcherAgent(prompt: string, opts: ResearcherRunOpti
 	const tools = Object.values(webTools);
 	if (opts.pdfDir) tools.push(...Object.values(createPdfReadTools(opts.pdfDir)));
 	const { text } = await runSubagent(tools, {
-		role: "researcher",
 		prompt,
 		engine: opts.engine,
 		systemPrompt: INSTRUCTIONS,
@@ -92,7 +91,7 @@ export async function runResearcherAgent(prompt: string, opts: ResearcherRunOpti
 		abortSignal: opts.abortSignal,
 		onUsage: opts.onUsage,
 		onToolStart: opts.onToolStart,
-		chatId: opts.chatId,
+		taskLabel: opts.taskLabel,
 	});
 	return text;
 }

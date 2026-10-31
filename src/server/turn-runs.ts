@@ -1,6 +1,5 @@
 /**
- * The running-turn registry (background-turn runner wave, owner ruling
- * 2026-09-25): chatId → the live PiTurnHandle. THE reattach surface —
+ * The running-turn registry: chatId → the live PiTurnHandle. The reattach surface:
  * GET /api/chats/[id]/stream resolves here, and the remote abort
  * (/api/activity/abort, kind "turn") kills through here.
  *
@@ -16,16 +15,10 @@
  * "no running turn" sees durable record truth. Failed settlement also
  * retains its small notice before unregistering, so late attachments do
  * not mistake an unsaved reply for success. The per-chat
- * 409 guard means a chatId can hold at most one handle, and beginTurn's
- * 30-minute TTL bounds the pathological never-settling case the same way
- * it does for the liveness map: if onFinish never fires, the stale entry
- * is overwritten by the next turn's registration (Map.set) and garbage
- * collected — no unbounded leak beyond the same pathology turn-liveness
- * already accepts.
+ * 409 guard means a chatId can hold at most one handle.
  *
- * App-quit mid-turn (the process dying with an un-persisted turn) is the
- * SAME residual as before the wave: the registry is memory-only, the
- * write-ahead record + liveness TTL recovery cover the next mount.
+ * If the app quits mid-turn, the registry is lost (memory only); the
+ * write-ahead record covers the next mount.
  */
 
 import type { PiTurnHandle } from "./pi/ui-stream.ts";

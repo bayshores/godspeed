@@ -1,15 +1,13 @@
 /**
- * Server-side persistence for THE user settings record (settings-storage
- * wave, 2026-09-19): data/settings.json (config.SETTINGS_FILE), under the
+ * Server-side persistence for THE user settings record:
+ * data/settings.json (config.SETTINGS_FILE), under the
  * LH_DATA_DIR seam — read-modify-write, NOT a ledger. Non-secret product
- * preferences only; secrets stay in the subscription credential files.
+ * preferences only.
  *
  * This adapter OWNS the lazy migrations:
- *  1. schema-version bumps (CURRENT_SETTINGS_VERSION) slot in here — the
- *     chain is empty today (v1 is the first shape); pure additions never
+ *  1. schema-version bumps (CURRENT_SETTINGS_VERSION): v1 → v2 moves the
+ *     old summarize threshold default to the new one. Pure additions never
  *     bump, so an up-to-date file is always a no-op pass-through.
- *    (The legacy default-settings.json fold died with the chat section —
- *     per-session models, owner 2026-09-28.)
  *  2. the retired prompt switches (dropPromptSwitches).
  *
  * Everything off disk is sanitized (core/settings.ts) before it reaches a
@@ -19,7 +17,6 @@
  */
 
 import fs from "node:fs";
-import path from "node:path";
 import { SETTINGS_FILE } from "../config.ts";
 import {
 	sanitizeUserSettings,
@@ -27,6 +24,7 @@ import {
 } from "../core/settings.ts";
 import type { SettingsStore } from "../core/ports.ts";
 import { promptOverrides } from "./prompt-overrides.ts";
+import { writeFileAtomic } from "./write-file-atomic.ts";
 
 /** The persisted record, or null when none exists (first boot). Runs the
  *  migration chain on every read — cheap: a no-op file check when current. */
@@ -45,11 +43,21 @@ export function readSettings(): UserSettings | null {
 	}
 	const record = sanitizeUserSettings(parsed);
 	if (!record) return null;
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
-	if (dropPromptSwitches(parsed)) writeSettings(record);
+	// Unknown NEWER versions pass through untouched (the sanitizer preserved unknowns).
+	const upgraded = upgradeToV2(record);
+	if (dropPromptSwitches(parsed) || upgraded) writeSettings(record);
 	return record;
+}
+
+/** v1 → v2: the summarize threshold's default dropped from 150k to 40k tokens, so a
+ *  record still holding the old default takes the new one. True when the file needs
+ *  saving; a bare version bump waits for the next write, so plain reads stay reads. */
+function upgradeToV2(record: UserSettings): boolean {
+	if (record.version >= 2) return false;
+	record.version = 2;
+	if (record.compaction?.thresholdTokens !== 150_000) return false;
+	delete record.compaction.thresholdTokens;
+	return true;
 }
 
 /** Prompt parts used to have an on/off switch; now a saved version is
@@ -69,8 +77,7 @@ function dropPromptSwitches(parsed: unknown): boolean {
 export function writeSettings(raw: unknown): UserSettings {
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
-	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-	fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), "utf-8");
+	writeFileAtomic(SETTINGS_FILE, JSON.stringify(settings, null, "\t"));
 	return settings;
 }
 
