@@ -60,6 +60,7 @@ describe("the folder's files and commands", () => {
 			"cd ~/godspeed && codex -c \"mcp_servers.godspeed.command='node'\" -c \"mcp_servers.godspeed.args=['/Users/me/godspeed/.godspeed/connect.mjs']\" -c mcp_servers.godspeed.tool_timeout_sec=620 -c \"mcp_servers.godspeed.default_tools_approval_mode='approve'\" \"Start teaching\"",
 		);
 		assert.equal(core.copyCommand("claude", "/Volumes/My Drive/gs", "/Users/me", "darwin"), 'cd "/Volumes/My Drive/gs" && claude --settings .godspeed/claude-settings.json "Start teaching"');
+		assert.equal(core.copyCommand("claude", "/Users/me/R&D/gs", "/Users/me", "darwin"), 'cd "/Users/me/R&D/gs" && claude --settings .godspeed/claude-settings.json "Start teaching"');
 		assert.equal(core.copyCommand("claude", "C:\\Users\\me\\godspeed", "C:\\Users\\me", "win32"), 'cd /d "C:\\Users\\me\\godspeed" && claude --settings .godspeed/claude-settings.json "Start teaching"');
 		assert.equal(core.copyCommand("codex", "C:\\Users\\me\\godspeed", "C:\\Users\\me", "win32"), '"C:\\Users\\me\\godspeed\\.godspeed\\start-codex.cmd"');
 	});
@@ -92,6 +93,9 @@ describe("the folder's files and commands", () => {
 
 	it("removes only the old godspeed block from Codex's config", () => {
 		assert.equal(core.withoutOldCodexServer(OLD_CODEX), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "x"\n');
+		const withApprovals = OLD_CODEX.replace("[mcp_servers.other]", '[mcp_servers.godspeed.tools.wait_for_work]\napproval_mode = "approve"\n\n[mcp_servers.other]');
+		assert.equal(core.withoutOldCodexServer(withApprovals), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "x"\n', "its sub-tables go too");
+		assert.equal(core.withoutOldCodexServer(`${OLD_CODEX}\n[mcp_servers.godspeed.env]\nA = "1"\n`), 'model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "x"\n', "even away from the main table");
 		assert.equal(core.withoutOldCodexServer('[mcp_servers.godspeed]\ncommand = "node"\n'), null, "not one godspeed wrote");
 		assert.equal(core.withoutOldCodexServer('model = "gpt-5"\n'), null);
 	});
@@ -175,6 +179,23 @@ describe("writing the folder", () => {
 		assert.equal(server.agentFolderView().folder, other);
 		assert.throws(() => server.setUpAgentFolder("relative/path"), server.AgentFolderError);
 	});
+
+	it("still remembers the folder when the old setup can't be removed", { skip: process.getuid?.() === 0 }, () => {
+		const config = path.join(scratch, "codex", "config.toml");
+		fs.mkdirSync(path.dirname(config), { recursive: true });
+		fs.writeFileSync(config, OLD_CODEX);
+		fs.chmodSync(path.dirname(config), 0o555);
+		const other = path.join(scratch, "home", "Locked", "godspeed");
+		const quiet = console.error;
+		console.error = () => {};
+		try {
+			assert.equal(server.setUpAgentFolder(other).oldSetup.codex, true, "Settings still offers Remove");
+		} finally {
+			console.error = quiet;
+			fs.chmodSync(path.dirname(config), 0o755);
+		}
+		assert.equal(server.agentFolderView().folder, other);
+	});
 });
 
 describe("opening a terminal", () => {
@@ -190,7 +211,7 @@ describe("opening a terminal", () => {
 	it("opens Terminal on a Mac and a new console on Windows", () => {
 		assert.deepEqual(terminal.terminalCandidates("/a/b.command", "darwin"), [["open", ["-a", "Terminal", "/a/b.command"]]]);
 		assert.deepEqual(terminal.terminalCandidates("C:\\a b\\s.cmd", "win32"), [["cmd.exe", ["/c", "start", '""', "cmd.exe", "/k", '"C:\\a b\\s.cmd"']]]);
-		assert.equal(terminal.terminalCandidates("/a/b.sh", "linux")[0]![0], "x-terminal-emulator");
+		assert.deepEqual(terminal.terminalCandidates("/a/b.sh", "linux").map(([command]) => command), ["x-terminal-emulator", "gnome-terminal", "konsole", "ptyxis", "kgx", "xterm"]);
 	});
 });
 

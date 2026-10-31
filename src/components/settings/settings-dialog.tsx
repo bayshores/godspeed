@@ -164,23 +164,25 @@ export function SettingsDialogBody({
 		fetch("/api/settings")
 			.then((r) => (r.ok ? r.json() : null))
 			.then((body: { settings: UserSettings | null } | null) => {
-				const agent = body?.settings?.agent;
-				setRecord((prev) => (prev ? { ...prev, agent } : prev));
+				// A failed read keeps the record: writes rebuild the section from it.
+				const settings = body?.settings;
+				if (!settings) return;
+				setRecord((prev) => (prev ? { ...prev, agent: settings.agent } : prev));
 			})
 			.catch(() => {});
 	});
 
-	// Escape closes the dialog.
+	// Escape closes the dialog, unless a field inside already used it.
 	useEffect(() => {
 		if (state === "closed") return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				// Claimed at the document level so the window's Esc
-				// (abort) does not also act: one Esc, one action.
-				e.preventDefault();
-				e.stopPropagation();
-				onClose();
-			}
+			if (e.key !== "Escape") return;
+			// A tooltip also prevents Escape, so only a field's counts as used.
+			const fieldUsed = e.defaultPrevented && e.target instanceof HTMLInputElement;
+			// Always claimed, so the window's Esc (abort) never also acts.
+			e.preventDefault();
+			e.stopPropagation();
+			if (!fieldUsed) onClose();
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
@@ -213,9 +215,9 @@ export function SettingsDialogBody({
 				setError(`${section}: ${detail.error ?? res.status}`);
 				return;
 			}
-			// Server truth, never the request body: the route may heal what
-			// it stores (orphaned prompt switches), and the writing surface
-			// must show the stored value in this same interaction.
+			// Server truth, never the request body: the route may clean up what
+			// it stores, and the writing surface must show the stored value in
+			// this same interaction.
 			const stored = (
 				(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 			)?.settings;

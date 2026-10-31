@@ -22,7 +22,7 @@ import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { projectView } from "../src/core/view.ts";
 
 /**
- * COMPACTION (owner round 14, 2026-10-05) — the pure core: the cut walk,
+ * COMPACTION — the pure core: the cut walk,
  * the marker, and the ONE model-facing projection (toLlmMessages) that
  * swaps [summary] + [kept tail] for the dropped span.
  *
@@ -62,7 +62,7 @@ const resultFor = (callId: string, text: string): LhMessage & ToolResultMessage 
 
 const big = (id: string, kb = 8): LhMessage => newUserMessage(`${id}: ${"x".repeat(kb * 1024)}`);
 
-// ─── the anchored estimator (pi's law — 2026-10-05 incident fix) ─────────────
+// ─── the anchored estimator (pi's law) ─────────────
 
 describe("estimateContextTokens (usage-anchored, pi's law)", () => {
 	const usageAssistant = (id: string, total: number, trailing = false): LhMessage =>
@@ -281,6 +281,17 @@ describe("toLlmMessages honors the cut", () => {
 		assert.ok(flat.includes("FRESH"));
 		assert.ok(!flat.includes("OLD"), "the superseded marker dropped with its span");
 	});
+
+	it("a reused call id pairs only with a result AFTER it (legacy call_0 ids)", () => {
+		const first = assistantWithCall("a1", "call_0");
+		const second = assistantWithCall("a2", "call_0");
+		const out = toLlmMessages([first, resultFor("call_0", "answered"), second] as never);
+		const results = out.filter((m) => (m as never as { toolCallId?: string }).toolCallId === "call_0");
+		assert.equal(results.length, 2, "the real result plus one synthesis");
+		assert.equal(JSON.stringify(out[1]).includes("answered"), true, "the first call keeps its real result, no synthesis");
+		assert.equal(out.length, 4, "first, its result, second, the second's synthesis");
+		assert.equal((out[3] as never as { toolCallId: string }).toolCallId, "call_0", "the second call gets the interrupted result");
+	});
 });
 
 // ─── the summarizer input ────────────────────────────────────────────────────
@@ -321,7 +332,6 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 				{ id: "b", title: "Beta" },
 			],
 			edges: [{ from: "a", to: "b" }],
-			version: 1,
 		};
 		const text = planTreeToText(tree as never, [])!;
 		assert.ok(text.includes("Alpha (a) — first"));
@@ -330,7 +340,7 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 });
 
 // ---------------------------------------------------------------------------
-// THE VIEW FOLD (owner round 14): two dividers from one marker —
+// THE VIEW FOLD: two dividers from one marker —
 // the minimal moment divider where the user is, the longer cut divider
 // at the kept boundary. Both carry the full summary payload.
 // ---------------------------------------------------------------------------
@@ -370,7 +380,7 @@ describe("projectView compaction dividers", () => {
 });
 
 // ---------------------------------------------------------------------------
-// THE CHROME LAW (the OpenRouter no-tools incident, owner 2026-10-05):
+// THE CHROME LAW (the OpenRouter no-tools incident):
 // pi-agent-core seeds a leading SystemMessage (prompt + tool
 // declarations) at state.messages[0]; the record never persists it. The
 // cut slices the RECORD's history — the chrome carries through ahead of

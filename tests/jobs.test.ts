@@ -41,7 +41,6 @@ import {
 	type ResearchResult,
 	type SteerMessage,
 	type VisualResult,
-	buildProbeHandoffSteer,
 } from "../src/core/contracts.ts";
 import { composeInstructions, createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
@@ -73,7 +72,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { PATHS } from "../src/config.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import { subscribe } from "../src/core/events.ts";
-import type { LhMessage } from "../src/core/native-messages.ts";
+import { newHandoffMessage, type LhMessage } from "../src/core/native-messages.ts";
 import type { SteerInput } from "../src/core/input-events.ts";
 // The agent engine loads on first use in the app; agent-building tests load it up front.
 await (await import("../src/agent/engine-load.ts")).loadAgentCore();
@@ -122,7 +121,7 @@ function trackJob(id: string) {
 	createdJobs.push(id);
 }
 
-/* THE HERMETICITY FENCE (owner round 7, 2026-10-05): the jobs seams are
+/* THE HERMETICITY FENCE: the jobs seams are
  * MODULE-GLOBAL (setJobRespawn / setTurnRunner / the abort registry) and
  * the sweep scans EVERY job in the store. An async test that times out
  * under full-suite load leaves a "running" record and a late wake behind
@@ -197,7 +196,7 @@ function abortableFactory(): FauxResponseStep {
 	return factory as unknown as FauxResponseStep;
 }
 
-/** CONNECTION DIET B (owner, 2026-10-10): the POST acks and closes; drain
+/** CONNECTION DIET B: the POST acks and closes; drain
  *  the turn's wire through the reattach stream instead. */
 async function drainTurn(req: Request, factory: Parameters<typeof handleChatRequest>[1]): Promise<string> {
 	const cloned = req.clone();
@@ -221,7 +220,7 @@ function post(chatId: string, input: unknown): Request {
 	});
 }
 
-/* 30s budget (owner round, 2026-10-05): under the FULL suite's parallel
+/* 30s budget: under the FULL suite's parallel
  * load the event loop starves and an 8s wall-clock budget expired before
  * healthy conditions were ever observed — and a timed-out delivery leaked
  * a late wake into the NEXT test (the respawn hook is module-global),
@@ -274,7 +273,7 @@ describe("job store", () => {
 		assert.equal(jobStore.findJobByToolCallId("chat_storetest", "call-missing"), null);
 	});
 
-	// ── push-architecture S4 (2026-10-02): every WRITE announces on the
+	// ── push-architecture S4: every WRITE announces on the
 	// events channel (notify-after-write); reads stay silent ──
 	it("every mutation emits jobs-changed {chatId}; reads emit nothing", () => {
 		const got: { chatId?: string }[] = [];
@@ -405,7 +404,7 @@ describe("steer helpers (contracts.ts)", () => {
 		assert.equal(steerDelivered([steer], steer.id), true);
 		assert.equal(steerDelivered([steer], "steer_job_z"), false);
 		// the probe handoff shares the id-space contract
-		const handoff = buildProbeHandoffSteer("chat_q");
+		const handoff = newHandoffMessage("chat_q");
 		assert.equal(handoff.id, "steer_probe_chat_q");
 		assert.equal(steerDelivered([handoff], handoff.id), true);
 		assert.equal(steerDelivered([steer], handoff.id), false);
@@ -885,7 +884,7 @@ describe("researcher agent", () => {
 
 /**
  * Pipeline tests drive deliverJobResult with an injected fake turn runner
- * (setTurnRunner) — the real wiring (chat-handler's handleChatRequest
+ * (setTurnRunner) — the real wiring (chat-handler's handleChatInput
  * adapter) never fires here, so no teacher model is touched.
  *
  * Timing: the pump polls at 400ms with a 1.5s grace after the gates open —
@@ -913,7 +912,7 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		// native seam the chat-handler's construction branch keys on) and no
 		// open question.
 		chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
-		const handoff = buildProbeHandoffSteer(chat.id);
+		const handoff = newHandoffMessage(chat.id);
 		let seen: { chatId: string; steers: SteerMessage[] } | undefined;
 		setTurnRunner(async (cid, input) => {
 			seen = { chatId: cid, steers: (input as SteerInput).steers as SteerMessage[] };
@@ -931,7 +930,7 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 	it("a redelivered handoff dedupes via the transcript (idempotent by steer id)", async () => {
 		const chat = chatStore.createChat("Test: handoff idempotent");
 		trackChat(chat.id);
-		const handoff = buildProbeHandoffSteer(chat.id);
+		const handoff = newHandoffMessage(chat.id);
 		// The transcript already carries the steer (a previous wake completed).
 		chatStore.saveMessages(chat.id, [handoff as never]);
 		let fired = 0;
@@ -1027,7 +1026,7 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 			return 200;
 		});
 
-		// The record ends in a DISMISSAL (owner design 2026-10-03): the
+		// The record ends in a DISMISSAL: the
 		// question was skipped via the silent route — no dangling call (the
 		// quiz gate would pass), so ONLY the dismissal pause holds the wake.
 		chatStore.saveMessages(chatId, [
@@ -1173,7 +1172,7 @@ describe("Wave C: live steering handoff + settlement reconciliation", () => {
 		const chat = chatStore.createChat("Test: handoff never live");
 		trackChat(chat.id);
 		chatStore.saveMessages(chat.id, nativeToolMessages("teach me calc", "probe_done", "call-pd", { ok: true }));
-		const handoff = buildProbeHandoffSteer(chat.id);
+		const handoff = newHandoffMessage(chat.id);
 		const { handed, agent } = fakeAgent();
 		const fired: SteerMessage[][] = [];
 		setTurnRunner(async (_cid, input) => {
@@ -1324,7 +1323,7 @@ describe("persistTurn (native history, Wave B)", () => {
 				stopReason: "stop",
 				timestamp: 1,
 			} as never,
-		], false);
+		]);
 		assert.notEqual(stamped[0]!.id, "", "empty id replaced");
 		assert.match(stamped[0]!.id, /^msg_/);
 		assert.equal(stamped[1]!.id, "msg_kept", "server-authored id untouched");
@@ -1356,7 +1355,7 @@ describe("persistTurn (native history, Wave B)", () => {
 				timestamp: 1,
 			} as never,
 		];
-		const stamped = persistTurn(chatStore, chat.id, 1, state, false);
+		const stamped = persistTurn(chatStore, chat.id, 1, state);
 		assert.equal(stamped.length, 1, "only the turn's new tail persists");
 		const record = chatStore.getChat(chat.id)!;
 		assert.equal(record.messages.length, 2, "the base record is untouched — append-only");
@@ -1400,7 +1399,7 @@ describe("persistTurn (native history, Wave B)", () => {
 				isError: true,
 				timestamp: 1,
 			} as never,
-		], false);
+		]);
 		assert.equal(stamped.length, 2, "the clean placeholder is filtered, the errored result stays");
 		const record = chatStore.getChat(chat.id)!;
 		assert.equal(record.messages.length, 2);
@@ -1426,7 +1425,7 @@ describe("prompt composition", () => {
 
 	it("the question principles compose into the teacher prompt; the probe's quick-measurement revision landed", () => {
 		const teacher = composeInstructions("teacher");
-		// the T2a doctrine fragment (user-locked wording 2026-09-15): verbatim presence
+		// the T2a doctrine fragment (user-locked wording): verbatim presence
 		for (const pin of [
 			"Answerable by reasoning from the session",
 			"Never just reciting your words back",
@@ -1450,7 +1449,7 @@ describe("prompt composition", () => {
 		assert.ok(!prober.includes("Question principles"), "the teach-phase fragment never composes into the prober");
 	});
 
-	it("the predict-check cycle composes into the teacher; the craft chunk reaches BOTH agents (owner 2026-10-03)", () => {
+	it("the predict-check cycle composes into the teacher; the craft chunk reaches BOTH agents", () => {
 		const teacher = composeInstructions("teacher");
 		// the cycle doctrine (28-predictions.md) — teacher-only
 		assert.ok(teacher.includes("predict → teach → check"), "the cycle line is in");
@@ -1487,7 +1486,7 @@ describe("prompt composition", () => {
 			assert.ok(instructions.includes("home directory"), `${kind} knows the home-anchored path rule`);
 		}
 		// the agent's OWN fragments compose before the shared appendix
-		// (the reorder's order rule, 2026-09-27: job and method lead)
+		// (job and method lead)
 		const teacher = composeInstructions("teacher");
 		assert.ok(
 			teacher.indexOf("## Learner source files") < teacher.indexOf("## Learner files"),
@@ -1509,7 +1508,7 @@ describe("prompt composition", () => {
 	});
 });
 
-// ─── abort (2026-09 semantics: real kill, cancelled status, teacher told) ───
+// ─── abort (real kill, cancelled status, teacher told) ───
 
 describe("abort (src/server/jobs.ts abortJob)", () => {
 	/** A hanging model whose call never resolves until its abort signal
@@ -1678,7 +1677,7 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 	});
 });
 
-// ─── 7. crash recovery, LIVENESS-GATED (observability-accuracy wave, 2026-09-19) ──
+// ─── 7. crash recovery, LIVENESS-GATED ──
 //
 // The sweep (recoverStaleJobs) keys on the abort registry (subagents/aborts.ts
 // isJobLive), not record age: a "running" record with a live registration
@@ -1712,7 +1711,7 @@ describe("stale-job recovery sweep (liveness-gated)", () => {
 		// alone must NOT trigger recovery anymore.
 		jobStore.updateJob(jobId, { updatedAt: new Date(Date.now() - 30 * 60_000).toISOString() });
 		registerJobAbort(jobId, new AbortController()); // a loop is executing
-		// JURISDICTIONAL (owner round 8, 2026-10-05): the sweep scans the
+		// JURISDICTIONAL: the sweep scans the
 		// SHARED jobs dir — under the full suite, OTHER FILES' processes
 		// legitimately leave running records this sweep may respawn. Only
 		// THIS test's job is this test's business: collect ids, assert ours
@@ -1782,7 +1781,7 @@ describe("job refusal (no engine)", () => {
 
 		const done = jobStore.getJob(job.id)!;
 		// The refusal lands through the SAME convention as every other
-		// failed job (BYOK review fix, Teacher stream 2026-09-22): the kind's
+		// failed job (BYOK review fix, Teacher stream): the kind's
 		// failure result steers the teacher — a dispatched job is never
 		// stranded waiting for a result that will never come — and
 		// finalizeJob flips the record to error after the delivery.
@@ -1798,7 +1797,7 @@ describe("job refusal (no engine)", () => {
 	});
 });
 
-// ─── composer steering (owner arc 2026-10-03): the user-steer registry ──────
+// ─── composer steering: the user-steer registry ──────
 
 describe("composer steering: steerLiveChat + the deliver-or-requeue lifecycle", () => {
 	/** A minimal stand-in for pi's Agent — only steer() is touched. */

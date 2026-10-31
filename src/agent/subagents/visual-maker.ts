@@ -149,6 +149,8 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	let currentSvg: string | null = null;
 	/** The svg shown in the most recent render (null = never rendered). */
 	let renderedSvg: string | null = null;
+	/** The svg in a render the model has actually received. */
+	let lookedSvg: string | null = null;
 	let finalText = "";
 
 	try {
@@ -162,8 +164,10 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				toolDeclarations,
 				sessionId,
 				opts.abortSignal,
+				opts.onUsage,
 			);
-			opts.onUsage?.(result.usage);
+			// Every render already in `messages` was part of that call's input.
+			lookedSvg = renderedSvg;
 			messages = [...messages, result];
 
 			const toolCalls = result.content.filter((c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall");
@@ -182,7 +186,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 						png = await headless.renderSvg(currentSvg);
 					} catch (err) {
 						const msg = err instanceof Error ? err.message : String(err);
-						return { svg: "", notes: `FAILED: rendering the final SVG failed — ${msg}` };
+						return { svg: "", notes: `FAILED: rendering the final SVG failed: ${msg}` };
 					}
 					opts.onActivity?.("render_svg: inspecting final render");
 					renderedSvg = currentSvg;
@@ -285,13 +289,13 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		return { svg: "", notes: `FAILED: the maker crashed — ${msg}` };
+		return { svg: "", notes: `FAILED: the maker crashed: ${msg}` };
 	} finally {
 		forgetConversation(sessionId);
 	}
 
 	// Iteration limit: deliver the last written SVG only if it was looked at.
-	if (currentSvg && renderedSvg === currentSvg) {
+	if (currentSvg && lookedSvg === currentSvg) {
 		return { svg: currentSvg, notes: finalText || "Iteration limit reached — delivering the last verified SVG." };
 	}
 	return { svg: "", notes: `FAILED: iteration limit (${maxIterations}) reached without a verified SVG.` };

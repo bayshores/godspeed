@@ -11,7 +11,7 @@ import { oneLine, RULE_MAX_CHARS, RULES_MAX } from "../core/teaching-areas.ts";
 import { readSavedRules, writeSavedRules } from "../store/agent-rules.ts";
 import { stores } from "./stores.ts";
 
-type RuleOutcome = { ok: true; rule: string; for: string; where: string } | { ok: false; error: string };
+type RuleOutcome = { ok: true; rule: string; for: string; where: string } | { ok: false; error: string; code?: "not_found" | "conflict" };
 
 function className(where: RuleWhere): string | undefined {
 	return "classId" in where ? stores.classStore.getClass(where.classId)?.name : undefined;
@@ -38,9 +38,14 @@ function writeList(where: RuleWhere, rules: string[]): void {
 	stores.settingsStore.writeSettings({ ...record, agent: { ...record.agent, rules: areaRules } });
 }
 
+/** Every mark except the one for `text` at `where`. */
+function others(saved: SavedRule[], where: RuleWhere, text: string): SavedRule[] {
+	return saved.filter((s) => !(s.text === text && sameWhere(s.where, where)));
+}
+
 function unmark(where: RuleWhere, text: string): void {
 	const saved = readSavedRules();
-	const kept = saved.filter((s) => !(s.text === text && sameWhere(s.where, where)));
+	const kept = others(saved, where, text);
 	if (kept.length !== saved.length) writeSavedRules(kept);
 }
 
@@ -59,7 +64,8 @@ export function saveRuleByAgent(text: string, where: RuleWhere, agent?: string):
 		return { ok: false, error: `${saved.where} already has ${RULES_MAX} rules, the most it can hold. Tell the learner, and ask which one to remove in Settings.` };
 	}
 	writeList(where, [...list, rule]);
-	writeSavedRules([...readSavedRules(), { where, text: rule, at: new Date().toISOString() }]);
+	// A stale mark from a rule the learner removed in Settings is replaced, not doubled.
+	writeSavedRules([...others(readSavedRules(), where, rule), { where, text: rule, at: new Date().toISOString() }]);
 	emit("rules-changed", agent ? { saved: { text: rule, where, label: saved.where, agent } } : {});
 	return saved;
 }
@@ -80,8 +86,8 @@ export function editRule(where: RuleWhere, text: string, newText: string): RuleO
 	if (!rule) return { ok: false, error: `A rule is one line of 1 to ${RULE_MAX_CHARS} characters.` };
 	const list = readList(where);
 	const at = list?.indexOf(text) ?? -1;
-	if (!list || at < 0) return { ok: false, error: "That rule was removed." };
-	if (rule !== text && list.includes(rule)) return { ok: false, error: "You already have that rule." };
+	if (!list || at < 0) return { ok: false, error: "That rule was removed.", code: "not_found" };
+	if (rule !== text && list.includes(rule)) return { ok: false, error: "You already have that rule.", code: "conflict" };
 	writeList(where, list.map((r, i) => (i === at ? rule : r)));
 	unmark(where, text);
 	emit("rules-changed", {});

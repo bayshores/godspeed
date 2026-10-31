@@ -1,12 +1,12 @@
 /**
- * Tests for the settings STORE (settings-storage wave, 2026-09-19):
+ * Tests for the settings STORE:
  * src/store/settings.ts — the record's fs adapter. Writes the real repo
  * data/ files (npm test's shared data/, disposable scratch by doctrine)
  * and cleans up after itself; a pre-existing settings.json is snapshotted
  * and restored so the worktree's own dev state survives the run.
  *
  * (The legacy default-settings.json fold and the chat-section facade died
- * with per-session models, owner 2026-09-28 — sessions own their model
+ * with per-session models — sessions own their model
  * from birth, stamped from the strong slot server-side.)
  */
 
@@ -49,7 +49,7 @@ describe("the settings store", () => {
 		assert.deepEqual(out.graph, { enabled: false });
 	});
 
-	it("a chat section on disk is IGNORED — the field died with per-session models (owner, 2026-09-28)", () => {
+	it("a chat section on disk is IGNORED — the field died with per-session models", () => {
 		fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
 		// A fossil `chat` section (the old default-settings record) must not
 		// resurrect through the sanitizer — the key is simply gone.
@@ -89,9 +89,20 @@ describe("the settings store", () => {
 		assert.deepEqual(readSettings()?.compaction, { thresholdTokens: 150_000 });
 	});
 
-	it("corrupt settings.json → null (first-boot semantics), never throws", () => {
-		fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-		fs.writeFileSync(SETTINGS_FILE, "{not json", "utf-8");
-		assert.equal(readSettings(), null);
-	});
+	for (const [label, text] of [["corrupt", "{not json"], ["a non-object", "[]"]] as const) {
+		it(`${label} settings.json → null, never throws, and the original is kept aside`, () => {
+			fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+			fs.writeFileSync(SETTINGS_FILE, text, "utf-8");
+			assert.equal(readSettings(), null);
+			assert.equal(fs.existsSync(SETTINGS_FILE), false, "the next write starts a fresh file");
+			const dir = path.dirname(SETTINGS_FILE);
+			const kept = fs.readdirSync(dir).filter((f) => f.startsWith(`${path.basename(SETTINGS_FILE)}.corrupt-`));
+			try {
+				assert.equal(kept.length, 1);
+				assert.equal(fs.readFileSync(path.join(dir, kept[0]!), "utf-8"), text);
+			} finally {
+				for (const f of kept) fs.rmSync(path.join(dir, f), { force: true });
+			}
+		});
+	}
 });

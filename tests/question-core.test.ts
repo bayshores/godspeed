@@ -20,6 +20,7 @@ import {
 	levelPercent,
 	isCorrect,
 	normalizeOptions,
+	questionKindLabel,
 	quizInputProblems,
 	explainInputBase,
 	explainInputObject,
@@ -49,16 +50,15 @@ const boundaryOk = (schema: TSchema, input: unknown, problems: string[]): boolea
 	Value.Check(schema, input) && problems.length === 0;
 
 describe("the schema's argument order (reasoning before the pick)", () => {
-	// Argument-order ruling (owner, 2026-09-25): the explanation is
+	// Argument-order ruling: the explanation is
 	// reasoning, and reasoning happens BEFORE the answer is chosen — models
 	// emit tool args in schema order, so explanation sits immediately before
 	// correctAnswer. The TypeBox authoring order IS the model-facing JSON
 	// Schema property order, so this pin guards the emission end to end.
 	// All consumers read by key — the order is authoring guidance.
 	it("emits explanation immediately before correctAnswer (both agents' schemas)", () => {
-		// The 2026-09-25 ruling stands for the CONTENT fields (reasoning
-		// before the pick); the 2026-10-09 reorder adds its mirror for the
-		// teach schema — the required pair (`type`, `nodeId`) LEADS the
+		// The CONTENT fields put reasoning before the pick; the
+		// teach schema mirrors it — the required pair (`type`, `nodeId`) LEADS the
 		// object, because glm-5.3 dropped exactly those fields when they
 		// trailed every long content field (the tools_fails_2 drops).
 		// Models emit tool args in schema order: commit to the role and the
@@ -198,7 +198,7 @@ describe("normalizeOptions", () => {
 		assert.throws(() => normalizeOptions([{ label: "a", value: "x" }, { label: "b", value: "x" }]), /duplicate/);
 	});
 
-it("quiz options carry NO description field; ask keeps it (owner nuke, 2026-09-26)", () => {
+it("quiz options carry NO description field; ask keeps it", () => {
 	// The model used quiz option descriptions to telegraph correctness
 	// ("that's not the gradient") in every quiz of the gradient-descent
 	// session — the field is gone from BOTH quiz schemas; ask (ungraded,
@@ -315,14 +315,12 @@ describe("exact answer membership precedes debris cleanup", () => {
 		const resolved = resolveCorrect(parsed.correctAnswer, options);
 		assert.deepEqual(resolved, { indices: [1] });
 		const qd: QuestionData = {
-			id: "calculus-period",
 			kind: "quiz",
 			question: parsed.question,
 			mode: "single-select",
 			options,
 			correctIndices: resolved.indices,
 			explanation: parsed.explanation,
-			createdAt: "2026-10-12T00:00:00Z",
 		};
 		assert.equal(buildAnswer(qd, { values: [correct] }).correct, true);
 		assert.equal(buildAnswer(qd, { values: [input.options[0]!.label] }).correct, false);
@@ -407,7 +405,6 @@ describe("isCorrect", () => {
 
 function quizData(overrides?: Partial<QuestionData>): QuestionData {
 	return {
-		id: "q_test",
 		kind: "quiz",
 		question: "Which planet is closest to the Sun?",
 		mode: "single-select",
@@ -417,13 +414,12 @@ function quizData(overrides?: Partial<QuestionData>): QuestionData {
 		]),
 		correctIndices: [1],
 		explanation: "Mercury orbits closest.",
-		createdAt: "2026-01-01T00:00:00Z",
 		...overrides,
 	};
 }
 
 describe("confidence stops", () => {
-	it("the 1–5 meter saves as 20/40/60/80/100 (redesign, 2026-10-27)", () => {
+	it("the 1–5 meter saves as 20/40/60/80/100", () => {
 		assert.deepEqual(CONFIDENCE_STOPS, [20, 40, 60, 80, 100]);
 		assert.deepEqual(([1, 2, 3, 4, 5] as const).map(levelPercent), [20, 40, 60, 80, 100]);
 	});
@@ -488,7 +484,7 @@ describe("buildAnswer", () => {
 		assert.deepEqual(ad.answers.map((a) => a.value), ["mercury"]);
 	});
 
-	// Confidence (owner, 2026-10-01): the slider's raw probability rides on
+	// Confidence: the slider's raw probability rides on
 	// real quiz answers only — never on "I don't know" (no answer, no
 	// probability), never on ask/explain. Clamped defensively.
 	it("carries confidence on quiz answers and clamps out-of-range values", () => {
@@ -529,7 +525,7 @@ describe("buildAnswer", () => {
 });
 
 
-// ─── compactAnswerForModel (the model-visible diet, owner 2026-10-02) ──────
+// ─── compactAnswerForModel (the model-visible diet) ──────
 
 describe("compactAnswerForModel", () => {
 	it("quiz: the learner's selection, verdict, confidence, note — NOTHING the model authored", () => {
@@ -575,7 +571,7 @@ describe("compactAnswerForModel", () => {
 	});
 });
 
-// ─── dismissedAnswer / toolQuestionKind (ESC-abort dismissal, 2026-10-02) ──
+// ─── dismissedAnswer / toolQuestionKind (ESC-abort dismissal) ──
 
 describe("dismissedAnswer (the ESC-abort record)", () => {
 	it("the minimum honest answer: kind, questionText, dismissed — nothing else claimed", () => {
@@ -652,10 +648,10 @@ describe("dock selection (toggleOption / toggleOther)", () => {
 	});
 });
 
-// ─── the explain tool: free-recall quizzing (owner 2026-09-27) ─────────────
+// ─── the explain tool: free-recall quizzing ─────────────
 
 describe("explainInputBase / explainInputProblems (the commitment contract)", () => {
-	it("has ONE authoring field — no explanation remnant (owner ruling 2026-09-27)", () => {
+	it("has ONE authoring field — no explanation remnant", () => {
 		// The MC quiz's explanation/answer split was quiz baggage: free
 		// recall commits a single correctAnswer, reasoning included.
 		const keys = Object.keys(explainInputBase.properties);
@@ -663,7 +659,7 @@ describe("explainInputBase / explainInputProblems (the commitment contract)", ()
 	});
 
 	it("the teach object LEADS with the required pair (type, nodeId) — base fields follow", () => {
-		// Owner, 2026-10-09: glm-5.3 dropped `type`/`nodeId` when they trailed
+		// glm-5.3 dropped `type`/`nodeId` when they trailed
 		// the content fields — required fields generated FIRST get dropped
 		// least, and the order doubles as the authoring order (role, target,
 		// then the question). Mirrors the quiz reorder (see above).
@@ -681,13 +677,11 @@ describe("explainInputBase / explainInputProblems (the commitment contract)", ()
 
 describe("buildAnswer / formatAnswerMessage: explain", () => {
 	const explainQD = (overrides?: Partial<QuestionData>): QuestionData => ({
-		id: "e1",
 		kind: "explain",
 		question: "Why does the Michelson-Morley null result matter?",
 		mode: "text",
 		options: [],
 		committedAnswer: "It ruled out the luminiferous aether — a stationary aether would produce a fringe shift, none was observed — and set up special relativity.",
-		createdAt: new Date().toISOString(),
 		...overrides,
 	});
 
@@ -720,7 +714,7 @@ describe("buildAnswer / formatAnswerMessage: explain", () => {
 
 });
 
-// ─── the question's role: predict vs check (owner 2026-10-03) ─────────────
+// ─── the question's role: predict vs check ─────────────
 // Teaching units are a predict → teach → check cycle. The teach quiz schema
 // carries a REQUIRED `type` declaring the role; the prober's quiz never does
 // (probing questions are role-less). The reveal law keys off it: only CHECKS
@@ -771,7 +765,7 @@ describe("the quiz role field (predict | check)", () => {
 		assert.equal(questionNeedsReveal("quiz", { type: "predict" }, "probe"), false);
 		assert.equal(questionNeedsReveal("quiz", { type: "check" }, "probe"), false);
 		assert.equal(questionNeedsReveal("ask_user_question", {}, "teach"), false);
-		// Explain joined the law 2026-10-09: teach checks collapse, predictions
+		// Explain follows the same law: teach checks collapse, predictions
 		// don't, old no-type records render check-style — mirroring quiz exactly.
 		assert.equal(questionNeedsReveal("explain", { type: "check" }, "teach"), true);
 		assert.equal(questionNeedsReveal("explain", { type: "predict" }, "teach"), false);
@@ -782,14 +776,12 @@ describe("the quiz role field (predict | check)", () => {
 	function quizQd(): QuestionData {
 		const options = normalizeOptions(valid.options);
 		return {
-			id: "q1",
 			kind: "quiz",
 			question: valid.question,
 			mode: "single-select",
 			options,
 			correctIndices: resolveCorrect(valid.correctAnswer, options).indices,
 			explanation: valid.explanation,
-			createdAt: new Date().toISOString(),
 		};
 	}
 
@@ -818,5 +810,23 @@ describe("the quiz role field (predict | check)", () => {
 	it("the display parse KEEPS the role: quizDisplayInputSchema retains type where the base strips it", () => {
 		const cleaned = Value.Clean(quizDisplayInputSchema, { ...valid }) as Record<string, unknown>;
 		assert.equal(cleaned.type, "check", "role survives the display parse (the dock gates collapse + labels on it)");
+	});
+});
+
+describe("questionKindLabel", () => {
+	it("names each question tool", () => {
+		assert.equal(questionKindLabel("probe", undefined), "Warm-up");
+		assert.equal(questionKindLabel("recall", undefined), "Recall");
+		assert.equal(questionKindLabel("explain", undefined), "Explain");
+		assert.equal(questionKindLabel("write_code", undefined), "Code");
+	});
+	it("a predict quiz is a Prediction, any other quiz a Check", () => {
+		assert.equal(questionKindLabel("quiz", "predict"), "Prediction");
+		assert.equal(questionKindLabel("quiz", "check"), "Check");
+		assert.equal(questionKindLabel("quiz", undefined), "Check");
+	});
+	it("anything else is a Question", () => {
+		assert.equal(questionKindLabel("ask_user_question", undefined), "Question");
+		assert.equal(questionKindLabel("ask", undefined), "Question");
 	});
 });

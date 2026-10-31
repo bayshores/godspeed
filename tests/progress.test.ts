@@ -1,5 +1,5 @@
 /**
- * PROGRESS (redesign plan, owner-approved 2026-10-27): every derived number
+ * PROGRESS: every derived number
  * of the Overview and the topic Graph (core/progress.ts), plus the server
  * assembly behind GET /api/progress. Isolated LH_DATA_DIR for the route.
  */
@@ -345,7 +345,7 @@ describe("progress: deriveProgress", () => {
 // ─── the plan step bar ──────────────────────────────────────────────────────
 
 describe("progress: planStepBar", () => {
-	const tree = { nodes: [{ id: "b", title: "Bayes" }, { id: "a", title: "Priors" }, { id: "c", title: "Posteriors" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }], version: 1 };
+	const tree = { nodes: [{ id: "b", title: "Bayes" }, { id: "a", title: "Priors" }, { id: "c", title: "Posteriors" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] };
 	const part = (type: string, nodeId: string | undefined, output: unknown, toolCallId: string) => ({ type, state: output === undefined ? "input-available" : "output-available", toolCallId, input: nodeId ? { nodeId } : {}, output });
 	const quiz = (ad: Partial<QuestionAnswerData>) => ({ kind: "quiz", questionText: "?", dontKnow: false, answers: [], answeredAt: "", ...ad });
 

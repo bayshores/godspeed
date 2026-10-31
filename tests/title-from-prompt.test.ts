@@ -1,5 +1,5 @@
 /**
- * The auto-title's smart truncation (owner, 2026-10-06): the cut snaps to
+ * The auto-title's smart truncation: the cut snaps to
  * a word boundary at or under TITLE_MAX_CHARS (72); a single word longer
  * than the cap splits at the cap. Pure seam: titleFromPrompt in
  * core/contracts/graph.ts, applied server-side at chat creation (the one
@@ -45,6 +45,18 @@ describe("titleFromPrompt (smart truncation)", () => {
 	it("a single word longer than the cap splits at the cap", () => {
 		const giant = "x".repeat(TITLE_MAX_CHARS + 30);
 		assert.equal(titleFromPrompt(giant), `${"x".repeat(TITLE_MAX_CHARS)}…`);
+	});
+
+	it("a space right at the cap keeps the last whole word", () => {
+		const prompt = `x${"abc ".repeat(18)}more words`; // index TITLE_MAX_CHARS is a space
+		assert.equal(titleFromPrompt(prompt), `${prompt.slice(0, TITLE_MAX_CHARS)}…`);
+	});
+
+	it("one long word never splits a surrogate pair", () => {
+		const out = titleFromPrompt(`a${"😀".repeat(50)}`);
+		const kept = out.slice(0, -1);
+		assert.equal(kept.length, TITLE_MAX_CHARS - 1);
+		assert.doesNotMatch(kept.at(-1)!, /[\uD800-\uDBFF]/);
 	});
 
 	it("the kept title never carries a trailing space", () => {

@@ -9,7 +9,7 @@ import type { TurnUsage } from "../src/core/contracts.ts";
 // The stats bar: folds only (no cost math in the component), the "–"
 // doctrine for absent data, and the outside agent's context budget as the
 // meter's denominator. There is no model control (the outside agent picks
-// its own model — owner, 2026-10-27).
+// its own model).
 
 function step(inputTokens: number, outputTokens: number, over: Record<string, number | undefined> = {}) {
 	return { inputTokens, outputTokens, cacheReadTokens: undefined, cacheWriteTokens: undefined, reasoningTokens: undefined, ...over };
@@ -27,12 +27,9 @@ function turn(over: Partial<TurnUsage> = {}): TurnUsage {
 }
 
 describe("stats bar", () => {
-	it("renders NOTHING on the left when there are no turns yet, and no model control", () => {
+	it("a lesson with no turns yet still shows the summary, and no model control", () => {
 		const html = renderToStaticMarkup(<StatsBar turns={[]} />);
-		assert.match(html, /data-testid="stats-bar"/);
-		assert.ok(!html.includes('data-testid="stats-summary"'), "no summary button pre-chat");
-		assert.ok(!html.includes('data-testid="stats-context"'), "no context figure pre-chat");
-		assert.ok(!html.includes('data-testid="stats-cost"'), "no cost figure pre-chat");
+		assert.match(html, /data-testid="stats-summary"/);
 		assert.ok(!html.includes('data-testid="stats-model"'), "no model control");
 		assert.ok(!html.includes('data-testid="stats-thinking"'), "no thinking control");
 	});
@@ -56,14 +53,14 @@ describe("stats bar", () => {
 		assert.equal(formatContextMeasurement(null, 100_000), "? / 100k");
 		assert.equal(formatContextMeasurement(83_000, 100_000), "83k / 100k");
 		assert.equal(formatContextMeasurement(83_000, null), "83k");
-		const html = renderToStaticMarkup(<StatsBar chatId="fixture" turns={[turn()]} contextTokens={null} />);
+		const html = renderToStaticMarkup(<StatsBar turns={[turn()]} contextTokens={null} />);
 		assert.match(html, /data-testid="stats-context">\? \/ 200k</);
 	});
 });
 
 describe("prettyModel", () => {
 	it("prettyModel strips vendor + date suffix, keeps dashes", () => {
-		assert.equal(prettyModel("z-ai/glm-5.3-flash"), "glm-5.3-flash"); // dashes kept (owner round 5)
+		assert.equal(prettyModel("z-ai/glm-5.3-flash"), "glm-5.3-flash"); // dashes kept
 		assert.equal(prettyModel("qwen/qwen3.8-max-0902"), "qwen3.8-max");
 	});
 

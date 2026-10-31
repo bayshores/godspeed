@@ -14,6 +14,8 @@
 
 import {
 	SETTINGS_SECTIONS,
+	effectiveSettings,
+	queueWaitingFiles,
 	readSettingsRecord,
 	writeSettingsRecord,
 	type SettingsBodyResult,
@@ -39,8 +41,11 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	if (!parsed.ok) {
 		return Response.json({ error: parsed.error }, { status: 400 });
 	}
+	const wasOn = effectiveSettings().graph.enabled;
 	const record = readSettingsRecord() ?? { version: CURRENT_SETTINGS_VERSION };
 	const next = { ...record, [section]: parsed.settings };
 	writeSettingsRecord(next);
+	// Class files saved while the graph was off wait for it to come back on.
+	if (section === "graph" && !wasOn && effectiveSettings().graph.enabled) queueWaitingFiles();
 	return Response.json({ settings: next });
 }

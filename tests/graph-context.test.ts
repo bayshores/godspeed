@@ -1,5 +1,5 @@
 /**
- * THE GRAPH-CONTEXT MARKER (owner, 2026-10-04 late): a session started
+ * THE GRAPH-CONTEXT MARKER: a session started
  * with map picks gets its context as a SEPARATE custom message BEFORE
  * the learner's first user message — the picked propositions plus the
  * reasoning chains among them (formatChainLine lines), no more seed
@@ -49,7 +49,7 @@ describe("newGraphContextMessage", () => {
 		const m = newGraphContextMessage(PICKS, ["Modus ponens → Soundness"]);
 		assert.equal(m.customType, "graph-context");
 		assert.match(m.content, /\[Session context\] — picked from the learner's knowledge map/);
-		// IDS FIRST (owner round 9): every pick carries its id — the problem
+		// IDS FIRST: every pick carries its id — the problem
 		// tool's target field references these; names alone no longer.
 		assert.ok(m.content.includes(`- [${PICKS[0]!.id}] Modus ponens: If P implies Q and P holds, Q holds.`));
 		assert.ok(m.content.includes("Reasoning chains among them"));
@@ -83,7 +83,7 @@ describe("newGraphContextMessage", () => {
 	});
 });
 
-// ── the first-send gate (the dead first turn, owner report 2026-10-04) ──────
+// ── the first-send gate (the dead first turn) ──────
 
 describe("initialPromptOwed", () => {
 	it("a marker-only record still owes the prompt — scaffolding is not conversation", () => {
@@ -138,6 +138,30 @@ describe("POST /api/chats — graphContext becomes message[0]", () => {
 		assert.ok(m.content.includes("- [n_a] Modus ponens: If P implies Q and P holds, Q holds."));
 		// the chain AMONG the picks rides the marker (formatChainLine shape — names)
 		assert.ok(m.content.includes("- Modus ponens → Soundness"));
+	});
+
+	it("a chain asserted by two chats is listed once", async () => {
+		const node = (id: string, name: string) => ({
+			id, name, statement: `${name}.`, aliases: [] as string[], createdAt: "2026-10-01T00:00:00.000Z", provenance: [],
+		});
+		graphStore.appendNode(node("n_p1", "Premise one"));
+		graphStore.appendNode(node("n_p2", "Premise two"));
+		graphStore.appendNode(node("n_c", "Conclusion"));
+		for (const chatId of ["chat_a", "chat_b"]) {
+			graphStore.appendChain({
+				id: "arg_twice", premises: ["n_p1", "n_p2"], conclusion: "n_c",
+				provenance: [{ chatId, messageId: "m1" }], createdAt: "2026-10-01T00:00:00.000Z",
+			});
+		}
+		const propositions = ["n_p1", "n_p2", "n_c"].map((id) => ({ id, name: id, statement: id }));
+		const res = await POST(new Request("http://test/api/chats", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "t", kind: "practice", graphContext: { propositions } }),
+		}));
+		const { id } = (await res.json()) as { id: string };
+		const m = chatStore.getChat(id)!.messages[0] as { content: string };
+		assert.equal(m.content.split("Premise one, Premise two → Conclusion").length - 1, 1);
 	});
 
 	it("no picks (or malformed) → no marker, an empty record as before", async () => {

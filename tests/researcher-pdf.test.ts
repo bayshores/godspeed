@@ -1,5 +1,5 @@
 /**
- * Researcher PDF capability (PDF wave, 2026-10-07, design B): web_fetch_pdf
+ * Researcher PDF capability (design B): web_fetch_pdf
  * downloads a PDF into a per-job temp dir and returns the triage summary;
  * pdf_info/pdf_extract/pdf_search read it page-level, ALL scoped to the dir
  * (the researcher's filesystem ends at the temp wall). web_fetch gained the
@@ -140,6 +140,18 @@ describe("researcher pdf tools — download + triage", () => {
 		}
 		const ftp = asText(await tools.web_fetch_pdf!.execute!("t6", { url: "ftp://example.com/x.pdf" }));
 		assert.match(ftp, /invalid URL/);
+	});
+
+	it("web_fetch points a .pdf URL served as octet-stream to web_fetch_pdf", async () => {
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response("%PDF-1.4", { headers: { "content-type": "application/octet-stream" } })) as typeof fetch;
+		try {
+			const out = asText(await webTools.web_fetch!.execute!("t9", { url: "https://example.edu/notes/lecture5.pdf" }));
+			assert.match(out, /call web_fetch_pdf/);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 
 	it("web_fetch_pdf and web_fetch hand the tool's own signal to fetch, so Stop cancels the download", async () => {
