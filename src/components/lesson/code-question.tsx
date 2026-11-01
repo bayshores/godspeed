@@ -4,7 +4,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { cn } from "@/lib/utils";
 import { buildCodeAnswer, codeLanguage, type QuestionAnswerData, type QuestionFormDraft, type WriteCodeInput } from "@/core";
 import { CodeEditor } from "./code-editor";
-import { ActionBar, FieldLabel, KindChip, PANEL_FIELD, PanelBody, PanelHeader, HeaderChip, fieldKeys, skipExit } from "./panel-parts";
+import { ActionBar, FieldLabel, KindChip, PANEL_FIELD, PanelBody, PanelHeader, HeaderChip, fieldKeys, skipExit, turnEyebrow } from "./panel-parts";
 
 /** The task in lesson prose, 18px in the full text color (the question
  *  panel's size). */
@@ -30,6 +30,8 @@ export function CodeQuestion({
 	onSaveDraft,
 	onSkip,
 	compactionRunning = false,
+	busy = false,
+	waitingForAgent = false,
 	footer,
 }: {
 	toolName: string;
@@ -41,6 +43,8 @@ export function CodeQuestion({
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
 	onSkip?: () => void;
 	compactionRunning?: boolean;
+	busy?: boolean;
+	waitingForAgent?: boolean;
 	footer?: React.ReactNode;
 }) {
 	const language = codeLanguage(input.language);
@@ -59,7 +63,7 @@ export function CodeQuestion({
 	}, [code, dontKnow, thinking, starter]);
 
 	const submit = () => {
-		if (!canSubmit || compactionRunning) return;
+		if (!canSubmit || compactionRunning || busy) return;
 		onSubmit(buildCodeAnswer(input, { code, dontKnow, thinking }, toolName));
 	};
 	// Enter outside the editor and the fields submits, like every question.
@@ -77,7 +81,7 @@ export function CodeQuestion({
 		>
 			<PanelBody>
 				<PanelHeader
-					eyebrow="Your turn"
+					eyebrow={turnEyebrow(busy, waitingForAgent)}
 					right={
 						<HeaderChip exit={skipExit(onSkip)}>
 							<KindChip testId="question-kind">Code</KindChip>
@@ -129,7 +133,7 @@ export function CodeQuestion({
 				type="submit"
 				testId="question-submit"
 				label={compactionRunning ? "Summarizing the lesson…" : "Submit answer"}
-				disabled={!canSubmit || compactionRunning}
+				disabled={!canSubmit || compactionRunning || busy}
 			/>
 		</form>
 	);

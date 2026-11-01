@@ -9,8 +9,8 @@
  * teaching sessions already have their own observability, so in-flight
  * teacher turns are deliberately NOT in the feed. /api/jobs stays
  * chat-scoped: it is the transcript
- * machinery's poll and carries turnInFlight for the re-attach seam
- * (chat-transport); the dock is a different consumer with a different
+ * machinery's poll and carries turnInFlight for the re-attach seam; the
+ * dock is a different consumer with a different
  * shape, served here. Single sources of truth are unchanged: the job
  * store and the pipeline registry — this file only composes them.
  *
@@ -19,13 +19,13 @@
  * from the pipeline's module for the abort route to call.
  */
 
-import { extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction.ts";
+import { extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction-runs.ts";
 import { chatStore } from "../store/chats.ts";
 import { agentModel } from "../agent/agent-bridge.ts";
 import { listAllJobs } from "./jobs.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
-export { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
+export { abortExtraction, extractionStatuses } from "../agent/subagents/extraction-runs.ts";
 
 /** A running sub-agent job, joined with its chat's title for the dock.
  *  contextLimit: the model's
@@ -71,11 +71,12 @@ const FAILED_JOB_WINDOW_MS = 10 * 60_000;
 /** The dock's whole world in one payload: every running process, every view.
  *  Jobs are RUNNING-ONLY — finished jobs belong to their chat's transcript;
  *  the blob disappears when the process ends. */
-export function activityFeed(now = Date.now()): {
+export function activityFeed(): {
 	jobs: ActivityJob[];
 	extractions: ActivityExtraction[];
 	failed: ActivityFailedJob[];
 } {
+	const now = Date.now();
 	const chats = chatStore.listChats();
 	// Every job runs on the outside agent: one context window.
 	const agentWindow = agentModel().contextWindow;
@@ -103,6 +104,8 @@ export function activityFeed(now = Date.now()): {
 			}
 		}
 	}
+	// Titles come from the cached summaries: a record read parses the whole transcript.
+	const titles = new Map(chats.map((chat) => [chat.id, chat.title]));
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
@@ -111,7 +114,7 @@ export function activityFeed(now = Date.now()): {
 		// The run's own label (a notes import's file path), else the chat's
 		// title, else the bare id, plus the chunk suffix when the source fanned out.
 		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
+			(run.label ?? titles.get(run.chatId) ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,

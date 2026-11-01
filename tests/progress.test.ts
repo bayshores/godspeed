@@ -121,8 +121,8 @@ const payload = () =>
 			{ id: "exm_mid", kind: "exam", name: "Midterm", date: "2026-11-05", fileIds: ["fB"], done: false },
 		],
 		lessons: [
-			{ id: "c1", title: "Counting", updatedAt: "2026-10-20T05:00:00.000Z", messages: C1 },
-			{ id: "c2", title: "Practice", kind: "practice", updatedAt: "2026-10-21T05:00:00.000Z", messages: C2 },
+			{ id: "c1", title: "Counting", updatedAt: "2026-10-20T05:00:00.000Z", answers: P.collectAnswers("c1", C1) },
+			{ id: "c2", title: "Practice", kind: "practice", updatedAt: "2026-10-21T05:00:00.000Z", answers: P.collectAnswers("c2", C2) },
 		],
 	});
 
@@ -342,31 +342,6 @@ describe("progress: deriveProgress", () => {
 	});
 });
 
-// ─── the plan step bar ──────────────────────────────────────────────────────
-
-describe("progress: planStepBar", () => {
-	const tree = { nodes: [{ id: "b", title: "Bayes" }, { id: "a", title: "Priors" }, { id: "c", title: "Posteriors" }], edges: [{ from: "a", to: "b" }, { from: "b", to: "c" }] };
-	const part = (type: string, nodeId: string | undefined, output: unknown, toolCallId: string) => ({ type, state: output === undefined ? "input-available" : "output-available", toolCallId, input: nodeId ? { nodeId } : {}, output });
-	const quiz = (ad: Partial<QuestionAnswerData>) => ({ kind: "quiz", questionText: "?", dontKnow: false, answers: [], answeredAt: "", ...ad });
-
-	it("orders steps by the plan, with statuses and the answers per step", () => {
-		const bar = P.planStepBar(tree, [
-			{ parts: [part("tool-quiz", "a", quiz({ correct: true, confidence: 70 }), "q1"), part("tool-quiz", "a", quiz({ dontKnow: true }), "q2")] },
-			{ parts: [part("tool-explain", "b", { kind: "explain", questionText: "?", dontKnow: false, answers: [], answeredAt: "" }, "q3")] },
-			{ parts: [part("tool-quiz", "b", quiz({ dismissed: true }), "q4"), part("tool-quiz", "b", undefined, "q5")] },
-		]);
-		assert.deepEqual(bar.steps.map((s) => [s.id, s.status]), [["a", "visited"], ["b", "current"], ["c", "upcoming"]]);
-		assert.equal(bar.currentIndex, 1);
-		assert.deepEqual(bar.steps[0]!.answers, [{ toolCallId: "q1", outcome: "right", level: 3 }, { toolCallId: "q2", outcome: "dontKnow" }]);
-		assert.deepEqual(bar.steps[1]!.answers, [{ toolCallId: "q3", outcome: "ungraded" }], "dismissed and unanswered calls don't count");
-	});
-
-	it("is empty without a plan", () => {
-		assert.deepEqual(P.planStepBar(null, []), { steps: [], currentIndex: -1 });
-		assert.equal(P.planStepBar(tree, []).currentIndex, -1);
-	});
-});
-
 // ─── GET /api/progress ──────────────────────────────────────────────────────
 
 describe("GET /api/progress", () => {
@@ -403,5 +378,31 @@ describe("GET /api/progress", () => {
 		assert.equal((await none.json()).classId, null);
 		assert.equal((await progressRoute.GET(new Request("http://localhost/api/progress?class=cls_missing_1"))).status, 404);
 		assert.equal((await progressRoute.GET(new Request(`http://localhost/api/progress?class=${cls.id}&today=soon`))).status, 400);
+	});
+
+	it("parses a lesson again only after it changes", async () => {
+		const cls = classStore.createClass({ name: "Cached" });
+		const chat = chatStore.createChat("Counting", undefined, cls.id);
+		chatStore.saveMessages(chat.id, [ask("m1", "q1", "quiz", {}), answer("q1", "quiz", { correct: true })]);
+		const read = chatStore.getChat;
+		let reads = 0;
+		chatStore.getChat = (id) => {
+			if (id === chat.id) reads++;
+			return read(id);
+		};
+		try {
+			const answered = async () => {
+				const res = await progressRoute.GET(new Request(`http://localhost/api/progress?class=${cls.id}`));
+				return ((await res.json()) as import("../src/core/progress.ts").ProgressPayload).totals.answered;
+			};
+			assert.equal(await answered(), 1);
+			assert.equal(await answered(), 1);
+			assert.equal(reads, 1, "an unchanged lesson is not parsed again");
+			chatStore.saveMessages(chat.id, [...read(chat.id)!.messages, ask("m2", "q2", "quiz", {}), answer("q2", "quiz", { correct: false })]);
+			assert.equal(await answered(), 2, "a saved change is picked up");
+			assert.equal(reads, 2);
+		} finally {
+			chatStore.getChat = read;
+		}
 	});
 });

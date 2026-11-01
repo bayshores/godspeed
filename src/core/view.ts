@@ -15,7 +15,9 @@
  * + toolResult messages, bounded by user/marker messages; toolResults attach
  * to the tool part of their call (searching backward — an answered quiz's
  * result lands on the part that asked it, even turns later); a group's id is
- * its FIRST assistant message's id.
+ * its FIRST assistant message's id. A question answered after side questions
+ * is the exception: its answered card moves to where the answer happened,
+ * right above the teacher's reaction.
  *
  * Plan blocks: a plan-block marker has no message of its own — its data part
  * splices into the preceding assistant group, IN FLOW right after the last
@@ -32,9 +34,9 @@
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
+import { answeredCallIds, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, sideHeldQuestions } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
-import { QUESTION_TOOLS } from "./pending.ts";
+import { isQuestionTool } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 import { pdfNoteOf, type AttachmentPart } from "./attachments.ts";
@@ -143,6 +145,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			outputErrors.set(message.toolCallId, message);
 		}
 	}
+	// Answered questions that side questions were asked around: their parts
+	// wait here for their result's place.
+	const sideHeld = sideHeldQuestions(messages);
+	const answered = answeredCallIds(messages);
+	const movedParts = new Map<string, LhViewPart>();
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -205,7 +212,16 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			applyResultTo(findToolPart((m as ToolResultMessage).toolCallId), m as ToolResultMessage);
+			const result = m as ToolResultMessage;
+			const moved = movedParts.get(result.toolCallId);
+			if (moved) {
+				applyResultTo(moved, result);
+				const group = lastAssistant();
+				if (group) group.parts.push({ type: "step-start" }, moved);
+				else out.push({ id: m.id, role: "assistant", parts: [{ type: "step-start" }, moved] });
+				continue;
+			}
+			applyResultTo(findToolPart(result.toolCallId), result);
 			continue;
 		}
 
@@ -262,6 +278,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 						part.problemInput = input;
 						part.reveal = typeof input?.modelSolution === "string" ? input.modelSolution : undefined;
 					}
+					if (sideHeld.has(block.id) && answered.has(block.id)) {
+						movedParts.set(block.id, part);
+						continue;
+					}
 					rest.push(part);
 				}
 			}
@@ -270,8 +290,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				// An arrived-but-silent STREAMING message: the turn's first
 				// applied event can
 				// carry empty content — project ONE empty reasoning part so
-				// the message's ARRIVAL renders the thinking row (chat.tsx's
-				// Reasoning isStreamings the last part: the same spinner +
+				// the message's ARRIVAL renders the thinking row (message-row.tsx's
+				// Reasoning streams the last part: the same spinner +
 				// shimmer as the placeholder it replaces — the handoff is
 				// seamless and the two can never double). Settled empty
 				// messages stay hidden (presentation-only).
@@ -353,7 +373,7 @@ export function reuseUnchangedMessages(
  *  but the ConcludeCard reads the call's input, and output-available with
  *  output undefined renders fine). */
 function isPlaceholderResultTool(name: string): boolean {
-	return (QUESTION_TOOLS as readonly string[]).includes(name) || name === "problem";
+	return isQuestionTool(name) || name === "problem";
 }
 
 /** A tool call block → its view part, with the live execution layer.

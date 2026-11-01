@@ -140,18 +140,13 @@ export function setJobRespawn(respawn: JobRespawn): void {
 }
 
 const POLL_MS = 400;
-/** After the gates open, wait a beat before firing — a client that just
- *  answered a question is about to send its continuation; don't 409 it.
+/** After the gates open, wait a beat before firing: a learner who just
+ *  answered a question has an answer POST in flight; don't 409 it.
  *
- *  Evidence for 750: the race window is exactly the learner's answer→POST
- *  flight — sendAutomaticallyWhen dispatches synchronously on addToolOutput,
- *  the answer hits the record only at the write-ahead persist, and beginTurn
- *  flips the turn registry immediately after, all before the grace can fire
- *  (measured localhost RTT ~10ms; typical LAN/production RTT <300ms). 750ms
- *  is 2.5× the worst realistic flight. A miss self-heals: the pump rechecks
- *  the gates after the grace AND the wake pipeline retries 409s with a
- *  backoff ramp — and since the transport's merge-retry (chat-transport.ts)
- *  made client 409s non-fatal, even a pathological RTT degrades gracefully. */
+ *  750ms covers that flight (the answer hits the record at the write-ahead
+ *  persist and beginTurn flips the turn registry right after; localhost RTT
+ *  is ~10ms). A miss self-heals: the pump rechecks the gates after the
+ *  grace and the wake pipeline retries 409s with a backoff ramp. */
 const GRACE_MS = 750;
 /** 409 backoff: capped ramp so a busy client can't spin the pump. */
 const RETRY_BACKOFF_MS = [500, 1000, 2000, 5000] as const;
@@ -635,23 +630,28 @@ function restorePendingDeliveries(chatId: string): void {
  * unanswered question call (the record's dangling question — the answer
  * arrives as its tool result, and no turn may run in the window). Poll;
  * the learner may take arbitrarily long to answer, and that is correct —
- * the steer fires right after their answer turn completes.
+ * the steer fires right after their answer turn completes. The record is
+ * parsed again only when its file changed, so a long wait stays cheap.
  */
 async function waitForIdle(chatId: string): Promise<void> {
+	let seen: { version: string; dangling: boolean } | undefined;
+	/** Whether a question waits; null when the chat is gone. */
+	const questionWaits = (): boolean | null => {
+		const version = stores.chatStore.chatVersion(chatId);
+		if (version === null) return null;
+		if (seen?.version !== version) {
+			const record = stores.chatStore.getChat(chatId);
+			if (!record) return null;
+			seen = { version, dangling: danglingQuestionOf(record.messages) !== null };
+		}
+		return seen.dangling;
+	};
 	for (;;) {
-		const record = stores.chatStore.getChat(chatId);
-		if (!record || !(state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo)) return;
-		const blocked = isTurnRunning(chatId) || danglingQuestionOf(record.messages) !== null;
-		if (!blocked) {
+		const question = questionWaits();
+		if (question === null || !(state().queues.get(chatId) ?? []).some((entry) => !entry.waking && !entry.deferred && !entry.handedTo)) return;
+		if (!isTurnRunning(chatId) && !question) {
 			await delay(GRACE_MS);
-			const recheck = stores.chatStore.getChat(chatId);
-			if (
-				!isTurnRunning(chatId) &&
-				recheck &&
-				danglingQuestionOf(recheck.messages) === null
-			) {
-				return;
-			}
+			if (!isTurnRunning(chatId) && questionWaits() === false) return;
 		}
 		await delay(POLL_MS);
 	}

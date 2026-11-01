@@ -15,7 +15,7 @@ import {
 	quizInputProblems,
 } from "../core/question-core.ts";
 import { writeCodeInputProblems, writeCodeInputSchema } from "../core/code-question.ts";
-import { QUESTION_TOOLS } from "../core/pending.ts";
+import { isQuestionTool } from "../core/pending.ts";
 import { filterEnabledTools, type EnabledTools } from "../core/tool-switches.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
@@ -46,8 +46,8 @@ import type { GraphStore } from "../core/ports.ts";
  *   returns an error result the model retries on), then returns the synthetic
  *   "question posed" placeholder (questionResult: terminate: true — the
  *   turn ends; the call streams to the browser in `input-available`
- *   state; the learner answers in the dock; the client grades and sends
- *   the verdict with addToolOutput). Input schemas live in
+ *   state; the learner answers in the dock and the answer POST writes
+ *   its result). Input schemas live in
  *   core/question-core. Question tools opt into SEQUENTIAL execution so
  *   parallel calls resolve in the model's call order (the dock's subject
  *   can never flip mid-turn).
@@ -372,7 +372,7 @@ export function createProberTools(
 function withProbeGate(gate: ProbeTurnGate, tools: Record<string, AgentTool<any>>): Record<string, AgentTool<any>> {
 	return Object.fromEntries(
 		Object.entries(tools).map(([name, tool]) => {
-			if (!(QUESTION_TOOLS as readonly string[]).includes(name)) return [name, tool];
+			if (!isQuestionTool(name)) return [name, tool];
 			const gated: AgentTool<any> = {
 				...tool,
 				execute: async (toolCallId, input, signal, onUpdate) => {

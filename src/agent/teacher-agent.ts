@@ -14,7 +14,7 @@ import {
 import { practiceTools, type PracticeToolContext } from "./tools/practice.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
-import { QUESTION_TOOLS } from "../core/pending.ts";
+import { isQuestionTool } from "../core/pending.ts";
 import { switchedOffToolsNote, TOGGLEABLE_TOOLS, type EnabledTools, type ToggleableTool } from "../core/tool-switches.ts";
 import { toLlmMessages, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 
@@ -71,7 +71,7 @@ export function composeInstructions(kind: AgentKind): string {
 
 // The chat-handler passes a per-turn collector; every model call's token
 // usage lands in the chat record's turns log (ChatStore.appendTurnUsage).
-export type StepUsageCollector = (usage: Usage) => void;
+type StepUsageCollector = (usage: Usage) => void;
 
 /** Per-request construction options (the handler wires all of these). */
 export interface AgentBuildOptions {
@@ -95,6 +95,9 @@ export interface AgentBuildOptions {
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents. */
 	chatId?: string;
+	/** The turn answers a side question: a question is already waiting, so
+	 *  the question tools refuse (sideTurnTools). */
+	sideTurn?: boolean;
 }
 
 /**
@@ -121,7 +124,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		const called = new Set(
 			context.message.content
 				.filter((c) => c.type === "toolCall" && c.name !== undefined && (
-					(QUESTION_TOOLS as readonly string[]).includes(c.name) ||
+					isQuestionTool(c.name) ||
 					(kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)
 				))
 				.map((c) => c.id!),
@@ -134,6 +137,19 @@ function makeQuestionStopper(kind: AgentKind) {
 		return true;
 	};
 }
+
+/** A side turn keeps the question tools but refuses them: an unchanged tool
+ *  list keeps the outside agent's conversation a cheap delta instead of a
+ *  full resend. */
+function sideTurnTools(tools: AgentTool<any, any>[]): AgentTool<any, any>[] {
+	return tools.map((t) =>
+		isQuestionTool(t.name)
+			? { ...t, execute: async () => ({ content: [{ type: "text" as const, text: SIDE_TURN_REFUSAL }], isError: true, details: undefined }) }
+			: t,
+	);
+}
+
+const SIDE_TURN_REFUSAL = "A question is already waiting for the learner. Answer the side question in text instead.";
 
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[]) {
 	// The handler always injects the engine; the outside agent is the fallback.
@@ -148,7 +164,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		initialState: {
 			systemPrompt,
 			model: engine.model,
-			tools,
+			tools: opts.sideTurn ? sideTurnTools(tools) : tools,
 			messages: opts.messages ?? [],
 		},
 		streamFn: engine.streamFn,
@@ -250,8 +266,8 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	return baseAgentOptions("practice", opts, Object.values(tools));
 }
 
-export type ProberAgent = ReturnType<typeof createProberAgent>;
-export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
-export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
+type ProberAgent = ReturnType<typeof createProberAgent>;
+type TeacherAgent = ReturnType<typeof createTeacherAgent>;
+type PracticeAgent = ReturnType<typeof createPracticeAgent>;
 export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
 

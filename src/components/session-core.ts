@@ -23,6 +23,7 @@ import {
 	newAnswerResult,
 	newNextMessage,
 	newProblemDismissedMarker,
+	newSideQuestion,
 	newThinkingMessage,
 	newUserMessage,
 	pdfNoteOf,
@@ -35,7 +36,7 @@ import {
 	type QuestionAnswerData,
 } from "../core";
 
-export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
+type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
 const TURN_POLL_MS = 500;
@@ -214,7 +215,7 @@ export interface SessionState {
 }
 
 /** One queued composer steer: the client-minted id (the upsert key) + text. */
-export interface SteerQueueItem {
+interface SteerQueueItem {
 	id: string;
 	text: string;
 }
@@ -697,6 +698,7 @@ export class SessionModel {
 		const optimistic: LhMessage[] = [];
 		const files = "attachments" in input && input.attachments ? draftAttachmentParts(input.attachments) : [];
 		if (input.type === "text") optimistic.push({ ...newUserMessage(input.text, files), id: localId() });
+		else if (input.type === "side") optimistic.push({ ...newSideQuestion(input.text), id: localId() });
 		else if (input.type === "thinking") {
 			// The practice submissions: the marker lands
 			// optimistically — the card renders from its details the

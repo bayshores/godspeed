@@ -11,16 +11,14 @@
  *  - coverage per study file and "Next up"
  *  - how each lesson went, calibration per confidence level
  *  - per deadline: days left, ready %, its topics, where you're at, "Work on next"
- *  - the lesson plan's step bar (planStepBar — the lesson UI calls it
- *    client-side with its view messages)
  *
  * Pure and browser-safe: no node builtins. The server assembles the inputs
  * (src/server/progress.ts → GET /api/progress).
  */
-import type { ClassDeadline, ClassFileKind, DeadlineKind, GraphChain, PlanNodeStatus, PlanTree, ProvenancePoint, TopicSnapshot } from "./contracts.ts";
-import { compareDeadlines, derivedNodeStatus, derivePlanStatuses } from "./contracts.ts";
+import type { ClassDeadline, ClassFileKind, DeadlineKind, GraphChain, ProvenancePoint, TopicSnapshot } from "./contracts.ts";
+import { compareDeadlines } from "./contracts.ts";
 import type { LhMessage } from "./native-messages.ts";
-import { QUESTION_TOOLS } from "./pending.ts";
+import { isQuestionTool } from "./pending.ts";
 import { confidenceLevel, type ConfidenceLevel, type QuestionAnswerData } from "./question-core.ts";
 import { birthSessionOf } from "./session-clusters.ts";
 import { resolveTopics } from "./topics.ts";
@@ -57,7 +55,7 @@ export function topicStatus(rate: number | null): TopicStatus {
 export type AnswerOutcome = "right" | "wrong" | "dontKnow";
 
 /** One graded quiz/probe answer from a lesson. */
-interface AnsweredQuestion {
+export interface AnsweredQuestion {
 	chatId: string;
 	/** The assistant message that asked (holds the quiz tool call). */
 	messageId: string;
@@ -100,7 +98,7 @@ export function answerOutcome(ad: Pick<QuestionAnswerData, "kind" | "dontKnow" |
 	return ad.correct ? "right" : "wrong";
 }
 
-function isAnswerData(v: unknown): v is QuestionAnswerData {
+export function isAnswerData(v: unknown): v is QuestionAnswerData {
 	return typeof v === "object" && v !== null && typeof (v as { kind?: unknown }).kind === "string";
 }
 
@@ -136,7 +134,7 @@ export function collectAnswers(chatId: string, messages: readonly LhMessage[]): 
 		if (role !== "toolResult") continue;
 		const result = m as { toolCallId?: string; toolName?: string; details?: unknown };
 		// Any question's answer is the learner speaking: a new turn starts.
-		if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName ?? "")) turn = [];
+		if (isQuestionTool(result.toolName ?? "")) turn = [];
 		const call = result.toolCallId ? calls.get(result.toolCallId) : undefined;
 		if (!call) continue;
 		turn = [];
@@ -204,7 +202,7 @@ const byTime = (a: { answeredAt: string }, b: { answeredAt: string }) => a.answe
 
 // ─── tallies ────────────────────────────────────────────────────────────────
 
-export interface Tally {
+interface Tally {
 	answered: number;
 	right: number;
 	wrong: number;
@@ -411,7 +409,8 @@ interface ProgressLessonInput {
 	title: string;
 	kind?: "teach" | "practice";
 	updatedAt: string;
-	messages: readonly LhMessage[];
+	/** The lesson's graded answers (collectAnswers). */
+	answers: readonly AnsweredQuestion[];
 }
 
 export interface LessonProgress {
@@ -516,7 +515,7 @@ export interface DeadlineProgress {
 }
 
 /** The class-wide view (no deadline picked, or none exists). */
-export interface OverallProgress {
+interface OverallProgress {
 	topicIds: string[];
 	counts: StatusCounts;
 	workOnNext: WorkOnNextItem[];
@@ -637,7 +636,7 @@ export function deriveProgress(input: ProgressInput): ProgressPayload {
 
 	// Answers, per lesson and for the whole class.
 	const titles = new Map(input.lessons.map((l) => [l.id, l.title]));
-	const answersByLesson = new Map(input.lessons.map((l) => [l.id, collectAnswers(l.id, l.messages)]));
+	const answersByLesson = new Map(input.lessons.map((l) => [l.id, l.answers]));
 	const allAnswers = [...answersByLesson.values()].flat().sort(byTime);
 
 	// Answer → facts → topics.
@@ -752,97 +751,4 @@ export function deriveProgress(input: ProgressInput): ProgressPayload {
 		overall: { topicIds: grouped.map((t) => t.id), counts: statusCounts(grouped), workOnNext: workOnNext(grouped, links, "class") },
 		totals: tally(allAnswers),
 	};
-}
-
-// ─── the lesson plan's step bar ─────────────────────────────────────────────
-
-/** The view-message slice the step bar reads (core/view.ts LhViewMessage). */
-interface StepBarMessage {
-	parts: Array<{ type: string; state?: string; toolCallId?: string; input?: unknown; output?: unknown }>;
-}
-
-export interface StepAnswer {
-	toolCallId: string;
-	/** "ungraded": an explain answer (the teacher grades it in words). */
-	outcome: AnswerOutcome | "ungraded";
-	level?: ConfidenceLevel;
-}
-
-export interface PlanStep {
-	id: string;
-	title: string;
-	status: PlanNodeStatus;
-	/** The answers to questions about this step, in order. */
-	answers: StepAnswer[];
-}
-
-export interface PlanStepBar {
-	steps: PlanStep[];
-	/** Index of the current step; -1 before the first tagged question. */
-	currentIndex: number;
-}
-
-/** Plan nodes in learning order: prerequisites first, ties in authored order. */
-function orderedPlanNodes(tree: PlanTree): PlanTree["nodes"] {
-	const index = new Map(tree.nodes.map((n, i) => [n.id, i]));
-	const indegree = new Map(tree.nodes.map((n) => [n.id, 0]));
-	const next = new Map<string, string[]>();
-	for (const e of tree.edges) {
-		if (!index.has(e.from) || !index.has(e.to)) continue;
-		indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
-		const list = next.get(e.from);
-		if (list) list.push(e.to);
-		else next.set(e.from, [e.to]);
-	}
-	const ready = tree.nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
-	const out: string[] = [];
-	while (ready.length > 0) {
-		ready.sort((a, b) => index.get(a)! - index.get(b)!);
-		const id = ready.shift()!;
-		out.push(id);
-		for (const to of next.get(id) ?? []) {
-			const d = indegree.get(to)! - 1;
-			indegree.set(to, d);
-			if (d === 0) ready.push(to);
-		}
-	}
-	// A malformed tree (a cycle) keeps the rest in authored order.
-	for (const n of tree.nodes) if (!out.includes(n.id)) out.push(n.id);
-	return out.map((id) => tree.nodes[index.get(id)!]!);
-}
-
-/** The step bar for a lesson: the plan's nodes in order with their status
- *  (derivePlanStatuses) and the answers per step (matched by the quiz's
- *  nodeId). Empty when the lesson has no plan yet. */
-export function planStepBar(tree: PlanTree | null, messages: readonly StepBarMessage[]): PlanStepBar {
-	if (!tree || tree.nodes.length === 0) return { steps: [], currentIndex: -1 };
-	const statuses = derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]);
-	const answers = new Map<string, StepAnswer[]>();
-	for (const m of messages) {
-		for (const part of m.parts) {
-			if (part.type !== "tool-quiz" && part.type !== "tool-explain") continue;
-			if (part.state !== "output-available" || !isAnswerData(part.output)) continue;
-			const nodeId = (part.input as { nodeId?: unknown } | undefined)?.nodeId;
-			if (typeof nodeId !== "string") continue;
-			const ad = part.output;
-			if (ad.dismissed) continue;
-			const outcome = ad.kind === "explain" ? (ad.dontKnow ? "dontKnow" : "ungraded") : answerOutcome(ad);
-			if (!outcome) continue;
-			const entry: StepAnswer = {
-				toolCallId: part.toolCallId ?? "",
-				outcome,
-				...(typeof ad.confidence === "number" && !ad.dontKnow ? { level: confidenceLevel(ad.confidence) } : {}),
-			};
-			const list = answers.get(nodeId);
-			if (list) list.push(entry);
-			else answers.set(nodeId, [entry]);
-		}
-	}
-	const steps = orderedPlanNodes(tree).map((n) => ({
-		id: n.id,
-		title: n.title,
-		status: derivedNodeStatus(statuses, n.id),
-		answers: answers.get(n.id) ?? [],
-	}));
-	return { steps, currentIndex: steps.findIndex((s) => s.status === "current") };
 }
