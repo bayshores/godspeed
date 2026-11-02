@@ -8,18 +8,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ClassFile, FileCoverage } from "../src/core/index.ts";
 import { groupFileSeries } from "../src/core/file-series.ts";
+import { fileGroups, pairSeries } from "../src/core/file-groups.ts";
 import {
 	canRemove,
 	canRetry,
 	confirmCopy,
 	dropTitle,
-	fileGroups,
 	filesSummary,
 	fileState,
 	filterGroups,
-	pairSeries,
 	shortDate,
-	shortenHome,
 	fileBrowserName,
 	studiedFill,
 } from "../src/components/files/files-model.ts";
@@ -194,11 +192,6 @@ describe("files-model", () => {
 		assert.equal(filesSummary([]), "0 files");
 	});
 
-	it("shortenHome", () => {
-		assert.equal(shortenHome("/Users/me/School/CSE 21"), "~/School/CSE 21");
-		assert.equal(shortenHome("/home/me/x"), "~/x");
-		assert.equal(shortenHome("/Volumes/USB/x"), "/Volumes/USB/x");
-	});
 
 	it("fileBrowserName", () => {
 		assert.equal(fileBrowserName("darwin"), "Finder");
