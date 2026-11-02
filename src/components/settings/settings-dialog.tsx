@@ -27,6 +27,7 @@ import {
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { TeachingSection } from "./teaching-section.tsx";
+import { RememberedNotes } from "./remembered-notes.tsx";
 import { GeneralSection } from "./general-section.tsx";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
@@ -37,6 +38,7 @@ import { GraduationCapIcon, InfoIcon, KeyboardIcon, PaletteIcon, PlugIcon, Setti
 import { AppearanceSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { CONNECTION_SECTION_HINT, ConnectionSection } from "./connection-section.tsx";
+import { useDialogFocus } from "@/components/use-dialog-focus";
 
 /** The left nav.
  *  A section's hint shows as a tooltip on the info icon by its title. */
@@ -103,6 +105,7 @@ export function SettingsDialogBody({
 	state?: "open" | "closed";
 }) {
 	const { onAppearanceChange } = useAppearance();
+	const dialogRef = useDialogFocus<HTMLDivElement>(state === "open");
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
@@ -234,6 +237,8 @@ export function SettingsDialogBody({
 
 	return (
 		<div
+			ref={dialogRef}
+			tabIndex={-1}
 			role="dialog"
 			aria-modal="true"
 			aria-label="Settings"
@@ -336,6 +341,7 @@ export function SettingsDialogBody({
 										teacherName={record.general?.teacherName || DEFAULT_TEACHER_NAME}
 										onSectionChange={(next) => void write("agent", next)}
 									/>
+									<RememberedNotes />
 								</SettingsSection>
 							)}
 							{active === "appearance" && (

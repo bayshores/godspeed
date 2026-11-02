@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { VisualOutputCard } from "../src/components/artifacts/visual-card.tsx";
-import { svgImageSource } from "../src/components/artifacts/svg-image.tsx";
+import { svgAltText, svgImageSource } from "../src/components/artifacts/svg-image.tsx";
 import { MermaidOverlay, SessionMermaidContext } from "../src/components/session-overlay.tsx";
 
 // Structure-only checks: linkedom does not load images or implement CSS cascade.
@@ -134,13 +134,15 @@ it("the fullscreen button opens the same SVG image and inversion; download keeps
 	const originalSvg = FIGURE.replace(' xmlns="http://www.w3.org/2000/svg"', '').replace("θ &amp; φ", "θ&nbsp;&amp; φ");
 	const displaySvg = FIGURE.replace("θ &amp; φ", "θ&#160;&amp; φ");
 	const dom = parseHTML("<html><body></body></html>");
-	const names = ["window", "document", "Element", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
+	const names = ["window", "document", "Element", "HTMLElement", "CustomEvent", "IS_REACT_ACT_ENVIRONMENT"] as const;
 	const originals = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 	Object.assign(globalThis, {
 		window: dom.window,
 		document: dom.document,
 		Element: dom.window.Element,
 		HTMLElement: dom.window.HTMLElement,
+		// The zoom controls tell the teacher to move (a window event).
+		CustomEvent: dom.window.CustomEvent,
 		IS_REACT_ACT_ENVIRONMENT: true,
 	});
 	const host = dom.document.createElement("div");
@@ -204,4 +206,14 @@ it("the fullscreen button opens the same SVG image and inversion; download keeps
 			}
 		}
 	}
+});
+
+describe("svgAltText (the figure's name for screen readers)", () => {
+	it("reads the figure's own title", () => {
+		assert.equal(svgAltText('<svg><title>Pascal&apos;s triangle, rows 0 &amp; 1</title><path/></svg>'), "Pascal's triangle, rows 0 & 1");
+	});
+	it("says Figure when there is no title", () => {
+		assert.equal(svgAltText(FIGURE), "Figure");
+		assert.equal(svgAltText("<svg><title>  </title></svg>"), "Figure");
+	});
 });

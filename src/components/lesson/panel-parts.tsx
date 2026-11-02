@@ -13,12 +13,7 @@ export function PanelBody({ children, className }: { children: React.ReactNode; 
 	);
 }
 
-/** The header's eyebrow: whose turn it is. */
-export function turnEyebrow(busy: boolean, waitingForAgent: boolean): string {
-	return !busy ? "Your turn" : waitingForAgent ? "Waiting for your agent" : "Teacher is writing…";
-}
-
-/** "Your turn" (or "Teacher is writing…") with an optional chip right. */
+/** "Your turn" (or "<teacher> is writing…") with an optional chip right. */
 export function PanelHeader({ eyebrow, right }: { eyebrow: React.ReactNode; right?: React.ReactNode }) {
 	return (
 		<div className="flex shrink-0 items-center justify-between gap-3">
@@ -66,10 +61,11 @@ export function skipExit(onSkip: (() => void) | undefined) {
 	return onSkip && { label: "Skip question", testId: "skip-question", onClick: onSkip };
 }
 
-/** The small tone chip in the header (question kind, problem number). */
+/** The header's plain kind label (question kind, problem number): text,
+ *  not a box, so it never reads as a button beside Skip question. */
 export function KindChip({ children, testId }: { children: React.ReactNode; testId?: string }) {
 	return (
-		<span data-testid={testId} className="flex shrink-0 items-center gap-1.5 bg-tone px-2 py-[3px] text-[13px] font-extrabold text-ink">
+		<span data-testid={testId} className="flex shrink-0 items-center gap-1.5 text-[13px] font-bold text-ink-2">
 			{children}
 		</span>
 	);
@@ -81,8 +77,9 @@ export function FieldLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** A writing field's look: black with a visible edge, so it reads as a
- *  page rather than another row of the panel. */
-export const FIELD_EDGE = "border border-tone-2 bg-background text-[16px]! leading-6! text-ink";
+ *  page rather than another row of the panel. The edge brightens while
+ *  the field has focus. */
+export const FIELD_EDGE = "border border-tone-2 focus-within:border-ink-2 bg-background text-[16px]! leading-6! text-ink";
 
 /** The black writing field that fills the rest of the column. */
 export const PANEL_FIELD = `lh-input min-h-28 w-full flex-1 resize-none px-5 py-[18px] outline-none placeholder:text-ink-3 ${FIELD_EDGE}`;

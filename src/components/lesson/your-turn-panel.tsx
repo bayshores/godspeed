@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { LightbulbIcon } from "lucide-react";
+import { NoAgentLine } from "@/components/agent-folder/no-agent-line";
 import { PracticeDock } from "@/components/practice-dock";
 import { QuestionDock, type QuestionDockProps } from "@/components/question-dock";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { normalizeQuizType, questionKindLabel, type ChatAttachment, type findPendingToolCall, type QuestionAnswerData, type QuestionFormDraft } from "@/core";
 import { PanelComposer, SideQuestionBox } from "./panel-composer";
-import { ActionBar, HeaderChip, KindChip, PanelBody, PanelHeader, skipExit, turnEyebrow } from "./panel-parts";
+import { ActionBar, HeaderChip, KindChip, PanelBody, PanelHeader, skipExit } from "./panel-parts";
+import { TurnEyebrow } from "./turn-eyebrow";
 import { ResizeHandle, usePaneWidth } from "@/components/ui/resize-handle";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
@@ -104,7 +106,12 @@ export function YourTurnPanel({
 	const mode = revealPending ? `reveal:${pendingId}` : pending ? `question:${pendingId}` : practice ? `practice:${practice.toolCallId}` : "chat";
 	// The opening state appears still; later states rise in.
 	const initialModeRef = useRef(mode);
-	const footer = <div className="shrink-0 pt-3">{stats}</div>;
+	const footer = (
+		<div className="shrink-0 pt-3">
+			<NoAgentLine className="pb-3" />
+			{stats}
+		</div>
+	);
 
 	let body: React.ReactNode;
 	if (pending && revealPending) {
@@ -113,7 +120,7 @@ export function YourTurnPanel({
 			<div className="flex min-h-0 flex-1 flex-col">
 				<PanelBody>
 					<PanelHeader
-						eyebrow={turnEyebrow(composer.busy, composer.waitingForAgent ?? false)}
+						eyebrow={<TurnEyebrow busy={composer.busy} waitingForAgent={composer.waitingForAgent ?? false} />}
 						right={
 							<HeaderChip exit={skipExit(onSkipQuestion)}>
 								<KindChip>
@@ -171,7 +178,7 @@ export function YourTurnPanel({
 		<aside
 			data-testid="your-turn-panel"
 			data-mode={mode.split(":")[0]}
-			className="relative flex min-h-0 w-full shrink-0 flex-col border-t border-tone-2 bg-panel max-[1099px]:max-h-[55dvh] max-[1099px]:min-h-[280px] min-[1100px]:w-(--lh-turn-w) min-[1100px]:border-t-0 min-[1100px]:border-l"
+			className="relative flex min-h-0 w-full shrink-0 flex-col border-t border-tone-2 bg-panel max-[1099px]:max-h-[42dvh] max-[1099px]:min-h-[240px] min-[1100px]:w-(--lh-turn-w) min-[1100px]:border-t-0 min-[1100px]:border-l"
 			style={{ "--lh-turn-w": `${width}px` } as React.CSSProperties}
 		>
 			{/* Side by side only: stacked below 1100px, the panel is full width. */}

@@ -132,7 +132,7 @@ describe("progress: ramp and statuses", () => {
 	it("colors by right rate on the design ramp; gray when untested", () => {
 		assert.equal(P.rampColor(null), P.UNTESTED_COLOR);
 		assert.deepEqual([0, 0.39, 0.4, 0.54, 0.55, 0.69, 0.7, 0.84, 0.85, 1].map(P.rampColor), [
-			"#F2545B", "#F2545B", "#F59E4C", "#F59E4C", "#E8C547", "#E8C547", "#9BD35A", "#9BD35A", "#3DD68C", "#3DD68C",
+			"var(--lh-ramp-1)", "var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--lh-ramp-2)", "var(--lh-ramp-3)", "var(--lh-ramp-3)", "var(--lh-ramp-4)", "var(--lh-ramp-4)", "var(--lh-ramp-5)", "var(--lh-ramp-5)",
 		]);
 	});
 
@@ -213,7 +213,7 @@ describe("progress: deriveProgress", () => {
 		assert.deepEqual(topic("tpc_2").members, ["f4", "f5"], "a dead member is dropped");
 		assert.deepEqual(topic("ungrouped").members, ["f6"]);
 		const c = topic("tpc_1");
-		assert.deepEqual([c.answered, c.right, c.rate, c.status, c.color, c.overconfident], [1, 1, 1, "strong", "#3DD68C", false]);
+		assert.deepEqual([c.answered, c.right, c.rate, c.status, c.color, c.overconfident], [1, 1, 1, "strong", "var(--lh-ramp-5)", false]);
 		const pr = topic("tpc_2");
 		assert.deepEqual([pr.answered, pr.wrong, pr.status, pr.overconfident], [2, 2, "weak", true]);
 		assert.deepEqual(pr.answers.map((a) => a.toolCallId), ["q2", "q3"]);
@@ -289,7 +289,7 @@ describe("progress: deriveProgress", () => {
 		assert.deepEqual(fin.workOnNext.map((w) => [w.topicId, w.reason]), [
 			["tpc_2", "Induction builds on it, so fix it first"],
 			["tpc_3", "0% right"],
-			["tpc_4", "Due soon, never practiced"],
+			["tpc_4", ""],
 		]);
 	});
 
@@ -314,7 +314,7 @@ describe("progress: deriveProgress", () => {
 
 	it("falls back to a class-wide view without the Ungrouped bucket", () => {
 		assert.deepEqual(p.overall.topicIds, ["tpc_1", "tpc_2", "tpc_3", "tpc_4"]);
-		assert.deepEqual(p.overall.workOnNext.at(-1), { topicId: "tpc_4", name: "Graphs", status: "untested", reason: "Never practiced" });
+		assert.deepEqual(p.overall.workOnNext.at(-1), { topicId: "tpc_4", name: "Graphs", status: "untested", reason: "" });
 	});
 
 	it("orders work: prerequisites, then overconfident, then the rest, then untested", () => {
@@ -323,14 +323,13 @@ describe("progress: deriveProgress", () => {
 		const items = P.workOnNext(
 			[t("Strong", 0.9, { overconfident: true }), t("Shaky", 0.6, { column: 1 }), t("Weak", 0.2), t("Base", 0.5), t("New", null)],
 			[{ from: "Base", to: "Shaky", weight: 1 }, { from: "Shaky", to: "Strong", weight: 1 }],
-			"deadline",
 		);
 		assert.deepEqual(items.map((i) => [i.topicId, i.reason]), [
 			["Base", "Shaky builds on it, so fix it first"],
 			["Strong", "overconfident"],
 			["Weak", "20% right"],
 			["Shaky", "Needed for Strong"],
-			["New", "Due soon, never practiced"],
+			["New", ""],
 		]);
 	});
 

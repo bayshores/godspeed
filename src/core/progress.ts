@@ -25,10 +25,11 @@ import { resolveTopics } from "./topics.ts";
 
 // ─── the color ramp + statuses ──────────────────────────────────────────────
 
-/** The right/confidence ramp, red → green (the design's only colors). */
-export const RAMP_COLORS = ["#F2545B", "#F59E4C", "#E8C547", "#9BD35A", "#3DD68C"] as const;
-/** Untested (no answers yet). */
-export const UNTESTED_COLOR = "#6E6E6E";
+/** The topic ramp, red → green: CSS colors (globals.css --lh-ramp-1…5),
+ *  so each background keeps them readable. */
+export const RAMP_COLORS = ["var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--lh-ramp-3)", "var(--lh-ramp-4)", "var(--lh-ramp-5)"] as const;
+/** Untested (no answers yet): the quietest ink. */
+export const UNTESTED_COLOR = "var(--lh-ink-3)";
 
 /** The ramp color for a right rate (0–1); gray when untested (null). */
 export function rampColor(rate: number | null): string {
@@ -543,13 +544,12 @@ function statusCounts(topics: ReadonlyArray<Pick<TopicProgress, "status">>): Sta
  *  2. overconfident topics ("overconfident");
  *  3. the remaining weak/shaky ones ("Needed for <dependent>" when a topic
  *     in the set builds on it, else "<n>% right");
- *  4. untested topics ("Due soon, never practiced" / "Never practiced").
+ *  4. untested topics (no reason: the status line already says "Not tested").
  * Within a group: lowest right rate first, then earlier column, then name.
  */
 export function workOnNext(
 	topics: readonly TopicProgress[],
 	links: readonly TopicLink[],
-	context: "deadline" | "class",
 ): WorkOnNextItem[] {
 	const inSet = new Map(topics.map((t) => [t.id, t]));
 	const struggling = (t: TopicProgress | undefined) => !!t && (t.status === "weak" || t.status === "shaky");
@@ -580,7 +580,7 @@ export function workOnNext(
 	}
 	for (const t of sorted) {
 		if (listed.has(t.id) || t.status !== "untested") continue;
-		add(t, context === "deadline" ? "Due soon, never practiced" : "Never practiced");
+		add(t, "");
 	}
 	return out;
 }
@@ -729,7 +729,7 @@ export function deriveProgress(input: ProgressInput): ProgressPayload {
 			files: d.fileIds.map((id) => ({ id, name: nameOfFile.get(id) ?? id })),
 			topicIds: covered.map((t) => t.id),
 			counts: statusCounts(covered),
-			workOnNext: workOnNext(covered, links, "deadline"),
+			workOnNext: workOnNext(covered, links),
 			ready: covered.length === 0 ? null : covered.reduce((sum, t) => sum + (t.rate ?? 0), 0) / covered.length,
 			topics: weakest.map((t) => ({ id: t.id, name: t.name, rate: t.rate })),
 		};
@@ -748,7 +748,7 @@ export function deriveProgress(input: ProgressInput): ProgressPayload {
 		lessons,
 		calibration: calibration(allAnswers, (id) => titles.get(id) ?? id),
 		deadlines,
-		overall: { topicIds: grouped.map((t) => t.id), counts: statusCounts(grouped), workOnNext: workOnNext(grouped, links, "class") },
+		overall: { topicIds: grouped.map((t) => t.id), counts: statusCounts(grouped), workOnNext: workOnNext(grouped, links) },
 		totals: tally(allAnswers),
 	};
 }

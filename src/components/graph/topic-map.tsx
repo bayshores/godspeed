@@ -140,12 +140,12 @@ export function TopicMap({ topics, links, inClass, focus, selectedId, onSelect }
 						<span>
 							Start a lesson or{" "}
 							<Link href="/class/files" data-testid="topic-map-add-notes" className="font-bold text-ink hover:text-ink-max">
-								add notes on the Files page
+								add files
 							</Link>{" "}
 							to build your graph.
 						</span>
 					) : (
-						"Start a lesson or import notes to build your graph."
+						"Start a lesson or add files to build your graph."
 					)}
 				</p>
 			) : (
@@ -181,8 +181,8 @@ function MapDefs({ dotsRef }: { dotsRef: React.RefObject<SVGPatternElement | nul
 			</radialGradient>
 			{RAMP_COLORS.map((c, i) => (
 				<radialGradient key={c} id={`topic-halo-${i}`}>
-					<stop offset={0} stopColor={c} stopOpacity={0.19} />
-					<stop offset={1} stopColor={c} stopOpacity={0} />
+					<stop offset={0} style={{ stopColor: c }} stopOpacity={0.19} />
+					<stop offset={1} style={{ stopColor: c }} stopOpacity={0} />
 				</radialGradient>
 			))}
 			<filter id="topic-link-glow" x="-10%" y="-10%" width="120%" height="120%">
@@ -244,7 +244,7 @@ function LitLinks({ links, id, tone }: { links: readonly PlacedLink[]; id: strin
 
 function MapLegend() {
 	return (
-		<div className="pointer-events-none absolute bottom-6 left-6 flex items-center gap-5 text-xs text-ink-3">
+		<div className="pointer-events-none absolute bottom-6 left-6 flex items-center gap-5 whitespace-nowrap text-xs text-ink-3">
 			<span className="flex items-center gap-[5px]">
 				{RAMP_COLORS.map((c) => (
 					<span key={c} className="h-1 w-3.5" style={{ background: c }} />

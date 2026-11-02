@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRightIcon, SquareIcon } from "lucide-react";
 import type { AgentAction, LhMessage } from "@/core";
 import { MessageResponse } from "@/components/ai-elements/message";
+import { NoAgentLine } from "@/components/agent-folder/no-agent-line";
 import { agentWaiting, type AgentStatus } from "@/components/agent-status";
 import { ActionBar, fieldKeys } from "@/components/lesson/panel-parts";
 import { useChatSession } from "@/components/session";
@@ -224,6 +225,7 @@ function TalkThread({
 				<div ref={endRef} />
 			</div>
 			<div className="shrink-0 border-t border-tone-2">
+				<NoAgentLine className="px-6 pt-3.5" />
 				<textarea
 					rows={2}
 					value={text}
@@ -231,7 +233,7 @@ function TalkThread({
 					onKeyDown={(e) => fieldKeys(e, send)}
 					placeholder={`Tell ${name} what to set up, or ask about your classes`}
 					aria-label={`Message ${name}`}
-					className="lh-input block max-h-40 min-h-[76px] w-full resize-none bg-transparent px-6 py-4 text-[14px]! leading-5! text-ink outline-none field-sizing-content placeholder:text-ink-3"
+					className="lh-input block max-h-40 min-h-[76px] w-full resize-none bg-transparent px-6 py-4 text-[14px]! leading-5! text-ink outline-none field-sizing-content placeholder:text-ink-3 focus:inset-ring focus:inset-ring-ink-2"
 				/>
 				<div className="flex items-stretch">
 					<div className="min-w-0 flex-1">

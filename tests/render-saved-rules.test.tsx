@@ -8,7 +8,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, mock } from "node:test";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -114,6 +114,23 @@ describe("the terminal notice", () => {
 		assert.match(q("rule-notice")!.textContent!, /Rule removed/);
 	});
 
+	it("waits while focus is inside it, then hides", async () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		try {
+			await mount(<RuleNotice />);
+			const saved = { text: "Shorter answers.", where: { area: "voice" }, label: "Every lesson, under Voice", agent: "Claude Code" };
+			await act(async () => events.get("rules-changed")!(JSON.stringify({ saved })));
+			await act(async () => q("rule-notice-undo")!.dispatchEvent(new window.Event("focusin", { bubbles: true })));
+			await act(async () => mock.timers.tick(20_000));
+			assert.ok(q("rule-notice"), "a keyboard user's focus keeps it open");
+			await act(async () => q("rule-notice-undo")!.dispatchEvent(new window.Event("focusout", { bubbles: true })));
+			await act(async () => mock.timers.tick(20_000));
+			assert.equal(q("rule-notice"), null);
+		} finally {
+			mock.timers.reset();
+		}
+	});
+
 	it("stays hidden for changes made in the window", async () => {
 		await mount(<RuleNotice />);
 		await act(async () => events.get("rules-changed")!(JSON.stringify({})));
@@ -127,6 +144,6 @@ describe("the Settings label", () => {
 			<RuleChips rules={["Mine.", "Use Python."]} onChange={() => {}} saved={{ "Use Python.": "2026-10-30T12:00:00.000Z" }} teacherName="Halley" />,
 		);
 		assert.equal(html.match(/Saved by Halley</g)?.length, 1);
-		assert.match(html, /title="Saved by Halley on Oct 30"/);
+		assert.match(html, /title="Oct 30"/);
 	});
 });

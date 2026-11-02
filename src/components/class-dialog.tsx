@@ -26,9 +26,11 @@ import { ClassSignatureField } from "@/components/class-signature-field";
 import { ClassIconField } from "@/components/class-icon-field";
 import { forgetLessonDraft } from "@/components/lesson/use-lesson-drafts";
 import { LoadFailed } from "@/components/load-failed";
+import { useDialogFocus } from "@/components/use-dialog-focus";
 
-/** `newDeadline`: open with a new deadline row ready to fill (Home's Add deadline). */
-export type ClassDialogMode = { kind: "create" } | { kind: "edit"; classId: string; newDeadline?: boolean };
+/** `deadline`: open with that deadline's row open and in view, or "new"
+ *  for a new row ready to fill (Home's Add deadline). */
+export type ClassDialogMode = { kind: "create" } | { kind: "edit"; classId: string; deadline?: string };
 type Mode = ClassDialogMode;
 
 /** Exit motion: the dialog stays mounted
@@ -53,14 +55,17 @@ type ClassFields = { name: string; description: string; signature: ClassSignatur
 
 const LABEL = "text-[13px] font-bold text-ink-2";
 const FIELD =
-	"w-full bg-background px-3 py-2.5 text-[14.5px] leading-[21px] text-ink border border-tone-2 placeholder:text-ink-3 focus:border-ink-3";
+	"w-full bg-background px-3 py-2.5 text-[14.5px] leading-[21px] text-ink border border-edge placeholder:text-ink-3 focus:border-ink";
 
 function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () => void; state: MotionState }) {
 	const { active, setActive } = useClasses();
+	const dialogRef = useDialogFocus<HTMLDivElement>(state === "open");
 	const classId = mode.kind === "edit" ? mode.classId : null;
 	const { record, failed: recordFailed, reload } = useClassRecord(classId);
 	// Edit class with nothing to edit: say so instead of showing empty fields.
 	const loadFailed = mode.kind === "edit" && !record && recordFailed;
+	// Edit class waits for the class before showing its fields.
+	const loading = mode.kind === "edit" && !record && !recordFailed;
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	const [signature, setSignature] = useState<{ kind: SignatureKind; value: string }>({ kind: "math", value: "" });
@@ -91,11 +96,12 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 			setIcon(record.icon);
 			setRules(record.rules ?? []);
 			const drafts = draftsFrom(record.deadlines);
-			if (mode.kind === "edit" && mode.newDeadline) {
+			const focus = mode.kind === "edit" ? mode.deadline : undefined;
+			if (focus === "new") {
 				const key = `new-${++newCount.current}`;
 				drafts.push({ key, kind: "homework", name: "", date: "", time: "", fileIds: [], done: false });
 				setOpenDeadline(key);
-			}
+			} else if (focus && drafts.some((d) => d.key === focus)) setOpenDeadline(focus);
 			setDrafts(drafts);
 		}
 	}, [record, mode]);
@@ -264,13 +270,16 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 	return (
 		<div data-state={state} inert={state === "closed"} className="lh-fade fixed inset-0 z-50 flex items-center justify-center bg-black/70" {...backdropDismiss}>
 			<div
+				ref={dialogRef}
+				tabIndex={-1}
 				role="dialog"
 				aria-modal="true"
 				aria-label={title}
 				data-testid="class-dialog"
 				data-state={state}
 				onClick={(e) => e.stopPropagation()}
-				className="lh-dialog flex max-h-[85vh] w-[560px] max-w-[calc(100vw-2rem)] flex-col bg-panel shadow-[0_0_40px_#000000e6] outline outline-1 -outline-offset-1 outline-tone-2"
+				// Edit class keeps one height from the first frame (no jump when the class arrives).
+				className={`lh-dialog flex w-[560px] max-w-[calc(100vw-2rem)] flex-col bg-panel shadow-[0_0_40px_#000000e6] outline outline-1 -outline-offset-1 outline-tone-2 ${mode.kind === "edit" ? "h-[85vh]" : "max-h-[85vh]"}`}
 			>
 				<div className="flex shrink-0 items-center justify-between px-5 py-[18px]">
 					<h2 className="text-base font-bold text-ink">{title}</h2>
@@ -289,6 +298,10 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 				<div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-5 pb-5">
 					{loadFailed ? (
 						<LoadFailed message="Couldn't load this class." onRetry={() => void reload()} />
+					) : loading ? (
+						<p data-testid="class-dialog-loading" className="m-auto text-sm text-ink-2">
+							Loading…
+						</p>
 					) : (
 						<>
 							<label className="flex flex-col gap-1.5">
@@ -301,7 +314,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 									onChange={(e) => setName(e.target.value)}
 									placeholder="e.g. MATH 20C – Calculus III"
 									className={`h-10 ${FIELD}`}
-									autoFocus
+									data-autofocus
 								/>
 							</label>
 							<label className="mt-2.5 flex flex-col gap-1.5">
@@ -381,7 +394,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 								type="button"
 								data-testid="class-discard-confirm-button"
 								onClick={onClose}
-								className="lh-press bg-ans-wrong px-3 py-1.5 font-bold text-white hover:bg-red-600"
+								className="lh-press bg-ans-wrong px-3 py-1.5 font-bold text-background hover:bg-ans-wrong-hover"
 							>
 								Discard
 							</button>
@@ -416,7 +429,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 										}
 									})
 								}
-								className="lh-press bg-ans-wrong px-3 py-1.5 font-bold text-white hover:bg-red-600 disabled:opacity-60"
+								className="lh-press bg-ans-wrong px-3 py-1.5 font-bold text-background hover:bg-ans-wrong-hover disabled:opacity-60"
 							>
 								Delete class
 							</button>
@@ -448,7 +461,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 										data-testid="class-delete"
 										disabled={busy}
 										onClick={() => setConfirmDelete(true)}
-										className="lh-press text-[13.5px] font-bold text-ans-wrong hover:text-red-400 disabled:opacity-60"
+										className="lh-press text-[13.5px] font-bold text-ans-wrong hover:text-ans-wrong-hover disabled:opacity-60"
 									>
 										Delete class
 									</button>
@@ -458,7 +471,7 @@ function ClassDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 						<button
 							type="button"
 							data-testid="class-save"
-							disabled={busy || loadFailed}
+							disabled={busy || loadFailed || loading}
 							onClick={() => void save()}
 							className="lh-press bg-ink px-4 py-[9px] text-sm font-extrabold text-background hover:bg-ink-max disabled:opacity-60"
 						>
@@ -499,6 +512,7 @@ function MoveLessonInner({
 	state: MotionState;
 }) {
 	const { classes } = useClasses();
+	const dialogRef = useDialogFocus<HTMLDivElement>(state === "open");
 	const from = lesson.classId ?? null;
 	const [target, setTarget] = useState<string | null>(from);
 	const [busy, setBusy] = useState(false);
@@ -546,6 +560,8 @@ function MoveLessonInner({
 	return (
 		<div data-state={state} inert={state === "closed"} className="lh-fade fixed inset-0 z-50 flex items-center justify-center bg-background/80" {...backdropDismiss}>
 			<div
+				ref={dialogRef}
+				tabIndex={-1}
 				role="dialog"
 				aria-modal="true"
 				aria-label="Move lesson"

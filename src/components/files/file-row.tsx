@@ -65,7 +65,6 @@ export const FileRow = memo(function FileRow({
 	coverage,
 	disabled,
 	agentTeaching,
-	transcriptName,
 	actions,
 }: {
 	file: ClassFile;
@@ -73,11 +72,9 @@ export const FileRow = memo(function FileRow({
 	disabled?: boolean;
 	/** An agent is running the work loop (a waiting file says who it waits for). */
 	agentTeaching: boolean;
-	/** A recording's covering transcript (file.transcriptId), by name. */
-	transcriptName?: string;
 	actions: FileRowActions;
 }) {
-	const state = fileState(file, coverage, agentTeaching, transcriptName);
+	const state = fileState(file, coverage, agentTeaching);
 	const install = state.kind === "failed" ? state.install : undefined;
 	const Icon = fileIcon(file.name);
 	const help = KIND_HELP[file.sortedAsInfo && file.kind === "info" ? "sorted" : file.kind];
@@ -130,14 +127,14 @@ function RowState({
 			return <CoverageCell fileId={fileId} state={state} />;
 		case "building":
 			return (
-				<span data-testid={`class-file-status-${fileId}`} className="flex w-[216px] shrink-0 items-center gap-2 text-[13px] text-ink-2">
+				<span data-testid={`class-file-status-${fileId}`} className="flex w-[150px] shrink-0 @3xl:w-[216px] items-center gap-2 text-[13px] text-ink-2">
 					<LoaderIcon className="size-[13px] animate-spin motion-reduce:animate-none" aria-hidden />
 					Building facts…
 				</span>
 			);
 		case "waiting":
 			return (
-				<span data-testid={`class-file-status-${fileId}`} className="w-[216px] shrink-0 text-[13px] text-ink-2">
+				<span data-testid={`class-file-status-${fileId}`} className="w-[150px] shrink-0 @3xl:w-[216px] text-[13px] text-ink-2">
 					{state.label}
 				</span>
 			);
@@ -148,7 +145,7 @@ function RowState({
 				</span>
 			);
 			return (
-				<span className="flex w-[216px] shrink-0 items-center gap-2">
+				<span className="flex w-[150px] shrink-0 @3xl:w-[216px] items-center gap-2">
 					<CircleXIcon className="size-[13px] shrink-0 text-ans-wrong" aria-hidden />
 					{state.error ? (
 						<Tip title={state.label} body={<span className="whitespace-pre-wrap break-words">{state.error}</span>} side="bottom">
@@ -171,13 +168,13 @@ function RowState({
 		}
 		case "transcript":
 			return (
-				<span data-testid={`class-file-status-${fileId}`} title={state.label} className="w-[216px] shrink-0 truncate text-[13px] text-ink-2">
+				<span data-testid={`class-file-status-${fileId}`} title={state.label} className="w-[150px] shrink-0 @3xl:w-[216px] truncate text-[13px] text-ink-2">
 					{state.label}
 				</span>
 			);
 		case "none":
 			// Keeps the menus in one column.
-			return <span className="w-[216px] shrink-0" aria-hidden />;
+			return <span className="w-[150px] shrink-0 @3xl:w-[216px]" aria-hidden />;
 	}
 }
 
@@ -199,12 +196,19 @@ function InstallLine({ fileId, command }: { fileId: string; command: string }) {
 }
 
 /** "12/31 facts studied" with its bar: the fill is the share of the file's
- *  facts that came up in a lesson. */
+ *  facts that came up in a lesson. A file with no facts says so instead. */
 function CoverageCell({ fileId, state }: { fileId: string; state: Extract<FileState, { kind: "coverage" }> }) {
 	const fill = studiedFill(state);
+	if (state.facts === 0) {
+		return (
+			<span data-testid={`class-file-status-${fileId}`} className="w-[216px] shrink-0 text-[13px] text-ink-3">
+				No facts yet
+			</span>
+		);
+	}
 	return (
-		<span data-testid={`class-file-status-${fileId}`} className="flex w-[216px] shrink-0 items-center gap-2.5">
-			<span className="flex h-[5px] w-[72px] shrink-0 bg-tone-2" aria-hidden>
+		<span data-testid={`class-file-status-${fileId}`} className="flex w-[150px] shrink-0 @3xl:w-[216px] items-center gap-2.5">
+			<span className="hidden h-[5px] w-[72px] shrink-0 bg-tone-2 @3xl:flex" aria-hidden>
 				{fill > 0 && <span data-testid="file-coverage-fill" className="h-full bg-ink-2" style={{ width: `${Math.round(fill * 100)}%` }} />}
 			</span>
 			<span className="flex items-baseline gap-[5px] whitespace-nowrap">
@@ -219,7 +223,7 @@ function CoverageCell({ fileId, state }: { fileId: string; state: Extract<FileSt
 
 const MENU_ITEM = "lh-press flex items-center gap-[9px] px-2.5 py-[7px] text-left hover:bg-tone";
 
-/** The ⋯ menu: Move to the other kind, Retry (stuck or failed), Show
+/** The ⋯ menu: Move to the other kind, Retry (stuck waiting), Show
  *  in Finder (desktop app) and Remove (the app's own copies). */
 function RowMenu({ file, disabled, actions }: { file: ClassFile; disabled?: boolean; actions: FileRowActions }) {
 	const [open, setOpen] = useState(false);
@@ -258,18 +262,18 @@ function RowMenu({ file, disabled, actions }: { file: ClassFile; disabled?: bool
 				preferredSide="down"
 				menuClass="lh-popup flex w-[196px] flex-col gap-0.5 p-1.5 text-[13.5px]"
 			>
-				<button type="button" data-testid={`class-file-move-${file.id}`} onClick={pick(() => actions.onKind(file, other))} className={`${MENU_ITEM} text-ink`}>
+				<button role="menuitem" type="button" data-testid={`class-file-move-${file.id}`} onClick={pick(() => actions.onKind(file, other))} className={`${MENU_ITEM} text-ink`}>
 					<ArrowRightLeftIcon className="size-3.5 shrink-0" aria-hidden />
 					Move to {kindTitle(other)}
 				</button>
 				{retry && (
-					<button type="button" data-testid={`class-file-menu-retry-${file.id}`} onClick={pick(() => actions.onRetry(file.id))} className={`${MENU_ITEM} text-ink`}>
+					<button role="menuitem" type="button" data-testid={`class-file-menu-retry-${file.id}`} onClick={pick(() => actions.onRetry(file.id))} className={`${MENU_ITEM} text-ink`}>
 						<RotateCwIcon className="size-3.5 shrink-0" aria-hidden />
 						Retry
 					</button>
 				)}
 				{show && (
-					<button type="button" data-testid={`class-file-show-${file.id}`} onClick={pick(() => show.run(file.id))} className={`${MENU_ITEM} text-ink`}>
+					<button role="menuitem" type="button" data-testid={`class-file-show-${file.id}`} onClick={pick(() => show.run(file.id))} className={`${MENU_ITEM} text-ink`}>
 						<FolderSearchIcon className="size-3.5 shrink-0" aria-hidden />
 						{show.label}
 					</button>
@@ -278,6 +282,7 @@ function RowMenu({ file, disabled, actions }: { file: ClassFile; disabled?: bool
 					<>
 						<span className="my-0.5 h-px bg-tone-2" aria-hidden />
 						<button
+							role="menuitem"
 							type="button"
 							data-testid={`class-file-remove-${file.id}`}
 							aria-label={`Remove ${file.name}`}

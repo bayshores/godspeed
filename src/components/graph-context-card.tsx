@@ -29,6 +29,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 			<button
 				type="button"
 				data-testid="graph-context-toggle"
+				aria-expanded={open}
 				onClick={() => setOpen((v) => !v)}
 				className="flex w-full cursor-pointer items-center gap-2 border border-dashed border-border/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-(--lh-dur) ease-(--lh-ease-out) hover:text-foreground"
 			>
@@ -89,6 +90,7 @@ export function ClassContextCard({ data }: { data: ClassContextData }) {
 			<button
 				type="button"
 				data-testid="class-context-toggle"
+				aria-expanded={open}
 				onClick={() => setOpen((v) => !v)}
 				className="flex w-full cursor-pointer items-center gap-2 border border-dashed border-border/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors duration-(--lh-dur) ease-(--lh-ease-out) hover:text-foreground"
 			>
@@ -96,7 +98,7 @@ export function ClassContextCard({ data }: { data: ClassContextData }) {
 				<span className="font-medium">Class context</span>
 				<span className="min-w-0 flex-1 truncate">
 					{name}
-					{files.length > 0 ? ` · ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}
+					{files.length > 0 ? ` · ${files.length} ${files.length === 1 ? "file" : "files"} when this lesson started` : ""}
 				</span>
 			</button>
 			{fold.mounted && (
@@ -106,7 +108,7 @@ export function ClassContextCard({ data }: { data: ClassContextData }) {
 					{description.trim() && <p className="font-prose whitespace-pre-wrap text-sm leading-relaxed text-foreground/80">{description}</p>}
 					{files.map((f, i) => (
 						<div key={i} className="leading-relaxed">
-							<span className="text-xs font-semibold text-muted-foreground/70">{f.kind === "study" ? "Study" : "Info"}</span>
+							<span className="text-xs font-semibold text-ink-3">{f.kind === "study" ? "Study" : "Info"}</span>
 							<span className="ml-2 text-foreground/80">{f.name}</span>
 						</div>
 					))}

@@ -8,7 +8,7 @@ import { useClasses } from "@/components/class-context";
 import { ClassDialog, type ClassDialogMode } from "@/components/class-dialog";
 import { LoadFailed } from "@/components/load-failed";
 import { useMinute } from "@/components/countdown";
-import { byDue, longDateLine } from "@/components/deadlines-model";
+import { longDateLine } from "@/components/deadlines-model";
 import { MenuShell } from "@/components/menu-shell";
 import { useMenuDismiss } from "@/components/use-menu-dismiss";
 import { lessonHref } from "@/components/overview/overview-model";
@@ -45,11 +45,6 @@ export function HomePage() {
 		for (const p of classesProgress.progress.values()) for (const d of p.deadlines) map.set(d.id, d);
 		return map;
 	}, [classesProgress]);
-	const nextDue = useMemo(() => {
-		const map = new Map<string, NonNullable<typeof deadlines>[number]>();
-		for (const d of byDue(deadlines ?? [])) if (!map.has(d.classId) && !leaving.has(d.id)) map.set(d.classId, d);
-		return map;
-	}, [deadlines, leaving]);
 
 	const go = useCallback(
 		(classId: string, href: string) => {
@@ -68,7 +63,7 @@ export function HomePage() {
 		<div data-testid="home-page" className="flex h-full min-h-0 flex-col">
 			<TopBar>
 				<div className="flex-1" />
-				{shown.length > 0 && <AddDeadline classes={shown} onPick={(classId) => setDialog({ kind: "edit", classId, newDeadline: true })} />}
+				{shown.length > 0 && <AddDeadline classes={shown} onPick={(classId) => setDialog({ kind: "edit", classId, deadline: "new" })} />}
 			</TopBar>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="@container flex w-full flex-col pb-8">
@@ -110,8 +105,6 @@ export function HomePage() {
 													key={c.id}
 													cls={c}
 													progress={p}
-													nextDue={nextDue.get(c.id) ?? null}
-													nowMs={nowMs}
 													onContinue={onContinue}
 													onNewLesson={onNewLesson}
 													onOpenClass={onOpenClass}
@@ -176,6 +169,7 @@ function AddDeadline({ classes, onPick }: { classes: readonly ClassSummary[]; on
 				>
 					{classes.map((c) => (
 						<button
+							role="menuitem"
 							key={c.id}
 							type="button"
 							data-testid={`home-add-deadline-${c.id}`}

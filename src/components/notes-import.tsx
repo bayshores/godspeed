@@ -35,7 +35,7 @@ export function parseNotesImportResults(body: unknown, files: readonly File[]): 
 	return body.results as NotesImportResult[];
 }
 
-/** No class's Import notes (a class adds notes on its Files page). */
+/** No class's Add files on the Graph page (a class adds files on its Files page). */
 export async function postNotesImport(files: readonly File[]): Promise<NotesImportResult[]> {
 	const form = new FormData();
 	for (const file of files) form.append("files", file);
@@ -84,6 +84,6 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 
 export function NotesImportErrors({ errors }: { errors: readonly string[] }) {
 	return <>{errors.map((error, i) => (
-		<p key={i} role="alert" className="lh-rise max-w-full whitespace-pre-wrap break-words text-xs text-red-400">{error}</p>
+		<p key={i} role="alert" className="lh-rise max-w-full whitespace-pre-wrap break-words text-xs text-ans-wrong">{error}</p>
 	))}</>;
 }
