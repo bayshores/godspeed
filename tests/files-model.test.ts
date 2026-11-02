@@ -1,8 +1,8 @@
 /**
  * The Files page's pure helpers: the row's state from a file's status and
  * coverage, the coverage bar, the groups found from file names (a
- * lecture's notes and transcript paired), search, dates, the summary
- * line and the home-folder shortening.
+ * lecture's notes and transcript paired), search, dates and the summary
+ * line.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -61,6 +61,9 @@ describe("files-model", () => {
 		assert.deepEqual(fileState(file({ status: "ready" }), cov(10, 4), true), { kind: "coverage", facts: 10, inLessons: 4, share: 0.4 });
 		assert.deepEqual(fileState(file({ status: "ready" }), undefined, true), { kind: "none" }, "no coverage yet: nothing");
 		assert.deepEqual(fileState(file({ status: "ready", kind: "info" }), cov(10, 4), true), { kind: "none" }, "course info shows no coverage");
+		const covered = file({ name: "CSE21_Lecture_01_2026-09-25.mp4", transcriptId: "f_t" });
+		assert.deepEqual(fileState(covered, undefined, true, "Lecture01_2026-09-25.srt"), { kind: "transcript", label: "Uses its transcript: Lecture01_2026-09-25.srt" });
+		assert.deepEqual(fileState(covered, undefined, true), { kind: "transcript", label: "Uses its transcript" });
 	});
 
 	it("confirmCopy says how many files and facts go before Unlink, Remove and Move to Course info", () => {
@@ -167,6 +170,30 @@ describe("files-model", () => {
 		// A series mixing notes and transcripts pairs with nothing.
 		const mixed = groupFileSeries(named(["Lecture01.srt", "Lecture02.pdf", "Day1.pdf", "Day2.pdf"]));
 		assert.equal(pairSeries(mixed.series).size, 0);
+	});
+
+	it("chapters named by their number, or numbers on other dates, never pair with lecture transcripts", () => {
+		const { series } = groupFileSeries(named(["01_Logic.pdf", "02_Sets.pdf", "03_Algorithms.pdf", "Lecture01.srt", "Lecture02.srt", "Lecture03.srt"]));
+		assert.equal(pairSeries(series).size, 0);
+		const weeks = groupFileSeries(named(["2026-09-30 Week 1.pdf", "2026-10-07 Week 2.pdf", "Lecture01_2026-09-25.srt", "Lecture02_2026-09-28.srt"]));
+		assert.equal(pairSeries(weeks.series).size, 0);
+	});
+
+	it("linked files in no series are grouped by their subfolder, by date; lone and root files stay in Other", () => {
+		const linked = (id: string, path: string) => file({ id, origin: "linked", path, name: path.split("/").pop()! });
+		const groups = fileGroups([
+			linked("b", "Lecture slides/2026-09-28 Permutations (lecture slides).pdf"),
+			linked("a", "Lecture slides/2026-09-25 Intro and Counting (lecture slides).pdf"),
+			linked("c", "Midterm practice/practice exam.pdf"),
+			linked("d", "syllabus.txt"),
+		]);
+		assert.deepEqual(
+			groups.map((g) => [g.label, g.items.map((i) => [i.date, i.files[0]!.id])]),
+			[
+				["Lecture slides", [["2026-09-25", "a"], ["2026-09-28", "b"]]],
+				["Other", [[null, "c"], [null, "d"]]],
+			],
+		);
 	});
 
 	it("filterGroups keeps entries with a matching file name, any case, and drops empty groups", () => {

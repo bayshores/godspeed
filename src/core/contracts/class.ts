@@ -42,10 +42,12 @@ export const MAX_LINKED_FILES = 500;
 
 /** What is wrong with a class's linked folder at its last scan:
  *  "missing" = not found (moved, renamed, drive unplugged);
+ *  "not-responding" = there, but reading it timed out (Google Drive paused
+ *  or offline), so nothing is taken as deleted;
  *  "empty" = there but showing no files (a synced folder starting up),
  *  so nothing is taken as deleted;
  *  "too-many-files" = only the first MAX_LINKED_FILES were added. */
-export type FolderProblem = "missing" | "empty" | "too-many-files";
+export type FolderProblem = "missing" | "not-responding" | "empty" | "too-many-files";
 
 /** A class's linked folder as its last scan saw it. */
 export interface FolderStatus {
@@ -54,6 +56,16 @@ export interface FolderStatus {
 	checkedAt: string | null;
 	/** New files not added yet because they are still changing (downloading). */
 	settling: number;
+	/** Files in the folder that can't be read (absent when none). */
+	skipped?: SkippedFiles;
+}
+
+/** A linked folder's files that can't be read: how many, a few names, and
+ *  how many are Google Docs/Sheets/Slides links (their text is online). */
+export interface SkippedFiles {
+	count: number;
+	examples: string[];
+	google: number;
 }
 
 export interface ClassFile {
@@ -82,6 +94,16 @@ export interface ClassFile {
 	/** Found by a later scan of its linked folder (not linked with the
 	 *  folder, nor added by hand): shown as new for a few days. */
 	foundByScan?: true;
+	/** Its kind was picked by hand (the kind menu, or the agent's
+	 *  set_class_file_kind): godspeed never sorts it by itself. Files added
+	 *  by hand pick their kind when added, so only linked files are sorted. */
+	kindChosen?: true;
+	/** The agent's read found course logistics, so godspeed switched this
+	 *  linked file to course info by itself. */
+	sortedAsInfo?: true;
+	/** A recording whose lecture transcript is already in the class: that
+	 *  file's id. It is not transcribed and has no facts of its own. */
+	transcriptId?: string;
 }
 
 export type DeadlineKind = "exam" | "homework" | "quiz" | "project";
@@ -290,24 +312,40 @@ export function parseClassScope(raw: string | null | undefined): ClassScope | un
 	return isClassId(raw) ? raw : undefined;
 }
 
-/** File types the pipeline can turn into text. */
-export const TEXT_EXTENSIONS = [".md", ".markdown", ".txt"] as const;
-export const DOCUMENT_EXTENSIONS = [".pdf"] as const;
-export const TRANSCRIPT_EXTENSIONS = [".vtt", ".srt"] as const;
+/** File types the pipeline can turn into text. Plain text and code are
+ *  read as they are; documents (PDF, Word, PowerPoint) have their text
+ *  pulled out and saved. A file with no extension is read as plain text
+ *  when its bytes are text (the server checks). */
+const TEXT_EXTENSIONS = [".md", ".markdown", ".txt"] as const;
+const CODE_EXTENSIONS = [
+	".c", ".h", ".cpp", ".cc", ".hpp", ".py", ".java", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs",
+	".rb", ".swift", ".kt", ".cs", ".sql", ".sh", ".r", ".scala", ".hs", ".lua", ".php",
+] as const;
+const OFFICE_EXTENSIONS = [".docx", ".pptx"] as const;
+export const DOCUMENT_EXTENSIONS = [".pdf", ...OFFICE_EXTENSIONS] as const;
+const TRANSCRIPT_EXTENSIONS = [".vtt", ".srt"] as const;
 const RECORDING_EXTENSIONS = [".mp3", ".m4a", ".wav", ".mp4", ".mov"] as const;
 
-const SUPPORTED_CLASS_FILE_EXTENSIONS: readonly string[] = [
-	...TEXT_EXTENSIONS,
+/** Read as UTF-8 text, as they are. */
+export const PLAIN_TEXT_EXTENSIONS: readonly string[] = [...TEXT_EXTENSIONS, ...CODE_EXTENSIONS];
+
+/** Every supported extension, for lists people and agents read. */
+export const SUPPORTED_CLASS_FILE_EXTENSIONS: readonly string[] = [
+	...PLAIN_TEXT_EXTENSIONS,
 	...DOCUMENT_EXTENSIONS,
 	...TRANSCRIPT_EXTENSIONS,
 	...RECORDING_EXTENSIONS,
 ];
 
-/** Lower-cased extension including the dot ("" when none). */
+/** Lower-cased extension including the dot ("" when none). A dot followed
+ *  by words and spaces ("cse29.site, Piazza feed (captured …)") is part of
+ *  the name, not an extension. */
 export function extensionOf(name: string): string {
 	const dot = name.lastIndexOf(".");
 	const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
-	return dot > slash ? name.slice(dot).toLowerCase() : "";
+	if (dot <= slash) return "";
+	const ext = name.slice(dot).toLowerCase();
+	return /^\.[a-z0-9]{1,10}$/.test(ext) ? ext : "";
 }
 
 /** A filename safe to store (no folders, no control chars). */
@@ -320,6 +358,27 @@ export function isSupportedClassFile(name: string): boolean {
 	return SUPPORTED_CLASS_FILE_EXTENSIONS.includes(extensionOf(name));
 }
 
+export function isCodeFile(name: string): boolean {
+	return (CODE_EXTENSIONS as readonly string[]).includes(extensionOf(name));
+}
+
 export function isRecordingFile(name: string): boolean {
 	return (RECORDING_EXTENSIONS as readonly string[]).includes(extensionOf(name));
 }
+
+/** Captions (.srt / .vtt), read with their times. */
+export function isTranscriptFile(name: string): boolean {
+	return (TRANSCRIPT_EXTENSIONS as readonly string[]).includes(extensionOf(name));
+}
+
+export function isOfficeFile(name: string): boolean {
+	return (OFFICE_EXTENSIONS as readonly string[]).includes(extensionOf(name));
+}
+
+/** The lecture-audio side of a lecture: captions or a recording. */
+export function isRecordingOrCaptions(name: string): boolean {
+	return isRecordingFile(name) || isTranscriptFile(name);
+}
+
+/** The error of a file that is gone from its place. */
+export const FILE_NOT_FOUND = "The file could not be found";

@@ -1,6 +1,19 @@
 import { memo, useCallback, useRef, useState } from "react";
-import { ArrowRightLeftIcon, CaptionsIcon, CircleXIcon, EllipsisIcon, FileTextIcon, FolderIcon, FolderSearchIcon, LoaderIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
-import { isNewFolderFile, isRecording, type ClassFile, type FileCoverage } from "@/core";
+import {
+	ArrowRightLeftIcon,
+	CaptionsIcon,
+	CircleXIcon,
+	EllipsisIcon,
+	FileCodeIcon,
+	FileTextIcon,
+	FolderIcon,
+	FolderSearchIcon,
+	LoaderIcon,
+	PresentationIcon,
+	RotateCwIcon,
+	Trash2Icon,
+} from "lucide-react";
+import { extensionOf, isCodeFile, isNewFolderFile, isRecordingOrCaptions, type ClassFile, type FileCoverage } from "@/core";
 import { CopyButton } from "@/components/copy-button";
 import { useMinute } from "@/components/countdown";
 import { MenuShell } from "@/components/menu-shell";
@@ -30,10 +43,21 @@ export interface FileRowActions {
 	show?: { label: string; run: (fileId: string) => void };
 }
 
+/** The row's icon by file type. */
+function fileIcon(name: string) {
+	if (isRecordingOrCaptions(name)) return CaptionsIcon;
+	if (isCodeFile(name)) return FileCodeIcon;
+	return extensionOf(name) === ".pptx" ? PresentationIcon : FileTextIcon;
+}
+
 /** The kind label's hover text. */
 const KIND_HELP = {
 	study: { title: "Study material", body: "Turned into facts for the graph." },
 	info: { title: "Course info", body: "Syllabus, assignments and other class details. The teacher reads it, but it never becomes facts." },
+	sorted: {
+		title: "Course info",
+		body: "Sorted as course info by your agent while reading it. If it's study material, pick Move to Study material in the ⋯ menu.",
+	},
 } as const;
 
 export const FileRow = memo(function FileRow({
@@ -41,6 +65,7 @@ export const FileRow = memo(function FileRow({
 	coverage,
 	disabled,
 	agentTeaching,
+	transcriptName,
 	actions,
 }: {
 	file: ClassFile;
@@ -48,12 +73,14 @@ export const FileRow = memo(function FileRow({
 	disabled?: boolean;
 	/** An agent is running the work loop (a waiting file says who it waits for). */
 	agentTeaching: boolean;
+	/** A recording's covering transcript (file.transcriptId), by name. */
+	transcriptName?: string;
 	actions: FileRowActions;
 }) {
-	const state = fileState(file, coverage, agentTeaching);
+	const state = fileState(file, coverage, agentTeaching, transcriptName);
 	const install = state.kind === "failed" ? state.install : undefined;
-	const Icon = isRecording(file.name) ? CaptionsIcon : FileTextIcon;
-	const help = KIND_HELP[file.kind];
+	const Icon = fileIcon(file.name);
+	const help = KIND_HELP[file.sortedAsInfo && file.kind === "info" ? "sorted" : file.kind];
 	const minute = useMinute();
 	return (
 		<li data-testid={`class-file-${file.id}`} data-halley-target={`file:${file.id}`} className="group flex flex-wrap items-center gap-x-2.5 gap-y-1.5 py-2 pr-3 pl-2 hover:bg-tone">
@@ -142,6 +169,12 @@ function RowState({
 				</span>
 			);
 		}
+		case "transcript":
+			return (
+				<span data-testid={`class-file-status-${fileId}`} title={state.label} className="w-[216px] shrink-0 truncate text-[13px] text-ink-2">
+					{state.label}
+				</span>
+			);
 		case "none":
 			// Keeps the menus in one column.
 			return <span className="w-[216px] shrink-0" aria-hidden />;

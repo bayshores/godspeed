@@ -29,17 +29,18 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { NotesImportError } from "../agent/subagents/extraction.ts";
 import { extractionStatuses, abortExtraction } from "../agent/subagents/extraction-runs.ts";
-import type { ClassDeadline, ClassFile, ClassFileKind, ClassIcon, ClassRecord, ClassScope, ClassSignature, ClassSummary, FolderProblem, FolderStatus } from "../core/contracts.ts";
-import { ClassDeadlineError, compareDeadlines, DOCUMENT_EXTENSIONS, extensionOf, isRecordingFile, isSupportedClassFile, parseClassScope, safeName, TRANSCRIPT_EXTENSIONS } from "../core/contracts.ts";
+import type { ClassDeadline, ClassFile, ClassFileKind, ClassIcon, ClassRecord, ClassScope, ClassSignature, ClassSummary, FolderProblem, FolderStatus, SkippedFiles } from "../core/contracts.ts";
+import { ClassDeadlineError, compareDeadlines, DOCUMENT_EXTENSIONS, extensionOf, FILE_NOT_FOUND, isRecordingFile, isTranscriptFile, parseClassScope, safeName, SUPPORTED_CLASS_FILE_EXTENSIONS } from "../core/contracts.ts";
 import { deleteChatTraces, deleteSourceTraces } from "../core/graph-deletion.ts";
 import type { DeadlineInit, DeadlinePatch } from "../core/ports.ts";
 import { emit } from "../core/events.ts";
 import { folderSource } from "../core/linked-folder.ts";
 import { kindsForNewFiles } from "../core/new-files.ts";
+import { recordingsToRecheck, transcriptFor } from "../core/lecture-transcript.ts";
 import { recordFolderFiles } from "./agent-actions.ts";
 import { extraction } from "./extraction.ts";
 import { quiesceChatForRewrite, runningWorkBlocker } from "./chats.ts";
-import { fileToText, fingerprintFile, walkLinkedFolder } from "./class-files.ts";
+import { fileToText, fingerprintFile, isReadableClassFile, looksLikeText, walkLinkedFolder } from "./class-files.ts";
 import { dropClassFile, forgetClassSearch, indexClassFile, isFileIndexed } from "./search-index.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { effectiveSettings, forgetGraphStore, graphStoreFor, stores } from "./stores.ts";
@@ -83,12 +84,14 @@ export function getClass(id: string): ClassRecord | null {
 	return stores.classStore.getClass(id);
 }
 
-/** Saved PDF text and recording transcripts: the text of one version of a
- *  file, named by its content fingerprint, so processing an unchanged file
- *  again skips re-reading the PDF or re-transcribing the recording. */
+/** PDF, Word and PowerPoint files: their text is pulled out (and saved). */
 function isDocumentFile(name: string): boolean {
 	return (DOCUMENT_EXTENSIONS as readonly string[]).includes(extensionOf(name));
 }
+/** Saved document text and recording transcripts: the text of one version
+ *  of a file, named by its content fingerprint, so processing an unchanged
+ *  file again skips re-reading the document or re-transcribing the
+ *  recording. */
 function textCacheDir(classId: string): string {
 	return path.join(stores.classStore.filesDir(classId), "texts");
 }
@@ -256,8 +259,19 @@ export function listOpenDeadlines(): OpenDeadline[] {
 function mutateFiles(classId: string, fn: (files: ClassFile[]) => ClassFile[]): ClassRecord | null {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return null;
-	const next = stores.classStore.saveFiles(classId, fn(record.files));
+	let files = fn(record.files);
+	const recheck = recordingsToRecheck(files);
+	if (recheck.length > 0) {
+		files = files.map((f) => {
+			if (!recheck.includes(f.id)) return f;
+			const next: ClassFile = { ...f, status: "pending" };
+			delete next.transcriptId;
+			return next;
+		});
+	}
+	const next = stores.classStore.saveFiles(classId, files);
 	emit("classes-changed", {});
+	for (const id of recheck) enqueueFile(classId, id);
 	return next;
 }
 
@@ -279,8 +293,12 @@ const newFileId = () => `f_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}
 export function addCopiedFile(classId: string, name: string, bytes: Uint8Array, kind: ClassFileKind): ClassOutcome<ClassFile> {
 	if (!stores.classStore.getClass(classId)) return fail(404, "not_found", "No such class");
 	const clean = safeName(name);
-	if (!isSupportedClassFile(clean)) {
-		return fail(400, "unsupported_type", `${clean}: unsupported file type. Supported: .md .txt .pdf .vtt .srt .mp3 .m4a .wav .mp4 .mov`);
+	if (!isReadableClassFile(clean, () => looksLikeText(bytes))) {
+		return fail(
+			400,
+			"unsupported_type",
+			`${clean}: unsupported file type. Supported: ${SUPPORTED_CLASS_FILE_EXTENSIONS.join(" ")}, and plain text with no extension. Google Docs need saving as PDF or Word first.`,
+		);
 	}
 	const id = newFileId();
 	const rel = `${id}/${clean}`;
@@ -328,14 +346,16 @@ export function addFileFromPath(classId: string, absPath: string, kind: ClassFil
 	return addCopiedFile(classId, path.basename(absPath), fs.readFileSync(absPath), kind);
 }
 
-/** Switch a file between study material and course info. Study → info
- *  removes its facts; info → study builds them. */
+/** Switch a file between study material and course info, by hand: godspeed
+ *  never sorts it by itself again. Study → info removes its facts; info →
+ *  study builds them. */
 export function setFileKind(classId: string, fileId: string, kind: ClassFileKind): ClassOutcome<ClassFile> {
 	const record = stores.classStore.getClass(classId);
 	const file = record?.files.find((f) => f.id === fileId);
 	if (!record || !file) return fail(404, "not_found", "No such class file");
-	if (file.kind === kind) return { ok: true, value: file };
-	const patched = patchFile(classId, fileId, { kind, status: "pending", contentFp: "", error: undefined });
+	const chosen = { kindChosen: true as const, sortedAsInfo: undefined };
+	if (file.kind === kind) return { ok: true, value: patchFile(classId, fileId, chosen) ?? file };
+	const patched = patchFile(classId, fileId, { ...chosen, kind, status: "pending", contentFp: "", transcriptId: undefined, error: undefined });
 	enqueueFile(classId, fileId);
 	return { ok: true, value: patched ?? file };
 }
@@ -392,6 +412,12 @@ function dropFile(record: ClassRecord, file: ClassFile): void {
 
 // ─── linked folder ──────────────────────────────────────────────────────────
 
+/** Errors of a folder that is there but not answering (a synced folder
+ *  whose app is paused or offline), unlike one that is gone. */
+const NOT_RESPONDING_CODES = new Set(["ETIMEDOUT", "EIO", "EAGAIN", "ECANCELED"]);
+const notResponding = (err: unknown) => NOT_RESPONDING_CODES.has((err as NodeJS.ErrnoException | null)?.code ?? "");
+const FOLDER_NOT_RESPONDING = "That folder isn't responding. If it's on Google Drive, make sure Drive is open and not paused, then try again.";
+
 export function linkFolder(classId: string, folder: string): ClassOutcome<ClassRecord> {
 	const record = stores.classStore.getClass(classId);
 	if (!record) return fail(404, "not_found", "No such class");
@@ -400,7 +426,8 @@ export function linkFolder(classId: string, folder: string): ClassOutcome<ClassR
 	if (!path.isAbsolute(folder)) return fail(400, "bad_path", "Give the folder's full (absolute) path");
 	try {
 		if (!fs.statSync(folder).isDirectory()) return fail(400, "not_a_folder", `${folder} is not a folder`);
-	} catch {
+	} catch (err) {
+		if (notResponding(err)) return fail(503, "folder_not_responding", FOLDER_NOT_RESPONDING);
 		return fail(404, "folder_not_found", `No folder at ${folder}`);
 	}
 	// Linking another folder keeps the old folder's file entries: the scan
@@ -429,14 +456,23 @@ export function folderStatusOf(classId: string): FolderStatus {
 	return folderScans.get(classId) ?? { problem: null, checkedAt: null, settling: 0 };
 }
 
-/** Record a scan's finding. `settling` is given when the scan read the
- *  folder through (it counts as checked). The Files page re-reads when the
- *  problem or the count still settling changes. */
-function setFolderStatus(classId: string, problem: FolderProblem | null, settling?: number): void {
+/** Record a scan's finding. `settling` and `skipped` are given when the
+ *  scan read the folder through (it counts as checked); otherwise the last
+ *  skipped files are kept. The Files page re-reads when what it shows
+ *  changes. */
+function setFolderStatus(classId: string, problem: FolderProblem | null, settling?: number, skipped?: SkippedFiles): void {
 	const prev = folderStatusOf(classId);
-	const next: FolderStatus = { problem, checkedAt: settling === undefined ? prev.checkedAt : new Date().toISOString(), settling: settling ?? 0 };
+	const read = settling !== undefined;
+	const kept = read ? skipped : prev.skipped;
+	const next: FolderStatus = {
+		problem,
+		checkedAt: read ? new Date().toISOString() : prev.checkedAt,
+		settling: settling ?? 0,
+		...(kept && kept.count > 0 ? { skipped: kept } : {}),
+	};
 	folderScans.set(classId, next);
-	if (prev.problem !== next.problem || prev.settling !== next.settling) emit("classes-changed", {});
+	const changed = prev.problem !== next.problem || prev.settling !== next.settling || JSON.stringify(prev.skipped) !== JSON.stringify(next.skipped);
+	if (changed) emit("classes-changed", {});
 }
 
 /** How long a folder change must hold still before a scan acts on it: a
@@ -464,13 +500,15 @@ export function scanLinkedFolder(classId: string, { linking = false }: { linking
 	let present: string[];
 	let unreadable: string[];
 	let capped: boolean;
+	let skipped: SkippedFiles;
 	try {
 		if (!fs.statSync(root).isDirectory()) throw new Error("not a folder");
-		({ files: present, unreadable, capped } = walkLinkedFolder(root));
-	} catch {
-		// Folder gone (moved, renamed, drive unplugged): its files and facts
-		// stay, and the Files page says so.
-		setFolderStatus(classId, "missing");
+		({ files: present, unreadable, capped, skipped } = walkLinkedFolder(root));
+	} catch (err) {
+		// Folder gone (moved, renamed, drive unplugged) or not answering
+		// (Google Drive paused or offline): its files and facts stay, and the
+		// Files page says which.
+		setFolderStatus(classId, notResponding(err) ? "not-responding" : "missing");
 		return;
 	}
 	const linked = record.files.filter((f) => f.origin === "linked");
@@ -494,9 +532,9 @@ export function scanLinkedFolder(classId: string, { linking = false }: { linking
 	const presentSet = new Set(present);
 	const known = new Map(linked.map((f) => [f.path, f]));
 	// Gone from the folder → facts go. Files in a subfolder that can't be
-	// read, or past the file cap where the walk stopped, are not known to be
-	// gone, so they stay.
-	const inUnreadable = (rel: string) => unreadable.some((dir) => rel.startsWith(`${dir}/`));
+	// read, files that couldn't be checked, or past the file cap where the
+	// walk stopped, are not known to be gone, so they stay.
+	const inUnreadable = (rel: string) => unreadable.some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 	const gone: ClassFile[] = [];
 	for (const [rel, file] of known) {
 		if (presentSet.has(rel) || inUnreadable(rel) || importRunning(classId, file)) continue;
@@ -536,7 +574,7 @@ export function scanLinkedFolder(classId: string, { linking = false }: { linking
 		});
 	}
 	seenFiles.set(classId, seen);
-	setFolderStatus(classId, capped ? "too-many-files" : null, settling);
+	setFolderStatus(classId, capped ? "too-many-files" : null, settling, skipped);
 	for (const id of toProcess) enqueueFile(classId, id);
 	if (added.length === 0) {
 		for (const file of gone) dropFile(stores.classStore.getClass(classId)!, file);
@@ -565,6 +603,11 @@ function triageNewFiles(classId: string, addedIds: string[], gone: ClassFile[], 
 			const file = record?.files.find((f) => f.id === id);
 			const abs = record && file ? classFilePath(record, file) : null;
 			if (!record || !file || !abs) continue;
+			// A covered recording is never read (on Google Drive that would download the video).
+			if (transcriptFor(file, record.files)) {
+				fresh.push(file);
+				continue;
+			}
 			let fp: string;
 			let statSig: string;
 			try {
@@ -583,7 +626,14 @@ function triageNewFiles(classId: string, addedIds: string[], gone: ClassFile[], 
 			}
 			unmatched.delete(match.id);
 			mutateFiles(classId, (files) =>
-				files.filter((f) => f.id !== id).map((f) => (f.id === match.id ? { ...f, origin: "linked" as const, name: file.name, path: file.path, statSig } : f)),
+				// A copy's kind was picked when it was added, so it stays picked.
+				files
+					.filter((f) => f.id !== id)
+					.map((f) =>
+						f.id === match.id
+							? { ...f, origin: "linked" as const, name: file.name, path: file.path, statSig, ...(match.origin === "copied" ? { kindChosen: true as const } : {}) }
+							: f,
+					),
 			);
 			if (match.origin === "copied") removeCopyDir(classId, match.id);
 		}
@@ -673,14 +723,19 @@ export function enqueueFile(classId: string, fileId: string): void {
 
 /** Resolves when the class's new files are triaged and every queued file
  *  processed. */
-export function classIdle(classId: string): Promise<void> {
+export async function classIdle(classId: string): Promise<void> {
 	const triage = triaging.get(classId);
-	return triage ? triage.then(() => classIdle(classId)) : (queues.get(classId) ?? Promise.resolve());
+	if (triage) return triage.then(() => classIdle(classId));
+	// Work queued while waiting (a recording a new transcript covers) counts too.
+	const tail = queues.get(classId);
+	await tail;
+	if (queues.get(classId) !== tail) return classIdle(classId);
 }
 
 /**
  * Bring one file's facts up to date with its current content and kind.
  *  - info: no facts (old ones removed); readable by the teacher
+ *  - a recording its lecture's transcript covers: no facts, never read
  *  - study, unchanged: nothing
  *  - study, new/changed: old facts removed, the new text imported
  */
@@ -688,10 +743,17 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 	const record = stores.classStore.getClass(classId);
 	const file = record?.files.find((f) => f.id === fileId);
 	if (!record || !file) return;
+	// First, before the file is even looked for: hashing a video on Google
+	// Drive would download it, and a covered recording needs no file at all.
+	const transcript = transcriptFor(file, record.files);
+	if (transcript) {
+		useTranscript(record, file, transcript.id);
+		return;
+	}
 	const abs = classFilePath(record, file);
 	if (!abs || !fs.existsSync(abs)) {
 		// Forget the signature so the folder scan picks the file up again once it is back (drive re-plugged).
-		patchFile(classId, fileId, { status: "failed", error: "The file could not be found", statSig: undefined });
+		patchFile(classId, fileId, { status: "failed", error: FILE_NOT_FOUND, statSig: undefined });
 		return;
 	}
 	const stillThere = () => stores.classStore.getClass(classId)?.files.some((f) => f.id === fileId) === true;
@@ -705,7 +767,7 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 
 		if (file.kind === "info") {
 			if (file.sourceId) deleteSourceTraces(store, file.sourceId);
-			patchFile(classId, fileId, { status: "ready", contentFp: fp, statSig, sourceId: undefined, error: undefined });
+			patchFile(classId, fileId, { status: "ready", contentFp: fp, statSig, sourceId: undefined, transcriptId: undefined, error: undefined });
 			await indexForSearch(classId, file, abs, fp);
 			return;
 		}
@@ -744,8 +806,26 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 		if (!stillThere()) return;
 		deleteSourceTraces(store, sourceId);
 		try {
-			await extraction.importNotes({ filePath: file.name, text, graphStore: store, sourceId });
-			patchFile(classId, fileId, { status: "ready", contentFp: fp, sourceId, error: undefined });
+			// Only a linked file's first read sorts it, and never a lecture's
+			// transcript or recording (whose sort would undo other files' work).
+			const mayBeCourseInfo =
+				file.origin === "linked" && !file.kindChosen && !file.contentFp && !isTranscriptFile(file.name) && !isRecordingFile(file.name);
+			const result = await extraction.importNotes({ filePath: file.name, text, graphStore: store, sourceId, mayBeCourseInfo });
+			if (result.courseInfo) {
+				deleteSourceTraces(store, sourceId);
+				const now = stores.classStore.getClass(classId)?.files.find((f) => f.id === fileId);
+				if (now?.kind === "study" && !now.kindChosen) {
+					// Course logistics: course info, which the teacher reads but never quizzes.
+					patchFile(classId, fileId, { kind: "info", sortedAsInfo: true, status: "ready", contentFp: fp, sourceId: undefined, error: undefined });
+				} else if (now?.kind === "study") {
+					// Picked as study material by hand during the read: read it again as that.
+					patchFile(classId, fileId, { status: "pending", error: undefined });
+					enqueueFile(classId, fileId);
+				}
+				// Switched to course info meanwhile: its own queued run settles it.
+			} else {
+				patchFile(classId, fileId, { status: "ready", contentFp: fp, sourceId, error: undefined });
+			}
 		} catch (err) {
 			const message =
 				err instanceof NotesImportError
@@ -764,6 +844,22 @@ async function processFile(classId: string, fileId: string): Promise<void> {
 		if (!stillThere()) return;
 		patchFile(classId, fileId, { status: "failed", error: err instanceof Error ? err.message : String(err), ...(statSig ? { statSig } : {}) });
 	}
+}
+
+/** A recording covered by its lecture's transcript: ready with no facts
+ *  of its own (any from an earlier transcription go, so nothing is in the
+ *  graph twice). Its saved transcript stays in case it is needed again. */
+function useTranscript(record: ClassRecord, file: ClassFile, transcriptId: string): void {
+	if (file.sourceId) deleteSourceTraces(graphStoreFor(record.id), file.sourceId);
+	if (file.contentFp) dropClassFile(record.id, file.id).catch((err: unknown) => console.error(`[classes] could not drop ${file.id} from search:`, err));
+	let statSig: string | undefined;
+	try {
+		const st = fs.statSync(classFilePath(record, file)!);
+		statSig = `${st.mtimeMs}:${st.size}`;
+	} catch {
+		/* gone since the check: the scan handles it */
+	}
+	patchFile(record.id, file.id, { status: "ready", contentFp: "", statSig, sourceId: undefined, transcriptId, error: undefined });
 }
 
 /** A file's text for the notes pipeline: a recording's or PDF's saved (or
@@ -791,7 +887,7 @@ async function indexForSearch(classId: string, file: ClassFile, abs: string, fp:
 	if (process.env.NODE_ENV === "test" || isFileIndexed(classId, file.id, fp)) return;
 	try {
 		let source = text;
-		if ((TRANSCRIPT_EXTENSIONS as readonly string[]).includes(extensionOf(file.name))) {
+		if (isTranscriptFile(file.name)) {
 			source = fs.readFileSync(abs, "utf-8");
 		} else if (source === undefined && isRecordingFile(file.name)) {
 			const transcript = transcriptPathOf(classId, file.id);
