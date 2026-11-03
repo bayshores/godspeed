@@ -15,7 +15,7 @@
  * Pure and browser-safe: no node builtins. The server assembles the inputs
  * (src/server/progress.ts → GET /api/progress).
  */
-import type { ClassDeadline, ClassFileKind, DeadlineKind, GraphChain, ProvenancePoint, TopicSnapshot } from "./contracts.ts";
+import type { ClassDeadline, ClassFileKind, DeadlineKind, GraphChain, LessonKind, ProvenancePoint, TopicSnapshot } from "./contracts.ts";
 import { compareDeadlines } from "./contracts.ts";
 import type { LhMessage } from "./native-messages.ts";
 import { isGradedTool, isQuestionTool } from "./pending.ts";
@@ -373,6 +373,22 @@ export interface FactProgress {
 	answers: AnswerRef[];
 }
 
+/** A fact's mark: its latest answer's outcome, or null when untested. */
+export function factMark(f: Pick<FactProgress, "answers">): AnswerOutcome | null {
+	return f.answers.length === 0 ? null : f.answers[f.answers.length - 1]!.outcome;
+}
+
+const MARK_ORDER: Record<string, number> = { wrong: 0, dontKnow: 1, right: 2, none: 3 };
+
+/** A topic's facts, the ones to fix first: latest answer wrong, then
+ *  "I don't know", then right, then untested; ties by name. */
+export function topicFacts(facts: readonly FactProgress[], topic: Pick<TopicProgress, "members">): FactProgress[] {
+	const members = new Set(topic.members);
+	return facts
+		.filter((f) => members.has(f.id))
+		.sort((a, b) => MARK_ORDER[factMark(a) ?? "none"]! - MARK_ORDER[factMark(b) ?? "none"]! || a.name.localeCompare(b.name));
+}
+
 /** A provenance point from a lesson (not a notes/file source). */
 const fromLesson = (p: ProvenancePoint) => !p.chatId.startsWith("src_");
 
@@ -430,7 +446,7 @@ function nextUpFile(coverage: readonly FileCoverage[]): FileCoverage | null {
 interface ProgressLessonInput {
 	id: string;
 	title: string;
-	kind?: "teach" | "practice";
+	kind?: LessonKind;
 	updatedAt: string;
 	/** The lesson's graded answers (collectAnswers). */
 	answers: readonly AnsweredQuestion[];
@@ -439,7 +455,7 @@ interface ProgressLessonInput {
 export interface LessonProgress {
 	chatId: string;
 	title: string;
-	kind: "teach" | "practice";
+	kind: LessonKind;
 	updatedAt: string;
 	/** Every graded answer, in order. */
 	answers: AnswerRef[];
@@ -720,7 +736,7 @@ export function deriveProgress(input: ProgressInput): ProgressPayload {
 			return {
 				chatId: l.id,
 				title: l.title,
-				kind: l.kind === "practice" ? ("practice" as const) : ("teach" as const),
+				kind: l.kind ?? "teach",
 				updatedAt: l.updatedAt,
 				answers: answers.map(refOf),
 				right: counts.right,
