@@ -38,6 +38,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { CopyButton } from "@/components/copy-button";
 import { chartSize, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
+import { useLightBackground } from "@/components/settings/appearance";
 
 // ─── The one affordance: the hover-reveal corner copy ────────────────────────
 
@@ -84,8 +85,8 @@ export function codeSource(children: ReactNode): string {
 	return "";
 }
 
-/** Mermaid, in the message flow: the bare chart (dark theme, rendered via
- *  the app's own plugin — src/components/mermaid-render.ts), the hover corner
+/** Mermaid, in the message flow: the bare chart (themed for the background,
+ *  rendered via the app's own plugin — src/components/mermaid-render.ts), the hover corner
  *  with copy + expand, the house error fallback. No container chrome, no
  *  zoom pill — the zoom/pan home is the session overlay. While the fence is
  *  still streaming (the trailing open fence), a quiet skeleton instead of a
@@ -96,6 +97,7 @@ function MermaidInline({ chart }: { chart: string }) {
 	const [attempt, setAttempt] = useState(0);
 	const overlay = useSessionMermaid();
 	const incomplete = useIsCodeFenceIncomplete();
+	const light = useLightBackground();
 	// The font-parity cap: the house CSS
 	// (`max-width: 100% !important`) overrides mermaid's own natural-size cap,
 	// so a chart would otherwise stretch to the full column and render its
@@ -118,7 +120,7 @@ function MermaidInline({ chart }: { chart: string }) {
 		let cancelled = false;
 		setSvg(null);
 		setError(null);
-		renderMermaid(chart)
+		renderMermaid(chart, light)
 			.then((s) => {
 				if (!cancelled) setSvg(s);
 			})
@@ -128,7 +130,7 @@ function MermaidInline({ chart }: { chart: string }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [chart, attempt, incomplete]);
+	}, [chart, attempt, incomplete, light]);
 
 	if (incomplete || (svg === null && error === null)) {
 		return (
@@ -173,6 +175,11 @@ function MermaidInline({ chart }: { chart: string }) {
 	);
 }
 
+/** On a light background, code tokens take the light theme's colors: the
+ *  page keeps its `dark` class there, so the dark theme's pale colors would
+ *  otherwise win and fade into the light code tint. */
+const LIGHT_TOKENS = "[&_[style*='--sdm-c']]:text-(--sdm-c)!";
+
 /** The Streamdown `code` override: inline code passes through with the
  *  house inline classes; block fences split — mermaid renders as the bare
  *  chart above, everything else delegates to streamdown's exported
@@ -182,6 +189,7 @@ function MermaidInline({ chart }: { chart: string }) {
  *  (data-streamdown="code-block"…). */
 function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	const incomplete = useIsCodeFenceIncomplete();
+	const light = useLightBackground();
 	const { children, className, node, ...rest } = props;
 
 	// Inline code: no data-block (the pre handler stamps block fences only).
@@ -203,7 +211,7 @@ function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	const startLine = startMatch ? Number.parseInt(startMatch[1]!, 10) : undefined;
 	const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
 	return (
-		<div className="group/md relative" data-testid="md-code">
+		<div className={cn("group/md relative", light && LIGHT_TOKENS)} data-testid="md-code">
 			<CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />
 			<CodeBlock
 				code={source}
