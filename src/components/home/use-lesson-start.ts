@@ -1,13 +1,15 @@
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { DeadlineProgress, GraphContextPick } from "@/core";
+import type { ChatAttachment, DeadlineProgress, GraphContextPick } from "@/core";
 import { useClasses } from "@/components/class-context";
+import { holdStartFiles } from "@/components/lesson/start-files";
 
 const LESSON_START_FAILED = "Couldn't start the lesson. Try again.";
 
 /** What a start sends POST /api/chats: a typed topic (its title and any
- *  facts picked for it), some class topics, or a deadline. On topics or a
- *  deadline the server picks the session's topics and writes its title. */
+ *  facts picked for it), some class topics, or a deadline. On picked
+ *  facts with no title, topics or a deadline the server picks the
+ *  session's topics and writes its title. */
 type StartBody =
 	| { title: string; graphContext?: { propositions: readonly GraphContextPick[] } }
 	| { topicIds: readonly string[] }
@@ -18,8 +20,9 @@ type StartBody =
  * Graph, the Overview) goes through here, in the active class. The lesson
  * runs on the outside agent; with no agent connected it waits in the agent
  * queue (the lesson shows "Waiting for your agent"). The session's title,
- * as the server returns it, is its first message. A start that fails sets
- * `error` for the screen to show.
+ * as the server returns it, is its first message, with any pictures and
+ * PDFs added to the topic. A start that fails sets `error` for the screen
+ * to show.
  */
 export function useLessonStart() {
 	const router = useRouter();
@@ -28,7 +31,7 @@ export function useLessonStart() {
 	const [error, setError] = useState<string | null>(null);
 
 	const post = useCallback(
-		async (body: StartBody) => {
+		async (body: StartBody, files: readonly ChatAttachment[] = []) => {
 			if (busy) return;
 			setBusy(true);
 			setError(null);
@@ -40,6 +43,7 @@ export function useLessonStart() {
 				});
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const { id, title } = (await res.json()) as { id: string; title: string };
+				holdStartFiles(id, files);
 				router.push(`/chat/${id}?prompt=${encodeURIComponent(title)}`);
 			} catch {
 				setBusy(false);
@@ -49,11 +53,13 @@ export function useLessonStart() {
 		[busy, active, router],
 	);
 
-	/** Study a typed topic, with any facts picked for it. */
+	/** Study a typed topic, with any facts picked for it and any files added,
+	 *  or the picked facts alone. */
 	const start = useCallback(
-		(req: { title: string; picks?: readonly GraphContextPick[] }) => {
+		(req: { title: string; picks?: readonly GraphContextPick[]; files?: readonly ChatAttachment[] }) => {
 			const title = req.title.trim();
-			if (title) return post({ title, ...(req.picks && req.picks.length > 0 ? { graphContext: { propositions: req.picks } } : {}) });
+			const picks = req.picks ?? [];
+			if (title || picks.length > 0) return post({ title, ...(picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }, req.files);
 		},
 		[post],
 	);

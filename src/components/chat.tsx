@@ -7,7 +7,6 @@ import { useChatSession } from "@/components/session";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { prefersReducedMotion, usePresence } from "@/components/presence";
 import { cn } from "@/lib/utils";
-import { useFieldCycle } from "@/components/field-cycle";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat-actions-context";
@@ -50,6 +49,7 @@ import { LessonTopBar } from "@/components/lesson/lesson-top-bar";
 import { ReadingPane } from "@/components/lesson/reading-pane";
 import { YourTurnPanel } from "@/components/lesson/your-turn-panel";
 import { useAttachmentDraft } from "@/components/lesson/attachment-tray";
+import { takeStartFiles } from "@/components/lesson/start-files";
 import { useHalley, useHalleyLesson } from "@/components/halley/halley-provider";
 
 // The plan popup (and dagre, its layout engine) loads on first open.
@@ -108,18 +108,20 @@ export function Chat({
 	const [arrivalsLive, setArrivalsLive] = useState(false);
 	useEffect(() => setArrivalsLive(true), []);
 
-	// A new lesson with a topic sends its first message exactly once. The
-	// topic then leaves the address, which a remount with the first render's
-	// props (a cached page, a code reload) checks, so it can't send it again.
+	// A new lesson with a topic sends its first message exactly once, with
+	// any files added on the start page. The topic then leaves the address,
+	// which a remount with the first render's props (a cached page, a code
+	// reload) checks, so it can't send it again.
 	const sentInitial = useRef(false);
 	useEffect(() => {
 		const inAddress = new URLSearchParams(window.location.search).has("prompt");
 		if (!sentInitial.current && inAddress && initialPromptOwed(initialMessages, initialPrompt)) {
 			sentInitial.current = true;
-			void send({ type: "text", text: initialPrompt! });
+			const files = takeStartFiles(chatId);
+			void send({ type: "text", text: initialPrompt!, ...(files.length > 0 ? { attachments: [...files] } : {}) });
 			window.history.replaceState(null, "", window.location.pathname);
 		}
-	}, [initialPrompt, initialMessages, send]);
+	}, [chatId, initialPrompt, initialMessages, send]);
 
 	// Mount continuation: a record ending on a fulfilled tool (a job result
 	// landed with no client open) resumes the lesson — once, and never while
@@ -145,10 +147,8 @@ export function Chat({
 	const drafts = useLessonDrafts(chatId, nativeMessages, activeProblemId);
 	const { saveComposer, saveQuestion, saveProblem } = drafts;
 
-	// This view's own turn: send() drops input while it runs. A wake turn
-	// (turnInFlight alone) still takes sends; they wait it out.
-	const sessionBusy = status === "submitted" || status === "streaming";
-	const busy = sessionBusy || turnInFlight;
+	// A turn runs: this view's own, or one the app started (a wake).
+	const busy = status === "submitted" || status === "streaming" || turnInFlight;
 	// The turn is waiting on the outside agent and none is connected: say so
 	// in the composer (it starts by itself once the agent connects).
 	const agentStatus = useAgentStatus();
@@ -323,19 +323,7 @@ export function Chat({
 	// Halley rests in the reading pane: Talking while the teacher writes,
 	// Thinking while the turn runs.
 	useHalleyLesson(status === "streaming", busy, draftHeld);
-	// Tab cycles the lesson's fields in visual order.
-	const cycleChatFields = useCallback((): readonly HTMLElement[] => {
-		const pick = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel));
-		return [
-			...pick('[data-testid="reading-thinking-field"] textarea'),
-			...pick('[data-testid="question-dock"] textarea'),
-			...pick('[data-testid="practice-dock"] textarea'),
-			...pick('[data-testid="composer"] textarea'),
-		];
-	}, []);
-	useFieldCycle(cycleChatFields);
-
-	const attachments = useAttachmentDraft();
+	const attachments = useAttachmentDraft(chatId);
 	const hasFiles = attachments.files.length > 0;
 
 	// A running turn never gates the box: Enter while busy STEERS it (text
@@ -407,15 +395,16 @@ export function Chat({
 	};
 
 	// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT: one input event, one
-	// turn. The reading-thinking draft rides along.
-	const onSubmitAnswer = (output: QuestionAnswerData) => {
-		if (!pending) return;
+	// turn. The reading-thinking draft and the answer's files ride along.
+	const onSubmitAnswer = (output: QuestionAnswerData, files: ChatAttachment[]) => {
+		if (!pending) return Promise.resolve(false);
 		const reading = readingThinkingRef.current.trim() || undefined;
-		submitAnswer(pending.toolCallId, reading ? { ...output, readingThinking: reading } : output);
+		const sent = submitAnswer(pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, files);
 		// Graded right or wrong: Halley reacts for a moment.
 		const outcome = answerOutcome(output);
 		if (outcome === "right") halley?.react("happy");
 		else if (outcome === "wrong") halley?.react("oops");
+		return sent;
 	};
 
 	// ── the top bar's data ──
@@ -517,7 +506,6 @@ export function Chat({
 									}}
 									onSubmitThinking={submitThinking}
 									onDiscardProblem={() => setAbortAsk("problem")}
-									sessionBusy={sessionBusy}
 									sideReply={sideReply}
 									compacting={compacting}
 									composer={{
@@ -527,7 +515,7 @@ export function Chat({
 										onSend,
 										onStop: abortInFlightTurn,
 										canSend,
-										nextProblem: nextReady,
+										next: nextReady ? (kind === "study" ? "Continue" : "Next problem") : undefined,
 										onNext: sendNext,
 										queuedSteers: visibleQueuedSteers(steerQueue, nativeMessages),
 										attachments,

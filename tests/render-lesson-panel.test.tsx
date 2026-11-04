@@ -8,6 +8,7 @@ import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { runScopeHandlers, type EditorView } from "@codemirror/view";
 import { mathBoxView, stubCodeMirrorDom } from "./math-box-dom.ts";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -57,7 +58,7 @@ function panel(over: Partial<React.ComponentProps<typeof YourTurnPanel>> = {}) {
 			pending={null}
 			requiresReveal={false}
 			onSaveQuestionDraft={() => {}}
-			onSubmitAnswer={() => {}}
+			onSubmitAnswer={async () => true}
 			onSkipQuestion={() => {}}
 			readingThinking=""
 			onReadingThinking={() => {}}
@@ -66,7 +67,6 @@ function panel(over: Partial<React.ComponentProps<typeof YourTurnPanel>> = {}) {
 			onSavePracticeDraft={() => {}}
 			onSubmitThinking={async () => true}
 			onDiscardProblem={() => {}}
-			sessionBusy={false}
 			sideReply={false}
 			compacting={false}
 			composer={composer()}
@@ -81,7 +81,7 @@ describe("the Your-turn panel's states", () => {
 		const html = panel();
 		assert.match(html, /data-mode="chat"/);
 		assert.match(html, /data-testid="panel-eyebrow"[^>]*>Your turn</);
-		assert.match(html, /placeholder="Message the teacher…"/);
+		assert.match(html, /data-testid="composer"[\s\S]*data-testid="math-box"[\s\S]*>Message the teacher…</, "the writing box, where math formats as you type");
 		assert.match(html, /data-testid="composer-send"[^>]*disabled[\s\S]*?>Send</, "Send waits for text");
 		assert.ok(!html.includes("stop-turn"), "no Stop while idle");
 	});
@@ -103,8 +103,14 @@ describe("the Your-turn panel's states", () => {
 	});
 
 	it("a practice pause turns the bar into Next problem", () => {
-		const html = panel({ composer: composer({ nextProblem: true }) });
+		const html = panel({ composer: composer({ next: "Next problem" }) });
 		assert.match(html, /data-testid="next-problem-button"[\s\S]*?Next problem/);
+	});
+
+	it("a study session's pause says Continue, since the next topic may be taught first", () => {
+		const html = panel({ composer: composer({ next: "Continue" }) });
+		assert.match(html, /data-testid="next-problem-button"[^>]*><span>Continue</);
+		assert.ok(!html.includes("Next problem<"));
 	});
 
 	it("a waiting question fills the panel", () => {
@@ -163,7 +169,7 @@ describe("the Your-turn panel's states", () => {
 				pending={null}
 				requiresReveal={false}
 				onSaveQuestionDraft={() => {}}
-				onSubmitAnswer={() => {}}
+				onSubmitAnswer={async () => true}
 				onSkipQuestion={() => asked.push("question")}
 				readingThinking=""
 				onReadingThinking={() => {}}
@@ -172,8 +178,7 @@ describe("the Your-turn panel's states", () => {
 				onSavePracticeDraft={() => {}}
 				onSubmitThinking={async () => true}
 				onDiscardProblem={() => asked.push("problem")}
-				sessionBusy={false}
-				sideReply={false}
+								sideReply={false}
 				compacting={false}
 				composer={composer()}
 				stats={null}
@@ -200,6 +205,58 @@ describe("the Your-turn panel's states", () => {
 	});
 });
 
+describe("the writing boxes in the lesson box and the side question box", () => {
+	const enter = (view: EditorView, shiftKey = false) =>
+		runScopeHandlers(view, { key: "Enter", keyCode: 13, shiftKey, metaKey: false, ctrlKey: false, altKey: false } as KeyboardEvent, "editor");
+
+	for (const box of [
+		{ name: "the lesson box", label: "Message the teacher", pending: null },
+		{ name: "the side question box", label: "Ask the teacher something", pending: { tool: "quiz", toolCallId: "q1", input: quizInput } },
+	]) {
+		it(`${box.name}: typing reaches the lesson, Enter sends, Shift+Enter is a newline`, async () => {
+			const host = document.createElement("div");
+			document.body.append(host);
+			const root = createRoot(host);
+			const typed: string[] = [];
+			let sent = 0;
+			try {
+				await act(async () =>
+					root.render(
+						<YourTurnPanel
+							pending={box.pending}
+							requiresReveal={false}
+							onSaveQuestionDraft={() => {}}
+							onSubmitAnswer={async () => true}
+							onSkipQuestion={() => {}}
+							readingThinking=""
+							onReadingThinking={() => {}}
+							practice={null}
+							practiceNumber={null}
+							onSavePracticeDraft={() => {}}
+							onSubmitThinking={async () => true}
+							onDiscardProblem={() => {}}
+							sideReply={false}
+							compacting={false}
+							composer={composer({ value: "x^2", canSend: true, onChange: (v) => typed.push(v), onSend: () => sent++ })}
+							stats={null}
+						/>,
+					),
+				);
+				const view = await mathBoxView(host, box.label);
+				await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: "+1" } }));
+				assert.deepEqual(typed, ["x^2+1"]);
+				await act(async () => void enter(view, true));
+				assert.equal(sent, 0);
+				await act(async () => void enter(view));
+				assert.equal(sent, 1);
+			} finally {
+				await act(async () => root.unmount());
+				host.remove();
+			}
+		});
+	}
+});
+
 describe("the side question box", () => {
 	const waiting = { pending: { tool: "quiz", toolCallId: "q1", input: quizInput } };
 	const box = /data-testid="side-question"/;
@@ -220,19 +277,19 @@ describe("the side question box", () => {
 			assert.match(html, /Your thinking[\s\S]*data-testid="practice-send"[\s\S]*data-testid="side-question"/);
 			const side = html.slice(html.indexOf('data-testid="side-question"'));
 			assert.match(side, /data-testid="side-question-open"[^>]*>.*Ask a side question</);
-			assert.ok(!side.includes("<textarea"));
+			assert.ok(!side.includes('data-testid="math-box"'));
 		});
 
 		it("while the teacher replies to it, the box holds Stop, the only one", () => {
-			const html = panel({ ...problem, sessionBusy: true, sideReply: true, composer: composer({ busy: true, value: "why?" }) });
+			const html = panel({ ...problem, sideReply: true, composer: composer({ busy: true, value: "why?" }) });
 			assert.match(html, /data-testid="practice-send"[^>]*disabled=""/, "the thinking waits");
-			assert.match(html, /<textarea[^>]*disabled=""[^>]*placeholder="Ask the teacher something"/);
+			assert.match(html.slice(html.indexOf('data-testid="side-question"')), /data-testid="math-box"[\s\S]*>why\?</);
 			assert.equal(html.split('data-testid="stop-turn"').length - 1, 1);
 			assert.match(html.slice(html.indexOf('data-testid="side-question"')), /data-testid="stop-turn"/);
 		});
 
-		it("while the teacher replies to the thinking, Stop stays in the dock and the box stays behind its link", () => {
-			const html = panel({ ...problem, sessionBusy: true, composer: composer({ busy: true }) });
+		it("while the teacher replies to the thinking or a turn the app started, Stop stays in the dock and the box stays behind its link", () => {
+			const html = panel({ ...problem, composer: composer({ busy: true }) });
 			assert.equal(html.split('data-testid="stop-turn"').length - 1, 1);
 			const side = html.slice(html.indexOf('data-testid="side-question"'));
 			assert.match(side, /data-testid="side-question-open"/);
@@ -244,14 +301,13 @@ describe("the side question box", () => {
 		const html = panel(waiting);
 		const side = html.slice(html.indexOf('data-testid="side-question"'));
 		assert.match(side, /data-testid="side-question-open"[^>]*>.*Ask a side question</);
-		assert.ok(!side.includes("<textarea"), "no field until it is asked for");
+		assert.ok(!side.includes('data-testid="math-box"'), "no field until it is asked for");
 		assert.ok(!side.includes("—") && !side.includes("Enter"));
 	});
 
-	it("stays open while there is a draft, and names itself once, as its placeholder", () => {
+	it("stays open while there is a draft, in the writing box where math formats as you type", () => {
 		const html = panel({ ...waiting, composer: composer({ value: "why 13?" }) });
-		assert.equal(html.split("Ask the teacher something").length - 1, 2, "the placeholder and its accessible name");
-		assert.match(html, /placeholder="Ask the teacher something"/);
+		assert.match(html.slice(html.indexOf('data-testid="side-question"')), /data-testid="math-box"[\s\S]*>why 13\?</);
 		assert.ok(!html.includes('data-testid="side-question-open"'));
 	});
 
@@ -270,8 +326,8 @@ describe("the side question box", () => {
 		const html = panel({ ...waiting, composer: composer({ attachments: files, canSend: true }) });
 		const side = html.slice(html.indexOf('data-testid="side-question"'));
 		assert.ok(!side.includes('data-testid="side-question-open"'), "waiting files keep it open");
-		assert.match(side, /data-testid="attachment-tray"[\s\S]*data-testid="draft-image"[\s\S]*data-testid="draft-pdf"[\s\S]*<textarea/);
-		assert.match(side, /data-testid="attach-button"[\s\S]*<textarea[\s\S]*data-testid="side-question-send"/);
+		assert.match(side, /data-testid="attachment-tray"[\s\S]*data-testid="draft-image"[\s\S]*data-testid="draft-pdf"[\s\S]*data-testid="math-box"/);
+		assert.match(side, /data-testid="attach-button"[\s\S]*data-testid="math-box"[\s\S]*data-testid="side-question-send"/);
 		assert.match(side, /type="file"[^>]*accept="image\/png,image\/jpeg,image\/gif,image\/webp,application\/pdf"/);
 		assert.doesNotMatch(side, /data-testid="side-question-send"[^>]*disabled=""/, "files alone can be sent");
 		const refused = panel({ ...waiting, composer: composer({ attachments: { ...files, files: [], error: "You can add up to 5 files to one message." } }) });
@@ -284,7 +340,6 @@ describe("the side question box", () => {
 		assert.ok(!submit.test(panel({ ...waiting, initialQuestionDraft: picked })), "an answer is ready to submit");
 		const html = panel({ ...waiting, initialQuestionDraft: picked, sideReply: true, composer: composer({ busy: true, value: "why?" }) });
 		assert.match(html, submit);
-		assert.match(html, /<textarea[^>]*disabled=""[^>]*placeholder="Ask the teacher something"/);
 		assert.match(html, /data-testid="panel-eyebrow"[^>]*>Teacher is writing…</);
 		const side = html.slice(html.indexOf('data-testid="side-question"'));
 		assert.match(side, /data-testid="stop-turn"/);
@@ -305,7 +360,7 @@ describe("the side question box", () => {
 						pending={waiting.pending}
 						requiresReveal={false}
 						onSaveQuestionDraft={() => {}}
-						onSubmitAnswer={() => {}}
+						onSubmitAnswer={async () => true}
 						onSkipQuestion={() => calls.push("skip")}
 						readingThinking=""
 						onReadingThinking={() => {}}
@@ -314,8 +369,7 @@ describe("the side question box", () => {
 						onSavePracticeDraft={() => {}}
 						onSubmitThinking={async () => true}
 						onDiscardProblem={() => {}}
-						sessionBusy={false}
-						sideReply
+												sideReply
 						compacting={false}
 						composer={composer({ busy: true, onStop: () => calls.push("stop") })}
 						stats={null}
@@ -339,7 +393,7 @@ describe("the side question box", () => {
 				pending={waiting.pending}
 				requiresReveal={false}
 				onSaveQuestionDraft={() => {}}
-				onSubmitAnswer={() => {}}
+				onSubmitAnswer={async () => true}
 				onSkipQuestion={() => {}}
 				readingThinking=""
 				onReadingThinking={() => {}}
@@ -348,14 +402,13 @@ describe("the side question box", () => {
 				onSavePracticeDraft={() => {}}
 				onSubmitThinking={async () => true}
 				onDiscardProblem={() => {}}
-				sessionBusy={false}
 				sideReply={false}
 				compacting={false}
 				composer={composer({ value, canSend: value.trim() !== "", onSend })}
 				stats={null}
 			/>
 		);
-		const field = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Ask the teacher something"]');
+		const field = () => host.querySelector<HTMLElement>('[data-testid="side-question"] [data-testid="math-box"]');
 		// linkedom has no activeElement: record focus() calls instead.
 		const proto = dom.window.HTMLElement.prototype as { focus: () => void };
 		const realFocus = proto.focus;
@@ -368,8 +421,9 @@ describe("the side question box", () => {
 			assert.equal(field(), null);
 			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="side-question-open"]')!.click());
 			assert.ok(field(), "open");
-			assert.ok(focused.includes(field()), "focused, ready to type");
-			await act(async () => field()!.dispatchEvent(new dom.window.Event("focusout", { bubbles: true })));
+			const view = await mathBoxView(host, "Ask the teacher something");
+			assert.ok(focused.includes(view.contentDOM), "focused, ready to type");
+			await act(async () => view.contentDOM.dispatchEvent(new dom.window.Event("focusout", { bubbles: true })));
 			assert.equal(field(), null, "left empty, it closes");
 			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="side-question-open"]')!.click());
 			// The parent clears the draft once it is sent.
@@ -393,7 +447,7 @@ describe("the side question box", () => {
 				pending={waiting.pending}
 				requiresReveal={false}
 				onSaveQuestionDraft={() => {}}
-				onSubmitAnswer={() => {}}
+				onSubmitAnswer={async () => true}
 				onSkipQuestion={() => {}}
 				readingThinking=""
 				onReadingThinking={() => {}}
@@ -402,7 +456,6 @@ describe("the side question box", () => {
 				onSavePracticeDraft={() => {}}
 				onSubmitThinking={async () => true}
 				onDiscardProblem={() => {}}
-				sessionBusy={false}
 				sideReply={false}
 				compacting={false}
 				composer={composer({ value: canSend ? "why?" : " ", canSend, onSend: () => sent++ })}
@@ -454,7 +507,7 @@ describe("saved drafts in the panel", () => {
 	it("a question form starts from the saved draft and saves every change", async () => {
 		const draft: QuestionFormDraft = { selection: { selected: new Set([0]), otherSelected: false, dontKnow: false }, thinking: "because", other: "", text: "" };
 		assert.match(
-			renderToStaticMarkup(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} onSubmit={() => {}} initialDraft={draft} />),
+			renderToStaticMarkup(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} onSubmit={async () => true} initialDraft={draft} />),
 			/data-testid="math-box"[^]*>because</,
 		);
 		const host = document.createElement("div");
@@ -463,7 +516,7 @@ describe("saved drafts in the panel", () => {
 		const saved: QuestionFormDraft[] = [];
 		try {
 			await act(async () =>
-				root.render(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} onSubmit={() => {}} initialDraft={draft} onSaveDraft={(d) => saved.push(d)} />),
+				root.render(<QuestionDock toolName="quiz" toolCallId="q1" input={quizInput} onSubmit={async () => true} initialDraft={draft} onSaveDraft={(d) => saved.push(d)} />),
 			);
 			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="dont-know-option"]')!.click());
 			assert.equal(saved.at(-1)!.selection.dontKnow, true);
@@ -594,7 +647,7 @@ describe("the question panel's keys", () => {
 		const root = createRoot(host);
 		let answer: QuestionAnswerData | undefined;
 		try {
-			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="keys1" input={quizInput} onSubmit={(a) => (answer = a)} />));
+			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="keys1" input={quizInput} onSubmit={async (a) => ((answer = a), true)} />));
 			const rows = () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="question-option"]')];
 			await act(async () => press("2"));
 			assert.equal(rows()[1]!.getAttribute("aria-checked"), "true", "2 picks the second row");
@@ -622,7 +675,7 @@ describe("the question panel's keys", () => {
 		document.body.append(host);
 		const root = createRoot(host);
 		try {
-			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="keys2" input={quizInput} onSubmit={() => {}} />));
+			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="keys2" input={quizInput} onSubmit={async () => true} />));
 			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="confidence-level-5"]')!.click());
 			assert.equal(host.querySelector('[data-testid="confidence-value"]')!.textContent, "5 · Certain");
 			assert.equal(host.querySelector('[data-testid="confidence-level-5"]')!.getAttribute("aria-checked"), "true");
@@ -639,7 +692,7 @@ describe("writing folds the answer list", () => {
 		document.body.append(host);
 		const root = createRoot(host);
 		try {
-			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="fold1" input={quizInput} onSubmit={() => {}} />));
+			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="fold1" input={quizInput} onSubmit={async () => true} />));
 			await run(host);
 		} finally {
 			await act(async () => root.unmount());
@@ -675,7 +728,7 @@ describe("writing folds the answer list", () => {
 		document.body.append(host);
 		const root = createRoot(host);
 		try {
-			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="fold2" input={quizInput} onSubmit={(a) => (sent = a)} />));
+			await act(async () => root.render(<QuestionDock toolName="quiz" toolCallId="fold2" input={quizInput} onSubmit={async (a) => ((sent = a), true)} />));
 			const mercury = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="question-option"]')].find((b) => b.textContent?.includes("Mercury"))!;
 			await act(async () => mercury.click());
 			await focusThinking(host);

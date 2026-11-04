@@ -12,9 +12,11 @@ import { afterEach, describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { mathBoxView, stubCodeMirrorDom } from "./math-box-dom.ts";
 import type { AgentAction } from "../src/core/events.ts";
 
 const dom = parseHTML("<html><body></body></html>");
+stubCodeMirrorDom(dom);
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.document,
@@ -38,7 +40,7 @@ const { HALLEY_MOODS } = await import("../src/components/halley/mood.ts");
 const { HalleyPanel, agentLine } = await import("../src/components/halley/halley-panel.tsx");
 const { dockPush, dockWidth } = await import("../src/components/halley/dock-model.ts");
 const { clearOfDock } = await import("../src/components/halley/geometry.ts");
-const { startsTurn } = await import("../src/components/halley/talk-model.ts");
+const { draftWithAsk, startsTurn } = await import("../src/components/halley/talk-model.ts");
 const { askTeacher, useAskTeacher } = await import("../src/components/halley/ask-teacher.ts");
 const { FollowChipView } = await import("../src/components/halley/follow-chip.tsx");
 const { waitingNotice } = await import("../src/components/agent-status.tsx");
@@ -114,6 +116,7 @@ describe("the panel", () => {
 		act(async () => {
 			for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 		});
+	const talkText = async (el: HTMLElement) => (await mathBoxView(el, `Message Halley`)).state.doc.toString();
 	const onActivity = (over: Parameters<typeof panel>[0] = {}) => {
 		const el = mount(panel(over));
 		act(() => (el.querySelector("[data-testid='halley-tab-activity']") as HTMLElement).click());
@@ -218,9 +221,99 @@ describe("the panel", () => {
 		talkChat = { id: "chat_talk", turnInFlight: true, messages: [] };
 		const busy = mount(panel({ ask: { id: 2, text: "Check again" }, onAsked: (id) => asked.push(id) }));
 		await settle();
-		assert.equal((busy.querySelector("textarea") as HTMLTextAreaElement).value, "Check again");
+		assert.equal(await talkText(busy), "Check again");
 		assert.deepEqual(asked, [1, 2]);
 		talkChat = null;
+	});
+	it("Talk keeps its unsent text like the lesson box, and its waiting files while the tab is closed", async () => {
+		const store = new Map<string, string>();
+		const g = globalThis as Record<string, unknown>;
+		g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) };
+		g.FileReader = class {
+			result: string | null = null;
+			onload: (() => void) | null = null;
+			readAsDataURL() {
+				this.result = "data:image/png;base64,QUJD";
+				setTimeout(() => this.onload?.(), 0);
+			}
+		};
+		try {
+			talkChat = { id: "chat_talk", turnInFlight: false, messages: [] };
+			const el = mount(panel());
+			await settle();
+			const view = await mathBoxView(el, "Message Halley");
+			await act(async () => view.dispatch({ changes: { from: 0, insert: "add my lab" } }));
+			await act(async () => {
+				const paste = new window.Event("paste", { bubbles: true });
+				Object.defineProperty(paste, "clipboardData", { value: { files: [new File(["x"], "lab.png", { type: "image/png" })] } });
+				el.querySelector("[data-testid='talk-box']")!.dispatchEvent(paste);
+			});
+			await settle();
+			assert.ok(el.querySelector("[data-testid='draft-image']"));
+			assert.match(store.get("lh:lesson-draft:chat_talk") ?? "", /"composer":"add my lab"/);
+
+			act(() => (el.querySelector("[data-testid='halley-tab-activity']") as HTMLElement).click());
+			act(() => (el.querySelector("[data-testid='halley-tab-talk']") as HTMLElement).click());
+			await settle();
+			assert.equal(await talkText(el), "add my lab");
+			assert.ok(el.querySelector("[data-testid='draft-image']"), "the picture still waits");
+			act(() => (el.querySelector("[aria-label='Remove lab.png']") as HTMLElement).click());
+		} finally {
+			delete g.localStorage;
+			delete g.FileReader;
+			talkChat = null;
+		}
+	});
+	it("a message asked while the teacher replies waits after the learner's own text, never over it", async () => {
+		assert.equal(draftWithAsk("", "Check again"), "Check again");
+		assert.equal(draftWithAsk("  ", "Check again"), "Check again");
+		assert.equal(draftWithAsk("my note\n", "Check again"), "my note\n\nCheck again");
+		const store = new Map([["lh:lesson-draft:chat_talk", JSON.stringify({ composer: "my note", questions: {}, problems: {} })]]);
+		const g = globalThis as Record<string, unknown>;
+		g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) };
+		try {
+			talkChat = { id: "chat_talk", turnInFlight: true, messages: [] };
+			const el = mount(panel({ ask: { id: 3, text: "Check again" } }));
+			await settle();
+			assert.equal(await talkText(el), "my note\n\nCheck again");
+		} finally {
+			delete g.localStorage;
+			talkChat = null;
+		}
+	});
+	it("a failed Talk reply offers Try again, which sends the last message again, as in the lesson", async () => {
+		talkCalls.length = 0;
+		talkChat = { id: "chat_talk", turnInFlight: false, turnError: "The model is overloaded", messages: [{ id: "u1", role: "user", content: "add my midterm", timestamp: 1 }] };
+		const el = mount(panel());
+		await settle();
+		assert.match(el.querySelector("[data-testid='talk-failed']")?.textContent ?? "", /The model is overloaded/);
+		await act(async () => (el.querySelector("[data-testid='talk-retry']") as HTMLElement).click());
+		await settle();
+		assert.equal(talkCalls.filter((c) => c.startsWith("POST /api/chat ") && c.includes("add my midterm")).length, 1);
+		talkChat = null;
+	});
+	it("Esc in Talk stops a running reply on the server and leaves the panel open", async () => {
+		talkCalls.length = 0;
+		talkChat = { id: "chat_talk", turnInFlight: true, messages: [{ id: "u1", role: "user", content: "add my midterm", timestamp: 1 }] };
+		const el = mount(panel());
+		await settle();
+		const closes: string[] = [];
+		const onDocKey = () => closes.push("panel");
+		document.addEventListener("keydown", onDocKey);
+		try {
+			// On the Stop bar (a text field's keys take React's input polyfill here).
+			const field = el.querySelector("[data-testid='talk-stop']") as HTMLElement;
+			const esc = new window.Event("keydown", { bubbles: true });
+			Object.defineProperty(esc, "key", { value: "Escape" });
+			await act(async () => field.dispatchEvent(esc));
+			await settle();
+			assert.ok(talkCalls.includes('POST /api/activity/abort {"kind":"turn","id":"chat_talk"}'));
+			assert.deepEqual(closes, [], "the panel's Esc never sees it");
+			assert.ok(el.querySelector("[data-testid='talk-send']"), "Stop is Send again");
+		} finally {
+			document.removeEventListener("keydown", onDocKey);
+			talkChat = null;
+		}
 	});
 	it("the agent line matches the footer, and shows the waiting notice while work waits", () => {
 		const idle = { connected: false, teaching: false, pendingWork: 0, claimedLessons: [] };
