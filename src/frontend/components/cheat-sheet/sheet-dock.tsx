@@ -87,7 +87,7 @@ export function SheetDock({
 	const shownName = cards?.cards.find((c) => c.deadlineId === shown)?.name;
 
 	return (
-		<aside data-testid="sheet-dock" aria-label="Cheat sheet" style={{ width }} className="relative flex h-dvh shrink-0 flex-col border-l border-tone-2 bg-panel font-ui">
+		<aside data-testid="sheet-dock" aria-label="Cheat sheet" style={{ width }} className="relative flex h-full shrink-0 flex-col border-l border-tone-2 bg-panel font-ui">
 			<div
 				role="separator"
 				aria-orientation="vertical"
@@ -148,7 +148,7 @@ export function SheetDock({
 				<div data-testid="sheet-dock-none" className="flex flex-col items-start gap-3 px-5 py-5 text-[14px] text-ink-2">
 					<p>No cheat sheet yet.</p>
 					{target ? (
-						<button type="button" data-testid="sheet-dock-make" onClick={() => setMaking(target)} className="lh-press bg-ink px-4 py-2 text-[13.5px] font-bold text-background hover:bg-ink-max">
+						<button type="button" data-testid="sheet-dock-make" onClick={() => setMaking(target)} className="lh-btn lh-btn-main">
 							Make one
 						</button>
 					) : (

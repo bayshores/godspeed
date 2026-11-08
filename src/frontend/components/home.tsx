@@ -5,7 +5,7 @@ import type { FileCoverage, GraphContextPick, GraphCostSummary, TopicProgress } 
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { classQuery, useClasses } from "@/frontend/components/class-context";
 import { useRiseOnChange } from "@/frontend/components/sidebar";
-import { TopBar } from "@/frontend/components/top-bar";
+import { TopBar } from "@/frontend/components/app-bar";
 import { useProgress } from "@/frontend/components/use-progress";
 import { GraphCostControl } from "@/frontend/components/graph/cost-control.tsx";
 import { displayName } from "@/frontend/components/overview/overview-model";
@@ -65,9 +65,7 @@ export function NewLesson() {
 
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-testid="home">
-			<TopBar>
-				<h1 className="text-[15px] font-bold text-ink">Study</h1>
-				<div className="flex-1" />
+			<TopBar path={[{ label: "study", href: null }]}>
 				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
 			</TopBar>
 
@@ -77,7 +75,7 @@ export function NewLesson() {
 					className="mx-auto flex w-full max-w-[712px] flex-col px-4 pb-16 pt-[92px]"
 					style={{ animationDuration: "var(--lh-dur-slow)" }}
 				>
-					<h2 className="font-title text-[34px] font-bold leading-tight text-ink">What do you want to study?</h2>
+					<h2 className="font-bold text-[34px] leading-tight text-ink">What do you want to study?</h2>
 					{progress && deadlines.length > 0 && <DeadlineStarts deadlines={deadlines} busy={lesson.busy} onStudy={(d) => void studyDeadline(d)} />}
 					<div className="mt-2.5">
 						<TopicBox

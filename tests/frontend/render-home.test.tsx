@@ -124,7 +124,7 @@ describe("Home: the topic box", () => {
 		assert.ok(html.includes("A topic, a homework method, or a question you&#x27;re stuck on…"));
 		assert.ok(html.includes('aria-label="What do you want to study?"'));
 		assert.ok(html.includes("Start from facts"));
-		assert.match(html, /data-testid="home-start"[^>]*class="[^"]*bg-ink[^"]*text-background[^"]*"[^>]*>Study</);
+		assert.match(html, /data-testid="home-start"[^>]*class="lh-btn lh-btn-main[^"]*"[^>]*>Study</);
 		assert.doesNotMatch(html, /facts-picks-clear/);
 	});
 
@@ -244,7 +244,7 @@ describe("Home: actions", () => {
 		const clicked: string[] = [];
 		const host = await mount(<DeadlineStarts deadlines={deadlines} busy={false} onStudy={(d) => clicked.push(d.id)} />);
 		const buttons = [...host.querySelectorAll('[data-testid="home-study-deadline"]')] as HTMLButtonElement[];
-		assert.deepEqual(buttons.map((b) => b.textContent), ["Continue studying for Midterm · 0 of 4 topics", "Study for Quiz 3"]);
+		assert.deepEqual(buttons.map((b) => b.textContent), ["Continue studying for Midterm, 0 of 4 topics", "Study for Quiz 3"]);
 		await act(async () => buttons[0]!.click());
 		assert.deepEqual(clicked, ["mid"]);
 	});

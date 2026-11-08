@@ -101,7 +101,7 @@ describe("the deadline page", () => {
 		const html = render();
 		assert.equal(count(html, 'data-testid="deadline-week"'), 1);
 		assert.deepEqual([...html.matchAll(/data-testid="deadline-day-row" data-state="(\w+)"/g)].map((m) => m[1]), ["ready", "reading", "info", "open"]);
-		assert.match(html, /2 class days · 3 files · 1 still being read\. From <span[^>]*>Midterm practice exam\.pdf</);
+		assert.match(html, /2 class days, 3 files, 1 still being read\. From <span[^>]*>Midterm practice exam\.pdf</);
 		assert.match(html, /Not on it, but before the exam/);
 		assert.match(html, /Pigeonhole/);
 		assert.match(html, />Add<\/button>.*>Leave out<\/button>/);
@@ -113,19 +113,19 @@ describe("the deadline page", () => {
 		const html = render(deadline(), {}, ["d2"]);
 		assert.ok(!html.includes('data-testid="deadline-not-included"'));
 		assert.match(html, /Every class day before the exam is on it or left out\./);
-		assert.match(html, /1 left out · Show/);
+		assert.match(html, /1 left out, Show/);
 	});
 	it("path: weakest first from today, the deadline day last, Study", () => {
 		const html = render();
 		assert.equal(count(html, 'data-testid="deadline-day"'), 3);
 		assert.match(html, />Today<.*Inclusion–exclusion.*2 of 5 right/);
-		assert.match(html, /data-testid="deadline-day-due".*Midterm · 7:00 PM/);
+		assert.match(html, /data-testid="deadline-day-due".*Midterm, 7:00 PM/);
 		assert.match(html, /data-testid="deadline-start".*>Study</);
 		assert.ok(!html.includes("Permutations</span><span"), "strong topics stay off the path");
 	});
 	it("an unfinished session from this deadline: Continue studying with its topics done", () => {
 		const html = render(deadline({ continueStudy: { chatId: "chat_1", done: 1, total: 4 } }));
-		assert.match(html, /data-testid="deadline-start".*>Continue studying · 1 of 4 topics</);
+		assert.match(html, /data-testid="deadline-start".*>Continue studying, 1 of 4 topics</);
 	});
 	it("due today puts everything on today", () => {
 		const html = render(deadline({ date: "2026-11-02", daysUntil: 0, time: "23:00" }));

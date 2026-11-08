@@ -14,7 +14,7 @@ export interface DoneNoticeState {
 }
 
 /**
- * The short notice after a deadline is ticked done ("Marked done · Undo"),
+ * The short notice after a deadline is ticked done ("Marked done" with Undo),
  * or when that save didn't work. The update pop-up's card, in the notice
  * stack (the page body when there is none, as in tests).
  */
@@ -35,9 +35,6 @@ export function DoneNotice({ notice, onUndo, onExpire }: { notice: DoneNoticeSta
 			{notice.text}
 			{notice.undo && (
 				<>
-					<span className="text-ink-2" aria-hidden>
-						·
-					</span>
 					<button type="button" data-testid="done-notice-undo" onClick={onUndo} className="lh-press font-bold text-ink hover:text-ink-max">
 						Undo
 					</button>

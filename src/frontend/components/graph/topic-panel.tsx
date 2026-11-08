@@ -1,5 +1,5 @@
 /**
- * The right panel with a topic selected: its name (CMU), its answers as
+ * The right panel with a topic selected: its name, its answers as
  * blocks with a one-line takeaway, "Needs first" / "Leads to" chips (each
  * opens that topic), its facts, and "Study this topic".
  */
@@ -56,7 +56,7 @@ export function TopicPanel({
 						<XIcon className="size-4" />
 					</button>
 				</Hint>
-				<h2 className="mt-2 font-title text-[30px] leading-9 text-ink" data-testid="topic-panel-name">
+				<h2 className="mt-2 font-bold text-[30px] leading-9 text-ink" data-testid="topic-panel-name">
 					{topic.name}
 				</h2>
 				<div className="mt-3.5 flex w-full flex-col gap-2 bg-tone px-3.5 py-3" data-testid="topic-results">
@@ -75,7 +75,7 @@ export function TopicPanel({
 						<ChipColumn label="Leads to" empty="Nothing yet" topics={leadsTo} onSelect={onSelectTopic} testid="leads-to" />
 					</div>
 				)}
-				<h3 className={cn("mt-4", LABEL_TEXT)}>Facts in this topic · {list.length}</h3>
+				<h3 className={cn("mt-4", LABEL_TEXT)}>Facts in this topic ({list.length})</h3>
 				<div className="h-1.5" />
 				<FactList key={topic.id} facts={list} />
 			</div>

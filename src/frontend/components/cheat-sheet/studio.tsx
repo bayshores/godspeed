@@ -1,15 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, DownloadIcon, FolderOpenIcon, PrinterIcon } from "lucide-react";
 import { currentVersion, type CheatSheetView } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useClasses } from "@/frontend/components/class-context";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { useFoldSidebar } from "@/frontend/components/sidebar";
-import { TopBar } from "@/frontend/components/top-bar";
+import { TopBar } from "@/frontend/components/app-bar";
+import { slug } from "@/frontend/components/app-bar-model";
 import { fileBrowserName } from "@/frontend/components/files/files-model";
 import { printPdf } from "./print-pdf";
 import { SheetCanvas } from "./sheet-canvas";
@@ -48,7 +47,7 @@ export function CheatSheetStudio({ classId, deadlineId }: { classId: string; dea
 				<Studio view={view} classId={classId} deadlineId={deadlineId} act={act} />
 			) : (
 				<>
-					<TopBar />
+					<TopBar path={[{ label: "cheat-sheet", href: null }]} />
 					{loadError ? <LoadFailed message="Couldn't load this cheat sheet." onRetry={() => void reload()} className="px-[52px] py-6" /> : <div className="flex-1" aria-hidden />}
 				</>
 			)}
@@ -100,22 +99,11 @@ function Studio({
 			empty={emptyChatLine(agentName, !!current)}
 		/>
 	);
-	const fileClass = "lh-press flex items-center gap-2 bg-panel px-3 py-[7px] text-sm text-ink hover:bg-tone";
+	const fileClass = "lh-btn";
 
 	return (
 		<>
-			<TopBar>
-				<div className="flex min-w-0 flex-1 items-center gap-2">
-					<Link
-						href={`/class/deadline/${encodeURIComponent(deadlineId)}`}
-						aria-label={`Back to ${view.deadlineName}`}
-						title={`Back to ${view.deadlineName}`}
-						className="lh-press flex size-8 shrink-0 items-center justify-center text-ink-2 hover:bg-tone hover:text-ink"
-					>
-						<ArrowLeftIcon className="size-4" aria-hidden />
-					</Link>
-					<h1 className="min-w-0 truncate text-[15px] font-bold text-ink">Cheat sheet for {view.deadlineName}</h1>
-				</div>
+			<TopBar path={[{ label: slug(view.deadlineName), href: `/class/deadline/${encodeURIComponent(deadlineId)}` }, { label: "cheat-sheet", href: null }]}>
 				<StudioStatus view={view} agentName={agentName} agentGone={agentGone} onStop={() => void act({ action: "stop" }).then(setFailed)} />
 				{current &&
 					currentUrl &&
@@ -126,12 +114,10 @@ function Studio({
 							onClick={() => void showSheetPdf(classId, deadlineId, current.n).then(setFailed)}
 							className={fileClass}
 						>
-							<FolderOpenIcon className="size-4" aria-hidden />
 							Show in {fileBrowserName(window.lh?.platform)}
 						</button>
 					) : (
 						<a data-testid="cheat-sheet-download" href={currentUrl} download={`${fileName}.pdf`} className={fileClass}>
-							<DownloadIcon className="size-4" aria-hidden />
 							Download PDF
 						</a>
 					))}
@@ -140,9 +126,8 @@ function Studio({
 					data-testid="cheat-sheet-print"
 					disabled={!current || printing}
 					onClick={print}
-					className="lh-press flex items-center gap-2 bg-ink px-4 py-[7px] text-sm font-extrabold text-background hover:bg-ink-max disabled:opacity-40"
+					className="lh-btn lh-btn-main"
 				>
-					<PrinterIcon className="size-4" aria-hidden />
 					Print
 				</button>
 			</TopBar>
@@ -165,7 +150,7 @@ function Studio({
 			) : (
 				<div className="min-h-0 flex-1 overflow-y-auto">
 					<div className="mx-auto flex h-full w-full max-w-[712px] flex-col gap-7 px-4 pt-[72px] pb-10">
-						<h2 className="font-title text-[34px] leading-tight font-bold text-ink">What do you want on your cheat sheet?</h2>
+						<h2 className="font-bold text-[34px] leading-tight text-ink">What do you want on your cheat sheet?</h2>
 						{view.sheet.olderFormat && !view.running && <OlderSheet onRemake={() => void remakeSheet(classId, deadlineId).then(setFailed)} />}
 						<div data-testid="cheat-sheet-panel" className="flex min-h-[420px] flex-1 flex-col bg-panel outline outline-1 -outline-offset-1 outline-tone-2">
 							{chat}

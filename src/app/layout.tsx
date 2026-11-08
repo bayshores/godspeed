@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import type { ClassSummary } from "@/shared/core";
-import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import { Atkinson_Hyperlegible_Mono, Martian_Mono } from "next/font/google";
 import "katex/dist/katex.min.css";
 import "./globals.css";
-import { AppShell, SidebarProvider } from "@/frontend/components/sidebar";
+import { SidebarProvider } from "@/frontend/components/sidebar";
+import { AppShell } from "@/frontend/components/app-shell";
 import { ActivityProvider } from "@/frontend/components/activity-dock";
 import { ServerEventsProvider } from "@/frontend/components/server-events";
 import { AgentStatusProvider } from "@/frontend/components/agent-status";
@@ -21,18 +22,18 @@ import { WhatsNew } from "@/frontend/components/whats-new";
 import { FolderNotice } from "@/frontend/components/agent-folder/folder-notice";
 import { OldSetupNotice } from "@/frontend/components/agent-folder/old-setup";
 
-// Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
-// Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
-const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
-const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
+// The interface is Martian Mono, reading text Atkinson Hyperlegible Mono.
+// next/font bundles both at build time, so they work offline.
+const ui = Martian_Mono({ subsets: ["latin"], variable: "--font-martian" });
+const prose = Atkinson_Hyperlegible_Mono({ subsets: ["latin"], variable: "--font-atkinson" });
 
 // Request-time render: the active class is read
 // from the live settings record on every load, never baked in at build.
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-	// Each page names itself ("Graph · godspeed"); Home keeps the plain name.
-	title: { template: "%s · godspeed", default: "godspeed" },
+	// Each page names itself like the top bar ("godspeed / graph"); Home keeps the plain name.
+	title: { template: "godspeed / %s", default: "godspeed" },
 	description: "A teacher agent with a memory: lessons, quizzes, and a knowledge graph of what you know.",
 };
 
@@ -88,7 +89,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 		/* unreadable settings: No class */
 	}
 	return (
-		<html lang="en" className={`dark ${ui.variable} ${prose.variable}`}>
+		<html lang="en" className={`dark ${ui.variable} ${prose.variable}`} data-lh-hold={welcome ? "" : undefined}>
 			<body className="min-h-dvh antialiased">
 			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe. */}

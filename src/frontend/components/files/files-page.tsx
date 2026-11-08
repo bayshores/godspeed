@@ -7,7 +7,7 @@ import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useClasses } from "@/frontend/components/class-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { LoadFailed } from "@/frontend/components/load-failed";
-import { TopBar } from "@/frontend/components/top-bar";
+import { TopBar } from "@/frontend/components/app-bar";
 import { Hint } from "@/frontend/components/ui/hint";
 import { useProgress } from "@/frontend/components/use-progress";
 import { AddFilesButton } from "./add-files";
@@ -31,6 +31,7 @@ import { LinkedFolderChip, LinkFolderButton, LinkFolderField } from "./linked-fo
 import { RECENT_CHANGES_KEY, RecentChanges } from "./recent-changes";
 import { recentChanges, removedLately } from "./recent-changes-model";
 import { PickClass } from "@/frontend/components/pick-class";
+import { Decode } from "@/frontend/components/ui/decode";
 
 /**
  * THE FILES PAGE: the active class's files in groups found from their
@@ -208,8 +209,7 @@ function FilesPageBody() {
 				setFinderDrag(null);
 			}}
 		>
-			<TopBar>
-				<div className="flex-1" />
+			<TopBar path={[{ label: "files", href: null }]}>
 				{record && (
 					<>
 						{record.linkedFolder ? (
@@ -254,11 +254,13 @@ function FilesPageBody() {
 					<div className="flex w-full flex-col gap-4 px-[52px] pb-8">
 						<header className="flex flex-wrap items-end gap-x-6 gap-y-3 py-6">
 							<div className="flex min-w-0 flex-1 flex-col gap-2">
-								<h1 className="font-title text-[40px] leading-[48px] tracking-tight text-ink">Files</h1>
+								<h1 className="font-bold text-[40px] leading-[48px] tracking-tight text-ink">
+									<Decode text="Files" />
+								</h1>
 								<p data-testid="files-summary" className="text-base leading-6 text-ink-2">
 									{filesSummary(record.files)}
-									{arrived && ` · ${arrived}`}
-									{removed && ` · ${removed}`}
+									{arrived && `, ${arrived}`}
+									{removed && `, ${removed}`}
 								</p>
 							</div>
 							{record.files.length > 0 && <SearchBox value={query} onChange={setQuery} />}
@@ -273,7 +275,7 @@ function FilesPageBody() {
 						{record.files.length === 0 && finderDrag === null && (
 							<div data-testid="files-empty" className="flex h-[200px] flex-col items-center justify-center gap-2 bg-panel p-4 text-center">
 								<span className="text-[14.5px] text-ink-2">Add lecture notes, readings, recordings or the syllabus, or drop them here.</span>
-								<span className="text-[12.5px] text-ink-3">PDF · Markdown · text · VTT/SRT · audio · video</span>
+								<span className="text-[12.5px] text-ink-3">PDF, Markdown, text, VTT/SRT, audio, video</span>
 							</div>
 						)}
 						{!searching && changes.length > 0 && <RecentChanges changes={changes} collapsed={collapsed.has(RECENT_CHANGES_KEY)} onToggle={toggle} />}

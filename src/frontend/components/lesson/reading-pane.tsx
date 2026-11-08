@@ -24,7 +24,7 @@ import { cn } from "@/frontend/lib/utils";
 /**
  * THE READING PANE: the lesson as one
  * document in a 640px column at the left of the pane — teacher text at
- * 17/1.6 with CMU headings (.lh-reading in globals.css), answered cards
+ * 17/1.6 (.lh-reading in globals.css), answered cards
  * inline. Each message is a memoized row, so streaming redraws only the
  * message being written.
  */
@@ -70,11 +70,10 @@ export function ReadingPane({
 	const work = useMemo(() => (replying ? agentWork(replying, jobs) : null), [replying, jobs]);
 	const showWork = !!work && !work.replied && (work.plan !== null || work.steps.length > 0);
 	return (
-		// data-halley-area: Halley rests in this pane's bottom corners.
-		<Conversation data-halley-area="" className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+		<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 			<SessionMessageNavigation />
 			<ConversationContent className="min-h-full gap-0 p-0">
-				<div data-session-find-root="" className="lh-reading flex w-full max-w-[744px] flex-1 flex-col gap-4 px-[52px] pt-6 pb-24">
+				<div data-session-find-root="" className="lh-reading flex w-full max-w-[744px] flex-1 flex-col gap-4 px-9 pt-7 pb-24">
 					{messages.length === 0 && !busy && (
 						<ConversationEmptyState title="New lesson" description="" />
 					)}
@@ -118,7 +117,7 @@ export function ReadingPane({
 								type="button"
 								data-testid="lesson-waiting-settings"
 								onClick={() => openSettings("connection")}
-								className="lh-press mt-1 bg-tone px-2 py-[3px] text-[12.5px] font-bold text-ink-2 hover:text-ink"
+								className="lh-btn mt-1"
 							>
 								Open Connection settings
 							</button>

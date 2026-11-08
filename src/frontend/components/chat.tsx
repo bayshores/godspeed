@@ -48,9 +48,12 @@ import { useTitleRename } from "@/frontend/components/lesson/use-title-rename";
 import { LessonTopBar } from "@/frontend/components/lesson/lesson-top-bar";
 import { ReadingPane } from "@/frontend/components/lesson/reading-pane";
 import { YourTurnPanel } from "@/frontend/components/lesson/your-turn-panel";
+import { StepsPane } from "@/frontend/components/lesson/steps-pane";
+import { Pane } from "@/frontend/components/ui/pane";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { takeStartFiles } from "@/frontend/components/lesson/start-files";
 import { useHalley, useHalleyLesson } from "@/frontend/components/halley/halley-provider";
+import { useFoldSidebar } from "@/frontend/components/sidebar";
 import { SheetDock, useSheetDock } from "@/frontend/components/cheat-sheet/sheet-dock";
 import { sessionAbout } from "@/frontend/components/cheat-sheet/dock-model";
 
@@ -58,8 +61,8 @@ import { sessionAbout } from "@/frontend/components/cheat-sheet/dock-model";
 const PlanPopup = dynamic(() => import("@/frontend/components/plan-block").then((m) => m.PlanPopup), { ssr: false });
 
 /**
- * THE LESSON: the plan step bar on top, the reading
- * pane on the left, the Your-turn panel on the right (below the text in
+ * THE LESSON: the reading pane on the left, the right column (steps
+ * pane, Your-turn panel, side question) on the right (below the text in
  * narrow windows). This component owns the lesson's state and wiring; the
  * pieces live in src/frontend/components/lesson/.
  */
@@ -331,6 +334,8 @@ export function Chat({
 	// Halley rests in the reading pane: Talking while the teacher writes,
 	// Thinking while the turn runs.
 	useHalleyLesson(status === "streaming", busy, draftHeld);
+	// A lesson takes the whole width; the top bar's toggle still opens the sidebar.
+	useFoldSidebar();
 	const attachments = useAttachmentDraft(chatId);
 	const hasFiles = attachments.files.length > 0;
 
@@ -482,19 +487,17 @@ export function Chat({
 			<SessionMermaidContext.Provider value={mermaidActions}>
 				<JobsContext.Provider value={jobs}>
 					<LessonStepsContext.Provider value={stepNumbers}>
-						<div className="flex h-dvh min-w-0 flex-1">
+						<div className="flex h-full min-w-0 flex-1">
 							<div className="@container/lesson flex min-w-0 flex-1 flex-col">
 								<LessonTopBar
 									kind={kind}
 									rename={rename}
-									bar={stepBar}
 									practice={stablePractice}
-									onJump={jumpToAnswer}
-									onOpenPlan={openPlan}
 									sheet={classId ? { open: sheet.state.open, onToggle: () => sheet.update({ open: !sheet.state.open }) } : undefined}
 								/>
 								<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-								<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1 flex-col @min-[760px]/lesson:flex-row">
+								<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1 flex-col gap-4 px-5 pt-6 pb-5 @min-[760px]/lesson:flex-row">
+									<Pane className="flex min-h-0 min-w-0 flex-1">
 									<ReadingPane
 										messages={messages}
 										phases={phases}
@@ -510,9 +513,11 @@ export function Chat({
 										onOpenPlan={openPlan}
 										scrollContextRef={scrollContextRef}
 									/>
+									</Pane>
 									<YourTurnPanel
 										// Remounts once the saved drafts are read, so the forms start from them.
 										key={draftsLoaded ? "drafts" : "loading"}
+										steps={kind !== "practice" && stepBar && stepBar.steps.length > 0 ? <StepsPane bar={stepBar} onJump={jumpToAnswer} onOpenPlan={openPlan} /> : null}
 										pending={pending}
 										requiresReveal={requiresReveal}
 										initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}

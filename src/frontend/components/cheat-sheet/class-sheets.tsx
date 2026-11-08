@@ -10,11 +10,12 @@ import { useClasses } from "@/frontend/components/class-context";
 import { kindLabel } from "@/frontend/components/class-deadlines-model";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { PickClass } from "@/frontend/components/pick-class";
-import { TopBar } from "@/frontend/components/top-bar";
+import { TopBar } from "@/frontend/components/app-bar";
 import { PdfThumb } from "./pdf-thumb";
 import { fileBrowserName } from "@/frontend/components/files/files-model";
 import { remakeSheet, sheetPdfPath, showSheetPdf, studioPath, useClassSheets } from "./use-cheat-sheet";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
+import { Decode } from "@/frontend/components/ui/decode";
 
 /** The preview's box: the first page fits inside it. */
 const THUMB_W = 150;
@@ -60,7 +61,7 @@ export function ClassSheetsPage() {
 
 	return (
 		<div className="flex h-full flex-col" data-testid="cheat-sheets-page">
-			<TopBar />
+			<TopBar path={[{ label: "cheat-sheets", href: null }]} />
 			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
 				{!active && (
 					<div className="m-auto px-[52px]">
@@ -72,7 +73,9 @@ export function ClassSheetsPage() {
 				{view && (
 					<div className="flex w-full flex-col gap-8 px-[52px] pb-8">
 						<header className="flex flex-col gap-2 py-6">
-							<h1 className="font-title text-[40px] leading-[48px] tracking-tight text-ink">Cheat sheets</h1>
+							<h1 className="font-bold text-[40px] leading-[48px] tracking-tight text-ink">
+								<Decode text="Cheat sheets" />
+							</h1>
 							<p data-testid="cheat-sheets-summary" className="text-base leading-6 text-ink-2">
 								{view.cards.length === 0 ? "No deadlines yet. Add one to make a cheat sheet for it." : `${made} of ${view.cards.length} ${view.cards.length === 1 ? "deadline has" : "deadlines have"} a sheet`}
 							</p>
@@ -124,7 +127,7 @@ export function SheetCardView({
 				<div className="flex flex-col gap-0.5 px-3.5 pt-3">
 					<h3 className="truncate text-[15px] font-bold text-ink">{card.name}</h3>
 					<p className="text-[13px] text-ink-2">
-						{kindLabel(card.kind)} · {whenLabel(card)}
+						{kindLabel(card.kind)}, {whenLabel(card)}
 					</p>
 				</div>
 			</Link>
@@ -140,14 +143,14 @@ export function SheetCardView({
 	);
 }
 
-const ACTION = "lh-press bg-tone px-2.5 py-1.5 font-bold text-ink hover:bg-tone-2";
+const ACTION = "lh-btn";
 
 function Status({ card, agentName, onRemake }: { card: SheetCard; agentName: string; onRemake: () => void }) {
 	switch (card.status) {
 		case "made":
 			return (
 				<span className="text-ink-2">
-					{pageSizeLabel(card.version!.pages)} · made {madeAt(card.version!.at)}
+					{pageSizeLabel(card.version!.pages)}, made {madeAt(card.version!.at)}
 				</span>
 			);
 		case "making":

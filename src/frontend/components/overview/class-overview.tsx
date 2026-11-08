@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { PencilIcon } from "lucide-react";
 import { useClasses } from "@/frontend/components/class-context";
 import { ClassDialog } from "@/frontend/components/class-dialog";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { useMinute } from "@/frontend/components/countdown";
 import { useLessonStart } from "@/frontend/components/home/use-lesson-start";
-import { TopBar } from "@/frontend/components/top-bar";
+import { TopBar } from "@/frontend/components/app-bar";
 import { useProgress } from "@/frontend/components/use-progress";
 import { PickClass } from "@/frontend/components/pick-class";
 import { OverviewBody } from "./overview-body";
@@ -43,16 +42,14 @@ export function ClassOverview() {
 
 	return (
 		<div className="flex h-full flex-col">
-			<TopBar>
-				<div className="flex-1" />
+			<TopBar path={[{ label: "overview", href: null }]}>
 				{activeClass && (
 					<button
 						type="button"
 						data-testid="overview-edit-class"
 						onClick={() => setEditing("class")}
-						className="lh-press flex items-center gap-[7px] bg-panel px-2.5 py-[7px] text-sm text-ink hover:bg-tone"
+						className="lh-btn"
 					>
-						<PencilIcon className="size-3.5" aria-hidden />
 						Edit class
 					</button>
 				)}

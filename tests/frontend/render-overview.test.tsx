@@ -158,19 +158,19 @@ describe("Overview header", () => {
 	it("Halley's note sits on the cover", () => {
 		const html = render({ classId: "cls_ml", note: { text: "Gradient steps are clicking. Momentum is next.", at: "2026-10-28T10:00:00.000Z" } });
 		const note = section(html, "class-cover-note", "</p>");
-		assert.ok(note.includes("halley-face"));
+		assert.ok(note.includes("teacher-sprite"));
 		assert.ok(note.includes("Gradient steps are clicking. Momentum is next."));
-		assert.match(section(html, "class-cover-note", "</div></div>"), /Teacher · after /);
-		assert.doesNotMatch(render({ classId: "cls_ml", nowMs: null, note: { text: "x", at: "2026-10-28T10:00:00.000Z" } }), /Teacher · /, "no clock yet, no when");
+		assert.match(section(html, "class-cover-note", "</div></div>"), /Teacher, after /);
+		assert.doesNotMatch(render({ classId: "cls_ml", nowMs: null, note: { text: "x", at: "2026-10-28T10:00:00.000Z" } }), /Teacher, /, "no clock yet, no when");
 	});
 
 	it("loading: no progress line yet", () => {
 		assert.ok(!render({ classId: "cls_ml", data: null }).includes("class-cover-progress"));
 	});
 
-	it("the class name is the CMU title; the description sits under it", () => {
+	it("the class name is the bold title; the description sits under it", () => {
 		const html = render();
-		assert.match(tag(html, "overview-name"), /font-title/);
+		assert.match(tag(html, "overview-name"), /font-bold/);
 		assert.ok(html.includes(">ML Foundations</h1>"));
 		assert.ok(html.includes("Optimization and learning theory"));
 	});
@@ -255,9 +255,9 @@ describe("Ready for what's due", () => {
 		assert.match(section(html, "runway-ring-d2", "</a>"), /data-testid="runway-arc"[^>]*style="stroke:var\(--lh-ramp-4\)"/);
 	});
 
-	it("names and meta: exams read 'Exam · Thu Nov 5', others the date", () => {
+	it("names and meta: exams read 'Exam, Thu Nov 5', others the date", () => {
 		const html = renderRunway();
-		assert.ok(section(html, "runway-stop-d2", "</div></div></div>").includes("Exam · Thu Nov 5"));
+		assert.ok(section(html, "runway-stop-d2", "</div></div></div>").includes("Exam, Thu Nov 5"));
 		assert.ok(section(html, "runway-stop-d1", "</div></div></div>").includes(">Thu Oct 29<"));
 	});
 

@@ -24,7 +24,7 @@ export interface SeriesItem<F extends NamedFile = NamedFile> {
 export interface FileSeries<F extends NamedFile = NamedFile> {
 	/** The shared start of the names, lowercased ("day", "cse21_hw", "" for "01_…"). */
 	key: string;
-	/** For people: "Day", "CSE21 HW", "Week · Discussion", "Numbered". */
+	/** For people: "Day", "CSE21 HW", "Week, Discussion", "Numbered". */
 	label: string;
 	/** In number order. */
 	items: SeriesItem<F>[];
@@ -93,7 +93,7 @@ function labelFor(members: Candidate[]): string {
 	const shared = words(members[0]!.remainder).filter((w) => !SMALL_WORDS.has(w.toLowerCase()) && sets.every((s) => s.has(w.toLowerCase())));
 	const tail = shared.filter((w, i) => shared.findIndex((x) => x.toLowerCase() === w.toLowerCase()) === i).join(" ");
 	if (!head) return tail || "Numbered";
-	return tail ? `${head} · ${tail}` : head;
+	return tail ? `${head}, ${tail}` : head;
 }
 
 /**
