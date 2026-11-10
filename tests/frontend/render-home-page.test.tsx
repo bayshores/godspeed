@@ -197,9 +197,9 @@ describe("Due next", () => {
 	});
 
 	it("study for it, or continue its unfinished session; mark done", () => {
-		assert.match(section(dueNext(), "due-next-study", "</button>"), /study for reading quiz/);
+		assert.match(section(dueNext(), "due-next-study", "</button>"), />study</);
 		const cont = dueNext({ progress: progressFor("quiz", { continueStudy: { chatId: "c", done: 1, total: 3 } }) });
-		assert.match(section(cont, "due-next-study", "</button>"), /continue studying for reading quiz, 1 of 3 topics/);
+		assert.match(section(cont, "due-next-study", "</button>"), /continue studying, 1 of 3 topics/);
 		assert.match(section(dueNext(), "due-next-done", "</button>"), /mark done/);
 	});
 
@@ -249,6 +249,14 @@ describe("Coming up", () => {
 		assert.equal(row.split(`background:${rampColor(0.58)}`).length - 1, 6);
 		assert.equal(row.split("background:var(--border)").length - 1, 4);
 		assert.ok(!section(comingUp(), "coming-up-row-mid", "</li>").includes("coming-up-ready"));
+	});
+
+	it("homework with problems shows a done bar and 2/7 instead of the ready bar", () => {
+		const progress = new Map([["hw5", { ...progressFor("hw5", { files: [{ id: "f4", name: "Lecture 4.pdf" }], ready: 0.58 }), problems: { done: 2, total: 7 } }]]);
+		const row = section(renderToStaticMarkup(<ComingUp deadlines={OPEN.slice(2)} progress={progress} leaving={new Set()} fixedNow={NOW} />), "coming-up-row-hw5", "</li>");
+		assert.match(row, /aria-label="2 of 7 problems done"/);
+		assert.match(row, /2\/7/);
+		assert.ok(!row.includes("coming-up-ready"));
 	});
 
 	it("the class shows only when more than one class has deadlines", () => {

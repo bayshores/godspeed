@@ -132,6 +132,14 @@ describe("the panel", () => {
 		assert.equal(el.querySelector("[data-testid='halley-tab-activity']")?.getAttribute("aria-selected"), "true");
 		assert.ok(el.querySelector("[data-testid='halley-recent']"));
 	});
+	it("in a lesson, Talk hides: the lesson's own box talks to the teacher", () => {
+		talkCalls.length = 0;
+		const el = mount(panel({ inLesson: true }));
+		assert.equal(el.querySelector("[data-testid='halley-tab-talk']"), null);
+		assert.equal(el.querySelector("[role='tablist']"), null);
+		assert.ok(el.querySelector("[data-testid='halley-recent']"), "Activity shows");
+		assert.deepEqual(talkCalls, [], "no Talk chat opens");
+	});
 	it("head: the name, the agent and a close button (Follow is the top bar's chip)", () => {
 		const html = renderToStaticMarkup(panel());
 		assert.match(html, /data-testid="halley-panel-name"[^>]*>Halley</);
@@ -144,7 +152,7 @@ describe("the panel", () => {
 	});
 	it("docks on the right edge as a solid panel with no blur", () => {
 		const html = renderToStaticMarkup(panel());
-		assert.match(html, /data-testid="halley-panel"[^>]*class="[^"]*fixed top-0 right-0 bottom-0[^"]*border-l[^"]*bg-panel/);
+		assert.match(html, /data-testid="halley-panel"[^>]*class="[^"]*fixed top-11 right-0 bottom-0[^"]*border-l[^"]*bg-panel/);
 		assert.doesNotMatch(html, /lh-popup|rounded|blur/);
 	});
 	it("Talk reads like a script: the speaker's name once per turn, no bubbles, a white Send bar", async () => {
@@ -314,10 +322,10 @@ describe("the panel", () => {
 			talkChat = null;
 		}
 	});
-	it("the agent line matches the footer, and shows the waiting notice while work waits", () => {
+	it("the agent line is empty with no agent, and shows the waiting notice while work waits", () => {
 		const idle = { connected: false, teaching: false, pendingWork: 0, claimedLessons: [] };
-		assert.equal(agentLine(idle), "No agent connected");
-		assert.equal(agentLine(null), "No agent connected");
+		assert.equal(agentLine(idle), null);
+		assert.equal(agentLine(null), null);
 		assert.equal(agentLine({ ...idle, connected: true, name: "Codex" }), "Codex connected, not teaching");
 		assert.equal(agentLine({ ...idle, connected: true, name: "Codex", pendingWork: 1 }), waitingNotice("Codex"));
 		assert.ok(renderToStaticMarkup(panel({ agent: { ...idle, pendingWork: 2 } })).includes(waitingNotice()));
