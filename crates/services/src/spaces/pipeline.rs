@@ -371,3 +371,62 @@ pub fn start_space_scanner(app: &Arc<App>) {
 		index_unindexed_files(&startup).await;
 	});
 }
+
+#[cfg(test)]
+mod tests {
+	use gs_search::index::PassageRef;
+
+	use super::*;
+	use crate::app::test_support::scratch_dir;
+	use crate::spaces::add_copied_file;
+
+	/// The folder the search model loads from: the repo root, which holds `models/`.
+	#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
+	fn resources(_root: &Path, repo: &Path) -> std::path::PathBuf {
+		repo.to_owned()
+	}
+
+	/// Linux and Intel Macs also load ONNX Runtime from beside the model, so there the folder
+	/// links to `models/` and to the copy `node scripts/fetch-onnxruntime.mjs` puts in `.stage/`.
+	#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
+	fn resources(root: &Path, repo: &Path) -> std::path::PathBuf {
+		use std::os::unix::fs::symlink;
+		#[cfg(target_os = "linux")]
+		let library = root.join("res/libonnxruntime.so");
+		#[cfg(target_os = "macos")]
+		let library = root.join("Frameworks/libonnxruntime.dylib");
+		std::fs::create_dir_all(root.join("res")).unwrap();
+		std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+		symlink(repo.join("models"), root.join("res/models")).unwrap();
+		symlink(repo.join(".stage").join(library.file_name().unwrap()), &library).unwrap();
+		root.join("res")
+	}
+
+	#[tokio::test]
+	async fn a_book_is_read_once_and_searched_by_section() {
+		let root = scratch_dir("epub");
+		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), resources(&root, repo)), None);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Discrete math" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let book = std::fs::read(repo.join("tests/fixtures/sample-book.epub")).unwrap();
+		let file_id = add_copied_file(&app, &space_id, "Sample Book.epub", &book, "info").unwrap()["id"].as_str().unwrap().to_owned();
+		let mut fp = String::new();
+		for _ in 0..600 {
+			let record = app.stores.spaces.get_space(&space_id).unwrap();
+			let file = file_in(&record, &file_id).unwrap();
+			fp = str_of(file, "contentFp").to_owned();
+			if !fp.is_empty() && app.search.is_file_indexed(&space_id, &file_id, &fp) {
+				break;
+			}
+			clock::sleep(50).await;
+		}
+		assert_eq!(app.search.file_extents(&space_id).get(&file_id), Some(&Json::from("2 sections")));
+		let saved = read_cached_text(&app, &space_id, &file_id, &fp).unwrap();
+		assert_eq!(
+			saved,
+			"--- Section 1 ---\nSets\nA set is a collection of distinct objects, called its elements.\nThe empty set has no elements & is written \u{2205}.\n\n--- Section 2 ---\nLogic\nA proposition is a statement that is either true or false.\nConjunction: p and q\nDisjunction: p or q"
+		);
+		let second = app.search.passages_at(&space_id, &PassageRef::Place { file_id: file_id.clone(), range: "section 2".into() });
+		assert_eq!((second.len(), second[0]["range"].as_str(), second[0]["text"].as_str().map(|t| t.starts_with("Logic\nA proposition"))), (1, Some("section 2"), Some(true)));
+	}
+}
