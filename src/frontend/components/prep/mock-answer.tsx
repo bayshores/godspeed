@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { MOCK_LANGUAGES, RUN_FILE, type CodeQuestion, type MockLanguage, type RunOutcome } from "@/shared/core";
 import { CodeEditor } from "@/frontend/components/lesson/code-editor";

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { DeadlineProgress } from "@/shared/core";
 import { dueAtMs } from "@/frontend/components/countdown-model";
 import { countLeft, longDay } from "@/frontend/components/home-page/home-page-model";
@@ -53,7 +53,7 @@ export const NextDeadline = memo(function NextDeadline({
 				<CountBlock size="square" color={color} {...countLeft(dueAtMs(d), nowMs)} />
 				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<p className="font-count text-lg text-ink-2">{longDay(d.date)}</p>
-					<Link href={deadlineHref(d.id)} prefetch={false} data-testid="next-deadline-open" title={d.name} className="truncate text-[40px] leading-[1.2] text-ink hover:underline">
+					<Link to={deadlineHref(d.id)} data-testid="next-deadline-open" title={d.name} className="truncate text-[40px] leading-[1.2] text-ink hover:underline">
 						{d.name}
 					</Link>
 					<p data-testid="next-deadline-progress" className="text-[17px] text-ink-2">

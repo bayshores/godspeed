@@ -24,10 +24,9 @@ Object.assign(globalThis, {
 	Node: dom.window.Node,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	self: globalThis,
-	requestIdleCallback: (cb: () => void) => setTimeout(cb, 0),
-	cancelIdleCallback: (id: number) => clearTimeout(id),
 });
 
+const { MemoryRouter } = await import("react-router");
 const { TodayRow, DoneRow, LaterRow } = await import("../../src/frontend/components/home-page/today-row.tsx");
 const { SpaceFacts } = await import("../../src/frontend/components/overview/space-facts.tsx");
 const { OpenDeadlinesProvider, useOpenDeadlines } = await import("../../src/frontend/components/use-open-deadlines.tsx");
@@ -181,7 +180,11 @@ function progressFor(id: string, extra: Partial<DeadlineProgress>): DeadlineProg
 }
 
 function todayRow(props: Partial<React.ComponentProps<typeof TodayRow>> = {}) {
-	return renderToStaticMarkup(<TodayRow deadline={OPEN[2]!} progress={undefined} color={3} nowMs={NOW} busy={false} onStart={() => {}} onDone={() => {}} {...props} />);
+	return renderToStaticMarkup(
+		<MemoryRouter initialEntries={["/"]}>
+			<TodayRow deadline={OPEN[2]!} progress={undefined} color={3} nowMs={NOW} busy={false} onStart={() => {}} onDone={() => {}} {...props} />
+		</MemoryRouter>,
+	);
 }
 
 describe("A row under Today", () => {
@@ -222,7 +225,11 @@ describe("A row under Today", () => {
 	it("a click passes the deadline; the main button waits while a lesson starts", async () => {
 		const started: string[] = [];
 		const done: string[] = [];
-		const el = await mount(<ul><TodayRow deadline={OPEN[1]!} progress={undefined} color={1} nowMs={NOW} busy={false} onStart={(x) => started.push(x.id)} onDone={(x) => done.push(x.id)} /></ul>);
+		const el = await mount(
+			<MemoryRouter initialEntries={["/"]}>
+				<ul><TodayRow deadline={OPEN[1]!} progress={undefined} color={1} nowMs={NOW} busy={false} onStart={(x) => started.push(x.id)} onDone={(x) => done.push(x.id)} /></ul>
+			</MemoryRouter>,
+		);
 		await act(async () => {
 			el.querySelector<HTMLButtonElement>('[data-testid="today-start"]')!.click();
 			el.querySelector<HTMLButtonElement>('[data-testid="today-done"]')!.click();
@@ -235,7 +242,11 @@ describe("A row under Today", () => {
 describe("A row stamped Done", () => {
 	it("the stamp, its name and space, and Undo", async () => {
 		const undone: string[] = [];
-		const el = await mount(<ul><DoneRow deadline={OPEN[2]!} onUndo={(x) => undone.push(x.id)} /></ul>);
+		const el = await mount(
+			<MemoryRouter initialEntries={["/"]}>
+				<ul><DoneRow deadline={OPEN[2]!} onUndo={(x) => undone.push(x.id)} /></ul>
+			</MemoryRouter>,
+		);
 		assert.equal(el.querySelector('[data-testid="today-done-row-hw5"]')!.textContent, "DoneHW 5CSE 29Undo");
 		await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="today-undo"]')!.click());
 		assert.deepEqual(undone, ["hw5"]);
@@ -243,7 +254,11 @@ describe("A row stamped Done", () => {
 });
 
 describe("A row under Later", () => {
-	const html = renderToStaticMarkup(<LaterRow deadline={OPEN[4]!} progress={progressFor("far", { ready: 0.19 })} color={2} nowMs={NOW} />);
+	const html = renderToStaticMarkup(
+		<MemoryRouter initialEntries={["/"]}>
+			<LaterRow deadline={OPEN[4]!} progress={progressFor("far", { ready: 0.19 })} color={2} nowMs={NOW} />
+		</MemoryRouter>,
+	);
 
 	it("the whole row opens the deadline's page", () => {
 		const row = section(html, "later-row-far", "</li>");
@@ -267,7 +282,11 @@ function fact(inLessons: boolean, ...outcomes: ("right" | "wrong")[]): FactProgr
 
 describe("A space's facts", () => {
 	it("the facts studied, one square per fact, and what the colors mean", () => {
-		const html = renderToStaticMarkup(<SpaceFacts progress={{ facts: [fact(true, "right"), fact(true), fact(false)], files: [{} as never] }} />);
+		const html = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/"]}>
+				<SpaceFacts progress={{ facts: [fact(true, "right"), fact(true), fact(false)], files: [{} as never] }} />
+			</MemoryRouter>,
+		);
 		assert.ok(html.includes("2 of 3 studied"));
 		assert.match(html, /aria-label="2 of 3 facts studied"/);
 		assert.equal(html.split('size-[13px]"').length - 1, 3);
@@ -275,7 +294,11 @@ describe("A space's facts", () => {
 	});
 
 	it("no study files: Add files, to the space's Files tab", () => {
-		const html = renderToStaticMarkup(<SpaceFacts progress={{ facts: [], files: [] }} />);
+		const html = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/"]}>
+				<SpaceFacts progress={{ facts: [], files: [] }} />
+			</MemoryRouter>,
+		);
 		assert.match(tag(html, "space-facts-add-files"), /href="\/space\/files"/);
 	});
 });

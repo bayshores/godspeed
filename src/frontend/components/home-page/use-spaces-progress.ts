@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * Home's progress for every space it shows (GET /api/progress per space):
  * the facts studied, the latest lesson and each deadline's covers and

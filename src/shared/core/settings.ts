@@ -11,8 +11,7 @@
  * tool, new role, new appearance field) therefore needs no migration: old
  * records simply lack the new keys. `version` is a PRIVATE schema counter
  * for changes stored records must be upgraded for (CURRENT_SETTINGS_VERSION),
- * unrelated to the app release version. Migrations live in the adapter
- * (src/backend/store/settings.ts), not here.
+ * unrelated to the app release version. Migrations live in the server, not here.
  *
  * Sanitizer contract: whatever
  * arrives from disk or the network passes through sanitizeUserSettings
@@ -30,18 +29,11 @@ import { isVersion } from "./changelog.ts";
 import { isSpaceId } from "./contracts/space.ts";
 import { oneLine, sanitizeAreaRules, type AreaRules } from "./teaching-areas.ts";
 
-
 /** The schema version this code understands. Bump ONLY when stored records need
  *  upgrading (a field renamed, its meaning or its old default changed); pure
  *  additions never bump. */
 export const CURRENT_SETTINGS_VERSION = 3;
 
-/** The outside agent's provider id (MCP bridge, src/backend/agent/agent-bridge.ts) —
- *  the ONLY model provider. Every lesson and background job
- *  runs through the agent that connects over /api/mcp. */
-export const OUTSIDE_AGENT_PROVIDER = "agent";
-/** The outside agent's one model id (the provider:id stamp on usage). */
-export const OUTSIDE_AGENT_MODEL_ID = "outside-agent";
 /** The context budget the app plans compaction around (and the lesson's
  *  context meter shows). Claude- and GPT-class agents both hold well over
  *  this; staying modest keeps lessons compact. */
@@ -57,10 +49,10 @@ export interface GeneralSettings {
 	activeSpace?: string;
 	/** First-launch onboarding: true = done or skipped
 	 *  (existing users); false = in progress (shown until finished);
-	 *  absent = not decided yet (src/backend/server/onboarding.ts decides). */
+	 *  absent = not decided yet (the server decides). */
 	onboarded?: boolean;
 	/** The newest version whose "What's new" the learner has been shown
-	 *  ("0.4.1"). Absent = not recorded yet (src/backend/server/whats-new.ts). */
+	 *  ("0.4.1"). Absent = not recorded yet. */
 	lastSeenVersion?: string;
 	/** The on-screen teacher's name. Only shown in
 	 *  the window; the agent's prompts never use it. Default "Halley". */
@@ -125,7 +117,7 @@ export interface AppearanceSettings {
 export interface GraphSettings {
 	/** The master switch: off = no extraction. Clustering is
 	 *  the free birth-session partition derived on read
-	 *  (core/session-clusters.ts), labels ARE session names, and the prober
+	 *  and labels are session names. The prober
 	 *  graph tools read the ledgers directly — so there is nothing else to
 	 *  configure. Data stays stored either way. */
 	enabled?: boolean;

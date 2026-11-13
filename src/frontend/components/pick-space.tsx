@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { useSpaces } from "@/frontend/components/space-context";
 import { SpaceDialog } from "@/frontend/components/space-dialog";

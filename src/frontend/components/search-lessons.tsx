@@ -1,7 +1,5 @@
-"use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { spaceName, useSpaces } from "@/frontend/components/space-context";
 import { lessonAge, matchLessons } from "@/frontend/components/lessons/lessons-model";
@@ -35,7 +33,7 @@ export function SearchLessons() {
 
 /** The field and its matches; the lessons load when the popup opens. */
 function Results({ onClose }: { onClose: () => void }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { spaces } = useSpaces();
 	const { chats, failed, refresh } = useLessonList();
 	const [query, setQuery] = useState("");
@@ -50,7 +48,7 @@ function Results({ onClose }: { onClose: () => void }) {
 
 	const openLesson = (id: string) => {
 		onClose();
-		router.push(`/chat/${id}`);
+		navigate(`/chat/${id}`);
 	};
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

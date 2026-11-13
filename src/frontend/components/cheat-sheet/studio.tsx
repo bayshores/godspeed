@@ -1,8 +1,5 @@
-"use client";
-
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { currentVersion, DEFAULT_TEACHER_NAME, type CheatSheetView } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -16,7 +13,7 @@ import { SheetCanvas } from "./sheet-canvas";
 import { SheetChat } from "./sheet-chat";
 import { TeacherHead } from "@/frontend/components/halley/teacher-head";
 import { OlderSheet, emptyChatLine, sheetPaper, teacherDoing, versionLabel } from "./studio-states";
-import { remakeSheet, sheetPdfPath, showSheetPdf, useCheatSheet, useSheetFocus } from "./use-cheat-sheet";
+import { remakeSheet, sheetPdfFile, sheetPdfPath, showSheetPdf, useCheatSheet, useSheetFocus } from "./use-cheat-sheet";
 
 /**
  * THE CHEAT SHEET STUDIO: a page of its own under a dark bar (back to the
@@ -26,15 +23,15 @@ import { remakeSheet, sheetPdfPath, showSheetPdf, useCheatSheet, useSheetFocus }
  * sheet's chat: ask about the sheet, point at part of it, or ask for a change.
  */
 export function CheatSheetStudio({ spaceId, deadlineId, deadlineName }: { spaceId: string; deadlineId: string; deadlineName: string }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { active, setActive } = useSpaces();
 	const [joined, setJoined] = useState(active === spaceId);
 	useEffect(() => {
 		if (!joined) {
 			if (active === spaceId) setJoined(true);
 			else setActive(spaceId);
-		} else if (active !== spaceId) router.replace("/space");
-	}, [active, spaceId, joined, setActive, router]);
+		} else if (active !== spaceId) navigate("/space", { replace: true });
+	}, [active, spaceId, joined, setActive, navigate]);
 
 	const { view, loadError, reload, act } = useCheatSheet(spaceId, deadlineId);
 	if (view) return <Studio view={view} spaceId={spaceId} deadlineId={deadlineId} act={act} />;
@@ -51,7 +48,7 @@ export function CheatSheetStudio({ spaceId, deadlineId, deadlineName }: { spaceI
 function StudioBar({ deadlineId, deadlineName, status, children }: { deadlineId: string; deadlineName: string; status?: string; children?: ReactNode }) {
 	return (
 		<div data-testid="studio-bar" className="lh-own-bar lh-drag lh-lights-gutter lh-wco-gutter flex h-12 shrink-0 select-none items-center gap-4 bg-bar px-6 text-bar-ink">
-			<Link href={`/space/deadline/${encodeURIComponent(deadlineId)}`} prefetch={false} data-testid="page-back" className="lh-btn lh-btn-bar max-w-[28ch] px-3">
+			<Link to={`/space/deadline/${encodeURIComponent(deadlineId)}`} data-testid="page-back" className="lh-btn lh-btn-bar max-w-[28ch] px-3">
 				<PixelIcon name="chevron" className="-scale-x-100" />
 				<span className="truncate">{deadlineName}</span>
 			</Link>
@@ -90,10 +87,18 @@ function Studio({
 	const currentUrl = current ? pdfUrl(current.n) : null;
 	const desktop = typeof window !== "undefined" && !!window.lh?.showInFolder;
 	const fileButton = "lh-btn lh-btn-quiet shrink-0 px-2 text-[15px] font-normal text-bar-ink hover:bg-bar-ink/15 hover:text-bar-ink";
+	// The Mac prints the PDF file itself through the system's sheet; elsewhere pdf.js draws it.
+	const printVersion = async (n: number, url: string) => {
+		const printFile = window.lh?.printPdf;
+		if (!printFile) return printPdf(url);
+		const file = await sheetPdfFile(spaceId, deadlineId, n);
+		if ("error" in file) throw new Error(file.error);
+		await printFile(file.path);
+	};
 	const print = () => {
-		if (!currentUrl) return;
+		if (!current || !currentUrl) return;
 		setPrinting(true);
-		printPdf(currentUrl)
+		printVersion(current.n, currentUrl)
 			.catch((err: unknown) => setFailed(`Couldn't print: ${err instanceof Error ? err.message : String(err)}`))
 			.finally(() => setPrinting(false));
 	};

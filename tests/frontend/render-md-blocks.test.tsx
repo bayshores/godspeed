@@ -109,11 +109,11 @@ describe("md-blocks — codeSource (pure)", () => {
 });
 
 describe("session-scoped overlays", () => {
-	it("mermaid overlay mounts inside the session area — absolute (not fixed), 80% + blur, closeable", () => {
+	it("mermaid overlay mounts inside the session area — absolute (not fixed), 95% with no blur, closeable", () => {
 		const html = renderToStaticMarkup(<MermaidOverlay chart="graph TD\nA --> B" onClose={() => {}} />);
 		assert.match(html, /class="absolute inset-0[^"]*z-40/, "absolute inset-0 z-40 — scoped, not fullscreen");
-		assert.ok(html.includes("bg-background/80"), "80% background: the transcript ghosts through");
-		assert.ok(html.includes("backdrop-blur"), "blur surface");
+		assert.ok(html.includes("bg-background/95"), "95% background");
+		assert.ok(!html.includes("backdrop-blur"), "no blur: it costs GPU memory while open");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
 		assert.match(html, /role="dialog"/, "dialog semantics for Esc/aria");

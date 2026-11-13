@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * The corner notice when a space's linked folder has brought no new file
  * for a few days (say, whatever fills a Google Drive folder stopped): "No
@@ -9,7 +7,7 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { NoticeCard, NoticeText } from "@/frontend/components/notice-card";
@@ -31,7 +29,7 @@ function readSnoozed(): Record<string, number> {
 export function QuietNotice() {
 	const { spaces, setActive } = useSpaces();
 	const now = useMinute();
-	const router = useRouter();
+	const navigate = useNavigate();
 	const [snoozed, setSnoozed] = useState(() => (typeof window === "undefined" ? {} : readSnoozed()));
 	if (typeof document === "undefined" || now === null) return null;
 	const snooze = (spaceId: string) => {
@@ -53,7 +51,7 @@ export function QuietNotice() {
 			onShowFolder={openPath && ((entry) => void openPath(entry.folder))}
 			onSee={(entry) => {
 				setActive(entry.spaceId);
-				router.push("/space/files");
+				navigate("/space/files");
 			}}
 			onDismiss={(entry) => snooze(entry.spaceId)}
 		/>,

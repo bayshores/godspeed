@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useRef, useState } from "react";
 import { linkSpaceFolder, uploadSpaceFiles } from "@/frontend/components/files/space-files-api";
 import { SPACE_FILE_ACCEPT } from "@/frontend/components/files/files-model";
@@ -67,19 +65,21 @@ export function SpaceStep({ onDone }: { onDone: (spaceId: string | null) => void
 		} else fileInput.current?.click();
 	};
 
-	const onDrop = (e: React.DragEvent) => {
+	const onDrop = async (e: React.DragEvent) => {
 		e.preventDefault();
 		setOver(false);
+		// The dropped data is gone after the first await, so all of it is read first.
 		const items = Array.from(e.dataTransfer.items ?? []);
-		const folder = items.map((i) => i.webkitGetAsEntry?.()).find((entry) => entry?.isDirectory);
-		if (folder) {
-			const file = items.find((i) => i.webkitGetAsEntry?.()?.isDirectory)?.getAsFile();
-			const path = file && typeof window !== "undefined" ? window.lh?.pathForFile?.(file) : undefined;
+		const folderItem = items.find((i) => i.webkitGetAsEntry?.()?.isDirectory);
+		const folder = folderItem?.getAsFile();
+		const files = Array.from(e.dataTransfer.files ?? []);
+		if (folderItem) {
+			const path = folder ? await window.lh?.pathForFile?.(folder) : undefined;
 			if (path) setPicked({ kind: "folder", path });
-			else setError("A folder can be linked in the desktop app. Here, drop the files themselves.");
+			// In the desktop app a "" means this OS gives the page no path (Linux).
+			else setError(window.lh && path === "" ? "To link a folder, click this box and choose it." : "A folder can be linked in the desktop app. Here, drop the files themselves.");
 			return;
 		}
-		const files = Array.from(e.dataTransfer.files ?? []);
 		if (files.length > 0) setPicked({ kind: "files", files });
 	};
 
@@ -123,7 +123,7 @@ export function SpaceStep({ onDone }: { onDone: (spaceId: string | null) => void
 						setOver(true);
 					}}
 					onDragLeave={() => setOver(false)}
-					onDrop={onDrop}
+					onDrop={(e) => void onDrop(e)}
 					className={cn(
 						"lh-press flex h-[150px] w-full flex-col items-center justify-center gap-1.5 rounded border-2 bg-background px-6 text-center",
 						over ? "border-ink" : "border-line hover:border-ink-3",

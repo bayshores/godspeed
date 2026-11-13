@@ -1,5 +1,3 @@
-"use client";
-
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { cn } from "@/frontend/lib/utils";
 import { useReopenAgent } from "./use-agent-folder";

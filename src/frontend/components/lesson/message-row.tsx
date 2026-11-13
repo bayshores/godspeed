@@ -1,5 +1,5 @@
 import { Fragment, memo } from "react";
-import dynamic from "next/dynamic";
+import { lazyComponent } from "@/frontend/lib/lazy-component";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { paleSpaceColor } from "@/frontend/components/space-color";
 import { useSpaceColor } from "@/frontend/components/space-context";
@@ -36,9 +36,9 @@ import { MessageAttachments } from "./message-attachments";
 import { drawnSeparators } from "./message-row-model";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 
-// A plan diagram (and dagre, its layout engine) loads only for lessons
-// that have one; server rendering keeps it in the first paint.
-const PlanBlock = dynamic(() => import("@/frontend/components/plan-block").then((m) => m.PlanBlock));
+// A plan diagram (and dagre, its layout engine) is its own chunk; the
+// lesson loader reads it with the record, so it is in the first paint.
+const PlanBlock = lazyComponent(() => import("@/frontend/components/plan-block").then((m) => m.PlanBlock));
 
 /** The quiet system line: centered and muted, the transcript's voice
  *  for events that are not speech. */

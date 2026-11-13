@@ -1,8 +1,5 @@
-"use client";
-
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, hasProblems, planDays } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -29,15 +26,15 @@ import { coverageMessage, deadlineMaterial } from "./deadline-model";
  * strong).
  */
 export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlineId: string }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { active, setActive, activeSpace } = useSpaces();
 	const [joined, setJoined] = useState(active === spaceId);
 	useEffect(() => {
 		if (!joined) {
 			if (active === spaceId) setJoined(true);
 			else setActive(spaceId);
-		} else if (active !== spaceId) router.replace("/space");
-	}, [active, spaceId, joined, setActive, router]);
+		} else if (active !== spaceId) navigate("/space", { replace: true });
+	}, [active, spaceId, joined, setActive, navigate]);
 
 	const { data, error, refresh } = useProgress();
 	const { record, reload } = useSpaceRecord(spaceId);
@@ -115,7 +112,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 	return (
 		<div className="h-full overflow-y-auto">
 			<div className="mx-auto flex w-full max-w-[1128px] flex-col gap-[22px] px-6 pt-[22px] pb-9">
-				<Link href="/space/deadlines" prefetch={false} data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 self-start text-[15px]">
+				<Link to="/space/deadlines" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 self-start text-[15px]">
 					<PixelIcon name="chevron" className="-scale-x-100" />
 					Deadlines
 				</Link>
@@ -141,7 +138,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 						onAsk={onAsk}
 						onAdd={(ids) => saveFiles(ids, true)}
 						onLeaveOut={(ids) => saveFiles(ids, false)}
-						onCheatSheet={() => router.push(studioPath(deadlineId))}
+						onCheatSheet={() => navigate(studioPath(deadlineId))}
 						homework={
 							hasProblems(deadline.kind) && (
 								<HomeworkCard
@@ -169,7 +166,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 					</div>
 				)}
 			</div>
-			<DeadlineDialog mode={editMode} onClose={() => setEditing(false)} onRemoved={() => router.push("/space/deadlines")} />
+			<DeadlineDialog mode={editMode} onClose={() => setEditing(false)} onRemoved={() => navigate("/space/deadlines")} />
 		</div>
 	);
 }

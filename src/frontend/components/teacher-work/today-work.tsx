@@ -1,6 +1,4 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, type SpaceSummary } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useHalley } from "@/frontend/components/halley/halley-context";
@@ -13,7 +11,7 @@ import { todayWorkLine } from "./teacher-work-model";
  *  read, with a button that opens the space. */
 export function TodayWork({ spaces }: { spaces: readonly SpaceSummary[] }) {
 	const { setActive } = useSpaces();
-	const router = useRouter();
+	const navigate = useNavigate();
 	const teaching = useAgentStatus()?.teaching ?? true;
 	const teacher = useHalley()?.name ?? DEFAULT_TEACHER_NAME;
 	const strips = spaces.flatMap((space) => {
@@ -35,7 +33,7 @@ export function TodayWork({ spaces }: { spaces: readonly SpaceSummary[] }) {
 							data-testid={`today-work-open-${space.id}`}
 							onClick={() => {
 								setActive(space.id);
-								router.push("/space");
+								navigate("/space");
 							}}
 							className="lh-btn shrink-0"
 						>

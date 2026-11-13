@@ -1,5 +1,3 @@
-"use client";
-
 /** The teacher's state, as the provider (halley-provider.tsx) shares it. In
  *  its own file so parts the provider draws can read it without an import
  *  cycle. */

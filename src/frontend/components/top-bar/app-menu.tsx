@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { kbdEventForAction } from "@/shared/core";
 import { SpaceDialog } from "@/frontend/components/space-dialog";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -19,7 +18,7 @@ const CREATE = { kind: "create" } as const;
  * one space. `lit` while the page on screen is one of them.
  */
 export function AppMenu({ lit }: { lit: boolean }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { setActive } = useSpaces();
 	const [open, setOpen] = useState(false);
 	const [creating, setCreating] = useState(false);
@@ -64,7 +63,7 @@ export function AppMenu({ lit }: { lit: boolean }) {
 				>
 					Add a space
 				</button>
-				<Link role="menuitem" href="/prep" data-testid="menu-prep" onClick={close} className={ITEM}>
+				<Link role="menuitem" to="/prep" data-testid="menu-prep" onClick={close} className={ITEM}>
 					Prepare for something
 				</Link>
 				<button
@@ -74,17 +73,17 @@ export function AppMenu({ lit }: { lit: boolean }) {
 					onClick={() => {
 						close();
 						setActive(null);
-						router.push("/space/lessons");
+						navigate("/space/lessons");
 					}}
 					className={ITEM}
 				>
 					Lessons with no space
 				</button>
-				<Link role="menuitem" href="/archived" data-testid="menu-archived" onClick={close} className={ITEM}>
+				<Link role="menuitem" to="/archived" data-testid="menu-archived" onClick={close} className={ITEM}>
 					Archived spaces
 				</Link>
 				<div aria-hidden className="mx-3 my-1.5 border-t border-dotted border-edge" />
-				<Link role="menuitem" href="/settings" data-testid="settings-entry" onClick={close} className={ITEM}>
+				<Link role="menuitem" to="/settings" data-testid="settings-entry" onClick={close} className={ITEM}>
 					Settings
 				</Link>
 			</MenuShell>

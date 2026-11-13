@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { RAMP_COLORS, UNTESTED_COLOR, type ProgressPayload } from "@/shared/core";
 import { UNSTUDIED_CELL, factCells } from "@/frontend/components/fact-cells";
 import { Pane } from "@/frontend/components/ui/pane";
@@ -29,7 +29,7 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 			{progress.files.length === 0 ? (
 				<div className="flex flex-col items-start gap-3">
 					<p className="text-[15px] text-ink-2">No study files yet.</p>
-					<Link href="/space/files" prefetch={false} data-testid="space-facts-add-files" className="lh-btn">
+					<Link to="/space/files" data-testid="space-facts-add-files" className="lh-btn">
 						Add files
 					</Link>
 				</div>

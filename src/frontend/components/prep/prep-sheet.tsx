@@ -1,7 +1,5 @@
-"use client";
-
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { DEFAULT_TEACHER_NAME, TOPIC_NAME_MAX, weakestFirst, type PrepTopicProgress, type PrepView } from "@/shared/core";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { MessageResponse } from "@/frontend/components/ai-elements/message";
@@ -163,7 +161,7 @@ function Sheet({ view, teacher, act }: { view: PrepView; teacher: string; act: A
 				{prep.mock && (
 					<div className="flex flex-col gap-2">
 						{open ? (
-							<Link href={mockHref(spaceId, open.id)} prefetch={false} data-testid="prep-open-mock" className="lh-btn justify-center text-[15px]">
+							<Link to={mockHref(spaceId, open.id)} data-testid="prep-open-mock" className="lh-btn justify-center text-[15px]">
 								{openMockLabel(open)}
 							</Link>
 						) : (

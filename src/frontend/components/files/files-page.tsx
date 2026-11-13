@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fileGroups, type FileCoverage, type FolderStatus } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";

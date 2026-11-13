@@ -160,7 +160,6 @@ function DraftChip({ file, onRemove }: { file: ChatAttachment; onRemove: () => v
 	return (
 		<div data-testid={pdf ? "draft-pdf" : "draft-image"} className={cn("flex h-[47px] max-w-72 items-center gap-1.5 overflow-hidden rounded border-[1.5px] border-ink bg-panel pr-1.5", pdf && "pl-3")}>
 			{!pdf && (
-				// eslint-disable-next-line @next/next/no-img-element -- a local data URL, nothing to optimize
 				<img src={`data:${file.mimeType};base64,${file.data}`} alt="" className="size-11 shrink-0 object-cover" />
 			)}
 			<span className="min-w-0 truncate text-base text-ink" title={file.name}>{file.name}</span>

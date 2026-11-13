@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect } from "react";
 import { AgentLauncher } from "@/frontend/components/agent-folder/agent-launcher";
 import { useSound } from "@/frontend/components/sounds";

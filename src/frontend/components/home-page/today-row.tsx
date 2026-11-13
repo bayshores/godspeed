@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { SpaceColor, DeadlineProgress } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { dueAtMs } from "@/frontend/components/countdown-model";
@@ -59,7 +59,7 @@ export function TodayRow({
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4">
 					<Words
 						title={
-							<Link href={deadlineHref(d.id)} prefetch={false} data-testid="today-open" title={words.title} className="hover:underline">
+							<Link to={deadlineHref(d.id)} data-testid="today-open" title={words.title} className="hover:underline">
 								{words.title}
 							</Link>
 						}
@@ -101,7 +101,7 @@ export function PrepTodayRow({ prep, nowMs, busy, onOpen, onStudy }: { prep: Pre
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 px-6 py-4">
 					<Words
 						title={
-							<Link href="/space" prefetch={false} data-testid="today-prep-open" title={prep.name} onClick={() => onOpen(prep)} className="hover:underline">
+							<Link to="/space" data-testid="today-prep-open" title={prep.name} onClick={() => onOpen(prep)} className="hover:underline">
 								{prep.name}
 							</Link>
 						}
@@ -122,7 +122,7 @@ export function PrepLaterRow({ prep, nowMs, onOpen }: { prep: PrepDay; nowMs: nu
 	return (
 		<li data-testid={`later-prep-${prep.spaceId}`}>
 			<Pane className="overflow-hidden">
-				<Link href="/space" prefetch={false} onClick={() => onOpen(prep)} className="flex min-h-[104px] transition-colors hover:bg-tone">
+				<Link to="/space" onClick={() => onOpen(prep)} className="flex min-h-[104px] transition-colors hover:bg-tone">
 					<CountBlock pale color={spaceColorVar(prep.color)} {...prepBlock(prep, nowMs)} />
 					<span className="flex min-w-0 flex-1 items-center gap-4 px-6 py-4">
 						<Words title={prep.name} line={`It is on ${longDay(prep.date)}`} />
@@ -158,7 +158,7 @@ export function LaterRow({ deadline: d, progress, color, nowMs }: { deadline: Op
 	return (
 		<li data-testid={`later-row-${d.id}`} data-halley-target={`deadline:${d.id}`}>
 			<Pane className="overflow-hidden">
-				<Link href={deadlineHref(d.id)} prefetch={false} className="flex min-h-[104px] transition-colors hover:bg-tone">
+				<Link to={deadlineHref(d.id)} className="flex min-h-[104px] transition-colors hover:bg-tone">
 					<CountBlock pale color={blockColor(color)} {...countLeft(dueAtMs(d), nowMs)} />
 					<span className="flex min-w-0 flex-1 items-center gap-4 px-6 py-4">
 						<Words title={d.name} line={laterLine(d, progress)} />

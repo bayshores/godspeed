@@ -19,21 +19,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { actionForBinding, bindingForAction, bindingKeys, eventBinding, isTypingSurface, kbdEventForAction, KEYBOARD_ACTIONS, KEY_SCOPES } from "@/shared/core";
 import { showFocusRingAfterTab, trapTabInDialog } from "@/frontend/components/focus-hygiene";
 import { usePresence } from "@/frontend/components/presence";
 import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
 
 export function KeyboardShortcuts() {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const presence = usePresence(shortcutsOpen);
 
-	// The router inside a ref so the keydown listener (attached once) never
+	// Navigate inside a ref so the keydown listener (attached once) never
 	// goes stale.
-	const routerRef = useRef(router);
-	routerRef.current = router;
+	const navigateRef = useRef(navigate);
+	navigateRef.current = navigate;
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -64,13 +64,13 @@ export function KeyboardShortcuts() {
 			// ride the window event for the mounted surface to catch.
 			switch (action) {
 				case "new-session":
-					routerRef.current.push("/new");
+					navigateRef.current("/new");
 					break;
 				case "open-settings":
-					routerRef.current.push("/settings");
+					navigateRef.current("/settings");
 					break;
 				case "jump-graph":
-					routerRef.current.push("/graph");
+					navigateRef.current("/graph");
 					break;
 				case "cheat-sheet":
 					setShortcutsOpen(true);
@@ -90,7 +90,7 @@ export function KeyboardShortcuts() {
 	}, []);
 
 	// The desktop app's own menu opens Settings on a section.
-	useEffect(() => window.lh?.onOpenSettings?.((section) => routerRef.current.push(`/settings?section=${encodeURIComponent(section)}`)), []);
+	useEffect(() => window.lh?.onOpenSettings?.((section) => navigateRef.current(`/settings?section=${encodeURIComponent(section)}`)), []);
 
 	useEffect(() => {
 		document.addEventListener("keydown", trapTabInDialog, true);

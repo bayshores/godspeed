@@ -1,5 +1,3 @@
-"use client";
-
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { CheatSheetView, SheetMessage, SheetRegion, SheetRule } from "@/shared/core";
 import { CitedResponse } from "@/frontend/components/citations/cited-response";
@@ -223,7 +221,6 @@ function YouBody({ message, spaceId, deadlineId, pages }: { message: Extract<She
 				<div className="flex flex-wrap items-start gap-2">
 					{files.map((f, i) =>
 						f.file && !/\.pdf$/i.test(f.file) ? (
-							// eslint-disable-next-line @next/next/no-img-element -- the learner's picture, kept beside the sheet
 							<img key={i} data-testid="sheet-picture" src={sheetFilePath(spaceId, deadlineId, f.file)} alt={f.name} className="block max-h-[160px] w-auto max-w-full rounded border border-border" />
 						) : (
 							<span key={i} data-testid="sheet-file" className="flex h-8 max-w-56 items-center rounded border border-border bg-background px-3 text-base text-ink">
@@ -302,7 +299,6 @@ function SheetRules({ rules, agentName, onRemove }: { rules: readonly SheetRule[
 function PointedChip({ pointed, pages, onClear }: { pointed: Pointed; pages: number; onClear: () => void }) {
 	return (
 		<div data-testid="sheet-pointed-chip" className="flex max-w-full items-center gap-2.5 self-start rounded border border-border bg-background py-1.5 pr-2 pl-1.5">
-			{/* eslint-disable-next-line @next/next/no-img-element -- the part of the sheet, drawn in this window */}
 			<img src={`data:${pointed.picture.mimeType};base64,${pointed.picture.data}`} alt="" className="block h-6 w-auto max-w-12 border border-border bg-white object-contain" />
 			<span className="min-w-0 truncate text-base text-ink">Pointing at {pointedLabel(pointed.region, pages)}</span>
 			<button type="button" aria-label="Don't send the part you pointed at" onClick={onClear} className="lh-press shrink-0 p-0.5 text-ink-2 hover:text-ink">

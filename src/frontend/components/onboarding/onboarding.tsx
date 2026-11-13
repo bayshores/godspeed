@@ -1,8 +1,6 @@
-"use client";
-
 /**
- * FIRST-LAUNCH ONBOARDING. Rendered by src/app/layout.tsx INSTEAD of the
- * app shell while src/backend/server/onboarding.ts says it is needed:
+ * FIRST-LAUNCH ONBOARDING. Rendered by src/frontend/routes/root.tsx INSTEAD of
+ * the app frame while the server says it is needed:
  *
  *   intro → 1 Start your agent → 2 Add your first space → You're all set
  *
@@ -10,14 +8,15 @@
  * live (src/frontend/components/agent-folder); "I'll do this later" skips
  * it. The space step is optional. Without an agent, the done step's
  * "Start your agent" goes back to step 1, whose Continue then returns to
- * the done step. Finishing writes general.onboarded and re-renders the
- * layout, which then shows Home; if that save fails, the done step stays
+ * the done step. Finishing writes general.onboarded and re-reads
+ * /api/boot, which then shows Home; if that save fails, the done step stays
  * with Try again.
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { useAgentStatus } from "@/frontend/components/agent-status";
+import { useBoot } from "@/frontend/components/boot";
 import { notifySettingsSaved } from "@/frontend/components/settings-signal";
 import { showFocusRingAfterTab } from "@/frontend/components/focus-hygiene";
 import { cn } from "@/frontend/lib/utils";
@@ -30,7 +29,8 @@ import { Intro } from "./intro";
 type Step = "intro" | "agent" | "space" | "done";
 
 export function Onboarding() {
-	const router = useRouter();
+	const navigate = useNavigate();
+	const { refresh } = useBoot();
 	const [step, setStep] = useState<Step>("intro");
 	// Return during the intro jumps its animation to the end (.ob-skip).
 	const [introSkipped, setIntroSkipped] = useState(false);
@@ -69,9 +69,9 @@ export function Onboarding() {
 		}
 		notifySettingsSaved("general");
 		await new Promise((r) => setTimeout(r, 600));
-		router.replace("/");
-		router.refresh();
-	}, [spaceId, router]);
+		navigate("/", { replace: true });
+		void refresh();
+	}, [spaceId, navigate, refresh]);
 
 	const sky: ConstellationMode = step === "intro" ? "intro" : leaving ? "gone" : step === "done" ? "bright" : "backdrop";
 
@@ -80,7 +80,7 @@ export function Onboarding() {
 			data-testid="onboarding"
 			className={cn("ob-root relative flex h-dvh w-full flex-col overflow-hidden bg-background", step === "intro" && introSkipped && "ob-skip")}
 		>
-			{/* The window-drag band (Electron): first in the DOM, see globals.css. */}
+			{/* The window-drag band (desktop shell): first in the DOM, see globals.css. */}
 			<div aria-hidden className="lh-drag absolute inset-x-0 top-0 z-10 h-12" />
 			<Constellation mode={sky} />
 			<div className={cn("relative flex min-h-0 flex-1 overflow-y-auto", leaving && "ob-leave")}>

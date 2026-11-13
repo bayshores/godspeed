@@ -1,8 +1,5 @@
-"use client";
-
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { localDay, type MockSummary } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
@@ -18,12 +15,12 @@ import { usePrep } from "./use-prep";
 
 /** A prep's Mocks tab; any other space goes back to its first tab. */
 export function PrepMocksTab() {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { activeSpace, loaded } = useSpaces();
 	const isPrep = !!activeSpace?.prep;
 	useEffect(() => {
-		if (loaded && !isPrep) router.replace("/space");
-	}, [loaded, isPrep, router]);
+		if (loaded && !isPrep) navigate("/space", { replace: true });
+	}, [loaded, isPrep, navigate]);
 	return activeSpace?.prep ? <PrepMocks key={activeSpace.id} spaceId={activeSpace.id} /> : null;
 }
 
@@ -73,7 +70,7 @@ function MockRow({ spaceId, mock: m, nowMs, onRemove }: { spaceId: string; mock:
 	const [removing, setRemoving] = useState(false);
 	return (
 		<li data-testid={`mock-row-${m.id}`} className="flex items-stretch border-b border-dotted border-edge last:border-b-0">
-			<Link href={mockHref(spaceId, m.id)} prefetch={false} className={cn(ROW, "min-w-0 flex-1 border-b-0 py-3")}>
+			<Link to={mockHref(spaceId, m.id)} className={cn(ROW, "min-w-0 flex-1 border-b-0 py-3")}>
 				<span className="w-[92px] shrink-0 text-lg text-ink">Mock {m.n}</span>
 				<span className="min-w-0 flex-1 truncate text-[15px] text-ink-2">{longDay(localDay(new Date(m.endedAt ?? m.createdAt)))}</span>
 				<span data-testid="mock-row-line" className="shrink-0 text-[15px] text-ink">

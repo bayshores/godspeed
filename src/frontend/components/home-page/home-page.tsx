@@ -1,7 +1,5 @@
-"use client";
-
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { hasProblems, localDay, type SpaceSummary, type DeadlineProgress } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -38,16 +36,16 @@ export function HomePage() {
 	const [progressReady, setProgressReady] = useState(false);
 	if (!progressReady && shown.length > 0 && spacesSettled(shownIds, spacesProgress)) setProgressReady(true);
 	const nowMs = useMinute();
-	const router = useRouter();
+	const navigate = useNavigate();
 	const [addingSpace, setAddingSpace] = useState(false);
 	// The dialog compares its mode by identity: one object per open.
 	const createMode = useMemo(() => (addingSpace ? { kind: "create" as const } : null), [addingSpace]);
 	const addDeadline = useCallback(
 		(spaceId: string) => {
 			setActive(spaceId);
-			router.push("/space/deadlines");
+			navigate("/space/deadlines");
 		},
-		[setActive, router],
+		[setActive, navigate],
 	);
 	const lesson = useLessonStart();
 

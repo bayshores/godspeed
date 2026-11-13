@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SpaceDeadline, SpaceFile } from "@/shared/core";

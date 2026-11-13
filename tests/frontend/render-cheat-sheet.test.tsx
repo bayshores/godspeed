@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router";
 import { parseHTML } from "linkedom";
 import { mathBoxView, stubCodeMirrorDom } from "../math-box-dom.ts";
 import { SELECT } from "../../src/frontend/components/ui/field.ts";
@@ -64,7 +65,7 @@ function mount(node: React.ReactNode): HTMLElement {
 	host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
-	act(() => root!.render(inEvents(node)));
+	act(() => root!.render(<MemoryRouter initialEntries={["/chat/ses_1"]}>{inEvents(node)}</MemoryRouter>));
 	return host;
 }
 const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
@@ -243,7 +244,11 @@ describe("the canvas", () => {
 describe("a space's cheat sheet cards", () => {
 	const card = (over: Partial<SheetCard> = {}): SheetCard => ({ deadlineId: "ddl_1", name: "Midterm", kind: "exam", date: "2026-11-04", time: "09:00", past: false, status: "none", version: null, ...over });
 	const render = (c: SheetCard, show: { label: string; run: () => void } | null = null) =>
-		renderToStaticMarkup(<SheetCardView card={c} spaceId="cls_1" agentName="Claude Code" onRemake={() => {}} show={show} />);
+		renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/space/cheat-sheets"]}>
+				<SheetCardView card={c} spaceId="cls_1" agentName="Claude Code" onRemake={() => {}} show={show} />
+			</MemoryRouter>,
+		);
 
 	it("a made sheet: its first page's preview from the real PDF, its paper and when it was made, opening the studio", () => {
 		const html = render(card({ status: "made", version: versions[1]! }));

@@ -3,7 +3,7 @@
  * writes only the fields the learner changed. The dialog has no file list
  * and no deadlines (those have their own tabs).
  */
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -34,11 +34,17 @@ const { MoveLessonDialog } = await import("../../src/frontend/components/lessons
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { SpaceProvider, useSpaces } = await import("../../src/frontend/components/space-context.tsx");
 const { useSpaceRecord } = await import("../../src/frontend/components/files/space-files-api.ts");
-const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+const { MemoryRouter, useLocation } = await import("react-router");
 
 /** Where the window was sent. */
 const pushed: string[] = [];
-const router = { push: (href: string) => pushed.push(href) } as unknown as React.ContextType<typeof AppRouterContext>;
+function Spy() {
+	const { pathname, search } = useLocation();
+	useEffect(() => {
+		pushed.push(pathname + search);
+	}, [pathname, search]);
+	return null;
+}
 
 /** A space page behind the dialog: it reads the space the window is on. */
 function SpacePage() {
@@ -99,19 +105,30 @@ async function mount(mode: { kind: "create" } | { kind: "edit"; spaceId: string 
 	await act(async () => {
 		root!.render(
 			<ServerEventsProvider connect={connect as never}>
-				<AppRouterContext.Provider value={router}>
+				<MemoryRouter initialEntries={["/space"]}>
 					<SpaceProvider initialActive="cls_a">
 						<SpacePage />
 						<SpaceDialog mode={mode} onClose={() => closed++} />
 					</SpaceProvider>
-				</AppRouterContext.Provider>
+					<Spy />
+				</MemoryRouter>
 			</ServerEventsProvider>,
 		);
 	});
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 20));
 	});
+	pushed.length = 0;
 }
+/** A promise the test ends by hand. */
+function held() {
+	let resolve = () => {};
+	const promise = new Promise<void>((done) => {
+		resolve = done;
+	});
+	return { promise, resolve: () => resolve() };
+}
+
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 async function click(el: HTMLElement | null) {
 	assert.ok(el, "missing click target");
@@ -287,7 +304,7 @@ describe("Delete space", () => {
 describe("Delete space, while the server deletes it", () => {
 	it("leaves the space first, so nothing asks for it again, then goes to Today", async () => {
 		fakeFetch();
-		const deleting = Promise.withResolvers<void>();
+		const deleting = held();
 		const fallback = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			if (String(input) === "/api/spaces/cls_a" && init?.method === "DELETE") await deleting.promise;
@@ -413,7 +430,7 @@ describe("Esc on the space dialogs", () => {
 
 	it("while Save runs, Esc is claimed but the dialog stays open and the close button is off", async () => {
 		fakeFetch();
-		const saving = Promise.withResolvers<void>();
+		const saving = held();
 		const fallback = globalThis.fetch;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			if (String(input) === "/api/spaces/cls_a" && init?.method === "PUT") await saving.promise;

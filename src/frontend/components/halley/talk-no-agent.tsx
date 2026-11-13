@@ -1,5 +1,3 @@
-"use client";
-
 import { useReopenAgent } from "@/frontend/components/agent-folder/use-agent-folder";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 

@@ -23,13 +23,10 @@ Object.assign(globalThis, {
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	self: globalThis,
-	requestIdleCallback: (cb: () => void) => setTimeout(cb, 0),
-	cancelIdleCallback: (id: number) => clearTimeout(id),
 });
 
 const { createRoot } = await import("react-dom/client");
-const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+const { MemoryRouter } = await import("react-router");
 const { PrepSheet } = await import("../../src/frontend/components/prep/prep-sheet.tsx");
 const { PrepLaterRow, PrepTodayRow } = await import("../../src/frontend/components/home-page/today-row.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
@@ -89,16 +86,15 @@ async function mount(view: PrepView) {
 	document.body.append(host);
 	root = createRoot(host);
 	const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
-	const router = { push: () => {}, replace: () => {} } as unknown as React.ContextType<typeof AppRouterContext>;
 	await act(async () => {
 		root!.render(
-			<AppRouterContext.Provider value={router}>
+			<MemoryRouter initialEntries={["/space"]}>
 				<ServerEventsProvider connect={connect as never}>
 					<SpaceProvider initialActive="spc_a">
 						<PrepSheet spaceId="spc_a" />
 					</SpaceProvider>
 				</ServerEventsProvider>
-			</AppRouterContext.Provider>,
+			</MemoryRouter>,
 		);
 	});
 	await act(async () => {
@@ -163,7 +159,11 @@ describe("Today's prep rows", () => {
 	const NOW = new Date(2026, 10, 11, 9, 0).getTime();
 
 	it("under Today: the days left, the name that opens the sheet, and Study", () => {
-		const html = renderToStaticMarkup(<PrepTodayRow prep={prep} nowMs={NOW} busy={false} onOpen={() => {}} onStudy={() => {}} />);
+		const html = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/"]}>
+				<PrepTodayRow prep={prep} nowMs={NOW} busy={false} onOpen={() => {}} onStudy={() => {}} />
+			</MemoryRouter>,
+		);
 		assert.match(html, /data-testid="today-prep-spc_a"/);
 		assert.match(html, /<a data-testid="today-prep-open"[^>]*href="\/space"/);
 		assert.match(html, /data-testid="today-prep-study"/);
@@ -171,7 +171,11 @@ describe("Today's prep rows", () => {
 	});
 
 	it("under Later: the whole row opens the sheet", () => {
-		const html = renderToStaticMarkup(<PrepLaterRow prep={prep} nowMs={NOW} onOpen={() => {}} />);
+		const html = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/"]}>
+				<PrepLaterRow prep={prep} nowMs={NOW} onOpen={() => {}} />
+			</MemoryRouter>,
+		);
 		assert.match(html, /data-testid="later-prep-spc_a"/);
 		assert.match(html, /href="\/space"/);
 	});

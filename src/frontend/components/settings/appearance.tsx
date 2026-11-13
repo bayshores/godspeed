@@ -1,11 +1,10 @@
-"use client";
 /**
  * Applies the settings record's appearance section as runtime CSS
  * variables on <html> (appearance-model.ts builds them). Every surface was
  * built on tokens, so applying is setProperty and nothing re-renders.
  *
- * Mounted at the root layout, which paints the saved look on the server
- * and hands it here. Settings writes a section, hands the new appearance
+ * Mounted in src/frontend/routes/root.tsx with /api/boot's saved look.
+ * Settings writes a section, hands the new appearance
  * here, and the variables move immediately.
  */
 

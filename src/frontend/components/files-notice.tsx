@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * The corner notices when a space's linked folder brings new files (say,
  * a new lecture landing in a synced Google Drive folder) or loses some:
@@ -12,7 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { usePathname, useRouter } from "next/navigation";
+import { useNavigate, useLocation } from "react-router";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useSpaces } from "@/frontend/components/space-context";
 import { NoticeCard, NoticeText } from "@/frontend/components/notice-card";
@@ -24,9 +22,9 @@ export function FilesNotice() {
 	const [changes, setChanges] = useState<FolderChange[]>([]);
 	const { spaces, active, setActive } = useSpaces();
 	const agent = useAgentStatus();
-	const router = useRouter();
+	const navigate = useNavigate();
 	// The space whose Files page is open, if any.
-	const onFilesOf = usePathname() === "/space/files" ? active : null;
+	const onFilesOf = useLocation().pathname === "/space/files" ? active : null;
 	const onFilesRef = useRef(onFilesOf);
 	useEffect(() => {
 		onFilesRef.current = onFilesOf;
@@ -48,7 +46,7 @@ export function FilesNotice() {
 			onSee={(entry) => {
 				dismiss(entry);
 				setActive(entry.spaceId);
-				router.push("/space/files");
+				navigate("/space/files");
 			}}
 			onDismiss={dismiss}
 		/>,

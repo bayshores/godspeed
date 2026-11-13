@@ -1,7 +1,5 @@
-"use client";
-
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { DEFAULT_TEACHER_NAME, isFirstRound, type SpaceRecord } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { BrailleSpinner } from "@/frontend/components/braille-spinner";
@@ -96,7 +94,7 @@ function WorkStrip({ record, nowMs }: { record: SpaceRecord; nowMs: number }) {
 								</ul>
 							)}
 							{made.more > 0 && (
-								<Link href="/space/files" data-testid="teacher-work-more-files" className="lh-press self-start text-[15px] text-ink-2 underline hover:text-ink">
+								<Link to="/space/files" data-testid="teacher-work-more-files" className="lh-press self-start text-[15px] text-ink-2 underline hover:text-ink">
 									{made.more} more in Files
 								</Link>
 							)}
@@ -114,7 +112,7 @@ function WorkStrip({ record, nowMs }: { record: SpaceRecord; nowMs: number }) {
 										</li>
 									))}
 								</ul>
-								<Link href="/space/deadlines" className="lh-press self-start text-[15px] text-ink-2 underline hover:text-ink">
+								<Link to="/space/deadlines" className="lh-press self-start text-[15px] text-ink-2 underline hover:text-ink">
 									Open Deadlines
 								</Link>
 							</div>

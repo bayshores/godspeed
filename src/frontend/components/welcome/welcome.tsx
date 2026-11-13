@@ -1,14 +1,12 @@
-"use client";
-
 /**
  * THE WELCOME SCREEN: covers the app on the first page load of each
- * launch (src/backend/server/welcome.ts) and plays the startup sound. Over the
+ * launch and plays the startup sound. Over the
  * onboarding sky, the logo flashes in. Under it,
  * start lines type out (the version, the agent, the next deadline; after
  * updating from the old look, "New look"), then "Let's go", which closes
  * it; after an update the release notes open next. A click during the
- * animation skips to the end. Server-rendered, so the window's first
- * paint is this and not Home.
+ * animation skips to the end. The first paint waits for /api/boot
+ * (src/frontend/main.tsx), so it is still this and not Home.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -36,7 +34,7 @@ const LETTER_MS = 12;
 const VERSION = process.env.LH_VERSION ?? "";
 
 export function Welcome({ initialOpen, whatsNewSince }: { initialOpen: boolean; whatsNewSince: string | null }) {
-	// Kept in state: later layout renders (router.refresh) say false.
+	// Kept in state: a later /api/boot read (onboarding finishing) says false.
 	const [open, setOpen] = useState(initialOpen);
 	const presence = usePresence(open, LEAVE_MS);
 	const close = useCallback(() => {

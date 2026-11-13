@@ -1,5 +1,5 @@
 import { useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { DeadlineProgress } from "@/shared/core";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -124,7 +124,7 @@ export function CoversSheet({
 							</button>
 						)}
 						<span className="flex-1" />
-						<Link href="/space/files" data-testid="deadline-add-files" className="lh-btn text-[15px]">
+						<Link to="/space/files" data-testid="deadline-add-files" className="lh-btn text-[15px]">
 							Add files
 						</Link>
 						<button type="button" data-testid="deadline-ask" onClick={onAsk} className="lh-btn text-[15px]">

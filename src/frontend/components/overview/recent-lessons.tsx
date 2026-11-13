@@ -1,5 +1,5 @@
 import { memo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { LessonProgress } from "@/shared/core";
 import { lessonAge } from "@/frontend/components/lessons/lessons-model";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -26,7 +26,7 @@ export const RecentLessons = memo(function RecentLessons({
 			<ul className="flex flex-col">
 				{lessons.map((l) => (
 					<li key={l.chatId}>
-						<Link href={lessonHref(l.chatId)} prefetch={false} data-testid={`recent-lesson-${l.chatId}`} className={cn(ROW, "py-3.5")}>
+						<Link to={lessonHref(l.chatId)} data-testid={`recent-lesson-${l.chatId}`} className={cn(ROW, "py-3.5")}>
 							<span aria-hidden className="h-[38px] w-2 shrink-0" style={{ background: color }} />
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span title={l.title} className="truncate text-[17px] text-ink">

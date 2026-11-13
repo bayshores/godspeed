@@ -1,12 +1,11 @@
-"use client";
-
 /**
  * THE ACTIVE SPACE: the space the space pages show (its lessons, files and
  * graph), where new lessons start and where the Graph's Add files imports.
  * null = lessons with no space.
  *
  * Persisted in settings.json (general.activeSpace) so it survives restarts;
- * the server renders the first value (no flash of the wrong graph). The
+ * the first value comes from /api/boot, read before the first paint (no
+ * flash of the wrong graph). The
  * space list refreshes on the server's "spaces-changed" event.
  */
 

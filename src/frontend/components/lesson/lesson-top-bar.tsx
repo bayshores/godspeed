@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { SessionFind } from "@/frontend/components/session-find";
 import type { SessionScrollContext } from "@/frontend/components/session-navigation";
@@ -44,7 +44,7 @@ export function LessonTopBar({
 	const openFile = file?.path && desktop ? (pdf ? desktop.openPath : desktop.showInFolder) : undefined;
 	return (
 		<div data-testid="lesson-bar" className="lh-own-bar lh-drag lh-lights-gutter lh-wco-gutter flex h-12 shrink-0 select-none items-center gap-4 bg-bar px-6 text-bar-ink">
-			<Link href="/space/lessons" prefetch={false} data-testid="page-back" className={`${BAR_BUTTON} max-w-[28ch] px-3`}>
+			<Link to="/space/lessons" data-testid="page-back" className={`${BAR_BUTTON} max-w-[28ch] px-3`}>
 				<PixelIcon name="chevron" className="-scale-x-100" />
 				<span className="truncate">{backLabel}</span>
 			</Link>

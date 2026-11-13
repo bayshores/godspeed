@@ -1,6 +1,4 @@
-"use client";
-
-import Link from "next/link";
+import { Link } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 
@@ -23,8 +21,7 @@ export function ArchivedSpaces() {
 						archived.map((c) => (
 							<Link
 								key={c.id}
-								href="/space"
-								prefetch={false}
+								to="/space"
 								data-testid={`space-option-${c.id}`}
 								onClick={() => setActive(c.id)}
 								className="lh-press flex items-center gap-4 border-b border-dotted border-edge px-2 py-4 last:border-b-0 hover:bg-tone"

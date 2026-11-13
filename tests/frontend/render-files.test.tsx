@@ -9,7 +9,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { afterEach, describe, it, mock } from "node:test";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import type { SpaceFile, SpaceRecord, FileCoverage } from "../../src/shared/core/index.ts";
@@ -22,8 +22,6 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
-	// next/link schedules its prefetch with self.requestIdleCallback.
-	self: globalThis,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	// The More menu and the folder box place themselves on the next frame.
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
@@ -142,6 +140,7 @@ afterEach(async () => {
 	recordReads = 0;
 	globalThis.fetch = originalFetch;
 	stored.clear();
+	mock.timers.reset();
 });
 
 describe("FilesPage", () => {
@@ -195,6 +194,8 @@ describe("FilesPage", () => {
 	});
 
 	it("a space record that fails to load says so, and Try again reads it again", async () => {
+		// A held clock: a new minute would add the linked folder's own re-read to the count.
+		mock.timers.enable({ apis: ["Date"], now: Date.now() });
 		recordFails = true;
 		fakeFetch();
 		const page = await mount();

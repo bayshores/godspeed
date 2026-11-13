@@ -1,5 +1,3 @@
-"use client";
-
 import type { AgentAction } from "@/shared/core";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { useActivity, type ActivityFeed } from "@/frontend/components/activity-dock";

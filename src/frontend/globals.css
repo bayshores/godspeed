@@ -1,0 +1,1220 @@
+/* Scan from the repo root, not Vite's root (src/frontend): a few classes
+   (-top-3, grow, isolate) are only named outside it, and the CSS keeps them. */
+@import "tailwindcss" source("../..");
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * THE SKIN. Design tokens, the single place to restyle the app.
+ *
+ *   - Tailwind's built-in 0.25rem (4px) spacing scale is the rhythm.
+ *   - The type scale below is a declared ladder (each --text-* token
+ *     carries its own line-height); components never invent pixel sizes.
+ *   - Corners are near-square: every radius token is 2px.
+ *   - No heavy interface text: every weight above medium draws as medium.
+ *   - Emphasis colors live in tokens (--lh-ink-strong / --lh-ink-italic) so
+ *     the appearance settings can reassign them.
+ */
+
+/* One focus ring, for keyboard focus only. The browser's own outline never
+   shows: a keypress lights :focus-visible on a clicked control too (a
+   clicked lesson row lit up at the quiz's arrow keys), so the ring
+   waits for Tab or an arrow that moves focus (data-tab-focus,
+   focus-hygiene.ts) and goes at the next click. Text fields keep their
+   own focus edge, and a dialog box that takes focus on open
+   (useDialogFocus) wears none. A color picker is invisible over its tile
+   (Settings, Appearance), so the tile wears its ring. Unlayered on
+   purpose, so it wins over any outline-none utility. */
+*:focus,
+*:focus-visible {
+	outline: none;
+}
+:root[data-tab-focus] :focus-visible:not(textarea, [contenteditable="true"], [role="dialog"], input:not([type="checkbox"], [type="radio"], [type="range"])),
+:root[data-tab-focus] :has(> input[type="color"]:focus-visible) {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}
+
+/* Palette: Paper, the default: an e-ink page with ink text. These are
+   exactly derivedPalette(PAPER) in
+   src/frontend/components/settings/appearance-model.ts (a test holds them
+   equal). A background picked in Settings, Appearance is dark and moves
+   every surface, text level and status color with it. Every text level is
+   at least 4.5:1. The interface is Zen Kaku Gothic New, reading text
+   Literata, dates and counts DotGothic16. */
+:root {
+	color-scheme: light;
+	--radius: 2px;
+	--background: #c9c7bd;
+	--foreground: #24231f;
+	--card: #d7d5cb;
+	--card-foreground: #24231f;
+	--primary: #24231f;
+	--primary-foreground: #c9c7bd;
+	--secondary: #d7d5cb;
+	--muted: #d7d5cb;
+	--muted-foreground: #4f4d45;
+	--accent: #cfcdc3;
+	--accent-foreground: #24231f;
+	--destructive: #78433c;
+	--border: #a9a79d;
+	--input: #a9a79d;
+	--ring: #4f4d45;
+	/* Field borders and empty bars: the quietest line that still shows (3:1). */
+	--lh-edge: #6d6b62;
+	/* A pop-up's box, and a hovered row in it. */
+	--lh-tip: #dddbd1;
+	--lh-tip-hover: #cfcdc3;
+	/* The top bar and the text on it. */
+	--lh-bar: #24231f;
+	--lh-bar-ink: #d7d5cb;
+	/* The highlighter: a picked option, today's date. */
+	--lh-highlight: #d8cb8e;
+	/* Status colors: right / wrong, the confidence ramp (levels 1 to 5) and
+	   the topic ramp (wrong to right). Each reads as text and carries
+	   text-background as a fill. */
+	--lh-ans-right: #3f5948;
+	--lh-ans-wrong: #78433c;
+	--lh-conf-1: #78433c;
+	--lh-conf-2: #6c4a2f;
+	--lh-conf-3: #5f5229;
+	--lh-conf-4: #52553a;
+	--lh-conf-5: #3f5948;
+	--lh-ramp-1: #78433c;
+	--lh-ramp-2: #6c4a2f;
+	--lh-ramp-3: #5f5229;
+	--lh-ramp-4: #52553a;
+	--lh-ramp-5: #3f5948;
+	/* The eight space colors, the same on every background, and the ink
+	   that sits on them. */
+	--lh-space-1: #6f8da6;
+	--lh-space-2: #957b94;
+	--lh-space-3: #6f9a7e;
+	--lh-space-4: #b3665c;
+	--lh-space-5: #c2aa5c;
+	--lh-space-6: #6e9c9a;
+	--lh-space-7: #8e9467;
+	--lh-space-8: #a9836a;
+	--lh-on-space: #24231f;
+	/* Mixed into a space color for the pale block of a row that can wait:
+	   white on Paper, black on a dark background. */
+	--lh-space-wash: #ffffff;
+	/* The Done stamp. */
+	--lh-stamp: #b3665c;
+	/* A sheet's outline: ink on Paper, a grey on a dark background. */
+	--lh-line: #24231f;
+	/* The code editor's syntax colors (Shiki's github-light; .dark below
+	   swaps in github-dark, as the code blocks do). */
+	--lh-code-keyword: #b31d28;
+	--lh-code-string: #032f62;
+	--lh-code-number: #005cc5;
+	--lh-code-type: #8a3b00;
+	--lh-code-function: #5a32a3;
+	--lh-code-comment: #4f4d45;
+	/* Emphasis inks default to the regular text color. Explicit overrides
+	   land via the appearance settings vars. */
+	--lh-ink-strong: var(--foreground);
+	--lh-ink-italic: var(--foreground);
+	/* The reading size (Settings, Appearance sets it at runtime). */
+	--lh-prose-size: 17px;
+	--lh-prose-leading: 1.65;
+	/* Lesson text sits a step below the text color so bold and italic
+	   (which stay at the full text color) stand out. */
+	--lh-ink-body: #33322c;
+	/* Bold words in lesson text sit on a highlighter block. */
+	--lh-mark-bg: var(--lh-highlight);
+	/* Markdown heading weight (appearance settings). */
+	--lh-heading-weight: 600;
+	/* The quietest text (labels, finished lessons, hints). */
+	--lh-ink-3: #535149;
+	/* The strongest ink: hover darkening, focus edges, graph strokes. */
+	--lh-ink-max: #000000;
+	/* The one accent (selected row, main button): ink on Paper, a pale
+	   tint of the background's hue on a dark background. */
+	--lh-tint: #24231f;
+}
+
+/* A dark background (Settings, Appearance) sets its palette on <html>. */
+.dark {
+	color-scheme: dark;
+	--lh-code-keyword: #ff7b72;
+	--lh-code-string: #a5d6ff;
+	--lh-code-number: #79c0ff;
+	--lh-code-type: #ffa657;
+	--lh-code-function: #d2a8ff;
+	--lh-code-comment: #8b949e;
+}
+
+/* Pop-ups (menus, the teacher's bubble, notices) are solid sheets with a
+   2px ink outline: no blur, no shadow. Rows that hover with bg-tone get a
+   tone that still shows on the box. */
+.lh-popup {
+	--accent: var(--lh-tip-hover);
+	background-color: var(--lh-tip);
+	border: 2px solid var(--foreground);
+	border-radius: 2px;
+}
+
+/* A right-edge panel slides in (the teacher's panel, the graph's panel). */
+@keyframes lh-slide-in {
+	from {
+		opacity: 0;
+		transform: translateX(16px);
+	}
+}
+.lh-slide-in {
+	animation: lh-slide-in var(--lh-dur) var(--lh-ease-out) both;
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-slide-in {
+		animation: none;
+	}
+}
+
+@theme inline {
+	/* Fonts: the interface is Zen Kaku Gothic New, reading text Literata
+	   (the Appearance reading font overrides --font-prose at runtime),
+	   dates and counts DotGothic16 (font-count). All come from
+	   fonts/fonts.css. Code stays in the system's monospace. */
+	--font-ui: var(--font-zen), system-ui, sans-serif;
+	--font-prose: var(--font-literata), Georgia, serif;
+	--font-count: var(--font-dot), ui-monospace, monospace;
+	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+	--font-sans: var(--font-zen), system-ui, sans-serif;
+	--text-xs: 12px;
+	--text-xs--line-height: 1.5;
+	--text-sm: 13px;
+	--text-sm--line-height: 1.5;
+	--text-base: 14px;
+	--text-base--line-height: 1.55;
+	--text-lg: 16px;
+	--text-lg--line-height: 1.5;
+	--text-xl: 20px;
+	--text-xl--line-height: 1.4;
+	--text-2xl: 26px;
+	--text-2xl--line-height: 1.3;
+	--text-3xl: 34px;
+	--text-3xl--line-height: 1.2;
+	/* No heavy interface text: the interface font is loaded at regular and
+	   medium only, so every heavier rung draws as medium. */
+	--font-weight-semibold: 500;
+	--font-weight-bold: 500;
+	--font-weight-extrabold: 500;
+	--font-weight-black: 500;
+	/* Near-square corners everywhere. rounded-full stays round, for real
+	   circles (dots, spinners, switch knobs). */
+	--radius-xs: 2px;
+	--radius-sm: 2px;
+	--radius-md: 2px;
+	--radius-lg: 2px;
+	--radius-xl: 2px;
+	--radius-2xl: 2px;
+	--radius-3xl: 2px;
+	--radius-4xl: 2px;
+	--radius: 2px;
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	/* Surface + text tokens. The surfaces read the derived palette, so
+	   Settings, Appearance moves them: bg-panel (sheets), bg-tone (hovered
+	   and active rows), bg-tone-2 (thin lines, empty bars), bg-tip
+	   (pop-ups), bg-bar (the top bar), bg-highlight. */
+	--color-panel: var(--card);
+	--color-tone: var(--accent);
+	--color-tone-2: var(--border);
+	--color-tip: var(--lh-tip);
+	--color-ink: var(--foreground);
+	--color-ink-2: var(--muted-foreground);
+	--color-ink-3: var(--lh-ink-3);
+	--color-ink-max: var(--lh-ink-max);
+	--color-edge: var(--lh-edge);
+	--color-tint: var(--lh-tint);
+	--color-bar: var(--lh-bar);
+	--color-bar-ink: var(--lh-bar-ink);
+	--color-highlight: var(--lh-highlight);
+	--color-on-space: var(--lh-on-space);
+	--color-stamp: var(--lh-stamp);
+	--color-line: var(--lh-line);
+	/* Right / wrong / didn't know. The confidence and topic ramps are read
+	   as var(--lh-conf-N) and var(--lh-ramp-N). */
+	--color-ans-right: var(--lh-ans-right);
+	--color-ans-wrong: var(--lh-ans-wrong);
+	--color-ans-dontknow: var(--lh-edge);
+	/* A hovered red button or link: a step toward the strongest ink. */
+	--color-ans-wrong-hover: color-mix(in oklab, var(--lh-ans-wrong) 80%, var(--lh-ink-max));
+}
+
+/* In the base layer, so a border color utility wins over it. */
+@layer base {
+	* {
+		border-color: var(--color-border);
+	}
+}
+
+body {
+	background: var(--color-background);
+	color: var(--color-foreground);
+	font-family: var(--font-ui);
+}
+
+/* Teaching prose (the markdown renderer's container gets .lh-prose):
+   the reading font with the size/leading tokens; emphasis color bound to
+   the settings-ready tokens. */
+.lh-prose {
+	font-family: var(--font-prose);
+	font-size: var(--lh-prose-size);
+	line-height: var(--lh-prose-leading);
+	color: var(--lh-ink-body);
+}
+
+.lh-prose :where(strong, b) {
+	color: var(--lh-ink-strong);
+	font-weight: 600;
+}
+
+/* Shaded block: bold words in lesson
+   text sit on a flat block so key terms are easy to find when scanning
+   back. Not in headings, where bold is just the heading weight. Clone
+   keeps the block's padding on every line when a bold run wraps. */
+.lh-prose :where(strong, b):not(:where(h1, h2, h3, h4, h5, h6) *) {
+	background: var(--lh-mark-bg);
+	padding: 0 0.25em;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+.lh-prose :where(em, i) {
+	color: var(--lh-ink-italic);
+}
+
+/* Markdown lists indent from the prose edge:
+   streamdown ships list-inside with no container padding (top-level
+   markers sit ON the text edge — nested lists get their pl-6 only via
+   [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
+   the whole list right as a block. Unlayered CSS beats the utility
+   layer; :where keeps specificity zero. */
+.lh-prose :where(ul, ol) {
+	padding-left: 1.5rem;
+}
+
+/* Markdown headings take the Appearance heading weight, not streamdown's
+   font-semibold 600; the font draws its nearest weight. Unlayered CSS
+   beats the utility layer; :where keeps specificity zero. */
+.lh-prose :where(h1, h2, h3, h4, h5, h6) {
+	font-weight: var(--lh-heading-weight, 600);
+}
+
+
+/* lh-input: lh-prose's 1.5 READING leading
+   makes typing carets tower over the glyphs — the caret fills the line
+   box (24px at 16px text, ~2× the glyph height). Inputs are not
+   paragraphs: a tighter 1.25 leading brings the caret to the font-metric
+   floor (~20px, as close to the glyphs as Chromium will draw it) while
+   wrapped lines in growing textareas still read fine. Rendered prose keeps
+   1.5 — the two share family and size, they differ only in leading. */
+.lh-input {
+	font-family: var(--font-prose);
+	font-size: var(--lh-prose-size);
+	line-height: 1.25;
+}
+
+/* Buttons: a 2px-cornered box with a thin ink outline. .lh-btn-main is
+   the one filled action of a view; .lh-btn-quiet is a plain word. In the
+   components layer, so a size utility on one button wins. */
+@layer components {
+	.lh-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		height: 32px;
+		padding: 0 14px;
+		border-radius: 2px;
+		border: 1.5px solid var(--foreground);
+		background: transparent;
+		font-family: var(--font-ui);
+		font-size: 14px;
+		font-weight: 500;
+		/* Room for descenders: a truncated label clips at its line box. */
+		line-height: 1.4;
+		white-space: nowrap;
+		color: var(--foreground);
+		transition: background-color var(--lh-dur-fast) var(--lh-ease-out);
+	}
+	.lh-btn:hover {
+		background: color-mix(in oklab, var(--foreground) 10%, transparent);
+	}
+	.lh-btn:disabled {
+		opacity: 0.5;
+		pointer-events: none;
+	}
+	/* The button that deletes or removes: filled red. */
+	.lh-btn-danger {
+		border-color: var(--color-ans-wrong);
+		background: var(--color-ans-wrong);
+		color: var(--background);
+	}
+	.lh-btn-danger:hover {
+		border-color: var(--color-ans-wrong-hover);
+		background: var(--color-ans-wrong-hover);
+	}
+	.lh-btn-main {
+		border-color: var(--lh-tint);
+		background: var(--lh-tint);
+		color: var(--background);
+	}
+	.lh-btn-main:hover {
+		background: color-mix(in oklab, var(--lh-tint) 86%, var(--background));
+	}
+	.lh-btn-quiet {
+		border-color: transparent;
+		padding: 0 6px;
+		color: var(--muted-foreground);
+	}
+	.lh-btn-quiet:hover {
+		color: var(--foreground);
+	}
+	/* A button on the dark bar of a lesson or a cheat sheet. */
+	.lh-btn-bar {
+		flex-shrink: 0;
+		border-color: var(--lh-bar-ink);
+		font-size: 15px;
+		color: var(--lh-bar-ink);
+	}
+	.lh-btn-bar:hover {
+		background: color-mix(in oklab, var(--lh-bar-ink) 15%, transparent);
+	}
+}
+
+/* The small raised number after a sentence the teacher backed with a source. */
+.lh-cite {
+	display: inline-block;
+	margin-left: 2px;
+	padding: 0 3px;
+	border-radius: 2px;
+	font-family: var(--font-ui);
+	font-size: 0.7em;
+	line-height: 1.3;
+	vertical-align: super;
+	color: var(--muted-foreground);
+	text-decoration: none;
+	user-select: none;
+	cursor: pointer;
+	transition: background-color var(--lh-dur-fast) var(--lh-ease-out);
+}
+.lh-cite:hover {
+	background: color-mix(in oklab, var(--foreground) 10%, transparent);
+	color: var(--foreground);
+}
+
+/* The page under everything: paper with a faint dot grid. */
+.lh-dots {
+	background-image: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
+	background-size: 16px 16px;
+}
+
+/* The lesson under its bar: the reading sheet, the cheat sheet when open,
+   and the teacher column at its saved width. Stacked in a narrow window,
+   where the teacher side is as tall as what it holds. */
+.lh-lesson-body {
+	display: grid;
+	grid-template: "reading teacher" minmax(0, 1fr) / minmax(420px, 1fr) minmax(340px, var(--lh-turn-w));
+	gap: 24px;
+	padding: 24px 32px 28px;
+}
+.lh-lesson-body[data-dock] {
+	grid-template: "reading dock teacher" minmax(0, 1fr) / minmax(280px, 1fr) auto minmax(340px, var(--lh-turn-w));
+}
+/* The docked cheat sheet is as wide as the learner dragged it. */
+.lh-sheet-dock {
+	width: var(--lh-dock-w);
+}
+@container lesson (max-width: 999px) {
+	.lh-lesson-body[data-dock] {
+		grid-template: "reading dock" minmax(0, 1fr) "teacher teacher" fit-content(70%) / minmax(0, 1fr) minmax(0, 300px);
+		gap: 16px;
+		padding: 16px;
+	}
+	.lh-lesson-body[data-dock] .lh-sheet-dock {
+		width: 100%;
+	}
+	.lh-lesson-body[data-dock] .lh-teacher-resize,
+	.lh-lesson-body[data-dock] .lh-dock-resize {
+		display: none;
+	}
+}
+@container lesson (max-width: 899px) {
+	.lh-lesson-body:not([data-dock]) {
+		grid-template: "reading" minmax(0, 1fr) "teacher" fit-content(70%) / minmax(0, 1fr);
+		gap: 16px;
+		padding: 16px;
+	}
+	.lh-teacher-resize {
+		display: none;
+	}
+}
+
+/* The block cursor at the end of the text the teacher is writing. */
+.lh-streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
+.lh-streaming > :is(ul, ol):last-child > li:last-child::after {
+	content: "";
+	display: inline-block;
+	width: 0.6em;
+	height: 1.15em;
+	margin-left: 2px;
+	vertical-align: text-bottom;
+	background: var(--lh-tint);
+}
+
+/* Thin native scrollbar (app-wide): a quiet thumb, transparent track. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--color-border) transparent;
+}
+
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--color-border);
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--color-muted-foreground);
+}
+
+/* ============================================================
+ * Presentation fixes
+ * ============================================================ */
+
+/* Streamdown's internal UI chrome (code blocks, tables, mermaid containers,
+   copy/download buttons) is styled with Tailwind utilities living in its dist
+ * bundle. Tailwind v4 never scans node_modules, so without this line those
+ * classes are dead and code blocks and mermaid containers render unstyled.
+ * (Streamdown README, "Tailwind CSS setup".) */
+@source "../../node_modules/streamdown/dist/*.js";
+
+/* Token the streamdown utilities reference (code-block/mermaid chrome uses
+ * bg-sidebar / border-sidebar): map it onto the app's card surface. */
+@theme inline {
+	--color-sidebar: var(--card);
+}
+
+/* Mermaid diagrams: keep wide charts inside the content column. Mermaid
+ * inlines a px max-width on the svg, so !important is required to win. */
+[data-streamdown="mermaid"] svg {
+	max-width: 100% !important;
+	height: auto !important;
+}
+
+/* Display math: long equations scroll instead of overflowing the column. */
+.katex-display {
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* Inline math: a piece too wide to break scrolls too, since message
+ * bodies hide overflow. Each base is the unbreakable run, so lines still
+ * wrap between them; baseline-source keeps the scroller on the text line,
+ * and padding offset by margin keeps glyph overhang from being clipped.
+ * Without baseline-source (WebKit) a scroller sits on its bottom edge and
+ * lifts the math off the line, so those browsers skip the scrolling. */
+@supports (baseline-source: last) {
+	:not(.katex-display) > .katex .katex-base {
+		max-width: 100%;
+		overflow-x: auto;
+		overflow-y: hidden;
+		baseline-source: last;
+		padding: 0.5em 0.2em;
+		margin: -0.5em -0.2em;
+	}
+}
+
+/* ============================================================
+ * Chrome melt — tables and code blocks are not boxes: blocks read as
+ * part of the message. These rules override
+ * streamdown's Tailwind utilities (utilities live in a cascade LAYER;
+ * unlayered author CSS wins regardless of order).
+ * ============================================================ */
+
+/* Code blocks: no header bar, one quiet tint a step darker than the page
+   with a thin outline. (md-blocks renders its own hover copy corner.) */
+[data-streamdown="code-block"] {
+	border: 1px solid var(--border);
+	background: color-mix(in oklab, var(--background) 92%, black);
+	padding: 0.375rem;
+}
+[data-streamdown="code-block-header"] {
+	display: none;
+}
+/* Code comments: the theme's grey is too faint to read on the block. */
+[data-streamdown="code-block-body"] span[style*="#6A737D"] {
+	--shiki-dark: #8b949e !important;
+}
+[data-streamdown="code-block-body"] {
+	border: 0;
+	background: transparent;
+	padding: 0.75rem 1rem;
+}
+
+/* Tables: hairline row rules + header underline, and a full outer border
+   — actual RECTANGLES outlined on all four sides. border-collapse merges
+   the outer border with the row rules, so
+   no edge doubles. (md-blocks supplies the wrapper + the copy corner.) */
+[data-streamdown="table"] {
+	border: 1px solid var(--border);
+	/* Tables HUG their contents: no full-width stretch with dead space
+	   (width:auto would still stretch). fit-content also wraps a table
+	   that is a little too wide to fit, down to its longest words; only a
+	   table wider than that scrolls in the md-blocks scroller. */
+	width: fit-content;
+	/* Tables run at the SESSION prose size (streamdown's 12.5px text-sm
+	   visibly lags the 16px chat text).
+	   Unlayered CSS beats the cells' own utility-layer text-sm, and the
+	   :where keeps specificity zero — the override wins on layering alone. */
+	font-size: var(--lh-prose-size);
+}
+[data-streamdown="table"] :where(th, td) {
+	font-size: inherit;
+}
+/* Column separators: a hairline left rule on every cell but the first in
+   its row — border-collapse merges it with the row
+   rules and the outer border, no doubled lines anywhere. */
+[data-streamdown="table"] :where(th, td):not(:first-child) {
+	border-left: 1px solid var(--border);
+}
+[data-streamdown="table-header"] {
+	background: transparent;
+	border-bottom: 1px solid var(--border);
+}
+[data-streamdown="table-body"] [data-streamdown="table-row"] {
+	border-bottom: 1px solid var(--border);
+}
+
+/* The mermaid focus overlay's chart wrapper: the svg fills the wrapper
+   (which is sized to the chart's viewBox — pan-zoom.ts math centers on it),
+   overriding mermaid's inline max-width cap. Later + same-specificity
+   than the column rule above, so the !important tie breaks our way; the
+   overlay's svg never sits under [data-streamdown="mermaid"] anyway. */
+[data-lh-overlay-chart] svg {
+	max-width: none !important;
+	width: 100% !important;
+	height: auto !important;
+}
+
+/* ============================================================
+ * Session status — the braille spinner (the one working indicator)
+ * ============================================================ */
+
+/* No phase colors: phases only advance (every session ends in Teaching),
+   so phase-as-signal is decoration. "A turn is in flight" is carried by
+   MOTION alone: the terminal braille spinner
+   (src/frontend/components/braille-spinner.tsx), monochrome, existing only while
+   true. */
+
+/* One keyframes, all ten frames: each frame <g> holds opacity 1 for its
+   10% slice of the 800ms cycle and 0 elsewhere; frames stagger via
+   positive animation-delay (frame k starts at k×80ms). Static contexts
+   (SSR, reduced motion) show frame 0 — see the base rules below. */
+@keyframes braille-frame {
+	0%,
+	10% {
+		opacity: 1;
+	}
+
+	10.001%,
+	100% {
+		opacity: 0;
+	}
+}
+
+.braille-frame {
+	animation: braille-frame 800ms linear infinite;
+	opacity: 0;
+}
+
+/* Static fallback: frame 0 (⠋) is the glyph a non-animated context shows. */
+.braille-frame[data-frame="0"] {
+	opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.braille-frame {
+		animation: none;
+	}
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Desktop chrome. On the Mac the title bar is transparent over the page and the
+   app's bands are the drag surface (the shell's shim moves the window, see
+   crates/shell/src/shim.js). Everything here is inert in the plain browser: it
+   keys off <html class="lh-desktop">, which DesktopEnv sets after mount
+   when the shell's window.lh exists.
+
+   - .lh-drag        window-drag region, on a dedicated mask div in
+                       home.tsx placed FIRST in the page DOM (the shim lets the
+                       last listed element under the pointer decide)
+   - .lh-no-drag     carve-out for interactive elements inside a drag band
+                       (native interactive elements carve out on their own in
+                       the shim; manual use is for clickable NON-native
+                       elements (spans/divs with onClick) only)
+   - .lh-lights-gutter  the top bar's traffic-light gutter: lights
+                       end at x≈68, the wordmark starts at 80px (5rem)
+   ───────────────────────────────────────────────────────────────────────── */
+/* 92px = measured lights' right edge (~75pt) + the lights' own 16px
+   inset from the window edge — comfortable, symmetric air.
+   PHYSICAL-CONSTANT under zoom: ⌘±/⌘0 scale
+   every CSS px by the zoom factor while the native lights never move —
+   so these lengths DIVIDE by --lh-zoom (published by the renderer from
+   the shell's zoom push) to render at the same physical size at every zoom.
+   The graph button stays glued next to the lights zoomed in; nothing
+   slides under them zoomed out. Default 1 until the first push lands. */
+.lh-desktop {
+	--lh-zoom: 1;
+}
+.lh-desktop[data-lh-platform="darwin"] .lh-lights-gutter {
+	padding-left: calc(92px / var(--lh-zoom));
+}
+.lh-desktop .lh-wco-gutter {
+	padding-right: 0.75rem;
+}
+
+/* A page with a bar of its own (a cheat sheet's page) shows that bar in
+   place of the app's top bar. Keyed on the bar being drawn, so the
+   page's not-found and error screens keep the top bar. */
+body:has(.lh-own-bar) .lh-app-bar {
+	display: none;
+}
+
+/* Source-message arrival: a brief, static theme-colored spotlight. */
+.lh-source-passage {
+	scroll-margin-top: 1rem;
+}
+.lh-source-highlight {
+	background-color: var(--accent);
+	outline: 1px solid var(--border);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   THE MOTION SYSTEM ("quick and subtle").
+   One register for the whole app:
+   short fades, a 4px travel, a 2% settle-scale, a press-down on buttons.
+   Nothing bounces, nothing overshoots.
+
+   Tokens: --lh-dur-fast (exits, presses) · --lh-dur (enters, state
+   changes) · --lh-dur-slow (larger surfaces: dialogs, view swaps) ·
+   --lh-ease-out (enters) · --lh-ease-in (exits).
+
+   Classes — pair with data-state="open" | "closed" (usePresence in
+   src/frontend/components/presence.ts keeps an element mounted through its exit):
+   - .lh-pop       menus/popovers: fade + 2% scale + 4px travel toward the
+                   anchor (--lh-pop-y: +4px opens down, -4px opens up)
+   - .lh-dialog    dialog panels: fade + 2% scale
+   - .lh-fade      backdrops and anything that only fades
+   - .lh-rise      one-shot arrival (messages, cards, view content):
+                   fade + 4px rise (no exit)
+   - .lh-press     buttons: ease the hover colors, dip to 97% while pressed
+   - .lh-collapse  a folding section: grid-rows 0fr ↔ 1fr (data-state)
+
+   Reduced motion: every animation and transform here turns off; colors
+   still change, instantly. */
+:root {
+	--lh-dur-fast: 110ms;
+	--lh-dur: 160ms;
+	--lh-dur-slow: 220ms;
+	--lh-ease-out: cubic-bezier(0.2, 0, 0, 1);
+	--lh-ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@keyframes lh-pop-in {
+	from {
+		opacity: 0;
+		transform: translateY(var(--lh-pop-y, 4px)) scale(0.98);
+	}
+}
+@keyframes lh-pop-out {
+	to {
+		opacity: 0;
+		transform: translateY(var(--lh-pop-y, 4px)) scale(0.98);
+	}
+}
+@keyframes lh-dialog-in {
+	from {
+		opacity: 0;
+		transform: scale(0.98);
+	}
+}
+@keyframes lh-dialog-out {
+	to {
+		opacity: 0;
+		transform: scale(0.98);
+	}
+}
+@keyframes lh-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes lh-fade-out {
+	to {
+		opacity: 0;
+	}
+}
+@keyframes lh-rise-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+
+.lh-pop {
+	transform-origin: top;
+}
+.lh-pop[data-side="up"] {
+	transform-origin: bottom;
+	--lh-pop-y: -4px;
+}
+.lh-pop,
+.lh-pop[data-state="open"] {
+	animation: lh-pop-in var(--lh-dur) var(--lh-ease-out) both;
+}
+.lh-pop[data-state="closed"] {
+	animation: lh-pop-out var(--lh-dur-fast) var(--lh-ease-in) both;
+	pointer-events: none;
+}
+
+.lh-dialog,
+.lh-dialog[data-state="open"] {
+	animation: lh-dialog-in var(--lh-dur-slow) var(--lh-ease-out) both;
+}
+.lh-dialog[data-state="closed"] {
+	animation: lh-dialog-out var(--lh-dur-fast) var(--lh-ease-in) both;
+	pointer-events: none;
+}
+
+.lh-fade,
+.lh-fade[data-state="open"] {
+	animation: lh-fade-in var(--lh-dur) var(--lh-ease-out) both;
+}
+.lh-fade[data-state="closed"] {
+	animation: lh-fade-out var(--lh-dur-fast) var(--lh-ease-in) both;
+	pointer-events: none;
+}
+
+.lh-rise {
+	animation: lh-rise-in var(--lh-dur) var(--lh-ease-out) both;
+}
+
+.lh-press {
+	transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+	transition-duration: var(--lh-dur);
+	transition-timing-function: var(--lh-ease-out);
+}
+.lh-press:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: var(--lh-dur-fast);
+}
+
+.lh-collapse {
+	display: grid;
+	grid-template-rows: 0fr;
+	transition: grid-template-rows var(--lh-dur) var(--lh-ease-out);
+}
+.lh-collapse[data-state="open"] {
+	grid-template-rows: 1fr;
+}
+.lh-collapse > * {
+	overflow: hidden;
+	min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-pop,
+	.lh-dialog,
+	.lh-fade,
+	.lh-rise {
+		animation: none !important;
+	}
+	.lh-press,
+	.lh-collapse {
+		transition-duration: 0ms !important;
+	}
+	.lh-press:active:not(:disabled) {
+		transform: none;
+	}
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Onboarding (src/frontend/components/onboarding/). The intro is
+   ~2.5s: topic dots appear from the bottom-left (0.6s) and link up (1.3s),
+   then the constellation dims to a faint backdrop as
+   the name and button rise in (2.0s). Every element's BASE style is its
+   final state, so .ob-skip (Return during the intro) and reduced motion
+   just switch the animations off.
+   ───────────────────────────────────────────────────────────────────────── */
+.ob-sky .ob-stars {
+	opacity: 0.12;
+	transition: opacity 600ms var(--lh-ease-out);
+}
+.ob-sky .ob-link {
+	stroke: var(--lh-ink-max);
+	stroke-opacity: 0.35;
+	stroke-width: 1.2;
+	stroke-dasharray: 1;
+	stroke-dashoffset: 0;
+}
+.ob-sky .ob-dot {
+	transform-box: fill-box;
+	transform-origin: center;
+}
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-stars {
+	animation: ob-dim 500ms 2s var(--lh-ease-out) both;
+}
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-link {
+	animation: ob-link-draw 350ms var(--d) var(--lh-ease-out) both;
+}
+.ob-sky:is([data-mode="intro"], [data-mode="welcome"]) .ob-dot {
+	animation: ob-dot-pop 250ms var(--d) var(--lh-ease-out) both;
+}
+/* The welcome screen (src/frontend/components/welcome/): the logo flashes in the
+   way an e-ink screen redraws, then the status line and button rise. Base styles are the end state, so
+   .ob-skip and reduced motion show it all at once. */
+.wl-word {
+	animation: wl-ink-in 600ms 0.2s steps(1, end) both;
+}
+.wl-rise {
+	animation: ob-rise 600ms 2.2s var(--lh-ease-out) both;
+}
+@keyframes wl-ink-in {
+	0% {
+		opacity: 0;
+	}
+	25% {
+		filter: invert(1);
+	}
+	50% {
+		opacity: 0.35;
+	}
+	75% {
+		opacity: 1;
+	}
+}
+.ob-sky[data-mode="bright"] .ob-stars {
+	opacity: 0.2;
+}
+/* "Start learning": the sky brightens for a beat, then fades out. */
+.ob-sky[data-mode="gone"] .ob-stars {
+	opacity: 0;
+	animation: ob-flash 600ms ease both;
+}
+@keyframes ob-flash {
+	0% {
+		opacity: 0.2;
+	}
+	30% {
+		opacity: 0.45;
+	}
+	100% {
+		opacity: 0;
+	}
+}
+@keyframes ob-dim {
+	from {
+		opacity: 1;
+	}
+}
+@keyframes ob-link-draw {
+	from {
+		stroke-dashoffset: 1;
+	}
+}
+@keyframes ob-dot-pop {
+	from {
+		opacity: 0;
+		transform: scale(0);
+	}
+}
+/* The name and button rise in as the constellation dims (2.0s). */
+.ob-rise {
+	animation: ob-rise 600ms 2s var(--lh-ease-out) both;
+}
+.ob-step {
+	animation: ob-rise 360ms var(--lh-ease-out) both;
+}
+.ob-leave {
+	opacity: 0;
+	transform: translateY(-6px);
+	transition:
+		opacity 400ms var(--lh-ease-in),
+		transform 400ms var(--lh-ease-in);
+}
+@keyframes ob-rise {
+	from {
+		opacity: 0;
+		transform: translateY(12px);
+	}
+}
+/* The live "Waiting for …" dot breathes. */
+.ob-pulse {
+	animation: ob-pulse 1.6s ease-in-out infinite;
+}
+@keyframes ob-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+.ob-skip *,
+.ob-skip {
+	animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+	.ob-root *,
+	.ob-root {
+		animation: none !important;
+		transition: none !important;
+	}
+	/* The dot also shows outside onboarding (Settings, Connection). */
+	.ob-pulse {
+		animation: none;
+	}
+}
+
+/* The lesson's agent-at-work view (components/lesson/agent-at-work.tsx):
+   the page stack floats on two uneven loops so it never sits still, and
+   each new step rises into the list. */
+@keyframes lh-float-a {
+	0% {
+		transform: translate(0, 0) rotate(-1deg);
+	}
+	50% {
+		transform: translate(2px, -3px) rotate(-0.6deg);
+	}
+	100% {
+		transform: translate(-1px, 2px) rotate(-1.3deg);
+	}
+}
+@keyframes lh-float-b {
+	from {
+		transform: translateY(0) rotate(0);
+	}
+	to {
+		transform: translateY(-2px) rotate(0.3deg);
+	}
+}
+.lh-float {
+	transform: rotate(-1deg);
+	animation: lh-float-a 9s ease-in-out infinite alternate;
+}
+.lh-float-2 {
+	animation: lh-float-b 5.3s ease-in-out infinite alternate;
+}
+@keyframes lh-step-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+.lh-step-in {
+	animation: lh-step-in 0.32s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-float,
+	.lh-float-2,
+	.lh-step-in {
+		animation: none;
+	}
+}
+
+/* A scrolling column fades out at an edge while more sits past it, so a
+   cut-off list reads as cut off. The fades follow the scroll position and
+   are gone at each end, or when everything fits. */
+@property --lh-fade-top {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@property --lh-fade-bottom {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
+@keyframes lh-fade-top {
+	to {
+		--lh-fade-top: 48px;
+	}
+}
+
+@keyframes lh-fade-bottom {
+	from {
+		--lh-fade-bottom: 48px;
+	}
+}
+
+.lh-scroll-fade {
+	mask-image: linear-gradient(transparent, #000 var(--lh-fade-top), #000 calc(100% - var(--lh-fade-bottom)), transparent);
+	animation:
+		lh-fade-top linear both,
+		lh-fade-bottom linear both;
+	/* The build writes the shorthand's missing duration as 0s, which would
+	   make the fades jump instead of follow the scroll. */
+	animation-duration: auto;
+	animation-timeline: scroll(self);
+	animation-range:
+		0px 48px,
+		calc(100% - 48px) 100%;
+}
+
+/* Space cover ink: the studied part of a space's signature, masked with a
+   soft edge at --ink. A registered property so the edge can ease: it
+   fills in from the left when the page opens, and moves when progress
+   changes. The progress line under it grows in the same way. */
+@property --ink {
+	syntax: "<percentage>";
+	inherits: false;
+	initial-value: 0%;
+}
+
+@keyframes lh-ink-in {
+	from {
+		--ink: 0%;
+	}
+}
+
+@keyframes lh-grow-in {
+	from {
+		width: 0;
+	}
+}
+
+.lh-ink {
+	mask-image: linear-gradient(90deg, #000 calc(var(--ink) - 3%), transparent calc(var(--ink) + 3%));
+	transition: --ink 600ms ease;
+	animation: lh-ink-in 900ms ease-out;
+}
+
+.lh-grow {
+	transition: width 600ms ease;
+	animation: lh-grow-in 900ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-ink,
+	.lh-grow {
+		transition: none;
+		animation: none;
+	}
+}
+
+/* A pane border is being dragged (ResizeHandle): the pane follows the
+   pointer with no slide, and the whole page keeps the resize cursor
+   without selecting text. */
+:root[data-lh-resizing] {
+	cursor: col-resize;
+	user-select: none;
+}
+
+/* Printing a cheat sheet prints only its pages: the studio adds them to
+   the body as pictures at the PDF's own size, one per sheet of paper, and
+   sets @page (components/cheat-sheet/print-pdf.ts). */
+.lh-print-sheet {
+	display: none;
+}
+@media print {
+	html,
+	body {
+		height: auto !important;
+		overflow: visible !important;
+		background: white !important;
+	}
+	body:has(> .lh-print-sheet) > :not(.lh-print-sheet) {
+		display: none !important;
+	}
+	.lh-print-sheet {
+		display: block !important;
+	}
+	.lh-print-sheet img {
+		display: block;
+		break-after: page;
+	}
+	.lh-print-sheet img:last-child {
+		break-after: auto;
+	}
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────
+   STEPPED MOTION: fast and stepped, like an e-ink page redrawing. Nothing
+   floats or glows. Reduce motion (the OS setting) turns all of it off.
+
+   - .lh-block-in      a bar block or fact square that steps in
+                       (--lh-block-delay);
+   - .lh-flash-right/-wrong  a checked answer's card flips to inverse green
+                       or red for a beat, then settles;
+   - the streaming block cursor blinks. */
+@keyframes lh-appear {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+.lh-block-in {
+	animation: lh-appear 1ms steps(1, end) var(--lh-block-delay, 0ms) backwards;
+}
+
+@keyframes lh-flash {
+	0%,
+	37% {
+		background-color: var(--lh-flash);
+		color: var(--background);
+	}
+}
+.lh-flash-right [data-testid="answered-card"] {
+	--lh-flash: var(--lh-ans-right);
+	animation: lh-flash 320ms var(--lh-ease-out);
+}
+.lh-flash-wrong [data-testid="answered-card"] {
+	--lh-flash: var(--lh-ans-wrong);
+	animation: lh-flash 320ms var(--lh-ease-out);
+}
+
+@keyframes lh-blink {
+	50% {
+		opacity: 0;
+	}
+}
+.lh-streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
+.lh-streaming > :is(ul, ol):last-child > li:last-child::after {
+	animation: lh-blink 1060ms steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-block-in,
+	.lh-flash-right [data-testid="answered-card"],
+	.lh-flash-wrong [data-testid="answered-card"],
+	.lh-streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
+	.lh-streaming > :is(ul, ol):last-child > li:last-child::after {
+		animation: none;
+	}
+}

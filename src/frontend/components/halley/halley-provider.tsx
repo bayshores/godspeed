@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * The teacher: one provider in the app shell.
  *
@@ -17,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { usePathname, useRouter } from "next/navigation";
+import { useLocation, useNavigate } from "react-router";
 import type { AgentAction } from "@/shared/core";
 import { DEFAULT_TEACHER_NAME, isAgentEntry } from "@/shared/core";
 import { useServerEvent, useServerResync } from "@/frontend/components/server-events";
@@ -74,12 +72,12 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 	const agent = useAgentStatus();
 	const { feed } = useActivity();
 	const spaces = useSpaces();
-	const router = useRouter();
-	const pathname = usePathname();
+	const navigate = useNavigate();
+	const { pathname } = useLocation();
 
 	// ── refs the async tour reads (always the latest render's values) ──
-	const live = useRef({ name, pathname, spaces, router });
-	live.current = { name, pathname, spaces, router };
+	const live = useRef({ name, pathname, spaces, navigate });
+	live.current = { name, pathname, spaces, navigate };
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -199,11 +197,11 @@ export function HalleyProvider({ initialName, children }: { initialName?: string
 	const showPage = useCallback(async (action: AgentAction, asked: boolean) => {
 		const page = safePage(action.page);
 		if (!page) return;
-		const { pathname: path, spaces: space, router: r } = live.current;
+		const { pathname: path, spaces: space, navigate: nav } = live.current;
 		const moves = followMoves({ page, spaceId: action.spaceId }, { path, activeSpace: space.active, lessonDraft: !!lessonRef.current?.draft, asked });
 		if (moves.switchSpace) space.setActive(moves.switchSpace.to);
 		if (moves.go) {
-			r.push(moves.go);
+			nav(moves.go);
 			const end = Date.now() + 4000;
 			while (live.current.pathname !== moves.go && Date.now() < end && alive.current) await sleep(60);
 			await sleep(200);

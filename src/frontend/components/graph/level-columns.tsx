@@ -8,7 +8,7 @@
  * doesn't cover. More levels than fit scroll sideways.
  */
 import { memo, useMemo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { RAMP_COLORS, topicFacts, UNTESTED_COLOR, type FactProgress, type TopicLink, type TopicProgress } from "@/shared/core";
 import { Pane } from "@/frontend/components/ui/pane";
 import { factCells, UNSTUDIED_CELL } from "@/frontend/components/fact-cells";
@@ -52,7 +52,7 @@ export function LevelColumns({
 				{inSpace ? (
 					<span>
 						Start a lesson or{" "}
-						<Link href="/space/files" data-testid="graph-empty-add-files" className="text-ink underline hover:text-ink-max">
+						<Link to="/space/files" data-testid="graph-empty-add-files" className="text-ink underline hover:text-ink-max">
 							add files
 						</Link>{" "}
 						to build your graph.

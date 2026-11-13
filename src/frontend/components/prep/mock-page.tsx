@@ -1,7 +1,5 @@
-"use client";
-
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { mockState } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
 import { LoadFailed } from "@/frontend/components/load-failed";
@@ -17,15 +15,15 @@ import { useMock } from "./use-mock";
  * run, the teacher grading it, then the results.
  */
 export function MockPage({ spaceId, mockId }: { spaceId: string; mockId: string }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { active, setActive } = useSpaces();
 	const [joined, setJoined] = useState(active === spaceId);
 	useEffect(() => {
 		if (!joined) {
 			if (active === spaceId) setJoined(true);
 			else setActive(spaceId);
-		} else if (active !== spaceId) router.replace("/space");
-	}, [active, spaceId, joined, setActive, router]);
+		} else if (active !== spaceId) navigate("/space", { replace: true });
+	}, [active, spaceId, joined, setActive, navigate]);
 
 	const { view, loadError, reload } = useMock(spaceId, mockId);
 	if (!view) {

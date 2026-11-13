@@ -1,8 +1,5 @@
-"use client";
-
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useHalley } from "@/frontend/components/halley/halley-provider";
 import { LoadFailed } from "@/frontend/components/load-failed";
@@ -25,7 +22,7 @@ import { useLessonList } from "./use-lesson-list";
  * Esc clears the search.
  */
 export function LessonsList() {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { active: activeSpaceId } = useSpaces();
 	const teacher = useHalley()?.name ?? DEFAULT_TEACHER_NAME;
 	const { chats, setChats, freshIds, failed, refresh } = useLessonList();
@@ -103,9 +100,9 @@ export function LessonsList() {
 	const onOpen = useCallback(
 		(id: string) => {
 			setKbdIndex(null);
-			router.push(`/chat/${id}`);
+			navigate(`/chat/${id}`);
 		},
-		[router],
+		[navigate],
 	);
 
 	const onSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -129,7 +126,7 @@ export function LessonsList() {
 			const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 			if (!target) return;
 			e.preventDefault();
-			router.push(`/chat/${target.id}`);
+			navigate(`/chat/${target.id}`);
 			setKbdIndex(null);
 			e.currentTarget.blur();
 		}
@@ -138,7 +135,7 @@ export function LessonsList() {
 	return (
 		<div data-testid="lessons-list" className="mx-auto flex w-full max-w-[908px] flex-col gap-5 px-6 py-6">
 			{/* New lessons start on the start page ("/new"). */}
-			<Link href="/new" prefetch={false} data-testid="new-session" className="lh-btn lh-btn-main h-auto w-full justify-center py-3 text-base">
+			<Link to="/new" data-testid="new-session" className="lh-btn lh-btn-main h-auto w-full justify-center py-3 text-base">
 				<PixelIcon name="play" />
 				Study something new
 			</Link>

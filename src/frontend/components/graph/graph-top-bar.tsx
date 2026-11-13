@@ -6,7 +6,7 @@
  * space has facts; Graph costs once a graph run has been recorded.
  */
 import { useEffect, useRef, type RefObject } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { GraphCostSummary } from "@/shared/core";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { GraphCostControl } from "./cost-control.tsx";
@@ -51,7 +51,7 @@ export function GraphTopBar({
 			{importNotes ? (
 				<ImportNotes {...importNotes} />
 			) : (
-				<Link href="/space/files" data-testid="add-notes" className={BUTTON}>
+				<Link to="/space/files" data-testid="add-notes" className={BUTTON}>
 					<PixelIcon name="plus" />
 					Add files
 				</Link>

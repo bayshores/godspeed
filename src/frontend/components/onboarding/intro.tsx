@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useState } from "react";
 import { useSound } from "@/frontend/components/sounds";
 import { BIG_BUTTON } from "@/frontend/components/ui/big-button";

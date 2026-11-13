@@ -1,7 +1,5 @@
-"use client";
-
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { SpaceDeadline, DeadlineProgress } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -110,7 +108,7 @@ function DeadlineRow({
 				<DeadlineBlock deadline={d} color={color} nowMs={nowMs} size="list" pale={!dueThisWeek(d, nowMs)} />
 				<span className="flex min-w-0 flex-1 flex-col gap-[3px] px-5 py-3">
 					{/* Stretched over the row, so a click anywhere opens the page. */}
-					<Link href={deadlineHref(d.id)} prefetch={false} data-testid="deadline-open" title={d.name} className={cn("truncate text-xl leading-tight after:absolute after:inset-0", d.done ? "text-ink-3" : "text-ink")}>
+					<Link to={deadlineHref(d.id)} data-testid="deadline-open" title={d.name} className={cn("truncate text-xl leading-tight after:absolute after:inset-0", d.done ? "text-ink-3" : "text-ink")}>
 						{d.name}
 					</Link>
 					<span className="truncate text-base text-ink-2">{deadlineLine(d, progress, nowMs)}</span>

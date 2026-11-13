@@ -22,13 +22,10 @@ Object.assign(globalThis, {
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	// next/link reads these.
-	self: globalThis,
-	requestIdleCallback: (cb: () => void) => setTimeout(cb, 0),
-	cancelIdleCallback: (id: number) => clearTimeout(id),
 });
 
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router");
 const { DeadlinesTab } = await import("../../src/frontend/components/space-page/deadlines-tab.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
@@ -64,13 +61,15 @@ async function mount(deadlines: SpaceDeadline[], active: string | null = "cls_a"
 	const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
 	await act(async () => {
 		root!.render(
-			<ServerEventsProvider connect={connect as never}>
-				<SpaceProvider initialActive={active}>
-					<OpenDeadlinesProvider>
-						<DeadlinesTab />
-					</OpenDeadlinesProvider>
-				</SpaceProvider>
-			</ServerEventsProvider>,
+			<MemoryRouter initialEntries={["/space/deadlines"]}>
+				<ServerEventsProvider connect={connect as never}>
+					<SpaceProvider initialActive={active}>
+						<OpenDeadlinesProvider>
+							<DeadlinesTab />
+						</OpenDeadlinesProvider>
+					</SpaceProvider>
+				</ServerEventsProvider>
+			</MemoryRouter>,
 		);
 	});
 	await act(async () => {

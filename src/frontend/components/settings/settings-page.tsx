@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * THE SETTINGS PAGE: "Settings", one tab per section, then the open
  * section. Appearance edits restyle the whole window as they are made.

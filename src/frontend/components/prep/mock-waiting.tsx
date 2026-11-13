@@ -1,7 +1,5 @@
-"use client";
-
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, type MockState, type MockView } from "@/shared/core";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { BrailleSpinner } from "@/frontend/components/braille-spinner";
@@ -17,7 +15,7 @@ import { postMock, removeMock } from "./use-mock";
  * that failed says why, with Try again.
  */
 export function MockWaiting({ view, state }: { view: MockView; state: Exclude<MockState, "running" | "graded"> }) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const teacher = useHalley()?.name ?? DEFAULT_TEACHER_NAME;
 	const [error, setError] = useState<string | null>(null);
 	const { spaceId, mock } = view;
@@ -65,7 +63,7 @@ export function MockWaiting({ view, state }: { view: MockView; state: Exclude<Mo
 							onClick={() =>
 								void removeMock(spaceId, mock.id).then((failed) => {
 									if (failed) setError(failed);
-									else router.replace("/space");
+									else navigate("/space", { replace: true });
 								})
 							}
 							className="lh-btn text-[15px]"

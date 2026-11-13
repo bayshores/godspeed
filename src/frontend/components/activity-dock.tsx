@@ -1,5 +1,3 @@
-"use client";
-
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CallUsage, JobKind, JobRecord } from "@/shared/core";
 import { useServerEvent, useServerResync } from "@/frontend/components/server-events";
@@ -58,7 +56,7 @@ export interface ActivityFeed {
 
 const EMPTY_FEED: ActivityFeed = { jobs: [], extractions: [], failed: [] };
 
-// ─── The activity feed (composition root: the root layout) ───────────────────
+// ─── The activity feed (composition root: src/frontend/routes/root.tsx) ───────────────────
 
 const ActivityContext = createContext<{ feed: ActivityFeed; refresh: () => void }>({
 	feed: EMPTY_FEED,

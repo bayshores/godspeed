@@ -5,7 +5,7 @@
  * to (each opens), and Practice.
  */
 import { useMemo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { dayLabel, localDay, type FactProgress, type GraphChain } from "@/shared/core";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -122,7 +122,7 @@ function Source({ born, sources }: { born: string | null; sources: FactSources |
 						)}
 					</>
 				) : (
-					<Link href={`/chat/${born}`} prefetch={false} data-testid="fact-source-open" className={CHIP}>
+					<Link to={`/chat/${born}`} data-testid="fact-source-open" className={CHIP}>
 						Open
 					</Link>
 				)}

@@ -4,7 +4,7 @@ import { CARD, SMALL_BTN } from "@/frontend/components/ui/card-parts";
 import { ResultTag } from "@/frontend/components/result-tag";
 import { cn } from "@/frontend/lib/utils";
 import { useSessionMermaid } from "@/frontend/components/session-overlay";
-import { downloadFile } from "@/frontend/components/artifacts/download";
+import { saveText } from "@/frontend/components/artifacts/download";
 import { DispatchCard } from "@/frontend/components/artifacts/dispatch-card";
 import { SvgImage } from "@/frontend/components/artifacts/svg-image";
 import type { ArtifactPartProps, VisualResult } from "@/shared/core";
@@ -23,7 +23,7 @@ import type { ArtifactPartProps, VisualResult } from "@/shared/core";
  *  size the card displays at instead of stretching to full width.
  *  %, em, "auto", or a missing attribute → null (the caller
  *  falls back to full-width). Pure. */
-export function svgNaturalWidth(svg: string): number | null {
+function svgNaturalWidth(svg: string): number | null {
 	const m = /<svg\b[^>]*?\bwidth\s*=\s*["']([^"']+)["'][^>]*>/i.exec(svg);
 	if (!m) return null;
 	const value = m[1]!.trim();
@@ -112,7 +112,7 @@ export function VisualOutputCard({
 				<InvertButton label="Invert figure brightness" checked={inverted} onToggle={() => toggleInverted(!inverted)} />
 				<button
 					type="button"
-					onClick={() => downloadFile("figure.svg", result.svg, "image/svg+xml")}
+					onClick={() => saveText("figure.svg", result.svg, "image/svg+xml")}
 					data-testid="visual-download"
 					className={SMALL_BTN}
 				>

@@ -1,9 +1,6 @@
-"use client";
-
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link, useLocation } from "react-router";
 import { useSpaceSheets } from "@/frontend/components/cheat-sheet/use-cheat-sheet";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -24,7 +21,7 @@ import { spaceTabs, sheetCount, type TabCounts } from "./space-head-model";
  * no space picked it names the lessons that belong to none.
  */
 export function SpaceHead() {
-	const pathname = usePathname();
+	const { pathname } = useLocation();
 	const { active, activeSpace } = useSpaces();
 	/** The space Edit opened for: it stays open while that space is deleted. */
 	const [editing, setEditing] = useState<string | null>(null);
@@ -62,7 +59,7 @@ export function SpaceHead() {
 					return (
 						<Link
 							key={t.href}
-							href={t.href}
+							to={t.href}
 							data-testid={t.testid}
 							aria-current={selected ? "page" : undefined}
 							className={cn(

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { teachStep, useAgentStatus } from "@/frontend/components/agent-status";
 import { useEnterSubmits } from "@/frontend/components/enter-submits";
@@ -185,7 +185,7 @@ export function YourTurn({
 			{waitingForAgent && (
 				<div data-testid="lesson-waiting" className="flex shrink-0 flex-col items-start gap-2">
 					{agentName && <p className="text-[15px] text-ink-2">{teachStep(agentName)}</p>}
-					<Link href="/settings?section=connection" data-testid="lesson-waiting-settings" className="lh-btn">
+					<Link to="/settings?section=connection" data-testid="lesson-waiting-settings" className="lh-btn">
 						Open Connection settings
 					</Link>
 				</div>

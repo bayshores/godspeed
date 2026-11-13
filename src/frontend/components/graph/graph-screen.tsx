@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * THE GRAPH TAB, under the space head: its bar (search, Graph costs, All
  * facts, Add files), then the space's topics as level columns with a
@@ -10,7 +8,6 @@
  * starts clean.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
 import type { GraphSnapshot } from "@/shared/core";
 import { spaceQuery, useSpaces } from "@/frontend/components/space-context";
 import { useProgress } from "@/frontend/components/use-progress";
@@ -21,9 +18,10 @@ import { NotesImportErrors, useNotesImport } from "@/frontend/components/notes-i
 import { GraphTopBar } from "./graph-top-bar.tsx";
 import { useGraphCosts } from "./use-graph-costs.ts";
 import { useLessonStart } from "@/frontend/components/home/use-lesson-start";
+import { lazyComponent } from "@/frontend/lib/lazy-component";
 
 // The columns and panes load in their own chunk once the progress data has arrived.
-const GraphBody = dynamic(() => import("./graph-body.tsx").then((m) => m.GraphBody), { ssr: false });
+const GraphBody = lazyComponent(() => import("./graph-body.tsx").then((m) => m.GraphBody));
 
 export function GraphScreen() {
 	const { active } = useSpaces();

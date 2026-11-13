@@ -1,7 +1,5 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { currentVersion } from "@/shared/core";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { SELECT, SELECT_ARROW } from "@/frontend/components/ui/field";
@@ -31,7 +29,7 @@ function writeStorage(key: string, value: string): void {
 }
 
 /** Whether a session's sheet is open and which one, kept per session in
- *  this browser; read after mount (the page is server-rendered). */
+ *  this browser. It starts closed and reads storage after mount. */
 export function useSheetDock(chatId: string) {
 	const [state, setState] = useState<DockState>({ open: false });
 	const key = dockStateKey(chatId);
@@ -138,7 +136,7 @@ export function SheetDock({
 				<div data-testid="sheet-dock-none" className="flex min-h-0 flex-1 flex-col items-start gap-3 bg-background px-4 py-5 text-[15px] text-ink-2">
 					<p>No cheat sheet yet.</p>
 					{target ? (
-						<Link href={studioPath(target)} data-testid="sheet-dock-make" className="lh-btn lh-btn-main text-[15px]">
+						<Link to={studioPath(target)} data-testid="sheet-dock-make" className="lh-btn lh-btn-main text-[15px]">
 							Make one
 						</Link>
 					) : (
@@ -166,11 +164,11 @@ function DockedSheet({ spaceId, deadlineId }: { spaceId: string; deadlineId: str
 			foot={
 				<div className="flex w-full items-center gap-2">
 					{/* Pointing sends a picture with a message, so it happens where the chat is. */}
-					<Link href={studioPath(deadlineId)} data-testid="sheet-dock-point" className="lh-btn text-[15px]">
+					<Link to={studioPath(deadlineId)} data-testid="sheet-dock-point" className="lh-btn text-[15px]">
 						Point at the sheet
 					</Link>
 					<span className="flex-1" />
-					<Link href={studioPath(deadlineId)} data-testid="sheet-dock-studio" className="lh-btn lh-btn-quiet text-[15px]">
+					<Link to={studioPath(deadlineId)} data-testid="sheet-dock-studio" className="lh-btn lh-btn-quiet text-[15px]">
 						Open full size
 					</Link>
 				</div>

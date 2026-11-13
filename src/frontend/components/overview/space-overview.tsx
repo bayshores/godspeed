@@ -1,7 +1,5 @@
-"use client";
-
 import { useCallback, useMemo } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { hasProblems, type DeadlineProgress } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -26,7 +24,7 @@ import { studiedShare } from "./overview-model";
 export function SpaceOverview() {
 	const { active, activeSpace } = useSpaces();
 	const { data, error, refresh } = useProgress();
-	const router = useRouter();
+	const navigate = useNavigate();
 	const lesson = useLessonStart();
 	const nowMs = useMinute();
 
@@ -56,7 +54,7 @@ export function SpaceOverview() {
 				startError={lesson.error}
 				onStudy={study}
 				onStartDeadline={startDeadline}
-				onAddDeadline={() => router.push("/space/deadlines")}
+				onAddDeadline={() => navigate("/space/deadlines")}
 				pickSpace={active ? undefined : <PickSpace line="Pick a space to see how it's going." />}
 			/>
 			{!current && error && <LoadFailed message="Couldn't load this space's progress." onRetry={refresh} className="mx-auto w-full max-w-[908px] px-6" />}

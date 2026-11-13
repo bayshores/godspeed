@@ -20,14 +20,14 @@ import { LevelColumns } from "../../src/frontend/components/graph/level-columns.
 import { GraphTopBar } from "../../src/frontend/components/graph/graph-top-bar.tsx";
 import { GraphScreen } from "../../src/frontend/components/graph/graph-screen.tsx";
 import { ServerEventsProvider } from "../../src/frontend/components/server-events.tsx";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
+import { MemoryRouter } from "react-router";
 import { fixture } from "../graph-fixture.ts";
 
 const noop = () => {};
+const inRouter = (tree: React.ReactNode) => <MemoryRouter initialEntries={["/graph"]}>{tree}</MemoryRouter>;
 const count = (html: string, needle: string) => html.split(needle).length - 1;
-const body = (over: Partial<React.ComponentProps<typeof GraphBody>> = {}) => (
-	<GraphBody data={fixture()} query="" sources={null} studying={false} studyError={null} onStudy={noop} onStudyDeadline={noop} onPractice={noop} {...over} />
-);
+const body = (over: Partial<React.ComponentProps<typeof GraphBody>> = {}) =>
+	inRouter(<GraphBody data={fixture()} query="" sources={null} studying={false} studyError={null} onStudy={noop} onStudyDeadline={noop} onPractice={noop} {...over} />);
 
 describe("the level columns", () => {
 	const data = fixture();
@@ -183,7 +183,7 @@ describe("the picked fact", () => {
 		sessions: { "chat-1": "Study: Minibatch noise" },
 	};
 	const pane = (over: Partial<React.ComponentProps<typeof FactPane>> = {}) =>
-		renderToStaticMarkup(<FactPane fact={f6} topicName="Minibatch noise" facts={data.facts} sources={sources} onBack={noop} onClose={noop} onOpenFact={noop} onPractice={noop} studying={false} studyError={null} {...over} />);
+		renderToStaticMarkup(inRouter(<FactPane fact={f6} topicName="Minibatch noise" facts={data.facts} sources={sources} onBack={noop} onClose={noop} onOpenFact={noop} onPractice={noop} studying={false} studyError={null} {...over} />));
 
 	it("back and Close, what it says, its answers, where it came from, what it builds on and leads to, and Practice", () => {
 		const html = pane();
@@ -213,10 +213,10 @@ describe("the picked fact", () => {
 
 describe("the top bar", () => {
 	it("Add files opens the Files page in a space; No space picks files right there", () => {
-		const inSpace = renderToStaticMarkup(<GraphTopBar hasFacts={false} query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={null} />);
+		const inSpace = renderToStaticMarkup(inRouter(<GraphTopBar hasFacts={false} query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={null} />));
 		assert.match(inSpace, /<a data-testid="add-notes"[^>]*href="\/space\/files"[^>]*>.*Add files<\/a>/);
 		assert.ok(!inSpace.includes("import-notes"));
-		const noSpace = renderToStaticMarkup(<GraphTopBar hasFacts={false} query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={{ importing: false, onImportFiles: noop }} />);
+		const noSpace = renderToStaticMarkup(inRouter(<GraphTopBar hasFacts={false} query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={{ importing: false, onImportFiles: noop }} />));
 		assert.ok(noSpace.includes('data-testid="import-notes"'));
 		assert.ok(!noSpace.includes("add-notes"));
 	});
@@ -226,7 +226,7 @@ describe("the top bar", () => {
 		const stage = { runs: 1, unpricedRuns: 0, tokens };
 		const costs = { stages: { extraction: stage, audit: stage }, runs: [{ startedAt: 1, title: "Lecture 1", tokens }] };
 		const bar = (over: Partial<React.ComponentProps<typeof GraphTopBar>>) =>
-			renderToStaticMarkup(<GraphTopBar hasFacts query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={null} {...over} />);
+			renderToStaticMarkup(inRouter(<GraphTopBar hasFacts query="" onQuery={noop} onOpenChains={noop} costs={null} importNotes={null} {...over} />));
 		const html = bar({ costs });
 		assert.match(html, /data-testid="graph-search"[^>]*placeholder="Search topics and facts"/);
 		assert.match(html, /data-testid="graph-costs"[^>]*>Graph costs</);
@@ -246,8 +246,6 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	SVGElement: dom.window.SVGElement,
 	CustomEvent: dom.window.CustomEvent,
-	// next/link schedules its prefetch with self.requestIdleCallback.
-	self: globalThis,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	// The menu shell measures and places on a frame.
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
@@ -334,7 +332,6 @@ describe("the graph screen", () => {
 			urls.push(url);
 			return Response.json({ error: "boom" }, { status: 500 });
 		}) as typeof fetch;
-		const router = { push: noop } as unknown as React.ContextType<typeof AppRouterContext>;
 		const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 		try {
 			host = document.createElement("div");
@@ -342,11 +339,11 @@ describe("the graph screen", () => {
 			root = createRoot(host);
 			await act(async () =>
 				root!.render(
-					<AppRouterContext.Provider value={router}>
+					<MemoryRouter initialEntries={["/graph"]}>
 						<ServerEventsProvider connect={quietEvents as never}>
 							<GraphScreen />
 						</ServerEventsProvider>
-					</AppRouterContext.Provider>,
+					</MemoryRouter>,
 				),
 			);
 			assert.match(host.querySelector('[data-testid="load-failed"]')!.textContent!, /Couldn't load your graph\./);

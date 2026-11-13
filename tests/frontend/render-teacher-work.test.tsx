@@ -2,7 +2,7 @@
  * The teacher's work on a space, on screen: the strip under a space's
  * head (live, done, unfolded, Close) and Today's strip per space.
  */
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -19,8 +19,6 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
-	// next/link schedules its prefetch with self.requestIdleCallback.
-	self: globalThis,
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 
@@ -29,7 +27,7 @@ const { TeacherWork } = await import("../../src/frontend/components/teacher-work
 const { TodayWork } = await import("../../src/frontend/components/teacher-work/today-work.tsx");
 const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+const { MemoryRouter, useLocation } = await import("react-router");
 
 const summary = (id: string, name: string, over: Partial<SpaceSummary> = {}): SpaceSummary => ({ id, name, description: "", createdAt: "", updatedAt: "", archived: false, fileCount: 3, color: 1, filesLeft: 0, ...over });
 const SPACES = [summary("spc_ml", "Machine Learning", { filesLeft: 2, building: true }), summary("spc_bio", "Biology")];
@@ -52,6 +50,15 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
 
+/** Records every address the page goes to. */
+function Spy() {
+	const { pathname, search } = useLocation();
+	useEffect(() => {
+		pushed.push(pathname + search);
+	}, [pathname, search]);
+	return null;
+}
+
 async function mount(node: React.ReactNode, space: SpaceRecord | null = null) {
 	globalThis.fetch = (async (url: string, init?: RequestInit) => {
 		requests.push(`${init?.method ?? "GET"} ${url}`);
@@ -60,23 +67,24 @@ async function mount(node: React.ReactNode, space: SpaceRecord | null = null) {
 		if (url.startsWith("/api/progress")) return Response.json({ grouping: false, files: [{ fileId: "a", name: "a.pdf", facts: 9, inLessons: 0, share: 0 }] });
 		return Response.json({ ok: true });
 	}) as typeof fetch;
-	const router = { push: (href: string) => pushed.push(href), prefetch: () => {} } as unknown as React.ContextType<typeof AppRouterContext>;
 	const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
 	await act(async () => {
 		root!.render(
-			<AppRouterContext.Provider value={router}>
+			<MemoryRouter initialEntries={["/"]}>
 				<ServerEventsProvider connect={quietEvents as never}>
 					<SpaceProvider initialActive="spc_ml" initialSpaces={SPACES}>
 						{node}
 					</SpaceProvider>
 				</ServerEventsProvider>
-			</AppRouterContext.Provider>,
+				<Spy />
+			</MemoryRouter>,
 		);
 	});
 	await settle();
+	pushed.length = 0;
 	return host;
 }
 

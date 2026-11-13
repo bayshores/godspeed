@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import type { MockView } from "@/shared/core";
 import { jsonInit, send } from "@/frontend/components/files/space-files-api";
 import { useServerEvent, useServerResync } from "@/frontend/components/server-events";
@@ -48,7 +48,7 @@ export function useMock(spaceId: string, mockId: string) {
 
 /** "Take a mock": makes the prep's next mock and opens its page. */
 export function useTakeMock(spaceId: string) {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const take = useCallback(async () => {
@@ -58,7 +58,7 @@ export function useTakeMock(spaceId: string) {
 		if (failed) {
 			setBusy(false);
 			setError(failed);
-		} else router.push(mockHref(spaceId, (body as { mockId: string }).mockId));
-	}, [spaceId, router]);
+		} else navigate(mockHref(spaceId, (body as { mockId: string }).mockId));
+	}, [spaceId, navigate]);
 	return { take, busy, error };
 }

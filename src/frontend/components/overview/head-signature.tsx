@@ -1,5 +1,3 @@
-"use client";
-
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import katex from "katex";
 import type { SpaceSignature } from "@/shared/core";

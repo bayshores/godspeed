@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FolderAgent } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";

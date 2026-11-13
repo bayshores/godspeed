@@ -1,16 +1,14 @@
-"use client";
-
 /**
  * THE TOP BAR, one for the whole window: the wordmark, Today, a tab per
  * space, then Follow, the teacher (a click opens its panel), Menu and the
  * clock. A page that draws a bar of its own (.lh-own-bar) hides this one
- * (globals.css). In Electron the bar is the window's drag band, with the traffic
- * lights in its left gutter; clickable elements carve out of the drag
- * region on their own (globals.css).
+ * (globals.css). In the desktop app the bar is the window's drag band, with the
+ * traffic lights in its left gutter; clickable elements carve out of the
+ * drag region on their own (crates/shell/src/shim.js).
  */
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useLocation } from "react-router";
 import { useActivity } from "@/frontend/components/activity-dock";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -24,7 +22,7 @@ import { chipText, clockText, selectedTab } from "@/frontend/components/top-bar/
 import { cn } from "@/frontend/lib/utils";
 
 export function AppBar() {
-	const pathname = usePathname();
+	const { pathname } = useLocation();
 	const { spaces, active } = useSpaces();
 	const tabIds = spaces.filter((c) => !c.archived).map((c) => c.id);
 	const selected = selectedTab(pathname, active, tabIds);

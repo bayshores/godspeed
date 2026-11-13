@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { RuleChips } from "@/frontend/components/rule-chips";
 import { changedFields } from "@/frontend/components/space-deadlines-model";
@@ -46,7 +46,7 @@ function scrollIntoSight(el: HTMLElement | null) {
 
 function SpaceDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () => void; state: "open" | "closed" }) {
 	const { active, setActive } = useSpaces();
-	const router = useRouter();
+	const navigate = useNavigate();
 	const spaceId = mode.kind === "edit" ? mode.spaceId : null;
 	/** The space while it is being deleted: nothing reads it again meanwhile. */
 	const [leaving, setLeaving] = useState<SpaceRecord | null>(null);
@@ -142,7 +142,7 @@ function SpaceDialogInner({ mode, onClose, state }: { mode: Mode; onClose: () =>
 			return setAsking(null);
 		}
 		for (const id of body.lessonIds) forgetLessonDraft(id);
-		router.push("/");
+		navigate("/");
 		onClose();
 	};
 	const archive = async (space: SpaceRecord) => {

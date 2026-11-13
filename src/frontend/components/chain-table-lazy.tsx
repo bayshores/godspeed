@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from "react";
-import dynamic from "next/dynamic";
+import { lazyComponent } from "@/frontend/lib/lazy-component";
 import type { ChainTableOverlay as Overlay } from "@/frontend/components/chain-table-overlay.tsx";
 
 /**
@@ -8,7 +8,7 @@ import type { ChainTableOverlay as Overlay } from "@/frontend/components/chain-t
  * opens it. After that it stays mounted, so its search and sort survive
  * closing and reopening.
  */
-const ChainTableOverlay = dynamic(() => import("@/frontend/components/chain-table-overlay.tsx").then((m) => m.ChainTableOverlay), { ssr: false });
+const ChainTableOverlay = lazyComponent(() => import("@/frontend/components/chain-table-overlay.tsx").then((m) => m.ChainTableOverlay));
 
 export function LazyChainTableOverlay(props: ComponentProps<typeof Overlay>) {
 	const [wanted, setWanted] = useState(props.open);

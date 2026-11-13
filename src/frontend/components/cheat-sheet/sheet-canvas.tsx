@@ -1,5 +1,3 @@
-"use client";
-
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pageCaption, type SheetVersion } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";

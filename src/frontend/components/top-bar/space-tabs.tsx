@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { tabWorkTag } from "@/frontend/components/teacher-work/teacher-work-model";
@@ -17,7 +17,7 @@ export function SpaceTabs({ selected }: { selected: string }) {
 	const { spaces, setActive } = useSpaces();
 	return (
 		<nav aria-label="Spaces" data-testid="space-tabs" className="flex min-w-0 flex-1 items-stretch overflow-hidden">
-			<Link href="/" data-testid="nav-today" aria-current={selected === "today" ? "page" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "today"))}>
+			<Link to="/" data-testid="nav-today" aria-current={selected === "today" ? "page" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "today"))}>
 				Today
 			</Link>
 			{spaces
@@ -27,8 +27,7 @@ export function SpaceTabs({ selected }: { selected: string }) {
 					return (
 						<Link
 							key={c.id}
-							href="/space"
-							prefetch={false}
+							to="/space"
 							data-testid={`space-option-${c.id}`}
 							data-halley-target={`space:${c.id}`}
 							aria-current={selected === c.id ? "page" : undefined}

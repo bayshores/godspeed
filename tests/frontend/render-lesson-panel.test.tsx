@@ -9,6 +9,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router";
 import { parseHTML } from "linkedom";
 import { runScopeHandlers, type EditorView } from "@codemirror/view";
 import { mathBoxView, stubCodeMirrorDom } from "../math-box-dom.ts";
@@ -109,7 +110,9 @@ function turnProps(over: Partial<TurnProps> = {}): TurnProps {
 }
 
 const turn = (over: Partial<TurnProps> = {}) => <YourTurn {...turnProps(over)} />;
-const html = (over: Partial<TurnProps> = {}, wrap: (n: React.ReactNode) => React.ReactNode = (n) => n) => renderToStaticMarkup(<>{wrap(turn(over))}</>);
+// The waiting state links to Settings, so the box renders inside a router.
+const html = (over: Partial<TurnProps> = {}, wrap: (n: React.ReactNode) => React.ReactNode = (n) => n) =>
+	renderToStaticMarkup(<MemoryRouter initialEntries={["/chat/ses_1"]}>{wrap(turn(over))}</MemoryRouter>);
 
 /** Mounts a node, runs the checks against it, and cleans up. */
 async function mounted(node: React.ReactNode, run: (host: HTMLElement, show: (next: React.ReactNode) => Promise<void>) => Promise<void>) {
@@ -602,7 +605,8 @@ describe("the teacher column", () => {
 		assert.match(idle, /data-testid="teacher-head"[\s\S]*marco[\s\S]*data-testid="teacher-activity-open"[^>]*>Activity<[\s\S]*data-testid="your-turn"/);
 		assert.doesNotMatch(idle, /teacher-head-doing/);
 		assert.match(renderToStaticMarkup(named(column({ busy: true }))), /data-testid="teacher-head-doing"[^>]*>marco is writing…</);
-		assert.match(renderToStaticMarkup(named(column({ busy: true, waitingForAgent: true }))), /data-testid="teacher-head-doing"[^>]*>Waiting for your agent</);
+		const waiting = renderToStaticMarkup(<MemoryRouter initialEntries={["/chat/ses_1"]}>{named(column({ busy: true, waitingForAgent: true }))}</MemoryRouter>);
+		assert.match(waiting, /data-testid="teacher-head-doing"[^>]*>Waiting for your agent</);
 		assert.match(renderToStaticMarkup(column()), /Teacher/, "the default name");
 	});
 

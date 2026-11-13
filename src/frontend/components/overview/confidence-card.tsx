@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { Calibration, CalibrationLevel, SureButWrong } from "@/shared/core";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -70,7 +70,7 @@ const LevelBar = memo(function LevelBar({ level }: { level: CalibrationLevel }) 
 const SureButWrongRow = memo(function SureButWrongRow({ q }: { q: SureButWrong }) {
 	return (
 		<li>
-			<Link href={questionHref(q.chatId, q.messageId)} prefetch={false} data-testid={`sure-but-wrong-${q.toolCallId}`} className={cn(ROW, "py-[9px]")}>
+			<Link to={questionHref(q.chatId, q.messageId)} data-testid={`sure-but-wrong-${q.toolCallId}`} className={cn(ROW, "py-[9px]")}>
 				<span className="min-w-0 flex-1 truncate font-prose text-lg text-ink">
 					<InlineMath text={q.question} />
 				</span>

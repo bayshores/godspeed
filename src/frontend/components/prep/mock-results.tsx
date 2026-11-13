@@ -1,5 +1,3 @@
-"use client";
-
 import { DEFAULT_TEACHER_NAME, MOCK_LANGUAGES, minutesUsed, questionResult, solvedCount, type MockQuestion, type MockView } from "@/shared/core";
 import { MessageResponse } from "@/frontend/components/ai-elements/message";
 import { useHalley } from "@/frontend/components/halley/halley-provider";

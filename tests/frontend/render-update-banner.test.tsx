@@ -20,7 +20,7 @@ import type { UpdateState } from "../../src/frontend/components/settings/update-
 
 // linkedom as the DOM for the interactive pass (first createRoot test in
 // the repo — the banner's push→render→click flow needs real effects).
-// The window.lh bridge type is declared globally by src/frontend/components/electron-env.tsx.
+// The window.lh bridge type is declared globally by src/frontend/components/desktop-env.tsx.
 const dom = parseHTML("<html><body></body></html>");
 (globalThis as Record<string, unknown>).window = dom.window;
 (globalThis as Record<string, unknown>).document = dom.document;

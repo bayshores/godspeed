@@ -21,7 +21,6 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
-	self: globalThis,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
@@ -34,7 +33,7 @@ const { createRoot } = await import("react-dom/client");
 const { LessonTopBar } = await import("../../src/frontend/components/lesson/lesson-top-bar.tsx");
 const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
+const { MemoryRouter } = await import("react-router");
 
 const SPACES: SpaceSummary[] = [{ id: "c21", name: "CSE 21", description: "", createdAt: "", updatedAt: "", archived: false, fileCount: 3, color: 2, filesLeft: 0 }];
 
@@ -49,20 +48,19 @@ const rename = (over: Record<string, unknown> = {}) =>
 	({ title: "Study: counting", renaming: false, draft: "", setDraft() {}, inputRef: { current: null }, start() {}, commit: async () => {}, cancel() {}, ...over }) as never;
 
 async function mount(props: Partial<React.ComponentProps<typeof LessonTopBar>> = {}) {
-	const router = { push() {}, prefetch() {} } as unknown as React.ContextType<typeof AppRouterContext>;
 	const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
 	await act(async () => {
 		root!.render(
-			<AppRouterContext.Provider value={router}>
+			<MemoryRouter initialEntries={["/chat/ses_1"]}>
 				<ServerEventsProvider connect={quietEvents as never}>
 					<SpaceProvider initialActive="c21" initialSpaces={SPACES}>
 						<LessonTopBar rename={rename()} spaceId="c21" scopeRef={{ current: null }} scrollContextRef={{ current: null }} {...props} />
 					</SpaceProvider>
 				</ServerEventsProvider>
-			</AppRouterContext.Provider>,
+			</MemoryRouter>,
 		);
 	});
 }

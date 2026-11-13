@@ -50,7 +50,6 @@ function CiteSheet({ cite, state, onClose }: { cite: FileCite; state: "open" | "
 						{cite.range}
 					</p>
 					{showImage ? (
-						// eslint-disable-next-line @next/next/no-img-element -- a page of the learner's own file
 						<img
 							data-testid="cite-page"
 							src={`/api/cited/${cite.fileId}/page/${found.page}`}

@@ -1,7 +1,5 @@
-"use client";
-
 import { useState, type ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import { pageSizeLabel, whenLabel, type SheetCard } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { BrailleSpinner } from "@/frontend/components/braille-spinner";
@@ -118,7 +116,7 @@ export function SheetCardView({
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<h3 className="truncate text-[17px] leading-tight text-ink">
 					{/* Stretched over the row, so a click anywhere opens the cheat sheet. */}
-					<Link href={studioPath(card.deadlineId)} title={card.name} className="after:absolute after:inset-0">
+					<Link to={studioPath(card.deadlineId)} title={card.name} className="after:absolute after:inset-0">
 						{card.name}
 					</Link>
 				</h3>
@@ -138,7 +136,7 @@ export function SheetCardView({
 				</button>
 			)}
 			{card.status === "none" && (
-				<Link href={studioPath(card.deadlineId)} data-testid="cheat-sheet-make" className={ACTION}>
+				<Link to={studioPath(card.deadlineId)} data-testid="cheat-sheet-make" className={ACTION}>
 					Make one
 				</Link>
 			)}

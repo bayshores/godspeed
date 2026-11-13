@@ -1,7 +1,5 @@
-"use client";
-
 import { useLayoutEffect, useRef } from "react";
-import { usePathname } from "next/navigation";
+import { useLocation } from "react-router";
 import { KeyboardShortcuts } from "@/frontend/components/keyboard-shortcuts";
 import { RuleNotice } from "@/frontend/components/rule-notice";
 import { FilesNotice } from "@/frontend/components/files-notice";
@@ -16,7 +14,7 @@ import { SearchLessons } from "@/frontend/components/search-lessons";
 /** The view swap: switching between pages (Today, a lesson, Progress…)
  *  rises the incoming page in once. */
 function ViewSwap({ children }: { children: React.ReactNode }) {
-	const pathname = usePathname();
+	const { pathname } = useLocation();
 	const ref = useRef<HTMLDivElement>(null);
 	const prev = useRef(pathname);
 	useLayoutEffect(() => {
@@ -33,7 +31,7 @@ function ViewSwap({ children }: { children: React.ReactNode }) {
 }
 
 /** The app frame: the top bar over the page, and the welcome screen over
- *  everything at launch. Rendered once in the root layout. */
+ *  everything at launch. Rendered once by src/frontend/routes/root.tsx. */
 export function AppShell({
 	children,
 	teacherName,

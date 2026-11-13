@@ -1,7 +1,5 @@
-"use client";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { FileCoverage, GraphContextPick, TopicProgress } from "@/shared/core";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -66,7 +64,7 @@ export function NewLesson() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div ref={viewRef} className="mx-auto flex w-full max-w-[768px] flex-col gap-9 px-6 pt-[22px] pb-16" style={{ animationDuration: "var(--lh-dur-slow)" }}>
 					<div className="flex flex-col items-start gap-2.5">
-						<Link href="/space/lessons" prefetch={false} data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
+						<Link to="/space/lessons" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
 							<PixelIcon name="chevron" className="-scale-x-100" />
 							Lessons
 						</Link>

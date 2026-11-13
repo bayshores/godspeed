@@ -1,8 +1,5 @@
-"use client";
-
 import { useRef, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { Link, useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, GOAL_MAX } from "@/shared/core";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -23,7 +20,7 @@ import { cn } from "@/frontend/lib/utils";
  * and opens it; the teacher looks the thing up and writes the sheet.
  */
 export function PrepStart() {
-	const router = useRouter();
+	const navigate = useNavigate();
 	const { refresh, setActive } = useSpaces();
 	const teacher = useHalley()?.name ?? DEFAULT_TEACHER_NAME;
 	const [goal, setGoal] = useState("");
@@ -51,7 +48,7 @@ export function PrepStart() {
 		// The space list first: a space it doesn't know yet can't be the active one.
 		await refresh();
 		setActive((body as { spaceId: string }).spaceId);
-		router.push("/space");
+		navigate("/space");
 	};
 
 	return (
@@ -64,7 +61,7 @@ export function PrepStart() {
 				}}
 			>
 				<div className="flex flex-col items-start gap-2.5">
-					<Link href="/" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
+					<Link to="/" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
 						<PixelIcon name="chevron" className="-scale-x-100" />
 						Today
 					</Link>

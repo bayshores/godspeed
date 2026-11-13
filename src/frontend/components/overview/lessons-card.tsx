@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import Link from "next/link";
+import { Link } from "react-router";
 import type { LessonProgress } from "@/shared/core";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -30,7 +30,7 @@ export const LessonsCard = memo(function LessonsCard({ lessons }: { lessons: rea
 const LessonRow = memo(function LessonRow({ lesson }: { lesson: LessonProgress }) {
 	return (
 		<li>
-			<Link href={lessonHref(lesson.chatId)} prefetch={false} data-testid={`overview-lesson-${lesson.chatId}`} className={cn(ROW, "gap-4 py-[11px]")}>
+			<Link to={lessonHref(lesson.chatId)} data-testid={`overview-lesson-${lesson.chatId}`} className={cn(ROW, "gap-4 py-[11px]")}>
 				<span title={lesson.title} className="min-w-0 flex-1 truncate text-lg text-ink">
 					{lesson.title}
 				</span>

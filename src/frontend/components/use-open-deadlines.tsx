@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * The deadlines of every non-archived space (GET /api/deadlines): the open
  * ones, for Today and the welcome screen, and the ones

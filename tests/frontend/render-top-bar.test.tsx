@@ -3,7 +3,7 @@
  * lessons" popup it opens, a space page's head with its tabs, and the
  * Archived spaces page.
  */
-import React, { act } from "react";
+import React, { act, useEffect } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
@@ -23,8 +23,6 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
-	// next/link schedules its prefetch with self.requestIdleCallback.
-	self: globalThis,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
@@ -49,8 +47,7 @@ const { ArchivedSpaces } = await import("../../src/frontend/components/archived-
 const { hasUnseenFiles } = await import("../../src/frontend/components/files/files-seen.ts");
 const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime.js");
-const { PathnameContext } = await import("next/dist/shared/lib/hooks-client-context.shared-runtime.js");
+const { MemoryRouter, useLocation } = await import("react-router");
 
 const space = (id: string, name: string, over: Partial<SpaceSummary> = {}): SpaceSummary => ({ id, name, description: "", createdAt: "", updatedAt: "", archived: false, fileCount: 33, color: 1, filesLeft: 0, ...over });
 const SPACES = [space("c29", "CSE 29", { description: "Systems programming" }), space("c21", "CSE 21", { color: 2, filesLeft: 2 }), space("old", "MATH 18", { archived: true, description: "Linear algebra.", fileCount: 1 })];
@@ -83,6 +80,15 @@ afterEach(() => {
 	globalThis.fetch = originalFetch;
 });
 
+/** Records every address the page goes to. */
+function Spy() {
+	const { pathname, search } = useLocation();
+	useEffect(() => {
+		pushed.push(pathname + search);
+	}, [pathname, search]);
+	return null;
+}
+
 async function mount(node: React.ReactNode, { pathname = "/", active = "c29" as string | null } = {}) {
 	globalThis.fetch = (async (url: string, init?: RequestInit) => {
 		requests.push(`${init?.method ?? "GET"} ${url}${typeof init?.body === "string" ? ` ${init.body}` : ""}`);
@@ -91,24 +97,23 @@ async function mount(node: React.ReactNode, { pathname = "/", active = "c29" as 
 		if (url === "/api/spaces/c29/cheat-sheets") return Response.json({ cards: [{ status: "made" }, { status: "making" }, { status: "none" }] });
 		return Response.json({});
 	}) as typeof fetch;
-	const router = { push: (href: string) => pushed.push(href), prefetch: () => {} } as unknown as React.ContextType<typeof AppRouterContext>;
 	const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
 	await act(async () => {
 		root!.render(
-			<AppRouterContext.Provider value={router}>
-				<PathnameContext.Provider value={pathname}>
-					<ServerEventsProvider connect={quietEvents as never}>
-						<SpaceProvider initialActive={active} initialSpaces={SPACES}>
-							{node}
-						</SpaceProvider>
-					</ServerEventsProvider>
-				</PathnameContext.Provider>
-			</AppRouterContext.Provider>,
+			<MemoryRouter initialEntries={[pathname]}>
+				<ServerEventsProvider connect={quietEvents as never}>
+					<SpaceProvider initialActive={active} initialSpaces={SPACES}>
+						{node}
+					</SpaceProvider>
+				</ServerEventsProvider>
+				<Spy />
+			</MemoryRouter>,
 		);
 	});
+	pushed.length = 0;
 }
 
 const q = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);

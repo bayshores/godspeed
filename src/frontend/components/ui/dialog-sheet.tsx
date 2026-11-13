@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useState, type ReactNode } from "react";
 import { useBackdropDismiss } from "@/frontend/components/backdrop-dismiss";
 import { usePresence } from "@/frontend/components/presence";

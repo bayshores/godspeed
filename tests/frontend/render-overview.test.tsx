@@ -24,12 +24,10 @@ Object.assign(globalThis, {
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	// next/link's prefetch-on-view reads these once mounted.
 	self: globalThis,
-	requestIdleCallback: (cb: () => void) => setTimeout(cb, 0),
-	cancelIdleCallback: (id: number) => clearTimeout(id),
 });
 
+const { MemoryRouter } = await import("react-router");
 const { OverviewBody } = await import("../../src/frontend/components/overview/overview-body.tsx");
 const { HeadSignature } = await import("../../src/frontend/components/overview/head-signature.tsx");
 
@@ -133,18 +131,20 @@ type Props = React.ComponentProps<typeof OverviewBody>;
 
 function body(props: Partial<Props> = {}) {
 	return (
-		<OverviewBody
-			hasSpace
-			color="var(--lh-space-1)"
-			data={{ ...PAYLOAD, deadlines: DEADLINES, facts: FACTS }}
-			nowMs={NOW}
-			busy={false}
-			startError={null}
-			onStudy={() => {}}
-			onStartDeadline={() => {}}
-			onAddDeadline={() => {}}
-			{...props}
-		/>
+		<MemoryRouter initialEntries={["/space"]}>
+			<OverviewBody
+				hasSpace
+				color="var(--lh-space-1)"
+				data={{ ...PAYLOAD, deadlines: DEADLINES, facts: FACTS }}
+				nowMs={NOW}
+				busy={false}
+				startError={null}
+				onStudy={() => {}}
+				onStartDeadline={() => {}}
+				onAddDeadline={() => {}}
+				{...props}
+			/>
+		</MemoryRouter>
 	);
 }
 
