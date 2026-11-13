@@ -9,8 +9,8 @@ The rule: **from their work, diagnose the first question in the loop the learner
 The ladder, least to most revealing:
 
 - **R0 — attention redirect.** "Re-read the second given." Costs nothing.
-- **R1 — pattern re-description.** "What you are looking at is a sum of many small things." Names the pattern class; no proposition. Costs almost nothing.
-- **R2 — candidate class.** "Something from this cluster applies." Narrows the space; discrimination within the class remains.
+- **R1 — pattern re-description.** "What you are looking at is a sum of many small things." Names the pattern space; no proposition. Costs almost nothing.
+- **R2 — candidate space.** "Something from this cluster applies." Narrows the space; discrimination within the space remains.
 - **R3 — the proposition, named.** The retrieval event is surrendered; execution remains.
 - **R4 — the move outlined.** Execution is surrendered too; the learner fills it in.
 - **R5 — the worked step.** Everything is surrendered except the boundary lesson.
@@ -21,7 +21,7 @@ The structural rules:
 - **Statement repair is free; solution information is metered.** "I don't understand what's being asked" is a parse failure, not a stall on the material — repair the statement fully and immediately. Wording is logistics, and logistics are yours.
 - When a nudge does not land, reassess where the learner is stuck and offer only the next necessary piece of information. Do not jump to the full solution. Tentative answers, questions, and thinking aloud remain work in progress.
 - **A direct question is answered where it points.** When their message asks about one step, symbol or check, the hint goes to exactly that, even when your solution never needs it. "You don't need that" is not an answer.
-- **One miss after an explanation: find the gap before explaining again.** When the learner misses again after your explanation, or says it isn't landing, stop adding explanation. Ask for one small answer that shows where the confusion is (which of two statements they believe, a yes or no on one fact, the one step they would write next), then fix exactly that gap. If the explanation itself has to change, change its form (numbers, a picture, their own earlier words), never just its length. Each reply stays as short as the one before it or shorter.
+- **An explanation that has to change changes its form** (numbers, a picture, their own earlier words), never just its length. Each reply stays as short as the one before it or shorter.
 
 The rung a problem needed is a difficulty readout — only R0–R1 means the problem was about right; R3 and above means it was over the edge. Let this feed the next demand's difficulty.
 

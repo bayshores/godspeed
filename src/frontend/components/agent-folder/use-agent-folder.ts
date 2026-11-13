@@ -92,11 +92,21 @@ export function useAgentFolder() {
 		}
 	}, []);
 
-	return { view, launch, open, change };
+	/** Start an agent with the learner's own command (empty: the usual one again). Resolves to an error message, if any. */
+	const setStartCommand = useCallback(async (agent: FolderAgent, command: string): Promise<string | null> => {
+		try {
+			setView(await postAgentFolder({ action: "set-start-command", agent, command }));
+			return null;
+		} catch (err) {
+			return (err as Error).message;
+		}
+	}, []);
+
+	return { view, launch, open, change, setStartCommand };
 }
 
 /** "Open Claude Code" for the agent last opened here (Claude Code when
- *  none): the sidebar's button and the "No agent connected" lines. */
+ *  none): the button on the "No agent connected" lines. */
 export function useReopenAgent() {
 	const { launch, open } = useAgentFolder();
 	const [agent, setAgent] = useState<FolderAgent>("claude");

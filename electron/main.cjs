@@ -26,16 +26,14 @@ const { isWebLink, isAppBundle } = require("./open-guards.cjs");
 const { bugReportURL } = require("./bug-report.cjs");
 const { openAgentTerminal } = require("./open-terminal.cjs");
 const { recordRestart } = require("./server-restarts.cjs");
+const { DOWNLOAD_URL, OLD_MAC_NOTICE, NEW_APP_NOTICE, NEWER_APP_OPEN_NOTICE, macTooOld, hasNewApp, newerAppOpen } = require("./hand-over.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
-
-// Mirrors SIDEBAR_AUTOCLOSE in src/frontend/components/sidebar.tsx — keep in sync (the
-// renderer owns the number; this is the IPC widen target).
-const SIDEBAR_AUTOCLOSE = 1000;
 
 const PRODUCT_NAME = "godspeed";
 
@@ -387,24 +385,25 @@ function killServer() {
  *    external web and mail links go to the real browser via
  *    shell.openExternal, every other scheme is dropped. */
 function createWindow(url, serverUp = null) {
+	const colors = windowColors();
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
 		title: PRODUCT_NAME,
-		// Merged chrome: the system title bar is gone; the app's own 44px
+		// Merged chrome: the system title bar is gone; the app's own 48px
 		// top bar IS the title bar. macOS 26 centers each traffic light
-		// about 8px below y, so y 14 centers them on the bar (y 22), with
+		// about 8px below y, so y 16 centers them on the bar (y 24), with
 		// the same gap above them as to their left.
 		// Dragging comes from the renderer's .lh-drag bands (src/app/globals.css).
 		...(process.platform === "darwin"
-			? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 14 } }
+			? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 } }
 			: {
 				titleBarStyle: "hidden",
 				// Native min/max/close on the right, at the OS's compact default
 				// height. Do not force the zoom-invariant native overlay to match
 				// the renderer's 60 CSS px bar: zooming out would cover its border.
 				// The renderer reserves the actual width via env(titlebar-area-*).
-				titleBarOverlay: { color: "#141414", symbolColor: "#e5e5e5" },
+				titleBarOverlay: { color: colors.bar, symbolColor: colors.symbol },
 				// Keep the custom bar alone; Alt reveals the native menu.
 				autoHideMenuBar: true,
 			}),
@@ -420,18 +419,13 @@ function createWindow(url, serverUp = null) {
 		// Live-resize + first-paint flash: during a resize
 		// the native window surface changes size before Chromium's compositor
 		// has a frame at the new size, and the gap shows the window's NATIVE
-		// background — Electron's default is white, glaring on a dark app.
-		// The app background (#141414) fills the lag instead. `show: false` +
+		// background — Electron's default is white.
+		// The app background fills the lag instead. `show: false` +
 		// ready-to-show is the same treatment for first paint: the window
 		// appears only once the page has actually rendered.
-		backgroundColor: "#141414",
+		backgroundColor: colors.background,
 		show: false,
-		// Narrow-window behavior: 640px is the floor —
-		// below it even a wrapped chrome row gets cramped and the chat header
-		// (lights gutter 92 + toggle + title) runs out of room. The sidebar
-		// auto-closes below SIDEBAR_AUTOCLOSE (a fixed 1000) in the renderer
-		// (src/frontend/components/sidebar.tsx); its "lh:expand-window"
-		// IPC widens the window back to that threshold.
+		// 640px is the floor: below it the top bar runs out of room.
 		minWidth: 640,
 		minHeight: 600,
 	});
@@ -457,11 +451,11 @@ function createWindow(url, serverUp = null) {
 	win.webContents.on("will-navigate", (event, target) => {
 		if (new URL(target).origin !== allowedOrigin()) {
 			event.preventDefault();
-			if (isWebLink(target)) void shell.openExternal(target);
+			openWebLink(target);
 		}
 	});
 	win.webContents.setWindowOpenHandler(({ url: target }) => {
-		if (isWebLink(target)) void shell.openExternal(target);
+		openWebLink(target);
 		return { action: "deny" };
 	});
 
@@ -495,6 +489,10 @@ function createWindow(url, serverUp = null) {
 
 	win.once("ready-to-show", () => win.show());
 	return win;
+}
+
+function openWebLink(target) {
+	if (isWebLink(target)) void shell.openExternal(target);
 }
 
 /* ── Zoom: ⌘±/⌘0 as an OWNED ladder ──────────────────────────────────────
@@ -564,6 +562,21 @@ function reportUpdateStatus(status, version = null, percent = null) {
 	}
 }
 
+/** The window's own colors, shown before the page paints and behind the
+ * native window buttons: Paper with its ink top bar, or the dark background
+ * picked in Settings, Appearance. */
+function windowColors() {
+	let picked = null;
+	try {
+		picked = JSON.parse(fs.readFileSync(path.join(DATA_DIR(), "settings.json"), "utf8"))?.appearance?.background ?? null;
+	} catch {
+		/* no settings yet: Paper */
+	}
+	return typeof picked === "string"
+		? { background: picked, bar: picked, symbol: "#e5e5e5" }
+		: { background: "#c9c7bd", bar: "#24231f", symbol: "#d7d5cb" };
+}
+
 /** Read the SAME data directory passed to the packaged server. Only an
  * explicit false opts out; absent/corrupt/unreadable settings keep updates ON.
  * Re-read for each automatic check so saving the toggle needs no restart. */
@@ -584,7 +597,7 @@ function checkForUpdates({ manual = false } = {}) {
 	}
 	// Do not gate on display state: a stale spinner/error must never disable
 	// future background checks. electron-updater owns its in-flight work.
-	autoUpdater
+	return autoUpdater
 		.checkForUpdates()
 		.then((result) => {
 			// A declined check (e.g. an unsupported package) establishes no
@@ -637,7 +650,13 @@ function setupAutoUpdater() {
 		if (updateState.status !== "downloading" || updateState.percent === percent) return;
 		reportUpdateStatus("downloading", updateState.version, percent);
 	});
-	autoUpdater.on("update-not-available", () => reportUpdateStatus("up-to-date"));
+	autoUpdater.on("update-not-available", (info) => {
+		reportUpdateStatus("up-to-date");
+		if (hasNewApp(info) && !newAppNoticeShown) {
+			newAppNoticeShown = true;
+			showNewAppNotice().catch((err) => log(`new app notice failed: ${err?.message ?? err}`));
+		}
+	});
 	autoUpdater.on("update-downloaded", (info) => {
 		log(`update downloaded: ${info?.version} — banner shown`);
 		reportUpdateStatus("downloaded", info?.version);
@@ -649,6 +668,14 @@ function setupAutoUpdater() {
 	// Fires only when the install really goes ahead: a Restart click before
 	// Squirrel has the update must not leave the app without its server.
 	require("electron").autoUpdater.on("before-quit-for-update", killServer);
+}
+
+/** Windows and Linux: the new app cannot install over this one, so the
+ *  learner downloads it. Once per launch, though checks repeat. */
+let newAppNoticeShown = false;
+async function showNewAppNotice() {
+	const { response } = await dialog.showMessageBox(NEW_APP_NOTICE);
+	if (response === 0) openWebLink(DOWNLOAD_URL);
 }
 
 /** One result surface for manual checks. Preload buffers the navigation
@@ -754,6 +781,13 @@ async function main() {
 
 	await app.whenReady();
 
+	// The newer godspeed uses the same data folder, so this one never runs beside it.
+	if (newerAppOpen(path.join(app.getPath("userData"), "shell.pid"))) {
+		await dialog.showMessageBox(NEWER_APP_OPEN_NOTICE);
+		app.quit();
+		return;
+	}
+
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
@@ -827,7 +861,7 @@ async function main() {
 			return [];
 		}
 	});
-	// Show in Finder (a class file, selected) and open in the default app
+	// Show in Finder (a space file, selected) and open in the default app
 	// (the linked folder, a PDF the learner sent). Opening is limited to
 	// folders and PDFs so nothing can be launched: an app bundle is a folder
 	// too, so it is only shown, and links are resolved before any check.
@@ -860,16 +894,6 @@ async function main() {
 		if (!fromAppWindow(event)) throw untrusted();
 		return BrowserWindow.fromWebContents(event.sender).webContents.getZoomFactor();
 	});
-	// The renderer auto-closes the sidebar below SIDEBAR_AUTOCLOSE; opening
-	// it again at that width widens the window instead, so the layout never
-	// holds a narrow window and an open sidebar. Top-left stays fixed.
-	ipcMain.on("lh:expand-window", (event) => {
-		if (!fromAppWindow(event)) return;
-		const win = BrowserWindow.fromWebContents(event.sender);
-		const { x, y, width, height } = win.getBounds();
-		const target = SIDEBAR_AUTOCLOSE;
-		if (width < target) win.setBounds({ x, y, width: target, height });
-	});
 	reopenWindow = () => createWindow(url, serverReady ? null : serverUp);
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
@@ -878,8 +902,13 @@ async function main() {
 	log(`window open: ${url}`);
 	// Startup + 24h checks stay main-owned and read the current preference.
 	// No renderer subscription is required; late loads retrieve the snapshot.
+	let startupCheck;
 	if (autoUpdater) {
-		checkForUpdates();
+		startupCheck = checkForUpdates();
 		setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
 	}
+	// The next godspeed needs macOS 14, so older Macs hear it once per launch.
+	void Promise.resolve(startupCheck).then(() => {
+		if (macTooOld(process.platform, os.release())) void dialog.showMessageBox(OLD_MAC_NOTICE);
+	});
 }
