@@ -46,7 +46,7 @@ For Windows/Linux packages and the three-OS CI/release flow, see [`desktop-relea
 
 ## Environment
 
-There are no model settings, API keys or sign-ins: the only model is an outside agent connected over MCP (Settings → Connection), which picks its own model and effort in its own harness. The extraction batch threshold is an app setting (`graph.extractionChunkTokens`, default 4096, floor 500). The server makes the access token `data/mcp-token` on the first page load. The server's environment variables are listed in [rust-server.md](rust-server.md).
+There are no model settings, model keys or sign-ins: the only model is an outside agent connected over MCP (Settings → Connection), which picks its own model and effort in its own harness. The one optional key is the learner's own Tavily key (a card in Settings → Connection), kept in `data/search-key` (mode 0600, never in `settings.json`): with it the research job gets a `web_search` tool, without it the agent may use its own web search. The extraction batch threshold is an app setting (`graph.extractionChunkTokens`, default 4096, floor 500). The server makes the access token `data/mcp-token` on the first page load. The server's environment variables are listed in [rust-server.md](rust-server.md).
 
 ## Architecture
 
@@ -124,7 +124,7 @@ src/                            the screens and the logic they share
                                   graph/), the lesson screen (lesson/), question dock,
                                   plan row and plan blocks, Settings page (settings/),
                                   source marks (citations/), preps and mocks (prep/), the
-                                  teacher's work (teacher-work/), onboarding, the welcome
+                                  work frame (work/), onboarding, the welcome
                                   screen (welcome/), artifact renderers (registry:
                                   artifacts/), activity dock, keyboard
     lib/utils.ts                  shadcn class-name helper (cn)
@@ -149,7 +149,7 @@ crates/                         the Rust workspace (details: rust-server.md)
   files pdf search media web    space files to text, pdfium, the embedding model and
   transcribe                    BM25 search, images and SVG, web pages, recordings
   engine                        the turn loop and the work bridge to the outside agent
-  agent                         prompts (prompts/), lesson tools, file tools, helper jobs
+  agent                         prompts (prompts/), lesson tools, file tools, background jobs
                                 and the extraction pipeline
   services                      App (all server state) and the services: turns, jobs,
                                 spaces, graph, cheat sheets, preps and mocks, app
@@ -178,7 +178,8 @@ data/                           runtime state, git-ignored:
                                 space" facts) · jobs/ ·
                                 prompts/ (edited system prompts) · models/ (the
                                 downloaded speech model) · settings.json ·
-                                mcp-token · mcp-endpoint.json (desktop only) ·
+                                mcp-token · search-key (optional) ·
+                                mcp-endpoint.json (desktop only) ·
                                 agent-notes.json · agent-seen.json · agent-rules.json
                                 (marks agent-saved rules) · agent-actions.json (the
                                 activity log) · agent-folder.json (the godspeed
@@ -189,7 +190,7 @@ data/                           runtime state, git-ignored:
 
 See [compaction and accounting](compaction-accounting.md) for the local cutoff port and the measurement-only context meter. Lessons are shortened past `compaction.thresholdTokens` (default 40,000; Settings → General shows it in pages): godspeed cuts the old part at once with its own short version (`local_summary`), so nobody waits, and the agent's written summary replaces that version after 5 quiet minutes (`crates/services/src/turns/compaction.rs`). Every call runs on the outside agent, which bills the learner's own plan, so nothing has a dollar price: the app only counts tokens.
 
-**The outside agent is the only model.** `crates/engine/src/bridge/` parks every model request (lesson turns, helper jobs, extraction, topic grouping) as a work item. The connected agent takes it with `wait_for_work` and answers with `respond` (`crates/server/src/mcp/work.rs`). If no agent is teaching, the work waits. Any MCP request in the last 3 minutes counts as connected; only `wait_for_work`, `respond` and `read_work` count as teaching, and the teacher pane and Settings → Connection show "connected, not teaching" when only the first holds. Access needs the token in `data/mcp-token` and a local, non-browser request. Details:
+**The outside agent is the only model.** `crates/engine/src/bridge/` parks every model request (lesson turns, background jobs, extraction, topic grouping) as a work item. The connected agent takes it with `wait_for_work` and answers with `respond` (`crates/server/src/mcp/work.rs`). If no agent is teaching, the work waits. Any MCP request in the last 3 minutes counts as connected; only `wait_for_work`, `respond` and `read_work` count as teaching, and the teacher pane and the Teacher tile under Settings → Connection say to start teaching when only the first holds. A second session started as the helper (`wait_for_work` with `helper: true`) takes the background jobs, and covers lesson and Talk turns while the teacher compacts (`crates/engine/src/bridge/helper.rs`). Access needs the token in `data/mcp-token` and a local, non-browser request. Details:
 
 - **The item's shape.** A compact JSON block, then the instructions and long message texts (`[text N]`) as plain-text blocks.
 - **Paging.** A long work item comes in pages of at most 24,000 UTF-8 bytes (`crates/core/src/session/work_pages.rs`). The agent reads pages 2 and up with `read_work`; `respond` is refused until every page is read. `read_work` with `full: true` sends the item again in full.
@@ -208,7 +209,7 @@ See [compaction and accounting](compaction-accounting.md) for the local cutoff p
 
 **Side questions.** The lesson has one writing box, at the foot of the teacher column (`LessonBox` in `src/frontend/components/lesson/lesson-box.tsx`; `lessonBox` in `lesson-box-model.ts` decides its buttons and what Enter does). While a question waits, a message from it is a side question (with a problem open it is a plain message, the learner's work on the problem): the learner asks the teacher something else first, with pictures and PDFs, and the box says the question stays open. It posts a `side` input event (`src/shared/core/input-events.ts`), saved as a user message with `side: true` (`newSideQuestion` in `src/shared/core/native-messages.ts`). The question stays open: `danglingQuestionOf` looks past side questions and their replies. `isSideTurn` marks the reply turn. It keeps the same tool list, but the question tools refuse (`crates/agent/src/tools/side.rs`), so the outside agent still gets a small delta. A side turn gets no `today-context` note and no job results (`crates/services/src/turns/chat_handler.rs`). The model sees a placeholder result right after the question call, then the side question as a plain user message; the learner's later answer reaches it as a user message at the point where it was given (`toLlmMessages`).
 
-**Source marks.** The teacher writes `[[f_1a2b3c4d5e6f:7]]` (a passage id) or `[[https://example.com/page]]` (a web page) after a sentence it took from a space file or a web page. The `respond` tool checks every mark before the reply is stored (`crates/services/src/spaces/citations.rs`): a passage that exists is stored as `[[<file id>/<range>/<file name>]]`, one that doesn't is removed and the agent is told, and web marks stay as written. Lessons, Talk and the cheat sheet chat show stored marks as numbered buttons and a Sources list (`src/frontend/components/citations/`), and the popup reads `GET /api/cited/<file id>?range=<range>` (JSON `{name, range, page, text}`) and `GET /api/cited/<file id>/page/<n>` (`image/png`). The pure logic is `crates/core/src/messages/citations.rs` on the server and `src/shared/core/citations.ts` in the screens (tests in `tests/shared/citations.test.ts`); marks in code and math are left alone, and plain-text readers (Markdown export, extraction) get a mark in words through `citesInWords`. The prompt part is `shared/13-source-marks.md` (Talk has one sentence in `talk/00-base.md`).
+**Source marks.** The teacher writes `[[f_1a2b3c4d5e6f:7]]` (a passage id) or `[[https://example.com/page]]` (a web page) after a sentence it took from a space file or a web page. The `respond` tool checks every mark before the reply is stored (`crates/services/src/spaces/citations.rs`): a passage that exists is stored as `[[<file id>/<range>/<file name>]]`, one that doesn't is removed and the agent is told, and web marks stay as written. Lessons, Talk and the cheat sheet chat show stored marks as numbered buttons and a Sources list (`src/frontend/components/citations/`), and the popup reads `GET /api/cited/<file id>?range=<range>&quote=<words>` (JSON `{name, range, page, text, marks}`, where `marks` places a quoted mark's words: PDF boxes, code lines or passage offsets) and `GET /api/cited/<file id>/page/<n>` (`image/png`). A mark may quote a few words, `[[f_1a2b3c4d5e6f:7 "degree 12"]]`, kept only when found exactly once in the passage (`crates/core/src/messages/quote_find.rs`). The pure logic is `crates/core/src/messages/citations.rs` on the server and `src/shared/core/citations.ts` in the screens, which both replay `crates/core/tests/golden/citations_quotes.json` (tests also in `tests/shared/citations.test.ts`); marks in code and math are left alone, and plain-text readers (Markdown export, extraction) get a mark in words through `citesInWords`. The prompt part is `shared/13-source-marks.md` (Talk has one sentence in `talk/00-base.md`).
 
 **The formal plan tree (author-once).** The teacher authors the session's dependency tree with one schema-validated tool — `plan_init`, whose mermaid-subset input is parsed deterministically (line-numbered errors, `crates/agent/src/tools/mermaid_plan.rs`) and validated as a DAG. The tree persists in the chat record; progress is never mutated — `current`/`visited`/upcoming are **derived** from tagged quiz calls in the transcript, and the lesson's plan row (`src/frontend/components/lesson/plan-row.tsx`, its steps from `src/shared/core/plan-step-bar.ts`) and plan blocks render that derivation.
 

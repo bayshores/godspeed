@@ -9,7 +9,7 @@ import { JobsContext } from "@/frontend/components/jobs-context";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { StatsBar } from "@/frontend/components/stats-bar";
 import { useSummarizePoint } from "@/frontend/components/use-summarize-point";
-import { agentWaiting, useAgentStatus } from "@/frontend/components/agent-status";
+import { agentWaiting, lessonAgentWaiting, useAgentStatus } from "@/frontend/components/agent-status";
 import { latestTree } from "@/frontend/components/plan-latest";
 import { MermaidOverlay, SessionMermaidContext } from "@/frontend/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/frontend/components/abort-turn-dialog";
@@ -27,11 +27,13 @@ import {
 	problemSource,
 	questionNeedsReveal,
 	toolQuestionKind,
+	topicParts,
 	type HomeworkView,
 	type LessonKind,
 	type LhMessage,
 	type PlanTree,
 	type QuestionAnswerData,
+	withOpenReview,
 } from "@/shared/core";
 import { escAbortTarget, initialPromptOwed, restoreUnsent, sendBlockedReason, stuckClaimMinutes, stuckRetry } from "@/frontend/components/lesson/chat-helpers";
 import { holdsDraft } from "@/frontend/components/lesson/lesson-drafts-model";
@@ -42,20 +44,27 @@ import { LessonStepsContext, answerAnchorSelector } from "@/frontend/components/
 import { practiceProgress } from "@/frontend/components/lesson/practice-progress";
 import { useLessonServer } from "@/frontend/components/lesson/use-lesson-server";
 import { useTitleRename } from "@/frontend/components/lesson/use-title-rename";
+import { useLessonStop } from "@/frontend/components/lesson/use-lesson-stop";
+import { useFromEarlier } from "@/frontend/components/lesson/use-from-earlier";
 import { LessonTopBar } from "@/frontend/components/lesson/lesson-top-bar";
+import { LessonWorkFrame } from "@/frontend/components/lesson/lesson-work-frame";
 import { PlanRow } from "@/frontend/components/lesson/plan-row";
 import { homeworkProblemLine } from "@/frontend/components/lesson/plan-row-model";
 import { ReadingPane } from "@/frontend/components/lesson/reading-pane";
+import { topicPageMarks } from "@/frontend/components/citations/page-excerpt-model";
 import { COLUMN_WIDTH, TeacherColumn } from "@/frontend/components/lesson/teacher-column";
 import { Pane } from "@/frontend/components/ui/pane";
 import { usePaneWidth } from "@/frontend/components/ui/resize-handle";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { takeStartFiles } from "@/frontend/components/lesson/start-files";
-import { useHalleyLesson } from "@/frontend/components/halley/halley-provider";
+import { useTeacherLesson } from "@/frontend/components/teacher/teacher-provider";
 import { SheetDock, useSheetDock } from "@/frontend/components/cheat-sheet/sheet-dock";
 
 // The plan popup (and dagre, its layout engine) loads on first open.
 const PlanPopup = lazyComponent(() => import("@/frontend/components/plan-block").then((m) => m.PlanPopup));
+
+/** A lesson with no topic pages. */
+const NO_PAGES: ReadonlyMap<string, string> = new Map();
 
 /**
  * THE LESSON: its own bar, the reading sheet on the left and the teacher
@@ -64,6 +73,7 @@ const PlanPopup = lazyComponent(() => import("@/frontend/components/plan-block")
  * lesson's state and wiring; the pieces live in
  * src/frontend/components/lesson/.
  */
+
 export function Chat({
 	chatId,
 	title,
@@ -101,9 +111,9 @@ export function Chat({
 	// THE SESSION HOOK: the record is native history; the view is derived
 	// client-side (core/view.ts projectView).
 	const session = useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
-	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, status, error, stop, clearError, resumeStream } = session;
+	const { messages, nativeMessages, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, keepGoing, dropKept, status, error, stop, clearError, resumeStream } = session;
 	const summarizeAt = useSummarizePoint();
-	const { turnInFlight, localStreamRef, jobs, turns, pricing } = useLessonServer({
+	const { turnInFlight, localStreamRef, jobs, turns, pricing, adoptAppendOnly } = useLessonServer({
 		chatId,
 		session,
 		initiallyInFlight: initiallyInFlight ?? false,
@@ -142,9 +152,7 @@ export function Chat({
 		// mount-only by design
 	}, []);
 
-	const pending = useMemo(() => findPendingToolCall(messages), [messages]);
-	const pendingRef = useRef(pending);
-	pendingRef.current = pending;
+	const teacherPending = useMemo(() => findPendingToolCall(messages), [messages]);
 	// The active practice problem, from the native record (the fold the
 	// tools themselves read). It owns the panel like a pending question.
 	const activeProblem = useMemo(() => activeProblemOf(nativeMessages), [nativeMessages]);
@@ -160,8 +168,22 @@ export function Chat({
 	// in the composer (it starts by itself once the agent connects).
 	const agentStatus = useAgentStatus();
 	const waitingForAgent = busy && agentWaiting(agentStatus);
+	const noAgent = lessonAgentWaiting(agentStatus);
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
+
+	// Questions from earlier fill a Study lesson's wait for its teacher or
+	// its agent. The open one shows before the teacher's own question.
+	const { question: reviewQuestion, answer: answerReview, skip: skipReview, refused: reviewRefused } = useFromEarlier({
+		chatId,
+		waiting: kind === "study" && (busy || noAgent),
+		open: teacherPending !== null || activeProblem !== null,
+		busy,
+		onAnswered: adoptAppendOnly,
+	});
+	const pending = useMemo(() => findPendingToolCall(withOpenReview(messages, reviewQuestion)), [messages, reviewQuestion]);
+	const pendingRef = useRef(pending);
+	pendingRef.current = pending;
 	// An agent took this turn and hasn't answered for a while: offer to stop
 	// it (the minutes refresh while the line shows).
 	const claimedAt = agentStatus?.claimedLessons.find((c) => c.lessonId === chatId)?.claimedAt;
@@ -203,7 +225,7 @@ export function Chat({
 	const phases = useMemo(() => phaseTimeline(messages, firstPhase(kind)), [messages, kind]);
 	const phase = phases.at(-1) ?? firstPhase(kind);
 	// A teach-phase check waits behind "Check your understanding".
-	const requiresReveal = pending !== null && questionNeedsReveal(pending.tool, pending.input, phase);
+	const requiresReveal = pending !== null && pending.appPosed?.kind !== "review" && questionNeedsReveal(pending.tool, pending.input, phase);
 
 	/* The reading-thinking channel: thoughts noted in the box while reading,
 	 * kept when the check opens and riding its answer (or its dismissal) as
@@ -271,6 +293,18 @@ export function Chat({
 			// A pending question's dismiss is silent (no turn); mid-turn it also
 			// kills the running turn, and the route parks the dismissal.
 			const p = pendingRef.current;
+			// A question from earlier is skipped alone: the teacher writes on.
+			if (p?.appPosed?.kind === "review") {
+				skipReview();
+				return;
+			}
+			// The opener has no call of its own: its skip is an answer of none,
+			// sent after the running turn is stopped, as the dialog says.
+			if (p?.appPosed?.kind === "opener") {
+				if (busyRef.current) abortInFlightTurn();
+				void send({ type: "opener-answer", topicDoneCallId: p.appPosed.ref, answer: null });
+				return;
+			}
 			if (p) {
 				const question = (p.input as { question?: string } | null)?.question ?? "";
 				const reading = readingThinkingRef.current.trim() || undefined;
@@ -287,7 +321,7 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 			}
 		},
-		[abortInFlightTurn, dismissQuestion, dismissProblem],
+		[abortInFlightTurn, dismissQuestion, dismissProblem, send, skipReview],
 	);
 
 	// ── the writing box ──
@@ -311,9 +345,9 @@ export function Chat({
 
 	// Follow never takes the window away from unsent text.
 	const draftHeld = drafts.draft !== null && holdsDraft(drafts.draft, pendingQuestionId);
-	// Halley rests in the reading pane: Talking while the teacher writes,
-	// Thinking while the turn runs.
-	useHalleyLesson(status === "streaming", busy, draftHeld);
+	// The teacher's status in a lesson: Talking while it writes, Thinking
+	// while the turn runs.
+	useTeacherLesson(status === "streaming", busy, draftHeld);
 	const attachments = useAttachmentDraft(chatId);
 
 	// A running turn never gates the box: a send while busy STEERS it (text
@@ -345,7 +379,7 @@ export function Chat({
 	 * a wake) steers it; idle takes the plain send (a raced settle 409s and
 	 * falls back to exactly that). Under a waiting question it is a side
 	 * question. */
-	const onSend = () => {
+	const onSend = (picked: string[] = []) => {
 		const t = textRef.current.trim();
 		const files = attachments.files.map((f) => f.attachment);
 		// A steer of the running turn is text only.
@@ -361,7 +395,13 @@ export function Chat({
 		const drafts = attachments.files;
 		editText("");
 		attachments.clear();
-		void send({ type: sideOpen ? "side" : "text", text: t, ...(files.length > 0 ? { attachments: files } : {}) }).then((sent) => {
+		// A question about the opener or a question from earlier leaves it
+		// open, like a side question.
+		const posed = pending?.appPosed;
+		const about =
+			posed?.kind === "opener" ? { opener: posed.ref } : posed?.kind === "review" ? { reviewOf: posed.ref, ...(picked.length > 0 ? { picked } : {}) } : null;
+		const input = about ? ({ type: "text", text: t, about } as const) : ({ type: sideOpen ? "side" : "text", text: t } as const);
+		void send({ ...input, ...(files.length > 0 ? { attachments: files } : {}) }).then((sent) => {
 			if (sent) return;
 			editText(restoreUnsent(t, textRef.current));
 			attachments.restore(drafts);
@@ -379,11 +419,15 @@ export function Chat({
 		const files = answerTakesFiles(pending.tool) ? attachments.files : [];
 		editText("");
 		if (files.length > 0) attachments.clear();
-		void submitAnswer(
-			pending.toolCallId,
-			reading ? { ...output, readingThinking: reading } : output,
-			files.map((f) => f.attachment),
-		).then((sent) => {
+		const answer = reading ? { ...output, readingThinking: reading } : output;
+		const posed = pending.appPosed;
+		const sending =
+			posed?.kind === "review"
+				? answerReview(answer)
+				: posed
+					? send({ type: "opener-answer", topicDoneCallId: posed.ref, answer })
+					: submitAnswer(pending.toolCallId, answer, files.map((f) => f.attachment));
+		void sending.then((sent) => {
 			if (sent) return;
 			if (typed.trim()) editText(restoreUnsent(typed, textRef.current));
 			if (files.length > 0) attachments.restore(files);
@@ -420,6 +464,21 @@ export function Chat({
 	const practice = useMemo(() => (kind === "teach" ? null : practiceProgress(messages, activeProblem !== null)), [kind, messages, activeProblem]);
 	const practiceKey = practice ? JSON.stringify(practice) : "";
 	const stablePractice = useMemo(() => practice, [practiceKey]);
+	// Each Study topic's page mark; stable while none changed.
+	const firstTopic = planTree?.nodes[0]?.id ?? null;
+	const freshPageMarks = useMemo(() => (kind === "study" ? topicPageMarks(topicParts(nativeMessages, firstTopic)) : NO_PAGES), [kind, nativeMessages, firstTopic]);
+	const pageMarksKey = JSON.stringify([...freshPageMarks]);
+	const pageMarks = useMemo(() => freshPageMarks, [pageMarksKey]);
+	const lessonStop = useLessonStop({
+		nativeMessages,
+		kind,
+		tree: planTree,
+		problems: problems?.problems ?? null,
+		deadlineId,
+		keepGoing,
+		scopeRef: sessionFindScopeRef,
+		scrollContextRef,
+	});
 
 	// Scroll the lesson to a card in it.
 	const scrollToCard = useCallback((selector: string) => {
@@ -442,8 +501,9 @@ export function Chat({
 				if (busyRef.current) void steer(t);
 				else void send({ type: "text", text: t });
 			},
+			dropKept,
 		}),
-		[chatId, send, steer, sendBlocked],
+		[chatId, send, steer, sendBlocked, dropKept],
 	);
 
 	// The error notice's Try again: send again what didn't go through, run a
@@ -495,87 +555,95 @@ export function Chat({
 								scopeRef={sessionFindScopeRef}
 								scrollContextRef={scrollContextRef}
 							/>
-							<div
-								ref={sessionFindScopeRef}
-								data-dock={sheetOpen ? "" : undefined}
-								className="lh-dots lh-lesson-body relative min-h-0 flex-1"
-								style={{ "--lh-turn-w": `${columnWidth}px` } as React.CSSProperties}
-							>
-								<Pane className="@container/reading flex min-h-0 min-w-0 flex-col [grid-area:reading]">
-									<div className="shrink-0 px-14 pt-[26px] pb-3 empty:hidden @max-[640px]/reading:px-7">
-										<PlanRow kind={kind} spaceId={spaceId} stepBar={stepBar} homework={planHomework} practice={stablePractice} onJump={jumpToAnswer} onOpenPlan={openPlan} />
-									</div>
-									<ReadingPane
-										spaceId={spaceId}
-										messages={messages}
-										phases={phases}
-										status={status}
-										busy={busy}
-										turnInFlight={turnInFlight}
-										waitingForAgent={waitingForAgent}
-										arrivalsLive={arrivalsLive}
-										arrive={arrive}
-										onOpenPlan={openPlan}
-										scrollContextRef={scrollContextRef}
-									/>
-								</Pane>
-								{spaceId && sheetOpen && (
-									<div className="flex min-h-0 [grid-area:dock]">
-										<SheetDock
+							<div className="min-h-0 flex-1">
+								<LessonWorkFrame chatId={chatId}>
+									<div
+										ref={sessionFindScopeRef}
+										data-dock={sheetOpen ? "" : undefined}
+										className="lh-dots lh-lesson-body relative h-full"
+										style={{ "--lh-turn-w": `${columnWidth}px` } as React.CSSProperties}
+									>
+										<Pane className="@container/reading flex min-h-0 min-w-0 flex-col [grid-area:reading]">
+											<div className="shrink-0 px-14 pt-[26px] pb-3 empty:hidden @max-[640px]/reading:px-7">
+												<PlanRow kind={kind} spaceId={spaceId} stepBar={stepBar} stop={lessonStop.stop} homework={planHomework} practice={stablePractice} onJump={jumpToAnswer} onOpenPlan={openPlan} />
+											</div>
+											<ReadingPane
+												spaceId={spaceId}
+												messages={messages}
+												phases={phases}
+												status={status}
+												busy={busy}
+												turnInFlight={turnInFlight}
+												waitingForAgent={waitingForAgent}
+												arrivalsLive={arrivalsLive}
+												pageMarks={pageMarks}
+												arrive={arrive}
+												onOpenPlan={openPlan}
+												scrollContextRef={scrollContextRef}
+											/>
+										</Pane>
+										{spaceId && sheetOpen && (
+											<div className="flex min-h-0 [grid-area:dock]">
+												<SheetDock
+													spaceId={spaceId}
+													sessionDeadlineId={deadlineId}
+													picked={sheet.state.deadlineId}
+													onPick={(id) => sheet.update({ deadlineId: id })}
+													onClose={() => sheet.update({ open: false })}
+												/>
+											</div>
+										)}
+										<TeacherColumn
+											// Remounts once the saved drafts are read, so the question starts from them.
+											key={draftsLoaded ? "drafts" : "loading"}
 											spaceId={spaceId}
-											sessionDeadlineId={deadlineId}
-											picked={sheet.state.deadlineId}
-											onPick={(id) => sheet.update({ deadlineId: id })}
-											onClose={() => sheet.update({ open: false })}
+											width={columnWidth}
+											onWidth={setColumnWidth}
+											pending={pending}
+											requiresReveal={requiresReveal}
+											noAgent={noAgent}
+											onReveal={revealCheck}
+											initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}
+											onSaveQuestionDraft={(form) => {
+												if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
+											}}
+											onSubmitAnswer={onSubmitAnswer}
+											onSkipQuestion={() => setAbortAsk("question")}
+											reviewRefused={reviewRefused}
+											problem={problem}
+											onDiscardProblem={() => setAbortAsk("problem")}
+											stop={lessonStop.card}
+											busy={busy}
+											waitingForAgent={waitingForAgent}
+											onStop={abortInFlightTurn}
+											next={nextReady ? (kind === "study" ? "Continue" : "Next problem") : undefined}
+											onNext={sendNext}
+											value={text}
+											onChange={editText}
+											onSend={onSend}
+											queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+											attachments={attachments}
+											stuck={stuck && stuckMinutes !== null ? { minutes: stuckMinutes, label: stuck.type === "text" ? "Stop and send again?" : "Stop and try again?", onStop: stopAndRetry } : null}
+											error={error && { text: lessonError(error.message).text, detail: error.message, onRetry: retry }}
+											stats={<StatsBar turns={turns} contextTokens={contextTokens} summarizeAt={summarizeAt} pricing={pricing} />}
 										/>
-									</div>
-								)}
-								<TeacherColumn
-									// Remounts once the saved drafts are read, so the question starts from them.
-									key={draftsLoaded ? "drafts" : "loading"}
-									spaceId={spaceId}
-									width={columnWidth}
-									onWidth={setColumnWidth}
-									pending={pending}
-									requiresReveal={requiresReveal}
-									onReveal={revealCheck}
-									initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}
-									onSaveQuestionDraft={(form) => {
-										if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
-									}}
-									onSubmitAnswer={onSubmitAnswer}
-									onSkipQuestion={() => setAbortAsk("question")}
-									problem={problem}
-									onDiscardProblem={() => setAbortAsk("problem")}
-									busy={busy}
-									waitingForAgent={waitingForAgent}
-									onStop={abortInFlightTurn}
-									next={nextReady ? (kind === "study" ? "Continue" : "Next problem") : undefined}
-									onNext={sendNext}
-									value={text}
-									onChange={editText}
-									onSend={onSend}
-									queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-									attachments={attachments}
-									stuck={stuck && stuckMinutes !== null ? { minutes: stuckMinutes, label: stuck.type === "text" ? "Stop and send again?" : "Stop and try again?", onStop: stopAndRetry } : null}
-									error={error && { text: lessonError(error.message).text, detail: error.message, onRetry: retry }}
-									stats={<StatsBar turns={turns} contextTokens={contextTokens} summarizeAt={summarizeAt} pricing={pricing} />}
-								/>
 
-								{/* The session-scoped focuses: absolute over the lesson area, below
-								    the lesson's bar; each fades out through usePresence. */}
-								{mermaidPresence.mounted && lastMermaidRef.current !== null && (
-									<div className={cn("absolute inset-0 z-40", mermaidPresence.state === "closed" && "lh-fade")} data-state={mermaidPresence.state}>
-										<MermaidOverlay chart={lastMermaidRef.current} onClose={() => setMermaidFocus(null)} />
+										{/* The session-scoped focuses: absolute over the lesson area, below
+										    the lesson's bar; each fades out through usePresence. */}
+										{mermaidPresence.mounted && lastMermaidRef.current !== null && (
+											<div className={cn("absolute inset-0 z-40", mermaidPresence.state === "closed" && "lh-fade")} data-state={mermaidPresence.state}>
+												<MermaidOverlay chart={lastMermaidRef.current} onClose={() => setMermaidFocus(null)} />
+											</div>
+										)}
+										{figurePresence.mounted && lastFigureRef.current !== null && (
+											<div className={cn("absolute inset-0 z-40", figurePresence.state === "closed" && "lh-fade")} data-state={figurePresence.state}>
+												<MermaidOverlay svg={lastFigureRef.current.svg} inverted={lastFigureRef.current.inverted} onClose={() => setFigureFocus(null)} />
+											</div>
+										)}
+										{planPresence.mounted && <PlanPopup tree={planTree} messages={messages} onClose={() => setPlanOpen(false)} onJump={jumpToAnswer} state={planPresence.state} />}
+										<AbortTurnDialog mode={abortAsk} onClose={() => setAbortAsk(null)} onConfirm={confirmAbort} busy={busy && pending?.appPosed?.kind !== "review"} />
 									</div>
-								)}
-								{figurePresence.mounted && lastFigureRef.current !== null && (
-									<div className={cn("absolute inset-0 z-40", figurePresence.state === "closed" && "lh-fade")} data-state={figurePresence.state}>
-										<MermaidOverlay svg={lastFigureRef.current.svg} inverted={lastFigureRef.current.inverted} onClose={() => setFigureFocus(null)} />
-									</div>
-								)}
-								{planPresence.mounted && <PlanPopup tree={planTree} messages={messages} onClose={() => setPlanOpen(false)} onJump={jumpToAnswer} state={planPresence.state} />}
-								<AbortTurnDialog mode={abortAsk} onClose={() => setAbortAsk(null)} onConfirm={confirmAbort} busy={busy} />
+								</LessonWorkFrame>
 							</div>
 						</div>
 					</LessonStepsContext.Provider>
