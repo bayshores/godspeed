@@ -122,8 +122,27 @@ pub fn copied_file_problem(name: &str, bytes: &[u8]) -> Option<String> {
 	Some(format!("{clean}: unsupported file type. Supported: {}, and plain text with no extension. Google Docs need saving as PDF or Word first.", supported.join(" ")))
 }
 
-/// Copies a file into the space (the "Add files…" button, MCP add_space_file).
+/// Copies a file into the space (the "Add files…" button, MCP add_space_file with a path).
 pub fn add_copied_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: &str) -> SpaceOutcome<Json> {
+	add_file(app, space_id, name, bytes, kind, false)
+}
+
+/// A file the agent writes from text (add_space_file with name and text, import_notes), marked
+/// `written`: a later write by that name replaces only such a file and keeps its id, and the
+/// learner's own file by that name is never written over. Ok holds the file and whether it was
+/// replaced; Err is the words for the agent.
+pub fn write_agent_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: &str) -> Result<(Json, bool), String> {
+	let record = app.stores.spaces.get_space(space_id);
+	let same = record.as_ref().and_then(|r| r["files"].as_arr()?.iter().find(|f| str_of(f, "name") == name).cloned());
+	let written = match same {
+		Some(file) if file["written"] == Json::Bool(true) => replace_copied_file(app, space_id, str_of(&file, "id"), bytes, kind).map(|f| (f, true)),
+		Some(_) => return Err(format!("This space already has a file named {name} that this tool can't replace. Pick another name, or ask the learner to remove the old one.")),
+		None => add_file(app, space_id, name, bytes, kind, true).map(|f| (f, false)),
+	};
+	written.map_err(|failure| failure.error)
+}
+
+fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: &str, written: bool) -> SpaceOutcome<Json> {
 	// Held from the check to the list entry: a space deleted in between would leave the copy in a
 	// folder nothing lists.
 	let _held = app.locks.lock(LockKey::Space(space_id));
@@ -150,6 +169,9 @@ pub fn add_copied_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8],
 	file.insert("contentFp", "");
 	file.insert("status", "pending");
 	file.insert("addedAt", time::iso_now());
+	if written {
+		file.insert("written", true);
+	}
 	let file = Json::Obj(file);
 	let added = file.clone();
 	mutate_files(app, space_id, move |mut files| {

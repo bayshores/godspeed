@@ -3,7 +3,7 @@ import { useActivity } from "@/frontend/components/activity-dock";
 import { useMinute } from "@/frontend/components/countdown";
 import { useSpaceRecord } from "@/frontend/components/files/space-files-api";
 import { useSpaces } from "@/frontend/components/space-context";
-import { OpenAgentAction } from "./open-agent-action";
+import { StartAgentAction } from "./start-agent-action";
 import { useWorker } from "./use-worker";
 import { WorkFrame, type Frame } from "./work-frame";
 import { spaceFrame, workState } from "./work-model";
@@ -11,9 +11,9 @@ import { spaceFrame, workState } from "./work-model";
 /**
  * The work frame around every tab of a space: while its files are read or
  * its facts are grouped into topics, then what the round read until it is
- * closed (or a day passed).
+ * closed (or a day passed). `wide`: the tab's page is the wide one.
  */
-export function SpaceWorkFrame({ children }: { children: ReactNode }) {
+export function SpaceWorkFrame({ wide = false, children }: { wide?: boolean; children: ReactNode }) {
 	const { active } = useSpaces();
 	const { record } = useSpaceRecord(active);
 	const nowMs = useMinute();
@@ -36,7 +36,7 @@ export function SpaceWorkFrame({ children }: { children: ReactNode }) {
 				...spaceFrame(state, worker ?? teacher),
 				actions:
 					state.kind === "waiting" ? (
-						<OpenAgentAction />
+						<StartAgentAction />
 					) : state.kind === "done" ? (
 						<button type="button" data-testid="work-frame-close" onClick={close} className="lh-btn lh-btn-quiet h-7 shrink-0 text-ink">
 							Close
@@ -46,7 +46,7 @@ export function SpaceWorkFrame({ children }: { children: ReactNode }) {
 		}
 	}
 	return (
-		<WorkFrame frame={frame} column>
+		<WorkFrame frame={frame} column={wide ? "wide" : "page"}>
 			{children}
 		</WorkFrame>
 	);

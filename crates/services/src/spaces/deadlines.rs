@@ -9,8 +9,11 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 use gs_store::spaces::SpaceError;
 
+use super::files::file_in;
+use super::space_card::space_file_path;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
+use crate::mocks::mocks::remove_deadline_mocks;
 
 fn deadline_failure(err: SpaceError) -> SpaceFailure {
 	match err {
@@ -40,7 +43,8 @@ pub fn update_space_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, 
 	app.stores.spaces.update_deadline(space_id, deadline_id, patch).map_err(deadline_failure)
 }
 
-pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> SpaceOutcome<()> {
+/// Removes a deadline with its cheat sheet and its mocks; how many mocks went with it.
+pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> SpaceOutcome<usize> {
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return no_space();
 	}
@@ -49,15 +53,27 @@ pub fn remove_space_deadline(app: &App, space_id: &str, deadline_id: &str) -> Sp
 		Ok(false) => return fail(404, "deadline_not_found", format!("No deadline \"{deadline_id}\" in this space")),
 		Err(err) => return Err(SpaceFailure::thrown(err)),
 	}
-	app.stores.cheat_sheets.remove_cheat_sheet(space_id, deadline_id).map_err(SpaceFailure::thrown)
+	app.stores.cheat_sheets.remove_cheat_sheet(space_id, deadline_id).map_err(SpaceFailure::thrown)?;
+	remove_deadline_mocks(app, space_id, deadline_id).map_err(SpaceFailure::thrown)
 }
 
-/// The deadlines `keep` picks from every space that is not archived, soonest due first, each with
+/// What a deadline's "What it's like" file says: `{fileId, name, text}`, or None when it has no
+/// such file or the file can't be read as text or is empty. A mock can be written from it only
+/// then, and only then does the window show it.
+pub fn deadline_about(app: &App, space_id: &str, deadline_id: &str) -> Option<Json> {
+	let record = app.stores.spaces.get_space(space_id)?;
+	let deadline = record["deadlines"].as_arr()?.iter().find(|d| d["id"].as_str() == Some(deadline_id))?;
+	let file = file_in(&record, deadline["aboutFileId"].as_str()?)?;
+	let text = std::fs::read_to_string(space_file_path(app, &record, file)?).ok().filter(|t| !t.trim().is_empty())?;
+	Some(json!({ "fileId": file["id"], "name": file["name"], "text": text }))
+}
+
+/// The deadlines `keep` picks from every space that is not closed, soonest due first, each with
 /// its space id and name.
 fn deadlines_where(app: &App, keep: impl Fn(&Json) -> bool) -> Vec<Json> {
 	let mut out = Vec::new();
 	for record in app.stores.spaces.list_space_records() {
-		if record["archived"].truthy() {
+		if record["closed"].truthy() {
 			continue;
 		}
 		for d in record["deadlines"].as_arr().into_iter().flatten() {
@@ -119,7 +135,7 @@ mod tests {
 		assert_eq!(names(done_today.clone()), ["Quiz 2"]);
 		assert_eq!(done_today[0]["spaceName"].as_str(), Some("Algebra"));
 		assert!(list_deadlines_done_on(&app, "2000-01-01").is_empty());
-		app.stores.spaces.update_space(id, &json!({ "archived": true })).unwrap();
+		app.stores.spaces.update_space(id, &json!({ "closed": true })).unwrap();
 		assert!(list_deadlines_done_on(&app, &today).is_empty() && list_open_deadlines(&app).is_empty());
 	}
 }

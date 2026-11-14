@@ -3,18 +3,18 @@ import { useNavigate } from "react-router";
 import { lessonStop, type ChatAttachment, type DeadlineProgress, type GraphContextPick, type LhMessage } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
 import { holdStartFiles } from "@/frontend/components/lesson/start-files";
+import { useTerminals } from "@/frontend/components/terminal/use-terminals";
 
 const LESSON_START_FAILED = "Couldn't start the lesson. Try again.";
 
 /** What a start sends POST /api/chats: a typed topic (its title and any
- *  facts picked for it), some space topics, topics of a prep's sheet, one
- *  question of a mock, or a deadline. On picked
+ *  facts picked for it), some space topics, one question of a mock, or a
+ *  deadline. On picked
  *  facts with no title, topics or a deadline the server picks the
  *  session's topics and writes its title. */
 type StartBody =
 	| { title: string; graphContext?: { propositions: readonly GraphContextPick[] } }
 	| { topicIds: readonly string[] }
-	| { prepTopicIds: readonly string[] }
 	| { mockQuestion: { mockId: string; questionId: string } }
 	| { deadlineId: string; homework?: true };
 
@@ -22,7 +22,8 @@ type StartBody =
  * Every Study start (the start page, its suggestions, a deadline, the
  * Graph, the Overview) goes through here, in the active space. The lesson
  * runs on the outside agent; with no agent connected it waits in the agent
- * queue (the lesson shows "Waiting for your agent"). The session's title,
+ * queue (the lesson shows "Waiting for your agent") and, in the desktop
+ * app, starts the agent last started there (TerminalsApi.wake). The session's title,
  * as the server returns it, is its first message, with any pictures and
  * PDFs added to the topic. A start that fails sets `error` for the screen
  * to show.
@@ -32,6 +33,7 @@ export function useLessonStart() {
 	const { active } = useSpaces();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const wake = useTerminals()?.wake;
 
 	const post = useCallback(
 		async (body: StartBody, files: readonly ChatAttachment[] = [], spaceId = active) => {
@@ -47,13 +49,14 @@ export function useLessonStart() {
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const { id, title } = (await res.json()) as { id: string; title: string };
 				holdStartFiles(id, files);
+				wake?.();
 				navigate(`/chat/${id}?prompt=${encodeURIComponent(title)}`);
 			} catch {
 				setBusy(false);
 				setError(LESSON_START_FAILED);
 			}
 		},
-		[busy, active, navigate],
+		[busy, active, navigate, wake],
 	);
 
 	/** Study a typed topic, with any facts picked for it and any files added,
@@ -74,9 +77,6 @@ export function useLessonStart() {
 		},
 		[post],
 	);
-
-	/** Study topics of a prep's sheet; none = the ones that most need work. */
-	const studyPrep = useCallback((prepTopicIds: readonly string[], spaceId?: string) => post({ prepTopicIds }, [], spaceId), [post]);
 
 	/** Go over one question of a graded mock. */
 	const goOverMock = useCallback((mockId: string, questionId: string, spaceId: string) => post({ mockQuestion: { mockId, questionId } }, [], spaceId), [post]);
@@ -133,7 +133,6 @@ export function useLessonStart() {
 	return {
 		start,
 		studyTopics,
-		studyPrep,
 		goOverMock,
 		studyDeadline,
 		continueStopped,

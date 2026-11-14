@@ -21,7 +21,7 @@ export function lessonDraftKey(chatId: string): string {
 function formEmpty(f: QuestionFormDraft | undefined): boolean {
 	if (!f) return true;
 	const s = f.selection;
-	return s.selected.size === 0 && !s.otherSelected && !s.dontKnow && !f.other.trim() && !f.code?.trim() && f.confidenceIndex === undefined;
+	return s.selected.size === 0 && !s.dontKnow && !f.code?.trim() && f.confidenceIndex === undefined;
 }
 
 function questionEmpty(q: QuestionDraft): boolean {
@@ -93,8 +93,7 @@ function parseForm(v: unknown): QuestionFormDraft | undefined {
 	const sel = v.selection;
 	const selected = Array.isArray(sel.selected) ? sel.selected.filter((i): i is number => Number.isInteger(i)) : [];
 	return {
-		selection: { selected: new Set(selected), otherSelected: sel.otherSelected === true, dontKnow: sel.dontKnow === true },
-		other: str(v.other),
+		selection: { selected: new Set(selected), dontKnow: sel.dontKnow === true },
 		...(Number.isInteger(v.confidenceIndex) ? { confidenceIndex: v.confidenceIndex as number } : {}),
 		...(typeof v.code === "string" ? { code: v.code } : {}),
 	};
@@ -111,11 +110,14 @@ export function parseLessonDraft(raw: string | null): LessonDraft {
 	}
 	if (!isRecord(v)) return EMPTY_LESSON_DRAFT;
 	const questions: Record<string, QuestionDraft> = {};
+	// Older drafts kept an ask's own answer in a field of its own; it now goes in the box.
+	const box = [str(v.composer)];
 	for (const [id, q] of Object.entries(isRecord(v.questions) ? v.questions : {})) {
 		if (!isRecord(q)) continue;
 		const form = parseForm(q.form);
+		if (isRecord(q.form)) box.push(str(q.form.other));
 		const draft: QuestionDraft = { ...(form ? { form } : {}), ...(typeof q.readingThinking === "string" ? { readingThinking: q.readingThinking } : {}) };
 		if (!questionEmpty(draft)) questions[id] = draft;
 	}
-	return { composer: str(v.composer), questions };
+	return { composer: box.filter((t) => t.trim()).join("\n\n"), questions };
 }

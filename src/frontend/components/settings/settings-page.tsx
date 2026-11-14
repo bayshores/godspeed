@@ -17,15 +17,14 @@ import { notifySettingsSaved } from "@/frontend/components/settings-signal";
 import { useServerEvent } from "@/frontend/components/server-events";
 import { cn } from "@/frontend/lib/utils";
 import { AppearanceSection } from "./appearance-section.tsx";
-import { KeyboardSection } from "./keyboard-section.tsx";
-import { CONNECTION_SECTION_HINT, ConnectionSection } from "./connection-section.tsx";
+import { ConnectionSection, connectionHint } from "./connection-section.tsx";
+import { useTerminals } from "@/frontend/components/terminal/use-terminals";
 
 /** The tabs. A section's hint is the quiet line under it. */
 const SECTIONS = [
-	{ id: "connection", label: "Connection", hint: CONNECTION_SECTION_HINT },
+	{ id: "connection", label: "Connection", hint: connectionHint },
 	{ id: "teaching", label: "Teaching" },
 	{ id: "appearance", label: "Appearance" },
-	{ id: "keyboard", label: "Keyboard" },
 	{ id: "general", label: "General" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -78,6 +77,7 @@ export function SettingsPage({ section }: { section?: string }) {
 	// Teaching's full instructions fill the page, heading and tabs included.
 	const [fullPage, setFullPage] = useState(false);
 	const current = SECTIONS.find((s) => s.id === active) ?? SECTIONS[0];
+	const desktop = !!useTerminals()?.available;
 	// A link to another section while the page is open changes
 	// initialSection under our feet — follow it.
 	useEffect(() => {
@@ -116,7 +116,7 @@ export function SettingsPage({ section }: { section?: string }) {
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "appearance" | "graph" | "compaction",
+			section: "general" | "agent" | "appearance" | "graph",
 			body: object,
 		) => {
 			setError(null);
@@ -209,6 +209,7 @@ export function SettingsPage({ section }: { section?: string }) {
 									<TeachingSection
 										agent={record.agent}
 										graph={record.graph}
+										onGraphChange={(next) => void write("graph", next)}
 										teacherName={record.general?.teacherName || DEFAULT_TEACHER_NAME}
 										onSectionChange={(next) => void write("agent", next)}
 										onFullPage={setFullPage}
@@ -220,18 +221,11 @@ export function SettingsPage({ section }: { section?: string }) {
 									<AppearanceSection appearance={record.appearance} onSectionChange={(next) => void write("appearance", next)} />
 								</SettingsSection>
 							)}
-							{active === "keyboard" && (
-								<SettingsSection title="Keyboard" testid="section-keyboard">
-									<KeyboardSection />
-								</SettingsSection>
-							)}
 							{active === "general" && (
 								<SettingsSection title="General" testid="section-general">
 									<GeneralSection
 										record={record}
 										onGeneralChange={(next) => void write("general", next)}
-										onCompactionChange={(next) => void write("compaction", next)}
-										onGraphChange={(next) => void write("graph", next)}
 									/>
 								</SettingsSection>
 							)}
@@ -239,7 +233,7 @@ export function SettingsPage({ section }: { section?: string }) {
 					)}
 					{"hint" in current && (
 						<p data-testid="settings-hint" className="pt-6 text-sm text-ink-2">
-							{current.hint}
+							{current.hint(desktop)}
 						</p>
 					)}
 				</div>

@@ -38,8 +38,8 @@ describe("the work frame of a space", () => {
 	it("no agent: the files wait", () => {
 		const state = workState({ ...base, working: false, files: [file("a", "pending"), file("b", "pending")], work: undefined });
 		assert.deepEqual(state, { kind: "waiting", left: 2 });
-		assert.deepEqual(spaceFrame(state!, "Teacher"), { state: "waiting", text: "2 files are waiting. Open your agent to read them.", count: null });
-		assert.equal(spaceFrame({ kind: "waiting", left: 1 }, "Teacher").text, "1 file is waiting. Open your agent to read it.");
+		assert.deepEqual(spaceFrame(state!, "Teacher"), { state: "waiting", text: "2 files are waiting. Start your agent to read them.", count: null });
+		assert.equal(spaceFrame({ kind: "waiting", left: 1 }, "Teacher").text, "1 file is waiting. Start your agent to read it.");
 	});
 
 	it("reading: how many of the round's files are finished", () => {
@@ -82,17 +82,18 @@ describe("the work frame of a space", () => {
 describe("the work frame of a page one job works on", () => {
 	it("says who and what, or that it waits", () => {
 		assert.deepEqual(jobFrame("Helper", "making your sheet"), { state: "working", text: "Helper is working on this page", count: "making your sheet" });
-		assert.deepEqual(jobFrame(null, "making your sheet"), { state: "waiting", text: "This page is waiting. Open your agent to carry on.", count: null });
+		assert.deepEqual(jobFrame(null, "making your sheet"), { state: "waiting", text: "This page is waiting. Start your agent to carry on.", count: null });
 	});
 });
 
 describe("elsewhere", () => {
-	const space = (over: Partial<SpaceSummary>): SpaceSummary => ({ id: "spc_ml", name: "Machine Learning", description: "", createdAt: "", updatedAt: "", archived: false, fileCount: 18, color: 1, filesLeft: 0, ...over });
+	const space = (over: Partial<SpaceSummary>): SpaceSummary => ({ id: "spc_ml", name: "Machine Learning", description: "", createdAt: "", updatedAt: "", closed: false, fileCount: 18, color: 1, filesLeft: 0, ...over });
 
 	it("Today names the space and how many files are left", () => {
-		assert.equal(todayWorkLine(space({ filesLeft: 15, building: true }), "Helper"), "Helper is building Machine Learning. 15 left.");
-		assert.equal(todayWorkLine(space({ filesLeft: 2 }), "Teacher"), "Teacher is reading new files in Machine Learning. 2 left.");
-		assert.equal(todayWorkLine(space({ filesLeft: 18, building: true }), null), "18 files in Machine Learning are waiting for your agent");
+		assert.equal(todayWorkLine(space({ filesLeft: 15, building: true }), "Helper"), "Helper is building it, 15 left");
+		assert.equal(todayWorkLine(space({ filesLeft: 2 }), "Teacher"), "Teacher is reading new files, 2 left");
+		assert.equal(todayWorkLine(space({ filesLeft: 18, building: true }), null), "18 files are waiting for your agent");
+		assert.equal(todayWorkLine(space({ filesLeft: 1 }), null), "1 file is waiting for your agent");
 		assert.equal(todayWorkLine(space({}), "Teacher"), null);
 	});
 
@@ -101,10 +102,10 @@ describe("elsewhere", () => {
 		assert.equal(tabWorkTag(space({})), null);
 	});
 
-	it("files progress adds up the spaces being read and skips archived and finished ones", () => {
+	it("files progress adds up the spaces being read and skips closed and finished ones", () => {
 		const reading = space({ filesLeft: 11, filesRead: 6 });
 		const unread = space({ filesLeft: 2 });
-		const progress = filesProgress([reading, unread, space({ filesLeft: 4, archived: true }), space({})]);
+		const progress = filesProgress([reading, unread, space({ filesLeft: 4, closed: true }), space({})]);
 		assert.deepEqual(progress, { live: [reading, unread], read: 6, left: 13 });
 		assert.deepEqual(filesProgress([]), { live: [], read: 0, left: 0 });
 		assert.equal(files(1), "1 file");
@@ -112,7 +113,7 @@ describe("elsewhere", () => {
 	});
 
 	it("the top bar chip counts the files of every space being read, else the jobs", () => {
-		const spaces = [space({ filesLeft: 11, filesRead: 6 }), space({ filesLeft: 2 }), space({ filesLeft: 4, archived: true })];
+		const spaces = [space({ filesLeft: 11, filesRead: 6 }), space({ filesLeft: 2 }), space({ filesLeft: 4, closed: true })];
 		assert.equal(workChip({ worker: "Helper", spaces, jobs: 3 }), "Helper, 6 of 19 files");
 		assert.equal(workChip({ worker: "Marco", spaces: [space({})], jobs: 1 }), "Marco, 1 job");
 		assert.equal(workChip({ worker: "Marco", spaces: [space({})], jobs: 2 }), "Marco, 2 jobs");

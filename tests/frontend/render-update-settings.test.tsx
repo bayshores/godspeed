@@ -103,8 +103,8 @@ describe("General update rows", () => {
 
 	it("unpackaged/unavailable updater shows the version-only surface", async () => {
 		const b = bridge(state({ status: "disabled" })); const host = await mount(<UpdateSettings {...props} />);
-		assert.ok(q(host, "row-version")); assert.equal(q(host, "update-check"), null);
-		assert.equal(q(host, "row-auto-update"), null); assert.equal(b.calls.check, 0);
+		assert.ok(q(host, "row-version")); assert.ok(q(host, "update-check") === null);
+		assert.ok(q(host, "row-auto-update") === null); assert.equal(b.calls.check, 0);
 	});
 
 	it("idle shows two rows and clear consequences; opening Settings never checks", async () => {
@@ -113,7 +113,7 @@ describe("General update rows", () => {
 		assert.deepEqual([...host.children].map(el => el.getAttribute("data-testid")), ["row-version", "row-auto-update"]);
 		assert.ok(q(host, "row-version")!.contains(q(host, "update-check")));
 		assert.ok(host.textContent!.includes(MANUAL_UPDATE_HINT)); assert.ok(host.textContent!.includes(AUTO_UPDATE_HINT));
-		assert.equal(q(host, "update-status"), null); assert.equal(b.calls.check, 0);
+		assert.ok(q(host, "update-status") === null); assert.equal(b.calls.check, 0);
 		await click(q(host, "toggle-auto-update")); assert.deepEqual(seen, [false]);
 		await click(q(host, "update-check")); assert.equal(b.calls.check, 1);
 	});
@@ -134,7 +134,7 @@ describe("General update rows", () => {
 		assert.equal(q(host, "update-status")!.textContent, "Downloading version 0.3.8…");
 		assert.equal((q(host, "update-check") as HTMLButtonElement).disabled, true);
 		await b.push(state({ status: "downloaded", version: "0.3.8", revision: 3 }));
-		assert.equal(q(host, "update-check"), null); assert.ok(q(host, "update-status")!.textContent!.includes("quit the app"));
+		assert.ok(q(host, "update-check") === null); assert.ok(q(host, "update-status")!.textContent!.includes("quit the app"));
 		assert.equal(q(host, "update-restart")!.textContent, "Restart now", "the same words as the update pop-up");
 		await click(q(host, "update-restart")); assert.equal(b.calls.install, 1);
 	});
@@ -158,7 +158,7 @@ describe("General update rows", () => {
 
 	it("late Settings and banner subscribers recover the staged update without an event", async () => {
 		const b = bridge(state({ status: "downloaded", version: "0.3.8", revision: 5 }));
-		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner /></>);
+		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner teacherName="Ada" /></>);
 		assert.ok(q(host, "update-restart")); assert.ok(q(host, "update-banner"));
 		assert.ok(q(host, "update-banner")!.textContent!.includes("0.3.8"));
 		await click(q(host, "update-restart-now")); assert.equal(b.calls.install, 1);
@@ -167,7 +167,7 @@ describe("General update rows", () => {
 
 	it("a delayed older snapshot cannot overwrite a newer push in Settings or the banner", async () => {
 		const snapshot = deferred<UpdateState>(); const b = bridge(state(), snapshot.promise);
-		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner /></>);
+		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner teacherName="Ada" /></>);
 		await b.push(state({ status: "downloaded", version: "0.3.8", revision: 4 }));
 		await act(async () => { snapshot.resolve(state({ status: "checking", revision: 3 })); });
 		assert.ok(q(host, "update-restart")); assert.ok(q(host, "update-banner"));

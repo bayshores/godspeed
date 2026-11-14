@@ -181,6 +181,8 @@ fn space_tool_text_matches_node() {
 		("signature", &a.signature),
 		("icon", &a.icon),
 		("filePath", a.file_path),
+		("fileName", a.file_name),
+		("fileText", a.file_text),
 		("folderPath", a.folder_path),
 		("fileKind", a.file_kind),
 		("fileIds", a.file_ids),
@@ -192,12 +194,9 @@ fn space_tool_text_matches_node() {
 		("leftOutFiles", a.left_out_files),
 		("source", a.source),
 		("assignmentFile", a.assignment_file),
+		("aboutFile", a.about_file),
+		("aboutFileChange", a.about_file_change),
 		("newTime", a.new_time),
-		("prepDate", a.prep_date),
-		("prepAbout", a.prep_about),
-		("prepMock", a.prep_mock),
-		("addTopics", a.add_topics),
-		("removeTopics", a.remove_topics),
 		("topic", a.topic),
 		("lessonSpace", a.lesson_space),
 	];
@@ -311,7 +310,7 @@ fn briefings_match_node() {
 			.map(|k| BriefingSpace {
 				id: s(&k["id"]).to_owned(),
 				name: s(&k["name"]).to_owned(),
-				archived: k["archived"].as_bool().unwrap(),
+				closed: k["closed"].as_bool().unwrap(),
 				deadlines: list(&k["deadlines"]).to_vec(),
 				missing_setup: strings(&k["missingSetup"]),
 			})

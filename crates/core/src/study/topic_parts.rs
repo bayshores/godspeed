@@ -16,8 +16,9 @@ use super::progress::answer_outcome;
 use super::topic_end::shown_openers;
 use crate::messages::citations::{CiteMark, replace_cite_marks};
 use crate::messages::lesson_markers::KEEP_CHECK;
+use crate::messages::native_messages::{active_problem_of, dangling_question_of};
 use crate::messages::pending::is_question_tool;
-use crate::session::plot::{PLOT_TOOL, Plot, check_plot, option_names_value, short};
+use crate::session::plot::{PLOT_TOOL, Plot, Shape, check_plot, number, option_names_value, short};
 use crate::session::question_core::{coerce_correct_answer, normalize_quiz_type, parse_options_if_string};
 
 /// Every topic the lesson reached, in the order it reached them: `{ nodeId, page }`, where `page`
@@ -34,14 +35,28 @@ pub fn first_topic(tree: Option<&Json>) -> Option<&str> {
 }
 
 /// One reply the learner sees (or a shown opener's lead), in record order: where it sits in the
-/// record, its topic and whether it carries the topic's page, a plot or a kept sentence he saw.
-/// Replies of reads alone are not seen.
+/// record, its topic and whether it carries a plot or a kept sentence he saw. Replies of reads
+/// alone are not seen.
 pub(crate) struct Visit {
 	pub(crate) at: usize,
 	pub(crate) node_id: String,
-	pub(crate) page: bool,
 	pub(crate) plot: bool,
 	pub(crate) keep: bool,
+}
+
+/// The topic a reply not yet stored is on, when it is seen: the topic its calls name, else the
+/// record's.
+pub fn reply_topic(messages: &[Json], first_topic: Option<&str>, reply: &Json) -> Option<String> {
+	walk(messages, first_topic, Some(reply)).1.pop().filter(|v| v.at == messages.len()).map(|v| v.node_id)
+}
+
+/// What a topic's start tells the teacher while the topic has no plot: the [Opener] note, and the
+/// study plan for the first topic.
+pub const NO_PLOT_YET: &str = "No plot yet in this topic. If its idea is a curve, open with `plot`.";
+
+/// Whether the lesson showed a plot on this topic.
+pub fn has_plot(messages: &[Json], first_topic: Option<&str>, node_id: &str) -> bool {
+	visits(messages, first_topic).iter().any(|v| v.plot && v.node_id == node_id)
 }
 
 /// The visits of a lesson, in record order.
@@ -82,7 +97,7 @@ fn walk(messages: &[Json], first_topic: Option<&str>, reply: Option<&Json>) -> (
 		{
 			let lead_of = opener["topicDoneCallId"].clone();
 			let page = first_quoted(opener["lead"].as_str().unwrap_or_default(), Json::Null, lead_of);
-			visits.push(Visit { at: index, node_id: node_id.to_owned(), page: !page.is_null(), plot: false, keep: false });
+			visits.push(Visit { at: index, node_id: node_id.to_owned(), plot: false, keep: false });
 			out.push(json!({ "nodeId": node_id, "page": page }));
 			current = Some(node_id.to_owned());
 			continue;
@@ -99,7 +114,6 @@ fn walk(messages: &[Json], first_topic: Option<&str>, reply: Option<&Json>) -> (
 			out.push(json!({ "nodeId": node_id, "page": null }));
 			out.len() - 1
 		});
-		let mut gave_page = false;
 		if opened.insert(node_id.clone()) {
 			let page = items(&m["content"])
 				.iter()
@@ -110,13 +124,12 @@ fn walk(messages: &[Json], first_topic: Option<&str>, reply: Option<&Json>) -> (
 				&& let Some(parts) = out[at].as_obj_mut()
 			{
 				parts.insert("page", page);
-				gave_page = true;
 			}
 		}
 		if seen {
 			let plot = calls(m).any(|c| c["name"].as_str() == Some(PLOT_TOOL) && !c["id"].as_str().is_some_and(|id| refused.contains(id)));
 			let keep = calls(m).any(|c| c["id"].as_str().is_some_and(|id| kept.contains(id)));
-			visits.push(Visit { at: index, node_id, page: gave_page, plot, keep });
+			visits.push(Visit { at: index, node_id, plot, keep });
 		}
 	}
 	(out, visits)
@@ -150,6 +163,7 @@ fn first_quoted(text: &str, message_id: Json, lead_of: Json) -> Json {
 
 const NO_PLOT: &str = "onPlot: no plot in this reply. Send the plot with it, or the guess alone without onPlot.";
 const WITH_THE_PLOT: &str = "quiz: refused with the plot above. Re-send both, or the guess alone without onPlot.";
+const AFTER_A_KEEP: &str = "plot: send it after one reply with no keep.";
 
 /// What the lesson-parts hook decides for one reply.
 #[derive(Default, Debug, PartialEq)]
@@ -157,18 +171,27 @@ pub struct PartsVerdict {
 	/// Each refused call's id and its whole refusal.
 	pub refused: Vec<(String, String)>,
 	/// The plot that passes with its guess: the plot's call id and `{ toolCallId, value }`, the
-	/// guess's call id and the drawn value it asks about (4 significant figures).
+	/// guess's call id and the drawn value it asks about (4 significant figures), or null for a
+	/// plot sent with no guess while a question is open.
 	pub on_plot: Option<(String, Json)>,
+}
+
+/// Whether a question or problem waits for the learner in the stored record, other than one the
+/// reply itself asks.
+pub fn question_open(stored: &[Json], reply: &Json) -> bool {
+	let own: HashSet<&str> = calls(reply).filter_map(|c| c["id"].as_str()).collect();
+	dangling_question_of(stored).is_some_and(|q| !own.contains(q.tool_call_id.as_str())) || active_problem_of(stored).is_some_and(|p| !own.contains(p.tool_call_id.as_str()))
 }
 
 /// The check on a reply's plot and its guess (`quiz.onPlot`), which pass or are refused as a pair,
 /// whatever order the reply lists them in: one plot and one guess, the guess a prediction whose
-/// right option names the drawn value, one plot a topic, and neither this reply nor the topic's
-/// reply before it carrying a page or a plot. `quiz_call` gives a quiz call's arguments as the quiz
-/// tool takes them, after its own preparation, and whether they pass its checks; a guess that
-/// fails them is left to them. A plot that fails its own checks is refused by its preparation;
-/// this only refuses its guess with it.
-pub fn reply_parts_problems(lesson_messages: &[Json], first_topic: Option<&str>, reply: &Json, quiz_call: &dyn Fn(&Json) -> (Json, bool)) -> PartsVerdict {
+/// right option names the drawn value, one plot a topic, and no kept sentence he saw in the topic's
+/// reply before it. While a question is open (`question_open`), the plot comes with no guess and
+/// no hidden line, and opens at once. `quiz_call` gives a quiz call's arguments as the quiz tool
+/// takes them, after its own preparation, and whether they pass its checks; a guess that fails
+/// them is left to them. A plot that fails its own checks is refused by its preparation; this
+/// only refuses its guess with it.
+pub fn reply_parts_problems(lesson_messages: &[Json], first_topic: Option<&str>, reply: &Json, question_open: bool, quiz_call: &dyn Fn(&Json) -> (Json, bool)) -> PartsVerdict {
 	let id = |c: &Json| c["id"].as_str().unwrap_or_default().to_owned();
 	let plots: Vec<&Json> = calls(reply).filter(|c| c["name"].as_str() == Some(PLOT_TOOL)).collect();
 	// Each guess's call id, its prepared arguments, and whether they pass the quiz's checks.
@@ -190,7 +213,9 @@ pub fn reply_parts_problems(lesson_messages: &[Json], first_topic: Option<&str>,
 	};
 	let checked = check_plot(&plot_call["arguments"]);
 	let mut problems = match guesses.len() {
+		0 if question_open => no_guess_problems(&plot_call["arguments"]),
 		0 => vec!["plot: needs a quiz with onPlot in the same reply.".to_owned()],
+		_ if question_open => vec!["onPlot: a question is already open for him. Send the plot without a guess.".to_owned()],
 		1 => Vec::new(),
 		_ => vec!["plot: one guess per plot; give onPlot to one quiz.".to_owned()],
 	};
@@ -202,6 +227,10 @@ pub fn reply_parts_problems(lesson_messages: &[Json], first_topic: Option<&str>,
 		value = guess_value(plot, args, &mut problems);
 	}
 	problems.extend(spacing_problems(lesson_messages, first_topic, reply));
+	if problems.is_empty() && checked.is_ok() && guesses.is_empty() {
+		verdict.on_plot = Some((id(plot_call), Json::Null));
+		return verdict;
+	}
 	if problems.is_empty()
 		&& let (Ok(_), Some(value), [(guess_id, _, _)]) = (&checked, value, guesses.as_slice())
 	{
@@ -215,16 +244,17 @@ pub fn reply_parts_problems(lesson_messages: &[Json], first_topic: Option<&str>,
 	verdict
 }
 
+/// A plot with no guess opens at once, so it holds no line back.
+fn no_guess_problems(plot: &Json) -> Vec<String> {
+	items(&plot["lines"]).iter().enumerate().filter(|(_, l)| l["hidden"] == Json::Bool(true)).map(|(i, _)| format!("lines[{i}].hidden: needs a guess on the plot. Leave hidden out.")).collect()
+}
+
 fn four_figures(v: f64) -> f64 {
 	format!("{v:.3e}").parse().unwrap_or(v)
 }
 
-/// A number, or a string that reads as one.
-fn number(v: &Json) -> Option<f64> {
-	v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n: &f64| n.is_finite())
-}
-
-/// The guess's own problems; the drawn value it asks about when it names a point on a line.
+/// The guess's own problems; the drawn value it asks about when it names a point on a line. On a
+/// points line, x is one of its measured x values.
 fn guess_value(plot: &Plot, quiz: &Json, problems: &mut Vec<String>) -> Option<f64> {
 	if normalize_quiz_type(&quiz["type"]) != Some("predict") {
 		problems.push("onPlot: the guess on a plot is type \"predict\".".to_owned());
@@ -236,24 +266,50 @@ fn guess_value(plot: &Plot, quiz: &Json, problems: &mut Vec<String>) -> Option<f
 		let lines = plot.lines.iter().map(|l| format!("\"{}\"", l.label)).collect::<Vec<_>>().join(", ");
 		problems.push(format!("onPlot.line: no line \"{label}\"; lines are {lines}."));
 	}
-	let x = number(&on["x"]);
-	match x {
-		None => problems.push("onPlot.x: must be a number.".to_owned()),
-		Some(x) if !plot.x.holds(x) => problems.push(format!("onPlot.x: {} is outside min {} to max {}.", short(x), short(plot.x.min), short(plot.x.max))),
-		_ => {}
-	}
-	let slider = if on["slider"].is_null() { Some(plot.start) } else { number(&on["slider"]) };
-	match slider {
-		None => problems.push("onPlot.slider: must be a number.".to_owned()),
-		Some(s) if !plot.slider.holds(s) => problems.push(format!("onPlot.slider: {} is outside min {} to max {}.", short(s), short(plot.slider.min), short(plot.slider.max))),
-		_ => {}
-	}
+	let points = line.and_then(|i| match &plot.lines[i].shape {
+		Shape::Points(points) => Some(points),
+		Shape::Formula(_) => None,
+	});
+	// The x the guess reads: inside the x range, and on a points line one of its points.
+	let x = match number(&on["x"]) {
+		None => {
+			problems.push("onPlot.x: must be a number.".to_owned());
+			None
+		}
+		Some(x) if !plot.x.holds(x) => {
+			problems.push(format!("onPlot.x: {} is outside min {} to max {}.", short(x), short(plot.x.min), short(plot.x.max)));
+			None
+		}
+		Some(x) if points.is_some_and(|points| !points.iter().any(|p| p.0 == x)) => {
+			let xs = points.into_iter().flatten().map(|p| short(p.0)).collect::<Vec<_>>().join(", ");
+			problems.push(format!("onPlot.x: {label} has no point at {} = {}. Ask at one of its x values: {xs}.", plot.x.name, short(x)));
+			None
+		}
+		x => x,
+	};
+	// The slider value the guess reads, NaN on a plot with none.
+	let slider = match &plot.slider {
+		None if on["slider"].is_null() => Some(f64::NAN),
+		None => {
+			problems.push("onPlot.slider: the plot has no slider. Leave it out.".to_owned());
+			None
+		}
+		Some(slider) => {
+			let s = if on["slider"].is_null() { Some(slider.start) } else { number(&on["slider"]) };
+			match s {
+				None => problems.push("onPlot.slider: must be a number.".to_owned()),
+				Some(s) if !slider.range.holds(s) => problems.push(format!("onPlot.slider: {} is outside min {} to max {}.", short(s), short(slider.range.min), short(slider.range.max))),
+				_ => {}
+			}
+			s.filter(|s| slider.range.holds(*s))
+		}
+	};
 	let (Some(line), Some(x), Some(s)) = (line, x, slider) else { return None };
-	if !plot.x.holds(x) || !plot.slider.holds(s) {
-		return None;
-	}
 	let value = plot.line_value(line, x, s);
-	let at = format!("{} = {}, {} = {}", plot.x.name, short(x), plot.slider.name, short(s));
+	let at = match (&plot.slider, points) {
+		(Some(slider), None) => format!("{} = {}, {} = {}", plot.x.name, short(x), slider.range.name, short(s)),
+		_ => format!("{} = {}", plot.x.name, short(x)),
+	};
 	if !value.is_finite() {
 		problems.push(format!("onPlot: {label} has no value at {at}. Ask about another x."));
 		return None;
@@ -276,8 +332,8 @@ fn guess_value(plot: &Plot, quiz: &Json, problems: &mut Vec<String>) -> Option<f
 	Some(value)
 }
 
-/// One plot a topic, and a plot only after a topic reply with no page, plot or kept sentence, its
-/// own reply carrying no page either. A keep in its own reply yields to the plot: it is not stored.
+/// One plot a topic, and a plot only after a topic reply with no kept sentence. A page never holds
+/// it back. A keep in its own reply yields to the plot: it is not stored.
 fn spacing_problems(lesson_messages: &[Json], first_topic: Option<&str>, reply: &Json) -> Vec<String> {
 	let (_, visits) = walk(lesson_messages, first_topic, Some(reply));
 	let Some((own, earlier)) = visits.split_last() else { return Vec::new() };
@@ -286,8 +342,8 @@ fn spacing_problems(lesson_messages: &[Json], first_topic: Option<&str>, reply: 
 	if topic.iter().any(|v| v.plot) {
 		problems.push("plot: this topic already has a plot.".to_owned());
 	}
-	if own.page || topic.last().is_some_and(|v| v.page || v.plot || v.keep) {
-		problems.push("plot: send it after one reply with no page, plot or keep.".to_owned());
+	if topic.last().is_some_and(|v| v.keep) {
+		problems.push(AFTER_A_KEEP.to_owned());
 	}
 	problems
 }
@@ -355,16 +411,16 @@ mod tests {
 	#[test]
 	fn a_valid_pair_passes_in_either_order_with_the_drawn_value() {
 		for quiz_first in [true, false] {
-			let verdict = reply_parts_problems(&lesson(), PLAN, &pair(quiz_first, penalty_at_8(), "B"), &passes);
+			let verdict = reply_parts_problems(&lesson(), PLAN, &pair(quiz_first, penalty_at_8(), "B"), false, &passes);
 			assert_eq!(verdict, PartsVerdict { refused: Vec::new(), on_plot: Some(("p3".to_owned(), json!({ "toolCallId": "q3", "value": 4.0 }))) });
 		}
-		let at_slider = reply_parts_problems(&lesson(), PLAN, &pair(true, json!({ "line": "penalty", "x": 8, "slider": 3 }), "A"), &passes);
+		let at_slider = reply_parts_problems(&lesson(), PLAN, &pair(true, json!({ "line": "penalty", "x": 8, "slider": 3 }), "A"), false, &passes);
 		assert_eq!(at_slider.on_plot.unwrap().1["value"], json!(2.0));
 	}
 
 	#[test]
 	fn the_pair_is_refused_together_with_every_problem_on_the_plot() {
-		let verdict = reply_parts_problems(&lesson(), PLAN, &pair(true, penalty_at_8(), "C"), &passes);
+		let verdict = reply_parts_problems(&lesson(), PLAN, &pair(true, penalty_at_8(), "C"), false, &passes);
 		assert_eq!(
 			verdict.refused,
 			[
@@ -374,7 +430,7 @@ mod tests {
 		);
 		let mut wrong = guess("B", json!({ "line": "penalty curve", "x": 12, "slider": 6 }));
 		wrong.as_obj_mut().unwrap().insert("type", "check");
-		let verdict = reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("p3", "plot", plot_args()), call("q3", "quiz", wrong)]), &|quiz| (quiz.clone(), false));
+		let verdict = reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("p3", "plot", plot_args()), call("q3", "quiz", wrong)]), false, &|quiz| (quiz.clone(), false));
 		assert_eq!(
 			verdict.refused[0].1.lines().collect::<Vec<_>>(),
 			[
@@ -389,63 +445,125 @@ mod tests {
 		assert!(!verdict.refused[0].1.contains("Received arguments"));
 	}
 
+	/// On a points line the guess asks at one of its measured x values, and the right option names
+	/// that point's y; a plot with no slider takes no onPlot.slider.
+	#[test]
+	fn a_guess_on_measured_points_asks_at_one_of_them() {
+		let cv = json!({
+			"title": "Cross-validation error by degree",
+			"x": { "name": "degree", "label": "polynomial degree", "min": 0, "max": 10 },
+			"y": { "label": "CV error" },
+			"lines": [{ "label": "cv_error", "points": [[1, 0.8], [3, 0.4], [5, 0.3], [9, 0.9]] }],
+		});
+		let options = json!([{ "label": "About 0.3.", "value": "A" }, { "label": "About 0.9.", "value": "B" }, { "label": "About 0.1.", "value": "C" }]);
+		let ask = |right: &str, on_plot: Json| {
+			let quiz = json!({ "type": "predict", "nodeId": "reg", "question": "Where is the error at degree 5?", "options": options.clone(), "explanation": "e", "correctAnswer": right, "onPlot": on_plot });
+			reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("q3", "quiz", quiz), call("p3", "plot", cv.clone())]), false, &passes)
+		};
+		let passed = ask("A", json!({ "line": "cv_error", "x": 5 }));
+		assert_eq!(passed, PartsVerdict { refused: Vec::new(), on_plot: Some(("p3".to_owned(), json!({ "toolCallId": "q3", "value": 0.3 }))) });
+		assert_eq!(ask("B", json!({ "line": "cv_error", "x": 5 })).refused[0].1, "correctAnswer: option B reads \"About 0.9.\" but cv_error at degree = 5 is 0.3. Fix the option or onPlot.");
+		assert_eq!(ask("A", json!({ "line": "cv_error", "x": 4 })).refused[0].1, "onPlot.x: cv_error has no point at degree = 4. Ask at one of its x values: 1, 3, 5, 9.");
+		assert_eq!(ask("A", json!({ "line": "cv_error", "x": 5, "slider": 1 })).refused[0].1, "onPlot.slider: the plot has no slider. Leave it out.");
+	}
+
+	/// A measured point is never read as float noise, however small beside the y range.
+	#[test]
+	fn a_guess_at_a_small_measured_point_names_it_as_sent() {
+		let wide = json!({
+			"title": "Training set size against error",
+			"x": { "name": "n", "label": "examples", "min": 0, "max": 10 },
+			"y": { "label": "error", "min": 0, "max": 1e12 },
+			"lines": [{ "label": "err", "points": [[1, 0], [3, 500], [5, 1e12]] }],
+		});
+		let options = json!([{ "label": "About 500.", "value": "A" }, { "label": "About 0.", "value": "B" }]);
+		let quiz = json!({ "type": "predict", "nodeId": "reg", "question": "Where is it at 3?", "options": options, "explanation": "e", "correctAnswer": "A", "onPlot": { "line": "err", "x": 3 } });
+		let verdict = reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("q3", "quiz", quiz), call("p3", "plot", wide)]), false, &passes);
+		assert_eq!(verdict, PartsVerdict { refused: Vec::new(), on_plot: Some(("p3".to_owned(), json!({ "toolCallId": "q3", "value": 500.0 }))) });
+	}
+
+	/// The learner's open check quiz, then his side question.
+	fn open_check() -> Vec<Json> {
+		vec![reply("r1", "Check.", vec![call("q1", "quiz", guess("A", Json::Null))]), json!({ "role": "user", "content": "Can you plot it?", "side": true })]
+	}
+
+	#[test]
+	fn a_question_is_open_while_a_quiz_or_problem_waits_but_not_one_the_reply_asks() {
+		let lone_plot = reply("r2", "Here.", vec![call("p2", "plot", plot_args())]);
+		assert!(question_open(&open_check(), &lone_plot), "an unanswered quiz");
+		let problem = vec![reply("r1", "", vec![call("pr1", "problem", json!({ "statement": "s" }))]), result("pr1", "problem", false)];
+		assert!(question_open(&problem, &lone_plot), "an open problem");
+		assert!(!question_open(&lesson(), &lone_plot), "every question answered");
+		assert!(!question_open(&open_check()[..1], &reply("r1", "Check.", vec![call("q1", "quiz", guess("A", Json::Null))])), "the reply's own quiz");
+	}
+
+	#[test]
+	fn while_a_question_is_open_a_plot_comes_with_no_guess_and_no_hidden_line() {
+		let shown = with_lines(json!([{ "label": "leash", "expr": "min(a, 4/(1+lambda))" }]));
+		let lone = reply("r3", "Here it is.", vec![call("p3", "plot", shown)]);
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone, true, &passes), PartsVerdict { refused: Vec::new(), on_plot: Some(("p3".to_owned(), Json::Null)) });
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone, false, &passes).refused[0].1, "plot: needs a quiz with onPlot in the same reply.", "nothing open: the refusal as before");
+		let hidden = reply("r3", "Here it is.", vec![call("p3", "plot", plot_args())]);
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &hidden, true, &passes).refused, [("p3".to_owned(), "lines[0].hidden: needs a guess on the plot. Leave hidden out.".to_owned())]);
+		let guessed = reply_parts_problems(&lesson(), PLAN, &pair(true, penalty_at_8(), "B"), true, &passes);
+		assert_eq!(
+			guessed.refused,
+			[("p3".to_owned(), "onPlot: a question is already open for him. Send the plot without a guess.".to_owned()), ("q3".to_owned(), WITH_THE_PLOT.to_owned())]
+		);
+		let with_plot = [lesson(), vec![pair(true, penalty_at_8(), "B"), result("q3", "quiz", false), result("p3", "plot", false)]].concat();
+		let again = reply("r4", "And again.", vec![call("p4", "plot", with_lines(json!([{ "label": "leash", "expr": "a" }])))]);
+		assert_eq!(reply_parts_problems(&with_plot, PLAN, &again, true, &passes).refused[0].1, "plot: this topic already has a plot.", "it counts as the topic's plot");
+	}
+
+	fn with_lines(lines: Json) -> Json {
+		let mut args = plot_args();
+		args.as_obj_mut().unwrap().insert("lines", lines);
+		args
+	}
+
 	#[test]
 	fn a_plot_needs_its_guess_and_a_guess_needs_its_plot() {
 		let lone_plot = reply("r3", "Look.", vec![call("p3", "plot", plot_args()), call("q3", "quiz", guess("B", Json::Null))]);
-		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone_plot, &passes).refused, [("p3".to_owned(), "plot: needs a quiz with onPlot in the same reply.".to_owned())], "the plain quiz stands");
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone_plot, false, &passes).refused, [("p3".to_owned(), "plot: needs a quiz with onPlot in the same reply.".to_owned())], "the plain quiz stands");
 		let lone_guess = reply("r3", "Guess.", vec![call("q3", "quiz", guess("B", penalty_at_8()))]);
-		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone_guess, &passes).refused, [("q3".to_owned(), NO_PLOT.to_owned())]);
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &lone_guess, false, &passes).refused, [("q3".to_owned(), NO_PLOT.to_owned())]);
 		let plain = reply("r3", "Plain.", vec![call("q3", "quiz", guess("B", Json::Null))]);
-		assert_eq!(reply_parts_problems(&lesson(), PLAN, &plain, &passes), PartsVerdict::default());
+		assert_eq!(reply_parts_problems(&lesson(), PLAN, &plain, false, &passes), PartsVerdict::default());
 		let broken = json!({ "title": "t" });
-		let verdict = reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("p3", "plot", broken), call("q3", "quiz", guess("B", penalty_at_8()))]), &passes);
+		let verdict = reply_parts_problems(&lesson(), PLAN, &reply("r3", "", vec![call("p3", "plot", broken), call("q3", "quiz", guess("B", penalty_at_8()))]), false, &passes);
 		assert_eq!(verdict.refused, [("q3".to_owned(), WITH_THE_PLOT.to_owned())], "the plot's own problems are its preparation's");
 	}
 
 	#[test]
-	fn a_plot_waits_one_plain_reply_after_a_page_and_comes_once_a_topic() {
-		let after_page = [lesson()[..2].to_vec()].concat();
-		let verdict = reply_parts_problems(&after_page, PLAN, &pair(true, penalty_at_8(), "B"), &passes);
-		assert_eq!(verdict.refused[0].1, "plot: send it after one reply with no page, plot or keep.");
+	fn a_page_never_holds_back_a_plot_and_it_comes_once_a_topic() {
+		let after_page = lesson()[..2].to_vec();
+		assert!(reply_parts_problems(&after_page, PLAN, &pair(true, penalty_at_8(), "B"), false, &passes).refused.is_empty(), "right after the page");
 		let own_page = reply("r1", &format!("Here.{MARK}"), vec![call("q3", "quiz", guess("B", penalty_at_8())), call("p3", "plot", plot_args())]);
-		assert_eq!(reply_parts_problems(&[], PLAN, &own_page, &passes).refused[0].1, "plot: send it after one reply with no page, plot or keep.");
-		let first_reply = reply_parts_problems(&[], PLAN, &pair(true, penalty_at_8(), "B"), &passes);
-		assert!(first_reply.refused.is_empty(), "a topic's opening reply with no page may carry the plot");
-
-		let reads = reply("r2b", "", vec![call("l1", "ls", json!({ "path": "." }))]);
-		let after_reads = [lesson()[..2].to_vec(), vec![reads, result("l1", "ls", false)]].concat();
-		assert_eq!(reply_parts_problems(&after_reads, PLAN, &pair(true, penalty_at_8(), "B"), &passes).refused[0].1, "plot: send it after one reply with no page, plot or keep.", "a reply of reads alone is not seen");
+		assert!(reply_parts_problems(&[], PLAN, &own_page, false, &passes).refused.is_empty(), "in the reply that shows the page");
 
 		let with_plot = [lesson(), vec![pair(true, penalty_at_8(), "B"), result("q3", "quiz", false), result("p3", "plot", false)]].concat();
 		let again = reply("r4", "And again.", vec![call("q4", "quiz", guess("B", penalty_at_8())), call("p4", "plot", plot_args())]);
-		assert_eq!(reply_parts_problems(&with_plot, PLAN, &again, &passes).refused[0].1.lines().collect::<Vec<_>>(), ["plot: this topic already has a plot.", "plot: send it after one reply with no page, plot or keep."]);
+		assert_eq!(reply_parts_problems(&with_plot, PLAN, &again, false, &passes).refused[0].1, "plot: this topic already has a plot.");
 		let refused_before = [lesson(), vec![pair(true, penalty_at_8(), "C"), result("q3", "quiz", true), result("p3", "plot", true)]].concat();
-		assert!(reply_parts_problems(&refused_before, PLAN, &again, &passes).refused.is_empty(), "a refused plot is no plot");
+		assert!(reply_parts_problems(&refused_before, PLAN, &again, false, &passes).refused.is_empty(), "a refused plot is no plot");
+	}
+
+	#[test]
+	fn a_reply_is_on_the_topic_its_calls_name_else_the_records() {
+		assert_eq!(reply_topic(&lesson(), PLAN, &reply("r3", "So.", Vec::new())).as_deref(), Some("reg"));
+		let next = reply("r3", "Next.", vec![call("q3", "quiz", json!({ "nodeId": "cv" }))]);
+		assert_eq!(reply_topic(&lesson(), PLAN, &next).as_deref(), Some("cv"));
+		assert_eq!(reply_topic(&[], None, &reply("r1", "Hi.", Vec::new())), None, "no plan, no call");
 	}
 
 	/// The lesson starts on its plan's first topic, so a page quoted in a words-only opening reply is
-	/// that topic's page at once, after a reply of reads alone; the plot waits one plain reply.
+	/// that topic's page at once, after a reply of reads alone.
 	#[test]
 	fn a_page_quoted_before_any_call_names_a_topic_is_the_plans_first_topics() {
 		let reads = reply("r0", "", vec![call("s0", "search_space_files", json!({ "query": "curve" }))]);
 		let opening = vec![reads, result("s0", "search_space_files", false), reply("r1", &format!("Here the curve misses.{MARK}"), Vec::new())];
 		assert_eq!(topic_parts(&opening, PLAN)[0]["page"]["messageId"], json!("r1"));
 		assert_eq!(topic_parts(&opening, None), Vec::<Json>::new(), "with no plan, no topic until a call names one");
-		assert_eq!(reply_parts_problems(&opening, PLAN, &pair(true, penalty_at_8(), "B"), &passes).refused[0].1, "plot: send it after one reply with no page, plot or keep.");
-		let words_only = [opening, vec![reply("r2", "So the curve calms.", Vec::new())]].concat();
-		assert!(reply_parts_problems(&words_only, PLAN, &pair(true, penalty_at_8(), "B"), &passes).refused.is_empty());
-	}
-
-	/// Re-sending a refused pair with no words between is not the plain reply the rule asks for.
-	#[test]
-	fn a_reply_of_refused_calls_alone_is_not_seen() {
-		let after_page = lesson()[..2].to_vec();
-		let bare_pair = |n: &str| reply(&format!("r{n}"), "", vec![call(&format!("q{n}"), "quiz", guess("B", penalty_at_8())), call(&format!("p{n}"), "plot", plot_args())]);
-		assert_eq!(reply_parts_problems(&after_page, PLAN, &bare_pair("2"), &passes).refused[0].1, "plot: send it after one reply with no page, plot or keep.");
-		let refused = [after_page, vec![bare_pair("2"), result("q2", "quiz", true), result("p2", "plot", true)]].concat();
-		let again = reply_parts_problems(&refused, PLAN, &bare_pair("3"), &passes);
-		assert_eq!(again.on_plot, None);
-		assert_eq!(again.refused[0].1, "plot: send it after one reply with no page, plot or keep.");
 	}
 
 	#[test]
@@ -454,7 +572,16 @@ mod tests {
 		keep_quiz.as_obj_mut().unwrap().insert("keep", json!({ "text": "Lambda prices large weights." }));
 		let verdict = json!({ "role": "custom", "customType": "keep-check", "content": "", "details": { "quizCallId": "qk", "keep": "shown", "fits": false, "phrase": false } });
 		let kept = |right: bool| [lesson(), vec![reply("rk", "", vec![call("qk", "quiz", keep_quiz.clone())]), verdict.clone(), json!({ "role": "toolResult", "toolCallId": "qk", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": right } })]].concat();
-		assert_eq!(reply_parts_problems(&kept(true), PLAN, &pair(true, penalty_at_8(), "B"), &passes).refused[0].1, "plot: send it after one reply with no page, plot or keep.");
-		assert!(reply_parts_problems(&kept(false), PLAN, &pair(true, penalty_at_8(), "B"), &passes).refused.is_empty(), "a missed keep was never seen");
+		assert_eq!(reply_parts_problems(&kept(true), PLAN, &pair(true, penalty_at_8(), "B"), false, &passes).refused[0].1, AFTER_A_KEEP);
+		assert!(reply_parts_problems(&kept(false), PLAN, &pair(true, penalty_at_8(), "B"), false, &passes).refused.is_empty(), "a missed keep was never seen");
+
+		let reads = reply("r5", "", vec![call("l1", "ls", json!({ "path": "." }))]);
+		let after_reads = [kept(true), vec![reads, result("l1", "ls", false)]].concat();
+		assert_eq!(reply_parts_problems(&after_reads, PLAN, &pair(true, penalty_at_8(), "B"), false, &passes).refused[0].1, AFTER_A_KEEP, "a reply of reads alone is not seen");
+		// Re-sending a refused pair with no words between is not the plain reply the rule asks for.
+		let bare_pair = |n: &str| reply(&format!("r{n}"), "", vec![call(&format!("q{n}"), "quiz", guess("B", penalty_at_8())), call(&format!("p{n}"), "plot", plot_args())]);
+		let refused = [kept(true), vec![bare_pair("6"), result("q6", "quiz", true), result("p6", "plot", true)]].concat();
+		let again = reply_parts_problems(&refused, PLAN, &bare_pair("7"), false, &passes);
+		assert_eq!((again.on_plot, again.refused[0].1.as_str()), (None, AFTER_A_KEEP));
 	}
 }

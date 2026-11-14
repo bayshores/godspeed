@@ -29,12 +29,12 @@ type WorkState =
 
 export const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 
-type ProgressSpace = Pick<SpaceSummary, "filesLeft" | "filesRead" | "archived">;
+type ProgressSpace = Pick<SpaceSummary, "filesLeft" | "filesRead" | "closed">;
 
 /** The spaces whose files are being read, with the files read so far and
  *  the ones left, over all of them. */
 export function filesProgress<S extends ProgressSpace>(spaces: readonly S[]): { live: S[]; read: number; left: number } {
-	const live = spaces.filter((s) => !s.archived && s.filesLeft > 0);
+	const live = spaces.filter((s) => !s.closed && s.filesLeft > 0);
 	return { live, read: live.reduce((sum, s) => sum + (s.filesRead ?? 0), 0), left: live.reduce((sum, s) => sum + s.filesLeft, 0) };
 }
 
@@ -68,7 +68,7 @@ const working = (worker: string, count: string): FrameWords => ({ state: "workin
 export function spaceFrame(state: WorkState, worker: string): FrameWords {
 	switch (state.kind) {
 		case "waiting":
-			return { state: "waiting", text: `${files(state.left)} ${state.left === 1 ? "is" : "are"} waiting. Open your agent to read ${state.left === 1 ? "it" : "them"}.`, count: null };
+			return { state: "waiting", text: `${files(state.left)} ${state.left === 1 ? "is" : "are"} waiting. Start your agent to read ${state.left === 1 ? "it" : "them"}.`, count: null };
 		case "reading":
 			return working(worker, `${state.read} of ${files(state.total)}`);
 		case "grouping":
@@ -79,19 +79,19 @@ export function spaceFrame(state: WorkState, worker: string): FrameWords {
 	}
 }
 
-/** The frame of a page one job works on (a lesson, a cheat sheet, a prep
- *  sheet): who and what, or that it waits for an agent. */
+/** The frame of a page one job works on (a lesson, a cheat sheet): who
+ *  and what, or that it waits for an agent. */
 export function jobFrame(worker: string | null, doing: string): FrameWords {
-	return worker ? working(worker, doing) : { state: "waiting", text: "This page is waiting. Open your agent to carry on.", count: null };
+	return worker ? working(worker, doing) : { state: "waiting", text: "This page is waiting. Start your agent to carry on.", count: null };
 }
 
-type LiveSpace = Pick<SpaceSummary, "name" | "filesLeft" | "building">;
+type LiveSpace = Pick<SpaceSummary, "filesLeft" | "building">;
 
-/** Today's line for a space whose files are being read; null otherwise. */
+/** The chip on a space's row on Today while its files are read; null otherwise. */
 export function todayWorkLine(space: LiveSpace, worker: string | null): string | null {
 	if (space.filesLeft === 0) return null;
-	if (!worker) return `${files(space.filesLeft)} in ${space.name} ${space.filesLeft === 1 ? "is" : "are"} waiting for your agent`;
-	return `${worker} is ${space.building ? "building" : "reading new files in"} ${space.name}. ${space.filesLeft} left.`;
+	if (!worker) return `${files(space.filesLeft)} ${space.filesLeft === 1 ? "is" : "are"} waiting for your agent`;
+	return `${worker} is ${space.building ? "building it" : "reading new files"}, ${space.filesLeft} left`;
 }
 
 /** The tag on the space's tab in the top bar. */

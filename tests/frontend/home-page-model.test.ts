@@ -6,15 +6,17 @@ import {
 	spacesSettled,
 	countLeft,
 	foldSpacesProgress,
-	laterLine,
+	laterRow,
 	longDay,
 	todayLists,
-	mainRowKey,
+	mainRowId,
+	nextCard,
 	todayRow,
+	todaySections,
 	type SpacesProgress,
 } from "../../src/frontend/components/home-page/home-page-model.ts";
 
-const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map() };
+const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null };
 const payload = (tag: string) => ({ tag }) as unknown as ProgressPayload;
 
 describe("foldSpacesProgress", () => {
@@ -44,6 +46,19 @@ describe("foldSpacesProgress", () => {
 		const next = foldSpacesProgress(first, ["a"], [{ spaceId: "a", payload: payload("a1") }]);
 		assert.deepEqual([...next.progress.keys()], ["a"]);
 		assert.equal(next.errors.size, 0);
+	});
+
+	it("keeps the lessons with no space apart from the spaces, and their earlier payload through a failed read", () => {
+		const none = payload("none1");
+		const first = foldSpacesProgress(EMPTY, ["a"], [
+			{ spaceId: "a", payload: payload("a1") },
+			{ spaceId: null, payload: none },
+		]);
+		assert.ok(first.noSpace === none);
+		assert.deepEqual([...first.progress.keys()], ["a"]);
+		const failed = foldSpacesProgress(first, ["a"], [{ spaceId: null, error: "offline" }]);
+		assert.ok(failed.noSpace === none);
+		assert.equal(failed.errors.size, 0, "a failed read of the lessons with no space marks no space");
 	});
 });
 
@@ -142,6 +157,11 @@ describe("todayRow", () => {
 		assert.deepEqual(todayRow(quiz, undefined, NOW), { title: "Study for Quiz 3", line: "CSE 21, the quiz is today at 5:00 PM", button: "Start" });
 	});
 
+	it("an interview: Study for it, and when the interview is", () => {
+		const onsite = d("Onsite interview", "interview", "2026-11-17", { time: "14:00", spaceName: "Larkspur" });
+		assert.deepEqual(todayRow(onsite, undefined, NOW), { title: "Study for Onsite interview", line: "Larkspur, the interview is on Tuesday at 2:00 PM", button: "Start" });
+	});
+
 	it("a session at a stop says what is next; one in the middle of a topic names it", () => {
 		const mid = d("Midterm", "exam", "2026-11-17", { spaceName: "Machine Learning Foundations" });
 		const stopped = todayRow(mid, progress({ continueStudy: { chatId: "c", done: 1, total: 3, stop: { at: "2026-11-11T21:48:00.000Z", next: "Cross-validation" } } }), NOW);
@@ -178,48 +198,116 @@ describe("todayRow", () => {
 	});
 });
 
-describe("laterLine", () => {
-	it("the space, the day, and how ready or how far", () => {
+describe("laterRow", () => {
+	it("the space and the day, the days left, and how ready or how far", () => {
 		const final = d("Final", "exam", "2026-12-08");
-		assert.equal(laterLine(final, progress({ ready: 0.19 })), "CSE 21, Tuesday Dec 8. 19% ready");
-		assert.equal(laterLine(final, progress({ problems: { done: 0, total: 4 } })), "CSE 21, Tuesday Dec 8. 0 of 4 problems done");
-		assert.equal(laterLine(final, undefined), "CSE 21, Tuesday Dec 8");
+		assert.deepEqual(laterRow(final, progress({ ready: 0.19 }), NOW), { when: "CSE 21, Tuesday Dec 8", left: "27 days", ready: "19% ready" });
+		assert.equal(laterRow(final, progress({ problems: { done: 0, total: 4 } }), NOW).ready, "0 of 4 problems done");
+		assert.equal(laterRow(final, undefined, NOW).ready, null);
 	});
 });
 
-describe("mainRowKey: one dark button on Today", () => {
+describe("mainRowId: the row the card holds", () => {
 	const at = (day: string) => new Date(`${day}T12:00:00`).toISOString();
 	const today = localDay(NOW);
 	const quiz = d("Quiz 3", "quiz", "2026-11-12", { id: "quiz" });
 	const hw = d("PS4", "homework", "2026-11-13", { id: "hw" });
 	const mid = d("Midterm", "exam", "2026-11-17", { id: "mid" });
-	const items = [{ deadline: quiz }, { deadline: hw }, { deadline: mid }];
-	const prep = { spaceId: "spc", name: "Phone screen", date: "2026-11-12", color: 2 as const };
+	const items = [quiz, hw, mid];
 	const stopped = (day: string) => new Map([["mid", progress({ continueStudy: { chatId: "c", done: 1, total: 3, stop: { at: at(day), next: "Cross-validation" } } })]]);
 
-	it("the soonest row, a prep included", () => {
-		assert.equal(mainRowKey(items, new Map(), NOW), "quiz");
-		assert.equal(mainRowKey([{ prep }, ...items], new Map(), NOW), "prep:spc");
-		assert.equal(mainRowKey([], new Map(), NOW), null);
+	it("the soonest row", () => {
+		assert.equal(mainRowId(items, new Map(), NOW), "quiz");
+		assert.equal(mainRowId([], new Map(), NOW), null);
 	});
 
 	it("a session stopped before today takes it; one stopped today never does", () => {
-		assert.equal(mainRowKey(items, stopped("2026-11-01"), NOW), "mid");
-		assert.equal(mainRowKey(items, stopped(today), NOW), "quiz");
-		assert.equal(mainRowKey([{ deadline: mid }, { deadline: hw }], stopped(today), NOW), "hw", "the stopped row stays soft that day");
+		assert.equal(mainRowId(items, stopped("2026-11-01"), NOW), "mid");
+		assert.equal(mainRowId(items, stopped(today), NOW), "quiz");
+		assert.equal(mainRowId([mid, hw], stopped(today), NOW), "hw", "the stopped row stays off the card that day");
 	});
 
-	it("a session that ended today stays soft", () => {
-		assert.equal(mainRowKey([{ deadline: mid }, { deadline: hw }], new Map([["mid", progress({ studyEndedToday: true })]]), NOW), "hw");
+	it("a session that ended today stays off the card", () => {
+		assert.equal(mainRowId([mid, hw], new Map([["mid", progress({ studyEndedToday: true })]]), NOW), "hw");
 	});
 
 	it("a session that ended today takes it again once today's plan has a topic", () => {
 		const topics = [{ id: "a", name: "a", rate: 0.2 }];
-		assert.equal(mainRowKey([{ deadline: mid }, { deadline: hw }], new Map([["mid", progress({ studyEndedToday: true, topics })]]), NOW), "mid");
+		assert.equal(mainRowId([mid, hw], new Map([["mid", progress({ studyEndedToday: true, topics })]]), NOW), "mid");
 	});
 
-	it("a lone row that stopped or ended today stays soft", () => {
-		assert.equal(mainRowKey([{ deadline: mid }], stopped(today), NOW), null);
-		assert.equal(mainRowKey([{ deadline: mid }], new Map([["mid", progress({ studyEndedToday: true })]]), NOW), null);
+	it("a lone row that stopped or ended today leaves no card", () => {
+		assert.equal(mainRowId([mid], stopped(today), NOW), null);
+		assert.equal(mainRowId([mid], new Map([["mid", progress({ studyEndedToday: true })]]), NOW), null);
+	});
+});
+
+describe("nextCard", () => {
+	const topics = [
+		{ id: "a", name: "a", rate: 0.2 },
+		{ id: "b", name: "b", rate: null },
+		{ id: "c", name: "c", rate: null },
+		{ id: "s", name: "s", rate: 1 },
+	];
+
+	it("a test: Study for it, when and how ready, and the topics left today", () => {
+		const quiz = d("Quiz 2", "quiz", "2026-11-13", { spaceName: "Linear Algebra" });
+		assert.deepEqual(nextCard(quiz, progress({ date: "2026-11-13", topics, ready: 0.4 }), NOW), {
+			title: "Study for Quiz 2",
+			when: "The quiz is on Friday.",
+			ready: "40% ready",
+			left: "2 topics left today.",
+			button: "Start",
+		});
+		const one = nextCard(quiz, progress({ date: "2026-11-11", topics: [topics[0]!] }), NOW);
+		assert.equal(one.left, "1 topic left today.");
+	});
+
+	it("nothing to plan or no progress yet: no line for today", () => {
+		const quiz = d("Quiz 2", "quiz", "2026-11-12", { time: "09:00" });
+		assert.deepEqual(nextCard(quiz, undefined, NOW), { title: "Study for Quiz 2", when: "The quiz is tomorrow at 9:00 AM.", ready: null, left: null, button: "Start" });
+		assert.equal(nextCard(quiz, progress({ topics: [topics[3]!] }), NOW).left, null);
+	});
+
+	it("an unfinished session continues and says where it is", () => {
+		const mid = d("Midterm", "exam", "2026-11-17");
+		const stopped = nextCard(mid, progress({ topics, continueStudy: { chatId: "c", done: 1, total: 3, stop: { at: "2026-11-10T12:00:00.000Z", next: "Eigenvalues" } } }), NOW);
+		assert.deepEqual(stopped, { title: "Continue studying for Midterm", when: "The test is on Tuesday.", ready: null, left: "Eigenvalues is next.", button: "Continue" });
+		const inTopic = nextCard(mid, progress({ continueStudy: { chatId: "c", done: 1, total: 3, inTopic: "Determinants" } }), NOW);
+		assert.equal(inTopic.left, "In the middle of Determinants.");
+	});
+
+	it("homework: Work on it, due when and how far", () => {
+		const hw = d("PS4", "homework", "2026-11-13");
+		assert.deepEqual(nextCard(hw, progress({ problems: { done: 2, total: 7 } }), NOW), { title: "Work on PS4", when: "Due Friday.", ready: "2 of 7 problems done", left: null, button: "Work on it" });
+		assert.equal(nextCard(d("PS3", "homework", "2026-11-09"), undefined, NOW).when, "Was due Mon Nov 9.");
+	});
+});
+
+describe("todaySections", () => {
+	const quiz = d("Quiz 3", "quiz", "2026-11-12", { id: "quiz" });
+	const hw = d("PS4", "homework", "2026-11-13", { id: "hw" });
+	const far = d("Final", "exam", "2026-12-08", { id: "far" });
+
+	it("the card takes the main row; the rest are due this week", () => {
+		const s = todaySections(todayLists([quiz, hw, far], [], NOW), new Map(), NOW);
+		assert.equal(s.card?.id, "quiz");
+		assert.deepEqual(s.due.map((x) => x.id), ["hw"]);
+		assert.equal(s.empty, null);
+	});
+
+	it("no row for the card: every row stays under Due this week", () => {
+		const ended = new Map([["quiz", progress({ studyEndedToday: true })]]);
+		const s = todaySections(todayLists([quiz], [], NOW), ended, NOW);
+		assert.equal(s.card, null);
+		assert.deepEqual(s.due.map((x) => x.id), ["quiz"]);
+		assert.equal(s.empty, null);
+	});
+
+	it("nothing due this week says why", () => {
+		assert.equal(todaySections(todayLists([far], [], NOW), new Map(), NOW).empty, "Nothing is due in the next 7 days.");
+		assert.equal(todaySections(todayLists([], [], NOW), new Map(), NOW).empty, "No deadlines yet. Your agent can add them from your files.");
+		const done = d("PS1", "homework", "2026-11-10", { done: true, doneAt: new Date(NOW - 60_000).toISOString() });
+		assert.equal(todaySections(todayLists([], [done], NOW), new Map(), NOW).empty, null, "a row done today is still under Due this week");
 	});
 });

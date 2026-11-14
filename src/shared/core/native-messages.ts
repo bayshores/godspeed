@@ -448,12 +448,9 @@ function cleanToolCallIds(messages: readonly LhMessage[]): Set<string> {
 	return ids;
 }
 
-/** The full pose-side fold:
- * EVERYTHING the agent filled into the problem call — mode, target ids,
- * statement, the committed solution — joined onto the conclude part so
- * the card's collapsible "agent's data" drawer renders pure. Same walk
- * and refusal law as the reveal: a pose the record never acked (a
- * refused call) folds nothing. */
+/** The problem call a conclusion closes, for the conclude card's reveal
+ * (its committed solution). A pose the record never acked (a refused
+ * call) folds nothing. */
 export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
@@ -781,6 +778,10 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const messages = record.filter((m) => !isBookkeeping(m));
 	const last = messages[messages.length - 1];
 	if (!last || (last as { role?: string }).role !== "toolResult") return false;
+	// A plot sent with no guess ended its turn on purpose (terminate:true), like a
+	// problem pose: it stays up while his open question waits.
+	const tail = last as ToolResultMessage;
+	if (tail.toolName === "plot" && !tail.isError && (tail.details as { onPlot?: unknown } | undefined)?.onPlot === undefined) return false;
 	// The trailing results batch (contiguous by construction — the agent
 	// appends its batch; the question gate keeps a quiz call and its
 	// learner answer adjacent).

@@ -1,7 +1,7 @@
-//! plot, Study's slider plot: one or two lines over x with one slider, sent with a guess on it in
-//! the same reply. Every rule is checked before validation, so a refused call lists all its
-//! problems at once with no echo; its guess is checked with it by the lesson-parts hook. A drawn
-//! plot is named p1, p2 in lesson order, tells the agent its values at the slider's start, and ends
+//! plot, Study's plot: one or two lines over x, each a formula with one slider or measured points,
+//! sent with a guess on it in the same reply. Every rule is checked before validation, so a refused
+//! call lists all its problems at once with no echo; its guess is checked with it by the lesson-
+//! parts hook. A drawn plot is named p1, p2 in lesson order, tells the agent its values, and ends
 //! the turn. The window recomputes the lines from the stored call; the result's details hold only
 //! its id, its guess and the y range.
 
@@ -19,31 +19,36 @@ use super::fn_tool::FnTool;
 use super::lesson_parts::LessonParts;
 use super::practice::{LessonRecord, record_messages};
 
-const DESCRIPTION: &str = "Draws one or two lines over x with one slider, instead of demo, when the idea is a curve and one knob. Send it with a prediction on it (quiz.onPlot) in the same reply; it stays locked until he answers. Leave one plain reply after his marked page or a keep.";
+const DESCRIPTION: &str = "Draws one or two lines over x, instead of demo, when the idea is a curve: a formula with one slider, or measured points. Send it with a prediction on it (quiz.onPlot) in the same reply; it stays locked until he answers. While a question is open, send it with no prediction. Leave one plain reply after a keep.";
 
 fn parameters() -> Json {
 	let name = |description: &str| json!({ "type": "string", "pattern": "^[a-z][a-z0-9_]{0,11}$", "description": description });
 	let label = |description: &str| json!({ "type": "string", "maxLength": 40, "description": description });
 	let number = || json!({ "type": "number" });
+	let pair = json!({ "type": "array", "items": number(), "minItems": 2, "maxItems": 2 });
 	let line = object(
-		&["label", "expr"],
+		&["label"],
 		vec![
 			("label", label("One word, shown beside the line.")),
 			("expr", json!({ "type": "string", "maxLength": 200, "description": "Plain math, not LaTeX, in the x and slider names: + - * / ^, brackets, sin cos tan exp ln log10 sqrt abs, min max, pi, e. Example: min(a, 4/(1+lambda))" })),
+			("points", json!({ "type": "array", "items": pair, "minItems": 2, "maxItems": 12, "description": "Instead of expr: measured [x, y] by increasing x. A guess on it asks at one of these x. The point a guess asks at stays hidden until he answers." })),
 			("hidden", json!({ "type": "boolean", "description": "Held back until he answers; use it for the true line when the plot tests an analogy." })),
 		],
 	);
 	object(
-		&["title", "x", "y", "slider", "lines"],
+		&["title", "x", "y", "lines"],
 		vec![
 			("title", json!({ "type": "string", "maxLength": 60, "description": "What the plot shows." })),
-			("x", object(&["name", "label", "min", "max"], vec![("name", name("Its name in expr, like a.")), ("label", label("The axis title.")), ("min", number()), ("max", number())])),
+			("x", object(&["label", "min", "max"], vec![("name", name("Its name in expr, like a.")), ("label", label("The axis title.")), ("min", number()), ("max", number())])),
 			("y", described(object(&["label"], vec![("label", label("The axis title.")), ("min", number()), ("max", number())]), "Give min and max both, or leave both out and godspeed picks them.")),
 			(
 				"slider",
-				object(
-					&["name", "min", "max", "start"],
-					vec![("name", name("Its name in expr; a Greek letter's name shows as its symbol.")), ("min", number()), ("max", number()), ("start", json!({ "type": "number", "description": "where the thumb starts; inside min to max" }))],
+				described(
+					object(
+						&["name", "min", "max", "start"],
+						vec![("name", name("Its name in expr; a Greek letter's name shows as its symbol.")), ("min", number()), ("max", number()), ("start", json!({ "type": "number", "description": "where the thumb starts; inside min to max" }))],
+					),
+					"Only when a line has expr.",
 				),
 			),
 			("lines", json!({ "type": "array", "items": line, "minItems": 1, "maxItems": 2, "description": "First solid, second dashed." })),
@@ -134,13 +139,13 @@ mod tests {
 		json!({ "type": "predict", "nodeId": "reg", "question": "Where does the penalty put it?", "options": options, "explanation": "a/(1+lambda).", "correctAnswer": right, "onPlot": { "line": "penalty", "x": 8 } })
 	}
 
-	/// A lesson whose plan holds `reg`, already holding one stored plot.
-	fn lesson() -> LessonRecord {
+	/// A lesson whose plan holds `reg`, already holding one stored plot, then `after`.
+	fn lesson(after: Vec<Json>) -> LessonRecord {
 		let stored = vec![
 			json!({ "role": "toolResult", "toolCallId": "p0", "toolName": "plot", "isError": false, "details": { "part": "plot", "v": 1, "id": "p1" } }),
 			json!({ "role": "toolResult", "toolCallId": "px", "toolName": "plot", "isError": true, "details": null }),
 		];
-		record(stored)
+		record([stored, after].concat())
 	}
 
 	/// The quiz and plot of the Study registry under the hook, healed as the registry heals them,
@@ -150,7 +155,10 @@ mod tests {
 	}
 
 	async fn run_with(calls: Vec<Json>, hooked: bool) -> Vec<Json> {
-		let record = lesson();
+		run_in(lesson(Vec::new()), calls, hooked).await
+	}
+
+	async fn run_in(record: LessonRecord, calls: Vec<Json>, hooked: bool) -> Vec<Json> {
 		let plan = PlanContext { chat_id: record.chat_id.clone(), chat_store: Arc::new(Planned(record.chat_store.clone())) };
 		let parts = LessonParts::new(&plan);
 		let scripted = Scripted::new();
@@ -195,6 +203,50 @@ mod tests {
 		assert_eq!(plot["content"][0]["text"], json!("p2 drawn. At lambda 1, a = 0, 5, 10: penalty 0, 2.5, 5. leash 0, 2, 2."), "named after the one stored plot");
 		assert_eq!(stringify(&plot["details"]), r#"{"part":"plot","v":1,"id":"p2","onPlot":{"toolCallId":"q1","value":4},"y":{"min":0,"max":6}}"#);
 		assert_eq!(results.len(), 2, "no step after the pair");
+	}
+
+	#[tokio::test]
+	async fn measured_points_draw_with_a_guess_at_one_of_them_and_no_slider() {
+		let cv = json!({
+			"title": "Cross-validation error by degree",
+			"x": { "name": "degree", "label": "polynomial degree", "min": 0, "max": 10 },
+			"y": { "label": "CV error" },
+			"lines": [{ "label": "cv_error", "points": [[1, 0.8], [3, 0.4], [5, 0.3], [9, 0.9]] }],
+		});
+		let options = json!([{ "label": "About 0.3.", "value": "A" }, { "label": "About 0.9.", "value": "B" }]);
+		let quiz = json!({ "type": "predict", "nodeId": "reg", "question": "Where is the error at degree 5?", "options": options, "explanation": "e", "correctAnswer": "A", "onPlot": { "line": "cv_error", "x": 5 } });
+		let results = run_reply(vec![call("q1", "quiz", quiz), call("p9", "plot", cv)]).await;
+		let plot = results.iter().find(|r| r["toolCallId"] == json!("p9")).unwrap();
+		assert_eq!(plot["content"][0]["text"], json!("p2 drawn. degree = 1, 3, 5, 9: cv_error 0.8, 0.4, 0.3, 0.9."));
+		assert_eq!(stringify(&plot["details"]), r#"{"part":"plot","v":1,"id":"p2","onPlot":{"toolCallId":"q1","value":0.3},"y":{"min":0.2,"max":1}}"#);
+	}
+
+	fn cv_points() -> Json {
+		json!({
+			"title": "Cross-validation error by degree",
+			"x": { "name": "degree", "label": "polynomial degree", "min": 0, "max": 10 },
+			"y": { "label": "CV error" },
+			"lines": [{ "label": "cv_error", "points": [[1, 0.8], [3, 0.4], [5, 0.3], [9, 0.9]] }],
+		})
+	}
+
+	/// While a check quiz or a problem waits for him, a plot sent alone draws at once with no
+	/// guess; with nothing open it is refused as before, and a hidden line needs a guess.
+	#[tokio::test]
+	async fn a_plot_sent_while_a_question_is_open_draws_with_no_guess() {
+		let quiz = vec![json!({ "role": "assistant", "content": [call("q0", "quiz", guess("B"))] }), json!({ "role": "user", "content": "Plot it?", "side": true })];
+		let problem = vec![json!({ "role": "assistant", "content": [call("pr0", "problem", json!({ "statement": "s" }))] }), json!({ "role": "toolResult", "toolCallId": "pr0", "toolName": "problem", "isError": false, "details": null })];
+		for open in [quiz, problem] {
+			let results = run_in(lesson(open), vec![call("p9", "plot", cv_points())], true).await;
+			assert_eq!(results[0]["isError"], json!(false), "{results:?}");
+			assert_eq!(results[0]["content"][0]["text"], json!("p2 drawn. degree = 1, 3, 5, 9: cv_error 0.8, 0.4, 0.3, 0.9."));
+			assert_eq!(stringify(&results[0]["details"]), r#"{"part":"plot","v":1,"id":"p2","y":{"min":0.2,"max":1}}"#);
+		}
+		let closed = run_reply(vec![call("p9", "plot", cv_points())]).await;
+		assert_eq!(closed[0]["content"][0]["text"], json!("plot: needs a quiz with onPlot in the same reply."), "nothing open");
+		let open = vec![json!({ "role": "assistant", "content": [call("q0", "quiz", guess("B"))] })];
+		let hidden = run_in(lesson(open), vec![call("p9", "plot", leash())], true).await;
+		assert_eq!(hidden[0]["content"][0]["text"], json!("lines[0].hidden: needs a guess on the plot. Leave hidden out."));
 	}
 
 	#[tokio::test]
@@ -285,7 +337,9 @@ mod tests {
 	#[test]
 	fn the_schema_is_the_plan_shape() {
 		let schema = parameters();
-		assert_eq!(stringify(&schema["required"]), r#"["title","x","y","slider","lines"]"#);
+		assert_eq!(stringify(&schema["required"]), r#"["title","x","y","lines"]"#);
+		assert_eq!(stringify(&schema["properties"]["lines"]["items"]["required"]), r#"["label"]"#);
+		assert_eq!(schema["properties"]["lines"]["items"]["properties"]["points"]["maxItems"], json!(12));
 		assert_eq!(schema["properties"]["lines"]["maxItems"], json!(2));
 		assert_eq!(schema["properties"]["title"]["maxLength"], json!(60));
 	}

@@ -163,8 +163,8 @@
 						"fontFamily": null,
 						"proseFontSize": 24,
 						"mdRendering": {
-							"headingWeight": 900,
-							"boldColor": null,
+							"headingWeight": 5000.4,
+							"boldColor": "zzz",
 							"italicColor": null
 						}
 					}
@@ -203,7 +203,7 @@
 						"fontFamily": "Inter",
 						"proseFontSize": 12,
 						"mdRendering": {
-							"headingWeight": 101,
+							"headingWeight": 100.5,
 							"boldColor": "#abcdef",
 							"italicColor": "#ABC"
 						}
@@ -224,7 +224,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"mdRendering": {}
+						"mdRendering": []
 					}
 				}
 			},
@@ -240,7 +240,7 @@
 					"version": 3,
 					"appearance": {
 						"mdRendering": {
-							"headingWeight": 100
+							"headingWeight": 49.4
 						}
 					}
 				}
@@ -255,7 +255,7 @@
 				"output": {
 					"version": 3,
 					"graph": {
-						"extractionChunkTokens": 500
+						"extractionChunkTokens": 10
 					}
 				}
 			},
@@ -270,7 +270,7 @@
 					"version": 3,
 					"graph": {
 						"enabled": true,
-						"extractionChunkTokens": 4096
+						"extractionChunkTokens": 4096.9
 					}
 				}
 			},
@@ -282,7 +282,9 @@
 				},
 				"output": {
 					"version": 3,
-					"graph": {}
+					"graph": {
+						"extractionChunkTokens": -1
+					}
 				}
 			},
 			{
@@ -293,7 +295,9 @@
 				},
 				"output": {
 					"version": 3,
-					"compaction": {}
+					"compaction": {
+						"thresholdTokens": -5
+					}
 				}
 			},
 			{
@@ -318,7 +322,7 @@
 				"output": {
 					"version": 3,
 					"compaction": {
-						"thresholdTokens": 32000
+						"thresholdTokens": 31999.5
 					}
 				}
 			},
@@ -481,12 +485,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -516,12 +515,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -560,12 +554,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -599,12 +588,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -645,12 +629,7 @@
 					"appearance": {
 						"background": "#000",
 						"fontFamily": "Inter",
-						"proseFontSize": 18,
-						"mdRendering": {
-							"headingWeight": 700,
-							"boldColor": "#fff",
-							"italicColor": "#eee"
-						}
+						"proseFontSize": 18
 					},
 					"graph": {
 						"enabled": true,
@@ -688,19 +667,14 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": false,
-						"extractionChunkTokens": 800
+						"extractionChunkTokens": 4096
 					},
 					"compaction": {
-						"thresholdTokens": 64000
+						"thresholdTokens": 40000
 					}
 				},
 				"graphTools": false
@@ -745,12 +719,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -784,12 +753,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -823,12 +787,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -863,12 +822,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -900,12 +854,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -937,12 +886,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -974,12 +918,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1011,12 +950,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1055,12 +989,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1098,12 +1027,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1139,12 +1063,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1179,12 +1098,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1231,12 +1145,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1277,12 +1186,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 24,
-						"mdRendering": {
-							"headingWeight": 900,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 24
 					},
 					"graph": {
 						"enabled": true,
@@ -1316,12 +1220,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1362,12 +1261,7 @@
 					"appearance": {
 						"background": "#123",
 						"fontFamily": "Inter",
-						"proseFontSize": 12,
-						"mdRendering": {
-							"headingWeight": 101,
-							"boldColor": "#abcdef",
-							"italicColor": "#ABC"
-						}
+						"proseFontSize": 12
 					},
 					"graph": {
 						"enabled": true,
@@ -1404,12 +1298,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1445,12 +1334,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 100,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1485,16 +1369,11 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
-						"extractionChunkTokens": 500
+						"extractionChunkTokens": 4096
 					},
 					"compaction": {
 						"thresholdTokens": 40000
@@ -1525,12 +1404,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1564,12 +1438,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1603,12 +1472,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1642,19 +1506,14 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
 						"extractionChunkTokens": 4096
 					},
 					"compaction": {
-						"thresholdTokens": 150000
+						"thresholdTokens": 40000
 					}
 				},
 				"graphTools": true
@@ -1681,19 +1540,14 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
 						"extractionChunkTokens": 4096
 					},
 					"compaction": {
-						"thresholdTokens": 32000
+						"thresholdTokens": 40000
 					}
 				},
 				"graphTools": true
@@ -1744,12 +1598,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1789,12 +1638,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1832,12 +1676,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1871,12 +1710,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1913,12 +1747,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -1955,12 +1784,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,
@@ -2003,12 +1827,7 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 17,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": null,
-							"italicColor": null
-						}
+						"proseFontSize": 17
 					},
 					"graph": {
 						"enabled": true,

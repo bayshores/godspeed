@@ -33,7 +33,8 @@ Object.assign(globalThis, {
 
 const { createRoot } = await import("react-dom/client");
 const { SettingsPage, sectionFor } = await import("../../src/frontend/components/settings/settings-page.tsx");
-const { ConnectionSection } = await import("../../src/frontend/components/settings/connection-section.tsx");
+const { ConnectionSection, connectionHint } = await import("../../src/frontend/components/settings/connection-section.tsx");
+const { WebSearch } = await import("../../src/frontend/components/settings/web-search.tsx");
 const { RememberedNotes } = await import("../../src/frontend/components/settings/remembered-notes.tsx");
 const { maskToken } = await import("../../src/frontend/components/mcp-access.ts");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
@@ -98,17 +99,13 @@ describe("settings restyle", () => {
 		assert.equal(sectionFor("nope"), "connection");
 	});
 
-	it("General holds the update rows and the Lessons and graph group (extraction, chunk budget)", async () => {
+	it("General holds the update rows, and no Lessons and graph group (the graph switch is in Teaching)", async () => {
 		globalThis.fetch = (async () => Response.json({ settings: { version: 1 } })) as typeof fetch;
 		await mount(<SettingsPage section="general" />);
 		assert.equal(q("settings-nav-general")!.getAttribute("aria-current"), "true");
 		assert.ok(q("row-version"));
-		const graph = q("group-lessons")!;
-		assert.ok(graph, "the Lessons and graph group");
-		for (const id of ["graph-row-enabled", "graph-row-chunk-tokens"]) {
-			assert.ok(graph.querySelector(`[data-testid="${id}"]`), id);
-		}
-		assert.equal(graph.querySelector('[data-testid="graph-row-rendering"]'), null, "the dead rendering switch is gone");
+		assert.ok(q("group-lessons") === null);
+		assert.ok(q("graph-row-enabled") === null);
 	});
 
 	it("Escape in the teacher name field drops the edit without saving it", async () => {
@@ -130,34 +127,40 @@ describe("settings restyle", () => {
 		assert.deepEqual(puts, [], "the dropped edit is not saved");
 	});
 
-	it("Connection: the two windows, the folder, web search and the token masked", async () => {
+	it("Connection: the teacher and the helper, the folder and the token masked (web search is in Teaching)", async () => {
 		globalThis.fetch = connectionFetch({ token: "tok_secret_a91f", url: "http://127.0.0.1:47613/api/mcp", agentConnected: true, agentTeaching: true, pendingWork: 1 });
 		const el = await mount(<Connection />);
 		const text = el.textContent!;
-		for (const label of ["Teacher", "Helper", "Web search", "Access token", "Copy the command"]) {
+		for (const label of ["Teacher", "Helper", "Access token", "Copy the command"]) {
 			assert.ok(text.includes(label), label);
 		}
+		assert.ok(q("web-search") === null);
 		assert.equal(q("agent-token")!.textContent, "••••••••••••a91f");
 		assert.ok(!text.includes("tok_secret_a91f"), "the token is never shown whole");
-		assert.equal(q("agent-status")!.textContent, "The teacher window is open");
-		assert.equal(q("agent-window-teacher-chip")!.textContent, "Teaching");
-		assert.equal(q("agent-window-teacher-open"), null);
-		assert.equal(q("agent-window-helper-chip")!.textContent, "Closed");
-		assert.equal(q("agent-window-helper-open")!.textContent, "Open helper");
+		assert.equal(q("agent-status")!.textContent, "Teacher is running");
+		assert.equal(q("agent-window-teacher-chip")!.textContent, "Running", "teaching with nothing to do");
+		assert.ok(q("agent-window-teacher-open") === null);
+		assert.equal(q("agent-window-helper-chip")!.textContent, "Not running");
+		assert.equal(q("agent-window-helper-open")!.textContent, "Start helper");
 		assert.equal(q("agent-folder-path")!.textContent, "~/godspeed");
 		assert.ok(!text.includes("/plugin"), "no plugin to install");
-		assert.equal(q("old-setup-warning"), null, "nothing old left: no warning");
+		assert.ok(q("old-setup-warning") === null, "nothing old left: no warning");
 	});
 
-	it("both windows open: the helper covers while the teacher tidies its memory", async () => {
+	it("the section's line says godspeed starts the helper only in the desktop app", () => {
+		assert.ok(connectionHint(true).endsWith("build the graph, and godspeed starts it when there is reading to do."));
+		assert.ok(connectionHint(false).endsWith("build the graph."));
+	});
+
+	it("both running: the helper covers while the teacher tidies its memory", async () => {
 		globalThis.fetch = connectionFetch({ token: "tok_h", agentConnected: true, agentTeaching: true, helperHere: true, helperCovering: true, pendingWork: 1 });
 		await mount(<Connection />);
-		assert.equal(q("agent-status")!.textContent, "Both windows are open");
+		assert.equal(q("agent-status")!.textContent, "Teacher is running");
 		assert.equal(q("agent-window-helper")!.getAttribute("data-tone"), "busy");
 		assert.equal(q("agent-window-helper-chip")!.textContent, "Covering");
 		assert.equal(q("agent-window-helper-line")!.textContent, "Answering for Teacher for a minute");
 		assert.equal(q("agent-window-teacher-line")!.textContent, "Tidying its memory");
-		assert.equal(q("agent-window-helper-open"), null);
+		assert.ok(q("agent-window-helper-open") === null);
 	});
 
 	it("warns about the old plugin left on the computer, and Remove says to restart open chats", async () => {
@@ -180,24 +183,24 @@ describe("settings restyle", () => {
 		assert.match(warning.textContent!, /Old godspeed plugin found\./);
 		await act(async () => warning.querySelector("button")!.click());
 		assert.deepEqual(posted, [{ action: "remove-old-setup" }]);
-		assert.equal(q("old-setup-warning"), null);
+		assert.ok(q("old-setup-warning") === null);
 		assert.ok(document.body.textContent!.includes("Removed. Restart any open Claude Code chats to finish."));
 	});
 
-	it("access is always on: no on/off switch, and closed windows carry their own buttons", async () => {
+	it("access is always on: no on/off switch, and outside the desktop app both tiles carry their own buttons", async () => {
 		globalThis.fetch = connectionFetch({ token: "tok_secret_b22c", url: "http://127.0.0.1:1/api/mcp", agentConnected: false, pendingWork: 0 });
 		const el = await mount(<Connection />);
 		assert.ok(!el.textContent!.includes("Let outside agents connect"));
-		assert.equal(el.querySelector('[role="switch"]'), null);
-		assert.equal(q("agent-status")!.textContent, "No window is open");
-		assert.equal(q("agent-window-teacher-open")!.textContent, "Open teacher");
-		assert.equal(q("agent-window-helper-open")!.textContent, "Open helper");
+		assert.ok(el.querySelector('[role="switch"]') === null);
+		assert.equal(q("agent-status")!.textContent, "No agent is running");
+		assert.equal(q("agent-window-teacher-open")!.textContent, "Start teacher");
+		assert.equal(q("agent-window-helper-open")!.textContent, "Start helper");
 	});
 
 	it("a connected agent that isn't teaching says how to start it", async () => {
 		globalThis.fetch = connectionFetch({ token: "tok_d", url: "http://127.0.0.1:1/api/mcp", agentConnected: true, agentTeaching: false, agentName: "Codex", pendingWork: 0 });
 		const el = await mount(<Connection />);
-		assert.equal(q("agent-window-teacher-chip")!.textContent, "Open");
+		assert.equal(q("agent-window-teacher-chip")!.textContent, "Running");
 		assert.equal(q("agent-window-teacher-line")!.textContent, "Tell Codex to start teaching.");
 		assert.ok(el.textContent!.includes("Your agent is Codex"));
 	});
@@ -221,7 +224,7 @@ describe("settings restyle", () => {
 		await pick("open-agent-codex");
 		assert.ok(el.textContent!.includes("Your agent is Codex"));
 		await pick("open-agent-other");
-		assert.equal(q("agent-window-teacher-open"), null, "godspeed can't open another app");
+		assert.ok(q("agent-window-teacher-open") === null, "godspeed can't start another app");
 		assert.ok(el.textContent!.includes("Add a Streamable HTTP MCP server"));
 		assert.ok(el.textContent!.includes('tell it "Start as the helper"'));
 		assert.ok(el.textContent!.includes("http://127.0.0.1:1/api/mcp"));
@@ -239,7 +242,7 @@ describe("settings restyle", () => {
 			if (init?.method === "PUT") return Response.json({ keyEnd: "4f2a", used: 412, limit: 1000, error: null });
 			return Response.json(NO_KEY);
 		}) as unknown as typeof fetch;
-		const el = await mount(<Connection />);
+		const el = await mount(<WebSearch />);
 		assert.ok(q("web-search-agent")!.hasAttribute("data-picked"));
 		assert.equal(q("web-search-tavily")!.hasAttribute("data-picked"), false);
 		const input = q("web-search-key-input") as HTMLInputElement;
@@ -271,7 +274,7 @@ describe("settings restyle", () => {
 			if (!path.startsWith("/api/web-search")) return Response.json(path.startsWith("/api/agent-folder") ? FOLDER : { token: "tok_s" });
 			return init?.method === "PUT" ? Response.json({ error: "Tavily did not accept that key." }, { status: 400 }) : Response.json(NO_KEY);
 		}) as unknown as typeof fetch;
-		await mount(<Connection />);
+		await mount(<WebSearch />);
 		const input = q("web-search-key-input") as HTMLInputElement;
 		await act(async () => {
 			Object.defineProperty(input, "value", { configurable: true, writable: true, value: "nope" });
@@ -287,7 +290,7 @@ describe("settings restyle", () => {
 		host?.remove();
 
 		globalThis.fetch = connectionFetch({ token: "tok_s" }, { search: { keyEnd: "4f2a", used: null, limit: null, error: "This key is out of searches for now." } });
-		await mount(<Connection />);
+		await mount(<WebSearch />);
 		assert.equal(q("web-search-error")!.textContent, "This key is out of searches for now. Your agent's own search is used until it works again.");
 		assert.ok(q("web-search-agent")!.hasAttribute("data-picked"), "the agent's own search is the one in use");
 	});
@@ -304,7 +307,7 @@ describe("settings restyle", () => {
 			return Response.json({ ...FOLDER, startCommands: { claude: body.command } });
 		}) as unknown as typeof fetch;
 		const el = await mount(<Connection />);
-		assert.equal(q("agent-start-command"), null, "closed until asked for");
+		assert.ok(q("agent-start-command") === null, "closed until asked for");
 		await act(async () => q("agent-start-command-change")!.click());
 		assert.ok(el.textContent!.includes("Command that starts Claude Code"));
 		assert.ok(el.textContent!.includes("Leave empty to use claude"));
@@ -319,7 +322,7 @@ describe("settings restyle", () => {
 			await new Promise((r) => setTimeout(r, 10));
 		});
 		assert.deepEqual(posted, [{ action: "set-start-command", agent: "claude", command: "standardcompute launch claude --" }]);
-		assert.equal(q("agent-start-command"), null, "saved: the box closes");
+		assert.ok(q("agent-start-command") === null, "saved: the box closes");
 		await act(async () => q("agent-start-command-change")!.click());
 		assert.equal(el.querySelector<HTMLInputElement>("#agent-start-command-input")!.value, "standardcompute launch claude --", "the saved command is there to edit");
 	});
@@ -341,7 +344,7 @@ describe("settings restyle", () => {
 			await new Promise((r) => setTimeout(r, 10));
 		});
 		assert.ok(calls.includes("POST"));
-		assert.equal(q("agent-new-token-confirm"), null);
+		assert.ok(q("agent-new-token-confirm") === null);
 		assert.ok(q("agent-new-token-note")!.textContent!.includes("Claude Code and Codex pick it up by themselves"));
 		assert.equal(q("agent-token")!.textContent, "••••••••••••2222");
 	});

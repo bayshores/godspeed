@@ -1,9 +1,9 @@
 /**
  * Settings → Connection: outside agents (Claude Code, Codex, any MCP client)
  * connect to godspeed and act as its AI, always on and the only model.
- * "Your agent": the teacher and helper windows, what each is doing and the
- * buttons that open them; "Web search": the optional search key; then the
- * access token as one quiet line.
+ * "Your agent": the teacher and the helper, what each is doing and the
+ * buttons that start them; then the access token as one quiet line. Who
+ * searches the web is set in Teaching, Facts and research.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -13,7 +13,6 @@ import { ACCESS_ERROR, maskToken } from "@/frontend/components/mcp-access";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { AgentWindows } from "./agent-windows.tsx";
 import { QUIET_KEY, SMALL_KEY } from "./controls.tsx";
-import { WebSearch } from "./web-search.tsx";
 
 interface AccessView {
 	token: string;
@@ -62,7 +61,6 @@ export function ConnectionSection() {
 	return (
 		<>
 			<AgentWindows agent={live} />
-			<WebSearch />
 			<div className="flex flex-col gap-2 px-1 text-[15px]">
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 					<PixelIcon name="lock" className="h-3.5 text-ink-2" />
@@ -101,6 +99,9 @@ export function ConnectionSection() {
 	);
 }
 
-/** The section's head tooltip: what outside agents do, and how to use one. */
-export const CONNECTION_SECTION_HINT =
-	"Claude Code, Codex, or another MCP app is your teacher. It teaches your lessons, and a second window of it, the helper, reads your files and builds the graph. Open both under Your agent.";
+/** The section's quiet line: who the teacher and the helper are. Only
+ *  the desktop app starts the helper by itself. */
+export function connectionHint(desktop: boolean): string {
+	const helper = "The helper is the same agent running a second time to read your files and build the graph";
+	return `Claude Code, Codex, or another MCP app is your teacher and teaches your lessons. ${helper}${desktop ? ", and godspeed starts it when there is reading to do" : ""}.`;
+}

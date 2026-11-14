@@ -44,6 +44,7 @@ async function withSection(
 					<TeachingSection
 						agent={{ tools: { research: true }, rules: { voice: ["No jokes"] } }}
 						graph={undefined}
+						onGraphChange={(next) => graphWrites.push(next)}
 						teacherName="Ada"
 						onSectionChange={onSectionChange}
 						onFullPage={onFullPage}
@@ -61,10 +62,13 @@ async function withSection(
 	}
 }
 
+/** What the graph switch wrote, in order. */
+const graphWrites: unknown[] = [];
+
 const RULES = { rules: [{ where: { area: "voice" }, text: "No jokes", at: "2026-10-30T12:00:00.000Z" }] };
 
 it("Teaching: the research switch and a new rule each write the whole agent section", async () => {
-	const bodies: Record<string, unknown> = { "/api/settings/prompts": { segments: [] }, "/api/rules": RULES };
+	const bodies: Record<string, unknown> = { "/api/settings/prompts": { segments: [] }, "/api/rules": RULES, "/api/web-search": { keyEnd: null, used: null, limit: null, error: null } };
 	const respond = (url: string) => {
 		assert.ok(url in bodies, `unexpected request: ${url}`);
 		return new Response(JSON.stringify(bodies[url]));
@@ -73,7 +77,7 @@ it("Teaching: the research switch and a new rule each write the whole agent sect
 	await withSection(respond, (next) => (written = next), async (win) => {
 		assert.match(document.querySelector('[data-testid="rules-voice"]')!.textContent!, /No jokesSaved by Ada/, "the agent's rule is labeled");
 		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="area-facts"]')!.click());
-		const toggle = document.querySelector<HTMLButtonElement>('[data-testid="toggle-web-research"]')!;
+		const toggle = document.querySelector<HTMLButtonElement>('[data-testid="toggle-web-search"]')!;
 		assert.equal(toggle.hasAttribute("disabled"), false);
 		assert.equal(toggle.getAttribute("aria-checked"), "true");
 		await act(async () => toggle.click());
@@ -90,6 +94,11 @@ it("Teaching: the research switch and a new rule each write the whole agent sect
 		await act(async () => input.dispatchEvent(enter));
 		assert.deepEqual(written?.rules, { voice: ["No jokes"], facts: ["Cite the textbook"] });
 		assert.equal(written?.tools?.research, true, "the rest of the section carries over");
+
+		// The graph switch writes the graph section alone, with nothing an older version kept there.
+		graphWrites.length = 0;
+		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="toggle-build-the-graph-from-lessons"]')!.click());
+		assert.deepEqual(graphWrites, [{ enabled: false }]);
 	});
 });
 
@@ -107,7 +116,7 @@ it("Teaching: instructions that fail to load say so, and Try again reads them ag
 		assert.equal(document.querySelector('[data-testid="area-voice-instructions"]')!.hasAttribute("disabled"), true);
 		promptsOk = true;
 		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="load-failed-retry"]')!.click());
-		assert.equal(document.querySelector('[data-testid="load-failed"]'), null, "the retry's answer clears it");
+		assert.ok(document.querySelector('[data-testid="load-failed"]') === null, "the retry's answer clears it");
 		assert.equal(document.querySelector('[data-testid="area-voice-instructions"]')!.hasAttribute("disabled"), false);
 	});
 });
@@ -123,10 +132,10 @@ it("Teaching: Edit full instructions fills the page, and Teaching brings the are
 		assert.ok(panel, "the instructions open");
 		assert.match(panel.textContent!, /Voice, full instructions/);
 		assert.match(panel.textContent!, /What Ada reads before every lesson/);
-		assert.equal(document.querySelector('[data-testid="area-voice"]'), null, "the areas list is gone");
+		assert.ok(document.querySelector('[data-testid="area-voice"]') === null, "the areas list is gone");
 		assert.equal(fullPage.at(-1), true, "the page is told to hide its heading");
 		await act(async () => panel.querySelector<HTMLButtonElement>("button")!.click());
-		assert.equal(document.querySelector('[data-testid="instructions-panel"]'), null);
+		assert.ok(document.querySelector('[data-testid="instructions-panel"]') === null);
 		assert.ok(document.querySelector('[data-testid="area-voice"]'), "back on the areas");
 		assert.equal(fullPage.at(-1), false);
 	}, (open) => fullPage.push(open));

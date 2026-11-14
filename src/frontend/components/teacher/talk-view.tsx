@@ -18,6 +18,7 @@ import { useWorker } from "@/frontend/components/work/use-worker";
 import { talkWorkLine } from "@/frontend/components/work/work-model";
 import { actionFor, appRequestText, draftWithAsk, speakerOf, startsTurn, talkRows } from "./talk-model";
 import { TalkNoAgent } from "./talk-no-agent";
+import { agentHereNow, useTerminals } from "@/frontend/components/terminal/use-terminals";
 import { pastLabel } from "./tour";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 import { cn } from "@/frontend/lib/utils";
@@ -170,6 +171,7 @@ function TalkThread({
 
 	const { send: sendMessage } = session;
 	const { restore } = attachments;
+	const terminals = useTerminals();
 	const sendText = useCallback(
 		(message: string, drafts: AttachmentDraft["files"] = []) => {
 			const files = drafts.map((f) => f.attachment);
@@ -237,7 +239,8 @@ function TalkThread({
 			.catch(() => setClearError("Couldn't clear the chat."));
 	};
 
-	const noAgent = !!agent && !agent.connected && !agent.teaching;
+	// While godspeed's own teacher starts, its status line says so.
+	const noAgent = agentHereNow(agent, terminals) === false && !(terminals?.teacher && !terminals.teacher.ended);
 	const turnGap = (first: boolean, i: number) => (i === 0 ? "" : first ? "mt-[18px]" : "mt-2");
 	const lastSpeaker = rows.length > 0 ? speakerOf(rows[rows.length - 1]!) : null;
 

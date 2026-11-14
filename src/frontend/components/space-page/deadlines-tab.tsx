@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import type { SpaceDeadline, DeadlineProgress } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
@@ -16,11 +16,12 @@ import { useOpenDeadlines } from "@/frontend/components/use-open-deadlines";
 import { useProgress } from "@/frontend/components/use-progress";
 import { cn } from "@/frontend/lib/utils";
 import { DeadlineDialog } from "./deadline-dialog";
+import { WaitingDeadline } from "./waiting-deadline";
 import { deadlineLine, deadlineLists } from "./deadlines-tab-model";
 
 /**
- * The space's deadlines: "Coming up" with "Add a deadline", then "Done or
- * past". A row opens the deadline's page; "Mark done" and "Undo" work in
+ * The space's deadlines: "Coming up" with "Add a deadline" (and an
+ * interview still waiting for its date), then "Done or past". A row opens the deadline's page; "Mark done" and "Undo" work in
  * place.
  */
 export function DeadlinesTab() {
@@ -30,6 +31,20 @@ export function DeadlinesTab() {
 	const { markDone, undo } = useOpenDeadlines();
 	const nowMs = useMinute();
 	const [adding, setAdding] = useState(false);
+	// "Add a deadline" on another page lands here with ?add=1: the dialog opens once.
+	const [params, setParams] = useSearchParams();
+	const addAsked = params.has("add");
+	useEffect(() => {
+		if (!addAsked) return;
+		setAdding(true);
+		setParams(
+			(p) => {
+				p.delete("add");
+				return p;
+			},
+			{ replace: true },
+		);
+	}, [addAsked, setParams]);
 	// The dialog compares its mode by identity: one object per open.
 	const addMode = useMemo(() => (adding && record ? { spaceId: record.id, deadline: null, files: record.files } : null), [adding, record]);
 	const progressOf = useMemo(() => new Map((progress?.spaceId === active ? progress.deadlines : []).map((d) => [d.id, d])), [progress, active]);
@@ -63,6 +78,7 @@ export function DeadlinesTab() {
 						Add a deadline
 					</button>
 				</div>
+				<WaitingDeadline record={record} />
 				{!record && failed ? (
 					<LoadFailed message="Couldn't load this space's deadlines." onRetry={() => void reload()} />
 				) : lists && lists.coming.length === 0 ? (

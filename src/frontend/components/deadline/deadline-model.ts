@@ -4,7 +4,7 @@
  * the days before it that it neither covers nor leaves out, and the
  * ones left out on purpose. Pure and unit-tested.
  */
-import { dateInName, extensionOf, type SpaceDeadline, type SpaceFile, type DeadlineKind, type FileCoverage, type TopicProgress } from "@/shared/core";
+import { dateInName, extensionOf, rightWords, type SpaceDeadline, type SpaceFile, type DeadlineKind, type FileCoverage, type TopicProgress } from "@/shared/core";
 import { clockLabel, kindLabel } from "@/frontend/components/space-deadlines-model";
 import { longDay } from "@/frontend/components/home-page/home-page-model";
 
@@ -49,7 +49,7 @@ export interface Material {
 	facts: number;
 }
 
-function fileState(f: FileLike): DayState {
+export function fileState(f: FileLike): DayState {
 	if (f.status === "failed" || f.status === "needs-whisper") return "failed";
 	if (f.status === "pending" || f.status === "extracting") return "reading";
 	return f.kind === "info" ? "info" : "ready";
@@ -135,8 +135,10 @@ const dayNumber = (date: string) => Math.floor(Date.parse(`${date}T00:00:00Z`) /
 type DeadlineLike = Pick<SpaceDeadline, "id" | "kind" | "date" | "fileIds" | "leftOutIds">;
 
 /** Where the "not on it" check starts: after the space's last earlier exam
- *  for an exam, else at its first covered day; null = no check. */
+ *  for an exam, else at its first covered day; null = no check (an
+ *  interview's files aren't class days). */
 function checkFrom(d: DeadlineLike, others: readonly DeadlineLike[], coveredDates: string[]): string | null {
+	if (d.kind === "interview") return null;
 	if (d.kind === "exam") {
 		const before = others.filter((o) => o.id !== d.id && o.kind === "exam" && o.date < d.date).map((o) => o.date);
 		return before.length > 0 ? before.sort().at(-1)! : "";
@@ -209,12 +211,22 @@ export function coverageMessage(spaceName: string, deadline: { name: string; whe
 	return `Work out what ${deadline.name} (${deadline.when}) in ${spaceName} covers from my files, like a practice exam, a review sheet or the syllabus. Link those files to it, leave out the earlier ones it doesn't cover, and tell me which file you went by.`;
 }
 
-/** A topic's answers so far. */
-export type TopicTally = Pick<TopicProgress, "id" | "right" | "answered">;
+/** The message "Ask {teacher} to rewrite" sends, under What it's like. */
+export function aboutMessage(spaceName: string, deadlineName: string): string {
+	return `Rewrite what ${deadlineName} in ${spaceName} is like.`;
+}
 
-/** "2 of 5 right", or "not tested". */
-export function rightLabel(t: { right: number; answered: number } | undefined): string {
-	return t && t.answered > 0 ? `${t.right} of ${t.answered} right` : "not tested";
+/** The message "Ask {teacher} for a study guide" sends. */
+export function guideMessage(spaceName: string, deadlineName: string): string {
+	return `Write a study guide for ${deadlineName} in ${spaceName} and link it to the deadline.`;
+}
+
+/** A topic's answers so far. */
+export type TopicTally = Pick<TopicProgress, "id" | "right" | "hinted" | "answered">;
+
+/** "2 of 5 right", "2 of 5 right, 1 with hints", or "not tested". */
+export function rightLabel(t: { right: number; hinted?: number; answered: number } | undefined): string {
+	return t && t.answered > 0 ? rightWords(t) : "not tested";
 }
 
 /** Over the deadline's name: "Exam, Tuesday Dec 8, 11:59 PM". */

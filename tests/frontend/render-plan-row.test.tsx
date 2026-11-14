@@ -1,7 +1,7 @@
 /**
- * The plan row on top of the reading sheet and its two dialogs, mounted
- * over linkedom: a plan lesson's steps, homework's problems and practice's
- * blocks, and what a click does.
+ * The plan row on top of the reading sheet and the plan dialog, mounted
+ * over linkedom: a plan lesson's steps and map, homework's problems and
+ * practice's blocks, and what a click does.
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -57,7 +57,11 @@ const problems: HomeworkProblem[] = [
 ];
 
 type RowProps = Parameters<typeof PlanRow>[0];
-const base: RowProps = { kind: "teach", spaceId: undefined, stepBar: bar, stop: null, homework: null, practice: null, onJump: () => {}, onOpenPlan: () => {} };
+const chainEdges = [
+	{ from: "a", to: "b" },
+	{ from: "b", to: "c" },
+];
+const base: RowProps = { kind: "teach", spaceId: undefined, stepBar: bar, edges: chainEdges, stop: null, homework: null, practice: null, onJump: () => {}, onOpenPlan: () => {} };
 
 let host: HTMLElement | null = null;
 let root: Root | null = null;
@@ -76,43 +80,68 @@ async function mount(node: React.ReactNode) {
 }
 
 describe("the plan row of a plan lesson", () => {
-	it("says the step, shows one block per step and the current step's name", () => {
+	it("names every step in order in a list, the current one marked, with no count and no plan button", () => {
 		const html = renderToStaticMarkup(<PlanRow {...base} />);
-		assert.match(html, /data-testid="plan-step-count"[^>]*>Step 2 of 3</);
-		assert.deepEqual([...html.matchAll(/data-block="(\w+)"/g)].map((m) => m[1]), ["visited", "current", "upcoming"]);
-		assert.match(html, />Gradient as an expectation</);
-		assert.match(html, /data-testid="plan-step-open"[^>]*>See the plan</);
+		assert.match(html, /<ol aria-label="Plan steps"/);
+		assert.deepEqual([...html.matchAll(/data-testid="plan-step" data-status="(\w+)"/g)].map((m) => m[1]), ["visited", "current", "upcoming"]);
+		assert.deepEqual([...html.matchAll(/aria-current="step"/g)].length, 1);
+		assert.match(html, /aria-current="step" title="Gradient as an expectation"/);
+		assert.match(html, />2<\/span><span[^>]*>Gradient as an expectation</);
+		assert.match(html, />Variance</);
+		assert.doesNotMatch(html, /Step 2 of 3|See the plan/);
 	});
 
-	it("paints the current block in the space's color, or ink with no space", async () => {
-		const withSpace = await mount(
+	it("paints the current step's bar in the space's color, or ink with no space", async () => {
+		const el = await mount(
 			<ServerEventsProvider connect={quietEvents as never}>
 				<SpaceProvider initialActive={null} initialSpaces={[SPACE]}>
 					<PlanRow {...base} spaceId="cse21" />
 				</SpaceProvider>
 			</ServerEventsProvider>,
 		);
-		assert.match(withSpace.querySelectorAll('[data-testid="plan-block"] span')[1]!.getAttribute("style") ?? "", /var\(--lh-space-3\)/);
-		await act(async () => root!.unmount());
-		withSpace.remove();
-		const plain = await mount(<PlanRow {...base} />);
-		assert.match(plain.querySelectorAll('[data-testid="plan-block"] span')[1]!.getAttribute("style") ?? "", /var\(--color-ink\)/);
+		assert.match(el.querySelector('[data-status="current"] span[style]')!.getAttribute("style") ?? "", /var\(--lh-space-3\)/);
+		assert.match(renderToStaticMarkup(<PlanRow {...base} />), /aria-current="step"[^]*?style="background:var\(--color-ink\)"/);
 	});
 
-	it("only a done step's block is a button, and it jumps to that step's first answer", async () => {
+	it("only a done step is a button: its hover says how it went, and it jumps to the step's first answer", async () => {
 		const jumps: string[] = [];
 		const el = await mount(<PlanRow {...base} onJump={(id) => jumps.push(id)} />);
-		const buttons = el.querySelectorAll<HTMLButtonElement>('button[data-testid="plan-block"]');
+		const buttons = el.querySelectorAll<HTMLButtonElement>('[data-testid="plan-step"] button');
 		assert.equal(buttons.length, 1);
-		assert.equal(buttons[0]!.getAttribute("aria-label"), "The update rule");
+		assert.equal(buttons[0]!.closest("li")!.getAttribute("title"), "The update rule, 1 of 2 right");
 		await act(async () => buttons[0]!.click());
 		assert.deepEqual(jumps, ["c1"]);
 	});
 
-	it("See the plan opens the plan", async () => {
+	it("a plan that is one chain shows no map", () => {
+		assert.doesNotMatch(renderToStaticMarkup(<PlanRow {...base} />), /plan-map-open/);
+		assert.doesNotMatch(renderToStaticMarkup(<PlanRow {...base} edges={[]} />), /plan-map-open/);
+		assert.doesNotMatch(renderToStaticMarkup(<PlanRow {...base} />), /plan-map-box/, "and keeps no room for one");
+	});
+
+	it("a branching plan keeps the map's box while the map loads, so the steps never narrow", () => {
+		const branched = [
+			{ from: "a", to: "b" },
+			{ from: "a", to: "c" },
+		];
+		const html = renderToStaticMarkup(<PlanRow {...base} edges={branched} />);
+		assert.doesNotMatch(html, /plan-map-open/, "the map has not loaded");
+		assert.match(html, /data-testid="plan-map-box" class="[^"]*\bh-9 w-\[140px\]/);
+	});
+
+	it("a branching plan shows its map, which opens the plan", async () => {
 		let opened = 0;
-		const el = await mount(<PlanRow {...base} onOpenPlan={() => opened++} />);
-		await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="plan-step-open"]')!.click());
+		const branched = [
+			{ from: "a", to: "b" },
+			{ from: "a", to: "c" },
+		];
+		const el = await mount(<PlanRow {...base} edges={branched} onOpenPlan={() => opened++} />);
+		await act(async () => new Promise((r) => setTimeout(r, 0)));
+		const map = el.querySelector<HTMLButtonElement>('[data-testid="plan-map-open"]')!;
+		assert.equal(map.getAttribute("aria-label"), "Open the plan map");
+		assert.deepEqual([...map.querySelectorAll("rect")].map((r) => r.getAttribute("data-tone")), ["done", "current", "later"]);
+		assert.equal(map.querySelectorAll("path").length, 2);
+		await act(async () => map.click());
 		assert.equal(opened, 1);
 	});
 
@@ -123,32 +152,38 @@ describe("the plan row of a plan lesson", () => {
 });
 
 describe("the plan row of a homework lesson", () => {
-	const hw = { name: "HW 4", problems, open: "2" };
+	const hw = { problems, open: "2", cards: { "1": "p1", "2": "p2" } };
 	const homework: RowProps = { ...base, kind: "homework", stepBar: null, homework: hw };
 
-	it("counts the done problems, marks the open one and names it", () => {
+	it("names every problem by its own number over its bar, the open one marked, with no count and no button to a list", () => {
 		const html = renderToStaticMarkup(<PlanRow {...homework} />);
-		assert.match(html, /data-testid="problems-done"[^>]*>1 of 3 done</);
-		assert.deepEqual([...html.matchAll(/data-block="(\w+)"/g)].map((m) => m[1]), ["done", "current", "upcoming"]);
-		assert.match(html, />Problem 2</);
-		assert.match(html, /data-testid="problems-open"[^>]*>See the problems</);
+		assert.deepEqual([...html.matchAll(/data-testid="plan-step" data-status="(\w+)"/g)].map((m) => m[1]), ["done", "current", "upcoming"]);
+		assert.match(html, /aria-current="step" title="Step size"/);
+		assert.match(html, />2<\/span><span[^>]*>Step size</);
+		assert.doesNotMatch(html, /of 3 done|See the problems|problems-open/);
+	});
+
+	it("a done problem is a button back to its card", async () => {
+		const jumps: string[] = [];
+		const el = await mount(<PlanRow {...homework} onJump={(id) => jumps.push(id)} />);
+		const buttons = el.querySelectorAll<HTMLButtonElement>('[data-testid="plan-step"] button');
+		assert.equal(buttons.length, 1);
+		await act(async () => buttons[0]!.click());
+		assert.deepEqual(jumps, ["p1"]);
+	});
+
+	it("above twelve problems each cell is its number alone, with the title on hover", () => {
+		const many = Array.from({ length: 15 }, (_, i) => ({ number: String(i + 1), title: `Made-up problem ${i + 1}`, text: "…", done: i < 4 }));
+		const html = renderToStaticMarkup(<PlanRow {...homework} homework={{ problems: many, open: "5", cards: {} }} />);
+		assert.equal([...html.matchAll(/data-testid="plan-step"/g)].length, 15);
+		assert.match(html, /title="Made-up problem 15"/);
+		assert.doesNotMatch(html, />Made-up problem/, "no name inside a cell");
+		const twelve = renderToStaticMarkup(<PlanRow {...homework} homework={{ problems: many.slice(0, 12), open: "5", cards: {} }} />);
+		assert.match(twelve, />Made-up problem 12</, "twelve still show their names");
 	});
 
 	it("says the teacher is reading the assignment while no problems are posted", () => {
 		assert.match(renderToStaticMarkup(<PlanRow {...homework} homework={{ ...hw, problems: [], open: null }} />), /data-testid="problems-none"[^>]*>The teacher is reading the assignment\./);
-	});
-
-	it("See the problems opens the assignment's dialog with every problem, and Close shuts it", async () => {
-		const el = await mount(<PlanRow {...homework} />);
-		assert.equal(document.querySelector('[data-testid="problems-dialog"]'), null);
-		await act(async () => el.querySelector<HTMLButtonElement>('[data-testid="problems-open"]')!.click());
-		const dialog = document.querySelector('[data-testid="problems-dialog"]')!;
-		assert.match(dialog.querySelector("h2")!.textContent ?? "", /^HW 4$/);
-		assert.equal(dialog.querySelector('[data-testid="problems-dialog-done"]')!.textContent, "1 of 3 done");
-		assert.deepEqual([...dialog.querySelectorAll('[data-testid="problem-row"]')].map((r) => r.getAttribute("data-status")), ["done", "current", "upcoming"]);
-		assert.match(dialog.textContent ?? "", /Step size/);
-		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="problems-dialog-close"]')!.click());
-		assert.equal(document.querySelector('[data-testid="problems-dialog"]')?.getAttribute("data-state"), "closed");
 	});
 });
 
@@ -190,24 +225,14 @@ describe("the plan dialog", () => {
 		{ parts: [{ type: "tool-quiz", state: "input-available", toolCallId: "c3", input: { nodeId: "b" } }] },
 	];
 
-	it("lists every step with how the done one went, over the live diagram", async () => {
-		await mount(<PlanPopup tree={tree} messages={messages} onClose={() => {}} onJump={() => {}} />);
+	it("draws the live diagram alone, with no list of steps", async () => {
+		await mount(<PlanPopup tree={tree} messages={messages} onClose={() => {}} />);
 		const dialog = document.querySelector('[data-testid="plan-popup"]')!;
 		assert.match(dialog.querySelector("h2")!.textContent ?? "", /^The plan$/);
 		assert.match(dialog.textContent ?? "", /Updates as you answer/);
-		assert.deepEqual([...dialog.querySelectorAll('[data-testid="plan-step"]')].map((r) => r.getAttribute("data-status")), ["visited", "current", "upcoming"]);
-		assert.match(dialog.textContent ?? "", /1 of 1 right/);
+		assert.ok(dialog.querySelector("ol") === null);
 		assert.equal(dialog.querySelector('[data-testid="plan-node-b"]')!.getAttribute("data-status"), "current");
 		assert.match(dialog.querySelector('[data-testid="plan-node-b"] rect')!.getAttribute("class") ?? "", /fill-highlight/);
-	});
-
-	it("a done step closes the dialog, then goes back to its first answer", async () => {
-		const calls: string[] = [];
-		await mount(<PlanPopup tree={tree} messages={messages} onClose={() => calls.push("close")} onJump={(id) => calls.push(`jump ${id}`)} />);
-		const buttons = document.querySelectorAll<HTMLButtonElement>('[data-testid="plan-step"] button');
-		assert.equal(buttons.length, 1, "only the done step is a button");
-		await act(async () => buttons[0]!.click());
-		assert.deepEqual(calls, ["close", "jump c1"]);
 	});
 
 	it("light links point at or leave a step not reached yet; a link between two reached steps is dark", async () => {
@@ -227,7 +252,7 @@ describe("the plan dialog", () => {
 			{ parts: [{ type: "tool-quiz", state: "output-available", input: { nodeId: "y" }, output: { kind: "quiz", correct: true } }] },
 			{ parts: [{ type: "tool-quiz", state: "output-available", input: { nodeId: "z" }, output: { kind: "quiz", correct: true } }] },
 		];
-		await mount(<PlanPopup tree={chain} messages={msgs} onClose={() => {}} onJump={() => {}} />);
+		await mount(<PlanPopup tree={chain} messages={msgs} onClose={() => {}} />);
 		const dialog = document.querySelector('[data-testid="plan-popup"]')!;
 		assert.deepEqual(["x", "y", "z"].map((id) => dialog.querySelector(`[data-testid="plan-node-${id}"]`)!.getAttribute("data-status")), ["upcoming", "visited", "current"]);
 		const heads = [...dialog.querySelectorAll("path[marker-end]")].map((p) => (p.getAttribute("marker-end") ?? "").endsWith("-dim)"));
@@ -235,13 +260,13 @@ describe("the plan dialog", () => {
 	});
 
 	it("says so when the session has no plan yet", async () => {
-		await mount(<PlanPopup tree={null} messages={[{ parts: [] }]} onClose={() => {}} onJump={() => {}} />);
-		assert.match(document.querySelector('[data-testid="plan-popup"]')!.textContent ?? "", /No plan in this session yet\./);
+		await mount(<PlanPopup tree={null} messages={[{ parts: [] }]} onClose={() => {}} />);
+		assert.match(document.querySelector('[data-testid="plan-popup"]')!.textContent ?? "", /No plan in this lesson yet\./);
 	});
 
 	it("Close and Esc both close it", async () => {
 		let closed = 0;
-		await mount(<PlanPopup tree={tree} messages={messages} onClose={() => closed++} onJump={() => {}} />);
+		await mount(<PlanPopup tree={tree} messages={messages} onClose={() => closed++} />);
 		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="plan-popup-close"]')!.click());
 		const esc = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.defineProperty(esc, "key", { value: "Escape" });

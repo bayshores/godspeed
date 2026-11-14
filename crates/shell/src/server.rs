@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 use crate::paths::{self, Paths};
+use crate::terminal::Terminals;
 use crate::{bug_report, log, restarts, rpc};
 
 /// Outside agents keep their saved setup when the port stays the same. Taken, any free port
@@ -22,7 +23,8 @@ use crate::{bug_report, log, restarts, rpc};
 #[cfg(not(debug_assertions))]
 const PREFERRED_PORT: u16 = 47613;
 const READY_LIMIT: Duration = Duration::from_secs(30);
-const LOGIN_LIMIT: Duration = Duration::from_secs(2);
+/// How long the shell waits for the server's answer to a login or a question.
+const ASK_LIMIT: Duration = Duration::from_secs(2);
 const STOP_GRACE: Duration = Duration::from_secs(3);
 /// `desktop:dev`: how long the window waits for Vite.
 #[cfg(debug_assertions)]
@@ -46,8 +48,9 @@ pub struct Server {
 	up: AtomicBool,
 	stopping: AtomicBool,
 	restart_times: Mutex<Vec<i64>>,
-	logins: Mutex<HashMap<u64, mpsc::Sender<()>>>,
-	last_login: AtomicU64,
+	/// The shell's open questions to the server, by id.
+	asks: Mutex<HashMap<u64, mpsc::Sender<Option<String>>>>,
+	last_ask: AtomicU64,
 }
 
 /// The current child. A restarted server is a new generation, and an answer meant for an
@@ -70,8 +73,8 @@ impl Server {
 			up: AtomicBool::new(false),
 			stopping: AtomicBool::new(false),
 			restart_times: Mutex::default(),
-			logins: Mutex::default(),
-			last_login: AtomicU64::new(0),
+			asks: Mutex::default(),
+			last_ask: AtomicU64::new(0),
 		})
 	}
 
@@ -131,19 +134,30 @@ impl Server {
 
 	/// A one-time token the server takes over stdin; the window opens the login URL with it.
 	fn log_in(&self) -> Result<String, String> {
-		let token = random_hex();
-		let id = self.last_login.fetch_add(1, Ordering::SeqCst) + 1;
-		let (tx, rx) = mpsc::channel();
-		lock(&self.logins).insert(id, tx);
-		self.send(None, &ToServer::Login { id, token: token.clone() });
-		let answered = rx.recv_timeout(LOGIN_LIMIT);
-		lock(&self.logins).remove(&id);
-		answered.map(|()| token).map_err(|_| "the server did not take the window's login".to_owned())
+		let token = random_hex::<32>();
+		self.ask(|id| ToServer::Login { id, token: token.clone() }).map(|_| token).ok_or_else(|| "the server did not take the window's login".to_owned())
 	}
 
-	pub fn login_ok(&self, id: u64) {
-		if let Some(tx) = lock(&self.logins).get(&id) {
-			let _ = tx.send(());
+	/// The godspeed folder as the server has it: `None` inside when it isn't set up, `None` when
+	/// the server gave no answer.
+	pub fn agent_folder(&self) -> Option<Option<String>> {
+		self.ask(|id| ToServer::AgentFolder { id })
+	}
+
+	/// Sends what `make` builds with a fresh id and waits for the server's answer.
+	fn ask(&self, make: impl FnOnce(u64) -> ToServer) -> Option<Option<String>> {
+		let id = self.last_ask.fetch_add(1, Ordering::SeqCst) + 1;
+		let (tx, rx) = mpsc::channel();
+		lock(&self.asks).insert(id, tx);
+		self.send(None, &make(id));
+		let answer = rx.recv_timeout(ASK_LIMIT).ok();
+		lock(&self.asks).remove(&id);
+		answer
+	}
+
+	pub fn answered(&self, id: u64, answer: Option<String>) {
+		if let Some(tx) = lock(&self.asks).get(&id) {
+			let _ = tx.send(answer);
 		}
 	}
 
@@ -156,6 +170,10 @@ impl Server {
 			Err(RecvTimeoutError::Timeout) => return Err(format!("server was not ready after {} s", READY_LIMIT.as_secs())),
 		}
 		self.write_endpoint(&app.state::<Paths>());
+		// An end or a start while it started may have gone to the old server.
+		if let Some(terminals) = app.try_state::<Terminals>() {
+			terminals.tell_live();
+		}
 		Ok(())
 	}
 
@@ -174,6 +192,7 @@ impl Server {
 			.env("LH_DATA_DIR", &paths.data)
 			.env("LH_SHELL", "1")
 			.env("LH_PDFIUM_PATH", &paths.pdfium)
+			.env("LH_TERMINALS", serde_json::Value::from(app.try_state::<Terminals>().map(|t| t.live()).unwrap_or_default()).to_string())
 			.env_remove("LH_DEV_URL");
 		match &self.mode {
 			Mode::Desktop { secret } => command.env("LH_DESKTOP_SERVER", "1").env("LH_DESKTOP_API_SECRET", secret),
@@ -321,13 +340,13 @@ fn choose_port() -> Result<(u16, Mode), String> {
 	#[cfg(not(debug_assertions))]
 	{
 		let port = if is_free(PREFERRED_PORT) { PREFERRED_PORT } else { free_port()? };
-		Ok((port, Mode::Desktop { secret: random_hex() }))
+		Ok((port, Mode::Desktop { secret: random_hex::<32>() }))
 	}
 	#[cfg(debug_assertions)]
 	{
 		// LH_PORT (the lab): a desktop-mode server with the login, like a release build.
 		if let Some(port) = std::env::var("LH_PORT").ok().and_then(|p| p.parse().ok()) {
-			return Ok((port, Mode::Desktop { secret: random_hex() }));
+			return Ok((port, Mode::Desktop { secret: random_hex::<32>() }));
 		}
 		// desktop:dev: the window opens Vite, which passes /api to PORT + 1000 (vite.config.ts).
 		let vite: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
@@ -361,9 +380,9 @@ fn wait_for_vite(port: u16) -> Result<(), String> {
 	Err(format!("Vite is not answering on port {port}"))
 }
 
-/// 32 random bytes as hex.
-fn random_hex() -> String {
-	let mut bytes = [0u8; 32];
+/// `N` random bytes as hex.
+pub fn random_hex<const N: usize>() -> String {
+	let mut bytes = [0u8; N];
 	getrandom::fill(&mut bytes).expect("the OS random source");
 	bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -428,7 +447,7 @@ mod tests {
 
 	#[test]
 	fn tokens_are_64_hex_and_never_repeat() {
-		let (a, b) = (random_hex(), random_hex());
+		let (a, b) = (random_hex::<32>(), random_hex::<32>());
 		assert_eq!(a.len(), 64);
 		assert!(a.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
 		assert_ne!(a, b);

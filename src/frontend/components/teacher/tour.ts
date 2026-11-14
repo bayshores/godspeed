@@ -24,17 +24,17 @@ export function nextStep(queue: readonly AgentAction[]): TourStep {
 
 const PAST: Record<string, string> = {
 	Adding: "Added",
-	Archiving: "Archived",
 	Changing: "Changed",
+	Closing: "Closed",
 	Creating: "Created",
 	Linking: "Linked",
 	Marking: "Marked",
 	Moving: "Moved",
 	Reading: "Read",
 	Removing: "Removed",
+	Reopening: "Reopened",
 	Replying: "Replied",
 	Starting: "Started",
-	Unarchiving: "Unarchived",
 	Unlinking: "Unlinked",
 	Updating: "Updated",
 };

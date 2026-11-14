@@ -1,10 +1,10 @@
-import { stepPosition, type HomeworkProblem, type LessonStop, type PlanStep, type PlanStepBar, type StepAnswer } from "@/shared/core";
+import type { HomeworkProblem, LessonStop, PlanStep, PlanStepBar, StepAnswer } from "@/shared/core";
 import type { PracticeProgress } from "./practice-progress";
 
 /** How a block or a list row reads: done in ink, the one in progress, the rest light. */
 export type Tone = "done" | "current" | "later";
 
-/** One block of the plan row. */
+/** One block of a practice row, or one step of a plan or homework lesson's row. */
 export interface RowBlock {
 	key: string;
 	tone: Tone;
@@ -12,17 +12,28 @@ export interface RowBlock {
 	name: string;
 	/** The raw status the block carries as data-block. */
 	state: string;
-	/** A done step's first answered question: the block scrolls back to it. */
-	jump: string | null;
 }
 
-/** What the row shows: its count, its blocks and where the learner is now. */
-export interface RowSummary {
+/** What a practice row shows: its count and its blocks. */
+interface RowSummary {
 	count: string | null;
 	blocks: RowBlock[];
-	/** The current step's or problem's name; null when none is current. */
-	here: string | null;
 }
+
+/** One step of a plan lesson's row, or one problem of a homework lesson's. */
+export interface RowStep extends RowBlock {
+	/** "3" for a plan step, the assignment's own number ("2b") for a problem. */
+	number: string;
+	/** Where a done step goes back to: its first answered question, or a
+	 *  problem's card. */
+	jump: string | null;
+	/** The hover text: the name, and on a done step that goes back, how its answers went. */
+	hint: string;
+}
+
+/** Above this many steps a row shows only numbers and bars (the names go
+ *  to the hover), so it stays within three lines. */
+export const COMPACT_ABOVE = 12;
 
 /** "2 of 2 right" over the graded answers (explain answers are not graded). */
 export function rightCountLabel(answers: readonly StepAnswer[]): string | null {
@@ -37,11 +48,6 @@ export function jumpTarget(step: PlanStep): string | null {
 	return step.answers.find((a) => a.toolCallId)?.toolCallId ?? null;
 }
 
-/** "Problem 3" for a bare number, else the number as the assignment writes it. */
-function problemName(number: string): string {
-	return /^\d/.test(number) ? `Problem ${number}` : number;
-}
-
 /** The line over an open homework problem: "HW6, problem 3 of 7, part b". */
 export function homeworkProblemLine(name: string, total: number, open: string, part: string | null): string {
 	const place = /^\d/.test(open) ? `problem ${open} of ${total}` : open;
@@ -49,41 +55,56 @@ export function homeworkProblemLine(name: string, total: number, open: string, p
 }
 
 /** A problem's place in the assignment. */
-export function problemTone(problem: HomeworkProblem, open: string | null): Tone {
+function problemTone(problem: HomeworkProblem, open: string | null): Tone {
 	return problem.done ? "done" : problem.number === open ? "current" : "later";
 }
 
-/** A plan lesson's row: "Step 2 of 4", one block per step. Null with no
- *  steps. At a topic's stop he has not kept going from, the row stays on
- *  that topic with its block in ink, as finished. */
-export function stepsRow(bar: PlanStepBar, stop: LessonStop | null = null): RowSummary | null {
+/** A plan lesson's row: every step in order. Null with no steps. At a
+ *  topic's stop he has not kept going from, that topic reads as finished. */
+export function stepsRow(bar: PlanStepBar, stop: LessonStop | null = null): RowStep[] | null {
 	if (bar.steps.length === 0) return null;
 	const finished = stop && stop.kind !== "problem" && !stop.keptGoing ? stop.nodeId : null;
-	return {
-		count: `Step ${stepPosition(bar.steps)} of ${bar.steps.length}`,
-		blocks: bar.steps.map((step) => ({
+	return bar.steps.map((step, i) => {
+		const jump = jumpTarget(step);
+		const right = jump ? rightCountLabel(step.answers) : null;
+		return {
 			key: step.id,
 			tone: step.status === "visited" || (step.status === "current" && step.id === finished) ? "done" : step.status === "current" ? "current" : "later",
 			name: step.title,
 			state: step.status,
-			jump: jumpTarget(step),
-		})),
-		here: bar.steps[bar.currentIndex]?.title ?? null,
-	};
+			number: String(i + 1),
+			jump,
+			hint: right ? `${step.title}, ${right}` : step.title,
+		};
+	});
 }
 
-/** A homework lesson's row: "2 of 7 done", one block per problem. Null with no problems. */
-export function homeworkRow(problems: readonly HomeworkProblem[], open: string | null): RowSummary | null {
+/** Whether the plan branches: some step has two or more steps right before
+ *  or after it. A plan that is one chain needs no map. */
+export function planBranches(stepIds: readonly string[], edges: ReadonlyArray<{ from: string; to: string }>): boolean {
+	const ids = new Set(stepIds);
+	const links = new Set<string>();
+	const into = new Set<string>();
+	const out = new Set<string>();
+	for (const e of edges) {
+		const link = `${e.from}->${e.to}`;
+		if (!ids.has(e.from) || !ids.has(e.to) || links.has(link)) continue;
+		if (out.has(e.from) || into.has(e.to)) return true;
+		links.add(link);
+		out.add(e.from);
+		into.add(e.to);
+	}
+	return false;
+}
+
+/** A homework lesson's row: every problem in order, a done one going back
+ *  to its card (`cards`: each problem's first card by number). Null with no problems. */
+export function homeworkRow(problems: readonly HomeworkProblem[], open: string | null, cards: Readonly<Record<string, string>>): RowStep[] | null {
 	if (problems.length === 0) return null;
-	const done = problems.filter((p) => p.done).length;
-	return {
-		count: `${done} of ${problems.length} done`,
-		blocks: problems.map((p) => {
-			const tone = problemTone(p, open);
-			return { key: p.number, tone, name: p.title, state: tone === "later" ? "upcoming" : tone, jump: null };
-		}),
-		here: open === null ? null : problemName(open),
-	};
+	return problems.map((p) => {
+		const tone = problemTone(p, open);
+		return { key: p.number, tone, name: p.title, state: tone === "later" ? "upcoming" : tone, number: p.number, jump: tone === "done" ? (cards[p.number] ?? null) : null, hint: p.title };
+	});
 }
 
 /** A practice lesson's row: "3 of 4 solved" once a problem is finished, one block per problem. Null with no blocks. */
@@ -96,8 +117,6 @@ export function practiceRow(progress: PracticeProgress): RowSummary | null {
 			tone: b === "solved" ? "done" : b === "current" ? "current" : "later",
 			name: `Problem ${i + 1}`,
 			state: b,
-			jump: null,
 		})),
-		here: null,
 	};
 }

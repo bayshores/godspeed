@@ -14,32 +14,21 @@ interface SpaceTab {
 	count?: keyof TabCounts;
 }
 
-/** What the head is over: a space, a prep, or the lessons with no space. */
-type HeadKind = "space" | "prep" | "none";
-
-const LESSONS: SpaceTab = { href: "/space/lessons", label: "Lessons", testid: "nav-lessons", count: "lessons" };
-const FILES: SpaceTab = { href: "/space/files", label: "Files", testid: "nav-files", count: "files" };
+/** What the head is over: a space, or the lessons with no space. */
+type HeadKind = "space" | "none";
 
 const TABS: readonly (SpaceTab & { spaceOnly?: boolean })[] = [
 	{ href: "/space", label: "Progress", testid: "nav-progress", count: "studied" },
-	LESSONS,
-	{ ...FILES, spaceOnly: true },
+	{ href: "/space/lessons", label: "Lessons", testid: "nav-lessons", count: "lessons" },
+	{ href: "/space/files", label: "Files", testid: "nav-files", count: "files", spaceOnly: true },
 	{ href: "/graph", label: "Graph", testid: "nav-graph" },
 	{ href: "/space/cheat-sheets", label: "Cheat sheets", testid: "nav-cheat-sheets", count: "sheets", spaceOnly: true },
 	{ href: "/space/deadlines", label: "Deadlines", testid: "nav-deadlines", count: "deadlines", spaceOnly: true },
 ];
 
-const PREP_TABS: readonly SpaceTab[] = [
-	{ href: "/space", label: "Prep sheet", testid: "nav-prep-sheet" },
-	{ href: "/space/mocks", label: "Mocks", testid: "nav-mocks" },
-	LESSONS,
-	FILES,
-];
-
 /** The head's tabs. Lessons with no space have no files, cheat sheets or
- *  deadlines; a prep has its sheet in place of Progress. */
+ *  deadlines. */
 export function spaceTabs(kind: HeadKind): readonly SpaceTab[] {
-	if (kind === "prep") return PREP_TABS;
 	return TABS.filter((t) => kind === "space" || !t.spaceOnly);
 }
 
@@ -57,10 +46,18 @@ export function studiedShare(facts: readonly Pick<FactProgress, "inLessons" | "a
 	return facts.filter((f) => f.inLessons || f.answers.length > 0).length / facts.length;
 }
 
-/** How much to shrink a signature so it fits its room (1 = as is). */
-export function fitScale(natural: { width: number; height: number }, room: { width: number; height: number }): number {
+/** The most room a signature gets in the space head. */
+const SIGNATURE_ROOM = { width: 320, height: 64 };
+/** Drawn shorter than this (px), a signature is too small to read. */
+const SMALLEST_SIGNATURE = 24;
+
+/** How much the head's signature shrinks (1 = as is) to fit its room and
+ *  the `free` width beside the space's name; null when it would be too
+ *  small, so it is left out and the name keeps its room. */
+export function headSignatureScale(natural: { width: number; height: number }, free: number): number | null {
 	if (natural.width <= 0 || natural.height <= 0) return 1;
-	return Math.min(1, room.width / natural.width, room.height / natural.height);
+	const scale = Math.min(1, Math.min(SIGNATURE_ROOM.width, free) / natural.width, SIGNATURE_ROOM.height / natural.height);
+	return natural.height * scale < SMALLEST_SIGNATURE ? null : scale;
 }
 
 /** The cheat sheets that exist or are being made. */

@@ -1,5 +1,5 @@
-/** Pure helpers for Today (home-page.tsx): per-space progress, which list a deadline goes in, and each row's words. */
-import { hasProblems, localDay, planDays, type DeadlineProgress, type ProgressPayload, type SpaceColor, type SpaceSummary } from "@/shared/core";
+/** Pure helpers for Today (home-page.tsx): per-space progress, which list a deadline goes in, the card's and each row's words. */
+import { hasProblems, localDay, nothingMorePlannedLine, planDays, type ContinueStudy, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
 import { clockLabel, deadlineDateLabel } from "@/frontend/components/space-deadlines-model";
 import { DAY, HOUR, MINUTE, calendarDays, dueAtMs } from "@/frontend/components/countdown-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
@@ -10,12 +10,15 @@ export interface SpacesProgress {
 	progress: ReadonlyMap<string, ProgressPayload>;
 	/** Why a space's last read failed. */
 	errors: ReadonlyMap<string, string>;
+	/** The lessons with no space, for the week line; null before the first read. */
+	noSpace: ProgressPayload | null;
 }
 
-export type ProgressRead = { spaceId: string; payload: ProgressPayload } | { spaceId: string; error: string };
+/** `spaceId` null: the lessons with no space. */
+export type ProgressRead = { spaceId: string | null; payload: ProgressPayload } | { spaceId: string | null; error: string };
 
 /** One round of reads on top of the last state. A failed read keeps the
- *  space's earlier payload, so a blip never blanks a row that had data. */
+ *  earlier payload, so a blip never blanks a row that had data. */
 export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly string[], reads: readonly ProgressRead[]): SpacesProgress {
 	const progress = new Map<string, ProgressPayload>();
 	const errors = new Map<string, string>();
@@ -25,7 +28,8 @@ export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly stri
 		if (payload) progress.set(spaceId, payload);
 		if (read && "error" in read) errors.set(spaceId, read.error);
 	}
-	return { progress, errors };
+	const none = reads.find((r) => r.spaceId === null);
+	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace };
 }
 
 /** Every space has either data or a failed read, so no row waits on another. */
@@ -41,7 +45,7 @@ export function dueThisWeek(d: { date: string; time?: string }, nowMs: number): 
 	return calendarDays(nowMs, dueAtMs(d)) <= TODAY_DAYS;
 }
 
-interface TodayLists {
+export interface TodayLists {
 	/** Open, due within the week or overdue. */
 	today: OpenDeadline[];
 	/** Ticked done today. */
@@ -60,32 +64,6 @@ export function todayLists(open: readonly OpenDeadline[], doneToday: readonly Op
 		done: doneToday.filter((d) => d.doneAt !== undefined && localDay(new Date(d.doneAt)) === day),
 		later: open.filter((d) => !soon(d)),
 	};
-}
-
-/** A prep with a day, as a row of Today or Later. */
-export interface PrepDay {
-	spaceId: string;
-	name: string;
-	date: string;
-	color: SpaceColor;
-}
-
-/** The preps whose day hasn't passed, soonest first: within the week
- *  under Today, the rest under Later. */
-export function prepDays(spaces: readonly SpaceSummary[], nowMs: number): { today: PrepDay[]; later: PrepDay[] } {
-	const coming = spaces
-		.flatMap((c): PrepDay[] => (c.prep?.date && !c.archived ? [{ spaceId: c.id, name: c.name, date: c.prep.date, color: c.color }] : []))
-		.filter((p) => calendarDays(nowMs, dueAtMs(p)) >= 0)
-		.sort((a, b) => a.date.localeCompare(b.date));
-	return { today: coming.filter((p) => dueThisWeek(p, nowMs)), later: coming.filter((p) => !dueThisWeek(p, nowMs)) };
-}
-
-/** Deadlines and preps as one list, soonest first; on the same moment the
- *  deadline goes first. */
-export function byDue(deadlines: readonly OpenDeadline[], preps: readonly PrepDay[]): Array<{ deadline: OpenDeadline } | { prep: PrepDay }> {
-	return [...deadlines.map((deadline) => ({ deadline, at: dueAtMs(deadline) })), ...preps.map((prep) => ({ prep, at: dueAtMs(prep) }))]
-		.sort((a, b) => a.at - b.at)
-		.map(({ at: _at, ...item }) => item);
 }
 
 /** The count block: whole days left, hours on the last day, minutes in
@@ -118,6 +96,9 @@ export function progressNote(p: DeadlineProgress | undefined): string {
 	return words ? `. ${words}` : "";
 }
 
+/** What a deadline that isn't handed in is called in "the test is on". */
+const EVENT_WORD: Partial<Record<DeadlineKind, string>> = { quiz: "quiz", interview: "interview" };
+
 /** When an open deadline is due, after its space: "due Friday", "the test
  *  is on Tuesday at 7:00 PM", "was due Tue Oct 27". */
 function dueWords(d: OpenDeadline, nowMs: number): string {
@@ -127,7 +108,7 @@ function dueWords(d: OpenDeadline, nowMs: number): string {
 	const day = days === 0 ? "today" : days === 1 ? "tomorrow" : new Date(dueMs).toLocaleDateString("en-US", { weekday: "long" });
 	const at = d.time ? ` at ${clockLabel(d.time)}` : "";
 	if (hasProblems(d.kind)) return `due ${day}${at}`;
-	return `the ${d.kind === "quiz" ? "quiz" : "test"} is ${days > 1 ? "on " : ""}${day}${at}`;
+	return `the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`;
 }
 
 interface TodayRowWords {
@@ -138,6 +119,13 @@ interface TodayRowWords {
 	 *  problems; the others study ("Study more" starts a new session after
 	 *  one reached its end today). */
 	button: "Start" | "Continue" | "Study more" | "Work on it";
+}
+
+/** Where an unfinished Study session is: "Recursion is next", "in the
+ *  middle of Recursion"; null when it says neither. */
+function continueWords(next: ContinueStudy): string | null {
+	if (next.stop?.next) return `${next.stop.next} is next`;
+	return next.inTopic ? `in the middle of ${next.inTopic}` : null;
 }
 
 /** Its Study session reached its end today and today's plan has no
@@ -154,39 +142,81 @@ export function todayRow(d: OpenDeadline, progress: DeadlineProgress | undefined
 	if (hasProblems(d.kind)) return { title: d.name, line: `${when}${progressNote(progress)}`, button: "Work on it" };
 	const next = progress?.continueStudy;
 	if (next) {
-		const line = next.stop?.next ? `${d.spaceName}, ${next.stop.next} is next.` : next.inTopic ? `${d.spaceName}, in the middle of ${next.inTopic}.` : when;
-		return { title: `Continue studying for ${d.name}`, line, button: "Continue" };
+		const where = continueWords(next);
+		return { title: `Continue studying for ${d.name}`, line: where ? `${d.spaceName}, ${where}.` : when, button: "Continue" };
 	}
-	if (nothingMoreToday(progress, nowMs)) return { title: `Study for ${d.name}`, line: `${d.spaceName}, nothing more is planned today.`, button: "Study more" };
+	if (nothingMoreToday(progress, nowMs)) return { title: `Study for ${d.name}`, line: nothingMorePlannedLine(d.spaceName), button: "Study more" };
 	return { title: `Study for ${d.name}`, line: when, button: "Start" };
 }
 
-/** The key of a Today row: its deadline's id, or "prep:" and its space. */
-export function todayRowKey(item: { deadline: OpenDeadline } | { prep: PrepDay }): string {
-	return "prep" in item ? `prep:${item.prep.spaceId}` : item.deadline.id;
+/** Today's card: what to do as its title, when it is, how far (its chip),
+ *  and what is left of it today. */
+interface CardWords {
+	title: string;
+	when: string;
+	/** "40% ready", "2 of 7 problems done"; null with nothing to count. */
+	ready: string | null;
+	/** "3 topics left today.", "Recursion is next."; null with nothing to say. */
+	left: string | null;
+	button: TodayRowWords["button"];
 }
 
-/** The one row of Today whose button is dark: a session stopped before
- *  today, else the soonest row. A session that stopped today, or ended
- *  today with nothing more planned, is passed over, so with no other row
- *  no button is dark. `items` are
- *  soonest first. */
-export function mainRowKey(items: ReadonlyArray<{ deadline: OpenDeadline } | { prep: PrepDay }>, progress: ReadonlyMap<string, DeadlineProgress>, nowMs: number): string | null {
+const sentence = (words: string) => `${words[0]!.toUpperCase()}${words.slice(1)}.`;
+
+/** The card's words, for the row mainRowId picks. */
+export function nextCard(d: OpenDeadline, progress: DeadlineProgress | undefined, nowMs: number): CardWords {
+	const row = todayRow(d, progress, nowMs);
+	const base = { when: sentence(dueWords(d, nowMs)), ready: (progress && progressWords(progress)) ?? null, button: row.button };
+	if (hasProblems(d.kind)) return { ...base, title: `Work on ${d.name}`, left: null };
+	const next = progress?.continueStudy;
+	const where = next && continueWords(next);
+	if (where) return { ...base, title: row.title, left: sentence(where) };
+	const topics = progress ? (planDays(localDay(nowMs), progress.date, progress.topics)[0]?.topics.length ?? 0) : 0;
+	return { ...base, title: row.title, left: topics > 0 ? `${topics} ${topics === 1 ? "topic" : "topics"} left today.` : null };
+}
+
+interface TodaySections {
+	/** The row mainRowId picks, shown as the card; null with no card. */
+	card: OpenDeadline | null;
+	/** The rest of "Due this week". */
+	due: OpenDeadline[];
+	/** What Today says in place of the card when nothing is due this week. */
+	empty: string | null;
+}
+
+/** Splits Today's list into the card and the rows under "Due this week". */
+export function todaySections(lists: TodayLists, progress: ReadonlyMap<string, DeadlineProgress>, nowMs: number): TodaySections {
+	const mainId = mainRowId(lists.today, progress, nowMs);
+	const empty =
+		lists.today.length + lists.done.length > 0
+			? null
+			: lists.later.length === 0
+				? "No deadlines yet. Your agent can add them from your files."
+				: "Nothing is due in the next 7 days.";
+	return { card: lists.today.find((d) => d.id === mainId) ?? null, due: lists.today.filter((d) => d.id !== mainId), empty };
+}
+
+/** The row Today's card holds, with the page's one main button: a session
+ *  stopped before today, else the soonest row. A session that stopped today, or
+ *  ended today with nothing more planned, is passed over, so with no other
+ *  row there is no card. `deadlines` are soonest first. */
+export function mainRowId(deadlines: readonly OpenDeadline[], progress: ReadonlyMap<string, DeadlineProgress>, nowMs: number): string | null {
 	const today = localDay(nowMs);
-	const stopDay = (item: (typeof items)[number]) => {
-		const at = "deadline" in item ? progress.get(item.deadline.id)?.continueStudy?.stop?.at : undefined;
+	const stopDay = (d: OpenDeadline) => {
+		const at = progress.get(d.id)?.continueStudy?.stop?.at;
 		return at === undefined ? null : localDay(Date.parse(at));
 	};
-	const stoppedBefore = items.find((item) => {
-		const day = stopDay(item);
+	const stoppedBefore = deadlines.find((d) => {
+		const day = stopDay(d);
 		return day !== null && day < today;
 	});
-	if (stoppedBefore) return todayRowKey(stoppedBefore);
-	const soonest = items.find((item) => stopDay(item) !== today && !("deadline" in item && nothingMoreToday(progress.get(item.deadline.id), nowMs)));
-	return soonest ? todayRowKey(soonest) : null;
+	if (stoppedBefore) return stoppedBefore.id;
+	return deadlines.find((d) => stopDay(d) !== today && !nothingMoreToday(progress.get(d.id), nowMs))?.id ?? null;
 }
 
-/** Under a Later row's name: "CSE 21, Tuesday Dec 8. 19% ready". */
-export function laterLine(d: OpenDeadline, progress: DeadlineProgress | undefined): string {
-	return `${d.spaceName}, ${longDay(d.date)}${progressNote(progress)}`;
+/** A Later row's words beside its name: the space and the day, the days
+ *  left (its chip), and how far it is. */
+export function laterRow(d: OpenDeadline, progress: DeadlineProgress | undefined, nowMs: number): { when: string; left: string; ready: string | null } {
+	const { count, unit } = countLeft(dueAtMs(d), nowMs);
+	return { when: `${d.spaceName}, ${longDay(d.date)}`, left: `${count} ${unit}`.trim(), ready: (progress && progressWords(progress)) ?? null };
 }

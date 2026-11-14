@@ -48,6 +48,8 @@ describe("visits", () => {
 		assert.equal(pastLabel("Adding Lab 4"), "Added Lab 4");
 		assert.equal(pastLabel("Marking HW 5 done"), "Marked HW 5 done");
 		assert.equal(pastLabel("Something else"), "Something else");
+		assert.equal(pastLabel("Closing CSE 21"), "Closed CSE 21");
+		assert.equal(pastLabel("Reopening CSE 21"), "Reopened CSE 21");
 		assert.equal(targetKey({ kind: "file", id: "f_1" }), "file:f_1");
 	});
 });
@@ -90,8 +92,8 @@ describe("follow", () => {
 		assert.deepEqual(followMoves({ page: "/chat/c2", spaceId: "cls_a" }, { path: "/space/mock/cls_a/mock_1", activeSpace: "cls_a", lessonDraft: false, asked: true }), { switchSpace: null, go: "/chat/c2" });
 	});
 	it("only goes to the app's own pages", () => {
-		for (const p of ["/", "/space", "/space/files", "/graph", "/chat/c_12-ab"]) assert.equal(safePage(p), p);
-		for (const p of ["javascript:alert(1)", "https://x.example", "//x.example", "/chat/../x", "/settings"]) assert.equal(safePage(p), null);
+		for (const p of ["/", "/space", "/space/files", "/space/deadline/ddl_0a1b2c", "/graph", "/chat/c_12-ab"]) assert.equal(safePage(p), p);
+		for (const p of ["javascript:alert(1)", "https://x.example", "//x.example", "/chat/../x", "/settings", "/space/deadline/../x", "/space/deadline/"]) assert.equal(safePage(p), null);
 	});
 	it("with Follow off, offers 'Go to' for a fresh change on another page", () => {
 		const t = Date.parse("2026-10-29T08:00:00Z");
@@ -108,5 +110,6 @@ describe("follow", () => {
 		assert.equal(pageName("/"), "Today");
 		assert.equal(pageName("/space"), "Progress");
 		assert.equal(pageName("/space/files"), "Files");
+		assert.equal(pageName("/space/deadline/ddl_1"), "deadline");
 	});
 });

@@ -1,7 +1,7 @@
 /**
  * The space's Deadlines tab over linkedom with a fake fetch: "Coming up"
  * and "Done or past", each row's block and button, "Mark done" and "Undo",
- * and "Add a deadline".
+ * "Add a deadline", and an interview waiting for its date.
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -36,7 +36,7 @@ const day = (offset: number) => localDay(Date.now() + offset * DAY);
 function d(id: string, kind: SpaceDeadline["kind"], offset: number, done = false): SpaceDeadline {
 	return { id, kind, name: id, date: day(offset), fileIds: [], done };
 }
-const record = (deadlines: SpaceDeadline[]): SpaceRecord => ({ id: "cls_a", name: "CSE 21", description: "", color: 2, createdAt: "", updatedAt: "", archived: false, files: [], deadlines });
+const record = (deadlines: SpaceDeadline[]): SpaceRecord => ({ id: "cls_a", name: "CSE 21", description: "", color: 2, createdAt: "", updatedAt: "", closed: false, files: [], deadlines });
 
 const calls: { method: string; url: string; body?: unknown }[] = [];
 const originalFetch = globalThis.fetch;
@@ -44,8 +44,8 @@ let served = record([]);
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
-async function mount(deadlines: SpaceDeadline[], active: string | null = "cls_a") {
-	served = record(deadlines);
+async function mount(deadlines: SpaceDeadline[], active: string | null = "cls_a", over: Partial<SpaceRecord> = {}, at = "/space/deadlines") {
+	served = { ...record(deadlines), ...over };
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
 		const method = init?.method ?? "GET";
@@ -61,7 +61,7 @@ async function mount(deadlines: SpaceDeadline[], active: string | null = "cls_a"
 	const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
 	await act(async () => {
 		root!.render(
-			<MemoryRouter initialEntries={["/space/deadlines"]}>
+			<MemoryRouter initialEntries={[at]}>
 				<ServerEventsProvider connect={connect as never}>
 					<SpaceProvider initialActive={active}>
 						<OpenDeadlinesProvider>
@@ -127,9 +127,27 @@ describe("The Deadlines tab", () => {
 		assert.equal(q("deadline-save")!.textContent, "Add deadline");
 	});
 
+	it("arriving from another page's Add a deadline opens the dialog at once", async () => {
+		await mount([], "cls_a", {}, "/space/deadlines?add=1");
+		assert.match(q("deadline-dialog")!.textContent!, /Add a deadline/);
+	});
+
+	it("an interview with no date yet: its row, and Add the date opens the dialog filled in", async () => {
+		await mount([], "cls_a", { waitingDeadline: { id: "ddl_0a1b2c3d4e5f", name: "Onsite interview", fileIds: [] } });
+		assert.match(q("waiting-deadline")!.textContent!, /Onsite interviewThe interview has no date yet\.Add the date/);
+		await act(async () => q("waiting-deadline-add")!.click());
+		assert.equal(q("deadline-kind-interview")!.getAttribute("aria-checked"), "true");
+		assert.equal((q("deadline-name") as HTMLInputElement).value, "Onsite interview");
+	});
+
+	it("a space with no interview waiting shows no such row", async () => {
+		await mount([]);
+		assert.ok(q("waiting-deadline") === null);
+	});
+
 	it("with no space picked it offers the spaces", async () => {
 		await mount([], null);
 		assert.match(q("pick-space")!.textContent!, /Pick a space to see its deadlines\./);
-		assert.equal(q("deadlines-tab"), null);
+		assert.ok(q("deadlines-tab") === null);
 	});
 });

@@ -370,24 +370,14 @@
 				"body": {
 					"background": "#112233",
 					"fontFamily": "Inter",
-					"proseFontSize": 16,
-					"mdRendering": {
-						"headingWeight": 600,
-						"boldColor": "#abc",
-						"italicColor": null
-					}
+					"proseFontSize": 16
 				},
 				"result": {
 					"ok": true,
 					"settings": {
 						"background": "#112233",
 						"fontFamily": "Inter",
-						"proseFontSize": 16,
-						"mdRendering": {
-							"headingWeight": 600,
-							"boldColor": "#abc",
-							"italicColor": null
-						}
+						"proseFontSize": 16
 					}
 				}
 			},
@@ -486,74 +476,6 @@
 				}
 			},
 			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": {}
-				},
-				"result": {
-					"ok": true,
-					"settings": {}
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": []
-				},
-				"result": {
-					"ok": false,
-					"error": "mdRendering must be an object"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": {
-						"headingWeight": 99
-					}
-				},
-				"result": {
-					"ok": false,
-					"error": "mdRendering.headingWeight must be an integer between 100 and 900"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": {
-						"headingWeight": 901
-					}
-				},
-				"result": {
-					"ok": false,
-					"error": "mdRendering.headingWeight must be an integer between 100 and 900"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": {
-						"boldColor": "blue"
-					}
-				},
-				"result": {
-					"ok": false,
-					"error": "mdRendering.boldColor must be a #hex color or null"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"mdRendering": {
-						"italicColor": 3
-					}
-				},
-				"result": {
-					"ok": false,
-					"error": "mdRendering.italicColor must be a #hex color or null"
-				}
-			},
-			{
 				"section": "graph",
 				"body": {},
 				"result": {
@@ -571,8 +493,7 @@
 				"result": {
 					"ok": true,
 					"settings": {
-						"enabled": true,
-						"extractionChunkTokens": 123456
+						"enabled": true
 					}
 				}
 			},
@@ -592,8 +513,8 @@
 					"extractionChunkTokens": "big"
 				},
 				"result": {
-					"ok": false,
-					"error": "extractionChunkTokens must be a number"
+					"ok": true,
+					"settings": {}
 				}
 			},
 			{
@@ -602,8 +523,8 @@
 					"extractionChunkTokens": 10
 				},
 				"result": {
-					"ok": false,
-					"error": "extractionChunkTokens must be at least 500 (smaller batches waste the per-run graph overhead)"
+					"ok": true,
+					"settings": {}
 				}
 			},
 			{
@@ -613,59 +534,7 @@
 				},
 				"result": {
 					"ok": true,
-					"settings": {
-						"extractionChunkTokens": 1e+300
-					}
-				}
-			},
-			{
-				"section": "compaction",
-				"body": {},
-				"result": {
-					"ok": true,
 					"settings": {}
-				}
-			},
-			{
-				"section": "compaction",
-				"body": {
-					"thresholdTokens": 50000.7
-				},
-				"result": {
-					"ok": true,
-					"settings": {
-						"thresholdTokens": 50000
-					}
-				}
-			},
-			{
-				"section": "compaction",
-				"body": {
-					"thresholdTokens": 5
-				},
-				"result": {
-					"ok": false,
-					"error": "thresholdTokens must be at least 32000 (compaction keeps a ~20k-token recent tail, so smaller budgets would churn it)"
-				}
-			},
-			{
-				"section": "compaction",
-				"body": {
-					"thresholdTokens": "5"
-				},
-				"result": {
-					"ok": false,
-					"error": "thresholdTokens must be a number"
-				}
-			},
-			{
-				"section": "compaction",
-				"body": {
-					"thresholdTokens": null
-				},
-				"result": {
-					"ok": false,
-					"error": "thresholdTokens must be a number"
 				}
 			}
 		]
@@ -727,7 +596,7 @@
 				{
 					"path": "shared/12-space-context.md",
 					"shared": true,
-					"sourceSha": "247aed176a7ec284025b11837a73677ecb4cc5025a1381a2f2d1acdac6b6578c"
+					"sourceSha": "772c50493ba01225181ab182353a29b5cb1f8e6407af2dc9108cbefb59b88589"
 				},
 				{
 					"path": "shared/13-source-marks.md",
@@ -767,7 +636,7 @@
 				{
 					"path": "shared/35-work-plan.md",
 					"shared": true,
-					"sourceSha": "8a1529f2ef163bb53b754c661fde866f84b52f9a770d176391df1d318259c453"
+					"sourceSha": "d405bd2627c3523148505ea5ee3c67452e06df7f3e54e154a57eecd1ff11fef9"
 				},
 				{
 					"path": "shared/40-formatting.md",
