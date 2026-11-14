@@ -5,8 +5,11 @@
 //! The prompt is the pdf-reader reading doctrine: triage with pdf_info first, then by size: short
 //! PDFs read every page, medium ones render the flagged pages, long ones search before reading
 //! anything at length. The final text is the brief, with (p. N) citations.
+//!
+//! A space PDF's pages can be kept: a page the reader rendered for its formulas is written out once
+//! as Markdown with LaTeX (save_page), and godspeed serves that text for the page from then on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use gs_base::fsx::node_error_message;
@@ -14,6 +17,7 @@ use gs_base::ids;
 use gs_base::num::to_fixed;
 use gs_base::re::Re;
 use gs_base::text::{len16, slice16, trim};
+use gs_core::spaces::kept_pages::with_kept_pages;
 use gs_engine::turn::messages::tool_calls;
 use gs_json::js_text::js_string;
 use gs_json::{Json, js_number, json};
@@ -54,6 +58,22 @@ Your FINAL assistant message is your entire deliverable — it must stand alone,
 claim cited as (p. N). End with a line "Pages consulted: N, N, …" listing every page you
 extracted or rendered."#;
 
+/// Added to the prompt when the PDF is a space file whose pages can be kept.
+const KEEP_INSTRUCTIONS: &str = "\n\nWhen you had to render a page for its formulas and later lessons will need it, save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). A page marked kept in pdf_info is saved already: extract it instead of rendering it.";
+
+/// Pages one job may keep, and the longest kept page in UTF-16 units.
+const SAVE_CAP: usize = 3;
+const KEPT_PAGE_MAX: usize = 6000;
+/// A save shorter than this share of a page's own text, on a page with more than
+/// `WHOLE_PAGE_FLOOR` characters of it, is part of the page; a scan has next to no text.
+const WHOLE_PAGE_SHARE: f64 = 0.4;
+const WHOLE_PAGE_FLOOR: usize = 400;
+/// JSON turns an unescaped \neq, \theta, \frac, \beta or \right into a control character and the rest.
+const CONTROL_REFUSAL: &str = r"markdown looks broken by JSON: it reads \n, \t, \f, \b and \r as a newline, tab, form feed, backspace and carriage return, so \neq, \theta, \frac, \beta and \right arrive broken. Write each backslash twice in the JSON string (\\frac) and save again.";
+/// What follows the `\n` of the common `\n…` commands. The one-letter ones (\ne, \nu, \ni) count
+/// only after a space or an opening mark, because a display line may well start with e, u or i.
+const N_COMMAND_TAILS: [&str; 18] = ["eq", "e", "abla", "u", "ot", "eg", "i", "otin", "mid", "leq", "geq", "subseteq", "exists", "less", "gtr", "parallel", "earrow", "warrow"];
+
 const MAX_ITERATIONS: usize = 14;
 /// Pages per pdf_render call: one over-eager call must not flood the vision context.
 const RENDER_BATCH_CAP: usize = 6;
@@ -66,8 +86,8 @@ const HIT_CAP: usize = 40;
 const UNREAD_FINISH_MESSAGE: &str = "You finished without consulting any page of the PDF — your brief would be invention, not reading. Extract or render the relevant pages first, then write the brief from what you actually saw.";
 
 /// The wire declarations: this loop runs the tools itself, so they carry no execute.
-fn pdf_tools() -> Vec<Json> {
-	vec![
+fn pdf_tools(keeping: bool) -> Vec<Json> {
+	let mut tools = vec![
 		json!({
 			"name": "pdf_info",
 			"description": "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
@@ -103,15 +123,32 @@ fn pdf_tools() -> Vec<Json> {
 				},
 			},
 		}),
-	]
+	];
+	if keeping {
+		tools.push(json!({
+			"name": "save_page",
+			"description": "Keep a whole page you rendered in this job as Markdown with LaTeX. At most 3 pages a job, 6000 characters each.",
+			"parameters": { "type": "object", "required": ["page", "markdown"], "properties": { "page": { "type": "integer", "minimum": 1 }, "markdown": { "type": "string" } } },
+		}));
+	}
+	tools
+}
+
+/// Keeps one page's Markdown.
+pub type KeepPage<'a> = Box<dyn Fn(u32, &str) -> Result<(), String> + Send + Sync + 'a>;
+
+/// A space PDF's kept pages and the way to keep one more. With it the reader offers save_page.
+pub struct Keeper<'a> {
+	pub pages: BTreeMap<u32, String>,
+	pub keep: KeepPage<'a>,
 }
 
 /// Reads the PDF at `path` (resolved like the file tools: `~` and relative mean home) for
 /// `question`. Never fails: a failure is a brief starting "PDF failed:".
-pub async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, opts: &JobAgentOptions) -> Json {
+pub async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, keeper: Option<Keeper<'_>>, opts: &JobAgentOptions) -> Json {
 	let pdf_path = resolve_source_path(Some(path));
 	let shown = pdf_path.to_string_lossy().into_owned();
-	let mut reader = Reader { pdf, path: &pdf_path, messages: Vec::new(), consulted: BTreeSet::new(), read: BTreeSet::new() };
+	let mut reader = Reader { pdf, path: &pdf_path, messages: Vec::new(), consulted: BTreeSet::new(), read: BTreeSet::new(), rendered: BTreeSet::new(), keeper, saved: 0 };
 	// A source that cannot open fails before any model call.
 	if let Err(reason) = probe_readable(pdf, &pdf_path).await {
 		return reader.result(&shown, question, &format!("PDF failed: {reason}"));
@@ -144,6 +181,11 @@ struct Reader<'a> {
 	consulted: BTreeSet<i64>,
 	/// Pages whose extract or render reached the loop; a search hit consults but does not read.
 	read: BTreeSet<i64>,
+	/// Pages rendered and shown in this job: only these may be saved.
+	rendered: BTreeSet<i64>,
+	keeper: Option<Keeper<'a>>,
+	/// Pages saved in this job.
+	saved: usize,
 }
 
 impl Reader<'_> {
@@ -153,10 +195,11 @@ impl Reader<'_> {
 
 	/// The loop: the brief, or None at the iteration limit.
 	async fn run(&mut self, engine: &gs_engine::turn::faux::Engine, session_id: &str, abort: &gs_engine::turn::abort::Abort, opts: &JobAgentOptions) -> Result<Option<String>, RunError> {
-		let tools = pdf_tools();
+		let tools = pdf_tools(self.keeper.is_some());
+		let instructions = if self.keeper.is_some() { format!("{INSTRUCTIONS}{KEEP_INSTRUCTIONS}") } else { INSTRUCTIONS.to_owned() };
 		let mut nudged = false;
 		for _ in 0..MAX_ITERATIONS {
-			let result = stream_once(engine, INSTRUCTIONS, &self.messages, &tools, session_id, abort, &mut |u| opts.usage(u)).await?;
+			let result = stream_once(engine, &instructions, &self.messages, &tools, session_id, abort, &mut |u| opts.usage(u)).await?;
 			self.messages.push(result.clone());
 			let calls = tool_calls(&result);
 			if calls.is_empty() {
@@ -181,6 +224,8 @@ impl Reader<'_> {
 				results.push(tool_text(&call["id"], &call["name"], &text, is_error));
 			}
 			self.messages.extend(results);
+			// A page counts as seen, and may be saved, only once its picture is shown.
+			self.rendered.extend(rendered.iter().map(|(page, _)| *page));
 			if !rendered.is_empty() {
 				let pages: Vec<String> = rendered.iter().map(|(page, _)| format!("p{page}")).collect();
 				let pngs: Vec<&[u8]> = rendered.iter().map(|(_, png)| png.as_slice()).collect();
@@ -197,12 +242,12 @@ impl Reader<'_> {
 		match name {
 			"pdf_info" => {
 				opts.activity("pdf_info: triaging");
-				pdf_info_text(self.pdf, self.path).await
+				pdf_info_text(self.pdf, self.path, self.kept()).await
 			}
 			"pdf_extract" => {
 				let spec = arg_text(&args["pages"], "all");
 				opts.activity(&format!("pdf_extract: {spec}"));
-				let text = pdf_extract_text(self.pdf, self.path, &spec).await?;
+				let text = pdf_extract_text(self.pdf, self.path, &spec, self.kept()).await?;
 				// The pages the model got back: "all" and ranges are clamped to the document, and a
 				// cut result loses its last pages.
 				static HEADING: std::sync::LazyLock<Re> = std::sync::LazyLock::new(|| Re::new(r"^--- Page (\d+) ---$", "gm"));
@@ -244,22 +289,136 @@ impl Reader<'_> {
 				rendered.extend(pages.into_iter().map(|p| (i64::from(p.page), p.png)));
 				Ok(format!("Rendered {count} page(s) at {} DPI — the images follow below. Read them carefully (equations, diagrams, layout).", js_number(dpi)))
 			}
+			"save_page" if self.keeper.is_some() => self.save_page(args, rendered, opts).await,
 			_ => Ok(format!("ERROR: unknown tool \"{name}\"")),
 		}
 	}
+
+	fn kept(&self) -> Option<&BTreeMap<u32, String>> {
+		self.keeper.as_ref().map(|k| &k.pages)
+	}
+
+	/// save_page: the page's Markdown kept for this version of the file, or why not.
+	/// `shown_next` holds the pages this reply rendered, whose pictures the model has not seen yet.
+	async fn save_page(&mut self, args: &Json, shown_next: &[(i64, Vec<u8>)], opts: &JobAgentOptions) -> Result<String, String> {
+		let count = self.pdf.pdf_shape(self.path).await?.page_count;
+		let page = args["page"].as_f64().or_else(|| args["page"].as_str()?.trim().parse().ok()).filter(|n| n.fract() == 0.0 && (1.0..=f64::from(count)).contains(n));
+		let Some(page) = page.map(|n| n as u32) else { return Ok(format!("ERROR: page must be a whole number from 1 to {count}.")) };
+		if shown_next.iter().any(|(p, _)| *p == i64::from(page)) {
+			return Ok(format!("ERROR: page {page} was rendered in this same reply, so you have not seen it yet. Look at its picture first, then save it in a later reply."));
+		}
+		if !self.rendered.contains(&i64::from(page)) {
+			return Ok(format!("ERROR: page {page} was not rendered in this job. Render it with pdf_render and read it first."));
+		}
+		if self.saved >= SAVE_CAP {
+			return Ok(format!("ERROR: this job already saved {SAVE_CAP} pages, the most one job may save."));
+		}
+		let markdown = trim(args["markdown"].as_str().unwrap_or_default());
+		if let Some(refusal) = page_text_refusal(markdown) {
+			return Ok(format!("ERROR: {refusal}"));
+		}
+		let own = self.pdf.pdf_extract(self.path, &page.to_string()).await?;
+		let own_length = len16(own.split_once('\n').map_or("", |(_, text)| text));
+		let length = len16(markdown);
+		if own_length > WHOLE_PAGE_FLOOR && (length as f64) < own_length as f64 * WHOLE_PAGE_SHARE {
+			return Ok(format!("ERROR: markdown is {length} characters, but the page's own text is {own_length}. Save the whole page, every sentence and formula on it."));
+		}
+		let Some(keeper) = &mut self.keeper else { unreachable!("save_page is offered only with a keeper") };
+		(keeper.keep)(page, markdown)?;
+		keeper.pages.insert(page, markdown.to_owned());
+		self.saved += 1;
+		opts.activity(&format!("save_page: {page}"));
+		Ok(format!("Saved page {page}. Later readings and search get this text for it."))
+	}
 }
 
-/// pdf_info's text: the triage readout.
-async fn pdf_info_text(pdf: &Pdf, path: &Path) -> Result<String, String> {
+/// Why a page's Markdown cannot be kept, or None. It is stored as text and never run, but it must
+/// read as one page: no page heads of its own and no control characters.
+fn page_text_refusal(markdown: &str) -> Option<String> {
+	static HEAD: std::sync::LazyLock<Re> = std::sync::LazyLock::new(|| Re::new(r"^--- (Page|Slide|Section) \d+ ---$", "m"));
+	if markdown.is_empty() {
+		return Some("markdown is empty.".to_owned());
+	}
+	let length = len16(markdown);
+	if length > KEPT_PAGE_MAX {
+		return Some(format!("markdown is {length} characters long; the most is {KEPT_PAGE_MAX}."));
+	}
+	if markdown.chars().any(|c| c.is_control() && c != '\n') || math_spans(markdown).into_iter().any(|(math, inline)| has_broken_n_command(math, inline)) {
+		return Some(CONTROL_REFUSAL.to_owned());
+	}
+	if HEAD.test(markdown) {
+		return Some("markdown may not hold a line like \"--- Page 3 ---\".".to_owned());
+	}
+	None
+}
+
+/// Whether a math span shows an unescaped `\n…` command that JSON split into a newline and the
+/// rest: inline math is one line, and in display math a line starts with what follows the `\n`.
+fn has_broken_n_command(math: &str, inline: bool) -> bool {
+	if inline {
+		return math.contains('\n');
+	}
+	math.match_indices('\n').any(|(at, _)| {
+		let (before, after) = (&math[..at], &math[at + 1..]);
+		N_COMMAND_TAILS.iter().any(|tail| {
+			let ends = after.strip_prefix(tail).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()));
+			ends && (tail.len() > 1 || before.ends_with([' ', '{', '(', '[', '^', '_', ',']))
+		})
+	})
+}
+
+/// The math in Markdown, each span's inside and whether it is inline: `$$…$$`, and `$…$` that
+/// opens on a non-space and closes after one, not before a digit (so "$5 and $10" is no math).
+/// `\$` is a dollar sign.
+fn math_spans(text: &str) -> Vec<(&str, bool)> {
+	let bytes = text.as_bytes();
+	let mut spans = Vec::new();
+	let mut at = 0;
+	while at < bytes.len() {
+		match bytes[at] {
+			b'\\' => at += 2,
+			b'$' if bytes.get(at + 1) == Some(&b'$') => {
+				let Some(len) = text[at + 2..].find("$$") else { break };
+				spans.push((&text[at + 2..at + 2 + len], false));
+				at += len + 4;
+			}
+			b'$' => {
+				let opens = bytes.get(at + 1).is_some_and(|b| !matches!(b, b' ' | b'\t'));
+				let close = text[at + 1..].find('$').map(|len| at + 1 + len);
+				let closes = close.is_some_and(|c| !bytes[c - 1].is_ascii_whitespace() && !bytes.get(c + 1).is_some_and(|b| b.is_ascii_digit() || *b == b'$'));
+				match close {
+					Some(c) if opens && closes => {
+						spans.push((&text[at + 1..c], true));
+						at = c + 1;
+					}
+					_ => at += 1,
+				}
+			}
+			_ => at += 1,
+		}
+	}
+	spans
+}
+
+/// pdf_info's text: the triage readout, with "kept" on each kept page.
+async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let info = pdf.pdf_info(path).await?;
 	let mut lines = vec![format!("File: {}", info.path), format!("Pages: {} (mean text length/page: {})", info.page_count, info.mean_text_length)];
-	lines.extend(info.pages.iter().map(|p| format!("p{}: len={} img={} math={}", p.page, p.text_length, p.image_count, to_fixed(p.math_density, 2))));
+	lines.extend(info.pages.iter().map(|p| {
+		let mark = if kept.is_some_and(|k| k.contains_key(&p.page)) { " kept" } else { "" };
+		format!("p{}: len={} img={} math={}{mark}", p.page, p.text_length, p.image_count, to_fixed(p.math_density, 2))
+	}));
 	Ok(lines.join("\n"))
 }
 
-/// pdf_extract's text, cut at the cap with the narrow-the-spec notice.
-async fn pdf_extract_text(pdf: &Pdf, path: &Path, pages: &str) -> Result<String, String> {
+/// pdf_extract's text, kept pages in place of their extracted text, cut at the cap with the
+/// narrow-the-spec notice.
+async fn pdf_extract_text(pdf: &Pdf, path: &Path, pages: &str, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let text = pdf.pdf_extract(path, pages).await?;
+	let text = match kept {
+		Some(kept) => with_kept_pages(&text, kept),
+		None => text,
+	};
 	if len16(&text) > EXTRACT_CAP {
 		return Ok(format!("{}\n\n[Output truncated at {EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]", slice16(&text, 0, Some(EXTRACT_CAP as i64))));
 	}
