@@ -4,11 +4,13 @@
 mod app;
 mod chats;
 mod cheat_sheets;
+mod deadline_requests;
 mod spaces;
 mod graph;
 mod jobs;
 mod mcp;
 mod mocks;
+mod plugins;
 mod web_search;
 
 use std::sync::Arc;
@@ -23,8 +25,10 @@ pub fn api() -> Router<Arc<App>> {
 		.merge(jobs::routes())
 		.merge(spaces::routes())
 		.merge(cheat_sheets::routes())
+		.merge(deadline_requests::routes())
 		.merge(graph::routes())
 		.merge(mcp::routes())
 		.merge(mocks::routes())
+		.merge(plugins::routes())
 		.merge(web_search::routes())
 }

@@ -1,149 +1,162 @@
 /**
- * The teacher's panel: click the teacher in the top bar.
- * Docked to the window's right edge, under the top bar. It pushes the page
- * left to make room. Never open over a lesson (the lesson has its own
- * teacher column). The head (name, the teacher's status, Close), then two
- * tabs: Talk (a chat outside lessons, talk-view.tsx, with Clear chat on
- * the tab row) and Activity (teacher-activity.tsx).
+ * The teacher's panel, opened and closed from the pill only: it stays
+ * while the learner works on the page. It hangs from the top bar (the
+ * app's, or a lesson's own) at the window's right edge as a window the
+ * shape of a terminal, lying over the page; the learner drags its left
+ * and bottom edges, or its corner. Dragged to the window's bottom it
+ * docks: as tall as the window, pushing the page left to make room, and
+ * covering it where there is none. One head row (panel-head.tsx), then
+ * the agent's screen (panel-screen.tsx), or in a browser Activity
+ * (teacher-activity.tsx).
  */
-import { useEffect, useId, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { cn } from "@/frontend/lib/utils";
-import type { AgentAction } from "@/shared/core";
+import { BarWindow } from "@/frontend/components/ui/bar-window";
+import { ResizeHandle, usePaneWidth } from "@/frontend/components/ui/resize-handle";
 import { agentWaiting, agentStatusLabel, waitingNotice, type AgentStatus } from "@/frontend/components/agent-status";
-import { tabListKeys } from "@/frontend/components/ui/tab-list";
-import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
-import { TeacherStatus } from "@/frontend/components/terminal/teacher-status";
+import { needsYou, screenStatusLine, teacherTerminalState, type TerminalRole } from "@/frontend/components/terminal/terminal-model";
+import { noAgentHere, useTerminals } from "@/frontend/components/terminal/use-terminals";
+import { HELPER_NAME } from "@/frontend/components/work/work-model";
 import { useTeacher } from "./teacher-context";
 import type { AgentDoing } from "./follow-status";
-import { TalkView, type TalkAsk } from "./talk-view";
 import { TeacherActivity } from "./teacher-activity";
-import { DOCK_WIDTH, dockPush, dockWidth } from "./dock-model";
+import { PanelHead } from "./panel-head";
+import { PanelScreen } from "./panel-screen";
+import { StartTeacher } from "./start-teacher";
+import { PANEL_WIDTH, panelLayout, shownScreen, type PanelView } from "./dock-model";
+import { PanelSize, usePanelHeight } from "./panel-size";
 
-const TABS = ["talk", "activity"] as const;
-type Tab = (typeof TABS)[number];
-
-/** The status line under the name: the helper notice while the agent
- *  compacts, the waiting notice while work waits, what the agent is doing
- *  while it works, then whether it is teaching. Nothing until the first
- *  read of the agent. */
+/** The status line under the name: the notice while the agent compacts,
+ *  the waiting notice while work waits, what the agent is doing while it
+ *  works, then whether it is teaching. Nothing until the first read of the
+ *  agent. */
 export function agentLine(agent: AgentStatus | null, doing: AgentDoing | null = null): string | null {
 	if (!agent) return null;
-	if (agent.helperCovering) return "Tidying my memory. My helper is answering for a minute.";
+	if (agent.helperCovering) return "Tidying my memory. A backup is answering for a minute.";
 	if (agentWaiting(agent)) return waitingNotice(agent.name);
 	if (doing?.working) return doing.text;
-	if (agent.teaching) return "Teaching, idle";
+	if (agent.teaching) return "Ready";
 	return agent.connected ? agentStatusLabel(agent) : "Not connected";
 }
 
 /** The page's push while the panel is open (main's padding reads it). */
 const PUSH_VAR = "--lh-dock-push";
 
+/** The top bar's height: the panel hangs under it. */
+const BAR = 48;
+
+/** The open panel takes the whole window, with no page left beside it. */
+export const panelFillsWindow = (): boolean => document.querySelector("[data-teacher-panel][data-whole]") !== null;
+
 export function TeacherPanel({
 	name,
 	agent,
-	startTab = "talk",
-	onClose,
-	recent,
-	onPick,
-	ask,
-	onAsked,
+	view,
+	listable,
+	list,
+	onList,
+	screen,
+	onScreen,
+	focus,
+	state,
 }: {
 	name: string;
 	agent: AgentStatus | null;
-	/** The tab it opens on, and switches to when this changes. */
-	startTab?: Tab;
-	onClose: () => void;
-	recent: readonly AgentAction[];
-	onPick: (action: AgentAction) => void;
-	/** A message to send in Talk (askTeacher); the panel switches to Talk. */
-	ask?: TalkAsk | null;
-	onAsked?: (id: number) => void;
+	view: PanelView;
+	/** Not in a lesson, whose teacher column has Activity and says what the teacher is doing. */
+	listable: boolean;
+	list: boolean;
+	onList: (open: boolean) => void;
+	/** The screen picked (background work's only while it needs the learner), and the way to one. */
+	screen: TerminalRole;
+	onScreen: (role: TerminalRole) => void;
+	/** The learner opened the screen: it takes the keyboard. */
+	focus: boolean;
+	/** "closed" while it goes back up into the bar. */
+	state: "open" | "closed";
 }) {
-	const [tab, setTab] = useState<Tab>(startTab);
-	useEffect(() => setTab(startTab), [startTab]);
-	const [clearSlot, setClearSlot] = useState<HTMLElement | null>(null);
 	const teacher = useTeacher();
-	const line = agentLine(agent, teacher?.doing ?? null);
-	const tabsId = useId();
-	const [width, setWidth] = useState(DOCK_WIDTH);
-	useEffect(() => {
-		const root = document.documentElement;
+	const terminals = useTerminals();
+	const onScreenView = view === "terminal";
+	const shown = shownScreen(screen, !!terminals?.helper);
+	const background = onScreenView && shown === "helper";
+	const teacherFacts = terminals?.facts.teacher ?? null;
+	const helperFacts = terminals?.facts.helper ?? null;
+	const helperCalls = !!helperFacts && !!needsYou(helperFacts);
+	const doing = teacher?.doing ?? null;
+	const line = listable ? agentLine(agent, doing) : null;
+	const teacherStatus = screenStatusLine(teacherFacts, name);
+	const [wanted, setWanted] = usePaneWidth("teacher", PANEL_WIDTH);
+	const [tall, setTall] = usePanelHeight();
+	const [{ width, height, room, whole }, setLayout] = useState({ width: wanted, height: tall === "full" ? null : tall, room: 0, whole: false });
+	// Before paint, so the screen is never sized to another box first.
+	useLayoutEffect(() => {
 		const measure = () => {
-			setWidth(dockWidth(window.innerWidth));
 			const page = document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth;
-			root.style.setProperty(PUSH_VAR, `${dockPush(window.innerWidth, page)}px`);
+			const room = window.innerHeight - BAR;
+			const layout = panelLayout({ width: window.innerWidth, height: room }, page, { width: wanted, height: tall });
+			setLayout({ width: layout.width, height: layout.height, room, whole: layout.width >= window.innerWidth });
+			// On its way out it lets the page back at once.
+			document.documentElement.style.setProperty(PUSH_VAR, `${state === "open" ? layout.push : 0}px`);
 		};
 		measure();
 		window.addEventListener("resize", measure);
-		return () => {
-			window.removeEventListener("resize", measure);
-			root.style.removeProperty(PUSH_VAR);
-		};
-	}, []);
-	useEffect(() => {
-		if (ask) setTab("talk");
-	}, [ask]);
-
+		return () => window.removeEventListener("resize", measure);
+	}, [wanted, tall, state]);
+	useEffect(
+		() => () => {
+			document.documentElement.style.removeProperty(PUSH_VAR);
+		},
+		[],
+	);
 	return (
-		<section
-			data-teacher-panel=""
-			data-testid="teacher-panel"
-			aria-label={name}
-			style={{ width }}
-			className="lh-slide-in fixed top-12 right-0 bottom-0 z-[41] flex max-w-full flex-col border-l-2 border-line bg-panel font-ui"
-		>
-			<div className="flex shrink-0 items-center gap-3 pt-4 pr-3.5 pb-3 pl-5">
-				<span className="flex min-w-0 flex-1 flex-col gap-px">
-					<span data-testid="teacher-panel-name" className="truncate text-xl leading-snug font-medium text-ink">
-						{name}
-					</span>
-					<TeacherStatus name={name} line={line} testid="teacher-panel-agent" className="text-base text-ink-2" />
-				</span>
-				<button type="button" data-testid="teacher-panel-close" onClick={onClose} className="lh-btn lh-btn-quiet shrink-0 text-[15px]">
-					<PixelIcon name="close" />
-					Close
-				</button>
-			</div>
-
-			<div className="flex shrink-0 items-center border-b border-tone-2 px-3.5">
-				<div
-					role="tablist"
-					aria-label={name}
-					onKeyDown={tabListKeys(TABS.indexOf(tab), TABS.length, (i) => setTab(TABS[i]!))}
-					className="flex gap-1.5"
-				>
-					{TABS.map((t) => (
-						<button
-							key={t}
-							type="button"
-							role="tab"
-							id={`${tabsId}-${t}`}
-							aria-selected={tab === t}
-							aria-controls={`${tabsId}-panel`}
-							tabIndex={tab === t ? 0 : -1}
-							data-testid={`teacher-tab-${t}`}
-							onClick={() => setTab(t)}
-							className={cn(
-								"lh-press -mb-px border-b-2 px-3.5 py-2.5 text-lg",
-								tab === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink",
-							)}
-						>
-							{t === "talk" ? "Talk" : "Activity"}
-						</button>
-					))}
-				</div>
-				{tab === "talk" && <span ref={setClearSlot} className="ml-auto" />}
-			</div>
-
-			{tab === "talk" ? (
-				<div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-talk`} className="flex min-h-0 flex-1 flex-col">
-					<TalkView name={name} agent={agent} recent={recent} onPick={onPick} ask={ask ?? null} onAsked={onAsked} clearSlot={clearSlot} />
-				</div>
+		<BarWindow right={0} width={width} height={height} state={state} data-teacher-panel="" data-whole={whole || undefined} data-testid="teacher-panel" aria-label={name}>
+			{/* Nothing to drag while it takes the whole window. */}
+			{!whole && <ResizeHandle paneKey="teacher" width={width} bounds={PANEL_WIDTH} onWidth={setWanted} label={`Resize ${name}'s panel`} />}
+			{!whole && <PanelSize width={width} shown={height ?? room} room={room} onWidth={setWanted} onHeight={setTall} label={`Resize ${name}'s panel in height`} />}
+			{background ? (
+				<PanelHead
+					title={HELPER_NAME}
+					status={screenStatusLine(helperFacts, HELPER_NAME)}
+					lit={helperCalls}
+					working={false}
+					list={null}
+					follow={false}
+					need={null}
+					back={() => onScreen("teacher")}
+				/>
 			) : (
-				<div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-activity`} className="flex min-h-0 flex-1 flex-col px-5 py-[18px]">
-					<TeacherActivity />
-				</div>
+				<PanelHead
+					title={null}
+					status={teacherStatus ?? line}
+					lit={teacherTerminalState(teacherFacts) === "needsYou"}
+					working={!teacherStatus && !!doing?.working && line === doing.text}
+					list={listable && onScreenView ? { open: list, onOpen: onList } : null}
+					follow={listable}
+					need={onScreenView && helperCalls ? () => onScreen("helper") : null}
+					back={null}
+				/>
 			)}
-		</section>
+
+			<div
+				data-testid="teacher-panel-body"
+				className={cn(
+					"flex min-h-0 flex-1 flex-col motion-safe:transition-opacity motion-safe:duration-(--lh-dur) motion-safe:ease-(--lh-ease-out)",
+					!onScreenView && "gap-[18px] px-[18px] pt-1.5 pb-[18px]",
+					// The Activity list drops over the screen: the screen steps back under it.
+					list && onScreenView && "opacity-40",
+				)}
+			>
+				{onScreenView ? (
+					<PanelScreen name={background ? HELPER_NAME : name} role={shown} focus={focus} />
+				) : (
+					<>
+						{/* In a browser there is no screen to start from. */}
+						{!terminals?.available && noAgentHere(agent, terminals) && <StartTeacher />}
+						<TeacherActivity underStatus />
+					</>
+				)}
+			</div>
+		</BarWindow>
 	);
 }

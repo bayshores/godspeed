@@ -92,7 +92,7 @@ fn text_chars_of_content(content: &Json) -> f64 {
 pub fn estimate_message_tokens(message: &Json) -> f64 {
 	let mut chars = 0.0;
 	if message["role"].as_str() == Some("assistant") {
-		for block in message["content"].as_arr().into_iter().flatten() {
+		for block in message["content"].items().iter() {
 			match block["type"].as_str() {
 				Some("text") => chars += len_of(&block["text"]),
 				Some("thinking") => chars += len_of(&block["thinking"]),
@@ -232,7 +232,7 @@ fn summary_lines(messages: &[Json]) -> Vec<String> {
 			Some("user") => lines.push(format!("[LEARNER] {}", content_text(&m["content"]))),
 			Some("assistant") => {
 				let mut blocks: Vec<String> = Vec::new();
-				for b in m["content"].as_arr().into_iter().flatten() {
+				for b in m["content"].items().iter() {
 					match b["type"].as_str() {
 						Some("text") => blocks.push(or_empty(b.get("text"))),
 						// Thinking blocks are the model's scratch; its conclusions land in text.
@@ -331,20 +331,20 @@ pub fn compaction_span<'a>(messages: &'a [Json], marker: &Json) -> Option<Compac
 /// statuses derived from the transcript. An empty tree has no section.
 pub fn plan_tree_to_text(tree: Option<&Json>, messages: &[Json]) -> Option<String> {
 	let tree = tree?;
-	let nodes: &[Json] = tree["nodes"].as_arr().map_or(&[], Vec::as_slice);
+	let nodes: &[Json] = tree["nodes"].items();
 	if nodes.is_empty() {
 		return None;
 	}
 	let statuses: PlanStatuses = derive_plan_statuses_lh(tree, messages, &HashMap::new());
 	let mut lines: Vec<String> = Vec::new();
 	for node in nodes {
-		let id = node["id"].as_str().unwrap_or_default();
+		let id = node["id"].str_or_empty();
 		let summary = if node["summary"].truthy() { format!(" \u{2014} {}", js_string(Some(&node["summary"]))) } else { String::new() };
 		lines.push(format!("- [{}] {} ({}){summary}", derived_node_status(&statuses, id), field_text(node, "title"), field_text(node, "id")));
 	}
 	// Two nodes sharing an id resolve to the later one, as a Map built from the list does.
 	let by_id = |id: &Json| id.as_str().and_then(|id| nodes.iter().rfind(|n| n["id"].as_str() == Some(id)));
-	for edge in tree["edges"].as_arr().into_iter().flatten() {
+	for edge in tree["edges"].items().iter() {
 		if let (Some(from), Some(to)) = (by_id(&edge["from"]), by_id(&edge["to"])) {
 			lines.push(format!("- {} \u{2192} {} ({} \u{2192} {})", field_text(from, "title"), field_text(to, "title"), field_text(from, "id"), field_text(to, "id")));
 		}
@@ -352,39 +352,10 @@ pub fn plan_tree_to_text(tree: Option<&Json>, messages: &[Json]) -> Option<Strin
 	Some(lines.join("\n"))
 }
 
-/// The Talk chat's summary: what the learner asked for and what was done, so a later "yes, add
-/// them too" still makes sense.
-fn talk_compaction_prompt(span_text: &str) -> String {
-	format!(
-		"You are compacting the earlier part of the learner's Talk chat with their teacher in a learning app (outside lessons: setting up spaces, files and deadlines, quick questions). Write the summary your future self will read INSTEAD of that transcript. The transcript labels the learner as [LEARNER], you as [TUTOR], tool traffic as [RESULT \u{2026}]/[SYSTEM NOTE].
-
-Write the summary with EXACTLY these sections, in this order:
-
-## Done
-What the learner asked for and what you did about it: spaces created or changed, folders linked, files added or switched, deadlines added, moved or removed. Keep every space id, file id, deadline id, name, date and path exact.
-
-## Learned about the learner
-Facts they told you that matter later (their spaces, schedule, preferences).
-
-## Open
-Anything still waiting: a question you asked them, a promise you made, a request not finished.
-
-Rules: no filler, no speculation beyond the transcript. Keep it short.
-
-TRANSCRIPT TO SUMMARIZE:
-
-{span_text}"
-	)
-}
-
 /// The summarizer prompt, written for the session's own model as its future self: the summary
 /// replaces everything before the cut. Required shape, in order of stress: the learner's
 /// understanding and how it evolved, the teaching arc, the plan tree verbatim, the current moment.
-/// `kind` is the session kind ("teach", "practice", "probe" or "talk"); Talk has its own shape.
-pub fn build_compaction_prompt(span_text: &str, plan_tree_text: Option<&str>, kind: &str) -> String {
-	if kind == "talk" {
-		return talk_compaction_prompt(span_text);
-	}
+pub fn build_compaction_prompt(span_text: &str, plan_tree_text: Option<&str>) -> String {
 	let plan_section = plan_tree_text.unwrap_or("No plan tree exists in this session (nothing was persisted).");
 	format!(
 		"You are compacting the earlier part of a tutoring session \u{2014} writing the summary your future self will read INSTEAD of that transcript. Everything before the cut is replaced by what you write; everything after stays verbatim. The learner's transcript below labels the learner as [LEARNER], the tutoring agent as [TUTOR], tool traffic as [RESULT \u{2026}]/[SYSTEM NOTE].
@@ -547,10 +518,9 @@ mod tests {
 
 	#[test]
 	fn prompts_embed_the_transcript_and_plan() {
-		let teach = build_compaction_prompt("SPAN", Some("- plan"), "teach");
+		let teach = build_compaction_prompt("SPAN", Some("- plan"));
 		assert!(teach.contains("## The plan dependency tree\nReproduce the session's current plan tree verbatim from the structure below \u{2014} do not drop nodes, edges, or statuses.\n\n- plan\n\n## The current moment"));
 		assert!(teach.ends_with("TRANSCRIPT TO SUMMARIZE:\n\nSPAN"));
-		assert!(build_compaction_prompt("S", None, "practice").contains("No plan tree exists in this session (nothing was persisted)."));
-		assert!(build_compaction_prompt("S", None, "talk").starts_with("You are compacting the earlier part of the learner's Talk chat"));
+		assert!(build_compaction_prompt("S", None).contains("No plan tree exists in this session (nothing was persisted)."));
 	}
 }

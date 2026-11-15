@@ -4,7 +4,7 @@
 
 <h3 align="center">The AI agent you already use teaches you, and godspeed remembers where you got stuck.</h3>
 
-<p align="center">A free, open-source study app. It runs on the Claude or ChatGPT plan you already pay for, with no API keys.</p>
+<p align="center">A free, open-source study app. It runs on the Claude or ChatGPT plan you already pay for, with no API keys. godspeed is in alpha. Things change fast between updates.</p>
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-c9c6bb?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
@@ -60,14 +60,15 @@ Two things the GIF doesn't get to. Questions from earlier lessons come back when
 | Part | What it does |
 | --- | --- |
 | **Spaces** | A space is one thing you study, like a course, a certification or a language. Each one has its own lessons, files, knowledge graph, deadlines and cheat sheets. Right-click a space's tab to close it when you're done, and use the + after the tabs to reopen it. Add PDFs, Word and PowerPoint files, EPUB books, notes, code, transcripts and lecture recordings (transcribed on your computer with whisper.cpp), or link a folder that's rescanned every minute. Google Drive folders work too. When a PDF page has formulas, your agent writes that page out once with the math in LaTeX and godspeed keeps it for search and later lessons. |
-| **Today and deadlines** | Add exams, homework, quizzes, projects and interviews with a date and the files they cover. Today shows the next thing to do as one card with one button to start, the days you studied this week, what else is due, and a row for each space with its topics and new files. While godspeed is running it sends one notification a day when a deadline is 3 days away or less. |
+| **Today and deadlines** | Add exams, homework, quizzes, projects and interviews with a date and the files they cover. Today shows the days you studied this week, your deadlines with the next one big and one button to start it, and a row for each space with its topics and new files. While godspeed is running it sends one notification a day when a deadline is 3 days away or less. |
 | **Knowledge graph** | Your agent groups what you learn into topics, laid out in columns from what you learn first to what builds on it. Each topic shows one square per fact, colored by how often you get it right. |
 | **Homework** | Attach the assignment file and hit Work on it. The teacher opens its problems one at a time and checks your work with hints, but never gives you the answer. A problem counts as done once your own work is right. |
-| **Interviews and mocks** | Tell your teacher in Talk what you're preparing for and add files like the job posting. It sets up a space with an Interview deadline, a "What it's like" page and a study guide. Take a mock on any exam, quiz or interview deadline, timed or not (code questions run their examples on your computer), then study what you got wrong. |
+| **Interviews and mocks** | Tell your teacher what you're preparing for and add files like the job posting. It sets up a space with an Interview deadline, a "What it's like" page and a study guide. Take a mock on any exam, quiz or interview deadline, timed or not (code questions run their examples on your computer), then study what you got wrong. |
 | **Progress** | How ready you are for each deadline, how each lesson went, and whether your confidence matches your results. |
 | **Cheat sheets** | Your agent makes a PDF cheat sheet for a deadline. Point at the part you mean, say what to change, and the rules you give it stick for that sheet. |
+| **Plugins** | Small add-ons that show in a lesson or as a tab in a space, like one that turns the question you're on into a meme. Your own agent does a plugin's thinking, and a plugin can't open your files. Add one in Settings, under Plugins, or [make your own](docs/plugins.md). They're new, so how they work can still change. |
 | **Calculator** | In any box you write in, end a calculation with `=` and the answer shows in grey after it. It does numbers, algebra, `solve 2x + 3 = 11`, derivatives and integrals, all on your computer. |
-| **Talk** | Click the teacher in the top bar to have your agent set up spaces, add deadlines or answer questions about them. |
+| **Your agent's screen** | Your agent runs in its own screen in the side pane. Open it from the pill in the top bar and type there to have it set up spaces, add deadlines or answer questions about them. |
 
 ## How it works
 
@@ -109,7 +110,7 @@ The `~/godspeed` folder holds the agent's instructions (`CLAUDE.md`, `AGENTS.md`
 
 While you think, Claude Code waits in a background script, so the agent spends no tokens until you answer.
 
-godspeed also runs the same agent a second time as the helper, and starts it when there is reading to do. It reads your files and builds the graph so the teacher stays free for you. When the teacher stops to tidy its memory, the helper answers your lesson and Talk messages so you don't wait. For another MCP app, start a second session and tell it "Start as the helper". **Settings → Connection** shows what each one is doing, and a click on the teacher's status opens its screen.
+godspeed also runs a second session of your agent for background work, and starts it when there is reading to do. It reads your files and builds the graph so the teacher stays free for you. When the teacher stops to tidy its memory, that second session answers your lesson messages so you don't wait. For another MCP app, start a second session and tell it "Start as the helper". **Settings → Connection** shows what each one is doing, and a click on the teacher's status opens its screen.
 
 Agents can also list and read lessons, search your graph and your space files, import notes, and manage spaces and deadlines. They can save short notes about you (like "the midterm is over"), and every agent sees those notes and where you left off when it connects. You can see and delete the notes under **Settings → Connection**. Only programs on your computer that hold the token can connect.
 

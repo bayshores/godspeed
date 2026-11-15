@@ -12,11 +12,9 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 **The homework agent** (working on one assignment's problems, hints only) has no base either: `homework/*.md`, then practice's `20-hints.md`, then the same shared files as practice.
 
-**The Talk agent** (the teacher's panel chat outside lessons) has no base either: `talk/*.md`, then only the shared files in `TALK_SHARED` (the voice and the learner's question first).
+**The study agent** is the teacher's parts, then practice's `20-hints.md`, then `study/*.md`, then every shared file except `14-deadline-changes.md` (`STUDY_SKIPPED_SHARED`): Study has no deadline tools, and `study/10-study.md` sends deadline changes to the terminal, outside lessons.
 
-**The study agent** is the teacher's parts, then practice's `20-hints.md`, then `study/*.md`, then every shared file except `14-deadline-changes.md` (`STUDY_SKIPPED_SHARED`): Study has no deadline tools, and `study/10-study.md` sends deadline changes to Talk.
-
-**The shared files** hold the doctrine every agent shares: the voice (`10-voice.md`), the learner's question first (`11-learner-first.md`), source marks (`13-source-marks.md`, also in `PRACTICE_SHARED`; Talk has its own one-sentence version in `talk/00-base.md`), deadline changes mid-lesson (`14-deadline-changes.md`, read by the teacher, the prober, practice and homework, not by Study or Talk), accuracy (`15-accuracy.md`), the mental model and space context, plus tool, file and format mechanics. See the folder for the full list.
+**The shared files** hold the doctrine every agent shares: the voice (`10-voice.md`), the learner's question first (`11-learner-first.md`), source marks (`13-source-marks.md`, also in `PRACTICE_SHARED`), deadline changes mid-lesson (`14-deadline-changes.md`, read by the teacher, the prober, practice and homework, not by Study), accuracy (`15-accuracy.md`), the mental model and space context, plus tool, file and format mechanics. See the folder for the full list.
 
 **The teaching method** (Principle i / Principle ii, the click, the arc, the hedge) lives in `teacher/05-method.md`, teacher-only since the prober never teaches.
 
@@ -27,7 +25,7 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 Only numeric-prefix files load (`\d+-*.md`), so other files like this README never enter the model's prompt.
 
-**Learner overrides** mirror this layout under the `prompts` folder of the data folder (`system-prompt.md` at the root, then `shared/<file>`, `teacher/<file>`, `prober/<file>`, `practice/<file>`, `homework/<file>`, `talk/<file>`). A saved file is used in place of the source.
+**Learner overrides** mirror this layout under the `prompts` folder of the data folder (`system-prompt.md` at the root, then `shared/<file>`, `teacher/<file>`, `prober/<file>`, `practice/<file>`, `homework/<file>`, `study/<file>`). A saved file is used in place of the source.
 
 Rules for adding a fragment:
 
@@ -35,5 +33,5 @@ Rules for adding a fragment:
 - `shared/` fragments compose into the prober and the teacher (and into practice when listed), so they hold cross-agent doctrine only and stay phase-neutral. `20-question-tools.md` covers tool mechanics only; what to ask is each phase's own doctrine. A shared fragment may only cover tools every agent that composes it actually holds.
 - One fragment per workstream. Your brief tells you which filename you own.
 - Document your agent's tools and behaviors exactly, and use tool input field names verbatim (they must match the tool schemas in `crates/agent/src/tools`).
-- Keep it tight: fragments are always in context. Don't restate the base prompt.
+- Keep it tight: fragments are always in context. Don't restate the base prompt. Write in the short style the others use (no articles or filler, fragments are fine); `system-prompt.md`, `practice/00-base.md` and `homework/00-base.md` open by telling the agent to write to the learner in full sentences. Rules about the teacher's tone, praise and reading level, and quoted examples of how the teacher sounds, stay in full sentences.
 - The agents' tools differ even where they share a transcript. Never reference another agent's tools as if you had them.

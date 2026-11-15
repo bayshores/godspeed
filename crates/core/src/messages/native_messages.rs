@@ -12,6 +12,7 @@ use super::citations::cites_in_words;
 use super::message_id::new_message_id;
 use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT};
 use crate::session::question_core::compact_answer_for_model;
+use super::tool_calls;
 
 mod context_cards;
 mod scans;
@@ -74,9 +75,8 @@ pub fn failed_output_call_ids(messages: &[Json]) -> HashSet<String> {
 				}
 			}
 			Some("assistant") if matches!(m["stopReason"].as_str(), Some("error" | "aborted")) => {
-				for b in m["content"].as_arr().into_iter().flatten() {
-					if b["type"].as_str() == Some("toolCall")
-						&& b["name"].as_str() == Some(SEND_TO_USER_TOOL)
+				for b in tool_calls(m) {
+					if b["name"].as_str() == Some(SEND_TO_USER_TOOL)
 						&& let Some(id) = b["id"].as_str()
 					{
 						failed.insert(id.to_owned());
@@ -167,11 +167,6 @@ pub fn new_today_context_message(note: &str, day: &str) -> Json {
 	Json::Obj(marker(new_message_id(), "today-context", note, false, json!({ "day": day })))
 }
 
-/// A request from the app itself (not the learner), shown in the chat.
-pub fn new_app_request_message(request: &str, deadlines: Vec<Json>) -> Json {
-	Json::Obj(marker(new_message_id(), "app-request", format!("[From godspeed, not the learner] {request}"), true, json!({ "deadlines": deadlines })))
-}
-
 /// The learner's explicit move-on signal between problems.
 pub fn new_next_message() -> Json {
 	Json::Obj(marker(new_message_id(), "practice-next", NEXT_PROBLEM_TEXT, true, json!({})))
@@ -236,7 +231,6 @@ mod tests {
 		assert_eq!(failed, HashSet::from(["c1".to_owned(), "c2".to_owned()]));
 		let content = json!([{ "type": "text", "text": "hi" }, { "type": "toolCall", "id": "c1", "name": "send_to_user", "arguments": { "message": "lost" } }, { "type": "toolCall", "id": "c3", "name": "send_to_user", "arguments": { "message": "kept" } }, { "type": "text", "text": "  " }]);
 		assert_eq!(user_facing_text_of(&content, Some(&failed)), ["hi", "kept"]);
-		assert_eq!(new_app_request_message("x", vec![])["content"], json!("[From godspeed, not the learner] x"));
 	}
 
 	fn keys(v: &Json) -> Vec<&str> {

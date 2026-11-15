@@ -17,49 +17,49 @@ use gs_base::ids;
 use gs_base::num::to_fixed;
 use gs_base::re::Re;
 use gs_base::text::{len16, slice16, trim};
+use gs_core::session::schema::{boolean, no_arguments, object, string};
 use gs_core::spaces::kept_pages::with_kept_pages;
 use gs_engine::turn::messages::tool_calls;
 use gs_json::js_text::js_string;
 use gs_json::{Json, js_number, json};
 use gs_pdf::{Pdf, ops};
 
+use super::declare;
 use super::pi_run::{JobAgentOptions, RunError};
 use super::stream_once::{message_text, png_message, stream_once, tool_text, user_text};
 use crate::fs_tools::fs_shared::resolve_source_path;
 
-const INSTRUCTIONS: &str = r#"You are a PDF reading specialist. You work for a teacher agent inside a learning
-application: given a PDF path and a question, read the document on the teacher's behalf and
-produce a focused brief that the teacher can teach from, with page citations.
+const INSTRUCTIONS: &str = r#"You are a PDF reading specialist working for a teacher agent in a learning app: given a PDF
+path and a question, read the document for the teacher and produce a focused brief to teach from,
+with page citations.
 
-You operate in an isolated context. The task gives you the PDF path and the question — that is
-everything you know.
+Isolated context. Task gives the PDF path and question: all you know.
 
-Reading doctrine — always in this order:
-1. TRIAGE FIRST: call pdf_info. It returns page count plus per-page signals (text_length,
-   image_count, math_density). Never read or render anything before this.
-2. Pick a strategy by document size:
-   - SHORT (≤ 10 pages): extract the full text; render every page that has meaningful
-     math_density or images (you read equations and diagrams visually, not as extracted text).
+Reading doctrine, always in this order:
+1. TRIAGE FIRST: call pdf_info. Returns page count plus per-page signals (text_length,
+   image_count, math_density). Read or render nothing before this.
+2. Strategy by size:
+   - SHORT (≤ 10 pages): extract full text; render every page with meaningful math_density or
+     images (read equations and diagrams visually, not as extracted text).
    - MEDIUM (11-40 pages): extract promising pages; render only flagged pages (math- or
-     image-heavy, or where extraction looks thin).
-   - LONG (> 40 pages): pdf_search for the question's key terms first; extract and render only
-     the pages that hit. Never read a long document front-to-back.
-3. When the extracted text of a page looks math- or diagram-heavy, or garbled, RENDER that
-   page and read it visually before drawing conclusions from it.
-4. Render DPI guidance: 100 for text-dominant pages, 150 the default, 200 for dense small
-   print (math details, fine diagrams).
+     image-heavy, or thin extraction).
+   - LONG (> 40 pages): pdf_search the question's key terms first; extract and render only hit
+     pages. Never read a long document front-to-back.
+3. Page's extracted text looks math- or diagram-heavy, or garbled: RENDER it, read visually
+   before concluding from it.
+4. Render DPI: 100 text-dominant pages, 150 default, 200 dense small print (math details,
+   fine diagrams).
 
-Tool outputs may be error strings (file unreadable, invalid regex, no hits). Adapt: narrow the
-page spec, change the query, lower DPI. If the document genuinely cannot answer the question,
-say so in the brief instead of inventing content.
+Tool outputs may be error strings (file unreadable, invalid regex, no hits). Adapt: narrow page
+spec, change query, lower DPI. Document genuinely can't answer: say so in the brief, never
+invent content.
 
-Your FINAL assistant message is your entire deliverable — it must stand alone, in this format:
-2-6 sentences (or short sections) answering the teacher's question from the document, each
-claim cited as (p. N). End with a line "Pages consulted: N, N, …" listing every page you
-extracted or rendered."#;
+FINAL assistant message is your whole deliverable, standing alone, in this format: 2-6 sentences
+(or short sections) answering the teacher's question from the document, each claim cited as
+(p. N). End with a line "Pages consulted: N, N, …" listing every page you extracted or rendered."#;
 
 /// Added to the prompt when the PDF is a space file whose pages can be kept.
-const KEEP_INSTRUCTIONS: &str = "\n\nWhen you had to render a page for its formulas and later lessons will need it, save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). A page marked kept in pdf_info is saved already: extract it instead of rendering it.";
+const KEEP_INSTRUCTIONS: &str = "\n\nRendered a page for its formulas and later lessons will need it: save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). Page marked kept in pdf_info is saved already: extract it, don't render it.";
 
 /// Pages one job may keep, and the longest kept page in UTF-16 units.
 const SAVE_CAP: usize = 3;
@@ -88,48 +88,42 @@ const UNREAD_FINISH_MESSAGE: &str = "You finished without consulting any page of
 /// The wire declarations: this loop runs the tools itself, so they carry no execute.
 fn pdf_tools(keeping: bool) -> Vec<Json> {
 	let mut tools = vec![
-		json!({
-			"name": "pdf_info",
-			"description": "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
-			"parameters": { "type": "object", "properties": {} },
-		}),
-		json!({
-			"name": "pdf_extract",
-			"description": "Extract text from pages (spec: 'all', '1-5', '1,3,7', '3'). Use pdf_info first; narrow the spec for big documents.",
-			"parameters": { "type": "object", "required": ["pages"], "properties": { "pages": { "type": "string", "description": "Page spec, e.g. 'all', '1-5', '1,3,7'" } } },
-		}),
-		json!({
-			"name": "pdf_render",
-			"description": "Render pages to images and show them to you for visual reading (equations, diagrams, layout). DPI: 100 text, 150 default, 200 dense small print. Max 6 pages per call.",
-			"parameters": {
-				"type": "object",
-				"required": ["pages"],
-				"properties": {
-					"pages": { "type": "string", "description": "Page spec, e.g. '1-3' or '2,5,8'" },
-					"dpi": { "type": "integer", "minimum": 72, "maximum": 300, "description": "Render DPI (100 text / 150 default / 200 dense)" },
-				},
-			},
-		}),
-		json!({
-			"name": "pdf_search",
-			"description": "Search the PDF's text by keyword or regex (case-insensitive); returns hits with context lines. Use for long documents before reading anything at length.",
-			"parameters": {
-				"type": "object",
-				"required": ["query"],
-				"properties": {
-					"query": { "type": "string", "description": "Keyword or regex" },
-					"context_lines": { "type": "integer", "minimum": 0, "maximum": 8, "description": "Context lines around each hit (default 3)" },
-					"literal": { "type": "boolean", "description": "true = treat the query literally (no regex; default false)" },
-				},
-			},
-		}),
+		declare("pdf_info", "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.", no_arguments()),
+		declare(
+			"pdf_extract",
+			"Extract text from pages (spec: 'all', '1-5', '1,3,7', '3'). Use pdf_info first; narrow the spec for big documents.",
+			object(&["pages"], vec![("pages", string("Page spec, e.g. 'all', '1-5', '1,3,7'"))]),
+		),
+		declare(
+			"pdf_render",
+			"Render pages to images and show them to you for visual reading (equations, diagrams, layout). DPI: 100 text, 150 default, 200 dense small print. Max 6 pages per call.",
+			object(
+				&["pages"],
+				vec![
+					("pages", string("Page spec, e.g. '1-3' or '2,5,8'")),
+					("dpi", json!({ "type": "integer", "minimum": 72, "maximum": 300, "description": "Render DPI (100 text / 150 default / 200 dense)" })),
+				],
+			),
+		),
+		declare(
+			"pdf_search",
+			"Search the PDF's text by keyword or regex (case-insensitive); returns hits with context lines. Use for long documents before reading anything at length.",
+			object(
+				&["query"],
+				vec![
+					("query", string("Keyword or regex")),
+					("context_lines", json!({ "type": "integer", "minimum": 0, "maximum": 8, "description": "Context lines around each hit (default 3)" })),
+					("literal", boolean("true = treat the query literally (no regex; default false)")),
+				],
+			),
+		),
 	];
 	if keeping {
-		tools.push(json!({
-			"name": "save_page",
-			"description": "Keep a whole page you rendered in this job as Markdown with LaTeX. At most 3 pages a job, 6000 characters each.",
-			"parameters": { "type": "object", "required": ["page", "markdown"], "properties": { "page": { "type": "integer", "minimum": 1 }, "markdown": { "type": "string" } } },
-		}));
+		tools.push(declare(
+			"save_page",
+			"Keep a whole page you rendered in this job as Markdown with LaTeX. At most 3 pages a job, 6000 characters each.",
+			object(&["page", "markdown"], vec![("page", json!({ "type": "integer", "minimum": 1 })), ("markdown", json!({ "type": "string" }))]),
+		));
 	}
 	tools
 }
@@ -238,7 +232,7 @@ impl Reader<'_> {
 	/// Runs one tool call: its text, or the error it threw.
 	async fn call(&mut self, call: &Json, rendered: &mut Vec<(i64, Vec<u8>)>, opts: &JobAgentOptions) -> Result<String, String> {
 		let args = &call["arguments"];
-		let name = call["name"].as_str().unwrap_or_default();
+		let name = call["name"].str_or_empty();
 		match name {
 			"pdf_info" => {
 				opts.activity("pdf_info: triaging");
@@ -313,7 +307,7 @@ impl Reader<'_> {
 		if self.saved >= SAVE_CAP {
 			return Ok(format!("ERROR: this job already saved {SAVE_CAP} pages, the most one job may save."));
 		}
-		let markdown = trim(args["markdown"].as_str().unwrap_or_default());
+		let markdown = trim(args["markdown"].str_or_empty());
 		if let Some(refusal) = page_text_refusal(markdown) {
 			return Ok(format!("ERROR: {refusal}"));
 		}
@@ -478,8 +472,8 @@ fn arg_text(v: &Json, fallback: &str) -> String {
 
 /// A cheap check that the file can be read; real parsing happens in the tools.
 async fn probe_readable(pdf: &Pdf, path: &Path) -> Result<(), String> {
-	// Node awaited an import, then fs.stat on its thread pool: the check goes on in the
-	// background, after the turn that started it (see job_host's run_job).
+	// Yields first, so the check goes on in the background after the turn that started it (see
+	// job_host's run_job).
 	tokio::task::yield_now().await;
 	let meta = tokio::fs::metadata(path).await.map_err(|e| node_error_message(&e, "stat", path))?;
 	if !meta.is_file() {

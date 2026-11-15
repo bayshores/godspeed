@@ -1,30 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { readStorage, writeStorage } from "@/frontend/lib/storage";
 import { draggedWidth, keyedWidth, storedWidth, type PaneBounds } from "./pane-width-model";
 
 const storageKey = (key: string) => `lh:pane-width:${key}`;
 
-/** A pane's width, remembered across restarts. Starts at the default so the
- *  server render matches, then picks up the stored width. `bounds` must be
- *  a module constant. */
-export function usePaneWidth(key: string, bounds: PaneBounds): [number, (width: number) => void] {
-	const [width, setWidth] = useState(bounds.initial);
-	useEffect(() => {
-		try {
-			setWidth(storedWidth(localStorage.getItem(storageKey(key)), bounds));
-		} catch {
-			// No storage: the default width stands.
-		}
-	}, [key, bounds]);
-	return [width, setWidth];
+/** Remembers a pane's width; null forgets it. */
+export function saveWidth(key: string, width: number | null) {
+	writeStorage(storageKey(key), width === null ? null : String(width));
 }
 
-function saveWidth(key: string, width: number | null) {
-	try {
-		if (width === null) localStorage.removeItem(storageKey(key));
-		else localStorage.setItem(storageKey(key), String(width));
-	} catch {
-		// No storage: the width lasts until the window closes.
-	}
+/** A pane's width, remembered across restarts: the stored width from the
+ *  first draw, so the pane never opens at one width and jumps to another. */
+export function usePaneWidth(key: string, bounds: PaneBounds): [number, (width: number) => void] {
+	return useState(() => storedWidth(readStorage(storageKey(key)), bounds));
 }
 
 /**

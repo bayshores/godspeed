@@ -6,8 +6,10 @@
  *    changed item (data-teacher-target) lights up (tour.ts paces it). On
  *    by default; the learner turns it on and off, and the status line
  *    says what the agent is doing (follow-status.ts).
- *  - The panel: Talk, and Activity (teacher-activity.tsx). It never opens
- *    over a lesson: the lesson's teacher column shows the same Activity.
+ *  - The panel (use-teacher-panel.ts): in the desktop app the agent's
+ *    screen, where the learner talks to it outside lessons, and Activity
+ *    (teacher-activity.tsx); in a browser Activity alone. Over a lesson it
+ *    is the screen alone: the lesson's teacher column has Activity.
  *
  * The name is the learner's choice (Settings → General → Teacher name) and
  * only ever shown on screen.
@@ -22,12 +24,13 @@ import { useServerEvent, useServerResync } from "@/frontend/components/server-ev
 import { useAgentStatus } from "@/frontend/components/agent-status";
 import { useActivity } from "@/frontend/components/activity-dock";
 import { useSpaces } from "@/frontend/components/space-context";
-import { prefersReducedMotion } from "@/frontend/components/presence";
+import { prefersReducedMotion, usePresence } from "@/frontend/components/presence";
 import { useSettingsSaved } from "@/frontend/components/settings-signal";
-import { TeacherPanel } from "./teacher-panel";
+import { noAgentHere, useTerminals } from "@/frontend/components/terminal/use-terminals";
+import { TeacherPanel, panelFillsWindow } from "./teacher-panel";
 import { TeacherContext, useTeacher, type TeacherApi, type LessonPresence } from "./teacher-context";
-import { useAskTeacher } from "./ask-teacher";
-import type { TalkAsk } from "./talk-view";
+import { useTeacherPanel } from "./use-teacher-panel";
+import { panelBody, panelStarts, shownScreen } from "./dock-model";
 import { STEP_MS, nextStep } from "./tour";
 import { FOLLOW_DEFAULT, FOLLOW_KEY, GO_OFFER_MS, followMoves, followReady, followReducer, goOffer, parseFollow, safePage, type FollowEvent, type FollowState } from "./follow";
 import { agentDoing, freshAction } from "./follow-status";
@@ -178,24 +181,8 @@ export function TeacherProvider({ initialName, children }: { initialName?: strin
 	);
 
 	// ── the panel ──
-	const [panelOpen, setPanelOpen] = useState(false);
-	const [showsActivity, setShowsActivity] = useState(false);
-	const openPanel = useCallback((open: boolean) => {
-		setShowsActivity(false);
-		setPanelOpen(open);
-	}, []);
-	const showActivity = useCallback(() => {
-		setShowsActivity(true);
-		setPanelOpen(true);
-	}, []);
-	// A message asked from elsewhere (askTeacher), until Talk sends it.
-	const [ask, setAsk] = useState<TalkAsk | null>(null);
-	const askCount = useRef(0);
-	useAskTeacher((text) => {
-		setAsk({ id: ++askCount.current, text });
-		setPanelOpen(true);
-	});
-	const onAsked = useCallback((id: number) => setAsk((a) => (a?.id === id ? null : a)), []);
+	const panel = useTeacherPanel();
+	const { open: panelOpen, setOpen: setPanelOpen, showTerminal, setList } = panel;
 
 	// ── the tour ──
 	const queue = useRef<AgentAction[]>([]);
@@ -301,67 +288,66 @@ export function TeacherProvider({ initialName, children }: { initialName?: strin
 
 	const go = useCallback(
 		(action: AgentAction) => {
-			setPanelOpen(false);
+			// The panel stays while the page shows; across the whole window it gets out of the way.
+			if (panelFillsWindow()) setPanelOpen(false);
+			else setList(false);
 			// Not queued twice if it is still waiting.
 			queue.current = [...queue.current.filter((a) => a.id !== action.id), action];
 			forced.current.add(action.id);
 			void run();
 		},
-		[run],
+		[run, setPanelOpen, setList],
 	);
 
 	// A lesson has its own teacher column: the panel shuts when one opens.
 	const inLesson = lesson !== null;
 	useEffect(() => {
 		if (inLesson) setPanelOpen(false);
-	}, [inLesson]);
+	}, [inLesson, setPanelOpen]);
+	const terminals = useTerminals();
+	const view = panelBody(inLesson, !!terminals?.available);
+	const shown = usePresence(panelOpen && !!view);
+	const starts =
+		panelOpen &&
+		!!view &&
+		panelStarts({
+			view,
+			screen: shownScreen(panel.role, !!terminals?.helper),
+			terminals: !!terminals?.available,
+			noAgent: noAgentHere(agent, terminals),
+			teacher: terminals?.teacher ?? null,
+			outside: !!terminals?.outsideHere,
+		});
 
 	const spaceList = spaces.spaces;
 	const spaceNameOf = useCallback((id: string | null) => (id ? (spaceList.find((c) => c.id === id)?.name ?? null) : null), [spaceList]);
 
 	const api = useMemo<TeacherApi>(
-		() => ({ name, follow: followOn, setFollow, panelOpen, setPanelOpen: openPanel, showActivity, recent, doing, setLesson, go, offer, spaceNameOf }),
-		[name, followOn, setFollow, panelOpen, openPanel, showActivity, recent, doing, setLesson, go, offer, spaceNameOf],
+		() => ({ name, follow: followOn, setFollow, panelOpen, panelStarts: starts, setPanelOpen, showTerminal, recent, doing, setLesson, go, offer, spaceNameOf }),
+		[name, followOn, setFollow, panelOpen, starts, setPanelOpen, showTerminal, recent, doing, setLesson, go, offer, spaceNameOf],
 	);
 
 	return (
 		<TeacherContext.Provider value={api}>
 			{children}
-			{panelOpen && !inLesson && (
-				<PanelPortal>
-					<TeacherPanel name={name} agent={agent} startTab={showsActivity ? "activity" : "talk"} onClose={() => setPanelOpen(false)} recent={recent} onPick={go} ask={ask} onAsked={onAsked} />
-				</PanelPortal>
-			)}
+			{/* On the page's top layer. Only the pill closes it. */}
+			{shown.mounted &&
+				view &&
+				createPortal(
+					<TeacherPanel
+						name={name}
+						agent={agent}
+						view={view}
+						listable={!inLesson}
+						list={panel.list}
+						onList={panel.setList}
+						screen={panel.role}
+						onScreen={showTerminal}
+						focus={panel.focus}
+						state={shown.state}
+					/>,
+					document.body,
+				)}
 		</TeacherContext.Provider>
 	);
-}
-
-/** The open panel, on the page's top layer. It closes on a click elsewhere
- *  and on Esc, except while a dialog opened from it is up. */
-function PanelPortal({ children }: { children: ReactNode }) {
-	const api = useTeacher();
-	const close = api?.setPanelOpen;
-	useEffect(() => {
-		if (!close) return;
-		const dialogUp = () => !!document.querySelector('[role="dialog"][aria-modal="true"]');
-		const onDown = (e: PointerEvent) => {
-			if (dialogUp()) return;
-			const t = e.target;
-			if (t instanceof Element && t.closest("[data-teacher-panel], [data-teacher-panel-toggle]")) return;
-			close(false);
-		};
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && !dialogUp()) {
-				e.stopPropagation();
-				close(false);
-			}
-		};
-		document.addEventListener("pointerdown", onDown);
-		document.addEventListener("keydown", onKey);
-		return () => {
-			document.removeEventListener("pointerdown", onDown);
-			document.removeEventListener("keydown", onKey);
-		};
-	}, [close]);
-	return createPortal(children, document.body);
 }

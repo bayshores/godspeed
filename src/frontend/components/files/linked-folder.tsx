@@ -14,11 +14,11 @@ const PROBLEM_LINE: Record<FolderProblem, string> = {
 };
 
 /** A plain button in the Files page's top row and the folder box. */
-export const ROW_BUTTON = "lh-btn h-[38px] shrink-0 text-[15px]";
+export const ROW_BUTTON = "lh-btn shrink-0";
 
 /**
- * "Linked folder" (Files page): opens a box with the full path, what the
- * folder does (or what is wrong with it), which files it can't read, and
+ * "Linked folder" (Files page): opens a box with the full path, what is
+ * wrong with the folder (when something is), which files it can't read, and
  * its buttons: Pick folder again (the safe way to switch folders), Open
  * in Finder (desktop app, while the folder can be read) and Unlink, which
  * asks first.
@@ -76,12 +76,10 @@ export function LinkedFolderButton({
 			>
 				<h2 className="text-xl text-ink">Linked folder</h2>
 				<p className="font-count text-base break-all text-ink">{path}</p>
-				{problem ? (
+				{problem && (
 					<p data-testid="space-folder-problem" className="text-[15px] text-ans-wrong">
 						{PROBLEM_LINE[problem]}
 					</p>
-				) : (
-					<p className="text-[15px] text-ink-2">New files in it are added and sorted into study material or space info as your agent reads them.</p>
 				)}
 				{skipped.length > 0 && (
 					<p data-testid="space-folder-skipped" className="text-[15px] break-words text-ink-2">
@@ -131,7 +129,7 @@ export function LinkFolderButton({ disabled, onClick }: { disabled?: boolean; on
 	);
 }
 
-const FIELD = "h-10 min-w-0 flex-1 rounded border-[1.5px] border-ink bg-background px-3 text-[15px] text-ink placeholder:text-ink-3";
+const FIELD = "h-10 min-w-0 flex-1 lh-well rounded px-3 text-[15px] text-ink placeholder:text-ink-3";
 
 /** The path field (no native folder picker): type a folder, Link. */
 export function LinkFolderField({
@@ -175,7 +173,7 @@ export function LinkFolderField({
 			<button type="button" onClick={onCancel} className={ROW_BUTTON}>
 				Cancel
 			</button>
-			<button type="submit" data-testid="space-link-folder" disabled={disabled || !ready} className="lh-btn lh-btn-main h-[38px] shrink-0 text-[15px]">
+			<button type="submit" data-testid="space-link-folder" disabled={disabled || !ready} className="lh-btn lh-btn-main shrink-0">
 				Link
 			</button>
 		</form>

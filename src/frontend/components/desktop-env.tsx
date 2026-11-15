@@ -22,11 +22,15 @@ declare global {
 				/** Pushes the screen as it is, then its live output, until detach. */
 				attach: (id: string) => Promise<void>;
 				detach: (id: string) => Promise<void>;
+				/** Sizes the agent's terminal; answers the size in force (an ended one keeps its own). */
+				resize: (id: string, cols: number, rows: number) => Promise<{ cols: number; rows: number }>;
 				write: (id: string, data: string) => Promise<void>;
 				/** Sends Enter only if the shell still sees that prompt on the screen. */
 				answer: (id: string, kind: "trust" | "enter") => Promise<void>;
 				/** The shell reads the clipboard itself and types it in. */
 				paste: (id: string) => Promise<void>;
+				/** Attach: a picture or a PDF as base64; answers the saved path. */
+				addFile: (id: string, name: string, data: string) => Promise<string>;
 				stop: (id: string) => Promise<void>;
 				list: () => Promise<TerminalRecord[]>;
 				/** Base64 screen bytes: `snapshot` replaces the screen, `data` adds to it. */
