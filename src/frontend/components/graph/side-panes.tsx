@@ -7,7 +7,7 @@
  * With no open deadline that has files, the lower sheet covers the whole space.
  */
 import { memo, useCallback, useRef, useState } from "react";
-import { deadlineStudyLabel, longDay, type DeadlineProgress, type TopicProgress, type WorkOnNextItem } from "@/shared/core";
+import { longDay, studyLabel, type DeadlineProgress, type TopicProgress, type WorkOnNextItem } from "@/shared/core";
 import { MenuShell } from "@/frontend/components/menu-shell";
 import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
 import { Pane } from "@/frontend/components/ui/pane";
@@ -125,7 +125,7 @@ export function DeadlinePane({
 			)}
 			<StudyButton
 				testid="study-deadline"
-				label={deadlineStudyLabel(deadline.continueStudy, deadline.name)}
+				label={studyLabel(deadline.continueStudy)}
 				busy={studying}
 				error={studyError}
 				onClick={() => onStudy(deadline)}
@@ -205,13 +205,15 @@ export function WorkOnNextPane({
 }) {
 	const byId = new Map(topics.map((t) => [t.id, t]));
 	const next = scope.workOnNext.slice(0, WORK_ON_NEXT_LIMIT);
+	const counts = countsLine(scope.counts);
 	return (
 		<Pane data-testid="work-on-next-pane" className="flex flex-col gap-2.5 p-5">
 			<h2 className={SIDE_TITLE}>Work on next</h2>
-			<p data-testid="status-counts" className="text-base text-ink-2">
-				{countsLine(scope.counts)}
-			</p>
-			<span aria-hidden className="border-t-2 border-dotted border-edge" />
+			{counts && (
+				<p data-testid="status-counts" className="text-base text-ink-2">
+					{counts}
+				</p>
+			)}
 			{next.length > 0 ? (
 				<ol className="flex flex-col" data-testid="work-on-next">
 					{next.map((item) => (

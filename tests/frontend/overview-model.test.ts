@@ -126,11 +126,11 @@ describe("deadlines on Progress", () => {
 		assert.equal(progressShare({ ready: null }), null);
 	});
 
-	it("the button: work on homework and projects, study for tests", () => {
+	it("the button: work on homework and projects, Study (or Continue) for tests", () => {
 		assert.equal(nextDeadlineButton({ kind: "homework", name: "HW6" }), "Work on HW6");
 		assert.equal(nextDeadlineButton({ kind: "project", name: "PA2" }), "Work on PA2");
-		assert.equal(nextDeadlineButton({ kind: "exam", name: "Final" }), "Study for Final");
-		assert.equal(nextDeadlineButton({ kind: "quiz", name: "Quiz 3" }), "Study for Quiz 3");
+		assert.equal(nextDeadlineButton({ kind: "exam", name: "Final" }), "Study");
+		assert.equal(nextDeadlineButton({ kind: "quiz", name: "Quiz 3", continueStudy: { chatId: "c" } }), "Continue");
 	});
 
 	it("links and numbers", () => {
@@ -163,7 +163,7 @@ describe("pick up where you left off", () => {
 
 	it("a lesson's score, or that it has no answers", () => {
 		assert.equal(scoreLine({ right: 4, answered: 6 }), "4 of 6 right");
-		assert.equal(scoreLine({ right: 0, answered: 0 }), "No answers yet");
+		assert.equal(scoreLine({ right: 0, answered: 0 }), "Waiting for your answer");
 		assert.equal(scoreLine({ right: 1, hinted: 1, answered: 2 }), "1 of 2 right, 1 solved with hints");
 	});
 });

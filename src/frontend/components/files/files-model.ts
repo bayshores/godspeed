@@ -26,7 +26,7 @@ export type FileState =
 /**
  * A row's state from its pipeline status and coverage:
  * - extracting → "Building facts"
- * - pending study file → "Waiting", or "Waiting for your agent" when no
+ * - pending study file → "Waiting", or "No agent connected" when no
  *   agent is teaching (a space-info file has nothing to do)
  * - failed → red label + Retry
  * - needs-whisper → "Needs a speech tool" + Retry, with the install command
@@ -42,7 +42,7 @@ export function fileState(file: SpaceFile, coverage: FileCoverage | undefined, a
 		case "extracting":
 			return { kind: "building" };
 		case "pending":
-			return file.kind === "study" ? { kind: "waiting", label: agentTeaching ? "Waiting" : "Waiting for your agent" } : { kind: "none" };
+			return file.kind === "study" ? { kind: "waiting", label: agentTeaching ? "Waiting" : "No agent connected" } : { kind: "none" };
 		case "failed":
 			return { kind: "failed", label: "Failed", ...(file.error ? { error: file.error } : {}) };
 		case "needs-whisper":
@@ -168,17 +168,10 @@ export function filterGroups(groups: readonly FileGroup[], query: string): FileG
 	return out;
 }
 
-/** The line above each section of the file list, given whether each is
- *  open (Recent changes counts as open): solid beside an open section,
- *  dotted between two folded ones, none above the first. */
-export function listRules(open: readonly boolean[]): ("solid" | "dotted" | null)[] {
-	return open.map((o, i) => (i === 0 ? null : o || open[i - 1] ? "solid" : "dotted"));
-}
-
-/** "46 files, 27 study material, 19 space info". */
+/** "27 study material, 19 space info" (the Files tab already counts the
+ *  files); a kind with none is left out. */
 export function filesSummary(files: readonly SpaceFile[]): string {
 	const info = files.filter((f) => f.kind === "info").length;
-	const parts = [plural(files.length, "file")];
-	if (files.length > 0) parts.push(`${files.length - info} study material`, `${info} space info`);
-	return parts.join(", ");
+	const study = files.length - info;
+	return [study > 0 && `${study} study material`, info > 0 && `${info} space info`].filter(Boolean).join(", ");
 }

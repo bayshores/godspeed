@@ -1,6 +1,7 @@
-import type { DeadlineProgress, SpaceSummary } from "@/shared/core";
+import { DEFAULT_TEACHER_NAME, type DeadlineProgress, type SpaceSummary } from "@/shared/core";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
+import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { Pane } from "@/frontend/components/ui/pane";
 import { cn } from "@/frontend/lib/utils";
 import { AddDeadline } from "./add-deadline";
@@ -9,11 +10,11 @@ import { NextCard } from "./next-card";
 import { CARD_HEAD, CARD_TITLE, ROW_LIST } from "./styles";
 import { DoneRow, LaterRow, TodayRow } from "./today-row";
 
-/** The solid rule that starts each group in the card. */
-const GROUP = "border-t-2 border-line";
+/** The space that starts each group in the card. */
+const GROUP = "pt-3";
 
 /**
- * Today's deadlines in one card, its groups split by solid rules: the next
+ * Today's deadlines in one card, its groups apart by space: the next
  * thing as a big band with the page's main button, the rest of this week
  * and what was ticked done today as rows with small buttons, then Later.
  * "Add" sits in the card's head; with nothing to show, a sentence takes the
@@ -26,7 +27,6 @@ export function DeadlinesCard({
 	nowMs,
 	busy,
 	onStart,
-	asking,
 	onDone,
 	onUndo,
 	onRetry,
@@ -40,14 +40,14 @@ export function DeadlinesCard({
 	/** A lesson is starting. */
 	busy: boolean;
 	onStart: (d: OpenDeadline) => void;
-	asking: string | null;
 	onDone: (d: OpenDeadline) => void;
 	onUndo: (d: OpenDeadline) => void;
 	onRetry: () => void;
 	onAdd: (spaceId: string) => void;
 }) {
 	const color = (d: OpenDeadline) => spaces.find((s) => s.id === d.spaceId)?.color;
-	const sections = lists && todaySections(lists, progress, nowMs);
+	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
+	const sections = lists && todaySections(lists, progress, nowMs, teacher);
 	return (
 		<Pane data-testid="today-deadlines" className="@container overflow-hidden">
 			<div className={CARD_HEAD}>
@@ -71,13 +71,13 @@ export function DeadlinesCard({
 							nowMs={nowMs}
 							busy={busy}
 							onStart={onStart}
-							onDone={sections.card.id === asking ? null : onDone}
+							onDone={onDone}
 						/>
 					)}
 					{sections.due.length + lists.done.length > 0 && (
-						<ul data-testid="today-list" className={cn(ROW_LIST, GROUP, "py-1")}>
+						<ul data-testid="today-list" className={cn(ROW_LIST, GROUP, "pb-1")}>
 							{sections.due.map((d) => (
-								<TodayRow key={d.id} deadline={d} progress={progress.get(d.id)} color={color(d)} nowMs={nowMs} busy={busy} onStart={onStart} onDone={d.id === asking ? null : onDone} />
+								<TodayRow key={d.id} deadline={d} progress={progress.get(d.id)} color={color(d)} nowMs={nowMs} busy={busy} onStart={onStart} onDone={onDone} />
 							))}
 							{lists.done.map((d) => (
 								<DoneRow key={d.id} deadline={d} onUndo={onUndo} />

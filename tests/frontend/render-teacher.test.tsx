@@ -37,6 +37,10 @@ const { TeacherPanel, agentLine } = await import("../../src/frontend/components/
 const { PANEL_HEIGHT, PANEL_WIDTH, draggedHeight, keyedHeight, panelLayout, panelBody, panelStarts, shownScreen, storedHeight } = await import("../../src/frontend/components/teacher/dock-model.ts");
 const { waitingNotice } = await import("../../src/frontend/components/agent-status.tsx");
 const { ActivityList, TeacherActivity } = await import("../../src/frontend/components/teacher/teacher-activity.tsx");
+const { FollowButton } = await import("../../src/frontend/components/teacher/follow-button.tsx");
+const { TeacherChats } = await import("../../src/frontend/components/teacher/teacher-chats.tsx");
+const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
+import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
 const { DEFAULT_TEACHER_NAME, sanitizeTeacherName, sanitizeUserSettings, TEACHER_NAME_MAX } = await import("../../src/shared/core/settings.ts");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { MemoryRouter } = await import("react-router");
@@ -75,7 +79,6 @@ const panel = (over: Partial<PanelProps> = {}) => (
 		name="Ada"
 		agent={TEACHING}
 		view="activity"
-		listable
 		list={false}
 		onList={() => {}}
 		screen="teacher"
@@ -107,9 +110,6 @@ describe("the panel", () => {
 		assert.match(html, /data-testid="teacher-panel-agent"[^>]*class="[^"]*font-mono[^"]*"[^>]*>(<[^>]*>)*Ready</);
 		assert.doesNotMatch(html, /teacher-panel-name|teacher-panel-close|role="switch"/);
 	});
-	it("in a lesson the head leaves what the teacher is doing to the lesson's teacher column", () => {
-		assert.doesNotMatch(renderToStaticMarkup(panel({ listable: false })), /teacher-panel-agent/);
-	});
 	it("hangs from the top bar at the window's right edge as a window of the bar's sheet, with no blur", () => {
 		const html = renderToStaticMarkup(panel());
 		assert.match(html, /^<div data-state="open" style="right:0" class="lh-hang fixed top-12 z-\[41\]"><section[^>]*data-testid="teacher-panel"/);
@@ -118,8 +118,8 @@ describe("the panel", () => {
 		assert.match(section, new RegExp(`width:${PANEL_WIDTH.initial}px;height:${PANEL_HEIGHT.initial}px`));
 		assert.doesNotMatch(section, /border-l|bg-panel|blur/);
 	});
-	it("the status line says Not connected with no agent, and shows the waiting notice once while work waits", () => {
-		assert.equal(agentLine(IDLE), "Not connected");
+	it("the status line says No agent connected with no agent, and shows the waiting notice once while work waits", () => {
+		assert.equal(agentLine(IDLE), "No agent connected");
 		assert.equal(agentLine(null), null, "nothing until the first read");
 		assert.equal(agentLine({ ...IDLE, connected: true, teaching: true }), "Ready");
 		assert.equal(agentLine({ ...IDLE, connected: true, teaching: true }, { text: "Reading a PDF", working: true }), "Reading a PDF");
@@ -187,11 +187,9 @@ describe("the panel", () => {
 		assert.equal(shownScreen("helper", false), "teacher", "no helper: the teacher's screen");
 		assert.equal(shownScreen("helper", true), "helper");
 	});
-	it("is the screen in the desktop app (Activity hangs from its key), Activity in a browser, and over a lesson the screen or nothing", () => {
-		assert.equal(panelBody(false, true), "terminal");
-		assert.equal(panelBody(false, false), "activity");
-		assert.equal(panelBody(true, true), "terminal");
-		assert.equal(panelBody(true, false), null);
+	it("is the screen in the desktop app (Activity hangs from its key), Activity in a browser, lessons too", () => {
+		assert.equal(panelBody(true), "terminal");
+		assert.equal(panelBody(false), "activity");
 	});
 	it("never dims the page, and has edges and a corner to drag unless it takes the whole window", () => {
 		const wasWidth = window.innerWidth;
@@ -217,7 +215,6 @@ describe("the teacher's Activity", () => {
 		<ActivityList
 			name="Ada"
 			recent={ACTIONS}
-			onPick={() => {}}
 			spaceNameOf={names}
 			feed={EMPTY}
 			waiting={null}
@@ -246,28 +243,20 @@ describe("the teacher's Activity", () => {
 	it("Recent hides when there is nothing yet", () => {
 		assert.ok(mount(list({ recent: [] })).querySelector("[data-testid='activity-recent']") === null);
 	});
-	it("Recent: label, space, how long ago, and an arrow only where it can go", () => {
+	it("Recent is a log: label, space and how long ago, with nothing to click", () => {
 		const el = mount(list());
 		assert.match(el.textContent ?? "", /Recent/);
 		const rows = [...el.querySelectorAll("[data-testid='activity-recent-row']")];
 		assert.equal(rows.length, 2);
 		assert.match(rows[0]!.textContent ?? "", /Added Lab 4CSE 29/);
 		assert.match(rows[0]!.querySelector("[data-testid='activity-recent-time']")?.textContent ?? "", /^(Oct 2[89]|\d+ (min|hours?|days)|yesterday)$/);
-		assert.ok(rows[0]!.querySelector("svg"), "arrow");
-		assert.ok(rows[1]!.querySelector("svg") === null);
-		assert.equal(rows[1]!.hasAttribute("disabled"), true, "a page that isn't the app's is never followed");
+		assert.ok(el.querySelector("[data-testid='activity-recent'] button, [data-testid='activity-recent'] svg") === null);
 	});
 	it("Recent lists every row the server sent, scrolling inside the list", () => {
 		const many = Array.from({ length: 12 }, (_, i) => ({ ...ACTIONS[0]!, id: `a${i}` }));
 		const el = mount(list({ recent: many }));
 		assert.equal(el.querySelectorAll("[data-testid='activity-recent-row']").length, 12);
 		assert.match(el.querySelector("[data-testid='activity-list']")?.className ?? "", /overflow-y-auto/);
-	});
-	it("clicking a Recent row goes there", () => {
-		const picked: string[] = [];
-		const el = mount(list({ onPick: (a) => picked.push(a.id) }));
-		act(() => (el.querySelector("[data-testid='activity-recent-row']") as HTMLElement).click());
-		assert.deepEqual(picked, ["a2"]);
 	});
 	it("Running in the background sits above Recent, with failed jobs and the waiting line", () => {
 		const failed = [{ id: "j1", kind: "pdf" as const, chatId: "c1", title: "06_Counting.pdf", error: "The PDF could not be read", at: "2026-10-28T16:00:00Z" }];
@@ -306,5 +295,66 @@ describe("the teacher name setting", () => {
 		assert.equal(sanitizeUserSettings({ general: { teacherName: " Nova " } })?.general?.teacherName, "Nova");
 		assert.equal(sanitizeUserSettings({ general: { teacherName: "  " } })?.general?.teacherName, undefined);
 		assert.equal(sanitizeUserSettings({ general: { teacherName: 5 } })?.general?.teacherName, undefined);
+	});
+});
+
+describe("Follow beside the pill", () => {
+	const api = (over: Partial<TeacherApi>): TeacherApi => ({
+		name: "Ada",
+		follow: true,
+		setFollow: () => {},
+		panelOpen: false,
+		panelStarts: false,
+		setPanelOpen: () => {},
+		showTerminal: () => {},
+		recent: [],
+		doing: { working: true, text: "Adding Lab 4" } as TeacherApi["doing"],
+		setLesson: () => {},
+		go: () => {},
+		offer: null,
+		spaceNameOf: () => null,
+		...over,
+	});
+	const html = (over: Partial<TeacherApi>) =>
+		renderToStaticMarkup(
+			<TeacherContext.Provider value={api(over)}>
+				<FollowButton />
+			</TeacherContext.Provider>,
+		);
+	it("says Following while the teacher works, and Follow once stopped", () => {
+		assert.match(html({}), /data-testid="follow-stop"[^>]*>Following</);
+		assert.match(html({ follow: false }), /data-testid="follow-start"[^>]*>Follow</);
+	});
+	it("shows nothing while the teacher is idle", () => {
+		assert.equal(html({ doing: null }), "");
+	});
+});
+
+describe("the teacher's earlier chats", () => {
+	const now = Date.now();
+	const chats = [
+		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude" as const, name: "Limits proof", at: now - 2 * 3_600_000 },
+		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude" as const, name: null, at: now - 5 * 60_000 },
+	];
+	const list = (over: Partial<React.ComponentProps<typeof TeacherChats>> = {}) => (
+		<TeacherChats chats={chats} choice="claude" onChoose={() => {}} onNew={() => {}} onResume={() => {}} busy={false} {...over} />
+	);
+	it("New chat first, then each chat with how long ago, and no agent's name while one agent has them", () => {
+		const el = mount(list());
+		assert.equal(el.querySelector("[data-testid='teacher-chat-new']")?.textContent, "New chat");
+		const rows = [...el.querySelectorAll("[data-testid='teacher-chat']")].map((r) => r.textContent);
+		assert.deepEqual(rows, ["Limits proof2 hours", "A chat5 min"]);
+	});
+	it("names the agent when both have chats", () => {
+		const el = mount(list({ chats: [chats[0]!, { ...chats[1]!, agent: "codex" }] }));
+		assert.match(el.querySelectorAll("[data-testid='teacher-chat']")[1]?.textContent ?? "", /^A chat, Codex/);
+	});
+	it("a click goes back to that chat; New chat starts one", () => {
+		const resumed: string[] = [];
+		let fresh = 0;
+		const el = mount(list({ onResume: (c) => resumed.push(c.id), onNew: () => fresh++ }));
+		act(() => (el.querySelector("[data-testid='teacher-chat']") as HTMLElement).click());
+		act(() => (el.querySelector("[data-testid='teacher-chat-new']") as HTMLElement).click());
+		assert.deepEqual([resumed, fresh], [[chats[0]!.id], 1]);
 	});
 });

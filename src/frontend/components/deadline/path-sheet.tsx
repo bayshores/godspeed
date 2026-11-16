@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
-import { deadlineStudyLabel, hasProblems, nothingMorePlannedLine, topicStatus, type DeadlineProgress, type PlanDay } from "@/shared/core";
+import { hasProblems, studyLabel, nothingMorePlannedLine, topicStatus, type DeadlineProgress, type PlanDay } from "@/shared/core";
 import { clockLabel, deadlineDateLabel } from "@/frontend/components/space-deadlines-model";
 import { Pane } from "@/frontend/components/ui/pane";
 import { cn } from "@/frontend/lib/utils";
 import type { Material, TopicTally } from "./deadline-model";
 import { RampRow } from "./ramp-row";
-import { RULE, SHEET, SHEET_TITLE } from "./styles";
+import { SHEET, SHEET_TITLE } from "./styles";
 
 /**
  * THE PATH TO A DEADLINE: the topics that need work, weakest first, one
@@ -52,7 +52,7 @@ export function PathSheet({
 	const needsGuide = ahead && d.kind === "interview" && d.topics.length === 0 && !(material && material.reading > 0);
 	return (
 		<Pane data-testid="deadline-path" className={cn(SHEET, "pb-6")}>
-			<h2 className={SHEET_TITLE}>{ahead ? `Path to ${deadlineDateLabel(d.date)}` : "Path"}</h2>
+			<h2 className={SHEET_TITLE}>Path</h2>
 			{ahead && (
 				<p data-testid="deadline-path-note" className="text-base text-ink-2">
 					{needsGuide
@@ -72,7 +72,6 @@ export function PathSheet({
 			)}
 			{ahead && plan.length > 0 && (
 				<>
-					<span className={RULE} />
 					<ol className="flex flex-col">
 						{plan.map((day, i) => (
 							<li key={day.day} data-testid="deadline-day" className="flex flex-col gap-1 py-1">
@@ -91,7 +90,7 @@ export function PathSheet({
 								</ul>
 							</li>
 						))}
-						<li data-testid="deadline-day-due" className="mt-1.5 flex items-baseline gap-2.5 border-t-2 border-dotted border-edge pt-2.5 text-[15px] text-ink">
+						<li data-testid="deadline-day-due" className="mt-3 flex items-baseline gap-2.5 text-[15px] font-medium text-ink">
 							<span className="shrink-0 font-count">{deadlineDateLabel(d.date)}</span>
 							<span className="min-w-0 truncate">{d.time ? `${d.name}, ${clockLabel(d.time)}` : d.name}</span>
 						</li>
@@ -103,10 +102,10 @@ export function PathSheet({
 					{startError}
 				</p>
 			)}
-			{ahead && (plan.length > 0 || allStrong) && (
+			{ahead && (
 				// A homework's one main button is "Work on" in its Problems sheet.
 				<button type="button" data-testid="deadline-start" disabled={busy} onClick={onStart} className={cn("lh-btn mt-1 h-11 w-full justify-center text-[15px]", !hasProblems(d.kind) && "lh-btn-main")}>
-					<span className="min-w-0 truncate">{deadlineStudyLabel(d.continueStudy)}</span>
+					<span className="min-w-0 truncate">{studyLabel(d.continueStudy)}</span>
 				</button>
 			)}
 			{mocks}

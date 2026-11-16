@@ -223,7 +223,7 @@ describe("The next deadline", () => {
 	it("homework is worked on, a test is studied for", () => {
 		assert.match(text(section(render(), "next-deadline-start", "</button>")), /Work on HW 5/);
 		const exam = render({ data: { ...PAYLOAD, deadlines: [DEADLINES[0]!] } });
-		assert.match(text(section(exam, "next-deadline-start", "</button>")), /Study for Midterm 2/);
+		assert.match(text(section(exam, "next-deadline-start", "</button>")), /Study\s*$/);
 		assert.match(text(section(exam, "next-deadline")), /72% ready/);
 	});
 
@@ -308,7 +308,7 @@ describe("Pick up where you left off", () => {
 			{ ...lesson("c4", "Oldest", "r"), updatedAt: "2026-10-01T12:00:00" },
 		];
 		const html = section(render({ data: { ...PAYLOAD, lessons } }), "recent-lessons");
-		assert.match(text(html), /Tracing 2 of 2 right 2 hours ago .*Just started No answers yet yesterday .*Gradient descent 2 of 3 right Oct 20/);
+		assert.match(text(html), /Tracing 2 of 2 right 2 hours ago .*Just started Waiting for your answer yesterday .*Gradient descent 2 of 3 right Oct 20/);
 		assert.ok(!html.includes("Oldest"));
 		assert.match(tag(html, "recent-lesson-c2"), /href="\/chat\/c2"/);
 		assert.match(html, /background:var\(--lh-space-1\)/);

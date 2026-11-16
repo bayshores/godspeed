@@ -27,6 +27,8 @@ pub enum EventKind {
 	SpaceChecked,
 	FilesAdded,
 	FilesRemoved,
+	TerminalLine,
+	AgentEvent,
 }
 
 impl EventKind {
@@ -48,6 +50,8 @@ impl EventKind {
 			EventKind::SpaceChecked => "space-checked",
 			EventKind::FilesAdded => "files-added",
 			EventKind::FilesRemoved => "files-removed",
+			EventKind::TerminalLine => "terminal-line",
+			EventKind::AgentEvent => "agent-event",
 		}
 	}
 }

@@ -84,11 +84,9 @@ describe("the footer's words", () => {
 		assert.equal(words(facts({}, { prompt: "enter" })).text, "Claude Code is asking you to continue.");
 	});
 
-	it("a sign-in: a link or a menu before the first check-in", () => {
-		const signIn = "Finish signing in to Codex. Got a code? Click Paste.";
-		assert.equal(words(facts({ checkedIn: false }, { agent: "codex", url: true })).text, signIn);
-		assert.equal(words(facts({ checkedIn: false }, { agent: "codex", prompt: "menu" })).text, signIn);
-		assert.equal(tab(facts({ checkedIn: false }, { agent: "codex", prompt: "menu" })).text, "Got a code? Click Paste.");
+	it("a sign-in: a link before the first check-in; a menu then is a question like any other", () => {
+		assert.equal(words(facts({ checkedIn: false }, { agent: "codex", url: true })).text, "Finish signing in to Codex. Got a code? Click Paste.");
+		assert.equal(words(facts({ checkedIn: false }, { agent: "codex", prompt: "menu" })).text, "Codex is asking you something.");
 		assert.equal(tab(facts({ checkedIn: false }, { url: true })).text, "Finish signing in to Claude Code. Got a code? Click Paste.", "the status line still says it starts");
 		assert.equal(words(facts({}, { prompt: "menu" })).text, "Claude Code is asking you something.");
 		assert.equal(tab(facts({}, { prompt: "menu" })).text, null);
@@ -117,6 +115,8 @@ describe("the footer's words", () => {
 		assert.equal(node.text, "godspeed needs Node.js to connect Claude Code.");
 		assert.deepEqual(node.get, { label: "Get Node.js", url: "https://nodejs.org" });
 		assert.equal(node.startAgain, true);
+		const gone = words(facts({}, { ended: { stopped: false, code: 5 } }));
+		assert.deepEqual([gone.text, gone.startAgain], ["Couldn't open that chat.", true]);
 	});
 
 	it("background work's footer leaves out what its own status chip says", () => {
@@ -156,7 +156,7 @@ describe("the teacher's status line", () => {
 		assert.equal(screenStatusLine(facts({}, { prompt: "trust" }), "Ada"), "Claude Code asks to trust its folder.");
 		assert.equal(screenStatusLine(facts({}, { prompt: "enter" }), "Ada"), "Claude Code is asking you to continue.");
 		assert.equal(screenStatusLine(facts({}, { prompt: "menu" }), "Ada"), "Claude Code is asking you something.");
-		assert.equal(screenStatusLine(facts({ checkedIn: false }, { prompt: "menu" }), "Ada"), "Finish signing in to Claude Code.");
+		assert.equal(screenStatusLine(facts({ checkedIn: false }, { prompt: "menu" }), "Ada"), "Claude Code is asking you something.");
 		assert.equal(screenStatusLine(facts({ checkedIn: false, now: T0 + CHECK_IN_WAIT_MS }), "Ada"), "Ada hasn't started teaching yet.");
 		assert.equal(screenStatusLine(facts({ teaching: false, quietSince: T0, now: T0 + TEACH_WAIT_MS }), "Ada"), "Ada hasn't started teaching yet.");
 		assert.equal(screenStatusLine(facts({}, { ended: { stopped: false, code: 1 } }), "Ada"), "Claude Code closed with an error.");
@@ -240,6 +240,8 @@ describe("starting the teacher hidden, and restarting", () => {
 		assert.ok(statusFromTerminals(server, term(), true) === server, "checked in: the server's word");
 		assert.ok(statusFromTerminals(server, null, false) === server, "never started here: the server's word");
 		assert.equal(statusFromTerminals(null, term(), false), null);
+		const quiet = { ...server, connected: false, teaching: false };
+		assert.deepEqual(statusFromTerminals(quiet, term(), true), { ...quiet, connected: true, teaching: true }, "its own teacher, checked in and quiet, is ready");
 	});
 
 	it("Restart now asks first only while the teacher's terminal runs and a turn waits", () => {

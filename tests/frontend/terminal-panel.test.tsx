@@ -47,7 +47,7 @@ afterEach(() => {
 /** The teacher's panel as the provider holds it. */
 function PanelHost({ children }: { children?: React.ReactNode }) {
 	const panel = useTeacherPanel();
-	const view = panelBody(false, !!useTerminals()?.available);
+	const view = panelBody(!!useTerminals()?.available);
 	const api: TeacherApi = {
 		name: "Ada",
 		follow: false,
@@ -69,12 +69,11 @@ function PanelHost({ children }: { children?: React.ReactNode }) {
 			<button type="button" data-testid="open-panel" onClick={() => panel.setOpen(true)} />
 			<button type="button" data-testid="open-terminal" onClick={() => panel.showTerminal()} />
 			{children}
-			{panel.open && view && (
+			{panel.open && (
 				<TeacherPanel
 					name="Ada"
 					agent={null}
 					view={view}
-					listable
 					list={panel.list}
 					onList={panel.setList}
 					screen={panel.role}
@@ -223,6 +222,23 @@ describe("never opening by itself", () => {
 				assert.equal(text("terminal-footer"), "", "the chip says it closed");
 				assert.ok(q("terminal-stop") === null, "nothing to stop");
 				assert.deepEqual(bright(), ["Start again"]);
+				await click("terminal-start-again");
+				assert.ok(shell.calls.includes("start teacher claude"));
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("a chat the agent says is gone ends with New chat as the bright key, which starts a new one", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			await mounted(access({ terminals: [{ id: "t1", here: true }] }), async () => {
+				await act(async () => shell.push({ id: "t1", ended: { stopped: false, code: 5 }, prompt: null, url: false }));
+				await settle();
+				await click("status");
+				await faded();
+				assert.deepEqual(bright(), ["New chat"]);
 				await click("terminal-start-again");
 				assert.ok(shell.calls.includes("start teacher claude"));
 			});

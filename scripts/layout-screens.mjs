@@ -40,13 +40,25 @@ const dropLateHomework = `const { deadlines } = await fetch("/api/deadlines")${H
 const late = deadlines.find((d) => d.name === "Graphing worksheet, part 2");
 if (late) await fetch("/api/spaces/{space}/deadlines/" + late.id, { method: "DELETE" })${HTTP_OK};`;
 
+/** The work frame with its tag, whether the work waits for an agent or the window started a
+ *  stand-in helper for it. */
+const waitingFrame = "[data-testid=work-frame] [data-testid=work-frame-tag]";
+/** A file added to the space with no agent to read it, so every tab of the space is framed. It
+ *  can't be removed while it waits, so the stand-in agent started later takes it. */
+const waitingFile = `const form = new FormData();
+form.append("kind", "study");
+form.append("files", new File(["# Slopes\\n\\nRise over run."], "waiting-notes.md", { type: "text/markdown" }));
+await fetch("/api/spaces/{space}/files", { method: "POST", body: form })${HTTP_OK};`;
+/** The deadline asks for a study guide with no agent to make it. The deadline is deleted for
+ *  "Today with no deadline", which ends the request. */
+const waitingRequest = `await fetch("/api/spaces/{space}/deadlines/{deadline}/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "guide" }) })${HTTP_OK};`;
+
 export const SCREENS = [
 	{ name: "Today with a deadline", url: "/", ready: deadlineCard },
 	{ name: "Progress", url: "/space", ready: "[data-testid=next-deadline-open]" },
 	{ name: "Lessons", url: "/space/lessons", ready: "[data-testid=lessons-list] [data-testid^=session-row]" },
 	{ name: "Files", url: "/space/files", ready: "[data-testid=files-list] > *" },
 	{ name: "Graph", url: "/graph", ready: "[data-testid=fact-row], [data-testid=topic-row]" },
-	{ name: "Cheat sheets", url: "/space/cheat-sheets", ready: "[data-testid=cheat-sheet-card]" },
 	{ name: "Deadlines", url: "/space/deadlines", ready: "[data-testid=deadline-open]" },
 	{ name: "Deadline", url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-name]" },
 	{ name: "Lesson with a sourced reply, an open quiz and the plan", url: "/chat/{lesson}", ready: "[data-testid=cite-list]" },
@@ -58,7 +70,7 @@ export const SCREENS = [
 		url: "/chat/{lesson}",
 		ready: "[data-testid=cite-list]",
 		// The height it opens at is read once, as it opens.
-		setup: `localStorage.setItem("lh:pane-height:teacher", "full"); document.querySelector("[data-testid=teacher-terminal-open]").click(); ${pause}; localStorage.removeItem("lh:pane-height:teacher")`,
+		setup: `localStorage.setItem("lh:pane-height:teacher", "full"); ${openTeacher}; ${pause}; localStorage.removeItem("lh:pane-height:teacher")`,
 		shows: "[data-testid=terminal-none] [data-testid=open-agent]",
 	},
 	{ name: "Teacher's Activity", url: "/", ready: deadlineCard, setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=teacher-panel-activity]").click()`, shows: "[data-testid=teacher-panel-list] [data-testid=activity-list] > *" },
@@ -68,6 +80,9 @@ export const SCREENS = [
 	{ name: "Settings, Plugins, Add", url: "/settings?section=plugins", ready: "[data-testid=plugins-add][data-opens=sheet]", setup: `document.querySelector("[data-testid=plugins-add]").click()`, shows: "[data-testid=plugins-add-sheet] [data-testid=plugins-listed-meme-cards]" },
 	{ name: "Settings, Appearance", url: "/settings?section=appearance", ready: "[data-testid=appearance-preview]" },
 	{ name: "Settings, General", url: "/settings?section=general", ready: "[data-testid=teacher-name-row]" },
+	{ name: "Progress while a file waits for an agent", before: waitingFile, url: "/space", ready: waitingFrame },
+	{ name: "Graph while a file waits for an agent", url: "/graph", ready: waitingFrame },
+	{ name: "Deadline while its request waits for an agent", before: waitingRequest, url: "/space/deadline/{deadline}", ready: waitingFrame },
 	{
 		name: "The agent's screen",
 		url: "/",

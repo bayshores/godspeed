@@ -29,6 +29,7 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 
 - Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below). An open modal dialog keeps Tab inside itself (`trapTabInDialog`).
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
+- In the agent's terminal every key goes to the agent. Shift+Enter is sent as Ctrl+J (a line feed), which Claude Code and Codex read as a new line, so it adds a line instead of sending.
 - One Esc does one thing. The top open layer handles it first: the cheat sheet, a popover, menu or dialog, or the focused field's own action.
 - With nothing open, Esc stops the running turn. A turn the server started has no browser request to stop, so the lesson decides what Esc can stop.
 - The focus ring shows after Tab, or after an arrow key that moves focus, and hides on the next mouse press (`showFocusRingAfterTab`, drawn in `src/frontend/globals.css`). A hidden color picker rings its tile instead.
@@ -45,6 +46,8 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 | Show or hide all your thinking | ⌘T | `src/frontend/components/chat.tsx` |
 | Find | ⌘F | the open page: topic search on `/graph` (`src/frontend/components/graph/graph-top-bar.tsx`) or text Find in a lesson (`src/frontend/components/session-find.tsx`) |
 | Show keyboard shortcuts | ? | `keyboard-shortcuts.tsx` |
+
+On the Mac the menu bar owns ⌘N (File, Study), ⌘⇧F (File, Search Lessons), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward). Those keys never reach the page there; the menu pushes the item to the page, which runs it through the same code as the key. In a browser the page's listener handles ⌘N, ⌘⇧F and ⌘G, and ⌘[ and ⌘] do nothing.
 
 Search lessons opens a popup over every space. In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
 

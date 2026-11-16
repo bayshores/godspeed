@@ -28,6 +28,8 @@ const ROWS_RANGE: (u16, u16) = (10, 100);
 const STOP_GRACE: Duration = Duration::from_secs(2);
 /// How long the trust button waits for the pointer to reach "Yes" after its Down key.
 const TRUST_MOVE: Duration = Duration::from_secs(1);
+/// How long a blocked line has to come back into Claude Code's input.
+const LINE_BACK: Duration = Duration::from_secs(3);
 /// How long a shown terminal's output waits to go out with what follows it: a program that
 /// prints without pause costs the window one push a frame.
 const FRAME: Duration = Duration::from_millis(16);
@@ -268,7 +270,9 @@ impl Terminals {
 
 	/// Runs the folder's start script for `role` and `agent`: the new terminal's id. `env` is the
 	/// app's environment; `data` is this app's data folder.
-	pub fn start(&self, role: Role, agent: Agent, folder: &str, env: Vec<(OsString, OsString)>, data: &Path) -> Result<String, String> {
+	pub fn start(&self, role: Role, agent: Agent, folder: &str, env: Vec<(OsString, OsString)>, data: &Path, resume: Option<&str>) -> Result<String, String> {
+		// Only the teacher goes back to a chat, and only to one named by a session id.
+		let resume = resume.filter(|_| role == Role::Teacher).filter(|chat| gs_base::ids::is_uuid(chat));
 		let mut list = lock(&self.list);
 		if list.iter().any(|t| t.role == role && !state_ended(&t.state())) {
 			return Err(format!("The {} is already running.", role.name()));
@@ -278,7 +282,7 @@ impl Terminals {
 		let id = crate::server::random_hex::<16>();
 		let shell = spawn::shell(&env, os);
 		#[cfg_attr(not(windows), allow(unused_mut))]
-		let mut env = spawn::environment(env, &id, data, os);
+		let mut env = spawn::environment(env, &id, data, os, resume);
 		#[cfg(windows)]
 		crate::win::path::refresh(&mut env);
 		let spawned = spawn::spawn(spawn::argv(&script, &shell, os), env, Path::new(folder)).map_err(|err| {
@@ -412,7 +416,8 @@ impl Terminals {
 		if screen::is_reply(data) {
 			return Ok(());
 		}
-		// Only Enter on its own sends the learner's message: Alt or Shift with Enter adds a line,
+		// Only Enter on its own sends the learner's message: Alt+Enter and Shift+Enter (the screen
+		// sends it as a line feed) add a line,
 		// and a paste is not sent yet. With no question on the screen the server hears it, so the
 		// agent's wait for work ends and it can answer the learner.
 		let message = data == "\r" && terminal.state().screen.seen().prompt.is_none();
@@ -440,6 +445,26 @@ impl Terminals {
 			}
 			(Prompt::Enter, _) if seen == Some(Prompt::Enter) => terminal.write(b"\r"),
 			_ => Err("That question isn't on the screen anymore.".to_owned()),
+		}
+	}
+
+	/// The learner's line went to the page on screen, and Claude Code put it back in its input
+	/// after the prompt hook blocked it: clear it there, only once the input holds exactly that
+	/// line. Codex leaves its input empty.
+	pub fn clear_line(&self, id: &str, line: &str) {
+		let Ok(terminal) = self.find(id) else { return };
+		if terminal.role == Role::Teacher && terminal.agent == Agent::Claude {
+			let line = line.to_owned();
+			std::thread::spawn(move || clear_input(&terminal, &line));
+		}
+	}
+
+	/// The quiet teacher has work waiting: godspeed's line goes into its input and is sent.
+	pub fn nudge(&self, id: &str, line: &str) {
+		let Ok(terminal) = self.find(id) else { return };
+		if terminal.role == Role::Teacher {
+			let line = line.to_owned();
+			std::thread::spawn(move || nudge_input(&terminal, &line));
 		}
 	}
 
@@ -543,15 +568,24 @@ fn stopping(terminal: &Terminal) -> bool {
 	!was
 }
 
+/// What Claude Code and Codex say when the chat to go back to is gone.
+const CHAT_GONE: [&str; 2] = ["No conversation found with session ID", "No saved session found"];
+/// The code the window reads as that chat being gone (the start scripts use 3 and 4).
+const EXIT_CHAT_GONE: u32 = 5;
+
 /// The script exited: the record keeps its screen, and whatever it left running is stopped.
 fn ended(terminal: Arc<Terminal>, code: u32, outlet: &dyn Outlet, list: &List) {
 	let (ended, stopped) = {
 		let mut state = terminal.state();
 		let stopped = state.stopping;
+		let gone = code != 0 && {
+			let text = state.screen.text();
+			CHAT_GONE.iter().any(|said| text.contains(said))
+		};
 		let ended = match (state.broken, stopped) {
 			(true, _) => Ended::Broken,
 			(false, true) => Ended::Stopped,
-			(false, false) => Ended::Exited(code),
+			(false, false) => Ended::Exited(if gone { EXIT_CHAT_GONE } else { code }),
 		};
 		state.ended = Some(ended);
 		state.io = None;
@@ -602,6 +636,72 @@ fn enter_on_yes(terminal: &Terminal) {
 			Some(Trust::OnNo) => {}
 			None => return,
 		}
+	}
+}
+
+/// Waits for the blocked line to come back into Claude Code's input, then takes it out a row at
+/// a time: Ctrl+U clears the row, Backspace joins the row above. Each key only while what is
+/// left is still the start of that line, so nothing the learner typed since is touched.
+fn clear_input(terminal: &Terminal, line: &str) {
+	let squash = |text: &str| text.split_whitespace().collect::<String>();
+	let line = squash(line);
+	let deadline = Instant::now() + LINE_BACK;
+	let mut cleared = false;
+	while Instant::now() < deadline {
+		std::thread::sleep(Duration::from_millis(30));
+		let Some(input) = terminal.state().screen.input().map(|input| squash(&input)) else { continue };
+		if !cleared {
+			if input == line {
+				let _ = terminal.write(b"\x15");
+				cleared = true;
+			}
+			continue;
+		}
+		if input.is_empty() || !line.starts_with(&input) {
+			return;
+		}
+		let _ = terminal.write(b"\x7f\x15");
+	}
+}
+
+/// How long a nudge keeps trying while a question shows or the learner's text stays in the box.
+const NUDGE_TRIES: Duration = Duration::from_secs(60);
+
+/// The agent's input box, as its own screen shows it.
+fn input_of(terminal: &Terminal) -> Option<String> {
+	let state = terminal.state();
+	match terminal.agent {
+		Agent::Claude => state.screen.input(),
+		Agent::Codex => state.screen.codex_input(),
+	}
+}
+
+/// Types the nudge and sends it only once the box reads exactly that line, so it never sends
+/// what the learner had typed there: otherwise the line is taken out again and it tries once a
+/// second. Never while the screen asks the learner something.
+fn nudge_input(terminal: &Terminal, line: &str) {
+	let squash = |text: &str| text.split_whitespace().collect::<String>();
+	let deadline = Instant::now() + NUDGE_TRIES;
+	while Instant::now() < deadline {
+		std::thread::sleep(Duration::from_secs(1));
+		{
+			let state = terminal.state();
+			if state_ended(&state) {
+				return;
+			}
+			if state.screen.seen().prompt.is_some() {
+				continue;
+			}
+		}
+		if terminal.write(line.as_bytes()).is_err() {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(300));
+		if input_of(terminal).is_some_and(|text| squash(&text) == squash(line)) {
+			let _ = terminal.write(b"\r");
+			return;
+		}
+		let _ = terminal.write("\x7f".repeat(line.chars().count()).as_bytes());
 	}
 }
 
@@ -757,7 +857,7 @@ mod tests {
 	}
 
 	fn start(terminals: &Terminals, dir: &Path) -> String {
-		terminals.start(Role::Teacher, Agent::Claude, dir.to_str().unwrap(), env(dir), Path::new("/data")).unwrap()
+		terminals.start(Role::Teacher, Agent::Claude, dir.to_str().unwrap(), env(dir), Path::new("/data"), None).unwrap()
 	}
 
 	fn text(terminals: &Terminals, id: &str) -> String {
@@ -781,6 +881,36 @@ mod tests {
 	const ECHO: &str = "#!/bin/sh\nprintf 'ready %s\\n' \"$GODSPEED_TERMINAL\"\nread line\nprintf 'got %s\\n' \"$line\"\nsleep 1\n";
 	#[cfg(windows)]
 	const ECHO: &str = "@echo off\r\necho ready %GODSPEED_TERMINAL%\r\nset /p line=\r\necho got %line%\r\nping -n 2 127.0.0.1 >nul\r\n";
+
+	#[cfg(unix)]
+	#[test]
+	fn an_agent_that_says_the_chat_is_gone_ends_with_its_own_code() {
+		let dir = folder("gone", "#!/bin/sh\nprintf 'resume %s\\n' \"$GODSPEED_RESUME\"\necho 'No conversation found with session ID: x'\nexit 1\n");
+		let terminals = Terminals::new(Arc::new(Heard::default()));
+		let chat = "0f8fad5b-d9cb-469f-a165-70867728950e";
+		let id = terminals.start(Role::Teacher, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data"), Some(chat)).unwrap();
+		until("the end", || ended_of(&terminals, &id).is_some());
+		assert_eq!(ended_of(&terminals, &id), Some(Ended::Exited(EXIT_CHAT_GONE)));
+		assert!(text(&terminals, &id).contains(&format!("resume {chat}")), "the script was told the chat");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_nudge_is_typed_then_sent_once_the_box_holds_it() {
+		let dir = std::env::temp_dir().join(format!("gs-shell-terminal-nudge-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(dir.join(".godspeed")).unwrap();
+		let extension = if std::env::consts::OS == "macos" { "command" } else { "sh" };
+		let script = dir.join(".godspeed").join(format!("start-codex.{extension}"));
+		gs_base::fsx::write_text_atomic(&script, "#!/bin/sh\nprintf '› '\nread line\nprintf 'got %s\\n' \"$line\"\nsleep 1\n").unwrap();
+		std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+		let heard = Arc::new(Heard::default());
+		let terminals = Terminals::new(heard.clone());
+		let id = terminals.start(Role::Teacher, Agent::Codex, dir.to_str().unwrap(), env(&dir), Path::new("/data"), None).unwrap();
+		terminals.nudge(&id, "Your lesson is waiting.");
+		until("the sent nudge", || text(&terminals, &id).contains("got Your lesson is waiting."));
+		assert!(lock(&heard.typed).is_empty(), "godspeed's own line is not the learner's message");
+	}
 
 	#[test]
 	fn a_start_script_draws_and_echoes_through_the_terminal() {
@@ -944,8 +1074,8 @@ mod tests {
 		let dir = folder("second", ECHO);
 		let terminals = Terminals::new(Arc::new(Heard::default()));
 		let id = start(&terminals, &dir);
-		assert_eq!(terminals.start(Role::Teacher, Agent::Codex, dir.to_str().unwrap(), env(&dir), Path::new("/data")), Err("The teacher is already running.".to_owned()));
-		assert_eq!(terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data")), Err(NOT_SET_UP.to_owned()), "the helper has no script here");
+		assert_eq!(terminals.start(Role::Teacher, Agent::Codex, dir.to_str().unwrap(), env(&dir), Path::new("/data"), None), Err("The teacher is already running.".to_owned()));
+		assert_eq!(terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data"), None), Err(NOT_SET_UP.to_owned()), "the helper has no script here");
 		terminals.stop(&id).unwrap();
 		until("the stop", || ended_of(&terminals, &id) == Some(Ended::Stopped));
 		let again = start(&terminals, &dir);
@@ -966,7 +1096,7 @@ mod tests {
 		write_script(&dir, Role::Helper, WAITS);
 		let heard = Arc::new(Heard::default());
 		let terminals = Terminals::new(heard.clone());
-		let start_helper = || terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data")).unwrap();
+		let start_helper = || terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data"), None).unwrap();
 
 		let teacher = start(&terminals, &dir);
 		let helper = start_helper();
@@ -1014,7 +1144,7 @@ mod tests {
 		write_script(&dir, Role::Helper, WAITS);
 		let heard = Arc::new(Heard::default());
 		let terminals = Arc::new(Terminals::new(heard.clone()));
-		let helper = terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data")).unwrap();
+		let helper = terminals.start(Role::Helper, Agent::Claude, dir.to_str().unwrap(), env(&dir), Path::new("/data"), None).unwrap();
 		heard.slow.store(true, Ordering::SeqCst);
 		let stopping = std::thread::spawn({
 			let (terminals, helper) = (terminals.clone(), helper.clone());

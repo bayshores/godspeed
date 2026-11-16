@@ -3,7 +3,6 @@ import type { DeadlineProgress, SpaceColor } from "@/shared/core";
 import { dueAtMs } from "@/frontend/components/countdown-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import { deadlineHref } from "@/frontend/components/overview/overview-model";
-import { openedFrom } from "@/frontend/components/deadline/deadline-back";
 import { CountBlock } from "@/frontend/components/ui/count-block";
 import { countLeft, nextCard } from "./home-page-model";
 import { CHIP } from "./styles";
@@ -34,12 +33,12 @@ export function NextCard({
 	busy: boolean;
 	onStart: (d: OpenDeadline) => void;
 	/** Null while the overdue card asks "Done?" about it. */
-	onDone: ((d: OpenDeadline) => void) | null;
+	onDone: (d: OpenDeadline) => void;
 }) {
 	const words = nextCard(d, progress, nowMs);
 	return (
 		<div data-testid="today-card" data-teacher-target={`deadline:${d.id}`}>
-			<div className="flex min-h-[208px] flex-col border-t-2 border-line @min-[540px]:flex-row">
+			<div className="flex min-h-[208px] flex-col @min-[540px]:flex-row">
 				<CountBlock
 					size="card"
 					color={blockColor(color)}
@@ -49,7 +48,7 @@ export function NextCard({
 				<div className="flex min-w-0 flex-1 flex-col justify-between gap-5 px-6 py-6 @min-[540px]:px-7">
 					<div className="flex flex-col gap-2">
 						<h2 className="text-[34px] leading-tight break-words text-ink">
-							<Link to={deadlineHref(d.id)} state={openedFrom("today")} data-testid="today-card-open" className="hover:underline">
+							<Link to={deadlineHref(d.id)} data-testid="today-card-open" className="hover:underline">
 								{words.title}
 							</Link>
 						</h2>
@@ -67,11 +66,9 @@ export function NextCard({
 							{words.left}
 						</p>
 						<span className="flex shrink-0 items-center gap-3">
-							{onDone && (
-								<button type="button" data-testid="today-done" onClick={() => onDone(d)} className="lh-btn lh-btn-quiet text-[15px]">
-									Mark done
-								</button>
-							)}
+							<button type="button" data-testid="today-done" onClick={() => onDone(d)} className="lh-btn lh-btn-quiet text-[15px]">
+								Mark done
+							</button>
 							<button type="button" data-testid="today-start" disabled={busy} onClick={() => onStart(d)} className="lh-btn lh-btn-main h-[56px] px-7 text-[18px]">
 								{words.button}
 							</button>

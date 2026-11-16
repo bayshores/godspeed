@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 
+use gs_base::clock;
 use gs_base::events::EventKind;
 
 use super::checkin::recent;
@@ -13,6 +14,9 @@ use super::{Bridge, State};
 
 /// A typed message older than this no longer ends a wait: the agent read it some other way.
 const TYPED_FRESH_MS: i64 = 120_000;
+
+/// How long Enter on a talk page waits for its line to come through the prompt hook.
+pub const LINE_WAIT_MS: i64 = 3_000;
 
 /// The last contact before this one.
 fn touch(state: &mut State, terminal: Option<&str>, now: i64) -> Option<i64> {
@@ -46,6 +50,13 @@ impl Bridge {
 		}
 		s.terminal_contact.retain(|id, _| live.contains(id));
 		s.typed.retain(|id, _| live.contains(id));
+		s.entered.retain(|id, _| live.contains(id));
+		s.chatting.retain(|id| live.contains(id));
+		s.terminal_chat.retain(|id, _| live.contains(id));
+		s.prompting.retain(|id| live.contains(id));
+		s.tool_at.retain(|id, _| live.contains(id));
+		s.stop_at.retain(|id, _| live.contains(id));
+		s.nudged.retain(|id, _| live.contains(id));
 		s.teacher_terminal = teacher.filter(|id| live.contains(id));
 		s.live_terminals = live;
 		drop(s);
@@ -79,13 +90,114 @@ impl Bridge {
 
 	/// The learner pressed Enter in this live terminal with no question on its screen: its wait
 	/// (now or next) ends with nothing. It says nothing about the agent until that wait reads it.
+	/// On a talk page the teacher's line goes to the page instead, so the wait hears of it only if
+	/// the line doesn't come through the prompt hook in time.
 	pub fn typed(&self, terminal: &str, now: i64) {
 		let mut s = self.0.state.lock();
 		if !s.live_terminals.contains(terminal) {
 			return;
 		}
+		if s.talk_page.is_some() && s.teacher_terminal.as_deref() == Some(terminal) {
+			s.entered.insert(terminal.to_owned(), now);
+			drop(s);
+			let (bridge, id) = (self.clone(), terminal.to_owned());
+			tokio::spawn(async move {
+				clock::sleep(LINE_WAIT_MS).await;
+				let mut s = bridge.0.state.lock();
+				if s.entered.get(&id) == Some(&now) {
+					s.entered.remove(&id);
+					drop(s);
+					bridge.line_unsent(&id, now);
+				}
+			});
+			return;
+		}
 		s.typed.insert(terminal.to_owned(), now);
 		drop(s);
+		self.0.waiters.wake_all();
+	}
+
+	/// What the window shows that takes the learner's lines, or None.
+	pub fn set_talk_page(&self, page: Option<String>) {
+		self.0.state.lock().talk_page = page;
+	}
+
+	/// The line from this terminal's prompt hook: the talk page it goes to, when the learner just
+	/// pressed Enter there on that page. One Enter gives one line.
+	pub fn take_line(&self, terminal: Option<&str>, now: i64) -> Option<String> {
+		let mut s = self.0.state.lock();
+		let at = s.entered.remove(terminal?)?;
+		if now - at > LINE_WAIT_MS {
+			return None;
+		}
+		s.talk_page.clone()
+	}
+
+	/// A line the learner typed went to the agent in this terminal: when it is the teacher's, its
+	/// next stop is an answer to the learner there.
+	pub fn chat_line(&self, terminal: &str) {
+		let mut s = self.0.state.lock();
+		if s.teacher_terminal.as_deref() == Some(terminal) {
+			s.chatting.insert(terminal.to_owned());
+		}
+	}
+
+	/// The agent in this terminal took a line and works on it until it stops.
+	pub fn agent_prompted(&self, terminal: &str) {
+		self.0.state.lock().prompting.insert(terminal.to_owned());
+	}
+
+	/// The agent in this terminal stopped (its Stop hook).
+	pub fn agent_stopped(&self, terminal: &str, now: i64) {
+		let mut s = self.0.state.lock();
+		s.prompting.remove(terminal);
+		s.stop_at.insert(terminal.to_owned(), now);
+	}
+
+	/// The agent in this terminal called one of godspeed's tools.
+	pub fn agent_tool_call(&self, terminal: &str, now: i64) {
+		self.0.state.lock().tool_at.insert(terminal.to_owned(), now);
+	}
+
+	/// godspeed asked the shell to type this line to the quiet teacher.
+	pub fn nudge_sent(&self, terminal: &str, line: &str, now: i64) {
+		self.0.state.lock().nudged.insert(terminal.to_owned(), (line.to_owned(), now));
+	}
+
+	/// The line from this terminal's prompt hook is godspeed's nudge, not the learner's: it is
+	/// through, so the next one may go when needed.
+	pub fn take_nudge_line(&self, terminal: &str, line: &str) -> bool {
+		let mut s = self.0.state.lock();
+		let ours = s.nudged.get(terminal).is_some_and(|(sent, _)| sent.trim() == line.trim());
+		if ours {
+			s.nudged.remove(terminal);
+		}
+		ours
+	}
+
+	/// The teacher's terminal, once its agent has reached godspeed.
+	pub fn contacted_teacher_terminal(&self) -> Option<String> {
+		let s = self.0.state.lock();
+		s.teacher_terminal.clone().filter(|id| s.terminal_contact.contains_key(id))
+	}
+
+	/// The agent's chat (session id) this terminal runs now.
+	pub fn set_terminal_chat(&self, terminal: &str, chat: &str) {
+		self.0.state.lock().terminal_chat.insert(terminal.to_owned(), chat.to_owned());
+	}
+
+	pub fn terminal_chat(&self, terminal: &str) -> Option<String> {
+		self.0.state.lock().terminal_chat.get(terminal).cloned()
+	}
+
+	/// The agent in this terminal stopped: whether it was answering the learner there.
+	pub fn take_chat(&self, terminal: &str) -> bool {
+		self.0.state.lock().chatting.remove(terminal)
+	}
+
+	/// The line didn't reach the page: it was typed to the agent after all.
+	pub fn line_unsent(&self, terminal: &str, now: i64) {
+		self.0.state.lock().typed.insert(terminal.to_owned(), now);
 		self.0.waiters.wake_all();
 	}
 

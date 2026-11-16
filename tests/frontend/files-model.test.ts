@@ -18,7 +18,6 @@ import {
 	fileState,
 	filterGroups,
 	kindNote,
-	listRules,
 	fileBrowserName,
 	studiedFill,
 } from "../../src/frontend/components/files/files-model.ts";
@@ -51,7 +50,7 @@ describe("files-model", () => {
 	it("fileState follows the pipeline status", () => {
 		assert.deepEqual(fileState(file({ status: "extracting" }), undefined, true), { kind: "building" });
 		assert.deepEqual(fileState(file({ status: "pending" }), undefined, true), { kind: "waiting", label: "Waiting" });
-		assert.deepEqual(fileState(file({ status: "pending" }), undefined, false), { kind: "waiting", label: "Waiting for your agent" }, "no agent is teaching");
+		assert.deepEqual(fileState(file({ status: "pending" }), undefined, false), { kind: "waiting", label: "No agent connected" }, "no agent is teaching");
 		assert.deepEqual(fileState(file({ status: "pending", kind: "info" }), undefined, false), { kind: "none" }, "space info has nothing to do");
 		assert.deepEqual(fileState(file({ status: "failed", error: "boom" }), undefined, true), { kind: "failed", label: "Failed", error: "boom" });
 		assert.deepEqual(fileState(file({ status: "needs-whisper", error: "Run brew" }), undefined, true), {
@@ -120,12 +119,6 @@ describe("files-model", () => {
 	it("kindNote says what each kind does", () => {
 		assert.equal(kindNote("study"), "Turned into facts");
 		assert.equal(kindNote("info"), "Read by the teacher only");
-	});
-
-	it("listRules: solid beside an open section, dotted between folded ones, none above the first", () => {
-		assert.deepEqual(listRules([]), []);
-		assert.deepEqual(listRules([true, true, false, false, false]), [null, "solid", "solid", "dotted", "dotted"]);
-		assert.deepEqual(listRules([false, false, true]), [null, "dotted", "solid"]);
 	});
 
 	it("dropTitle says what a drop will do", () => {
@@ -222,9 +215,10 @@ describe("files-model", () => {
 	});
 
 	it("filesSummary counts files by kind", () => {
-		assert.equal(filesSummary([file({ id: "a" }), file({ id: "b", kind: "info" }), file({ id: "c" })]), "3 files, 2 study material, 1 space info");
-		assert.equal(filesSummary([file({ id: "a" })]), "1 file, 1 study material, 0 space info");
-		assert.equal(filesSummary([]), "0 files");
+		assert.equal(filesSummary([file({ id: "a" }), file({ id: "b", kind: "info" }), file({ id: "c" })]), "2 study material, 1 space info");
+		assert.equal(filesSummary([file({ id: "a" })]), "1 study material");
+		assert.equal(filesSummary([file({ id: "a", kind: "info" })]), "1 space info");
+		assert.equal(filesSummary([]), "");
 	});
 
 

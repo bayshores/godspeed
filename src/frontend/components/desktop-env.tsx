@@ -17,8 +17,9 @@ declare global {
 			openPath?: (path: string) => Promise<void>;
 			/** The agents' terminals the shell runs (terminal/use-terminals.ts). */
 			terminals?: {
-				/** Resolves to the new terminal's id; rejects with a sentence saying why it couldn't start. */
-				start: (role: TerminalRole, agent: FolderAgent) => Promise<{ id: string }>;
+				/** Resolves to the new terminal's id; rejects with a sentence saying why it couldn't start.
+				 *  `resume`: the teacher's chat (a session id) to go back to. */
+				start: (role: TerminalRole, agent: FolderAgent, resume?: string) => Promise<{ id: string }>;
 				/** Pushes the screen as it is, then its live output, until detach. */
 				attach: (id: string) => Promise<void>;
 				detach: (id: string) => Promise<void>;
@@ -58,6 +59,8 @@ declare global {
 			/** The installed font families, sorted. */
 			listFonts?: () => Promise<string[]>;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
+			/** A Mac File or Go menu item: a keyboard action id, `go:<path>`, `back` or `forward`. */
+			onMenu?: (cb: (action: string) => void) => () => void;
 			/** Opens the system print sheet for a PDF in the data folder. Mac only. */
 			printPdf?: (path: string) => Promise<void>;
 		};

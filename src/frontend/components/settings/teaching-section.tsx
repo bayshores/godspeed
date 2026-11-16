@@ -70,14 +70,12 @@ export function TeachingSection({
 	const area = TEACHING_AREAS.find((a) => a.id === pick);
 	return (
 		<>
-			<p className="pb-6 text-lg text-ink-2">How {teacherName} teaches you. Change a switch, add a rule, or rewrite the instructions.</p>
 			{segments === null && segmentsFailed && <LoadFailed message="Couldn't load the instructions." onRetry={readSegments} className="pb-6" />}
 			<div className="flex items-start gap-5">
 				<Pane aria-label="Teaching areas" className="flex w-[260px] shrink-0 flex-col p-2">
 					{TEACHING_AREAS.map((a) => (
 						<AreaButton key={a.id} id={a.id} label={a.label} on={pick === a.id} onPick={() => setPick(a.id)} />
 					))}
-					<div className="my-2 h-[1.5px] bg-ink" aria-hidden />
 					<AreaButton id="remembered" label="Remembered" on={pick === "remembered"} onPick={() => setPick("remembered")} />
 				</Pane>
 				<div className="min-w-0 flex-1">
