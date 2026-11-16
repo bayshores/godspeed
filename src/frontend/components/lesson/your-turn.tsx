@@ -8,6 +8,7 @@ import { lessonBox, questionTurn, type BoxAction, type BoxView } from "./lesson-
 import { OpenProblemPane } from "./open-problem-pane";
 import { StopCard } from "./stop-card";
 import type { StopAction, StopCardView } from "./stop-card-model";
+import { useScrollFade } from "./use-scroll-fade";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
 
@@ -20,19 +21,17 @@ export interface YourTurnProps {
 	onSkipQuestion: () => void;
 	/** His answer to a question from earlier was refused: it was no longer due. */
 	reviewRefused: boolean;
-	/** The open problem, with its line ("HW6, problem 3 of 7") and, for
-	 *  homework, where it is in the file and the part the learner is on. */
-	problem: { toolCallId: string; statement: string; line: string | null; source: string | null; part: string | null } | null;
+	/** The open problem, with its line ("Problem 2", practice only) and, for
+	 *  homework, the part the learner is on. */
+	problem: { toolCallId: string; statement: string; line: string | null; part: string | null } | null;
 	/** Opens the discard confirm for the open problem. */
 	onDiscardProblem: () => void;
+	/** "Teach me this" on the open problem; homework only. */
+	onTeach?: () => void;
 	/** A place to stop he has not kept going from, keyed by the call that
 	 *  made it. */
 	stop: { key: string; view: StopCardView; onAction: (action: StopAction) => void } | null;
 	busy: boolean;
-	/** The go-ahead in the pause between problems ("Next problem", or
-	 *  "Continue" in a study session); absent outside that pause. */
-	next?: string;
-	onNext: () => void;
 	/** The answer box's text. */
 	value: string;
 	onChange: (v: string) => void;
@@ -60,7 +59,6 @@ const EXIT: Record<BoxView["exit"], { label: string; testId: string }> = {
  * - a waiting question (QuestionDock) and the answer box;
  * - the open problem, worked on in the box;
  * - a place to stop (the stop card);
- * - Next problem / Continue in the pause between problems.
  * The button beside "Your turn" is the way out of that state. Talking to
  * the teacher happens in its terminal.
  */
@@ -75,10 +73,9 @@ export function YourTurn({
 	reviewRefused,
 	problem,
 	onDiscardProblem,
+	onTeach,
 	stop,
 	busy,
-	next,
-	onNext,
 	value,
 	onChange,
 	onSend,
@@ -97,7 +94,6 @@ export function YourTurn({
 
 	const turn = revealPending ? ({ kind: "read-first" } as const) : pending ? questionTurn(pending.tool, pending.input, picked, pending.appPosed?.kind) : problem ? ({ kind: "problem" } as const) : null;
 	const view = turn && lessonBox({ busy, hasText: value.trim().length > 0, hasFiles: attachments.files.length > 0, turn });
-	const nextShown = !turn && !stop && next !== undefined;
 
 	const act = (action: BoxAction) => {
 		if (action === "send") onSend();
@@ -107,8 +103,7 @@ export function YourTurn({
 	// Enter away from the box presses the main button, unless that would
 	// send what is typed.
 	useEnterSubmits(() => {
-		if (nextShown) onNext();
-		else if (view && view.button.action !== "send" && !view.button.disabled) act(view.button.action);
+		if (view && view.button.action !== "send" && !view.button.disabled) act(view.button.action);
 	});
 
 	const exit = view && EXIT[view.exit];
@@ -123,9 +118,11 @@ export function YourTurn({
 				? `practice:${problem.toolCallId}`
 				: stop
 					? `stop:${stop.key}`
-					: "next";
+					: "notice";
 	// The opening state appears still; later states rise in.
 	const initialModeRef = useRef(mode);
+	const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+	useScrollFade(scroller);
 
 	return (
 		<div data-testid="your-turn" data-mode={mode.split(":")[0]} className="flex min-h-0 flex-1 flex-col gap-3.5 px-[22px] pt-[18px] pb-[22px]">
@@ -145,7 +142,8 @@ export function YourTurn({
 			)}
 
 			<div key={mode} className={`flex min-h-0 flex-initial flex-col${mode === initialModeRef.current ? "" : " lh-rise"}`}>
-				<div className="lh-scroll-fade flex min-h-0 flex-col gap-3.5 overflow-y-auto">
+				{/* The scroll padding is the fade's length (useScrollFade), so a part scrolled to starts below the top fade. */}
+				<div ref={setScroller} className="lh-scroll-fade flex min-h-0 scroll-pt-[min(48px,25%)] flex-col gap-3.5 overflow-y-auto">
 					{pending && !revealPending && (
 						<QuestionDock
 							ref={questionRef}
@@ -168,15 +166,10 @@ export function YourTurn({
 									{problem.line}
 								</p>
 							)}
-							<OpenProblemPane statement={problem.statement} source={problem.source} part={problem.part} />
+							<OpenProblemPane statement={problem.statement} part={problem.part} />
 						</>
 					)}
 					{!pending && !problem && stop && <StopCard view={stop.view} onAction={stop.onAction} />}
-					{nextShown && (
-						<button type="button" data-testid="next-problem-button" onClick={onNext} className="lh-btn lh-btn-main self-start">
-							{next}
-						</button>
-					)}
 				</div>
 			</div>
 
@@ -202,7 +195,14 @@ export function YourTurn({
 			{view && (
 				<>
 					<LessonBox view={view} value={value} onChange={onChange} onAct={act} onFocus={() => questionRef.current?.fold()} attachments={attachments} boxRef={boxRef} />
-					<AttachButton draft={attachments} />
+					<div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+						<AttachButton draft={attachments} />
+						{onTeach && problem && !pending && (
+							<button type="button" data-testid="teach-me" disabled={busy} onClick={onTeach} className="lh-btn lh-btn-quiet shrink-0 text-[15px]">
+								Teach me this
+							</button>
+						)}
+					</div>
 				</>
 			)}
 		</div>

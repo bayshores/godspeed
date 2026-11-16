@@ -311,6 +311,11 @@ body {
 	color: var(--lh-ink-body);
 }
 
+/* A part of the open problem the learner is not on. */
+[data-other-part] {
+	opacity: 0.6;
+}
+
 .lh-prose :where(strong, b) {
 	color: var(--lh-ink-strong);
 	font-weight: 600;
@@ -547,6 +552,17 @@ body {
 }
 .lh-lesson-body[data-dock] {
 	grid-template: "reading dock teacher" minmax(0, 1fr) / minmax(280px, 1fr) auto minmax(340px, var(--lh-turn-w));
+}
+/* Nothing waits for the learner: no right column, and the reading sheet sits centered at the
+   reading text's width (the cheat sheet, when docked, stays beside it). */
+.lh-lesson-body[data-solo] {
+	grid-template: "reading" minmax(0, 1fr) / minmax(0, 872px);
+	justify-content: center;
+}
+@container lesson (min-width: 1000px) {
+	.lh-lesson-body[data-solo][data-dock] {
+		grid-template: "reading dock" minmax(0, 1fr) / minmax(280px, 1fr) auto;
+	}
 }
 /* The docked cheat sheet is as wide as the learner dragged it. */
 .lh-sheet-dock {
@@ -1362,44 +1378,13 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 }
 
 /* A scrolling column fades out at an edge while more sits past it, so a
-   cut-off list reads as cut off. The fades follow the scroll position and
-   are gone at each end, or when everything fits. */
-@property --lh-fade-top {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0px;
-}
-
-@property --lh-fade-bottom {
-	syntax: "<length>";
-	inherits: false;
-	initial-value: 0px;
-}
-
-@keyframes lh-fade-top {
-	to {
-		--lh-fade-top: 48px;
-	}
-}
-
-@keyframes lh-fade-bottom {
-	from {
-		--lh-fade-bottom: 48px;
-	}
-}
-
+   cut-off list reads as cut off. useScrollFade sets the two lengths from
+   the scroll position, because WebKit mispaints a scroll-driven animation
+   here (a fade with nothing to scroll, no fade where text is cut). */
 .lh-scroll-fade {
+	--lh-fade-top: 0px;
+	--lh-fade-bottom: 0px;
 	mask-image: linear-gradient(transparent, #000 var(--lh-fade-top), #000 calc(100% - var(--lh-fade-bottom)), transparent);
-	animation:
-		lh-fade-top linear both,
-		lh-fade-bottom linear both;
-	/* The build writes the shorthand's missing duration as 0s, which would
-	   make the fades jump instead of follow the scroll. */
-	animation-duration: auto;
-	animation-timeline: scroll(self);
-	animation-range:
-		0px 48px,
-		calc(100% - 48px) 100%;
 }
 
 /* Space cover ink: the studied part of a space's signature, masked with a

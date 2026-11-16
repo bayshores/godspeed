@@ -1135,6 +1135,8 @@ mod tests {
 		terminals.write(&id, "\r", true).unwrap();
 		assert_eq!(*lock(&heard.typed), vec![id.clone()]);
 		terminals.stop(&id).unwrap();
+		// Windows keeps the folder in use until the stopped script is gone.
+		until("the end", || ended_of(&terminals, &id).is_some());
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
@@ -1254,14 +1256,14 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn what_an_ended_script_left_running_is_killed_after_the_grace_and_then_never_signalled() {
-		// The child ignores the hang-up, as an agent may.
-		let dir = folder("leftover", "#!/bin/sh\n(trap '' HUP; exec sleep 300) &\necho $! > \"$0.pid\"\nprintf 'ready\\n'\n");
+		// The child ignores the hang-up, as an agent may. The script ends only once the child ignores it, or the hang-up can beat the trap.
+		let dir = folder("leftover", "#!/bin/sh\n(trap '' HUP; touch \"$0.trapped\"; exec sleep 300) &\necho $! > \"$0.pid\"\nuntil [ -e \"$0.trapped\" ]; do sleep 0.05; done\nprintf 'ready\\n'\n");
 		let terminals = Terminals::new(Arc::new(Heard::default()));
 		let id = start(&terminals, &dir);
 		until("the end", || ended_of(&terminals, &id) == Some(Ended::Exited(0)));
 		let pid_file = dir.join(".godspeed/start-claude").with_extension(if cfg!(target_os = "macos") { "command.pid" } else { "sh.pid" });
 		let child = std::fs::read_to_string(pid_file).unwrap().trim().to_owned();
-		std::thread::sleep(STOP_GRACE / 2);
+		// The hang-up came as the script ended; a slow machine may already be near the kill, so no wait here.
 		assert!(running(&child), "the hang-up alone left it");
 		assert!(terminals.find(&id).unwrap().state().group.is_some(), "quit still signals it within the grace");
 		until("the kill", || !running(&child));
