@@ -166,8 +166,7 @@ export function TeacherProvider({ initialName, children }: { initialName?: strin
 	// "Go to": with Follow off, the newest change on another page.
 	const [offer, setOffer] = useState<AgentAction | null>(null);
 	useEffect(() => {
-		const latest = recent[0];
-		const next = goOffer(latest, { follow: followOn, path: pathname, now: Date.now() });
+		const next = goOffer(recent, { follow: followOn, path: pathname, now: Date.now() });
 		setOffer(next);
 		if (!next) return;
 		const t = setTimeout(() => setOffer(null), GO_OFFER_MS - (Date.now() - Date.parse(next.at)));
@@ -279,8 +278,9 @@ export function TeacherProvider({ initialName, children }: { initialName?: strin
 	useServerEvent("agent-action", (action) => {
 		if (!action || typeof action.id !== "string") return;
 		setRecent((list) => [action, ...list.filter((a) => a.id !== action.id)].slice(0, RECENT_LIMIT));
-		// The app's and the learner's own entries are listed, never visited.
-		if (!isAgentEntry(action)) return;
+		// The app's and the learner's own entries are listed, never visited, and so are a
+		// background check's.
+		if (!isAgentEntry(action) || action.background) return;
 		queue.current.push(action);
 		if (action.open) forced.current.add(action.id);
 		void run();

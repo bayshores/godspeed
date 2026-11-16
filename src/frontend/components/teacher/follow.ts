@@ -49,6 +49,11 @@ function spaceScopedPage(page: string): boolean {
 	return page === "/space" || page.startsWith("/space/") || page === "/graph" || page.startsWith("/chat/");
 }
 
+/** The window stays where it is: on a mock, or on a lesson with unsent text. */
+export function followHeld(path: string, lessonDraft: boolean): boolean {
+	return path.startsWith("/space/mock/") || (lessonDraft && path.startsWith("/chat/"));
+}
+
 /** What Follow must do to show an action's page: switch space, go to the
  *  page, both, or nothing. A lesson with unsent text keeps the window, and
  *  so does a mock, unless the learner asked to go. */
@@ -56,8 +61,7 @@ export function followMoves(
 	action: { page: string; spaceId: string | null },
 	here: { path: string; activeSpace: string | null; lessonDraft: boolean; asked: boolean },
 ): { switchSpace: { to: string | null } | null; go: string | null } {
-	const held = here.path.startsWith("/space/mock/") || (here.lessonDraft && here.path.startsWith("/chat/"));
-	if (held && !here.asked) return { switchSpace: null, go: null };
+	if (followHeld(here.path, here.lessonDraft) && !here.asked) return { switchSpace: null, go: null };
 	const switchSpace = spaceScopedPage(action.page) && action.spaceId !== here.activeSpace ? { to: action.spaceId } : null;
 	return { switchSpace, go: action.page !== here.path ? action.page : null };
 }
@@ -65,9 +69,12 @@ export function followMoves(
 /** How long a change on another page keeps its "Go to" button. */
 export const GO_OFFER_MS = 10 * 60_000;
 
-/** The change to offer "Go to" for while Follow is off: the newest one,
- *  while it is fresh and its page isn't the one you're on. */
-export function goOffer<A extends { page: string; at: string }>(newest: A | undefined, here: { follow: boolean; path: string; now: number }): A | null {
+/** The change to offer "Go to" for while Follow is off: the newest one
+ *  that is not a background check's (its notice card is the tell), while
+ *  it is fresh and its page isn't the one you're on. `recent` is newest
+ *  first. */
+export function goOffer<A extends { page: string; at: string; background?: true }>(recent: readonly A[], here: { follow: boolean; path: string; now: number }): A | null {
+	const newest = recent.find((a) => !a.background);
 	if (!newest || here.follow) return null;
 	const page = safePage(newest.page);
 	if (!page || page === here.path) return null;
