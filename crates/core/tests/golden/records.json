@@ -161,7 +161,6 @@
 					"appearance": {
 						"background": null,
 						"fontFamily": null,
-						"proseFontSize": 24,
 						"mdRendering": {
 							"headingWeight": 5000.4,
 							"boldColor": "zzz",
@@ -201,7 +200,6 @@
 					"appearance": {
 						"background": "#123",
 						"fontFamily": "Inter",
-						"proseFontSize": 12,
 						"mdRendering": {
 							"headingWeight": 100.5,
 							"boldColor": "#abcdef",
@@ -474,6 +472,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -484,8 +483,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -504,6 +502,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -514,8 +513,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -543,6 +541,7 @@
 						"autoUpdate": false,
 						"activeSpace": "cls_a",
 						"teacherName": "Zed",
+						"startupSound": true,
 						"sounds": false,
 						"deadlineReminders": false
 					},
@@ -553,8 +552,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -577,6 +575,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -587,8 +586,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -618,6 +616,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -628,8 +627,7 @@
 					},
 					"appearance": {
 						"background": "#000",
-						"fontFamily": "Inter",
-						"proseFontSize": 18
+						"fontFamily": "Inter"
 					},
 					"graph": {
 						"enabled": true,
@@ -656,6 +654,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -666,8 +665,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": false,
@@ -700,6 +698,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -718,8 +717,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -742,6 +740,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -752,8 +751,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -776,6 +774,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -786,8 +785,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -811,6 +809,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -821,8 +820,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -843,6 +841,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -853,8 +852,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -875,6 +873,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -885,8 +884,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -907,6 +905,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -917,8 +916,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -939,6 +937,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -949,8 +948,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -978,6 +976,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -988,8 +987,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1016,6 +1014,7 @@
 						"autoUpdate": true,
 						"activeSpace": "cls_abc-1_2",
 						"teacherName": "Zed the great",
+						"startupSound": true,
 						"sounds": false,
 						"deadlineReminders": true
 					},
@@ -1026,8 +1025,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1052,6 +1050,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1062,8 +1061,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1087,6 +1085,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1097,8 +1096,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1134,6 +1132,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1144,8 +1143,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1175,6 +1173,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1185,8 +1184,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 24
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1209,6 +1207,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1219,8 +1218,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1250,6 +1248,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1260,8 +1259,7 @@
 					},
 					"appearance": {
 						"background": "#123",
-						"fontFamily": "Inter",
-						"proseFontSize": 12
+						"fontFamily": "Inter"
 					},
 					"graph": {
 						"enabled": true,
@@ -1287,6 +1285,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1297,8 +1296,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1323,6 +1321,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1333,8 +1332,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1358,6 +1356,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1368,8 +1367,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1393,6 +1391,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1403,8 +1402,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1427,6 +1425,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1437,8 +1436,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1461,6 +1459,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1471,8 +1470,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1495,6 +1493,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1505,8 +1504,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1529,6 +1527,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1539,8 +1538,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1580,6 +1578,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1597,8 +1596,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1627,6 +1625,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1637,8 +1636,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1663,6 +1661,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1675,8 +1674,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1699,6 +1697,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1709,8 +1708,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1736,6 +1734,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1746,8 +1745,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1773,6 +1771,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1783,8 +1782,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,
@@ -1814,6 +1812,7 @@
 						"autoUpdate": true,
 						"activeSpace": "none",
 						"teacherName": "Teacher",
+						"startupSound": true,
 						"sounds": true,
 						"deadlineReminders": true
 					},
@@ -1826,8 +1825,7 @@
 					},
 					"appearance": {
 						"background": null,
-						"fontFamily": null,
-						"proseFontSize": 17
+						"fontFamily": null
 					},
 					"graph": {
 						"enabled": true,

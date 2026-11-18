@@ -1,10 +1,11 @@
 /**
  * The Progress tab: the page body rendered from a fixture ProgressPayload:
- * the teacher's note, the next deadline (its words, bar and button), Most
- * needed, Pick up where you left off, How lessons went (one square per
- * answer, score, lesson links), the confidence chart (target lines, red
- * where a sure level falls short, takeaway, sure-but-wrong links into the
- * lesson), the space's path, the no-space variant, and the clicks.
+ * the side column (the next deadline with its blocks, words and keys, the
+ * unfinished lessons, the path, Most needed), the wide one (the teacher's
+ * note, the finished lessons, Show all, the lesson menu from either column), the
+ * confidence chart (target lines, red where a sure level falls short,
+ * takeaway, sure-but-wrong links into the lesson), the space's path, the
+ * no-space variant, and the clicks.
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -12,23 +13,43 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createRoot, type Root } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import type { AnswerOutcome, AnswerRef, CalibrationLevel, DeadlineProgress, FileCoverage, LessonProgress, PathProgress, PathTopicProgress, ProgressPayload } from "../../src/shared/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
+// linkedom's document has no "oninput"; without it React would watch text
+// fields an old-IE way.
+(dom.document as unknown as { oninput: null }).oninput = null;
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.document,
 	Element: dom.window.Element,
 	HTMLElement: dom.window.HTMLElement,
 	Node: dom.window.Node,
+	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	self: globalThis,
+	requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
+	cancelAnimationFrame: (id: number) => clearTimeout(id),
+	getComputedStyle: () => ({ getPropertyValue: () => "" }),
+	ResizeObserver: class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	},
 });
+Object.assign(dom.window, { innerWidth: 1280, innerHeight: 800 });
+// linkedom's input has no select(); the rename field calls it on mount.
+(dom.window.HTMLElement.prototype as unknown as { select: () => void }).select = () => {};
 
+// Loaded once the DOM above is in place, so React sees text fields' input events.
+const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { OverviewBody } = await import("../../src/frontend/components/overview/overview-body.tsx");
+const { SpaceOverview } = await import("../../src/frontend/components/overview/space-overview.tsx");
+const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
+const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 
 // ─── fixture ────────────────────────────────────────────────────────────────
 
@@ -140,7 +161,8 @@ function body(props: Partial<Props> = {}) {
 				startError={null}
 				onStudy={() => {}}
 				onStudyPath={() => {}}
-				onStartDeadline={() => {}}
+				onStudyDeadline={() => {}}
+				onWorkDeadline={() => {}}
 				onAddDeadline={() => {}}
 				{...props}
 			/>
@@ -169,29 +191,39 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 // ─── order ──────────────────────────────────────────────────────────────────
 
 describe("Progress, top to bottom", () => {
-	it("note, next deadline, Most needed, Pick up where you left off, Facts, lessons, confidence", () => {
+	it("the side column (next deadline, Most needed), then the wide one (note, Lessons, Facts, confidence)", () => {
 		const html = render({ note: { text: "Strong on sets.", at: "2026-10-26T12:00:00" } });
-		const at = ["teacher-note", "next-deadline", "most-needed", "recent-lessons", "space-facts", "overview-lessons", "overview-confidence"].map((id) => html.indexOf(`data-testid="${id}"`));
+		const at = ["progress-side", "next-deadline", "most-needed", "teacher-note", "lesson-record", "space-facts", "overview-confidence"].map((id) => html.indexOf(`data-testid="${id}"`));
 		assert.ok(at.every((i) => i >= 0), "every part shows");
 		assert.deepEqual(at, [...at].sort((a, b) => a - b));
 	});
 
-	it("loading: nothing yet", () => {
+	it("loading: only the Lessons heading, so Study something new is still there", () => {
 		const html = render({ data: null });
-		for (const id of ["next-deadline", "most-needed", "recent-lessons", "space-facts", "overview-lessons", "overview-confidence"]) assert.ok(!html.includes(id));
+		for (const id of ["progress-side", "next-deadline", "most-needed", "lesson-row", "space-facts", "overview-confidence"]) assert.ok(!html.includes(id));
+		assert.match(text(section(html, "lesson-record")), /> Lessons Study something new\s*$/);
+		assert.match(tag(html, "study-something-new"), /href="\/new"/);
 	});
 
 	it("no space: lessons and confidence only, under the spaces to switch to", () => {
 		const html = render({ hasSpace: false, pickSpace: <p>pick one</p> });
-		assert.ok(html.indexOf("pick one") < html.indexOf('data-testid="recent-lessons"'));
-		for (const id of ["next-deadline", "most-needed", "space-facts"]) assert.ok(!html.includes(id));
-		for (const id of ["overview-lessons", "overview-confidence"]) assert.ok(html.includes(`data-testid="${id}"`));
+		assert.ok(html.indexOf("pick one") < html.indexOf('data-testid="lesson-record"'));
+		for (const id of ["progress-side", "next-deadline", "most-needed", "space-facts"]) assert.ok(!html.includes(id), `${id} is left out`);
+		for (const id of ["lesson-record", "overview-confidence"]) assert.ok(html.includes(`data-testid="${id}"`));
 	});
 
-	it("no lessons, no answers: neither lesson list nor the chart", () => {
+	it("no space but an unfinished lesson: the side column holds only it", () => {
+		const loose = { ...lesson("u9", "Loose start", ""), unfinished: true as const };
+		const html = render({ hasSpace: false, data: { ...PAYLOAD, lessons: [loose] } });
+		assert.match(text(section(html, "progress-side", "</section>")), /Unfinished Loose start More Continue/);
+		for (const id of ["next-deadline", "space-path", "most-needed"]) assert.ok(!html.includes(id));
+	});
+
+	it("no lessons, no answers: No lessons yet, and no chart", () => {
 		const empty = { ...PAYLOAD, deadlines: DEADLINES, lessons: [], calibration: { levels: PAYLOAD.calibration.levels.map((l) => level(l.level, 0, 0)), sureButWrong: [] } };
 		const html = render({ data: empty });
-		for (const id of ["recent-lessons", "overview-lessons", "overview-confidence"]) assert.ok(!html.includes(id));
+		assert.match(text(section(html, "lesson-record")), /Lessons Study something new No lessons yet\.\s*$/);
+		assert.ok(!html.includes("overview-confidence"));
 		assert.ok(html.includes('data-testid="next-deadline"'));
 	});
 });
@@ -212,25 +244,36 @@ describe("The teacher's note", () => {
 // ─── the next deadline ──────────────────────────────────────────────────────
 
 describe("The next deadline", () => {
-	it("the soonest open deadline still ahead: days left, name, then day and how far, and its page", () => {
+	it("the soonest open deadline still ahead: days left, name, day, its problems as blocks and in words, and its page", () => {
 		const html = section(render(), "next-deadline");
 		assert.match(text(html), /2 days HW 5 Thursday Oct 29 2 of 7 problems done/);
 		assert.match(tag(html, "next-deadline-open"), /href="\/space\/deadline\/d1"/);
-		assert.match(html, /width:28\.57/, "the bar is as far as the problems done");
+		const blocks = section(html, "step-blocks", "</span></span>");
+		assert.equal(blocks.split("bg-ink").length - 1, 2, "two of seven blocks inked");
+		assert.equal(blocks.split("<span").length - 1, 7);
 		assert.match(html, /data-teacher-target="deadline:d1"/);
 	});
 
-	it("homework is worked on, a test is studied for", () => {
-		assert.match(text(section(render(), "next-deadline-start", "</button>")), /Work on HW 5/);
+	it("a test's topics as blocks, weakest first, with how ready in words", () => {
+		const html = section(render({ data: { ...PAYLOAD, deadlines: [DEADLINES[0]!] } }), "next-deadline");
+		assert.deepEqual([...html.matchAll(/title="(Convexity|Sets)"/g)].map((m) => m[1]), ["Convexity", "Sets"]);
+		assert.ok(!html.includes("step-blocks"));
+	});
+
+	it("homework gets Study and Work on it, a test one Study key", () => {
+		const hw = section(render(), "next-deadline");
+		assert.match(text(section(hw, "deadline-keys")), /Study\s*Work on it/, "the name is the card's title, not said again on its keys");
+		assert.match(tag(hw, "deadline-work"), /title="Work on HW 5"/);
+		assert.ok(!hw.includes("next-deadline-start"));
 		const exam = render({ data: { ...PAYLOAD, deadlines: [DEADLINES[0]!] } });
 		assert.match(text(section(exam, "next-deadline-start", "</button>")), /Study\s*$/);
 		assert.match(text(section(exam, "next-deadline")), /72% ready/);
 	});
 
-	it("nothing to measure: says so, with no bar", () => {
+	it("nothing measured yet: name, day and key, with no blocks and no words", () => {
 		const html = section(render({ data: { ...PAYLOAD, deadlines: [deadline("d3", "Reading", "2026-11-06", { kind: "exam", topics: [], ready: null })] } }), "next-deadline");
-		assert.match(text(html), /Not measured yet/);
-		assert.ok(!html.includes("lh-grow"));
+		assert.ok(!html.includes("next-deadline-progress") && !html.includes("Not measured"));
+		assert.match(text(html), /Reading Friday Nov 6 Study/);
 	});
 
 	it("no deadlines: one line and Add a deadline", () => {
@@ -245,7 +288,7 @@ describe("The next deadline", () => {
 	});
 
 	it("the button is off while a lesson is starting; a lesson that didn't start says so", () => {
-		assert.match(tag(render({ busy: true }), "next-deadline-start"), /disabled=""/);
+		assert.match(tag(render({ busy: true }), "deadline-work"), /disabled=""/);
 		assert.match(render({ startError: "Couldn't start the lesson. Try again." }), /data-testid="start-error"[^>]*>Couldn&#x27;t start the lesson\. Try again\.</);
 		assert.ok(!render().includes("start-error"));
 	});
@@ -266,16 +309,20 @@ function path(count: number, strong: number): PathProgress {
 }
 
 describe("The path", () => {
-	it("comes first: the goal and place, the topic Study takes with what it covers, then the next three", () => {
+	it("beside a deadline: under it, the goal and place, the topic Study takes with what it covers, the next three, and a grey Study", () => {
 		const html = render({ data: { ...PAYLOAD, deadlines: DEADLINES, facts: FACTS, path: path(28, 3) } });
-		assert.ok(html.indexOf('data-testid="space-path"') < html.indexOf('data-testid="next-deadline"'));
-		assert.match(text(section(html, "space-path")), /> Path to backend developer, 4 of 28 Topic 4 What topic 4 covers\. Study Topic 5 Topic 6 Topic 7 Show all 28 $/);
+		assert.ok(html.indexOf('data-testid="next-deadline"') < html.indexOf('data-testid="space-path"'));
+		assert.match(text(section(html, "space-path")), /> Path to backend developer 4 of 28 Topic 4 What topic 4 covers\. Study Topic 5 Topic 6 Topic 7 Show all 28 $/);
+		assert.doesNotMatch(tag(html, "space-path-study"), /lh-btn-main/, "the deadline's key is the page's dark one");
 	});
 
-	it("in a space with no deadline it takes the place of No deadlines yet", () => {
+	it("with no deadline ahead it takes the deadline card's place, and the dark key", () => {
 		const html = render({ data: { ...PAYLOAD, path: path(3, 0) } });
 		assert.ok(!html.includes("next-deadline"));
-		assert.match(text(section(html, "space-path")), /> Path to backend developer, 1 of 3 Topic 1 What topic 1 covers\. Study Topic 2 Topic 3 $/, "nothing left out: no Show all");
+		assert.match(text(section(html, "space-path")), /> Path to backend developer 1 of 3 Topic 1 What topic 1 covers\. Study Topic 2 Topic 3 $/, "nothing left out: no Show all");
+		assert.match(tag(html, "space-path-study"), /lh-btn-main/);
+		const past = render({ data: { ...PAYLOAD, deadlines: DEADLINES.slice(2), path: path(3, 0) } });
+		assert.ok(!past.includes("next-deadline-none"), "only past deadlines: the path, not Nothing is coming up");
 	});
 
 	it("once every topic is strong it says so, with no place", () => {
@@ -299,44 +346,72 @@ describe("Most needed", () => {
 	});
 });
 
-describe("Pick up where you left off", () => {
-	it("the lessons worked on last, each with its score and age, opening the lesson", () => {
-		const lessons = [
-			{ ...lesson("c1", "Gradient descent", "rrw"), updatedAt: "2026-10-20T12:00:00" },
-			{ ...lesson("c2", "Tracing", "rr"), updatedAt: new Date(NOW - 2 * 3_600_000).toISOString() },
-			{ ...lesson("c3", "Just started", ""), updatedAt: new Date(NOW - 26 * 3_600_000).toISOString() },
-			{ ...lesson("c4", "Oldest", "r"), updatedAt: "2026-10-01T12:00:00" },
-		];
-		const html = section(render({ data: { ...PAYLOAD, lessons } }), "recent-lessons");
-		assert.match(text(html), /Tracing 2 of 2 right 2 hours ago .*Just started Waiting for your answer yesterday .*Gradient descent 2 of 3 right Oct 20/);
-		assert.ok(!html.includes("Oldest"));
-		assert.match(tag(html, "recent-lesson-c2"), /href="\/chat\/c2"/);
-		assert.match(html, /background:var\(--lh-space-1\)/);
-	});
-});
+describe("Lessons", () => {
+	const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+	const LESSONS: LessonProgress[] = [
+		{ ...lesson("s1", "Big-O basics", "rrwrr"), updatedAt: hoursAgo(26) },
+		{ ...lesson("u1", "Induction proofs", "r"), updatedAt: hoursAgo(1), unfinished: true, step: { done: 3, total: 5 } },
+		{ ...lesson("s2", "Just looked", ""), updatedAt: "2026-10-20T12:00:00" },
+		{ ...lesson("s3", "Recursion", "rw"), updatedAt: hoursAgo(30) },
+		{ ...lesson("u2", "Work on Homework 4", ""), kind: "homework", updatedAt: hoursAgo(2), unfinished: true, step: { done: 2, total: 4 }, deadlineId: "d1" },
+	];
+	const html = () => render({ data: { ...PAYLOAD, deadlines: DEADLINES, lessons: LESSONS } });
+	const rowsOf = (h: string, testid: string) => section(h, testid, "</ul>").split("<li").slice(1);
 
-// ─── how lessons went ───────────────────────────────────────────────────────
-
-describe("How lessons went", () => {
-	it("one row per lesson with answers, linking to the lesson", () => {
-		const html = section(render(), "overview-lessons");
-		assert.match(tag(html, "overview-lesson-c1"), /href="\/chat\/c1"/);
-		assert.match(tag(html, "overview-lesson-c2"), /href="\/chat\/c2"/);
-		assert.ok(!html.includes("overview-lesson-c3"), "a lesson with no answers has no row");
+	it("the unfinished ones in the side column, the finished ones in Lessons, never both, each newest first", () => {
+		const page = html();
+		assert.match(text(section(page, "unfinished-lessons")), /> Unfinished Induction proofs More Continue Work on Homework 4 More $/);
+		assert.match(text(section(page, "lesson-record")), /> Lessons Study something new Yesterday Big-O basics More Recursion More Oct 20 Just looked More $/);
 	});
 
-	it("one square per answer, in order, colored right / wrong / didn't know; the score", () => {
-		const row = section(render(), "overview-lesson-c1", "</a>");
-		const outcomes = [...row.matchAll(/data-outcome="(\w+)"/g)].map((m) => m[1]);
-		assert.deepEqual(outcomes, [...Array(9).fill("right"), ...Array(3).fill("wrong"), "dontKnow"]);
-		assert.match(row, /bg-ans-right/);
-		assert.match(row, /bg-ans-wrong/);
-		assert.match(row, /bg-ans-dontknow/);
-		assert.match(text(row), /9 of 13/);
+	it("an unfinished row opens its lesson and shows its steps as blocks, a homework its deadline's problems; only the first carries the key", () => {
+		const rows = rowsOf(html(), "unfinished-lessons");
+		assert.equal(rows.length, 2);
+		assert.match(tag(rows[0]!, "lesson-row"), /href="\/chat\/u1"/);
+		assert.match(tag(rows[0]!, "lesson-row"), /data-teacher-target="lesson:u1"/);
+		assert.match(tag(rows[0]!, "step-blocks"), /aria-label="Step 3 of 5"/);
+		assert.match(section(rows[0]!, "lesson-row-key", "</span>"), />Continue(<|$)/);
+		assert.match(tag(rows[1]!, "step-blocks"), /aria-label="2 of 7 problems done"/);
+		assert.ok(!rows[1]!.includes("lesson-row-key"), "one key in the list");
 	});
 
-	it("the takeaway names the lesson with the most misses", () => {
-		assert.match(section(render(), "overview-lessons"), /“Bayesian knowledge tracing” has the most misses\./);
+	it("the key says Work on it when the first unfinished lesson is homework", () => {
+		const only = render({ data: { ...PAYLOAD, lessons: LESSONS.filter((l) => l.chatId !== "u1") } });
+		assert.match(section(only, "lesson-row-key", "</span>"), />Work on it(<|$)/);
+	});
+
+	it("a finished row: the day once where it changes, a square per answer in order, the title; no squares with no answers", () => {
+		const [bigO, recursion, looked] = rowsOf(html(), "lesson-record");
+		assert.deepEqual([...bigO!.matchAll(/data-outcome="(\w+)"/g)].map((m) => m[1]), ["right", "right", "wrong", "right", "right"]);
+		assert.match(bigO!, /aria-label="4 of 5 right"/);
+		assert.match(text(bigO!), /Yesterday Big-O basics/);
+		assert.match(text(recursion!.slice(recursion!.indexOf(">") + 1)), /^\s*Recursion/, "the same day is not said again");
+		assert.ok(!looked!.includes("data-outcome") && !looked!.includes("right\""), "no squares");
+		assert.ok(!html().includes("lesson-row-status"), "no chips");
+	});
+
+	it("More on every row, in both columns", () => {
+		const page = html();
+		assert.equal(page.split('data-testid="lesson-row-menu"').length - 1, LESSONS.length);
+	});
+
+	it("Show all past 12 finished and past 3 unfinished; one hidden row is shown instead", () => {
+		const finished = (n: number) => Array.from({ length: n }, (_, i) => ({ ...lesson(`s${i}`, `Lesson ${i}`, "r"), updatedAt: hoursAgo(i + 1) }));
+		const fifteen = render({ data: { ...PAYLOAD, lessons: finished(15) } });
+		assert.equal(fifteen.split('data-testid="lesson-row"').length - 1, 12);
+		assert.match(text(section(fifteen, "lesson-show-all", "</button>")), /Show all 15/);
+		const thirteen = render({ data: { ...PAYLOAD, lessons: finished(13) } });
+		assert.equal(thirteen.split('data-testid="lesson-row"').length - 1, 13);
+		assert.ok(!thirteen.includes("lesson-show-all"));
+		const unfinished = (n: number) => finished(n).map((l) => ({ ...l, unfinished: true as const }));
+		const five = render({ data: { ...PAYLOAD, lessons: unfinished(5) } });
+		assert.equal(five.split('data-testid="lesson-row"').length - 1, 3);
+		assert.match(text(section(five, "unfinished-show-all", "</button>")), /Show all 5/);
+		assert.ok(!render({ data: { ...PAYLOAD, lessons: unfinished(4) } }).includes("unfinished-show-all"));
+	});
+
+	it("no unfinished lessons: no Unfinished sheet", () => {
+		assert.ok(!render().includes("unfinished-lessons"));
 	});
 });
 
@@ -393,13 +468,26 @@ describe("Can you trust your confidence?", () => {
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+const originalFetch = globalThis.fetch;
 
 afterEach(async () => {
 	await act(async () => root?.unmount());
 	host?.remove();
 	root = null;
 	host = null;
+	document.body.innerHTML = "";
+	globalThis.fetch = originalFetch;
 });
+
+/** Answers every request with `respond`; returns what was asked. */
+function serve(respond: (url: string, init?: RequestInit) => Response) {
+	const asked: string[] = [];
+	globalThis.fetch = (async (url: string, init?: RequestInit) => {
+		asked.push(`${init?.method ?? "GET"} ${url}`);
+		return respond(url, init);
+	}) as typeof fetch;
+	return asked;
+}
 
 describe("clicks", () => {
 	async function mount(props: Partial<Props>) {
@@ -411,12 +499,13 @@ describe("clicks", () => {
 	}
 	const click = (el: HTMLElement, testid: string) => act(async () => (el.querySelector(`[data-testid="${testid}"]`) as HTMLButtonElement).click());
 
-	it("the next deadline's button starts it; Study starts a lesson on the Most needed topic", async () => {
+	it("the next homework's keys study for it or work on it; Study starts a lesson on the Most needed topic", async () => {
 		const started: string[] = [];
-		const el = await mount({ onStartDeadline: (d) => started.push(d.id), onStudy: (id) => started.push(id) });
-		await click(el, "next-deadline-start");
+		const el = await mount({ onStudyDeadline: (d) => started.push(`study ${d.id}`), onWorkDeadline: (d) => started.push(`work ${d.id}`), onStudy: (id) => started.push(id) });
+		await click(el, "deadline-study");
+		await click(el, "deadline-work");
 		await click(el, "most-needed-study");
-		assert.deepEqual(started, ["d1", "t1"]);
+		assert.deepEqual(started, ["study d1", "work d1", "t1"]);
 	});
 
 	it("the path's Study starts its next topic; Show all opens the rest in place", async () => {
@@ -435,5 +524,119 @@ describe("clicks", () => {
 		const el = await mount({ data: PAYLOAD, onAddDeadline: () => added++ });
 		await click(el, "next-deadline-add");
 		assert.equal(added, 1);
+	});
+	describe("the Lessons block", () => {
+		const ROWS = [lesson("c1", "Induction", "rw"), { ...lesson("c2", "Pointers", "r"), updatedAt: "2026-10-26T12:00:00Z" }];
+		const q = (el: HTMLElement, testid: string) => el.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+		const rowTitles = (el: HTMLElement) => [...el.querySelectorAll('[data-testid="lesson-row"]')].map((r) => r.getAttribute("title"));
+
+		it("Show all opens the rest in place", async () => {
+			const lessons = Array.from({ length: 15 }, (_, i) => ({ ...lesson(`s${i}`, `Lesson ${i}`, "r"), updatedAt: new Date(NOW - i * 3_600_000).toISOString() }));
+			const el = await mount({ data: { ...PAYLOAD, lessons } });
+			assert.equal(rowTitles(el).length, 12);
+			await click(el, "lesson-show-all");
+			assert.equal(rowTitles(el).length, 15);
+			assert.equal(q(el, "lesson-show-all"), null);
+		});
+
+		it("More and a right-click on the row open the lesson menu", async () => {
+			serve(() => Response.json({}));
+			const el = await mount({ data: { ...PAYLOAD, lessons: ROWS } });
+			await click(el, "lesson-row-menu");
+			assert.ok(document.querySelector('[data-testid="lesson-menu"]'), "opened by More");
+			await click(el, "lesson-row-menu");
+			await act(async () => new Promise((r) => setTimeout(r, 400))); // the exit plays
+			assert.equal(document.querySelector('[data-testid="lesson-menu"]'), null, "a second click closes it");
+			const row = q(el, "lesson-row")!.parentElement!;
+			await act(async () => row.dispatchEvent(new dom.window.Event("contextmenu", { bubbles: true, cancelable: true })));
+			assert.ok(document.querySelector('[data-testid="lesson-menu"]'), "opened by a right-click");
+		});
+
+		it("an unfinished row's right-click opens the same menu, and a rename shows there at once", async () => {
+			serve(() => Response.json({}));
+			const el = await mount({ data: { ...PAYLOAD, lessons: [...ROWS, { ...lesson("u1", "Half done", ""), unfinished: true }] } });
+			const row = el.querySelector('[data-testid="unfinished-lessons"] [data-testid="lesson-row"]')!.parentElement!;
+			await act(async () => row.dispatchEvent(new dom.window.Event("contextmenu", { bubbles: true, cancelable: true })));
+			assert.ok(document.querySelector('[data-testid="lesson-menu"]'));
+			await act(async () => (document.querySelector('[data-testid="ctx-rename"]') as HTMLButtonElement).click());
+			assert.ok(el.querySelector('[data-testid="unfinished-lessons"] [data-testid="lesson-rename-input"]'), "renamed in place, in its own column");
+		});
+
+		async function rename(el: HTMLElement, to: string) {
+			await click(el, "lesson-row-menu");
+			await act(async () => (document.querySelector('[data-testid="ctx-rename"]') as HTMLButtonElement).click());
+			const input = q(el, "lesson-rename-input") as HTMLInputElement;
+			input.setAttribute("type", "text"); // linkedom gives a field no type; React watches text fields only
+			await act(async () => {
+				Object.defineProperty(input, "value", { configurable: true, writable: true, value: to });
+				input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			});
+			await act(async () => input.dispatchEvent(new dom.window.Event("focusout", { bubbles: true })));
+		}
+
+		it("a rename shows the new title at once", async () => {
+			const asked = serve(() => Response.json({}));
+			const el = await mount({ data: { ...PAYLOAD, lessons: ROWS } });
+			await rename(el, "Strong induction");
+			assert.deepEqual(rowTitles(el), ["Strong induction", "Pointers"]);
+			assert.ok(asked.includes("PUT /api/chats/c1"));
+			assert.equal(q(el, "lesson-rename-failed"), null);
+		});
+
+		it("a rename that fails keeps the old title and says so under the row; renaming again clears it", async () => {
+			serve((_url, init) => (init?.method === "PUT" ? Response.json({ error: "boom" }, { status: 500 }) : Response.json({})));
+			const el = await mount({ data: { ...PAYLOAD, lessons: ROWS } });
+			await rename(el, "Strong induction");
+			assert.deepEqual(rowTitles(el), ["Induction", "Pointers"]);
+			const failed = q(el, "lesson-rename-failed")!;
+			assert.equal(failed.textContent, "Couldn't rename the lesson.");
+			assert.equal(failed.getAttribute("role"), "alert");
+			await click(el, "lesson-row-menu");
+			await act(async () => (document.querySelector('[data-testid="ctx-rename"]') as HTMLButtonElement).click());
+			assert.equal(q(el, "lesson-rename-failed"), null);
+		});
+
+		it("a deleted lesson's row goes at once", async () => {
+			serve((_url, init) => (init?.method === "DELETE" ? Response.json({ graphRevision: 2 }) : Response.json({})));
+			const el = await mount({ data: { ...PAYLOAD, lessons: ROWS } });
+			await click(el, "lesson-row-menu");
+			await act(async () => (document.querySelector('[data-testid="ctx-delete"]') as HTMLButtonElement).click());
+			await act(async () => (document.querySelector('[data-testid="delete-confirm"]') as HTMLButtonElement).click());
+			assert.deepEqual(rowTitles(el), ["Pointers"]);
+		});
+	});
+
+	describe("no space", () => {
+		async function mountPage(lessons: LessonProgress[]) {
+			serve((url) => (url.startsWith("/api/progress") ? Response.json({ ...PAYLOAD, spaceId: null, lessons }) : Response.json({})));
+			host = document.createElement("div");
+			document.body.appendChild(host);
+			root = createRoot(host);
+			const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
+			await act(async () =>
+				root!.render(
+					<MemoryRouter initialEntries={["/space"]}>
+						<ServerEventsProvider connect={quietEvents as never}>
+							<SpaceProvider initialActive={null} initialSpaces={[]}>
+								<SpaceOverview />
+							</SpaceProvider>
+						</ServerEventsProvider>
+					</MemoryRouter>,
+				),
+			);
+			return host;
+		}
+
+		it("with no lessons outside a space: the spaces to pick, then No lessons yet", async () => {
+			const el = await mountPage([]);
+			assert.ok(el.querySelector('[data-testid="pick-space"]'));
+			assert.match(el.querySelector('[data-testid="lesson-record"]')!.textContent!, /No lessons yet\./);
+		});
+
+		it("with lessons outside a space: the lessons, no spaces to pick", async () => {
+			const el = await mountPage([lesson("c1", "Loose lesson", "r")]);
+			assert.equal(el.querySelector('[data-testid="pick-space"]'), null);
+			assert.match(el.querySelector('[data-testid="lesson-record"]')!.textContent!, /Loose lesson/);
+		});
 	});
 });

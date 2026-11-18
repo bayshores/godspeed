@@ -10,9 +10,17 @@
  *   scrolls nor clips.
  * - sideways: the page, or a panel at least half the window tall, scrolls sideways.
  * - hidden: text or a control lies outside a box that clips it without scrolling, such as a
- *   button pushed out of the bottom of an overflow-hidden card.
+ *   button pushed out of the bottom of an overflow-hidden card, before the start of a box
+ *   that scrolls, where no scrolling reaches (a pop-up wider than the page it hangs in), or
+ *   outside the window in a fixed box as the screen opens (a menu that opens past the window's
+ *   edge).
  * - cut-off letters: a box that clips (truncate, line-clamp, overflow-hidden) cuts off the top or
  *   bottom of letters it shows, such as the tail of a "g".
+ * - spacing: a page leaves the shared spacing (globals.css :root): a card (.lh-card) whose sides
+ *   or bottom are not the inset, a reading surface (.lh-reading, the lesson text and "Your
+ *   turn") whose sides are not the reading inset or its narrow step, two sheets in one page
+ *   column side by side or one above the other at a gap that is not the shared one, or a page
+ *   title not in the shared title class.
  *
  * Each finding has a `key` naming its elements, the same from one read to the next while its
  * words (a clock) may change.
@@ -53,6 +61,20 @@ export function inkOf(box, metrics) {
 /** Whether `box` reaches more than SLACK outside `clip` along the axes it clips. */
 export function outside(box, clip) {
 	return (clip.x && (box.left < clip.left - SLACK || box.right > clip.right + SLACK)) || (clip.y && (box.top < clip.top - SLACK || box.bottom > clip.bottom + SLACK));
+}
+
+/** What a scroller hides for good, as a clip box. Along an axis it scrolls only what lies before
+ *  its start is lost (the rest is scrolled to), so that side has no end; along an axis it only
+ *  clips, both sides are. `inner` is its padding box, `scrolled` how far it is scrolled now. */
+export function scrollerClip(inner, scrolled, scrolls) {
+	return {
+		x: true,
+		y: true,
+		left: scrolls.x ? inner.left - scrolled.left : inner.left,
+		top: scrolls.y ? inner.top - scrolled.top : inner.top,
+		right: scrolls.x ? Infinity : inner.right,
+		bottom: scrolls.y ? Infinity : inner.bottom,
+	};
 }
 
 /** Whole pixels of ink cut off by a clip box at the top and the bottom; under 1 px is rounding. */
@@ -132,9 +154,7 @@ function ownBoxes(el) {
 	return boxes;
 }
 
-/** The reading pane's jump key (.lh-log-jump) floats over the lesson on purpose, with a fade under
- *  it so it never sits on words being read. */
-const OVERLAYS = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=tooltip], [popover], .lh-log-jump";
+const OVERLAYS = "[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=tooltip], [popover]";
 
 /** A box that draws on its own layer over the page: a fixed or sticky bar, or a true overlay (a
  *  dialog, a menu, a tooltip). A positioned box in the page's flow stays in the page's layer, z-index
@@ -231,9 +251,11 @@ function sideways() {
 const SCROLLS = ["auto", "scroll"];
 const CLIPS = ["hidden", "clip"];
 
-/** The boxes that clip `el` without scrolling, nearest first: its own, then those of the
- *  ancestors in its containing-block chain, up to the first scroller (what a scroller hides is
- *  scrolled away on purpose). Each says which axes it clips. */
+/** The boxes that hide part of `el` for good, nearest first: its own, then those of the
+ *  ancestors in its containing-block chain, and last the window. A scroller hides only what
+ *  scrollerClip says, and carries its `inner` box: what it shows is all that the boxes after it
+ *  can hide. A fixed box escapes the ancestors and ends at the window, which nothing scrolls.
+ *  Each says which axes it clips. */
 function clipBoxes(el) {
 	const found = [];
 	let position = null;
@@ -242,19 +264,24 @@ function clipBoxes(el) {
 		if (skipTo && node !== skipTo) continue;
 		skipTo = null;
 		const style = getComputedStyle(node);
-		if (SCROLLS.includes(style.overflowX) || SCROLLS.includes(style.overflowY)) break;
+		const scrolls = { x: SCROLLS.includes(style.overflowX), y: SCROLLS.includes(style.overflowY) };
 		const x = CLIPS.includes(style.overflowX);
 		const y = CLIPS.includes(style.overflowY);
 		// Overflow does nothing on an inline box.
-		if ((x || y) && style.display !== "inline") {
+		if ((x || y || scrolls.x || scrolls.y) && style.display !== "inline") {
 			const box = node.getBoundingClientRect();
 			const left = box.left + node.clientLeft;
 			const top = box.top + node.clientTop;
-			found.push({ node, style, x, y, left, top, right: left + node.clientWidth, bottom: top + node.clientHeight });
+			const inner = { left, top, right: left + node.clientWidth, bottom: top + node.clientHeight };
+			if (scrolls.x || scrolls.y) found.push({ node, style, inner, ...scrollerClip(inner, { left: node.scrollLeft, top: node.scrollTop }, scrolls) });
+			else found.push({ node, style, x, y, ...inner });
 		}
 		position = style.position;
 		if (position === "absolute") skipTo = node.offsetParent;
 	}
+	const view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+	const page = position === "fixed" ? { fixed: true, x: true, y: true, ...view } : scrollerClip(view, { left: scrollX, top: scrollY }, { x: true, y: true });
+	found.push({ node: document.documentElement, style: getComputedStyle(document.documentElement), window: true, inner: view, ...page });
 	return found;
 }
 
@@ -266,19 +293,22 @@ function clipBoxes(el) {
  */
 function hiddens() {
 	const found = [];
+	// A menu follows its button, so once the screen is scrolled it may leave the window with it.
+	const scrolled = (mainScroller()?.scrollTop ?? 0) > 0;
 	for (const el of document.body.querySelectorAll("*")) {
 		if (el.closest("svg, .katex, [aria-hidden=true]") || el.matches(PICTURES) || !shown(el)) continue;
 		const control = el.matches(CONTROLS);
-		const boxes = ownBoxes(el);
-		if (boxes.length === 0) continue;
+		let boxes = ownBoxes(el);
 		for (const clip of clipBoxes(el)) {
-			if (clip.right - clip.left <= SLACK || clip.bottom - clip.top <= SLACK) break;
+			if (boxes.length === 0 || clip.right - clip.left <= SLACK || clip.bottom - clip.top <= SLACK) break;
 			// A control's own overflow clips its label, not the control.
-			if (control && clip.node === el) continue;
+			if ((control && clip.node === el) || (clip.fixed && scrolled)) continue;
 			const axes = { ...clip, x: clip.x && clip.style.textOverflow !== "ellipsis", y: clip.y && !(Number(clip.style.webkitLineClamp) > 0) };
-			if (!boxes.some((box) => outside(box, axes))) continue;
-			found.push(finding("hidden", [el, clip.node], `${label(el)} lies outside ${clip.node === el ? "its own box" : label(clip.node)}`));
-			break;
+			if (boxes.some((box) => outside(box, axes))) {
+				found.push(finding("hidden", [el, clip.node], `${label(el)} lies outside ${clip.window ? "the window" : clip.node === el ? "its own box" : label(clip.node)}`));
+				break;
+			}
+			if (clip.inner) boxes = boxes.map((box) => meet(box, clip.inner)).filter(Boolean);
 		}
 	}
 	return found;
@@ -304,7 +334,9 @@ function cutOffs() {
 		const texts = [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.data.trim());
 		// Text for screen readers only is clipped to nothing on purpose.
 		if (texts.length === 0 || el.closest("svg, .katex") || !shown(el) || !visiblePart(el, el.getBoundingClientRect())) continue;
-		const clipping = clipBoxes(el).filter((clip) => clip.y);
+		// Up to the first scroller: under its edge a line is scrolled, not cut.
+		const boxes = clipBoxes(el);
+		const clipping = boxes.slice(0, boxes.findIndex((clip) => clip.inner)).filter((clip) => clip.y);
 		if (clipping.length === 0) continue;
 		const style = getComputedStyle(el);
 		const range = document.createRange();
@@ -410,9 +442,71 @@ export function scrollMain(top) {
 	return el.scrollTop !== before;
 }
 
+/** Whether the space between two neighbouring sheets breaks the shared gap: it is not the gap
+ *  (give or take rounding) and is under twice the gap, as wider space means the two are not
+ *  neighbours but sit in columns that end at different heights. */
+export function offGap(space, gap) {
+	return space < 2 * gap && Math.abs(space - gap) > 1;
+}
+
+/** A box that floats over the page (a pop-up, a pane on the Graph picture), up to the page's
+ *  column. */
+function floats(el) {
+	for (let node = el; node && !node.classList.contains("lh-page"); node = node.parentElement) {
+		if (["absolute", "fixed"].includes(getComputedStyle(node).position)) return true;
+	}
+	return false;
+}
+
+/** Whether a box's sides match none of the allowed insets; all sides must match the same one. */
+export function offInset(sides, insets) {
+	return !insets.some((inset) => sides.every((side) => Math.abs(side - inset) <= 0.5));
+}
+
+function spacings() {
+	const found = [];
+	const root = getComputedStyle(document.documentElement);
+	const inset = parseFloat(root.getPropertyValue("--lh-inset"));
+	const gap = parseFloat(root.getPropertyValue("--lh-gap"));
+	for (const card of document.querySelectorAll(".lh-page .lh-card")) {
+		if (!shown(card)) continue;
+		const style = getComputedStyle(card);
+		const sides = { left: style.paddingLeft, right: style.paddingRight, bottom: style.paddingBottom };
+		const off = Object.entries(sides).filter(([, side]) => offInset([parseFloat(side)], [inset]));
+		if (off.length > 0) found.push(finding("spacing", [card], `${label(card)} is a card inset ${off.map(([name, side]) => `${side} on the ${name}`).join(", ")}; every card is inset ${inset}px (--lh-inset)`));
+	}
+	const reading = ["--lh-reading-inset", "--lh-reading-inset-narrow"].map((name) => parseFloat(root.getPropertyValue(name)));
+	for (const surface of document.querySelectorAll(".lh-page .lh-reading")) {
+		if (!shown(surface)) continue;
+		const style = getComputedStyle(surface);
+		const sides = [style.paddingLeft, style.paddingRight].map(parseFloat);
+		if (offInset(sides, reading)) found.push(finding("spacing", [surface], `${label(surface)} is a reading surface inset ${sides[0]}px on the left, ${sides[1]}px on the right; every reading surface is inset ${reading[0]}px (--lh-reading-inset), or ${reading[1]}px in a narrow column (--lh-reading-inset-narrow)`));
+	}
+	const sheets = [...document.querySelectorAll(".lh-page .lh-sheet")].filter((el) => shown(el) && !el.parentElement.closest(".lh-sheet, [role=dialog], [role=menu]") && !floats(el));
+	for (const a of sheets) {
+		const ab = a.getBoundingClientRect();
+		let right = null;
+		let below = null;
+		for (const b of sheets) {
+			// Only sheets in one column: a pinned bar (the lesson's step line) has the page scroll under it.
+			if (a === b || a.closest(".lh-page") !== b.closest(".lh-page")) continue;
+			const bb = b.getBoundingClientRect();
+			if (Math.min(ab.bottom, bb.bottom) - Math.max(ab.top, bb.top) > 4 && bb.left >= ab.right - 1 && (!right || bb.left < right.box.left)) right = { el: b, box: bb };
+			if (Math.min(ab.right, bb.right) - Math.max(ab.left, bb.left) > 4 && bb.top >= ab.bottom - 1 && (!below || bb.top < below.box.top)) below = { el: b, box: bb };
+		}
+		const apart = (b, space, way) => `${label(a)} and ${label(b)} are ${Math.round(space)}px apart ${way}; neighbouring cards are ${gap}px apart (--lh-gap)`;
+		if (right && offGap(right.box.left - ab.right, gap)) found.push(finding("spacing", [a, right.el], apart(right.el, right.box.left - ab.right, "side by side")));
+		if (below && offGap(below.box.top - ab.bottom, gap)) found.push(finding("spacing", [a, below.el], apart(below.el, below.box.top - ab.bottom, "one above the other")));
+	}
+	for (const title of document.querySelectorAll(".lh-page h1")) {
+		if (shown(title) && !title.closest(".sr-only") && !title.classList.contains("sr-only") && !title.classList.contains("lh-page-title")) found.push(finding("spacing", [title], `${label(title)} is a page's h1 without the .lh-page-title class, so it is not the shared title size`));
+	}
+	return found;
+}
+
 /** Every finding on the page as it is now, each once. */
 export function checkPage() {
-	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs()];
+	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs(), ...spacings()];
 	const seen = new Set();
 	return all.filter((f) => !seen.has(f.key) && seen.add(f.key));
 }

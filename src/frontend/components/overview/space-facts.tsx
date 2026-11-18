@@ -19,13 +19,13 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 	// Studied: every square that isn't dim, so the count matches the grid.
 	const studied = cells.filter((c) => c !== UNSTUDIED_CELL).length;
 	const total = cells.length;
-	const name = (
-		<>
-			Facts <span className="font-count text-base text-ink-2">{`${studied} of ${total} studied`}</span>
-		</>
-	);
 	return (
-		<Pane name={total > 0 ? name : "Facts"} data-testid="space-facts" className="[&>h2]:p-0 [&>h2]:pb-3 px-5 pt-4 pb-4">
+		<Pane data-testid="space-facts" className="lh-card">
+			<div className="lh-card-head">
+				<h2 className="lh-card-title">
+					Facts{total > 0 && <span className="font-count text-base whitespace-nowrap text-ink-2">{` ${studied} of ${total} studied`}</span>}
+				</h2>
+			</div>
 			{progress.files.length === 0 ? (
 				<div className="flex flex-col items-start gap-3">
 					<p className="text-[15px] text-ink-2">No study files yet.</p>
@@ -41,7 +41,7 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 						{cells.map((color, i) => (
 							<span
 								key={i}
-								className={color === UNSTUDIED_CELL ? "size-[13px]" : "lh-block-in size-[13px]"}
+								className={color === UNSTUDIED_CELL ? "size-3" : "lh-block-in size-3"}
 								style={{ background: color, "--lh-block-delay": `${Math.round((i * FILL_MS) / total)}ms` } as React.CSSProperties}
 							/>
 						))}

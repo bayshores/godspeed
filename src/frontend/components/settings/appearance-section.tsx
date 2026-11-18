@@ -1,7 +1,7 @@
 /**
  * Settings → Appearance:
- * background presets on top, the reading font and size on the left and a
- * live lesson preview on the right. The preview uses the real lesson styles,
+ * background presets on top, the reading font and the text size (the app's
+ * zoom, desktop app only) on the left and a live lesson preview on the right. The preview uses the real lesson styles,
  * so every saved change shows in it (and in the app behind the page).
  */
 
@@ -10,10 +10,10 @@ import type { AppearanceSettings } from "@/shared/core";
 import { MenuShell } from "@/frontend/components/menu-shell";
 import { inTerminal } from "@/frontend/components/focus-hygiene";
 import { cn } from "@/frontend/lib/utils";
-import { useAppearance } from "./appearance.tsx";
 import { BACKGROUND_PRESETS, PAPER, appearanceToWrite, derivedPalette, readableBackground } from "./appearance-model.ts";
 import { DEFAULT_READING_FONT, FontMenuList } from "./font-menu";
 import { Slider } from "./controls.tsx";
+import { ZOOM_STOPS, zoomFactor, zoomIndex, zoomLabel } from "./text-size-model.ts";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 
@@ -46,7 +46,6 @@ export function AppearanceSection({
 	/** PUT the whole appearance section; the provider re-applies on success. */
 	onSectionChange: (next: AppearanceSettings) => void;
 }) {
-	const { appearance: resolved } = useAppearance();
 	// Every write sends the section without the retired type fields.
 	const appearance = appearanceToWrite(stored);
 	const background = appearance.background ?? null;
@@ -54,9 +53,12 @@ export function AppearanceSection({
 	const isPreset = BACKGROUND_PRESETS.some((p) => p.color === background);
 
 	return (
-		<div className="flex flex-col gap-5">
-			<Pane data-testid="group-background" className="flex flex-col gap-3.5 px-6 py-[18px]">
-				<h2 className="text-xl leading-tight text-ink">Background</h2>
+		// Wide, the controls take the left half and the preview the right.
+		<div className="grid grid-cols-[340px_minmax(0,1fr)] items-start gap-(--lh-gap) [grid-template-areas:'bg_bg'_'font_preview'] @[1100px]/page:grid-cols-2 @[1100px]/page:[grid-template-areas:'bg_preview'_'font_preview']">
+			<Pane data-testid="group-background" className="lh-card [grid-area:bg]">
+				<div className="lh-card-head">
+					<h2 className="lh-card-title">Background</h2>
+				</div>
 				<div className="grid grid-cols-7 gap-2.5">
 					{BACKGROUND_PRESETS.map((preset) => (
 						<ThemeTile
@@ -85,33 +87,45 @@ export function AppearanceSection({
 				</div>
 			</Pane>
 
-			<div className="flex items-start gap-5">
-				<Pane className="flex w-[340px] shrink-0 flex-col gap-[18px] px-6 py-5">
-					<Control label="Reading font">
-						<FontPicker family={appearance.fontFamily ?? null} onPick={(family) => onSectionChange(composeFontFamily(appearance, family))} />
-					</Control>
+			<Pane className="lh-card w-[340px] gap-(--lh-gap) [grid-area:font]">
+				<Control label="Reading font">
+					<FontPicker family={appearance.fontFamily ?? null} onPick={(family) => onSectionChange(composeFontFamily(appearance, family))} />
+				</Control>
+				{typeof window !== "undefined" && window.lh?.setZoom && (
 					<Control label="Text size">
-						<Slider
-							value={resolved.proseFontSize}
-							min={12}
-							max={24}
-							ariaLabel="Text size"
-							testid="slider-text-size"
-							label={(v) => `${v} px`}
-							onCommit={(v) => onSectionChange({ ...appearance, proseFontSize: v })}
-						/>
+						<TextSize />
 					</Control>
-				</Pane>
-				<Preview />
-			</div>
+				)}
+			</Pane>
+			<Preview />
 		</div>
+	);
+}
+
+/** The app's zoom on its ladder; it follows ⌘+ and ⌘− too. */
+function TextSize() {
+	const [factor, setFactor] = useState(1);
+	useEffect(() => {
+		void window.lh?.getZoom?.().then(setFactor);
+		return window.lh?.onZoom?.(setFactor);
+	}, []);
+	return (
+		<Slider
+			value={zoomIndex(factor)}
+			min={0}
+			max={ZOOM_STOPS - 1}
+			ariaLabel="Text size"
+			testid="slider-text-size"
+			label={zoomLabel}
+			onCommit={(index) => void window.lh?.setZoom?.(zoomFactor(index))}
+		/>
 	);
 }
 
 function Control({ label, children }: { label: string; children: React.ReactNode }) {
 	return (
 		<div className="flex flex-col gap-2">
-			<p className="text-lg font-medium text-ink">{label}</p>
+			<p className="text-[17px] leading-snug text-ink">{label}</p>
 			{children}
 		</div>
 	);
@@ -153,8 +167,10 @@ function ColorInput({ label, value, onCommit }: { label: string; value: string; 
 /** The sample lesson, drawn with the real lesson styles. */
 function Preview() {
 	return (
-		<Pane data-testid="appearance-preview" className="flex min-w-0 flex-1 flex-col gap-3 px-7 py-5">
-			<h2 className="text-xl leading-tight text-ink">Preview</h2>
+		<Pane data-testid="appearance-preview" className="lh-card min-w-0 [grid-area:preview]">
+			<div className="lh-card-head">
+				<h2 className="lh-card-title">Preview</h2>
+			</div>
 			<div className="lh-prose flex flex-col gap-2.5">
 				<h4 className="text-[1.4em]">Why a derivative is a slope</h4>
 				<p>

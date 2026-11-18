@@ -4,9 +4,9 @@ Every new lesson is a study session (`kind: "study"` on the chat record). No pro
 
 Started from:
 
-- "Study something new" on a space's Lessons tab (study page, `/new`)
-- Start on a Today row, or Study on a deadline page
-- "study these N", "study <topic>" or "practice this fact" on Graph tab, or Study on Progress tab
+- "Study something new" on the Lessons sheet of a space's Progress page (study page, `/new`)
+- Start on Today's card, or Study on a deadline page
+- Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
 - "Go over it with the teacher" on a mock's results
 - Study on a space's path (§6.3)
 - "Start from facts" (chain table in select mode, `src/frontend/components/home/facts-picker.tsx`)
@@ -32,7 +32,15 @@ A typed subject (also MCP `start_lesson`) or a deadline with no space topics for
 
 The lesson keeps its own plan when files are added to the space later. A mock question gone over with no topic of its own is one weak topic (`FREE_TOPIC_ID`).
 
-A session started from a deadline records `deadlineId`. While the latest such session is unfinished, the deadline's Study button reopens it, and the button reads "Continue" instead of "Study" (`core::study::continue_study`, `studyLabel`). Where several deadlines' buttons sit together (the Study page), each names its deadline and an unfinished one adds its count ("Continue studying for Midterm, 1 of 4 topics"). The progress payload carries it as `continueStudy`. A deadline topic with a topic stop in a Study session on the learner's day carries `finishedToday: true` in the progress payload. The plan (`core::study::deadline_plan`, `deadline-plan.ts`) never puts such a topic on today: it moves to tomorrow, or out of the plan when tomorrow is the due day. When that empties today, Today has nothing planned and the deadline's Study button takes all its topics.
+A Study session started from a deadline records `deadlineId` (a homework lesson records it too but is not a Study session). While the latest such session is unfinished, the deadline's Study button reopens it, and the button reads "Continue" instead of "Study" (`core::study::continue_study`, `studyLabel`). Where several deadlines' buttons sit together (the Study page), and on a homework's two keys, each names its deadline and an unfinished one adds its count ("Continue studying for Midterm, 1 of 4 topics"). The progress payload carries it as `continueStudy`. A deadline topic with a topic stop in a Study session on the learner's day carries `finishedToday: true` in the progress payload. The plan (`core::study::deadline_plan`, `deadline-plan.ts`) never puts such a topic on today: it moves to tomorrow, or out of the plan when tomorrow is the due day. When that empties today, Today has nothing planned and the deadline's Study button takes all its topics.
+
+### Unfinished lessons
+
+Each lesson row in the progress payload carries `step` (`{ done, total }`, the number the lesson's step bar shows, only when the lesson has a plan), `unfinished` (set only when true) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its side column, the finished ones in its Lessons sheet, never both) and the Study page's Continue row both read it. Of the lessons started from one deadline, only the latest can be unfinished. A lesson is unfinished when:
+
+1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
+2. It has a plan that has not reached its end, and either its count has not reached the last step or a stop is left to go on from.
+3. It has no plan and a question or problem waits for the learner, or nothing has been answered yet.
 
 ### The study agent
 
@@ -43,7 +51,7 @@ The teacher's prompt and tools, without the planning part (`teacher/10-planning.
 - `plot`, in multiple-choice lessons
 - practice hint rules (`prompts/practice/20-hints.md`) and `prompts/study/`
 
-A posed problem ends the turn. `practice-next` and `problem-dismissed` mark moving on or skipping. In homework, `teach-me` marks the learner asking for the open problem's method; it closes nothing. A study session is extracted into the graph. A problem solved with hints counts as an answer worth 0.6 of a right one (`HINTED_WEIGHT`), so alone it reads shaky, and counts print it apart: "1 of 2 right, 1 solved with hints". An answer whose facts are in no topic (none extracted yet, or new ones still in Ungrouped) counts once for its question's `nodeId` when that is one of the space's topics (`core::study::derive_progress`), so a topic studied today is not untested while its facts are being saved.
+A posed problem ends the turn. `practice-next` and `problem-dismissed` mark moving on or skipping. In homework, a `practice-next` with a `number` is a pick from the problem list. Lessons from 0.6.74 may hold `teach-me` markers; they still count as the learner's input and read as his line "Teach me this". A study session is extracted into the graph. A problem solved with hints counts as an answer worth 0.6 of a right one (`HINTED_WEIGHT`), so alone it reads shaky, and counts print it apart: "1 of 2 right, 1 solved with hints". An answer whose facts are in no topic (none extracted yet, or new ones still in Ungrouped) counts once for its question's `nodeId` when that is one of the space's topics (`core::study::derive_progress`), so a topic studied today is not untested while its facts are being saved.
 
 ### Questions from earlier
 
@@ -141,15 +149,15 @@ Allowed while a turn runs; never answer 409.
 
 A homework session (`kind: "homework"`, `deadlineId` required) works on one homework or project deadline's problems.
 
-- "Work on <name>" on deadline page or "Work on it" on its Today row starts one or reopens latest (`POST /api/chats` with `homework: true`, `create_homework` in `services::turns::homework`).
+- "Work on <name>" starts one or reopens the latest (`POST /api/chats` with `homework: true`, `create_homework` in `services::turns::homework`). It is the filled key of a homework's or project's two keys (`DeadlineKeys`, `src/frontend/components/deadline/deadline-keys.tsx`) on its deadline page's Problems sheet, the Graph's deadline card and Progress's next deadline (there, under the deadline's name, they leave the name out: "Study" and "Work on it"); the Study page adds it after the deadline's Study key, and Today's card says "Work on it" while it shows it. The grey key before it, "Study for <name>" ("Continue studying for <name>" while a Study session is unfinished), is the deadline's Study; it hides once the date has passed. A homework lesson is never the deadline's Study session (`lesson_readout`, `services::graph::progress`), so Study never reopens it.
 - It opens with space card and a `homework-context` marker: deadline, its assignment file (`assignmentFileId`), a track record line and problems posted before. The line sorts the deadline's topics with the Study rule (`deadline_topics_for`, `core::study::homework`): "Teach first" for untested topics and weak ones whose latest answer was wrong, "Open right away" for the rest. A deadline with no topics reads "none yet".
 - Homework agent (`agent::tools::homework`, prompt `prompts/homework/` plus practice hint rules) posts assignment's problems onto deadline with `post_problems`.
 - It opens one problem at a time with `problem`, which has no solution field: homework is hints only. `conclude` marks a problem done when learner's own work is right.
-- Before opening a problem whose idea is under Teach first (or in no topic), the teacher teaches its method once per lesson with a worked example on a different problem, then ends its turn without opening (`prompts/homework/00-base.md`).
-- With no problem open, nothing waiting, the teacher idle, at least one teacher reply and a problem not done, the foot of the lesson text shows the key "Start problem N" (`GoAheadKey`, the same key and slot as practice's "Next problem" and study's "Continue", where Stop and Thinking… show while the teacher works; none while a stop card is up). The Your turn column is not drawn when only that key waits. The key sends the `next` input, and the teacher opens the problem.
-- An open problem has "Teach me this", in the row under the work box beside "Add pictures or PDFs" and disabled while the teacher works. It sends the `teach` input. The server saves a `teach-me` marker (`new_teach_message`), and refuses the input outside homework or with no open problem. The problem stays open.
-- The open problem draws its parts other than the one the teacher marked at 60% opacity (`otherParts`, `src/frontend/components/lesson/problem-parts.ts`). The lesson head's file link reads "file.pdf, page N"; no line repeats the deadline name, problem number or file.
+- On a go-ahead for a problem whose idea is under Teach first (or in no topic), the teacher first teaches its method once per lesson with a worked example on a different problem, then opens the problem in the same reply (`prompts/homework/00-base.md`). Asked in the teacher's terminal ("teach me this first"), it teaches the open problem's method and leaves the problem open.
+- With no problem open, nothing waiting, the teacher idle, at least one teacher reply and a problem not done, the foot of the lesson text shows the key "Start problem N" (`GoAheadKey`, the same key and slot as practice's "Next problem" and study's "Continue", where Stop and Thinking… show while the teacher works; none while a stop card is up). The Your turn sheet is not drawn when only that key waits. The key sends the `next` input, and the teacher opens the problem.
+- Every problem in the plan row is a button (`homeworkRow`, `src/frontend/components/lesson/plan-row-model.ts`). A pick sends the `open` input with the problem's number, done or not; the lesson text shows "Start problem N" and a screen reader hears "Opening problem N". The server saves a `practice-next` marker with the number (`new_open_problem_message`) and refuses a number the deadline doesn't have, a pick while a question waits, and the problem already open. The teacher closes an open problem as moved on and opens the pick; a problem closed for a pick makes no long-problem stop (`picked_problem`, `core::study::homework`). A done problem opened again keeps its done mark and shows open with its check. The open problem's cell puts the cursor in the work box. While the teacher writes or a question waits, the other cells stay focusable and say why ("The teacher is writing.", "Waiting for Teacher" by the teacher's name, "Answer the question first.").
+- The open problem draws its parts other than the one the teacher marked at 60% opacity (`otherParts`, `src/frontend/components/lesson/problem-parts.ts`). In a problem taller than the window the page rests on the marked part when it sits deep in the problem, under the lesson text or beside it. The lesson head's file link reads "file.pdf, page N"; no line repeats the deadline name, problem number or file.
 - The top bar's pill has no Open button for the deadline whose lesson is the open page.
-- Plan row names every problem over its bar, a done one going back to its card (`homeworkProblems`, `src/shared/core/homework.ts`); Today row says "2 of 7 problems done". Above 12 problems or plan steps row shows numbers only, names on hover.
+- Plan row names every problem over its bar (`homeworkProblems`, `src/shared/core/homework.ts`) once unfolded; folded it says "Problem 2a" and its title with a problem open (no title when it is only the number), or "1 of 14 done" with none open. Today's card says "2 of 7 problems done".
 
 Homework is never extracted into the graph.

@@ -1,10 +1,12 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="godspeed" width="640">
+  <img src="docs/assets/banner.png" alt="godspeed, in alpha" width="640">
 </p>
 
 <h3 align="center">The AI agent you already use teaches you, and godspeed remembers where you got stuck.</h3>
 
-<p align="center">A free, open-source study app. It runs on the Claude or ChatGPT plan you already pay for, with no API keys. godspeed is in alpha. Things change fast between updates.</p>
+<p align="center">A free, open-source study app. It runs on the Claude or ChatGPT plan you already pay for, with no API keys.</p>
+
+<p align="center"><b>godspeed is in alpha. Things change fast between updates.</b></p>
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-c9c6bb?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
@@ -23,6 +25,7 @@
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest"><img src="https://img.shields.io/github/v/release/bayshores/godspeed?label=version&color=b85c57" alt="Latest version"></a>
+  <img src="https://img.shields.io/badge/stage-alpha-b85c57" alt="Stage: alpha">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b85c57" alt="License AGPL-3.0"></a>
   <a href="https://m8ven.ai/mcp/bayshores-godspeed-1epilf?s=readme"><img src="https://m8ven.ai/badge/mcp/bayshores-godspeed-1epilf" alt="M8ven Score"></a>
 </p>
@@ -57,7 +60,7 @@ Questions from older lessons come back when they're due, and godspeed asks and g
 | --- | --- |
 | Spaces | One for each thing you study, like a course, a certification or a language. Each has its own lessons, files, graph, deadlines and cheat sheets. |
 | Files | PDFs, Word and PowerPoint files, EPUB books, notes, code, transcripts and lecture recordings. Or link a folder, Google Drive works too. |
-| Deadlines | Exams, homework, quizzes, projects and interviews. Today shows the next one big, with a button to start studying for it. |
+| Deadlines | Exams, homework, quizzes, projects and interviews. Today shows the next one big, with a button to start studying for it, and the week ahead as seven day columns with a Later column after them. |
 | Paths | No syllabus? Tell your agent your goal, like "I want to become a backend developer", and it writes a path of topics in order. Study takes the next one you haven't got down yet. |
 | Knowledge graph | What you've learned, grouped into topics and colored by how often you get it right. |
 | Progress | How ready you are for each deadline, and whether your confidence matches your results. |

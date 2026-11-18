@@ -51,12 +51,17 @@ afterEach(() => {
 const settle = () => act(() => new Promise((r) => setTimeout(r, 20)));
 const q = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
 
-async function mounted(render: (root: ReturnType<typeof createRoot>) => Promise<void>, run: () => Promise<void>) {
+type Root = ReturnType<typeof createRoot>;
+const noEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
+
+/** Renders under the server's events, as the app does. */
+async function mounted(render: (root: Root) => Promise<void>, run: () => Promise<void>) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
+	const inEvents = { render: (node: React.ReactNode) => root.render(<ServerEventsProvider connect={noEvents as never}>{node}</ServerEventsProvider>), unmount: () => root.unmount() } as Root;
 	try {
-		await render(root);
+		await render(inEvents);
 		await settle();
 		await run();
 	} finally {
@@ -87,13 +92,11 @@ describe("Start Claude Code", () => {
 	it("in the desktop app, starts the teacher's terminal and shows its screen in the step until it connects", async () => {
 		const shell = fakeShell();
 		const page = (status: Access) => (
-			<ServerEventsProvider connect={(() => ({ onEvent() {}, onOpen() {}, close() {} })) as never}>
-				<TerminalsProvider status={status}>
-					<AgentLauncher />
-				</TerminalsProvider>
-			</ServerEventsProvider>
+			<TerminalsProvider status={status}>
+				<AgentLauncher />
+			</TerminalsProvider>
 		);
-		let root: ReturnType<typeof createRoot> | null = null;
+		let root: Root | null = null;
 		try {
 			await mounted(
 				async (r) => {
@@ -149,7 +152,7 @@ describe("Start with an agent outside godspeed connected", () => {
 					await settle();
 					assert.ok(posts.some((b) => b.includes('"setup"')), "the folder was set up");
 					assert.ok(!shell.calls.some((c) => c.startsWith("start")), "no second teacher");
-					assert.match(document.body.textContent!, /An agent outside godspeed is connected\. Close it first\./);
+					assert.match(document.body.textContent!, /The teacher is already running outside godspeed\. Close it there first\./);
 				},
 			);
 		} finally {
@@ -209,7 +212,7 @@ describe("Start lesson and a lesson's send", () => {
 				<Probe />
 			</TerminalsProvider>
 		);
-		let root: ReturnType<typeof createRoot> | null = null;
+		let root: Root | null = null;
 		try {
 			await mounted(
 				async (r) => {
@@ -347,13 +350,13 @@ describe("after godspeed's teacher ended, though the server still says connected
 			const facts = api!.facts.teacher;
 			return {
 				pill: pillWords(pillLine({ things: pillThings({ name: "Teacher", doing, agent, terminal: teacherTerminalState(facts), background: false, work: null, ready: [], due: null, lessonDeadline: null, offer: null }), notice: null, idle: idleWords({ name: "Teacher", agent, notices: 0, own: false }) })),
-				panel: agentLine(agent, doing),
-				tile: teacherTile(agent, doing, { outside: false, term: facts?.term.ended ? "ended" : null }).chip,
+				panel: agentLine(agent, "Teacher", doing),
+				tile: teacherTile(agent, doing, { outside: false, term: facts?.term.ended ? "ended" : null, teacher: "Teacher" }).chip,
 				lessonWaits: lessonAgentWaiting(agent),
 			};
 		};
 		const busy = { connected: true, teaching: true, name: "Claude Code", pendingWork: 1, pendingTurns: 1 };
-		let root: ReturnType<typeof createRoot> | null = null;
+		let root: Root | null = null;
 		try {
 			await mounted(
 				async (r) => {
@@ -364,7 +367,7 @@ describe("after godspeed's teacher ended, though the server still says connected
 					assert.deepEqual(words(), { pill: "Teacher, writing the lesson", panel: "Writing the lesson", tile: "Teaching", lessonWaits: false });
 					await act(async () => shell.push({ id: "t1", ended: { stopped: true, code: null }, prompt: null, url: false }));
 					await act(async () => root!.render(page(access(busy))));
-					assert.deepEqual(words(), { pill: "Waiting for your agent", panel: "Start your agent to begin.", tile: "Stopped", lessonWaits: true });
+					assert.deepEqual(words(), { pill: "Waiting for Teacher", panel: "Turn on Teacher to begin.", tile: "Stopped", lessonWaits: true });
 				},
 			);
 		} finally {
@@ -381,7 +384,7 @@ describe("the helper", () => {
 				<span />
 			</TerminalsProvider>
 		);
-		let root: ReturnType<typeof createRoot> | null = null;
+		let root: Root | null = null;
 		try {
 			await mounted(
 				async (r) => {

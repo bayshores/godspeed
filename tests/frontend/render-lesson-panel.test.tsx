@@ -1,6 +1,6 @@
 /**
- * The lesson's right column: Your turn in each of its states (with the
- * answer box and the question above it), when it shows, the box's Enter
+ * The lesson's turn sheet: Your turn in each of its states (with the
+ * answer box, its size, the question above it and the foot row), when it shows, the box's Enter
  * rules, the question's keys, folding and saved drafts, the read-first
  * reveal, the reading pane's waiting line and Stop, the practice
  * progress, and the view's message reuse.
@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { YourTurn } from "../../src/frontend/components/lesson/your-turn.tsx";
 import { stopCard } from "../../src/frontend/components/lesson/stop-card-model.ts";
-import { TeacherColumn, yourTurnShown } from "../../src/frontend/components/lesson/teacher-column.tsx";
+import { TurnSheet, yourTurnShown } from "../../src/frontend/components/lesson/turn-sheet.tsx";
 import type { QuestionHandle } from "../../src/frontend/components/question-dock.tsx";
 import { practiceProgress } from "../../src/frontend/components/lesson/practice-progress.ts";
 import { GoAheadKey } from "../../src/frontend/components/lesson/go-ahead-key.tsx";
@@ -75,6 +75,7 @@ const marco: TeacherApi = {
 	setLesson: () => {},
 	go: () => {},
 	offer: null,
+	held: false,
 	spaceNameOf: () => null,
 };
 const named = (node: React.ReactNode) => <TeacherContext.Provider value={marco}>{node}</TeacherContext.Provider>;
@@ -106,8 +107,10 @@ function turnProps(over: Partial<TurnProps> = {}): TurnProps {
 		value: "",
 		onChange: () => {},
 		onSend: () => {},
+		onHelpLine: () => {},
 		attachments,
 		questionRef: { current: null },
+		boxRef: { current: null },
 		stuck: null,
 		error: null,
 		...over,
@@ -177,18 +180,8 @@ describe("Your turn in each state", () => {
 		assert.equal(yourTurnShown({ pending: false, problem: false, stop: false, stuck: false, error: false, reviewRefused: false }), false);
 	});
 
-	it("a homework problem offers Teach me this while the teacher is idle, and the click asks for it", async () => {
-		const shown = html({ problem, onTeach: () => {} });
-		assert.match(shown, /data-testid="teach-me"[^>]*>Teach me this</);
-		assert.doesNotMatch(shown, /data-testid="teach-me"[^>]*disabled/);
-		assert.match(html({ problem, onTeach: () => {}, busy: true }), /data-testid="teach-me"[^>]*disabled/, "off while the teacher works");
-		assert.doesNotMatch(html({ problem }), /teach-me/, "practice and study problems have no onTeach");
-		assert.doesNotMatch(html({ onTeach: () => {} }), /teach-me/, "no problem open");
-		let taught = 0;
-		await mounted(turn({ problem, onTeach: () => taught++ }), async (host) => {
-			await click(host, "teach-me");
-			assert.equal(taught, 1);
-		});
+	it("an open problem's box has no Teach me this: he asks the teacher in its terminal", () => {
+		assert.doesNotMatch(html({ problem }), /teach-me|Teach me this/);
 	});
 
 	it("a waiting quiz question sits above the box, with no text box or submit of its own", () => {
@@ -196,7 +189,7 @@ describe("Your turn in each state", () => {
 		assert.match(out, /data-mode="question"/);
 		assert.match(out, /data-testid="question-dock"[\s\S]*Which planet is closest[\s\S]*data-testid="composer"/);
 		assert.match(out, /data-testid="question-submit"[^>]*disabled[^>]*>Submit answer</, "Submit waits for a pick");
-		assert.match(out, /Your reasoning/);
+		assert.match(out, /Your reasoning \(optional\)/);
 		assert.doesNotMatch(out, /composer-send|Ask Teacher|a question for/, "questions to the teacher go in the terminal");
 		assert.equal(out.split('data-testid="math-box"').length - 1, 1, "one writing box");
 		assert.equal(out.split("Submit answer").length - 1, 1, "one submit button");
@@ -218,15 +211,49 @@ describe("Your turn in each state", () => {
 		});
 	});
 
-	it("I don't know is an answer too", async () => {
+	it("Stuck? leads the foot row under the box while a question or a problem waits, never while reading first or at a stop", () => {
+		const keys = /data-testid="composer"[\s\S]*data-testid="turn-foot"[^>]*><div[^>]*><span[^>]*>Stuck\?<\/span>[\s\S]*?>I don(?:'|&#x27;)t know<[\s\S]*?>Give me a hint<[\s\S]*?>Explain it simpler</;
+		for (const over of [{ pending: quiz }, { pending: written }, { pending: choice }, { problem }]) assert.match(html(over), keys, JSON.stringify(Object.keys(over)));
+		const view = stopCard({ kind: "topic", at: "2026-11-18T21:48:00.000Z", nodeId: "reg", stopOf: "c1", next: "Cross-validation", activeMinutes: 48, keptGoing: false });
+		for (const over of [{}, { pending: check, revealPending: true }, { stop: { key: "c1", view, onAction: () => {} } }]) assert.doesNotMatch(html(over), /Stuck\?/);
+	});
+
+	it("I don't know answers the question in one click, with the box text as the thinking", async () => {
 		const answers: QuestionAnswerData[] = [];
-		await mounted(turn({ pending: quiz, onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
-			await click(host, "dont-know-option");
-			assert.equal(submitDisabled(host), false);
-			await click(host, "question-submit");
+		await mounted(turn({ pending: quiz, value: "no idea", onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
+			await click(host, "help-dont-know");
+			assert.equal(answers.length, 1);
 			assert.equal(answers[0]!.dontKnow, true);
-			assert.equal(answers[0]!.thinking, undefined, "an empty box adds no thinking");
+			assert.equal(answers[0]!.correct, false);
+			assert.equal(answers[0]!.thinking, "no idea");
 		});
+		await mounted(turn({ pending: written, onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
+			await click(host, "help-dont-know");
+			assert.equal(answers[1]!.text, "I don't know", "an ask has no gap to record, so it is answered in words");
+			assert.equal(answers[1]!.dontKnow, false);
+		});
+	});
+
+	it("the hint and simpler keys, and I don't know on a problem, send their words as a line to the teacher", async () => {
+		const lines: string[] = [];
+		const answers: QuestionAnswerData[] = [];
+		await mounted(turn({ pending: quiz, onHelpLine: (l) => lines.push(l), onSubmitAnswer: (a) => answers.push(a) }), async (host, show) => {
+			await click(host, "help-hint");
+			await click(host, "help-simpler");
+			await show(turn({ problem, onHelpLine: (l) => lines.push(l) }));
+			await click(host, "help-dont-know");
+		});
+		assert.deepEqual(lines, ["Give me a hint", "Explain it simpler", "I don't know"]);
+		assert.equal(answers.length, 0, "the question stays open");
+	});
+
+	it("while the teacher writes the keys wait, but I don't know still answers a question from earlier", () => {
+		const off = (out: string, id: string) => new RegExp(`data-testid="${id}"[^>]*disabled`).test(out);
+		const busy = html({ pending: quiz, busy: true });
+		assert.ok(off(busy, "help-dont-know") && off(busy, "help-hint") && off(busy, "help-simpler"));
+		const fromEarlier = html({ pending: { ...quiz, appPosed: { kind: "review" as const, ref: { chatId: "c_old", toolCallId: "rv1" } } }, busy: true });
+		assert.ok(!off(fromEarlier, "help-dont-know") && off(fromEarlier, "help-hint"));
+		assert.ok(!off(html({ pending: quiz }), "help-hint"));
 	});
 
 	it("a question answered in words: the box text is the answer", async () => {
@@ -234,7 +261,7 @@ describe("Your turn in each state", () => {
 		const out = html({ pending: written });
 		assert.match(out, /Your answer/);
 		assert.match(out, /data-testid="question-submit"[^>]*disabled/, "an empty box is no answer");
-		assert.doesNotMatch(out, /question-option|dont-know-option/);
+		assert.doesNotMatch(out, /question-option/);
 		await mounted(turn({ pending: written, value: "the steps shrink", onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
 			assert.equal(submitDisabled(host), false);
 			await click(host, "question-submit");
@@ -269,10 +296,10 @@ describe("Your turn in each state", () => {
 		const answers: QuestionAnswerData[] = [];
 		const props = (value: string) => turn({ pending: choice, value, onSubmitAnswer: (a) => answers.push(a) });
 		await mounted(props(""), async (host, show) => {
-			const placeholder = () => host.innerHTML.match(/Pick one above, or type your own answer|Your reasoning/)?.[0];
+			const placeholder = () => host.innerHTML.match(/Pick one above, or type your own answer|Your reasoning \(optional\)/)?.[0];
 			assert.equal(placeholder(), "Pick one above, or type your own answer");
 			await act(async () => optionNamed(host, "From an example").click());
-			assert.equal(placeholder(), "Your reasoning", "with a pick the text is reasoning");
+			assert.equal(placeholder(), "Your reasoning (optional)", "with a pick the text is reasoning");
 			await act(async () => optionNamed(host, "From an example").click());
 			assert.equal(placeholder(), "Pick one above, or type your own answer", "a second click clears the pick");
 			await show(props("Start from a picture"));
@@ -362,15 +389,16 @@ describe("Your turn in each state", () => {
 		assert.equal(activeProblemOf(concluded), null);
 	});
 
-	it("Skip question and Discard problem are the way out of each state", async () => {
-		const skip = /data-testid="skip-question"[^>]*>Skip question</;
+	it("Skip question and Discard problem are the way out of each state, at the end of the foot row under the box", async () => {
+		const skip = /data-testid="composer"[\s\S]*data-testid="turn-foot"[\s\S]*data-testid="skip-question"[^>]*>Skip question<\/button><\/div><\/div>$/;
 		assert.match(html({ pending: quiz }), skip);
 		assert.match(html({ pending: check, revealPending: true }), skip);
 		assert.match(html({ pending: { tool: "write_code", toolCallId: "w1", input: { question: "Write add.", language: "python" } } }), skip);
 		assert.match(html({ pending: written }), skip);
 		assert.match(html({ pending: quiz, busy: true }), skip, "Stop sits in the lesson text, not here");
-		assert.match(html({ problem, busy: true }), /data-testid="discard-problem"/);
+		assert.match(html({ problem, busy: true }), /data-testid="turn-foot"[\s\S]*data-testid="discard-problem"/);
 		assert.doesNotMatch(html({ pending: quiz, busy: true }), /stop-turn/);
+		assert.match(html({ pending: quiz }), /<h2[^>]*>Your turn<\/h2><div/, "the head is only the title");
 
 		const asked: string[] = [];
 		const handlers = { onSkipQuestion: () => asked.push("question"), onDiscardProblem: () => asked.push("problem") };
@@ -386,7 +414,7 @@ describe("Your turn in each state", () => {
 		let stopped = 0;
 		const stuck = { minutes: 7, label: "Stop and try again", onStop: () => stopped++ };
 		const out = html({ stuck });
-		assert.match(out, /data-testid="turn-stuck"[^>]*>Your agent took this 7 minutes ago and hasn(?:'|&#x27;)t answered\./);
+		assert.match(out, /data-testid="turn-stuck"[^>]*>Teacher took this 7 minutes ago and hasn(?:'|&#x27;)t answered\./);
 		assert.match(out, /data-testid="turn-stuck-stop"[^>]*>Stop and try again</);
 		assert.doesNotMatch(html(), /turn-stuck/);
 		await mounted(turn({ stuck }), async (host) => {
@@ -408,7 +436,7 @@ describe("Your turn in each state", () => {
 		});
 	});
 
-	it("takes pictures and PDFs: the tray above the field, the button in a row under the box", () => {
+	it("takes pictures and PDFs: the tray above the field, the button in the box's row of keys", () => {
 		const files = {
 			...attachments,
 			files: [
@@ -418,9 +446,10 @@ describe("Your turn in each state", () => {
 		};
 		const out = html({ problem, attachments: files });
 		assert.match(out, /data-testid="attachment-tray"[\s\S]*data-testid="draft-image"[\s\S]*data-testid="draft-pdf"[\s\S]*data-testid="math-box"/);
-		assert.match(out, /data-testid="composer"[\s\S]*data-testid="attach-button"[^>]*>[\s\S]*?Add pictures or PDFs</);
-		assert.equal(out.split('data-testid="attach-button"').length - 1, 1, "one attach button, outside the box");
-		assert.doesNotMatch(out.slice(out.indexOf('data-testid="composer"'), out.indexOf('data-testid="attach-button"')), /Add pictures or PDFs/);
+		assert.match(out, /class="lh-answer-lines[\s\S]*data-testid="math-box"[\s\S]*data-testid="attach-button"[^>]*>[\s\S]*?Add pictures or PDFs<\/button><button[^>]*data-testid="composer-send"/);
+		assert.equal(out.split('data-testid="attach-button"').length - 1, 1, "one attach button");
+		const ask = html({ pending: choice });
+		assert.match(ask, /class="lh-answer-line [\s\S]*data-testid="attach-button"[\s\S]*data-testid="question-submit"/, "beside Submit when the box is one line");
 		assert.match(out, /type="file"[^>]*accept="image\/png,image\/jpeg,image\/gif,image\/webp,application\/pdf"/);
 		assert.doesNotMatch(out, /data-testid="composer-send"[^>]*disabled=""/, "files alone can be sent");
 		assert.match(html({ problem, attachments: { ...attachments, error: "You can add up to 5 files to one message." } }), /data-testid="attachment-error"[^>]*>You can add up to 5 files to one message\.</);
@@ -462,7 +491,7 @@ describe("Enter in the box", () => {
 
 	it("Enter submits a picked answer and does nothing before one is picked", async () => {
 		const answers: QuestionAnswerData[] = [];
-		const label = "Your reasoning";
+		const label = "Your reasoning (optional)";
 		await mounted(turn({ pending: quiz, value: "because", onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
 			await act(async () => void enter(await mathBoxView(host, label)));
 			assert.equal(answers.length, 0);
@@ -497,14 +526,13 @@ function press(key: string) {
 }
 
 describe("the question's keys", () => {
-	it("number keys pick options, 0 is I don't know, arrows move confidence, Enter on a picked row submits", async () => {
+	it("number keys pick options, arrows move confidence, Enter on a picked row submits", async () => {
 		const answers: QuestionAnswerData[] = [];
 		await mounted(turn({ pending: quiz, onSubmitAnswer: (a) => answers.push(a) }), async (host) => {
 			await act(async () => press("2"));
 			assert.equal(options(host)[1]!.getAttribute("aria-checked"), "true", "2 picks the second row");
 			await act(async () => press("0"));
-			assert.equal(host.querySelector('[data-testid="dont-know-option"]')!.getAttribute("aria-pressed"), "true", "0 = I don't know");
-			assert.ok(options(host).every((r) => r.getAttribute("aria-checked") === "false"), "I don't know clears the pick");
+			assert.equal(options(host)[1]!.getAttribute("aria-checked"), "true", "0 does nothing");
 			await act(async () => press("1"));
 			assert.equal(options(host)[0]!.getAttribute("aria-checked"), "true");
 			await act(async () => press("9"));
@@ -530,7 +558,7 @@ describe("the question's keys", () => {
 		});
 	});
 
-	it("How sure shows only after a pick, as one line under I don't know, and comes into view", async () => {
+	it("How sure shows only after a pick, as one line under the answers, and comes into view", async () => {
 		await mounted(turn({ pending: quiz }), async (host) => {
 			assert.ok(host.querySelector('[data-testid="confidence-line"]') === null, "nothing before a pick");
 			scrolledTo.length = 0;
@@ -538,11 +566,13 @@ describe("the question's keys", () => {
 			const line = host.querySelector('[data-testid="confidence-line"]')!;
 			assert.ok(scrolledTo.includes(line));
 			assert.match(line.textContent ?? "", /^How sure are you\?/);
-			assert.ok(host.querySelector('[data-testid="dont-know-option"]')!.closest("[role]")!.nextElementSibling === line, "right under the answers");
+			assert.ok(options(host)[1]!.closest("[role=radiogroup]")!.nextElementSibling === line, "right under the answers");
 			assert.equal(line.querySelector('[data-testid="confidence-level-1"]')!.getAttribute("title"), "1, Guessing");
 			assert.equal(line.querySelector('[data-testid="confidence-level-5"]')!.getAttribute("title"), "5, Certain");
-			await click(host, "dont-know-option");
-			assert.ok(host.querySelector('[data-testid="confidence-line"]') === null, "never after I don't know");
+			assert.equal(line.textContent, "How sure are you?GuessingCertain", "the end words show at any width");
+			const group = line.querySelector('[role="radiogroup"]')!.parentElement!;
+			assert.equal(group.textContent, "GuessingCertain", "the end words and the squares are one group, so a narrow line wraps before it");
+			assert.ok(!line.className.includes("@container"));
 		});
 	});
 
@@ -556,7 +586,7 @@ describe("the question's keys", () => {
 });
 
 describe("writing folds the answer list", () => {
-	const label = "Your reasoning";
+	const label = "Your reasoning (optional)";
 	const focusBox = async (host: HTMLElement) => {
 		const content = (await mathBoxView(host, label)).contentDOM;
 		await act(async () => content.dispatchEvent(new dom.window.Event("focusin", { bubbles: true })));
@@ -596,15 +626,6 @@ describe("writing folds the answer list", () => {
 		});
 	});
 
-	it("I don't know folds with no How sure line", async () => {
-		await mounted(turn({ pending: quiz }), async (host) => {
-			await click(host, "dont-know-option");
-			await focusBox(host);
-			assert.match(host.querySelector('[data-testid="picked-row"]')!.textContent ?? "", /I don't know/);
-			assert.ok(host.querySelector('[data-testid="confidence-line"]') === null);
-		});
-	});
-
 	it("with nothing picked the list stays open", async () => {
 		await mounted(turn({ pending: quiz }), async (host) => {
 			await focusBox(host);
@@ -615,7 +636,7 @@ describe("writing folds the answer list", () => {
 });
 
 describe("saved drafts", () => {
-	const draft: QuestionFormDraft = { selection: { selected: new Set([0]), dontKnow: false }, confidenceIndex: 2 };
+	const draft: QuestionFormDraft = { selection: { selected: new Set([0]) }, confidenceIndex: 2 };
 
 	it("a question starts from the saved picks and confidence", async () => {
 		await mounted(turn({ pending: quiz, initialQuestionDraft: draft }), async (host) => {
@@ -631,24 +652,24 @@ describe("saved drafts", () => {
 		await mounted(turn({ pending: quiz, initialQuestionDraft: draft, onSaveQuestionDraft: (d) => saved.push(d) }), async (host) => {
 			await click(host, "confidence-level-5");
 			assert.equal(saved.at(-1)!.confidenceIndex, 4);
-			await click(host, "dont-know-option");
+			await act(async () => options(host)[0]!.click());
 			const last = saved.at(-1)!;
 			assert.deepEqual(Object.keys(last).sort(), ["confidenceIndex", "selection"]);
-			assert.equal(last.selection.dontKnow, true);
 			assert.equal(last.selection.selected.size, 0);
 			assert.equal(last.confidenceIndex, 4);
 		});
 	});
 });
 
-describe("the teacher column", () => {
-	const column = (over: Partial<React.ComponentProps<typeof TeacherColumn>> = {}) => (
-		<TeacherColumn {...turnProps(over)} spaceId={undefined} width={480} onWidth={() => {}} requiresReveal={false} onReveal={() => {}} {...over} />
+describe("the turn sheet", () => {
+	const column = (over: Partial<React.ComponentProps<typeof TurnSheet>> = {}) => (
+		<TurnSheet {...turnProps(over)} spaceId={undefined} requiresReveal={false} onReveal={() => {}} {...over} />
 	);
 
-	it("is Your turn alone: no head, no Terminal, Activity or Follow (the pill has them)", () => {
+	it("is Your turn alone: no head, no Terminal, Activity or Follow (the pill has them), and no drag handle", () => {
 		const out = renderToStaticMarkup(named(column({ pending: quiz })));
-		assert.match(out, /data-testid="teacher-column"[\s\S]*data-testid="your-turn"/);
+		assert.match(out, /data-testid="turn-sheet"[\s\S]*data-testid="your-turn"/);
+		assert.doesNotMatch(out, /separator|Resize/);
 		assert.doesNotMatch(out, /teacher-head|teacher-terminal-open|teacher-activity-open|follow-/);
 	});
 
@@ -699,7 +720,6 @@ describe("the reading pane", () => {
 		pageMarks: new Map(),
 		arrive: () => undefined,
 		onOpenPlan: () => {},
-		scrollContextRef: { current: null },
 		...over,
 	});
 	const pane = (over: Partial<React.ComponentProps<typeof ReadingPane>> = {}) => renderToStaticMarkup(<ReadingPane {...readingProps(over)} />);
@@ -740,7 +760,11 @@ describe("the reading pane", () => {
 		assert.doesNotMatch(out, /see what you already know/);
 	});
 
-	it("the learner's bubbles wear the lesson's space color, as the teacher column does, not the open space's", () => {
+	it("is as tall as its text: no scroller and no fade of its own, the page scrolls instead", () => {
+		assert.doesNotMatch(pane({ busy: false, status: "ready" }), /overflow|lh-scroll-fade|role="log"/);
+	});
+
+	it("the learner's bubbles wear the lesson's space color, as the turn sheet does, not the open space's", () => {
 		const spaces = [
 			{ id: "spc_open", name: "Open space", color: 3 },
 			{ id: "spc_lesson", name: "Lesson space", color: 5 },
@@ -759,7 +783,7 @@ describe("the reading pane", () => {
 		);
 		assert.match(bubble, /data-testid="user-message"[^>]*style="[^"]*var\(--lh-space-5\)/);
 		assert.doesNotMatch(bubble, /--lh-space-3/);
-		assert.match(inSpaces(named(<TeacherColumn {...turnProps()} spaceId="spc_lesson" width={480} onWidth={() => {}} requiresReveal={false} onReveal={() => {}} />)), /--lh-pale:[^"]*var\(--lh-space-5\)/);
+		assert.match(inSpaces(named(<TurnSheet {...turnProps()} spaceId="spc_lesson" requiresReveal={false} onReveal={() => {}} />)), /--lh-pale:[^"]*var\(--lh-space-5\)/);
 		assert.doesNotMatch(pane({ messages, busy: false, status: "ready" }), /data-testid="user-message"[^>]*style=/, "a lesson with no space keeps the plain bubble");
 	});
 });

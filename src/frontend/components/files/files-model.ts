@@ -26,8 +26,8 @@ export type FileState =
 /**
  * A row's state from its pipeline status and coverage:
  * - extracting → "Building facts"
- * - pending study file → "Waiting", or "No agent connected" when no
- *   agent is teaching (a space-info file has nothing to do)
+ * - pending study file → "Waiting" (a space-info file has nothing to do;
+ *   the space's work frame says when the teacher is off)
  * - failed → red label + Retry
  * - needs-whisper → "Needs a speech tool" + Retry, with the install command
  * - ready recording its lecture's transcript covers → "Uses its
@@ -37,12 +37,12 @@ export type FileState =
  *   progress payload has it)
  * - ready space info → nothing
  */
-export function fileState(file: SpaceFile, coverage: FileCoverage | undefined, agentTeaching: boolean): FileState {
+export function fileState(file: SpaceFile, coverage: FileCoverage | undefined): FileState {
 	switch (file.status) {
 		case "extracting":
 			return { kind: "building" };
 		case "pending":
-			return file.kind === "study" ? { kind: "waiting", label: agentTeaching ? "Waiting" : "No agent connected" } : { kind: "none" };
+			return file.kind === "study" ? { kind: "waiting", label: "Waiting" } : { kind: "none" };
 		case "failed":
 			return { kind: "failed", label: "Failed", ...(file.error ? { error: file.error } : {}) };
 		case "needs-whisper":
@@ -75,11 +75,6 @@ export function studiedFill(state: { facts: number; inLessons: number }): number
 /** A section's name. */
 export function kindTitle(kind: "study" | "info"): string {
 	return kind === "study" ? "Study material" : "Space info";
-}
-
-/** What each kind does, under its name (Add files and the drop targets). */
-export function kindNote(kind: "study" | "info"): string {
-	return kind === "study" ? "Turned into facts" : "Read by the teacher only";
 }
 
 /** What "Move to Space info" does to a study file's facts (null: not
@@ -149,10 +144,9 @@ export function confirmCopy(
 	}
 }
 
-/** A drop target's line while files from Finder are dragged over the page. */
-export function dropTitle(kind: "study" | "info", count: number): string {
-	const what = count > 0 ? plural(count, "file") : "files";
-	return `Add ${what} as ${kindTitle(kind).toLowerCase()}`;
+/** The page's line while files from Finder are dragged over it (count 0: not known yet). */
+export function dropTitle(count: number): string {
+	return `Drop to add ${count > 0 ? plural(count, "file") : "files"}`;
 }
 
 /** The groups narrowed to entries with a file whose name has `query`

@@ -40,9 +40,29 @@
    src/frontend/components/settings/appearance-model.ts (a test holds them
    equal). A background picked in Settings, Appearance is dark and moves
    every surface, text level and status color with it. Every text level is
-   at least 4.5:1. The interface is Zen Kaku Gothic New, reading text
-   Literata, dates and counts DotGothic16. */
+   at least 4.5:1. Interface and reading text are Literata, dates and
+   counts DotGothic16. */
 :root {
+	/* The widest every page's column gets, the lesson page's included, and its sides: 32px, or
+	   24px when the page's room (the window less the teacher's docked panel) is under 900. The
+	   clamp is that step at 900, so no page needs a container to measure its room. */
+	--lh-page-w: 1460px;
+	--lh-page-side: clamp(24px, (100vw - var(--lh-dock-push, 0px) - 899px) * 999, 32px);
+	/* One spacing for every page (docs/ui-rules.md): the top bar to a page's title, the title to
+	   what is under it, the gap between cards across and down (also a tab row to the first card),
+	   a card's inset, and the room under the last card. The title steps down with the sides. */
+	--lh-page-top: 40px;
+	--lh-head-gap: 32px;
+	--lh-gap: 24px;
+	--lh-inset: 24px;
+	--lh-page-end: 64px;
+	/* Lesson text and "Your turn" are read like a page of a book, so their sheets keep a wider
+	   margin than a card's inset: 56, or 28 in a column under 640 (.lh-reading). */
+	--lh-reading-inset: 56px;
+	--lh-reading-inset-narrow: 28px;
+	/* The longest line of a sentence or paragraph outside lesson text. */
+	--lh-measure: 75ch;
+	--lh-title: clamp(34px, (100vw - var(--lh-dock-push, 0px) - 899px) * 999, 44px);
 	color-scheme: light;
 	--radius: 2px;
 	--background: #c9c7bd;
@@ -204,15 +224,17 @@
 }
 
 @theme inline {
-	/* Fonts: the interface is Zen Kaku Gothic New, reading text Literata
-	   (the Appearance reading font overrides --font-prose at runtime),
-	   dates and counts DotGothic16 (font-count). All come from
-	   fonts/fonts.css. Code stays in the system's monospace. */
-	--font-ui: var(--font-zen), system-ui, sans-serif;
+	/* Fonts: interface and reading text are Literata, set apart by size,
+	   weight and color; the Appearance reading font overrides only
+	   --font-prose at runtime, so the interface stays Literata. Dates and
+	   counts are DotGothic16 (font-count). All come from fonts/fonts.css.
+	   Code stays in the system's monospace. --font-sans is the name
+	   plugins are given. */
+	--font-ui: var(--font-literata), Georgia, serif;
 	--font-prose: var(--font-literata), Georgia, serif;
 	--font-count: var(--font-dot), ui-monospace, monospace;
 	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-	--font-sans: var(--font-zen), system-ui, sans-serif;
+	--font-sans: var(--font-literata), Georgia, serif;
 	--text-xs: 12px;
 	--text-xs--line-height: 1.5;
 	--text-sm: 13px;
@@ -227,8 +249,7 @@
 	--text-2xl--line-height: 1.3;
 	--text-3xl: 34px;
 	--text-3xl--line-height: 1.2;
-	/* No heavy interface text: the interface font is loaded at regular and
-	   medium only, so every heavier rung draws as medium. */
+	/* No heavy interface text: every rung above medium draws as medium. */
 	--font-weight-semibold: 500;
 	--font-weight-bold: 500;
 	--font-weight-extrabold: 500;
@@ -386,6 +407,74 @@ body {
 	}
 }
 
+/* Every page's column, with the lesson page's edges at every width. */
+.lh-page {
+	width: 100%;
+	max-width: calc(var(--lh-page-w) + 2 * var(--lh-page-side));
+	margin-inline: auto;
+	padding-inline: var(--lh-page-side);
+}
+
+/* A page's head and its cards. A card is a sheet with the inset on its sides and bottom, a
+   40-point head line for its title and key (so titles in side-by-side cards line up), and 12
+   points from that line to its content. */
+@layer components {
+	.lh-page-title {
+		font-size: var(--lh-title);
+		line-height: 1.2;
+		color: var(--foreground);
+		overflow-wrap: break-word;
+	}
+	.lh-card {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		padding: 20px var(--lh-inset) var(--lh-inset);
+	}
+	.lh-card-head {
+		display: flex;
+		min-height: 40px;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px 16px;
+	}
+	.lh-card-title {
+		min-width: 0;
+		font-size: 20px;
+		line-height: 1.375;
+		color: var(--foreground);
+	}
+	/* A row of tabs on its 2-point line: a space's pages, Settings' sections. */
+	.lh-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: 6px;
+		box-shadow: inset 0 -2px 0 var(--border);
+	}
+	.lh-tab {
+		display: flex;
+		flex-shrink: 0;
+		align-items: baseline;
+		gap: 7px;
+		border-bottom: 2px solid transparent;
+		padding: 10px 14px;
+		font-size: 18px;
+		line-height: 28px;
+		white-space: nowrap;
+		color: var(--muted-foreground);
+	}
+	.lh-tab:hover,
+	.lh-tab[aria-current="page"],
+	.lh-tab[aria-current="true"] {
+		color: var(--foreground);
+	}
+	.lh-tab[aria-current="page"],
+	.lh-tab[aria-current="true"] {
+		border-bottom-color: var(--foreground);
+	}
+}
+
 /* A box is a sheet: a flat fill with pixel corners (two 4px steps) and a
    lip under it, no outline. A field is a well: a fill that differs from
    what it sits on, no outline. */
@@ -444,8 +533,8 @@ body {
 		background: var(--lh-key) padding-box;
 		font-family: var(--font-ui);
 		font-size: 15px;
-		font-weight: 400;
-		letter-spacing: 0.01em;
+		/* A touch above regular, so a legend holds its own on the key's grey face. */
+		font-weight: 450;
 		line-height: 1.4;
 		white-space: nowrap;
 		color: var(--foreground);
@@ -466,13 +555,14 @@ body {
 	.lh-btn-danger {
 		--lh-key: var(--color-ans-wrong);
 		--lh-key-hover: var(--color-ans-wrong-hover);
-		font-weight: 500;
+		font-weight: 560;
 		color: var(--background);
 	}
 	.lh-btn-main {
 		--lh-key: var(--lh-tint);
 		--lh-key-hover: color-mix(in srgb, var(--lh-tint) 88%, #fff);
-		font-weight: 500;
+		/* Light letters on a dark key read thinner than dark on light. */
+		font-weight: 560;
 		color: var(--background);
 	}
 	.lh-btn-quiet {
@@ -490,6 +580,13 @@ body {
 	.lh-btn-quiet:has(~ .lh-btn:not(.lh-btn-quiet)) {
 		--lh-lip: 4px;
 		border-bottom-color: transparent;
+	}
+	/* A small key: one that sits in a line of text or a card's corner. */
+	.lh-btn-small {
+		gap: 6px;
+		height: 30px;
+		padding: 0 10px;
+		font-size: 14px;
 	}
 	/* A button on the dark bar of a lesson or a cheat sheet. */
 	.lh-btn-bar {
@@ -541,67 +638,66 @@ body {
 	background-size: 16px 16px;
 }
 
-/* The lesson under its bar: the reading sheet, the cheat sheet when open,
-   and the teacher column at its saved width. Stacked in a narrow window,
-   where the teacher side is as tall as what it holds. */
+/* The lesson under its bar: the page (the step line over one scrolling column, LessonScroll)
+   and, when docked, the cheat sheet beside it at the width the learner dragged it. */
 .lh-lesson-body {
 	display: grid;
-	grid-template: "reading teacher" minmax(0, 1fr) / minmax(420px, 1fr) minmax(340px, var(--lh-turn-w));
-	gap: 24px;
-	padding: 24px 32px 28px;
+	grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr);
 }
 .lh-lesson-body[data-dock] {
-	grid-template: "reading dock teacher" minmax(0, 1fr) / minmax(280px, 1fr) auto minmax(340px, var(--lh-turn-w));
+	grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) auto;
 }
-/* Nothing waits for the learner: no right column, and the reading sheet sits centered at the
-   reading text's width (the cheat sheet, when docked, stays beside it). */
-.lh-lesson-body[data-solo] {
-	grid-template: "reading" minmax(0, 1fr) / minmax(0, 872px);
-	justify-content: center;
-}
-@container lesson (min-width: 1000px) {
-	.lh-lesson-body[data-solo][data-dock] {
-		grid-template: "reading dock" minmax(0, 1fr) / minmax(280px, 1fr) auto;
-	}
-}
-/* The docked cheat sheet is as wide as the learner dragged it. */
 .lh-sheet-dock {
 	width: var(--lh-dock-w);
 }
 @container lesson (max-width: 999px) {
 	.lh-lesson-body[data-dock] {
-		grid-template: "reading dock" minmax(0, 1fr) "teacher teacher" fit-content(70%) / minmax(0, 1fr) minmax(0, 300px);
-		gap: 16px;
-		padding: 16px;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
 	}
 	.lh-lesson-body[data-dock] .lh-sheet-dock {
 		width: 100%;
 	}
-	.lh-lesson-body[data-dock] .lh-teacher-resize,
 	.lh-lesson-body[data-dock] .lh-dock-resize {
 		display: none;
 	}
 }
-@container lesson (max-width: 899px) {
-	.lh-lesson-body:not([data-dock]) {
-		grid-template: "reading" minmax(0, 1fr) "teacher" fit-content(70%) / minmax(0, 1fr);
-		gap: 16px;
-		padding: 16px;
-	}
-	.lh-teacher-resize {
-		display: none;
+
+/* The lesson text and "Your turn" side by side (LessonScroll), measured on the page's room:
+   the pair is the page's column, and "Your turn" is 688 where there is room, giving way first
+   down to 560 so the text keeps at least 632 and is never narrower. */
+.lh-lesson-room {
+	--lh-pair: min(100cqw - 2 * var(--lh-page-side), var(--lh-page-w));
+	--lh-turn: clamp(560px, min((var(--lh-pair) - var(--lh-gap)) / 2, var(--lh-pair) - var(--lh-gap) - 632px), 688px);
+}
+
+/* A reading surface: the lesson text's sheet and "Your turn". */
+.lh-reading {
+	padding: 40px var(--lh-reading-inset);
+}
+@container column (width < 640px) {
+	.lh-reading {
+		padding: 28px var(--lh-reading-inset-narrow) 32px;
 	}
 }
 
-/* A conversation too short to hold the key that jumps to its end shows no key:
-   the key would cover all of it. */
-.lh-log {
-	container: lh-log / size;
+/* The answer box is as tall as its text, up to five lines, then scrolls. One line is as tall
+   as a key; three lines when the text is the answer or the work. */
+:is(.lh-answer-line, .lh-answer-lines) .cm-editor {
+	height: auto;
 }
-@container lh-log (max-height: 95px) {
-	.lh-log-jump {
-		display: none;
-	}
+.lh-answer-line .cm-editor .cm-content,
+.lh-answer-line [data-testid="math-box"] > div[aria-hidden] {
+	padding-block: 8px;
+}
+.lh-answer-line .cm-editor .cm-scroller {
+	max-height: 136px;
+}
+.lh-answer-lines .cm-editor .cm-scroller {
+	max-height: 144px;
+}
+.lh-answer-lines .cm-editor .cm-content,
+.lh-answer-lines [data-testid="math-box"] > div[aria-hidden] {
+	min-height: 96px;
 }
 
 /* The block cursor at the end of the text the teacher is writing. */
@@ -1377,16 +1473,6 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	}
 }
 
-/* A scrolling column fades out at an edge while more sits past it, so a
-   cut-off list reads as cut off. useScrollFade sets the two lengths from
-   the scroll position, because WebKit mispaints a scroll-driven animation
-   here (a fade with nothing to scroll, no fade where text is cut). */
-.lh-scroll-fade {
-	--lh-fade-top: 0px;
-	--lh-fade-bottom: 0px;
-	mask-image: linear-gradient(transparent, #000 var(--lh-fade-top), #000 calc(100% - var(--lh-fade-bottom)), transparent);
-}
-
 /* Space cover ink: the studied part of a space's signature, masked with a
    soft edge at --ink. A registered property so the edge can ease: it
    fills in from the left when the page opens, and moves when progress
@@ -1491,6 +1577,20 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	animation: lh-appear 1ms steps(1, end) var(--lh-block-delay, 0ms) backwards;
 }
 
+/* The Graph picture's reveal: each cluster and its name ink in at --lh-at,
+   each faint line draws in from its start once both its ends are in. */
+.lh-reveal {
+	animation: lh-fade-in 200ms var(--lh-ease-out) var(--lh-at, 0ms) backwards;
+}
+@keyframes lh-draw-line {
+	from {
+		stroke-dashoffset: 1;
+	}
+}
+.lh-reveal-line {
+	stroke-dasharray: 1 1;
+	animation: lh-draw-line 240ms var(--lh-ease-out) var(--lh-at, 0ms) backwards;
+}
 @keyframes lh-flash {
 	0%,
 	37% {
@@ -1519,6 +1619,8 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 @media (prefers-reduced-motion: reduce) {
 	.lh-block-in,
+	.lh-reveal,
+	.lh-reveal-line,
 	.lh-flash-right [data-testid="answered-card"],
 	.lh-flash-wrong [data-testid="answered-card"],
 	.lh-streaming > :is(p, h1, h2, h3, h4, blockquote):last-child::after,

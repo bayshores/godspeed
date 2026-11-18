@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent } from "../../scripts/layout.mjs";
-import { cross, cutOf, inkOf, lineBox, meet, outside, probes, sticksOut } from "../../scripts/layout-page.mjs";
+import { cross, cutOf, inkOf, lineBox, meet, offGap, offInset, outside, probes, scrollerClip, sticksOut } from "../../scripts/layout-page.mjs";
 import { workOf } from "../../scripts/layout-seed.mjs";
 import { SCREENS } from "../../scripts/layout-screens.mjs";
 
@@ -37,6 +37,23 @@ describe("the page check's boxes", () => {
 	});
 });
 
+describe("spacing", () => {
+	it("a gap between neighbouring sheets is off when it is not the shared one, and far apart is not neighbours", () => {
+		assert.ok(!offGap(24, 24));
+		assert.ok(!offGap(24.6, 24), "rounding");
+		assert.ok(offGap(22, 24));
+		assert.ok(offGap(32, 24));
+		assert.ok(!offGap(48, 24), "columns that end at different heights");
+	});
+
+	it("a box's sides are off unless all of them match one of the allowed insets", () => {
+		assert.ok(!offInset([24, 24, 24.4], [24]));
+		assert.ok(offInset([24, 20, 24], [24]));
+		assert.ok(!offInset([28, 28], [56, 28]), "a reading surface in a narrow column");
+		assert.ok(offInset([56, 28], [56, 28]), "both sides take the same step");
+	});
+});
+
 describe("covered", () => {
 	it("tests nine points inside a box, 3 pixels in from its sides", () => {
 		const points = probes(box(0, 0, 100, 40));
@@ -63,10 +80,25 @@ describe("hidden", () => {
 		assert.ok(!outside(box(150, 10, 400, 30), card), "sideways is not clipped here");
 		assert.ok(outside(box(150, 10, 400, 30), { ...card, x: true }));
 	});
+
+	it("a scroller hides for good only what lies before its start", () => {
+		const page = scrollerClip(box(170, 100, 800, 700), { left: 0, top: 0 }, { x: true, y: true });
+		assert.ok(outside(box(20, 150, 460, 400), page), "a pop-up that starts left of the page");
+		assert.ok(!outside(box(200, 900, 400, 930), page), "a row below the fold is scrolled to");
+		assert.ok(!outside(box(700, 150, 1100, 180), page), "so is one past the right edge");
+		const scrolled = scrollerClip(box(170, 100, 800, 700), { left: 0, top: 300 }, { x: true, y: true });
+		assert.ok(!outside(box(200, -150, 400, -120), scrolled), "a row scrolled away above comes back");
+	});
+
+	it("a scroller that only clips sideways hides both sides", () => {
+		const column = scrollerClip(box(170, 100, 800, 700), { left: 0, top: 0 }, { x: false, y: true });
+		assert.ok(outside(box(700, 150, 1100, 180), column), "past the right edge");
+		assert.ok(!outside(box(200, 900, 400, 930), column), "below the fold is scrolled to");
+	});
 });
 
 describe("cut-off letters", () => {
-	// The space title as measured in the real window: 38 px Zen Kaku Gothic New in a 46 px box.
+	// A 38 px space title in a 46 px box, with the metrics a real window gives such a title.
 	const metrics = { fontBoundingBoxAscent: 44, actualBoundingBoxAscent: 27.4, actualBoundingBoxDescent: 8.2 };
 	const text = box(0, 92.5, 200, 147.5);
 

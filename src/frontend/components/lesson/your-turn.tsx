@@ -1,14 +1,14 @@
 import { useRef, useState, type RefObject } from "react";
 import { useEnterSubmits } from "@/frontend/components/enter-submits";
 import { QuestionDock, type QuestionDockProps, type QuestionHandle } from "@/frontend/components/question-dock";
-import { type findPendingToolCall, type QuestionAnswerData, type QuestionFormDraft } from "@/shared/core";
-import { AttachButton, type AttachmentDraft } from "./attachment-tray";
+import { DEFAULT_TEACHER_NAME, DONT_KNOW, type findPendingToolCall, type QuestionAnswerData, type QuestionFormDraft } from "@/shared/core";
+import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import type { AttachmentDraft } from "./attachment-tray";
 import { LessonBox } from "./lesson-box";
-import { lessonBox, questionTurn, type BoxAction, type BoxView } from "./lesson-box-model";
+import { HELP_LINES, lessonBox, questionTurn, type BoxAction, type BoxView } from "./lesson-box-model";
 import { OpenProblemPane } from "./open-problem-pane";
 import { StopCard } from "./stop-card";
 import type { StopAction, StopCardView } from "./stop-card-model";
-import { useScrollFade } from "./use-scroll-fade";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
 
@@ -26,8 +26,8 @@ export interface YourTurnProps {
 	problem: { toolCallId: string; statement: string; line: string | null; part: string | null } | null;
 	/** Opens the discard confirm for the open problem. */
 	onDiscardProblem: () => void;
-	/** "Teach me this" on the open problem; homework only. */
-	onTeach?: () => void;
+	/** The answer box, for the problem row to bring him back to his work. */
+	boxRef: RefObject<{ focus(): void } | null>;
 	/** A place to stop he has not kept going from, keyed by the call that
 	 *  made it. */
 	stop: { key: string; view: StopCardView; onAction: (action: StopAction) => void } | null;
@@ -37,6 +37,8 @@ export interface YourTurnProps {
 	onChange: (v: string) => void;
 	/** Sends the problem's work in the box. */
 	onSend: () => void;
+	/** Sends a "Stuck?" key's words, as a line typed in the teacher's terminal. */
+	onHelpLine: (line: string) => void;
 	attachments: AttachmentDraft;
 	/** The waiting question, for the lesson to read what is picked so far. */
 	questionRef: RefObject<QuestionHandle | null>;
@@ -46,21 +48,25 @@ export interface YourTurnProps {
 	error: { text: string; detail: string; onRetry: () => void } | null;
 }
 
+const HELP_KEY = "lh-btn lh-btn-small";
+
 const EXIT: Record<BoxView["exit"], { label: string; testId: string }> = {
 	skip: { label: "Skip question", testId: "skip-question" },
 	discard: { label: "Discard problem", testId: "discard-problem" },
 };
 
 /**
- * YOUR TURN, the lesson's right column, shown only while something waits
- * for the learner (yourTurnShown). It holds one of:
+ * YOUR TURN, the sheet under the lesson's text, shown only while something
+ * waits for the learner (yourTurnShown). It holds one of:
  * - a check waiting behind "Check your understanding" (the learner reads
  *   first and can note thoughts in the box);
  * - a waiting question (QuestionDock) and the answer box;
  * - the open problem, worked on in the box;
  * - a place to stop (the stop card);
- * The button beside "Your turn" is the way out of that state. Talking to
- * the teacher happens in its terminal.
+ * Its foot row holds the "Stuck?" keys, which ask for help in one click,
+ * and at its right end the way out of that state. Talking to the teacher
+ * happens in its terminal. The sheet is as tall as all of it; the page
+ * scrolls (LessonScroll).
  */
 export function YourTurn({
 	pending,
@@ -73,12 +79,13 @@ export function YourTurn({
 	reviewRefused,
 	problem,
 	onDiscardProblem,
-	onTeach,
+	boxRef,
 	stop,
 	busy,
 	value,
 	onChange,
 	onSend,
+	onHelpLine,
 	attachments,
 	questionRef,
 	stuck,
@@ -90,7 +97,7 @@ export function YourTurn({
 }) {
 	// Whether the question above the box has an answer picked.
 	const [picked, setPicked] = useState(false);
-	const boxRef = useRef<{ focus(): void }>(null);
+	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 
 	const turn = revealPending ? ({ kind: "read-first" } as const) : pending ? questionTurn(pending.tool, pending.input, picked, pending.appPosed?.kind) : problem ? ({ kind: "problem" } as const) : null;
 	const view = turn && lessonBox({ busy, hasText: value.trim().length > 0, hasFiles: attachments.files.length > 0, turn });
@@ -106,6 +113,7 @@ export function YourTurn({
 		if (view && view.button.action !== "send" && !view.button.disabled) act(view.button.action);
 	});
 
+	const help = view?.help;
 	const exit = view && EXIT[view.exit];
 	const onExit = view?.exit === "skip" ? onSkipQuestion : onDiscardProblem;
 	const fromEarlier = pending?.appPosed?.kind === "review";
@@ -121,68 +129,57 @@ export function YourTurn({
 					: "notice";
 	// The opening state appears still; later states rise in.
 	const initialModeRef = useRef(mode);
-	const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
-	useScrollFade(scroller);
 
 	return (
-		<div data-testid="your-turn" data-mode={mode.split(":")[0]} className="flex min-h-0 flex-1 flex-col gap-3.5 px-[22px] pt-[18px] pb-[22px]">
-			<div className="flex shrink-0 items-center justify-between gap-3">
-				<h2 className="text-[26px] leading-tight font-medium text-ink">{fromEarlier ? "From earlier" : "Your turn"}</h2>
-				{exit && (
-					<button type="button" data-testid={exit.testId} onClick={onExit} className="lh-btn lh-btn-quiet shrink-0">
-						{exit.label}
-					</button>
-				)}
-			</div>
+		// The lesson text's inset, so both sheets share their edges.
+		<div data-testid="your-turn" data-mode={mode.split(":")[0]} className="lh-reading flex flex-col gap-7">
+			<h2 className="text-[28px] leading-tight text-ink">{fromEarlier ? "From earlier" : "Your turn"}</h2>
 
 			{reviewRefused && (
-				<p data-testid="review-refused" className="shrink-0 text-base text-ink-2">
+				<p data-testid="review-refused" className="text-base text-ink-2">
 					That question is no longer due, so nothing was saved.
 				</p>
 			)}
 
-			<div key={mode} className={`flex min-h-0 flex-initial flex-col${mode === initialModeRef.current ? "" : " lh-rise"}`}>
-				{/* The scroll padding is the fade's length (useScrollFade), so a part scrolled to starts below the top fade. */}
-				<div ref={setScroller} className="lh-scroll-fade flex min-h-0 scroll-pt-[min(48px,25%)] flex-col gap-3.5 overflow-y-auto">
-					{pending && !revealPending && (
-						<QuestionDock
-							ref={questionRef}
-							toolName={pending.tool as QuestionDockProps["toolName"]}
-							toolCallId={pending.toolCallId}
-							input={pending.input}
-							onSubmit={onSubmitAnswer}
-							initialDraft={initialQuestionDraft}
-							onSaveDraft={onSaveQuestionDraft}
-							onReady={setPicked}
-							boxText={value}
-							onLeaveRows={() => boxRef.current?.focus()}
-							busy={busy && !fromEarlier}
-						/>
-					)}
-					{!pending && problem && (
-						<>
-							{problem.line && (
-								<p data-testid="problem-line" className="shrink-0 font-count text-base text-ink-2">
-									{problem.line}
-								</p>
-							)}
-							<OpenProblemPane statement={problem.statement} part={problem.part} />
-						</>
-					)}
-					{!pending && !problem && stop && <StopCard view={stop.view} onAction={stop.onAction} />}
-				</div>
+			<div key={mode} className={`flex flex-col gap-7 empty:hidden${mode === initialModeRef.current ? "" : " lh-rise"}`}>
+				{pending && !revealPending && (
+					<QuestionDock
+						ref={questionRef}
+						toolName={pending.tool as QuestionDockProps["toolName"]}
+						toolCallId={pending.toolCallId}
+						input={pending.input}
+						onSubmit={onSubmitAnswer}
+						initialDraft={initialQuestionDraft}
+						onSaveDraft={onSaveQuestionDraft}
+						onReady={setPicked}
+						boxText={value}
+						onLeaveRows={() => boxRef.current?.focus()}
+						busy={busy && !fromEarlier}
+					/>
+				)}
+				{!pending && problem && (
+					<div className="flex flex-col gap-4">
+						{problem.line && (
+							<p data-testid="problem-line" className="font-count text-base text-ink-2">
+								{problem.line}
+							</p>
+						)}
+						<OpenProblemPane statement={problem.statement} part={problem.part} />
+					</div>
+				)}
+				{!pending && !problem && stop && <StopCard view={stop.view} onAction={stop.onAction} />}
 			</div>
 
 			{stuck && (
-				<div data-testid="turn-stuck" className="flex shrink-0 flex-col items-start gap-2.5 bg-highlight px-3.5 py-3 text-base text-ink">
-					Your agent took this {stuck.minutes} minutes ago and hasn't answered.
+				<div data-testid="turn-stuck" className="flex flex-col items-start gap-2.5 bg-highlight px-3.5 py-3 text-base text-ink">
+					{teacher} took this {stuck.minutes} minutes ago and hasn't answered.
 					<button type="button" data-testid="turn-stuck-stop" onClick={stuck.onStop} className="lh-btn">
 						{stuck.label}
 					</button>
 				</div>
 			)}
 			{error && (
-				<div className="flex shrink-0 flex-col items-start gap-2.5 lh-sheet px-3.5 py-3 text-base">
+				<div className="flex flex-col items-start gap-2.5 lh-sheet px-3.5 py-3 text-base">
 					<span data-testid="lesson-error" title={error.detail} className="text-ans-wrong">
 						{error.text}
 					</span>
@@ -192,19 +189,48 @@ export function YourTurn({
 				</div>
 			)}
 
-			{view && (
+			{view && exit && (
 				<>
 					<LessonBox view={view} value={value} onChange={onChange} onAct={act} onFocus={() => questionRef.current?.fold()} attachments={attachments} boxRef={boxRef} />
-					<div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-						<AttachButton draft={attachments} />
-						{onTeach && problem && !pending && (
-							<button type="button" data-testid="teach-me" disabled={busy} onClick={onTeach} className="lh-btn lh-btn-quiet shrink-0 text-[15px]">
-								Teach me this
-							</button>
+					<div data-testid="turn-foot" className="flex flex-wrap items-center gap-x-2.5 gap-y-2.5">
+						{/* One group, so a narrow sheet wraps the way out under the keys, not a key under the rest. */}
+						{help && (
+							<div className="flex flex-wrap items-center gap-2.5">
+								<HelpKeys help={help} questionRef={questionRef} onHelpLine={onHelpLine} />
+							</div>
 						)}
+						<button type="button" data-testid={exit.testId} onClick={onExit} className="lh-btn lh-btn-small lh-btn-quiet -mr-2.5 ml-auto">
+							{exit.label}
+						</button>
 					</div>
 				</>
 			)}
 		</div>
+	);
+}
+
+/** "Stuck?" and its three keys. */
+function HelpKeys({ help, questionRef, onHelpLine }: { help: NonNullable<BoxView["help"]>; questionRef: RefObject<QuestionHandle | null>; onHelpLine: (line: string) => void }) {
+	return (
+		<>
+			<span className="mr-1 shrink-0 text-base text-ink-2">
+				Stuck?
+			</span>
+			<button
+				type="button"
+				data-testid="help-dont-know"
+				disabled={help.dontKnowDisabled}
+				onClick={() => (help.dontKnow === "answer" ? questionRef.current?.dontKnow() : onHelpLine(DONT_KNOW))}
+				className={HELP_KEY}
+			>
+				{DONT_KNOW}
+			</button>
+			<button type="button" data-testid="help-hint" disabled={help.linesDisabled} onClick={() => onHelpLine(HELP_LINES.hint)} className={HELP_KEY}>
+				{HELP_LINES.hint}
+			</button>
+			<button type="button" data-testid="help-simpler" disabled={help.linesDisabled} onClick={() => onHelpLine(HELP_LINES.simpler)} className={HELP_KEY}>
+				{HELP_LINES.simpler}
+			</button>
+		</>
 	);
 }

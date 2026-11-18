@@ -152,7 +152,7 @@ describe("Settings, Plugins", () => {
 		assert.equal(q("plugin-cards")!.textContent, "FlashcardsOff");
 		const sheet = q("plugin-sheet")!;
 		assert.equal(sheet.querySelector("h2")!.textContent, "Memes");
-		assert.equal(sheet.querySelector("p")!.textContent, "Made from your lesson. Uses Claude and api.memegen.link.");
+		assert.equal(sheet.querySelector("p")!.textContent, "Made from your lesson. Uses Teacher and api.memegen.link.");
 		assert.equal(q("toggle-memes")!.getAttribute("aria-checked"), "true");
 		// Four options sit side by side, five open as a list.
 		assert.equal(q("plugin-setting-mode-Hint")!.getAttribute("role"), "radio");
@@ -164,6 +164,20 @@ describe("Settings, Plugins", () => {
 		assert.equal(q("plugin-show-folder")!.textContent, "Show folder");
 		assert.equal(q("plugin-remove")!.textContent, "Remove");
 		assert.ok(q("plugin-error") === null);
+	});
+
+	it("Remove on a working plugin asks first and says its settings go", async () => {
+		const server = serve([MEMES, CARDS]);
+		await mount();
+		await click("plugin-remove");
+		assert.equal(q("plugin-remove-confirm")!.textContent, "Remove Memes?Its settings are deleted.CancelRemove");
+		assert.ok(server.calls.every((c) => c.method !== "DELETE"), "the first click only asks");
+		await click("plugin-remove-confirm-keep");
+		assert.ok(q("plugin-remove-confirm") === null);
+		await click("plugin-remove");
+		await click("plugin-remove-confirm-go");
+		assert.deepEqual(server.calls.at(-1), { method: "DELETE", url: "/api/plugins/memes", body: undefined });
+		assert.ok(q("plugin-memes") === null);
 	});
 
 	it("the other plugin's sheet shows after a pick, its settings dimmed and locked while it is off", async () => {
@@ -203,6 +217,12 @@ describe("Settings, Plugins", () => {
 		assert.ok(q("toggle-old-quiz") === null);
 		assert.ok(q("plugin-show-folder") === null);
 		await click("plugin-remove");
+		assert.equal(q("plugin-remove-confirm")!.textContent, "Remove old-quiz?CancelRemove");
+		assert.ok(server.calls.every((c) => c.method !== "DELETE"), "the first click only asks");
+		await click("plugin-remove-confirm-keep");
+		assert.ok(q("plugin-remove-confirm") === null && q("plugin-remove"));
+		await click("plugin-remove");
+		await click("plugin-remove-confirm-go");
 		assert.deepEqual(server.calls.at(-1), { method: "DELETE", url: "/api/plugins/old-quiz", body: undefined });
 		assert.ok(q("plugin-old-quiz") === null);
 		assert.equal(q("plugin-sheet")!.querySelector("h2")!.textContent, "Memes");

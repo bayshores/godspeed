@@ -4,7 +4,7 @@
  * - Tab moves focus as usual; an open modal dialog keeps it inside
  *   (trapTabInDialog in focus-hygiene.ts).
  * - Esc is a layered dismiss: topmost popover first (popovers stopPropagation
- *   on their own Esc — usePopoverDismiss), then abort of an
+ *   on their own Esc — useMenuDismiss), then abort of an
  *   in-flight turn.
  * - Global actions dispatch lh:kbd-<action> window events; surfaces that are
  *   mounted listen (the lh:chat-renamed pattern). A surface that isn't
@@ -22,6 +22,8 @@ import { useNavigate } from "react-router";
 import { actionForBinding, bindingForAction, bindingKeys, eventBinding, isTypingSurface, kbdEventForAction, KEYBOARD_ACTIONS, KEY_SCOPES, type KeyAction } from "@/shared/core";
 import { showFocusRingAfterTab, trapTabInDialog } from "@/frontend/components/focus-hygiene";
 import { usePresence } from "@/frontend/components/presence";
+import { useSpaces } from "@/frontend/components/space-context";
+import { followMoves } from "@/frontend/components/teacher/follow";
 import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
 
 export function KeyboardShortcuts() {
@@ -33,6 +35,9 @@ export function KeyboardShortcuts() {
 	// goes stale.
 	const navigateRef = useRef(navigate);
 	navigateRef.current = navigate;
+	const spaces = useSpaces();
+	const spacesRef = useRef(spaces);
+	spacesRef.current = spaces;
 
 	// Global commands we own run here; surface commands ride the window
 	// event for the mounted surface to catch.
@@ -93,14 +98,22 @@ export function KeyboardShortcuts() {
 	useEffect(() => window.lh?.onOpenSettings?.((section) => navigateRef.current(`/settings?section=${encodeURIComponent(section)}`)), []);
 
 	// The Mac menu's File and Go items. Their keys never reach the page, so
-	// each runs once, from here.
+	// each runs once, from here. A page the agent opened in a window made
+	// again comes the same way, with its space.
 	useEffect(
 		() =>
 			window.lh?.onMenu?.((item) => {
 				if (item === "back") navigateRef.current(-1);
 				else if (item === "forward") navigateRef.current(1);
-				else if (item.startsWith("go:")) navigateRef.current(item.slice(3));
-				else run(item as KeyAction);
+				else if (item.startsWith("go:")) {
+					const [page = "/", query] = item.slice(3).split("?");
+					const space = new URLSearchParams(query).get("space");
+					const { active, setActive } = spacesRef.current;
+					// With a space, the same switch Follow makes for a change's space.
+					const moves = followMoves({ page, spaceId: space === "none" ? null : (space ?? active) }, { path: location.pathname, activeSpace: active, lessonDraft: false, asked: true });
+					if (moves.switchSpace) setActive(moves.switchSpace.to);
+					navigateRef.current(page);
+				} else run(item as KeyAction);
 			}),
 		[run],
 	);

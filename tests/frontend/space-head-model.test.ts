@@ -3,10 +3,9 @@ import { describe, it } from "node:test";
 import { headSignatureScale, spaceTabs, studiedShare, tabCount } from "../../src/frontend/components/space-page/space-head-model.ts";
 
 describe("a space's tabs", () => {
-	it("Progress, Lessons, Files, Graph, Deadlines", () => {
+	it("Progress, Files, Graph, Deadlines", () => {
 		assert.deepEqual(spaceTabs("space", []).map((t) => [t.label, t.href]), [
 			["Progress", "/space"],
-			["Lessons", "/space/lessons"],
 			["Files", "/space/files"],
 			["Graph", "/graph"],
 			["Deadlines", "/space/deadlines"],
@@ -19,19 +18,19 @@ describe("a space's tabs", () => {
 			["Cards", "/space/plugin/cards", "nav-plugin-cards"],
 			["Notes", "/space/plugin/a%20b", "nav-plugin-a b"],
 		]);
-		assert.deepEqual(spaceTabs("none", plugins).map((t) => t.label), ["Progress", "Lessons", "Graph"]);
+		assert.deepEqual(spaceTabs("none", plugins).map((t) => t.label), ["Progress", "Graph"]);
 	});
 	it("lessons with no space have no files or deadlines", () => {
-		assert.deepEqual(spaceTabs("none", []).map((t) => t.label), ["Progress", "Lessons", "Graph"]);
+		assert.deepEqual(spaceTabs("none", []).map((t) => t.label), ["Progress", "Graph"]);
 	});
-	it("Progress, Lessons, Files and Deadlines show a count", () => {
-		assert.deepEqual(spaceTabs("space", []).map((t) => t.count), ["studied", "lessons", "files", undefined, "deadlines"]);
+	it("Progress, Files and Deadlines show a count", () => {
+		assert.deepEqual(spaceTabs("space", []).map((t) => t.count), ["studied", "files", undefined, "deadlines"]);
 	});
 	it("a count reads as its number, the studied share as a percent, and nothing until it has loaded", () => {
-		const [progress, lessons, , graph] = spaceTabs("space", []);
-		const counts = { studied: 19, lessons: 0, files: 3, deadlines: 2 };
+		const [progress, files, graph] = spaceTabs("space", []);
+		const counts = { studied: 19, files: 0, deadlines: 2 };
 		assert.equal(tabCount(progress!, counts), "19%");
-		assert.equal(tabCount(lessons!, counts), "0");
+		assert.equal(tabCount(files!, counts), "0");
 		assert.equal(tabCount(graph!, counts), undefined);
 		assert.equal(tabCount(progress!, { ...counts, studied: undefined }), undefined);
 	});
@@ -40,12 +39,12 @@ describe("a space's tabs", () => {
 		assert.equal(studiedShare([fact(true), fact(false, true), fact(false), fact(false)]), 0.5);
 		assert.equal(studiedShare([]), null);
 	});
-	it("the signature keeps its size when it fits, shrinks a long or tall one, and is left out before the name is cut", () => {
-		assert.equal(headSignatureScale({ width: 200, height: 60 }, 600), 1);
-		assert.equal(headSignatureScale({ width: 640, height: 60 }, 600), 0.5, "320 wide at most");
-		assert.equal(headSignatureScale({ width: 200, height: 128 }, 600), 0.5, "64 tall at most");
-		assert.equal(headSignatureScale({ width: 400, height: 60 }, 300), 0.75, "the room the name leaves");
-		assert.equal(headSignatureScale({ width: 400, height: 60 }, 150), null, "too small to read");
+	it("the signature keeps its size when it fits, shrinks a long or tall one, and is left out when too small to read", () => {
+		assert.equal(headSignatureScale({ width: 100, height: 30 }, 600), 1);
+		assert.equal(headSignatureScale({ width: 232, height: 36 }, 600), 0.75, "174 wide at most");
+		assert.equal(headSignatureScale({ width: 100, height: 60 }, 600), 0.5, "30 tall at most");
+		assert.equal(headSignatureScale({ width: 200, height: 30 }, 160), 0.8, "the room its slot has");
+		assert.equal(headSignatureScale({ width: 400, height: 30 }, 174), null, "too small to read");
 		assert.equal(headSignatureScale({ width: 400, height: 60 }, 0), null, "no room at all");
 		assert.equal(headSignatureScale({ width: 0, height: 0 }, 600), 1, "not measured yet");
 	});

@@ -5,7 +5,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { useAgentStatus } from "@/frontend/components/agent-status";
+import { DEFAULT_TEACHER_NAME } from "@/shared/core";
+import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { changePlugin, fetchListed, fetchPlugins, installListed, installPlugin, removePlugin, type InstalledPlugin, type ListedPlugin, type PluginResult } from "@/frontend/lib/plugins-api";
@@ -20,7 +21,7 @@ const ROW = "lh-press flex items-center gap-2 px-3.5 py-3 text-left text-base te
 type Place = "add" | "sheet" | "update" | `listed:${string}`;
 
 export function PluginsSection() {
-	const agentName = useAgentStatus()?.name;
+	const agentName = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 	// undefined: loading. null: the server didn't answer.
 	const [plugins, setPlugins] = useState<InstalledPlugin[] | null | undefined>(undefined);
 	const [listed, setListed] = useState<ListedPlugin[]>([]);
@@ -77,8 +78,8 @@ export function PluginsSection() {
 	const busy = running !== null;
 	return (
 		<>
-			<div className="flex items-start gap-6">
-				<Pane aria-label="Plugins" data-testid="plugins-list" className="flex w-[260px] shrink-0 flex-col p-3">
+			<div className="flex items-start gap-(--lh-gap)">
+				<Pane aria-label="Plugins" data-testid="plugins-list" className="flex w-[260px] shrink-0 flex-col p-2">
 					{plugins.map((p) => {
 						const on = !sheetOpen && p === picked;
 						const off = "manifest" in p && !p.enabled;
@@ -139,7 +140,7 @@ export function PluginsSection() {
 							onChoose={pickFolder && chooseFolder}
 						/>
 					) : !picked ? (
-						<Pane data-testid="plugins-empty" className="px-8 py-7">
+						<Pane data-testid="plugins-empty" className="lh-card">
 							<p className="text-base text-ink-2">No plugins yet.</p>
 						</Pane>
 					) : "manifest" in picked ? (

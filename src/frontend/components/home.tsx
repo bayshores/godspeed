@@ -12,13 +12,12 @@ import { SuggestionList } from "@/frontend/components/home/suggestions";
 import { homeSuggestions } from "@/frontend/components/home/suggestions-model";
 import { TopicBox } from "@/frontend/components/home/topic-box";
 import { useLessonStart } from "@/frontend/components/home/use-lesson-start";
-import { useLessonStep } from "@/frontend/components/home/use-lesson-step";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 
 /**
  * THE STUDY PAGE ("/new"): where every study session starts, in the
- * active space. "Lessons" goes back to the space's lessons. "Study for
+ * active space. "Progress" goes back to the space's Progress page. "Study for
  * <deadline>" for each upcoming deadline ("Continue studying for" while
  * its latest session is unfinished), the topic box ("Start from
  * facts" picks facts from the chain table; Enter or Study starts), then
@@ -49,7 +48,7 @@ export function NewLesson() {
 	const viewRef = useRef<HTMLDivElement>(null);
 	useRiseOnChange(viewRef, activeSpaceId);
 
-	const { start, studyTopics, studyPathTopic, studyDeadline } = lesson;
+	const { start, studyTopics, studyPathTopic, studyDeadline, workOnHomework } = lesson;
 	const startTopic = () => void start({ title: topicRef.current, picks, files: attachments.files.map((f) => f.attachment) });
 	const studyFile = useCallback((file: FileCoverage) => void start({ title: displayName(file.name) }), [start]);
 	const studyTopic = useCallback((t: TopicProgress) => void studyTopics([t.id]), [studyTopics]);
@@ -57,54 +56,54 @@ export function NewLesson() {
 
 	const deadlines = useMemo(() => (progress?.deadlines ?? []).filter((d) => d.daysUntil >= 0 && !d.done), [progress]);
 	const suggestions = useMemo(() => homeSuggestions(progress), [progress]);
-	const latest = progress?.lessons[0] ?? null;
-	const step = useLessonStep(latest?.chatId ?? null, latest?.updatedAt ?? null);
 
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-testid="home">
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				<div ref={viewRef} className="mx-auto flex w-full max-w-[768px] flex-col gap-9 px-6 pt-[22px] pb-16" style={{ animationDuration: "var(--lh-dur-slow)" }}>
+				<div ref={viewRef} className="@container/page lh-page flex flex-col gap-(--lh-head-gap) pt-(--lh-page-top) pb-(--lh-page-end)" style={{ animationDuration: "var(--lh-dur-slow)" }}>
 					<div className="flex flex-col items-start gap-2.5">
-						<Link to="/space/lessons" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
+						<Link to="/space" data-testid="page-back" className="lh-btn lh-btn-quiet -ml-1 text-[15px]">
 							<PixelIcon name="chevron" className="-scale-x-100" />
-							Lessons
+							Progress
 						</Link>
-						<h1 className="text-[38px] leading-[1.2] text-ink">What do you want to study?</h1>
+						<h1 className="lh-page-title">What do you want to study?</h1>
 					</div>
-					<div className="flex flex-col gap-3.5">
-						{progress && deadlines.length > 0 && <DeadlineStarts deadlines={deadlines} busy={lesson.busy} onStudy={(d) => void studyDeadline(d)} />}
-						<TopicBox
-							text={topic}
-							onText={(t) => {
-								topicRef.current = t;
-								setTopic(t);
-							}}
-							onStart={startTopic}
+					{/* Wide, the ways to start take the left half and the suggestions the right. */}
+					<div className="grid items-start gap-(--lh-head-gap) @[1100px]/page:grid-cols-2">
+						<div className="flex flex-col gap-3.5">
+							{progress && deadlines.length > 0 && <DeadlineStarts deadlines={deadlines} busy={lesson.busy} onStudy={(d) => void studyDeadline(d)} onWork={(d) => void workOnHomework(d)} />}
+							<TopicBox
+								text={topic}
+								onText={(t) => {
+									topicRef.current = t;
+									setTopic(t);
+								}}
+								onStart={startTopic}
+								busy={lesson.busy}
+								inputRef={topicInputRef}
+								picks={picks.length}
+								canPick={(snapshot?.propositions.length ?? 0) > 0}
+								onOpenPicker={() => setPickerOpen(true)}
+								onClearPicks={() => setPicks([])}
+								attachments={attachments}
+							/>
+							<NoAgentLine />
+							{lesson.error && (
+								<p role="alert" data-testid="lesson-start-error" className="text-[15px] text-ans-wrong">
+									{lesson.error}
+								</p>
+							)}
+						</div>
+						<SuggestionList
+							key={activeSpaceId ?? "none"}
+							spaceLabel={activeSpace?.name ?? null}
+							suggestions={suggestions}
 							busy={lesson.busy}
-							inputRef={topicInputRef}
-							picks={picks.length}
-							canPick={(snapshot?.propositions.length ?? 0) > 0}
-							onOpenPicker={() => setPickerOpen(true)}
-							onClearPicks={() => setPicks([])}
-							attachments={attachments}
+							onStudyFile={studyFile}
+							onStudyTopic={studyTopic}
+							onStudyPath={studyPath}
 						/>
-						<NoAgentLine />
-						{lesson.error && (
-							<p role="alert" data-testid="lesson-start-error" className="text-[15px] text-ans-wrong">
-								{lesson.error}
-							</p>
-						)}
 					</div>
-					<SuggestionList
-						key={activeSpaceId ?? "none"}
-						spaceLabel={activeSpace?.name ?? null}
-						suggestions={suggestions}
-						step={step}
-						busy={lesson.busy}
-						onStudyFile={studyFile}
-						onStudyTopic={studyTopic}
-						onStudyPath={studyPath}
-					/>
 				</div>
 			</div>
 

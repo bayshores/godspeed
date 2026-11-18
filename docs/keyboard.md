@@ -29,9 +29,9 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 
 - Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below). An open modal dialog keeps Tab inside itself (`trapTabInDialog`).
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
-- In the agent's terminal every key goes to the agent. Shift+Enter is sent as Ctrl+J (a line feed), which Claude Code and Codex read as a new line, so it adds a line instead of sending.
+- In the agent's terminal every key goes to the agent. Shift+Enter is sent as Ctrl+J (a line feed), which Claude Code and Codex read as a new line, so it adds a line instead of sending. On a Mac, Cmd+Backspace is sent as Ctrl+U, which clears the line.
 - One Esc does one thing. The top open layer handles it first: the cheat sheet, a popover, menu or dialog, or the focused field's own action.
-- With nothing open, Esc stops the running turn. A turn the server started has no browser request to stop, so the lesson decides what Esc can stop.
+- With nothing open, Esc stops the running reply at once, like the Stop button, and what it wrote stays. On a waiting question or an open problem it asks first (Skip question, Discard problem). A turn the server started has no browser request to stop, so the lesson decides what Esc can stop.
 - The focus ring shows after Tab, or after an arrow key that moves focus, and hides on the next mouse press (`showFocusRingAfterTab`, drawn in `src/frontend/globals.css`). A hidden color picker rings its tile instead.
 
 ## Key map
@@ -44,12 +44,23 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 | Study | ⌘N | `keyboard-shortcuts.tsx`, goes to `/new` |
 | Rename lesson | F2 | `src/frontend/components/lesson/use-title-rename.ts` |
 | Show or hide all your thinking | ⌘T | `src/frontend/components/chat.tsx` |
-| Find | ⌘F | the open page: topic search on `/graph` (`src/frontend/components/graph/graph-top-bar.tsx`) or text Find in a lesson (`src/frontend/components/session-find.tsx`) |
+| Find | ⌘F | the open page: Find in the foot line of `/graph` (`src/frontend/components/graph/graph-foot.tsx`; with no facts it does nothing) or text Find in a lesson (`src/frontend/components/session-find.tsx`) |
 | Show keyboard shortcuts | ? | `keyboard-shortcuts.tsx` |
 
 On the Mac the menu bar owns ⌘N (File, Study), ⌘⇧F (File, Search Lessons), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward). Those keys never reach the page there; the menu pushes the item to the page, which runs it through the same code as the key. In a browser the page's listener handles ⌘N, ⌘⇧F and ⌘G, and ⌘[ and ⌘] do nothing.
 
 Search lessons opens a popup over every space. In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
+
+## Graph topics
+
+The Graph page's picture (`src/frontend/components/graph/constellation.tsx`) is one Tab stop: the topic last moved to or picked, else the leftmost one. Focus stays on a topic while its panel opens beside the picture. When the panel takes the picture's place, focus moves to the panel's Close, and closing gives it back to the topic.
+
+| Key | What it does |
+|---|---|
+| Tab | Moves focus into the picture, on one topic, and out again. |
+| ← → ↑ ↓ | Moves to the nearest topic in that direction; zoomed in, one outside the view comes into it. |
+| Enter or Space | Picks the topic and opens its panel. Pressed on the picked topic, closes it. |
+| Esc | In the typing line, clears it first and keeps any open panel (`graph-foot.tsx`). Otherwise closes the open fact, then the open topic, then flies a zoomed-in picture back to the whole space (`graph-body.tsx`). |
 
 ## Question rows
 
@@ -58,9 +69,8 @@ While a question is open, `src/frontend/components/question-dock.tsx` owns these
 | Key | What it does |
 |---|---|
 | 1 to 9 | Picks that option. Pressed again on a one-answer question, clears the pick. |
-| 0 | Picks "I don't know" on a quiz. |
-| ↑/↓ | Walk the rows: the options, then "I don't know" on a quiz. Stops at the ends. |
-| ←/→ | Change the "How sure are you?" level on a quiz, once an answer is picked (not "I don't know"). |
+| ↑/↓ | Walk the options. Stops at the ends. |
+| ←/→ | Change the "How sure are you?" level on a quiz, once an answer is picked. |
 | Space | Acts on the walked row like a click. |
 | Enter | Submits, once a row is walked and there is an answer. |
 | Tab | From the rows, moves focus to the lesson's writing box. With nothing focused, moves focus into the rows. |

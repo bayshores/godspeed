@@ -70,12 +70,12 @@ interface FrameWords {
 
 const working = (count: string): FrameWords => ({ state: "working", text: "Working on this page", count });
 
-/** The frame of a space page. It names no reader: the teacher and the
- *  helper may each read some of it. */
+/** The frame of a space page. While it works it names no reader: the
+ *  teacher and the helper may each read some of it. */
 export function spaceFrame(state: WorkState): FrameWords {
 	switch (state.kind) {
 		case "waiting":
-			return { state: "waiting", text: `${files(state.left)} ${state.left === 1 ? "is" : "are"} waiting. Start your agent to read ${state.left === 1 ? "it" : "them"}.`, count: null };
+			return { state: "waiting", text: `${files(state.left)} ${state.left === 1 ? "is" : "are"} waiting.`, count: null };
 		case "reading":
 			return working(`${state.read} of ${files(state.total)}`);
 		case "grouping":
@@ -84,18 +84,9 @@ export function spaceFrame(state: WorkState): FrameWords {
 }
 
 /** The frame of a page one job works on (a lesson, a cheat sheet): what,
- *  or that it waits for an agent. */
+ *  or that it waits for the teacher. */
 export function jobFrame(worker: string | null, doing: string): FrameWords {
-	return worker ? working(doing) : { state: "waiting", text: "This page is waiting. Start your agent to carry on.", count: null };
-}
-
-type LiveSpace = Pick<SpaceSummary, "filesLeft" | "building">;
-
-/** The chip on a space's row on Today while its files are read; null otherwise. */
-export function todayWorkLine(space: LiveSpace, worker: string | null): string | null {
-	if (space.filesLeft === 0) return null;
-	if (!worker) return `${files(space.filesLeft)} ${space.filesLeft === 1 ? "is" : "are"} waiting for your agent`;
-	return `${space.building ? "Building" : "Reading new files"}, ${space.filesLeft} left`;
+	return worker ? working(doing) : { state: "waiting", text: "This page is waiting.", count: null };
 }
 
 /** The tag on the space's tab in the top bar. */

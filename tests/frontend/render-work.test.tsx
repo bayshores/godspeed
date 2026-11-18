@@ -30,7 +30,7 @@ const { ServerEventsProvider } = await import("../../src/frontend/components/ser
 const { MemoryRouter } = await import("react-router");
 
 const summary = (id: string, name: string, over: Partial<SpaceSummary> = {}): SpaceSummary => ({ id, name, description: "", createdAt: "", updatedAt: "", closed: false, fileCount: 3, color: 1, filesLeft: 0, ...over });
-const SPACES = [summary("spc_ml", "Machine Learning", { filesLeft: 2, building: true }), summary("spc_bio", "Biology")];
+const SPACES = [summary("spc_ml", "Machine Learning", { filesLeft: 2 }), summary("spc_bio", "Biology")];
 
 const file = (id: string, status: SpaceFileStatus): SpaceFile => ({ id, origin: "copied", name: `${id}.pdf`, path: `${id}.pdf`, kind: "study", contentFp: "", status, addedAt: "" });
 const record = (over: Partial<SpaceRecord>): SpaceRecord => ({ id: "spc_ml", name: "Machine Learning", description: "", createdAt: "", updatedAt: "", closed: false, files: [], color: 1, ...over });
@@ -114,11 +114,6 @@ describe("The work frame around a space's pages", () => {
 	const sides = (host: HTMLElement) => host.querySelector('[data-testid="work-frame-sides"]')!.className;
 
 	it("the frame is as wide as the page's column", async () => {
-		assert.match(sides(await mount(page, record({ files: [file("week2", "extracting")] }))), /max-w-\[908px\]/);
-	});
-
-	it("and wider around the Graph page", async () => {
-		const wide = <SpaceWorkFrame wide><p>The graph</p></SpaceWorkFrame>;
-		assert.match(sides(await mount(wide, record({ files: [file("week2", "extracting")] }))), /max-w-\[1240px\]/);
+		assert.match(sides(await mount(page, record({ files: [file("week2", "extracting")] }))), /var\(--lh-page-w\)/);
 	});
 });

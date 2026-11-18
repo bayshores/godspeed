@@ -17,7 +17,8 @@ export function GeneralSection({
 	// The same resolver the server uses, so the switches show what is in effect.
 	const effective = resolveSettings(record);
 	return (
-		<>
+		// Wide, the groups sit side by side instead of as long rows.
+		<div className="grid items-start gap-6 @[1000px]/page:grid-cols-2 @[1300px]/page:grid-cols-3">
 			<SettingsGroup label="Teacher and sounds" testid="group-you">
 				<SettingsRow label="Teacher name" testid="teacher-name-row">
 					<CommitInput
@@ -31,7 +32,14 @@ export function GeneralSection({
 						}}
 					/>
 				</SettingsRow>
-				<SettingsRow label="Sounds" hint="Startup, setup and right or wrong answers" testid="sounds-row">
+				<SettingsRow label="Startup sound" testid="startup-sound-row">
+					<Toggle
+						checked={effective.general.startupSound}
+						label="Startup sound"
+						onChange={(on) => onGeneralChange({ ...record.general, startupSound: on })}
+					/>
+				</SettingsRow>
+				<SettingsRow label="Sounds" hint="Setup and right or wrong answers" testid="sounds-row">
 					<Toggle checked={effective.general.sounds} label="Sounds" onChange={(on) => onGeneralChange({ ...record.general, sounds: on })} />
 				</SettingsRow>
 			</SettingsGroup>
@@ -53,6 +61,6 @@ export function GeneralSection({
 					onAutoUpdateChange={(on) => onGeneralChange({ ...record.general, autoUpdate: on })}
 				/>
 			</SettingsGroup>
-		</>
+		</div>
 	);
 }

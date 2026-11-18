@@ -1,11 +1,13 @@
-import { localDay, longDay, type DeadlineProgress, type ProgressPayload, type SpaceSummary } from "@/shared/core";
+import { useEffect, useState } from "react";
+import type { DeadlineProgress, ProgressPayload, SpaceSummary } from "@/shared/core";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import { Pane } from "@/frontend/components/ui/pane";
+import { useOpenDeadlines } from "@/frontend/components/use-open-deadlines";
 import { DeadlinesCard } from "./deadlines-card";
-import type { TodayLists } from "./home-page-model";
+import { mainRowId, shownCard, type TodayLists } from "./home-page-model";
+import { NextCard } from "./next-card";
 import { SpaceList } from "./space-list";
-import { CARD_HEAD, CARD_TITLE } from "./styles";
-import { WeekStrip } from "./week-strip";
+import { StudiedLine } from "./studied-line";
 
 interface TodayBodyProps {
 	/** Null before the first minute tick. */
@@ -22,8 +24,6 @@ interface TodayBodyProps {
 	noSpaceProgress: ProgressPayload | null;
 	/** Why a space's progress failed to load. */
 	progressErrors: ReadonlyMap<string, string>;
-	/** Who reads files (useWorker). */
-	worker: string | null;
 	newFiles: ReadonlyMap<string, string>;
 	/** A lesson is starting. */
 	busy: boolean;
@@ -40,58 +40,79 @@ interface TodayBodyProps {
 
 /**
  * TODAY (the render seam of home-page.tsx), from the top of the window
- * down: the head (Today, the date, this week's study days), then the
- * deadlines card with the next thing biggest, then the spaces card. With
- * no space yet, the spaces card alone, with the key for the first.
+ * down, each part lighter than the one before: the date and the days
+ * studied, the card with the deadline picked in the week (the next thing
+ * to do until one is picked), the week with Later, then the spaces. With no
+ * space yet, the spaces card alone, with the key for the first.
  */
 export function TodayBody(p: TodayBodyProps) {
+	// A pick that leaves the lists falls back to the next thing to do.
+	const [picked, setPicked] = useState<string | null>(null);
+	const card = p.lists && p.nowMs !== null ? shownCard(p.lists, picked, mainRowId(p.lists.today, p.deadlineProgress, p.nowMs)) : null;
+	const color = (d: OpenDeadline) => p.spaces.find((s) => s.id === d.spaceId)?.color;
+	// The top bar's overdue ask skips what the card shows: the card asks already.
+	const { setOnCard } = useOpenDeadlines();
+	const cardId = card?.id ?? null;
+	useEffect(() => {
+		setOnCard(cardId);
+		return () => setOnCard(null);
+	}, [cardId, setOnCard]);
 	return (
-		<div className="mx-auto flex w-full max-w-[904px] flex-col gap-10 px-6 pt-14 pb-16">
-			<header className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-end gap-x-5 gap-y-3">
-					<h1 className="text-[56px] leading-none text-ink">Today</h1>
-					{p.nowMs !== null && (
-						<p data-testid="today-date" className="mb-1 bg-highlight px-2.5 py-1 font-count text-[17px] text-ink">
-							{longDay(localDay(p.nowMs))}
-						</p>
-					)}
-				</div>
-				{p.ready && p.nowMs !== null && p.spaces.length > 0 && <WeekStrip progress={p.spacesProgress} noSpace={p.noSpaceProgress} nowMs={p.nowMs} />}
+		<div className="@container/page lh-page flex flex-col gap-(--lh-head-gap) pt-(--lh-page-top) pb-(--lh-page-end)">
+			{/* As tall as the title before the date is known, so nothing moves when it comes. */}
+			<header className="flex min-h-[calc(var(--lh-title)*1.2)] flex-wrap items-baseline gap-x-6 gap-y-2">
+				{p.nowMs !== null && (
+					<h1 data-testid="today-date" className="lh-page-title">
+						{new Date(p.nowMs).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+					</h1>
+				)}
+				{p.ready && p.nowMs !== null && p.spaces.length > 0 && <StudiedLine progress={p.spacesProgress} noSpace={p.noSpaceProgress} nowMs={p.nowMs} />}
 			</header>
 			{!p.ready || p.nowMs === null ? (
 				<div data-testid="home-loading" aria-hidden className="h-[320px] w-full bg-panel" />
 			) : p.spaces.length === 0 ? (
-				<Pane>
-					<div className={CARD_HEAD}>
-						<h2 className={CARD_TITLE}>Your spaces</h2>
+				<Pane className="lh-card">
+					<div className="lh-card-head">
+						<h2 className="lh-card-title">Your spaces</h2>
 						<button type="button" data-testid="today-add-space" onClick={p.onAddSpace} className="lh-btn lh-btn-main">
 							Add a space
 						</button>
 					</div>
-					<p data-testid="today-empty" className="px-6 pb-6 text-[17px] text-ink-2">
+					<p data-testid="today-empty" className="text-[17px] text-ink-2">
 						None yet. A space holds one subject&apos;s files, deadlines and lessons.
 					</p>
 				</Pane>
 			) : (
 				<>
-					{p.lessonError && (
-						<p role="alert" className="-mb-5 text-[15px] text-ans-wrong">
-							{p.lessonError}
-						</p>
-					)}
-					<DeadlinesCard
-						spaces={p.spaces}
-						lists={p.lists}
-						progress={p.deadlineProgress}
-						nowMs={p.nowMs}
-						busy={p.busy}
-						onStart={p.onStart}
-						onDone={p.onDone}
-						onUndo={p.onUndo}
-						onRetry={p.onRetry}
-						onAdd={p.onAddDeadline}
-					/>
-					<SpaceList spaces={p.spaces} progress={p.spacesProgress} errors={p.progressErrors} worker={p.worker} newFiles={p.newFiles} onOpen={p.onOpenSpace} />
+					{/* Wide, the spaces take a column beside the card and the week. */}
+					<div className="grid gap-(--lh-gap) @[1100px]/page:grid-cols-[minmax(0,1fr)_340px]">
+						<div className="flex min-w-0 flex-col gap-(--lh-gap)">
+							{p.lessonError && (
+								<p role="alert" className="text-[15px] text-ans-wrong">
+									{p.lessonError}
+								</p>
+							)}
+							{card && (
+								<NextCard
+									deadline={card}
+									progress={p.deadlineProgress.get(card.id)}
+									color={color(card)}
+									nowMs={p.nowMs}
+									busy={p.busy}
+									onStart={p.onStart}
+									onDone={p.onDone}
+									onUndo={p.onUndo}
+								/>
+							)}
+							<DeadlinesCard spaces={p.spaces} lists={p.lists} nowMs={p.nowMs} picked={card?.id ?? null} onPick={(d) => setPicked(d.id)} onRetry={p.onRetry} onAdd={p.onAddDeadline} />
+							<p aria-live="polite" data-testid="today-showing" className="sr-only">
+								{picked !== null && card ? `Showing ${card.name}` : ""}
+							</p>
+						</div>
+						<div className="self-start">
+							<SpaceList spaces={p.spaces} progress={p.spacesProgress} errors={p.progressErrors} newFiles={p.newFiles} onOpen={p.onOpenSpace} />
+						</div>
+					</div>
 				</>
 			)}
 		</div>

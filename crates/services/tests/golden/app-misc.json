@@ -376,8 +376,7 @@
 					"ok": true,
 					"settings": {
 						"background": "#112233",
-						"fontFamily": "Inter",
-						"proseFontSize": 16
+						"fontFamily": "Inter"
 					}
 				}
 			},
@@ -438,41 +437,11 @@
 			{
 				"section": "appearance",
 				"body": {
-					"proseFontSize": 11
+					"proseFontSize": 16
 				},
 				"result": {
-					"ok": false,
-					"error": "proseFontSize must be an integer between 12 and 24"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"proseFontSize": 25
-				},
-				"result": {
-					"ok": false,
-					"error": "proseFontSize must be an integer between 12 and 24"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"proseFontSize": 16.5
-				},
-				"result": {
-					"ok": false,
-					"error": "proseFontSize must be an integer between 12 and 24"
-				}
-			},
-			{
-				"section": "appearance",
-				"body": {
-					"proseFontSize": "16"
-				},
-				"result": {
-					"ok": false,
-					"error": "proseFontSize must be an integer between 12 and 24"
+					"ok": true,
+					"settings": {}
 				}
 			},
 			{
@@ -621,12 +590,12 @@
 				{
 					"path": "shared/20-question-tools.md",
 					"shared": true,
-					"sourceSha": "9ed2c72711fca3b742f5a2d91bc99511df1f3b998d7f9c8b8745235e591db6e1"
+					"sourceSha": "906835f9da2d9595dd5aae6a731d83abeec6a1d225de568ba5589c92a99fc4b0"
 				},
 				{
 					"path": "shared/25-confidence.md",
 					"shared": true,
-					"sourceSha": "202aca8c284a73d6e6ccdd634b4b45c6a9cd7e3eaf21929ebdb103efa0e7586e"
+					"sourceSha": "ffec8061b83560793ac89e0c0fcb4ba8377013b613e0bf5ed172ca5054162a96"
 				},
 				{
 					"path": "shared/30-learner-files.md",

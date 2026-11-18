@@ -1,22 +1,31 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import type { SpaceNote, DeadlineProgress, ProgressPayload } from "@/shared/core";
 import { SpaceFacts } from "./space-facts";
 import { ConfidenceCard } from "./confidence-card";
-import { LessonsCard } from "./lessons-card";
+import { LessonMenuLayer } from "./lesson-menu-layer";
+import { LessonRecord } from "./lesson-record";
+import { splitLessons } from "./lesson-record-model";
 import { MostNeeded } from "./most-needed";
 import { NextDeadline } from "./next-deadline";
 import { PathBlock } from "./path-block";
-import { answeredLessons, hasCalibration, mostNeeded, recentLessons, upcomingDeadlines } from "./overview-model";
-import { RecentLessons } from "./recent-lessons";
+import { hasCalibration, mostNeeded, upcomingDeadlines } from "./overview-model";
 import { TeacherNote } from "./teacher-note";
+import { UnfinishedLessons } from "./unfinished-lessons";
+import { useLessonActions } from "./use-lesson-actions";
+import { useStickyTop } from "./use-sticky-top";
 
 /**
- * The Progress tab under the space head (pure view, the render-test seam),
- * top to bottom: the space's path, the teacher's note, the next deadline
- * (with no deadline at all the path takes its place), "Most needed",
- * "Pick up where you left off", the fact grid, "How lessons went" and the
- * confidence chart. Each shows only once it has something to show; a
- * space's deadline, topic and facts are left out for "Lessons with no space".
+ * The Progress tab under the space head (pure view, the render-test seam).
+ * What to do sits in a narrow side column: the next deadline (or, with none
+ * ahead, the path), an interview waiting for its date, the unfinished
+ * lessons, the path beside a deadline, and "Most needed". The record sits in
+ * the wide column: the teacher's note, the finished lessons, the fact grid
+ * and the confidence chart. Each shows only once it has something to show,
+ * but for the Lessons heading, which shows while loading too; a space's
+ * deadline, path and facts are left out for "Lessons with no space". With
+ * nothing in the side column the wide one takes the whole width. The side
+ * column sticks while the record scrolls, so what to do stays in view; in
+ * a narrow window it goes on top instead.
  */
 export const OverviewBody = memo(function OverviewBody({
 	hasSpace,
@@ -28,7 +37,8 @@ export const OverviewBody = memo(function OverviewBody({
 	startError,
 	onStudy,
 	onStudyPath,
-	onStartDeadline,
+	onStudyDeadline,
+	onWorkDeadline,
 	onAddDeadline,
 	waiting,
 	pickSpace,
@@ -48,8 +58,10 @@ export const OverviewBody = memo(function OverviewBody({
 	onStudy: (topicId: string) => void;
 	/** The path's Study, on its next topic. */
 	onStudyPath: (topicId: string) => void;
-	/** The next deadline's button. */
-	onStartDeadline: (d: DeadlineProgress) => void;
+	/** The next deadline's Study. */
+	onStudyDeadline: (d: DeadlineProgress) => void;
+	/** The next homework's or project's Work on. */
+	onWorkDeadline: (d: DeadlineProgress) => void;
 	/** "Add a deadline" (opens the Deadlines tab). */
 	onAddDeadline: () => void;
 	/** An interview waiting for its date (waiting-deadline.tsx). */
@@ -57,37 +69,61 @@ export const OverviewBody = memo(function OverviewBody({
 	/** With no space: the spaces to switch to. */
 	pickSpace?: ReactNode;
 }) {
-	const answered = useMemo(() => answeredLessons(data?.lessons ?? []), [data?.lessons]);
-	const recent = useMemo(() => recentLessons(data?.lessons ?? []), [data?.lessons]);
 	const upcoming = useMemo(() => (data && nowMs !== null ? upcomingDeadlines(data.deadlines, nowMs) : []), [data, nowMs]);
 	const needed = useMemo(() => mostNeeded(upcoming), [upcoming]);
+	const actions = useLessonActions(data?.lessons ?? null, data?.spaceId ?? null);
+	const { unfinished, finished } = useMemo(() => splitLessons(actions.shown ?? []), [actions.shown]);
+	const problemsOf = useCallback((id: string) => data?.deadlines.find((d) => d.id === id)?.problems, [data]);
+
+	const spaceData = hasSpace && data && nowMs !== null ? data : null;
+	const next = upcoming[0] ?? null;
+	// With no deadline ahead the path takes the deadline card's place, and its key.
+	const pathFirst = !!spaceData?.path && next === null;
+	const side = spaceData !== null || unfinished.length > 0 || startError !== null;
+	const [sideRef, sideTop] = useStickyTop();
+
 	return (
-		<div data-testid="space-overview" className="mx-auto flex w-full max-w-[908px] flex-col gap-[22px] px-6 pt-[22px] pb-9">
+		<div data-testid="space-overview" className="@container lh-page flex flex-col gap-(--lh-gap) pt-(--lh-gap) pb-(--lh-page-end)">
 			{pickSpace}
-			{hasSpace && data?.path && <PathBlock path={data.path} busy={busy} onStudy={onStudyPath} />}
-			{note && <TeacherNote note={note} nowMs={nowMs} />}
-			{waiting}
-			{hasSpace && data && nowMs !== null && !(data.path && data.deadlines.length === 0) && (
-				<NextDeadline
-					deadline={upcoming[0] ?? null}
-					none={data.deadlines.length === 0 ? "No deadlines yet" : "Nothing is coming up."}
-					color={color}
-					nowMs={nowMs}
-					busy={busy}
-					onStart={onStartDeadline}
-					onAddDeadline={onAddDeadline}
-				/>
-			)}
-			{startError && (
-				<p role="alert" data-testid="start-error" className="text-[15px] text-ans-wrong">
-					{startError}
-				</p>
-			)}
-			{hasSpace && needed && <MostNeeded needed={needed} busy={busy} onStudy={onStudy} />}
-			{recent.length > 0 && <RecentLessons lessons={recent} color={color} nowMs={nowMs} />}
-			{hasSpace && data && <SpaceFacts progress={data} />}
-			{answered.length > 0 && <LessonsCard lessons={answered} />}
-			{data && hasCalibration(data.calibration.levels) && <ConfidenceCard calibration={data.calibration} />}
+			{/* Two columns once both fit: the side's 280 points, the gap and the record's 460. Wide, the
+			    side grows to 340 so a deadline's name and a lesson's keep to fewer lines. */}
+			<div className="flex flex-col gap-(--lh-gap) @[762px]:flex-row @[762px]:items-start">
+				{side && (
+					<div ref={sideRef} data-testid="progress-side" style={{ top: sideTop }} className="flex min-w-0 flex-col gap-(--lh-gap) @[762px]:sticky @[762px]:w-[280px] @[762px]:shrink-0 @[1200px]:w-[340px]">
+						{spaceData &&
+							(pathFirst ? (
+								<PathBlock path={spaceData.path!} main busy={busy} onStudy={onStudyPath} />
+							) : (
+								<NextDeadline
+									deadline={next}
+									none={spaceData.deadlines.length === 0 ? "No deadlines yet" : "Nothing is coming up."}
+									color={color}
+									nowMs={nowMs!}
+									busy={busy}
+									onStudy={onStudyDeadline}
+									onWork={onWorkDeadline}
+									onAddDeadline={onAddDeadline}
+								/>
+							))}
+						{hasSpace && waiting}
+						{startError && (
+							<p role="alert" data-testid="start-error" className="text-[15px] text-ans-wrong">
+								{startError}
+							</p>
+						)}
+						{unfinished.length > 0 && <UnfinishedLessons lessons={unfinished} problemsOf={problemsOf} actions={actions} />}
+						{spaceData?.path && !pathFirst && <PathBlock path={spaceData.path} main={false} busy={busy} onStudy={onStudyPath} />}
+						{hasSpace && needed && <MostNeeded needed={needed} busy={busy} onStudy={onStudy} />}
+					</div>
+				)}
+				<div className="flex min-w-0 flex-1 flex-col gap-(--lh-gap)">
+					{note && <TeacherNote note={note} nowMs={nowMs} />}
+					<LessonRecord finished={actions.shown ? finished : null} none={actions.shown?.length === 0} nowMs={nowMs} actions={actions} />
+					{hasSpace && data && <SpaceFacts progress={data} />}
+					{data && hasCalibration(data.calibration.levels) && <ConfidenceCard calibration={data.calibration} />}
+				</div>
+			</div>
+			<LessonMenuLayer actions={actions} />
 		</div>
 	);
 });

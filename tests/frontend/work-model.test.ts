@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { files, filesProgress, jobFrame, readNews, spaceFrame, tabWorkTag, todayWorkLine, workProgress, workerName, workState } from "../../src/frontend/components/work/work-model.ts";
+import { files, filesProgress, jobFrame, readNews, spaceFrame, tabWorkTag, workProgress, workerName, workState } from "../../src/frontend/components/work/work-model.ts";
 import type { SpaceFile, SpaceFileStatus, SpaceSummary, SpaceWork } from "../../src/shared/core/index.ts";
 
 const file = (id: string, status: SpaceFileStatus, extra: Partial<SpaceFile> = {}): SpaceFile => ({
@@ -38,8 +38,8 @@ describe("the work frame of a space", () => {
 	it("no agent: the files wait", () => {
 		const state = workState({ ...base, working: false, files: [file("a", "pending"), file("b", "pending")], work: undefined });
 		assert.deepEqual(state, { kind: "waiting", left: 2 });
-		assert.deepEqual(spaceFrame(state!), { state: "waiting", text: "2 files are waiting. Start your agent to read them.", count: null });
-		assert.equal(spaceFrame({ kind: "waiting", left: 1 }).text, "1 file is waiting. Start your agent to read it.");
+		assert.deepEqual(spaceFrame(state!), { state: "waiting", text: "2 files are waiting.", count: null });
+		assert.equal(spaceFrame({ kind: "waiting", left: 1 }).text, "1 file is waiting.");
 	});
 
 	it("reading: how many of the round's files are finished", () => {
@@ -92,20 +92,12 @@ describe("what the last round read, for the pill's notice", () => {
 describe("the work frame of a page one job works on", () => {
 	it("says who and what, or that it waits", () => {
 		assert.deepEqual(jobFrame("Helper", "making your sheet"), { state: "working", text: "Working on this page", count: "making your sheet" });
-		assert.deepEqual(jobFrame(null, "making your sheet"), { state: "waiting", text: "This page is waiting. Start your agent to carry on.", count: null });
+		assert.deepEqual(jobFrame(null, "making your sheet"), { state: "waiting", text: "This page is waiting.", count: null });
 	});
 });
 
 describe("elsewhere", () => {
 	const space = (over: Partial<SpaceSummary>): SpaceSummary => ({ id: "spc_ml", name: "Machine Learning", description: "", createdAt: "", updatedAt: "", closed: false, fileCount: 18, color: 1, filesLeft: 0, ...over });
-
-	it("Today names the space and how many files are left", () => {
-		assert.equal(todayWorkLine(space({ filesLeft: 15, building: true }), "Helper"), "Building, 15 left");
-		assert.equal(todayWorkLine(space({ filesLeft: 2 }), "Teacher"), "Reading new files, 2 left");
-		assert.equal(todayWorkLine(space({ filesLeft: 18, building: true }), null), "18 files are waiting for your agent");
-		assert.equal(todayWorkLine(space({ filesLeft: 1 }), null), "1 file is waiting for your agent");
-		assert.equal(todayWorkLine(space({}), "Teacher"), null);
-	});
 
 	it("the tab's tag", () => {
 		assert.equal(tabWorkTag(space({ filesLeft: 15 })), "15 left");

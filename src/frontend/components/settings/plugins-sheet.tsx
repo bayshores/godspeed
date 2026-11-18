@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { FootQuestion } from "@/frontend/components/ui/foot-question";
 import { Pane } from "@/frontend/components/ui/pane";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { Segmented } from "@/frontend/components/ui/segmented";
@@ -43,12 +45,17 @@ function ErrorLine({ text }: { text: string }) {
 	);
 }
 
-function RemoveKey({ busy, onRemove }: { busy: boolean; onRemove: () => void }) {
+function RemoveKey({ busy, onAsk }: { busy: boolean; onAsk: () => void }) {
 	return (
-		<button type="button" data-testid="plugin-remove" disabled={busy} onClick={onRemove} className={SMALL_KEY}>
+		<button type="button" data-testid="plugin-remove" disabled={busy} onClick={onAsk} className={SMALL_KEY}>
 			Remove
 		</button>
 	);
+}
+
+/** Replaces a sheet's foot until Remove is confirmed or cancelled. */
+function RemoveQuestion({ name, note, busy, onKeep, onGo }: { name: string; note?: string; busy: boolean; onKeep: () => void; onGo: () => void }) {
+	return <FootQuestion testid="plugin-remove-confirm" line={`Remove ${name}?`} note={note} keep="Cancel" go="Remove" busy={busy} onKeep={onKeep} onGo={onGo} />;
 }
 
 /** One plugin's sheet: its switch beside its name, what it adds and uses, its settings, then who
@@ -70,7 +77,7 @@ export function PluginSheet({
 	enabled: boolean;
 	values: Record<string, SettingValue>;
 	folder: string;
-	agentName?: string;
+	agentName: string;
 	busy: boolean;
 	updating: boolean;
 	error: string | null;
@@ -79,18 +86,15 @@ export function PluginSheet({
 	onRemove: () => void;
 }) {
 	const openPath = typeof window !== "undefined" ? window.lh?.openPath : undefined;
+	const [asking, setAsking] = useState(false);
 	return (
-		<Pane data-testid="plugin-sheet" className="px-8 pt-7 pb-5">
-			<div className="flex items-start justify-between gap-6">
-				<div className="min-w-0">
-					<h2 className="text-[26px] leading-tight text-ink">{manifest.name}</h2>
-					<p className="pt-1.5 text-base text-ink-2">{pluginLine(manifest, agentName)}</p>
-				</div>
-				<span className="pt-1.5">
-					<Toggle checked={enabled} label={manifest.name} onChange={(on) => onChange({ enabled: on })} />
-				</span>
+		<Pane data-testid="plugin-sheet" className="lh-card">
+			<div className="lh-card-head">
+				<h2 className="lh-card-title">{manifest.name}</h2>
+				<Toggle checked={enabled} label={manifest.name} onChange={(on) => onChange({ enabled: on })} />
 			</div>
-			<div className="flex flex-col pt-4">
+			<p className="text-base text-ink-2">{pluginLine(manifest, agentName)}</p>
+			<div className="flex flex-col">
 				{manifest.settings.map((s) => (
 					// Off: its settings dim and lock, like every dependent settings row.
 					<div key={s.key} inert={!enabled} className={cn(!enabled && "opacity-45")}>
@@ -100,24 +104,39 @@ export function PluginSheet({
 					</div>
 				))}
 				{error && <ErrorLine text={error} />}
-				<div className="flex items-center justify-between gap-6 pt-8 pb-2">
-					<span className="text-[15px] text-ink-2">
-						{manifest.version} by {manifest.author}
-					</span>
-					<span className="flex shrink-0 items-center gap-2">
-						{openPath && (
-							<button type="button" data-testid="plugin-show-folder" onClick={() => void openPath(folder)} className={QUIET_KEY}>
-								<PixelIcon name="folder" />
-								Show folder
-							</button>
-						)}
-						{onUpdate && (
-							<button type="button" data-testid="plugin-update" disabled={busy} onClick={onUpdate} className={SMALL_KEY}>
-								{updating ? "Updating…" : "Update"}
-							</button>
-						)}
-						<RemoveKey busy={busy} onRemove={onRemove} />
-					</span>
+				<div className="flex items-center justify-between gap-6 pt-(--lh-gap)">
+					{asking ? (
+						<RemoveQuestion
+							name={manifest.name}
+							note="Its settings are deleted."
+							busy={busy}
+							onKeep={() => setAsking(false)}
+							onGo={() => {
+								setAsking(false);
+								onRemove();
+							}}
+						/>
+					) : (
+						<>
+							<span className="text-[15px] text-ink-2">
+								{manifest.version} by {manifest.author}
+							</span>
+							<span className="flex shrink-0 items-center gap-2">
+								{openPath && (
+									<button type="button" data-testid="plugin-show-folder" onClick={() => void openPath(folder)} className={QUIET_KEY}>
+										<PixelIcon name="folder" />
+										Show folder
+									</button>
+								)}
+								{onUpdate && (
+									<button type="button" data-testid="plugin-update" disabled={busy} onClick={onUpdate} className={SMALL_KEY}>
+										{updating ? "Updating…" : "Update"}
+									</button>
+								)}
+								<RemoveKey busy={busy} onAsk={() => setAsking(true)} />
+							</span>
+						</>
+					)}
 				</div>
 			</div>
 		</Pane>
@@ -137,7 +156,7 @@ export function AddSheet({
 	onChoose,
 }: {
 	rows: ListedPlugin[];
-	agentName?: string;
+	agentName: string;
 	busy: boolean;
 	/** The entry whose add runs. */
 	adding: string | null;
@@ -148,9 +167,9 @@ export function AddSheet({
 	onChoose?: () => void;
 }) {
 	return (
-		<Pane data-testid="plugins-add-sheet" aria-label="Add" className="px-8 pt-7 pb-5">
+		<Pane data-testid="plugins-add-sheet" aria-label="Add" className="lh-card">
 			<p className="text-lg text-ink">Checked by godspeed.</p>
-			<div className="flex flex-col pt-4">
+			<div className="flex flex-col">
 				{rows.map((entry) => (
 					<div key={entry.id}>
 						<SettingsRow label={entry.name} hint={pluginLine(entry, agentName)} testid={`plugins-listed-${entry.id}`}>
@@ -176,15 +195,30 @@ export function AddSheet({
 
 /** A plugin whose manifest failed to load: why, and Remove. */
 export function BrokenSheet({ name, reason, busy, error, onRemove }: { name: string; reason: string; busy: boolean; error: string | null; onRemove: () => void }) {
+	const [asking, setAsking] = useState(false);
 	return (
-		<Pane data-testid="plugin-sheet" className="px-8 pt-7 pb-5">
-			<h2 className="text-[26px] leading-tight text-ink">{name}</h2>
-			<p data-testid="plugin-broken" className="pt-1.5 text-base whitespace-pre-wrap text-ans-wrong">
+		<Pane data-testid="plugin-sheet" className="lh-card">
+			<div className="lh-card-head">
+				<h2 className="lh-card-title">{name}</h2>
+			</div>
+			<p data-testid="plugin-broken" className="text-base whitespace-pre-wrap text-ans-wrong">
 				{reason}
 			</p>
 			{error && <ErrorLine text={error} />}
-			<div className="flex justify-end pt-8 pb-2">
-				<RemoveKey busy={busy} onRemove={onRemove} />
+			<div className="flex justify-end pt-(--lh-gap)">
+				{asking ? (
+					<RemoveQuestion
+						name={name}
+						busy={busy}
+						onKeep={() => setAsking(false)}
+						onGo={() => {
+							setAsking(false);
+							onRemove();
+						}}
+					/>
+				) : (
+					<RemoveKey busy={busy} onAsk={() => setAsking(true)} />
+				)}
 			</div>
 		</Pane>
 	);

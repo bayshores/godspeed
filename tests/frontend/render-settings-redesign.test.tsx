@@ -1,6 +1,6 @@
 /**
  * The settings dialog in a DOM: requested sections land where they live
- * (unknown ids open Connection), General holds the graph rows, and the
+ * (unknown ids open General), General holds the graph rows, and the
  * Connection section reads as the design's rows (Access: Connection,
  * Access token; Setup: Claude Code, Codex, Other MCP apps; Remembered) with
  * its helpers.
@@ -92,12 +92,12 @@ afterEach(async () => {
 });
 
 describe("settings restyle", () => {
-	it("sectionFor: known ids open their section; anything else lands on Connection", () => {
+	it("sectionFor: known ids open their section; anything else lands on General", () => {
 		assert.equal(sectionFor("general"), "general");
 		assert.equal(sectionFor("teaching"), "teaching");
-		assert.equal(sectionFor("agent"), "connection", "the old Agent section id");
-		assert.equal(sectionFor(undefined), "connection");
-		assert.equal(sectionFor("nope"), "connection");
+		assert.equal(sectionFor("agent"), "general", "the old Agent section id");
+		assert.equal(sectionFor(undefined), "general");
+		assert.equal(sectionFor("nope"), "general");
 	});
 
 	it("General holds the update rows, and no Lessons and graph group (the graph switch is in Teaching)", async () => {
@@ -224,7 +224,7 @@ describe("settings restyle", () => {
 		globalThis.fetch = connectionFetch({ token: "tok_d", url: "http://127.0.0.1:1/api/mcp", agentConnected: true, agentTeaching: false, agentName: "Codex", pendingWork: 0 });
 		const el = await mount(<Connection />);
 		assert.equal(q("agent-window-teacher-chip")!.textContent, "Running");
-		assert.equal(q("agent-window-teacher-line")!.textContent, "Tell Codex to start teaching.");
+		assert.equal(q("agent-window-teacher-line")!.textContent, "Tell Teacher to start teaching.");
 		assert.ok(el.textContent!.includes("Your agent is Codex"));
 	});
 
@@ -255,7 +255,7 @@ describe("settings restyle", () => {
 		assert.ok(!el.textContent!.includes("Copy the command"), "no command for another app");
 	});
 
-	it("Web search: the agent's own search until a key is saved, then Tavily with its count", async () => {
+	it("Web search: the teacher's own search until a key is saved, then Tavily with its count", async () => {
 		const calls: string[] = [];
 		const access = { token: "tok_s", agentConnected: false, pendingWork: 0 };
 		globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -314,8 +314,8 @@ describe("settings restyle", () => {
 
 		globalThis.fetch = connectionFetch({ token: "tok_s" }, { search: { keyEnd: "4f2a", used: null, limit: null, error: "This key is out of searches for now." } });
 		await mount(<WebSearch />);
-		assert.equal(q("web-search-error")!.textContent, "This key is out of searches for now. Your agent's own search is used until it works again.");
-		assert.ok(q("web-search-agent")!.hasAttribute("data-picked"), "the agent's own search is the one in use");
+		assert.equal(q("web-search-error")!.textContent, "This key is out of searches for now. Teacher's own search is used until it works again.");
+		assert.ok(q("web-search-agent")!.hasAttribute("data-picked"), "the teacher's own search is the one in use");
 	});
 
 	it("Change command opens a box for the picked agent's own start command, and Save keeps it", async () => {
@@ -413,8 +413,11 @@ describe("settings restyle", () => {
 		assert.ok(el.querySelector('[aria-label="Delete note: CSE 29 exam is done."]'));
 	});
 
-	it("Remembered sends one Delete per click: the button waits for its request", async () => {
-		const notes = [{ id: "note_1", text: "Likes proofs.", spaceName: null, createdAt: "2026-10-30T02:00:00Z" }];
+	it("Remembered Delete asks first: Cancel keeps the note, the question's Delete sends one request that waits", async () => {
+		const notes = [
+			{ id: "note_1", text: "Likes proofs.", spaceName: null, createdAt: "2026-10-30T02:00:00Z" },
+			{ id: "note_2", text: "Prefers mornings.", spaceName: null, createdAt: "2026-10-30T02:00:00Z" },
+		];
 		const read = connectionFetch({ token: "tok_c", url: "http://127.0.0.1:1/api/mcp", agentConnected: true, pendingWork: 0 }, { notes });
 		let deletes = 0;
 		let finish: () => void = () => {};
@@ -422,16 +425,26 @@ describe("settings restyle", () => {
 			if (init?.method !== "DELETE") return read(url, init);
 			deletes++;
 			await new Promise<void>((resolve) => (finish = resolve));
-			return Response.json({ notes: [] });
+			return Response.json({ notes: [notes[1]] });
 		}) as unknown as typeof fetch;
 		const el = await mount(<RememberedNotes />);
-		const button = () => el.querySelector<HTMLButtonElement>('[aria-label="Delete note: Likes proofs."]');
-		await act(async () => button()!.click());
-		assert.equal(button()!.disabled, true);
-		await act(async () => button()!.click());
+		const button = (text: string) => el.querySelector<HTMLButtonElement>(`[aria-label="Delete note: ${text}"]`);
+		await act(async () => button("Likes proofs.")!.click());
+		assert.equal(deletes, 0, "the first click only asks");
+		assert.equal(q("note-delete-confirm")!.textContent, "Delete this note?CancelDelete");
+		assert.equal(button("Likes proofs."), null);
+		assert.ok(button("Prefers mornings."));
+		await act(async () => button("Prefers mornings.")!.click());
+		assert.equal(el.querySelectorAll('[data-testid="note-delete-confirm"]').length, 1, "one row asks at a time");
+		await act(async () => q("note-delete-confirm-keep")!.click());
+		assert.equal(q("note-delete-confirm"), null);
+		assert.ok(button("Likes proofs."));
+		await act(async () => button("Likes proofs.")!.click());
+		await act(async () => q("note-delete-confirm-go")!.click());
 		assert.equal(deletes, 1);
+		assert.equal(button("Prefers mornings.")!.disabled, true);
 		await act(async () => finish());
-		assert.ok(q("remembered-notes")!.textContent!.includes("Nothing yet."));
+		assert.ok(!q("remembered-notes")!.textContent!.includes("Likes proofs."));
 	});
 
 	it("Remembered says there are no notes yet", async () => {

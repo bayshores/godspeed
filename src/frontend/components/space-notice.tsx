@@ -2,12 +2,13 @@
  * The two corner cards from godspeed's own upkeep of a space. A change
  * card says what a background check changed ("Claude Code updated CSE 21"),
  * with Undo. An overdue card asks "Done?" about the oldest deadline that
- * just went by, with Done and Not yet. Both are the "quiet" kind: one at a
+ * just went by, with Done and Not yet, unless Today's card shows that one. Both are the "quiet" kind: one at a
  * time, folded into the pill, never timed, so they wait for the learner.
  * Both wait while a lesson or mock is open.
  */
 
 import { useEffect, useState } from "react";
+import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { useMinute } from "@/frontend/components/countdown";
@@ -16,6 +17,7 @@ import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import { NoticeCard, NoticeText } from "@/frontend/components/notice-card";
 import { useServerEvent } from "@/frontend/components/server-events";
 import { useSpaces } from "@/frontend/components/space-context";
+import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { followHeld } from "@/frontend/components/teacher/follow";
 import { NOTICE_STACK_ID } from "@/frontend/components/top-bar/pill-panel";
 import { useHeld } from "@/frontend/components/use-held";
@@ -28,11 +30,11 @@ const AFTER_UNDO_MS = 3_000;
 export function SpaceNotice() {
 	const { pathname } = useLocation();
 	const now = useMinute();
-	const { deadlines, overdueAsked } = useOpenDeadlines();
+	const { deadlines, overdueAsked, onCard } = useOpenDeadlines();
 	const [checks, setChecks] = useState<SpaceCheck[]>([]);
 	useServerEvent("space-checked", (check) => setChecks((prev) => addCheck(prev, check)));
 	if (typeof document === "undefined" || followHeld(pathname, true)) return null;
-	const overdue = deadlines && now !== null ? overdueToAsk(deadlines, overdueAsked, now) : null;
+	const overdue = deadlines && now !== null ? overdueToAsk(deadlines, overdueAsked, now, onCard) : null;
 	return createPortal(
 		<>
 			{checks.map((check) => (
@@ -48,6 +50,7 @@ type Mode = { kind: "ready" } | { kind: "busy" } | { kind: "undone"; title: stri
 
 function ChangeCard({ check, onDone }: { check: SpaceCheck; onDone: () => void }) {
 	const { spaces, setActive } = useSpaces();
+	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 	const navigate = useNavigate();
 	const { held, handlers } = useHeld();
 	const [mode, setMode] = useState<Mode>({ kind: "ready" });
@@ -83,7 +86,7 @@ function ChangeCard({ check, onDone }: { check: SpaceCheck; onDone: () => void }
 			role="status"
 			kind="quiet"
 			{...handlers}
-			title={`${check.agent} updated ${name}`}
+			title={`${teacher} updated ${name}`}
 			onClick={open}
 			actions={
 				<button

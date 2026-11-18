@@ -38,25 +38,25 @@ describe("the Settings page (SSR)", () => {
 			</ServerEventsProvider>,
 		);
 
-	it("a page, not a dialog: \"Settings\", then one tab per section, Connection first and General last", () => {
+	it("a page, not a dialog: \"Settings\", then one tab per section, General first and Connection last", () => {
 		const html = page();
 		assert.ok(html.includes(">Settings</h1>"));
 		assert.ok(!html.includes('role="dialog"'));
 		assert.ok(!html.includes("settings-close"), "nothing to close");
 		const ids = [...html.matchAll(/data-testid="settings-nav-(\w+)"/g)].map((m) => m[1]);
-		assert.deepEqual(ids, ["connection", "teaching", "appearance", "general", "plugins"], "no Keyboard tab");
-		assert.ok(tagOf(html, "settings-nav-connection").includes('aria-current="true"'));
-		assert.ok(tagOf(html, "settings-nav-general").includes('aria-current="false"'));
+		assert.deepEqual(ids, ["general", "appearance", "teaching", "plugins", "connection"], "no Keyboard tab");
+		assert.ok(tagOf(html, "settings-nav-general").includes('aria-current="true"'));
+		assert.ok(tagOf(html, "settings-nav-connection").includes('aria-current="false"'));
 		// Fetches don't run under SSR: the loading state is the SSR state.
 		assert.ok(html.includes("Loading settings…"));
 	});
 
-	it("opens on the section the address asks for; an unknown one, the old Keyboard included, lands on Connection", () => {
-		assert.ok(tagOf(page("general"), "settings-nav-general").includes('aria-current="true"'));
-		assert.equal(sectionFor("keyboard"), "connection");
+	it("opens on the section the address asks for; an unknown one, the old Keyboard included, lands on General", () => {
+		assert.ok(tagOf(page("connection"), "settings-nav-connection").includes('aria-current="true"'));
+		assert.equal(sectionFor("keyboard"), "general");
 		assert.equal(sectionFor("teaching"), "teaching");
-		assert.equal(sectionFor("nope"), "connection");
-		assert.equal(sectionFor(undefined), "connection");
+		assert.equal(sectionFor("nope"), "general");
+		assert.equal(sectionFor(undefined), "general");
 	});
 });
 
@@ -169,6 +169,12 @@ describe("GeneralSection (SSR)", () => {
 		assert.match(off.split('data-testid="toggle-sounds"')[1]!.slice(0, 400), />Off</);
 	});
 
+	it("the startup sound has its own switch, apart from the other sounds", () => {
+		const startupOff = render({ version: 1, general: { startupSound: false } });
+		assert.match(startupOff.split('data-testid="toggle-startup-sound"')[1]!.slice(0, 400), />Off</);
+		assert.match(startupOff.split('data-testid="toggle-sounds"')[1]!.slice(0, 400), />On</);
+	});
+
 	it("deadline reminders: on by default, off when the record says so, only in the desktop app", () => {
 		assert.ok(!render({ version: 1 }).includes("deadline-reminders-row"), "a browser can show no notification");
 		const global = globalThis as { window?: unknown };
@@ -193,9 +199,22 @@ describe("AppearanceSection (SSR)", () => {
 		}
 		assert.ok(tagOf(html, "theme-paper").includes('aria-pressed="true"'));
 		assert.ok(html.includes('data-testid="font-trigger"'));
-		assert.ok(tagOf(html, "slider-text-size").includes('value="17"'));
+		assert.ok(!html.includes("slider-text-size"), "the text size is the desktop app's zoom");
 		assert.ok(html.includes('data-testid="appearance-preview"'));
 		assert.doesNotMatch(html, /Heading weight|Bold and italic|slider-heading-weight/);
+	});
+
+	it("the text size is a slider over the zoom ladder, at 100% before the shell answers, only in the desktop app", () => {
+		const global = globalThis as { window?: unknown };
+		global.window = { lh: { setZoom() {} } };
+		try {
+			const html = renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => {}} />);
+			const slider = tagOf(html, "slider-text-size");
+			assert.ok(slider.includes('value="2"') && slider.includes('max="7"'));
+			assert.ok(html.includes(">100%<"));
+		} finally {
+			delete global.window;
+		}
 	});
 
 	it("Tab onto a hidden color picker rings its visible tile", () => {

@@ -112,7 +112,7 @@ export function rightWords(t: { right: number; hinted?: number; answered: number
 }
 
 /** ", 1 solved with hints", or "" with none. */
-export function hintedWords(t: { hinted?: number }): string {
+function hintedWords(t: { hinted?: number }): string {
 	return t.hinted ? `, ${t.hinted} solved with hints` : "";
 }
 
@@ -205,6 +205,12 @@ export interface LessonProgress {
 	answered: number;
 	/** The rate as a topic's (tally); null before the first answer. */
 	score: number | null;
+	/** Where the lesson's plan is, as its step bar counts it; absent with no plan. */
+	step?: { done: number; total: number };
+	/** Set while the lesson has not reached its end. */
+	unfinished?: true;
+	/** The deadline it was started from. */
+	deadlineId?: string;
 }
 
 export interface CalibrationLevel {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fileGroups, type FileCoverage, type FolderStatus } from "@/shared/core";
-import { useAgentStatus } from "@/frontend/components/agent-status";
+import { DEFAULT_TEACHER_NAME, fileGroups, type FileCoverage, type FolderStatus } from "@/shared/core";
+import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { LoadFailed } from "@/frontend/components/load-failed";
@@ -23,8 +23,8 @@ import {
 } from "./space-files-api";
 import { ConfirmDialog } from "./confirm-dialog";
 import type { FileRowActions } from "./file-row";
-import { FileGroupSection, FinderDropTargets } from "./files-sections";
-import { confirmCopy, fileBrowserName, filesSummary, filterGroups, type FileConfirm } from "./files-model";
+import { FileGroupSection } from "./files-sections";
+import { confirmCopy, dropTitle, fileBrowserName, filesSummary, filterGroups, type FileConfirm } from "./files-model";
 import { newSince } from "./folder-status-model";
 import { FolderStatusLine, LinkedFolderButton, LinkFolderButton, LinkFolderField, ROW_BUTTON } from "./linked-folder";
 import { RECENT_CHANGES_KEY, RecentChanges } from "./recent-changes";
@@ -32,13 +32,13 @@ import { recentChanges, removedLately } from "./recent-changes-model";
 import { PickSpace } from "@/frontend/components/pick-space";
 
 /**
- * THE FILES PAGE (a space tab): Add files (pick the kind first), a search
- * field, the linked folder, the summary and the folder's live line, then
- * Recent changes and the space's files in groups found from their names
- * (a lecture's notes and transcript together, with the date when a name
- * has one). Dragging files from Finder over the page shows two
- * places to drop them: Study material or Space info. Unlink, Remove and
- * Move to Space info ask first, saying how many facts go.
+ * THE FILES PAGE (a space tab): Add files, a search field, the linked
+ * folder, the summary and the folder's live line, then Recent changes and
+ * the space's files in groups found from their names (a lecture's notes and
+ * transcript together, with the date when a name has one). Files dropped
+ * from Finder anywhere on the page are added too. Each added file's first
+ * read sorts it into study material or space info. Unlink, Remove and Move
+ * to Space info ask first, saying how many facts go.
  *
  * Coverage per file comes from the shared progress payload; the record
  * re-reads on spaces-changed, so statuses update as files are built, and
@@ -91,7 +91,7 @@ function FilesPageBody() {
 		if (linked && prev !== null && minute !== prev) void reload();
 	}, [linked, minute, reload]);
 	const { data } = useProgress();
-	const agentTeaching = useAgentStatus()?.teaching ?? true;
+	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 	const [confirm, setConfirm] = useState<FileConfirm | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(0);
@@ -171,9 +171,8 @@ function FilesPageBody() {
 
 	const disabled = busy > 0;
 	const add = useCallback(
-		(kind: "study" | "info", files: File[]) => {
-			setFinderDrag(null);
-			if (spaceId) void run(() => uploadSpaceFiles(spaceId, files, kind));
+		(files: File[]) => {
+			if (spaceId) void run(() => uploadSpaceFiles(spaceId, files));
 		},
 		[spaceId, run],
 	);
@@ -189,7 +188,7 @@ function FilesPageBody() {
 
 	const showRecent = !searching && changes.length > 0;
 	const showInFinder = shortcuts && openPath && (
-		<Hint label="Shortcuts to these files in your godspeed folder, for you and your agent." side="bottom">
+		<Hint label={`Shortcuts to these files in your godspeed folder, for you and ${teacher}.`} side="bottom">
 			<button type="button" data-testid="files-show-shortcuts" onClick={() => void openPath(shortcuts)} className={ROW_BUTTON}>
 				Show in {fileBrowserName(window.lh?.platform)}
 			</button>
@@ -202,10 +201,10 @@ function FilesPageBody() {
 			data-testid="files-page"
 			onDragOver={(e) => {
 				if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-				// Only the two drop targets take files.
 				e.preventDefault();
-				e.dataTransfer.dropEffect = "none";
-				if (record && !disabled) setFinderDrag(e.dataTransfer.items.length);
+				const takes = !!record && !disabled;
+				e.dataTransfer.dropEffect = takes ? "copy" : "none";
+				if (takes) setFinderDrag(e.dataTransfer.items.length);
 			}}
 			onDragLeave={(e) => {
 				if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return;
@@ -214,16 +213,17 @@ function FilesPageBody() {
 			onDrop={(e) => {
 				e.preventDefault();
 				setFinderDrag(null);
+				const files = Array.from(e.dataTransfer.files);
+				if (record && !disabled && files.length > 0) add(files);
 			}}
 		>
 			<h1 className="sr-only">Files</h1>
-			<div className="mx-auto flex w-full max-w-[908px] flex-col gap-[18px] px-6 pt-[18px] pb-10">
+			<div className="@container/page lh-page flex flex-col gap-(--lh-gap) pt-(--lh-gap) pb-(--lh-page-end)">
 				{!active && <PickSpace line="Pick a space to see its files." />}
 				{active && !record && !failed && <p className="text-[15px] text-ink-2">Loading…</p>}
 				{active && !record && failed && <LoadFailed message="Couldn't load this space's files." onRetry={() => void reload()} />}
 				{record && actions && (
 					<>
-						<AddFilesButton disabled={disabled} onAdd={add} />
 						<div className="flex flex-wrap items-center gap-2.5">
 							{record.files.length > 0 && <SearchBox value={query} onChange={setQuery} />}
 							{record.linkedFolder ? (
@@ -239,6 +239,7 @@ function FilesPageBody() {
 								!linking && <LinkFolderButton disabled={disabled} onClick={onLinkFolder} />
 							)}
 							{showInFinder}
+							<AddFilesButton disabled={disabled} onAdd={add} />
 						</div>
 						{linking && <LinkFolderField initial={record.linkedFolder ?? ""} disabled={disabled} onLink={link} onCancel={() => setLinking(false)} />}
 						{(record.files.length > 0 || record.linkedFolder) && (
@@ -258,9 +259,13 @@ function FilesPageBody() {
 								{error}
 							</p>
 						)}
-						{finderDrag !== null && <FinderDropTargets count={finderDrag} onDrop={add} />}
+						{finderDrag !== null && (
+							<div data-testid="files-drop" className="flex h-[110px] items-center justify-center lh-well rounded px-4 text-center text-[17px] font-medium text-ink">
+								{dropTitle(finderDrag)}
+							</div>
+						)}
 						{record.files.length === 0 && finderDrag === null && (
-							<Pane data-testid="files-empty" className="flex flex-col gap-1.5 p-7">
+							<Pane data-testid="files-empty" className="lh-card gap-1.5">
 								<span className="text-[17px] text-ink">Add notes, readings, recordings or a syllabus, or drop them here.</span>
 								<span className="text-[15px] text-ink-2">PDF, Markdown, text, VTT/SRT, audio, video</span>
 							</Pane>
@@ -271,20 +276,27 @@ function FilesPageBody() {
 							</p>
 						)}
 						{(showRecent || shown.length > 0) && (
-							<div data-testid="files-list" className="flex flex-col gap-3">
-								{showRecent && <RecentChanges changes={changes} collapsed={collapsed.has(RECENT_CHANGES_KEY)} onToggle={toggle} />}
-								{shown.map((group) => (
-									<FileGroupSection
-										key={group.key}
-										group={group}
-										collapsed={!searching && collapsed.has(group.key)}
-										onToggle={toggle}
-										coverage={coverage}
-										disabled={disabled}
-										agentTeaching={agentTeaching}
-										actions={actions}
-									/>
-								))}
+							// Wide, recent changes take a column beside the files.
+							<div data-testid="files-list" className="grid items-start gap-(--lh-gap) @[1100px]/page:grid-cols-[minmax(0,1fr)_400px]">
+								{showRecent && (
+									<div className="@[1100px]/page:col-start-2 @[1100px]/page:row-start-1">
+										<RecentChanges changes={changes} collapsed={collapsed.has(RECENT_CHANGES_KEY)} onToggle={toggle} />
+									</div>
+								)}
+								<div className="flex min-w-0 flex-col gap-3 @[1100px]/page:row-start-1">
+									{shown.map((group) => (
+										<FileGroupSection
+											key={group.key}
+											group={group}
+											collapsed={!searching && collapsed.has(group.key)}
+											onToggle={toggle}
+											coverage={coverage}
+											disabled={disabled}
+											teacher={teacher}
+											actions={actions}
+										/>
+									))}
+								</div>
 							</div>
 						)}
 					</>
@@ -297,7 +309,7 @@ function FilesPageBody() {
 
 function SearchBox({ value, onChange }: { value: string; onChange: (value: string) => void }) {
 	return (
-		<label className="flex h-10 min-w-[200px] flex-1 items-center gap-2 lh-well rounded px-3 text-ink-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
+		<label className="flex h-10 max-w-[420px] min-w-[200px] flex-1 items-center gap-2 lh-well rounded px-3 text-ink-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
 			<input
 				type="search"
 				data-testid="files-search"

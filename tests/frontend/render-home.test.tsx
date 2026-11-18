@@ -46,6 +46,8 @@ const LESSON: LessonProgress = {
 	right: 0,
 	answered: 0,
 	score: null,
+	step: { done: 1, total: 11 },
+	unfinished: true,
 };
 const FILE: FileCoverage = { fileId: "f4", name: "Rosen 6.2 — Probability theory.pdf", facts: 22, inLessons: 0, share: 0 };
 
@@ -82,7 +84,6 @@ function list(props: Partial<React.ComponentProps<typeof SuggestionList>> = {}) 
 			<SuggestionList
 				spaceLabel="CSE 21"
 				suggestions={SUGGESTIONS}
-				step={{ position: 1, total: 11 }}
 				busy={false}
 				onStudyFile={() => {}}
 				onStudyTopic={() => {}}
@@ -177,8 +178,9 @@ describe("Home: suggestions", () => {
 		assert.match(html, /<a[^>]*href="\/chat\/c1"[^>]*data-testid="home-continue"|data-testid="home-continue"[^>]*href="\/chat\/c1"/);
 	});
 
-	it("Continue before its step is read: no step", () => {
-		assert.ok(row(list({ step: null }), "home-suggestion-continue").includes(">Continue</span>"));
+	it("Continue with no step shown yet: no step", () => {
+		const fresh: Suggestion[] = [{ kind: "continue", lesson: { ...LESSON, step: { done: 0, total: 11 } } }];
+		assert.ok(row(list({ suggestions: fresh }), "home-suggestion-continue").includes(">Continue</span>"));
 	});
 
 	it("Next up: the file name without its extension, the fact count, Study", () => {
@@ -226,7 +228,6 @@ describe("Home: actions", () => {
 				<SuggestionList
 					spaceLabel="CSE 21"
 					suggestions={SUGGESTIONS}
-					step={null}
 					busy={false}
 					onStudyFile={(f) => learned.push(f)}
 					onStudyTopic={(t) => practiced.push(t)}
@@ -241,19 +242,20 @@ describe("Home: actions", () => {
 		assert.deepEqual(practiced.map((t) => t.id), ["t2"]);
 	});
 
-	it("Study for each deadline, or Continue studying for it with its topics done; a click passes the deadline", async () => {
-		const ddl = (id: string, name: string, over: Partial<DeadlineProgress> = {}) => ({ id, name, ...over }) as DeadlineProgress;
-		const deadlines = [ddl("mid", "Midterm", { continueStudy: { chatId: "chat_1", done: 0, total: 4 } }), ddl("quiz", "Quiz 3")];
+	it("Study for each deadline, or Continue studying for it with its topics done, and Work on after a homework's; a click passes the deadline", async () => {
+		const ddl = (id: string, name: string, over: Partial<DeadlineProgress> = {}) => ({ id, name, kind: "exam", ...over }) as DeadlineProgress;
+		const deadlines = [ddl("mid", "Midterm", { continueStudy: { chatId: "chat_1", done: 0, total: 4 } }), ddl("hw6", "HW6", { kind: "homework" }), ddl("quiz", "Quiz 3")];
 		const clicked: string[] = [];
 		const host = await mount(
 			<MemoryRouter initialEntries={["/new"]}>
-				<DeadlineStarts deadlines={deadlines} busy={false} onStudy={(d) => clicked.push(d.id)} />
+				<DeadlineStarts deadlines={deadlines} busy={false} onStudy={(d) => clicked.push(d.id)} onWork={(d) => clicked.push(`work ${d.id}`)} />
 			</MemoryRouter>,
 		);
-		const buttons = [...host.querySelectorAll('[data-testid="home-study-deadline"]')] as HTMLButtonElement[];
-		assert.deepEqual(buttons.map((b) => b.textContent), ["Continue studying for Midterm, 0 of 4 topics", "Study for Quiz 3"]);
+		const buttons = [...host.querySelectorAll('[data-testid="home-deadlines"] button')] as HTMLButtonElement[];
+		assert.deepEqual(buttons.map((b) => b.textContent), ["Continue studying for Midterm, 0 of 4 topics", "Study for HW6", "Work on HW6", "Study for Quiz 3"]);
 		await act(async () => buttons[0]!.click());
-		assert.deepEqual(clicked, ["mid"]);
+		await act(async () => buttons[2]!.click());
+		assert.deepEqual(clicked, ["mid", "work hw6"]);
 	});
 
 	it("busy: the start buttons are disabled", () => {

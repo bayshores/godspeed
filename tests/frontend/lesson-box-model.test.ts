@@ -1,4 +1,4 @@
-/** The lesson's answer box: its button, Enter and the way out per state. */
+/** The lesson's answer box: its size, button, Enter, the way out and the Stuck? keys per state. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { lessonBox, questionTurn, type BoxTurn } from "../../src/frontend/components/lesson/lesson-box-model.ts";
@@ -43,6 +43,27 @@ describe("lessonBox, a problem", () => {
 	});
 });
 
+describe("lessonBox, the Attach button", () => {
+	const quiz = { question: "q", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" };
+	const ask = { question: "q", options: [{ label: "a" }, { label: "b" }] };
+
+	it("shows only where what is sent carries the files", () => {
+		assert.equal(box({ kind: "problem" }).attach, true, "work is sent with its files");
+		assert.equal(box({ kind: "read-first" }).attach, false, "Check your understanding sends nothing");
+		assert.equal(box(questionTurn("explain", { question: "why?", correctAnswer: "because" }, false)).attach, true, "a written answer");
+		assert.equal(box(questionTurn("ask_user_question", { question: "what next?" }, false)).attach, true, "an open ask");
+		assert.equal(box(questionTurn("ask_user_question", ask, true)).attach, true, "an ask with choices takes its own answer");
+		assert.equal(box(questionTurn("quiz", quiz, true)).attach, false, "a quiz answer drops files");
+		assert.equal(box(questionTurn("write_code", { question: "q" }, true)).attach, false, "a code answer drops files");
+	});
+
+	it("is hidden for an answer the app asked for, which is sent without files", () => {
+		assert.equal(box(questionTurn("quiz", quiz, true, "opener")).attach, false);
+		assert.equal(box(questionTurn("quiz", quiz, true, "review")).attach, false);
+		assert.equal(box(questionTurn("explain", { question: "why?", correctAnswer: "because" }, false, "review")).attach, false);
+	});
+});
+
 describe("lessonBox, a question", () => {
 	it("read first: the box holds thoughts, Enter opens the check", () => {
 		const view = box({ kind: "read-first" });
@@ -55,12 +76,12 @@ describe("lessonBox, a question", () => {
 	it("an ask with choices: the box text is its own answer until a pick, then reasoning", () => {
 		assert.equal(box({ kind: "choice", picked: false, ownAnswer: true }).placeholder, "Pick one above, or type your own answer");
 		assert.equal(box({ kind: "choice", picked: true, ownAnswer: true }, { hasText: true }).button.disabled, false);
-		assert.equal(box({ kind: "choice", picked: true, ownAnswer: true }).placeholder, "Your reasoning", "with a pick the text is reasoning");
+		assert.equal(box({ kind: "choice", picked: true, ownAnswer: true }).placeholder, "Your reasoning (optional)", "with a pick the text is reasoning");
 	});
 
 	it("choices: Submit waits for a pick; the box text is reasoning", () => {
 		const open = box({ kind: "choice", picked: false }, { hasText: true });
-		assert.equal(open.placeholder, "Your reasoning");
+		assert.equal(open.placeholder, "Your reasoning (optional)");
 		assert.equal(open.button.label, "Submit answer");
 		assert.equal(open.button.disabled, true);
 		assert.equal(open.enter, null);
@@ -85,6 +106,23 @@ describe("lessonBox, a question", () => {
 		assert.equal(view.button.disabled, true);
 		assert.equal(view.enter, null);
 		assert.equal(view.exit, "skip");
+	});
+});
+
+describe("lessonBox, the box's size", () => {
+	const quiz = { question: "q", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" };
+
+	it("one line where the text is optional: choices, code and reading first", () => {
+		assert.equal(box(questionTurn("quiz", quiz, false)).size, "line");
+		assert.equal(box(questionTurn("ask_user_question", { question: "q", options: [{ label: "a" }, { label: "b" }] }, false)).size, "line", "an ask's own answer");
+		assert.equal(box(questionTurn("write_code", { question: "q" }, true)).size, "line");
+		assert.equal(box({ kind: "read-first" }).size, "line");
+	});
+
+	it("three lines where the text is the answer or the work", () => {
+		assert.equal(box(questionTurn("explain", { question: "why?", correctAnswer: "because" }, false)).size, "lines");
+		assert.equal(box(questionTurn("ask_user_question", { question: "what next?" }, false)).size, "lines", "an open ask");
+		assert.equal(box({ kind: "problem" }).size, "lines");
 	});
 });
 
@@ -124,5 +162,33 @@ describe("lessonBox, a question from earlier", () => {
 		assert.equal(busy.enter, "submit");
 		assert.equal(busy.exit, "skip");
 		assert.equal(box(questionTurn("quiz", quiz, false, "review"), { busy: true }).button.disabled, true, "nothing picked");
+	});
+});
+
+describe("lessonBox, the Stuck? keys", () => {
+	const quiz = { question: "q", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a", explanation: "e" };
+	const free = { dontKnow: "answer", dontKnowDisabled: false, linesDisabled: false };
+
+	it("a waiting question: I don't know answers it, the other two are lines to the teacher", () => {
+		assert.deepEqual(box(questionTurn("quiz", quiz, false)).help, free);
+		assert.deepEqual(box(questionTurn("explain", { question: "why?", correctAnswer: "because" }, false)).help, free, "a written answer");
+		assert.deepEqual(box(questionTurn("ask_user_question", { question: "q", options: [{ label: "a" }, { label: "b" }] }, true)).help, free, "with a pick");
+		assert.deepEqual(box(questionTurn("write_code", { question: "q" }, false)).help, free);
+		assert.deepEqual(box(questionTurn("quiz", quiz, false, "opener")).help, free, "the next topic's opener");
+	});
+
+	it("an open problem: all three are lines to the teacher, and the problem stays open", () => {
+		assert.deepEqual(box({ kind: "problem" }).help, { dontKnow: "send", dontKnowDisabled: false, linesDisabled: false });
+		assert.deepEqual(box({ kind: "problem" }, { busy: true }).help, { dontKnow: "send", dontKnowDisabled: true, linesDisabled: true });
+	});
+
+	it("none while reading first", () => {
+		assert.equal(box({ kind: "read-first" }).help, null);
+	});
+
+	it("while the teacher writes all wait, except I don't know on a question from earlier, which goes in like Submit", () => {
+		assert.deepEqual(box(questionTurn("quiz", quiz, false), { busy: true }).help, { dontKnow: "answer", dontKnowDisabled: true, linesDisabled: true });
+		assert.deepEqual(box(questionTurn("quiz", quiz, false, "opener"), { busy: true }).help, { dontKnow: "answer", dontKnowDisabled: true, linesDisabled: true });
+		assert.deepEqual(box(questionTurn("quiz", quiz, false, "review"), { busy: true }).help, { dontKnow: "answer", dontKnowDisabled: false, linesDisabled: true });
 	});
 });
