@@ -43,6 +43,8 @@
    at least 4.5:1. Interface and reading text are Literata, dates and
    counts DotGothic16. */
 :root {
+	/* The top bar's height: two lines in a narrow window while a page has words in it (see .lh-bar-actions). */
+	--lh-bar-h: 3rem;
 	/* The widest every page's column gets, the lesson page's included, and its sides: 32px, or
 	   24px when the page's room (the window less the teacher's docked panel) is under 900. The
 	   clamp is that step at 900, so no page needs a container to measure its room. */
@@ -332,9 +334,27 @@ body {
 	color: var(--lh-ink-body);
 }
 
-/* A part of the open problem the learner is not on. */
-[data-other-part] {
-	opacity: 0.6;
+/* A part of the open problem the learner is not on: its first line opens and
+   folds it. Folded, that line is cut to one line and the rest is hidden. */
+[data-part-head] {
+	cursor: pointer;
+}
+[data-part-head][aria-expanded="false"] {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 1;
+	overflow: hidden;
+	color: var(--color-ink-2);
+}
+[data-part-head][aria-expanded="false"]:hover {
+	color: var(--color-ink);
+}
+[data-part-fold] {
+	display: none;
+}
+/* The last block shown keeps no space under it for the hidden ones. */
+:not([data-part-fold]):has(~ [data-part-fold]):not(:has(~ :not([data-part-fold]))) {
+	margin-bottom: 0;
 }
 
 .lh-prose :where(strong, b) {
@@ -514,8 +534,8 @@ body {
 
 /* Buttons are keycaps: a hard-cornered face on a darker bottom edge, which
    sinks while pressed. .lh-btn-main is the one bright key of a view;
-   .lh-btn-quiet is a plain word. In the components layer, so a size
-   utility on one button wins. */
+   .lh-btn-quiet is a lighter key for its lesser actions. In the components
+   layer, so a size utility on one button wins. */
 @layer components {
 	.lh-btn {
 		--lh-key: color-mix(in srgb, var(--foreground) 26%, var(--background));
@@ -566,20 +586,9 @@ body {
 		color: var(--background);
 	}
 	.lh-btn-quiet {
-		--lh-key: transparent;
-		--lh-key-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
-		--lh-lip: 0px;
-		padding: 0 6px;
-		color: var(--muted-foreground);
-	}
-	.lh-btn-quiet:hover {
-		color: var(--foreground);
-	}
-	/* Beside a key the word keeps the key's lip, unseen, so both read on one line. */
-	.lh-btn:not(.lh-btn-quiet) ~ .lh-btn-quiet,
-	.lh-btn-quiet:has(~ .lh-btn:not(.lh-btn-quiet)) {
-		--lh-lip: 4px;
-		border-bottom-color: transparent;
+		--lh-key: color-mix(in srgb, var(--foreground) 10%, var(--background));
+		--lh-key-hover: color-mix(in srgb, var(--foreground) 16%, var(--background));
+		border-bottom-color: color-mix(in srgb, var(--foreground) 26%, var(--background));
 	}
 	/* A small key: one that sits in a line of text or a card's corner. */
 	.lh-btn-small {
@@ -588,12 +597,21 @@ body {
 		padding: 0 10px;
 		font-size: 14px;
 	}
-	/* A button on the dark bar of a lesson or a cheat sheet. */
+	/* A key on a dark bar: the app's top bar or a page's own. */
 	.lh-btn-bar {
 		--lh-key: color-mix(in srgb, var(--lh-bar-ink) 26%, var(--lh-bar));
 		--lh-key-hover: color-mix(in srgb, var(--lh-bar-ink) 34%, var(--lh-bar));
 		flex-shrink: 0;
 		color: var(--lh-bar-ink);
+	}
+	/* A bar key whose panel is open or whose page is shown: held down, in the bar's ink. */
+	.lh-btn-bar.lh-btn-on {
+		--lh-key: var(--lh-bar-ink);
+		--lh-key-hover: var(--lh-bar-ink);
+		border-top-width: var(--lh-lip);
+		border-bottom-width: 0;
+		font-weight: 560;
+		color: var(--lh-bar);
 	}
 }
 
@@ -638,7 +656,7 @@ body {
 	background-size: 16px 16px;
 }
 
-/* The lesson under its bar: the page (the step line over one scrolling column, LessonScroll)
+/* The lesson under the top bar: the page (the step line over one scrolling column, LessonScroll)
    and, when docked, the cheat sheet beside it at the width the learner dragged it. */
 .lh-lesson-body {
 	display: grid;
@@ -668,6 +686,27 @@ body {
 .lh-lesson-room {
 	--lh-pair: min(100cqw - 2 * var(--lh-page-side), var(--lh-page-w));
 	--lh-turn: clamp(560px, min((var(--lh-pair) - var(--lh-gap)) / 2, var(--lh-pair) - var(--lh-gap) - 632px), 688px);
+}
+/* Side by side, the two sheets are the pages of an open book: both fill the page's window (the
+   scroller is a size container, so 100cqh is its height), and the text's grows past it. "Your
+   turn" (.lh-turn-fit) holds still while the text scrolls. Its question or problem
+   (.lh-turn-scroll) takes the room that is left, so the box and the keys under it rest at the
+   sheet's foot, and scrolls in its own box when it is longer than that room. */
+@container room (width >= 1280px) {
+	.lh-text-fit {
+		min-height: calc(100cqh - 2 * var(--lh-gap));
+	}
+	.lh-turn-fit {
+		position: sticky;
+		top: var(--lh-gap);
+		display: flex;
+		flex-direction: column;
+		height: calc(100cqh - 2 * var(--lh-gap));
+	}
+	.lh-turn-scroll {
+		flex: 1 1 auto;
+		overflow-y: auto;
+	}
 }
 
 /* A reading surface: the lesson text's sheet and "Your turn". */
@@ -915,7 +954,7 @@ body {
    when the shell's window.lh exists.
 
    - .lh-drag        window-drag region, on a dedicated mask div in
-                       home.tsx placed FIRST in the page DOM (the shim lets the
+                       study-page.tsx placed FIRST in the page DOM (the shim lets the
                        last listed element under the pointer decide)
    - .lh-no-drag     carve-out for interactive elements inside a drag band
                        (native interactive elements carve out on their own in
@@ -942,7 +981,7 @@ body {
 	padding-right: 0.75rem;
 }
 
-/* A page with a bar of its own (a cheat sheet's page) shows that bar in
+/* A page with a bar of its own (a mock's page) shows that bar in
    place of the app's top bar. Keyed on the bar being drawn, so the
    page's not-found and error screens keep the top bar. */
 body:has(.lh-own-bar) .lh-app-bar {
@@ -956,6 +995,32 @@ body:has(.lh-own-bar) .lh-app-bar {
 @media (prefers-reduced-motion: no-preference) {
 	.lh-own-bar {
 		transition: margin-right var(--lh-dur) var(--lh-ease-out);
+	}
+}
+
+/* A page's own words in the top bar (bar-slots.tsx). As the bar narrows,
+   the pill's words go first, then the unlit tabs' names down to a few
+   letters, and then those tabs scroll (space-tabs.tsx). While a page has
+   words here the wordmark and the clock leave below 1200, and below 1100
+   the words take a line of their own above the bar's, at its right end. */
+@media (max-width: 1199px) {
+	.lh-app-bar:has(.lh-bar-actions > *) .lh-bar-spare {
+		display: none;
+	}
+}
+@media (max-width: 1099px) {
+	:root:has(.lh-app-bar .lh-bar-actions > *) {
+		--lh-bar-h: 6rem;
+	}
+	.lh-app-bar:has(.lh-bar-actions > *) {
+		position: relative;
+		padding-top: 3rem;
+	}
+	.lh-bar-actions:not(:empty) {
+		position: absolute;
+		top: 0;
+		right: 0;
+		height: 3rem;
 	}
 }
 
@@ -977,6 +1042,11 @@ body:has(.lh-own-bar) .lh-app-bar {
    Tokens: --lh-dur-fast (exits, presses) · --lh-dur (enters, state
    changes) · --lh-dur-slow (larger surfaces: dialogs, view swaps) ·
    --lh-ease-out (enters) · --lh-ease-in (exits).
+
+   Enters take --lh-dur, exits --lh-dur-fast, held on screen by presence
+   (usePresence, useLastWhileClosing) so nothing pops away. Anything that
+   replaces part of a page appears stepped (STEPPED MOTION below). A new
+   keyframe needs a reason the ones here can't serve.
 
    Classes — pair with data-state="open" | "closed" (usePresence in
    src/frontend/components/presence.ts keeps an element mounted through its exit):
@@ -1127,6 +1197,16 @@ body:has(.lh-own-bar) .lh-app-bar {
 .lh-notice[data-shown] ~ .lh-notice[data-shown] {
 	border-top: 1px solid var(--border);
 }
+/* The time left before the notices fold: a bar along the panel's foot that
+   drains from where it stands. It stops while held (data-held). */
+.lh-drain > :not([data-held]) {
+	animation: lh-drain var(--lh-drain-ms) linear both;
+}
+@keyframes lh-drain {
+	to {
+		transform: scaleX(0);
+	}
+}
 /* The pill's new line rolls in from below. */
 .lh-pill-line {
 	animation: lh-pill-in var(--lh-dur) var(--lh-ease-out) both;
@@ -1180,12 +1260,12 @@ body:has(.lh-own-bar) .lh-app-bar {
 	display: flex;
 	align-items: flex-start;
 	justify-content: center;
-	padding-top: 3rem;
+	padding-top: var(--lh-bar-h);
 }
 .lh-sheet-wrap::before {
 	content: "";
 	position: absolute;
-	inset: 3rem 0 0;
+	inset: var(--lh-bar-h) 0 0;
 	background: rgb(0 0 0 / 0.4);
 	pointer-events: none;
 	animation: lh-fade-in var(--lh-dur) var(--lh-ease-out) both;
@@ -1282,6 +1362,15 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	.lh-pill-line,
 	.lh-sheet-wrap::before {
 		animation: none !important;
+	}
+	.lh-drain {
+		display: none;
+	}
+	/* The Shimmer's sweep stops; its words stay, in the quiet ink. */
+	.lh-shimmer {
+		animation: none !important;
+		background: none !important;
+		color: var(--muted-foreground) !important;
 	}
 	.lh-press,
 	.lh-collapse {
@@ -1427,9 +1516,32 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	}
 }
 
-/* The lesson's agent-at-work view (components/lesson/agent-at-work.tsx):
-   the page stack floats on two uneven loops so it never sits still, and
-   each new step rises into the list. */
+/* The lesson's desk (components/lesson/agent-at-work.tsx, page-stage.tsx):
+   the learner's files as paper in a well cut at the sheet's stepped corners.
+   The pile floats on two uneven loops so it never sits still, and waits
+   while the pages drift (data-drifting). With no agent at the desk the
+   paper is pale and still. On a dark background the paper is dimmed, so
+   it never glares. */
+.lh-desk {
+	--lh-paper: #e9e9e7;
+	--lh-paper-lip: #bdbdb8;
+}
+.lh-desk[data-state="waiting"] {
+	--lh-paper: color-mix(in srgb, #e9e9e7 50%, var(--lh-sheet));
+	--lh-paper-lip: color-mix(in srgb, #bdbdb8 50%, var(--lh-sheet));
+}
+.lh-desk-well {
+	--lh-sheet: var(--background);
+	--lh-sheet-lip: var(--background);
+}
+.lh-paper {
+	--lh-sheet: var(--lh-paper);
+	--lh-sheet-lip: var(--lh-paper-lip);
+	color: #2b2b2b;
+}
+.dark .lh-paper {
+	filter: brightness(0.82);
+}
 @keyframes lh-float-a {
 	0% {
 		transform: translate(0, 0) rotate(-1deg);
@@ -1456,19 +1568,13 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 .lh-float-2 {
 	animation: lh-float-b 5.3s ease-in-out infinite alternate;
 }
-@keyframes lh-step-in {
-	from {
-		opacity: 0;
-		transform: translateY(6px);
-	}
-}
-.lh-step-in {
-	animation: lh-step-in 0.32s ease-out both;
+[data-drifting] .lh-float,
+[data-drifting] .lh-float-2 {
+	animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
 	.lh-float,
-	.lh-float-2,
-	.lh-step-in {
+	.lh-float-2 {
 		animation: none;
 	}
 }
@@ -1559,8 +1665,10 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
    STEPPED MOTION: fast and stepped, like an e-ink page redrawing. Nothing
    floats or glows. Reduce motion (the OS setting) turns all of it off.
 
-   - .lh-block-in      a bar block or fact square that steps in
-                       (--lh-block-delay);
+   - .lh-block-in      a bar block, fact square, sheet of paper or plan
+                       item that steps in (--lh-block-delay);
+   - .lh-set           a reply that landed: its blocks step in top to
+                       bottom, 30 ms apart, the eighth and later together;
    - .lh-flash-right/-wrong  a checked answer's card flips to inverse green
                        or red for a beat, then settles;
    - the streaming block cursor blinks. */
@@ -1575,6 +1683,30 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 .lh-block-in {
 	animation: lh-appear 1ms steps(1, end) var(--lh-block-delay, 0ms) backwards;
+}
+.lh-set > * {
+	animation: lh-appear 1ms steps(1, end) backwards;
+}
+.lh-set > :nth-child(2) {
+	animation-delay: 30ms;
+}
+.lh-set > :nth-child(3) {
+	animation-delay: 60ms;
+}
+.lh-set > :nth-child(4) {
+	animation-delay: 90ms;
+}
+.lh-set > :nth-child(5) {
+	animation-delay: 120ms;
+}
+.lh-set > :nth-child(6) {
+	animation-delay: 150ms;
+}
+.lh-set > :nth-child(7) {
+	animation-delay: 180ms;
+}
+.lh-set > :nth-child(n + 8) {
+	animation-delay: 210ms;
 }
 
 /* The Graph picture's reveal: each cluster and its name ink in at --lh-at,
@@ -1619,6 +1751,7 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 @media (prefers-reduced-motion: reduce) {
 	.lh-block-in,
+	.lh-set > *,
 	.lh-reveal,
 	.lh-reveal-line,
 	.lh-flash-right [data-testid="answered-card"],

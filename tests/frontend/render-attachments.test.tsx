@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { LessonBox } from "../../src/frontend/components/lesson/lesson-box.tsx";
 import { MessageRow } from "../../src/frontend/components/lesson/message-row.tsx";
 import { AttachButton, useAttachmentDraft, type AttachmentDraft } from "../../src/frontend/components/lesson/attachment-tray.tsx";
-import { HEIC_REFUSAL, newAnswerResult, newUserMessage, pdfNote, projectView, type AttachmentPart, type LhMessage } from "../../src/shared/core/index.ts";
+import { newAnswerResult, newUserMessage, pdfNote, projectView, type AttachmentPart, type LhMessage } from "../../src/shared/core/index.ts";
 import { lessonBox, questionTurn, type BoxTurn } from "../../src/frontend/components/lesson/lesson-box-model.ts";
 import { stubCodeMirrorDom } from "../math-box-dom.ts";
 import { oldThinkingMessage } from "../old-records.ts";
@@ -70,7 +70,7 @@ describe("the lesson box's waiting files", () => {
 	});
 
 	it("a refusal shows in the tray", () => {
-		const html = composer({ attachments: draft({ files: [], error: HEIC_REFUSAL }) });
+		const html = composer({ attachments: draft({ files: [], error: "Can't use HEIC photos yet. Export as JPG." }) });
 		assert.match(html, /data-testid="attachment-error"[^>]*>Can&#x27;t use HEIC photos yet\. Export as JPG\.</);
 	});
 
@@ -153,7 +153,7 @@ const pdf = pdfNote("Week 3 notes.pdf", "/data/chats/chat_1/abc-Week 3 notes.pdf
 
 function row(message: Parameters<typeof projectView>[0][number]) {
 	const view = projectView([message]).at(-1)!;
-	return <MessageRow message={view} spaceId={undefined} index={0} teachSeam={false} streamingLast={false} hideSteps={false} pageMarks={new Map()} arrive={() => undefined} onOpenPlan={() => {}} />;
+	return <MessageRow message={view} spaceId={undefined} index={0} echo={false} teachSeam={false} streamingLast={false} hideSteps={false} pageMarks={new Map()} arrive={() => undefined} onOpenPlan={() => {}} />;
 }
 
 describe("the learner's message with files", () => {
@@ -184,7 +184,7 @@ describe("the learner's message with files", () => {
 		} as unknown as LhMessage;
 		const answer = { kind: "explain", questionText: "Show your work.", dontKnow: false, answers: [], text: "see it" } as never;
 		const view = projectView([call, newAnswerResult("q1", "explain", answer, [image])])[0]!;
-		const html = renderToStaticMarkup(<MessageRow message={view} spaceId={undefined} index={0} teachSeam={false} streamingLast={false} hideSteps={false} pageMarks={new Map()} arrive={() => undefined} onOpenPlan={() => {}} />);
+		const html = renderToStaticMarkup(<MessageRow message={view} spaceId={undefined} index={0} echo={false} teachSeam={false} streamingLast={false} hideSteps={false} pageMarks={new Map()} arrive={() => undefined} onOpenPlan={() => {}} />);
 		assert.match(html, /data-testid="answered-card"[\s\S]*data-testid="message-image"/);
 	});
 

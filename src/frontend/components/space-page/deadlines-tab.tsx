@@ -6,7 +6,7 @@ import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { DeadlineBlock } from "@/frontend/components/deadline/deadline-block";
-import { useSpaceRecord } from "@/frontend/components/files/space-files-api";
+import { useSpaceRecord } from "@/frontend/components/files/space-record";
 import { dueThisWeek } from "@/frontend/components/home-page/home-page-model";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { deadlineHref } from "@/frontend/components/overview/overview-model";
@@ -145,11 +145,11 @@ function DeadlineRow({
 				</span>
 				<span className="flex shrink-0 items-center gap-2.5 pr-(--lh-inset)">
 					{sheet && (
-						<Link to={studioPath(d.id)} data-testid="deadline-sheet" className="lh-btn lh-btn-quiet relative text-[15px]">
+						<Link to={studioPath(d.id)} data-testid="deadline-sheet" className="lh-btn lh-btn-small lh-btn-quiet relative">
 							{sheet.status === "none" ? "Make cheat sheet" : "Cheat sheet"}
 						</Link>
 					)}
-					<button type="button" data-testid={d.done ? "deadline-undo" : "deadline-done"} onClick={d.done ? onUndo : onDone} className="lh-btn lh-btn-quiet relative text-[15px]">
+					<button type="button" data-testid={d.done ? "deadline-undo" : "deadline-done"} onClick={d.done ? onUndo : onDone} className="lh-btn lh-btn-small lh-btn-quiet relative">
 						{d.done ? "Undo" : "Mark done"}
 					</button>
 					<PixelIcon name="chevron" className="h-3.5 text-ink" />

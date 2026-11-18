@@ -61,7 +61,7 @@ Use `gs_base::re::Re::new(pattern, flags)` with the pattern as the screens' JS w
 ### Files
 
 - Write only with `fsx::write_atomic`, `fsx::write_text_atomic` or `fsx::write_atomic_pair`. Each writes temp file `<name>.tmp-<8 hex>`, then renames, like `write-file-atomic`. `write_atomic_pair` streams two files that go together and renames only once both are written.
-- Unreadable records go aside with `fsx::set_aside_corrupt`.
+- A data file the app rewrites is read with `fsx::read_json_or_set_aside`: one that is not valid JSON is kept as `<name>.corrupt-<ms>`, so the next save cannot replace it. `fsx::read_json` is only for a file the app does not rewrite (a plugin's `manifest.json`) or a read that must not rename (`list_mocks_unlocked`). Other unreadable records go aside with `fsx::set_aside_corrupt`.
 - Error texts the learner or outside agent sees come from `fsx::node_error_message`, which spells libuv's messages as Node did (`ENOENT: no such file or directory, open '<path>'`).
 - Directory and file order must not depend on the file system. Sort explicitly.
 
@@ -74,6 +74,7 @@ Everything lives in `App` (`crates/services/src/lib.rs`): `paths`, `events`, `lo
 - Emit with `app.events.emit(EventKind::X, json!({...}))`. Payload is the event minus `type`.
 - A fallible function returns `Result<T, String>`, or a small error enum when callers match on kind.
 - A route returns `Result<Response, Unhandled>`; `?` on any error answers an empty 500. A handler panic also answers an empty 500 and the server keeps running, but do not rely on it.
+- A background task nobody awaits starts with `tasks::detach(label, future)`, which prints `[label] task panicked: ...` if it panics. Keep a plain `tokio::spawn` only where the handle is awaited, stored or aborted.
 - Never hold a lock across `.await`. See [Locks](#locks).
 
 ### Tests
@@ -92,7 +93,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 ## What every module can use
 
 - `gs_json`: `Json`, `Obj`, `json!`, `parse`, `stringify`, `stringify_pretty`, `js_number`, `quote`, `to_json`, `from_json`, `lone`.
-- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `text`, `time`.
+- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `tasks`, `text`, `time`.
 - `gs_core`: `contracts::{chat, space, graph}` (ids, versions, guards, space icons, deadline sort, scope parsing) and the pure logic above them.
 - `gs_store`: `Stores::new` with every store's constructor. `AgentSeenStore` implements `gs_core::records::agent_seen::SeenStore`.
 - `gs_services`: `App::new(paths, shell)`.
@@ -102,7 +103,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 The `access` unit tests and `crates/server/tests/shell.rs` cover the desktop access rule.
 
 - `front` runs before routing. Backslashes, `//` and trailing slashes redirect 308 with the path as body; `.`, `..` and `%2e` segments resolve. Then the desktop access check runs. A segment that will not decode answers Next's 500 page.
-- `route::ApiRoute::new().get(h).post(h).put(h).delete(h).into_route()` builds one route path; register every route with it. OPTIONS answers 204 with Next's sorted `Allow`, other methods an empty 405, HEAD runs GET without the body, a panic an empty 500.
+- `route::ApiRoute::new().get(h).post(h).put(h).patch(h).delete(h).into_route()` builds one route path; register every route with it. OPTIONS answers 204 with Next's sorted `Allow`, other methods an empty 405, HEAD runs GET without the body, a panic an empty 500.
 - `reply`: `json(status, &v)`, `json_no_store`, `text`, `empty`, `no_store`, `not_found`, `Unhandled`, `json_body(body)` (`await req.json()`, None where it throws), `read_body` (cut at 210 MiB like `proxyClientMaxBodySize`), `body_text`.
 - `paths::search_params(query)` and `paths::param` read a query like `URLSearchParams`. `paths::decode_component` decodes one segment.
 - `ui` serves `ui/` and `/pdfjs/*`. `plugin_files` serves `/plugin-files/<id>/<path>` with the plugin's CSP, only for a Host of 127.0.0.1, localhost or [::1]. `events` is `GET /api/events`.
@@ -123,11 +124,22 @@ Requests run in parallel, so every read-modify-write of a file takes a lock from
 ### Order
 
 - Take at most one lock, or several in this order: space, chat, graph, app file.
-- Several of one kind go in id order. A space delete holds each of its lessons.
+- Tests check this order (gs-base feature `lock-order-check`, turned on by the dev-dependencies of store, services, server and agent; no built server has it): `Locks::lock` panics when the thread already holds a lock that comes later (taking the same key again is fine; `try_lock` never waits, so it is not checked). Settings count as an app file that comes before the other app files.
+- Several of one kind go in id order. A space delete holds each of its lessons. This is not checked.
 - Of two app files, `settings.json` comes first. Reading settings takes its lock, so code holding another app file must not read settings unless it took `settings.json` first.
 - Locks are re-entrant on one thread, so a store may take the lock its caller holds.
 - A read that saves on the side while its caller may hold a later lock uses `try_lock`; if it gets the lock it leaves the save to a later read (a space's first color, `SpaceStore::get_space`).
 - Code under a chat lock never waits for a space lock. Progress (`progress_for`) runs under a lesson's lock, so it reads mocks with `MockStore::list_mocks_unlocked`; mock writes are a temp file and a rename, so no half-written mock is read.
+
+Locks outside `LockKey`, each guarding one piece of memory or one task:
+
+| Lock | Guards | Taken |
+|---|---|---|
+| `SpaceStore::coloring` | picking and saving a space's color, so two spaces never get the same one | Inside the space lock (`get_space` holds it through `try_lock`); nothing else is locked while it is held |
+| `McpTokenStore::writing` | the token file's read-then-write | Alone |
+| `SpacesState::shortcut_sync` | one shortcut sync at a time (it rewrites the manifest) | Never while a `LockKey` is held; the sync reads spaces inside it, which takes `LockKey::Space` briefly |
+| `ExtractionState::graph_lock` | one graph extraction at a time (async mutex) | Never while a `LockKey` is held (a guard cannot cross an `.await`); the extraction takes graph and chat locks inside it |
+| `ONE_AT_A_TIME` in `reindex_kept_pages` | one kept-page re-index at a time (async mutex) | Never while a `LockKey` is held; the index reads spaces inside it |
 
 ### Holding a lock
 
@@ -160,7 +172,7 @@ Requests run in parallel, so every read-modify-write of a file takes a lock from
 | `LH_DESKTOP_SERVER`, `LH_DESKTOP_API_SECRET` | `1` and the window's secret, set by the shell. See [Access](#access). |
 | `LH_SHELL` | `1` when the desktop shell started the server. Turns on the line protocol. |
 | `LH_PDFIUM_PATH` | pdfium's library file, when not in the working directory. |
-| `LH_SERVER_RESTARTED` | `1` after the shell restarted a crashed server. The welcome screen then shows the "restarted" notice. |
+| `LH_SERVER_RESTARTED` | `1` after the shell restarted a crashed server. The first page then skips the welcome screen and shows the notice "godspeed restarted after a problem" in the top bar's pill panel. |
 | `LH_TERMINALS` | The desktop app's live terminal ids and the teacher's, `{"live":[…],"teacher":…}`. The shell's `terminals` message updates them. |
 | `LH_PLUGIN_LIST` | Debug builds only: a file read as godspeed's plugin list, each time the list is asked for, in place of GitHub's (`npm run layout` names `tests/fixtures/plugins/layout-list.json`). |
 | `GODSPEED_CONTRACT_NOW`, `GODSPEED_CONTRACT_CLOCK_FILE` | The contract suite's clock. |
@@ -201,7 +213,7 @@ With `LH_SHELL=1` the server speaks the line protocol of `gs-shell-rpc` ([tauri-
 `http/access.rs` guards /api when a secret is set.
 
 - Every /api path needs cookie `gs_desktop` equal to the secret and exactly one `Sec-Fetch-Site: same-origin`.
-- Exempt: `/api/mcp`, `/api/mcp/forget` and `/api/mcp/compacting` (each checks the bearer token in its route), and `/api/desktop/login`.
+- Exempt: `/api/mcp`, `/api/mcp/forget`, `/api/mcp/compacting`, `/api/mcp/line` and `/api/mcp/agent-event` (each checks the bearer token in its route), and `/api/desktop/login`.
 - Refusals are 403 `{"error":"Desktop API access requires the trusted godspeed window."}`.
 - `LH_DESKTOP_SERVER=1` without a secret refuses all. Browser mode (neither set) allows all.
 

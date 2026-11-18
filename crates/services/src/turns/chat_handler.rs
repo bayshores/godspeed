@@ -18,18 +18,19 @@ use gs_core::messages::app_notes::app_note_for;
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput, ChatInputError, TurnInput, input_appends};
 use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, retry_context};
-use gs_core::session::compaction::effective_threshold_tokens;
+use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
+use gs_core::session::prices::CallUsage;
 use gs_engine::turn::agent::Agent;
 use gs_engine::turn::call_ids::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
 use gs_engine::turn::models::agent_engine;
-use gs_engine::turn::ui_stream::{TurnSpec, run_pi_turn};
+use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 
 use super::attachments::{AttachmentError, store_attachments};
-use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, or_zero};
+use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::apply_parked_dismissal;
 use super::homework::homework_view;
 use super::job_host::run_job;
@@ -37,7 +38,7 @@ use super::lesson_agent::{TurnAgent, build_lesson_agent};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
 use super::turn_runs::{register_turn, remember_turn_failure, unregister_turn};
-use super::turn_service::{PERSISTENCE_ERROR, persist_turn, trigger_extraction};
+use super::turn_service::{persist_turn, trigger_extraction};
 use crate::App;
 use crate::app::agent_actions::record_answer;
 use crate::app::today_note::today_note_for;
@@ -303,11 +304,11 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let sink = steps.clone();
 	agent.subscribe(Arc::new(move |event: &AgentEvent| {
 		if let AgentEvent::MessageEnd(message) = event
-			&& message["role"].as_str() == Some("assistant")
+			&& Role::Assistant.is(message)
 			&& message.get("usage").is_some()
 			&& message["stopReason"].as_str() != Some("aborted")
 		{
-			sink.lock().push(call_usage(&message["usage"]));
+			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
 		}
 	}));
 
@@ -336,7 +337,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 				"An error occurred.".to_owned()
 			}
 		}),
-		on_settle_error: Box::new(|err| settlement_error_text(err).to_owned()),
+		on_settle_error: Box::new(settlement_error_text),
 		on_settle_failure: Box::new(move |err, reported| failure.failed(err, reported)),
 		on_finish: Box::new(move |turn_messages| {
 			let Some(app) = finish.app.upgrade() else { return Ok(()) };
@@ -353,24 +354,15 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 }
 
 /// What views see when settlement failed.
-fn settlement_error_text(err: &str) -> &str {
-	if err == PERSISTENCE_ERROR { err } else { "An error occurred." }
+fn settlement_error_text(err: &SettleError) -> String {
+	match err {
+		SettleError::NotSaved => err.to_string(),
+		SettleError::Other(_) => "An error occurred.".to_owned(),
+	}
 }
 
 fn model_id_of(model: &Json) -> String {
 	format!("{}:{}", model["provider"].str_or_empty(), model["id"].str_or_empty())
-}
-
-/// One model call's usage as the turn log stores it; optional counts are saved as 0.
-fn call_usage(usage: &Json) -> Json {
-	json!({
-		"inputTokens": usage["input"],
-		"outputTokens": usage["output"],
-		"cacheReadTokens": usage["cacheRead"],
-		"cacheWriteTokens": usage["cacheWrite"],
-		"cacheWrite1hTokens": or_zero(&usage["cacheWrite1h"]),
-		"reasoningTokens": or_zero(&usage["reasoning"]),
-	})
 }
 
 struct Usage<'a> {
@@ -392,13 +384,13 @@ impl Settle {
 	/// Persist and finish, in the order that makes "turn-settled" imply durable truth: persist,
 	/// usage, extraction, the parked dismissal, then end_turn and unregister, then the steers, then
 	/// the compaction kick.
-	fn finished(&self, app: &Arc<App>, base: usize, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), String> {
+	fn finished(&self, app: &Arc<App>, base: usize, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), SettleError> {
 		let chat_id = self.chat_id.as_str();
 		let stamped = persist_turn(app, chat_id, base, turn_messages)?;
 		let durable = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned());
 		note_steers_durable(app, chat_id, durable.as_deref().unwrap_or(&stamped));
 		// The provenance message is the turn's first new assistant message.
-		if let Some(response) = stamped.iter().find(|m| m["role"].as_str() == Some("assistant"))
+		if let Some(response) = stamped.iter().find(|m| Role::Assistant.is(m))
 			&& !usage.steps.is_empty()
 		{
 			let entry = json!({ "id": usage.id, "messageId": response["id"], "at": time::iso_now(), "model": usage.model, "steps": usage.steps.to_vec() });
@@ -419,13 +411,13 @@ impl Settle {
 	}
 
 	/// Settlement failed: release the chat and keep a notice for a view that attaches late.
-	fn failed(&self, err: &str, reported: Option<&str>) {
+	fn failed(&self, err: &SettleError, reported: Option<&str>) {
 		let Some(app) = self.app.upgrade() else { return };
 		let chat_id = self.chat_id.as_str();
 		if let Err(park) = apply_parked_dismissal(&app, chat_id) {
 			eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
 		}
-		remember_turn_failure(&app, chat_id, reported.unwrap_or_else(|| settlement_error_text(err)));
+		remember_turn_failure(&app, chat_id, reported.map_or_else(|| settlement_error_text(err), str::to_owned).as_str());
 		end_turn(&app, chat_id);
 		unregister_turn(&app, chat_id);
 		unregister_live_agent(&app, chat_id);
@@ -466,7 +458,7 @@ fn agent_kind_of(record: &Json) -> AgentKind {
 fn compaction_deps(app: &Arc<App>, record: &Json, effective: &Json) -> CompactionDeps {
 	let engine = agent_engine(&app.bridge);
 	let agent_kind = agent_kind_of(record);
-	let threshold_tokens = effective_threshold_tokens(effective["compaction"]["thresholdTokens"].as_f64(), engine.model["contextWindow"].as_f64());
+	let threshold_tokens = summarize_at_tokens(effective, &engine.model);
 	let system_prompt_tokens = (text::len16(&compose_instructions(agent_kind, &app.stores.prompt_overrides)) as f64 / 4.0).ceil();
 	CompactionDeps { model_id: model_id_of(&engine.model), engine, threshold_tokens, system_prompt_tokens }
 }
@@ -611,6 +603,22 @@ mod tests {
 		assert_eq!(types[types.len() - 2..], ["toolResult", "app-note"]);
 		let record = app.stores.chats.get_chat(&answered).unwrap();
 		assert_eq!(record["messages"].as_arr().unwrap().last().unwrap()["content"], json!("[Resumed] He came back to this session after a stop."));
+	}
+
+	#[test]
+	fn a_skipped_question_starts_the_turn() {
+		let root = scratch_dir("chat-skip");
+		let app = test_app(&root);
+		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }], "stopReason": "toolUse", "timestamp": clock::now_ms() });
+		let chat_id = resumed_lesson(&app, vec![quiz]);
+		let skip = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({ "kind": "quiz", "dismissed": true }), attachments: None });
+		assert!(write_ahead(&app, &chat_id, &skip, &[]).is_ok(), "a skip is owed a reaction like any answer");
+		assert!(is_turn_running(&app, &chat_id));
+		end_turn(&app, &chat_id);
+		let record = app.stores.chats.get_chat(&chat_id).unwrap();
+		let saved = record["messages"].as_arr().unwrap().iter().find(|m| m["toolCallId"].as_str() == Some("q1") && Role::ToolResult.is(m)).unwrap();
+		assert_eq!(saved["details"]["dismissed"], json!(true));
+		assert!(crate::app::agent_actions::recent_agent_actions(&app).is_empty(), "a skip is not logged as a wrong answer");
 	}
 
 	#[test]

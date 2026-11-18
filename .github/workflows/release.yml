@@ -3,8 +3,13 @@ name: Desktop release
 on:
   push:
     tags: ["v*"]
-  # Manual runs are rehearsals: no Apple signing, a throwaway updater key, artifacts only.
-  # They NEVER create, change or upload to a release.
+  # Manual and scheduled runs are rehearsals: no Apple signing, a throwaway updater key,
+  # artifacts only. They NEVER create, change or upload to a release.
+  # A rehearsal on main also saves the build caches that tag runs restore (docs/desktop-release.md).
+  # CI starts one on main when they are stale or missing; the weekly one keeps them
+  # from expiring after 7 unused days.
+  schedule:
+    - cron: "30 13 * * 1"
   workflow_dispatch:
     inputs:
       staging_percentage:
@@ -41,10 +46,32 @@ jobs:
             echo "::error::Release tag must equal v$version"
             exit 1
           fi
+      # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
+      # downloaded files are kept in the cache, one copy per runner image (shared with CI).
+      - name: Runner image
+        id: image
+        run: echo "key=apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - name: Restore the downloaded Linux packages
+        id: apt
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/apt
+          key: ${{ steps.image.outputs.key }}
+          restore-keys: apt-
       - name: Linux packages for the shell
         run: |
+          mkdir -p ~/apt/partial
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo chown -R "$USER" ~/apt
+      # A cache saved on a tag can never be restored by another run.
+      - name: Save the downloaded Linux packages
+        if: steps.apt.outputs.cache-hit != 'true' && github.ref_type != 'tag'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/apt
+          key: ${{ steps.image.outputs.key }}
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
@@ -52,6 +79,8 @@ jobs:
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref_type != 'tag' }}
       - run: cargo install cargo-machete --locked --version 0.9.2
       - run: npm ci
       # The search tests run the model, and on Linux load ONNX Runtime from .stage/.
@@ -215,9 +244,15 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.triple }}
+      # Tag runs restore what a rehearsal on main saved: a tag's own cache can never be restored
+      # by another run. Only the Intel Mac and Windows keep one. The Apple chip Mac spends its
+      # time linking, not on dependencies, and Linux built from nothing still finishes first, so
+      # they leave room in the repository's 10 GB.
       - uses: Swatinem/rust-cache@v2
+        if: matrix.platform == 'mac-intel' || matrix.platform == 'windows'
         with:
           key: release-${{ matrix.platform }}
+          save-if: ${{ github.ref_type != 'tag' }}
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
@@ -225,12 +260,12 @@ jobs:
         run: node scripts/fetch-onnxruntime.mjs
       - if: runner.os == 'macOS'
         run: node scripts/compile-icon.mjs
-      # No other job runs the search model on the ONNX Runtime that Intel Macs load.
-      - if: matrix.platform == 'mac-intel'
-        run: cargo test -p gs-search
       # Stage once here so the smoke runs before the slow bundler (tauri build stages again, cached).
       - run: node scripts/stage-app.mjs
-      - run: node scripts/smoke-server.mjs
+      # Short checks get short limits, so a hung one fails in minutes, not at the job's 3 hours.
+      - name: Smoke-test the release server
+        timeout-minutes: 5
+        run: node scripts/smoke-server.mjs
 
       - name: Check the signing secrets
         if: github.event_name == 'push'
@@ -263,7 +298,26 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx tauri build --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }}
+        # Apple's timestamp and notary services sometimes do not answer. Only those failures are
+        # tried again, up to three times in all; the compile is done, so a retry only bundles,
+        # signs and notarizes. Any other failure (a wrong identity, a rejected app) fails at once.
+        run: |
+          log="$RUNNER_TEMP/tauri-build.log"
+          for try in 1 2 3; do
+            if npx tauri build --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -qE 'A timestamp was expected but was not found|The timestamp service is not available|NSURLErrorDomain|HTTP status code: 5[0-9][0-9]' "$log"; then
+              echo "::error::tauri build failed (see the log above); not an Apple network failure, so it is not tried again."
+              exit 1
+            fi
+            if [[ $try -lt 3 ]]; then
+              echo "::warning::Apple's timestamp or notary service did not answer (try $try of 3); trying again in 60 s."
+              sleep 60
+            fi
+          done
+          echo "::error::Apple's timestamp or notary service did not answer in 3 tries: $(grep -m1 -E 'A timestamp was expected|The timestamp service|NSURLErrorDomain|HTTP status code: 5' "$log")"
+          exit 1
       - name: Build (Windows and Linux release)
         if: github.event_name == 'push' && runner.os != 'macOS'
         env:
@@ -273,7 +327,7 @@ jobs:
       # A throwaway key still writes the .sig files, so the feeds job rehearses too. Without an
       # Apple identity the bundler signs nothing on the Mac.
       - name: Build (rehearsal, no Apple signing, throwaway updater key)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'push'
         run: |
           npx tauri signer generate --ci -p "" -w "$RUNNER_TEMP/rehearsal.key"
           TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/rehearsal.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
@@ -284,6 +338,7 @@ jobs:
       # The steps so far build the app and test its parts. This starts the finished app once,
       # installed the way people get it.
       - name: Start the packaged app
+        timeout-minutes: 10
         run: |
           case "$RUNNER_OS" in
             Windows)
@@ -301,6 +356,7 @@ jobs:
       # Only the Apple chip job has that zip.
       - name: Check the Mac signature, notarization and hand-over requirement
         if: github.event_name == 'push' && runner.os == 'macOS'
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           requirement="=$(cat crates/shell/release/electron-requirement.txt)"
@@ -322,6 +378,7 @@ jobs:
       # libstdc++ of 22.04, GLIBCXX 3.4.30). The two libraries ship as downloaded.
       - name: Check the glibc and libstdc++ the Linux binaries need
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           for bin in "target/${{ matrix.triple }}/release/godspeed" "target/${{ matrix.triple }}/release/godspeed-server" .stage/libpdfium.so .stage/libonnxruntime.so; do
@@ -335,15 +392,6 @@ jobs:
               fi
             done
           done
-
-      - name: Demo runner self-test in the real app
-        run: |
-          cargo build -p gs-shell --features self-test
-          case "$RUNNER_OS" in
-            Windows) target/debug/godspeed.exe --self-test ;;
-            Linux) xvfb-run -a target/debug/godspeed --self-test ;;
-            *) target/debug/godspeed --self-test ;;
-          esac
 
       - name: Save the downloads and signatures
         uses: actions/upload-artifact@v7
@@ -373,6 +421,60 @@ jobs:
         run: |
           shopt -s extglob
           gh release upload "$GITHUB_REF_NAME" dist/!(*.sig) --clobber -R "$GITHUB_REPOSITORY"
+
+  # Debug builds, so they run on their own runners beside the release builds instead of after them.
+  # A failure still blocks the release: verify needs this job.
+  checks:
+    name: Release checks (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            platform: mac
+          - os: macos-26-intel
+            platform: mac-intel
+          - os: windows-2025
+            platform: windows
+          - os: ubuntu-24.04
+            platform: linux
+            container: ubuntu:22.04
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Linux packages (Ubuntu 22.04 container)
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Rust toolchain (the version pinned in rust-toolchain.toml)
+        run: rustup toolchain install
+      # No other job runs the search model on the ONNX Runtime that Intel Macs load.
+      - name: Search tests on the Intel Mac's ONNX Runtime
+        if: matrix.platform == 'mac-intel'
+        run: |
+          node scripts/fetch-model.mjs
+          node scripts/fetch-onnxruntime.mjs
+          cargo test -p gs-search
+      - name: Demo runner self-test in the real app
+        run: |
+          cargo build -p gs-shell --features self-test
+          case "$RUNNER_OS" in
+            Windows) target/debug/godspeed.exe --self-test ;;
+            Linux) xvfb-run -a target/debug/godspeed --self-test ;;
+            *) target/debug/godspeed --self-test ;;
+          esac
 
   feeds:
     name: Write the update feeds
@@ -416,7 +518,7 @@ jobs:
   # so there is no draft to verify and the job stays skipped.
   verify:
     name: Verify draft release
-    needs: [quality, feeds]
+    needs: [quality, checks, feeds]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

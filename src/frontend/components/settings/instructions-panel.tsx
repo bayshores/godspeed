@@ -8,10 +8,12 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { PART_NAMES, type PromptSegmentInfo, type TeachingArea } from "@/shared/core";
 import { inTerminal } from "@/frontend/components/focus-hygiene";
+import { jsonInit, send } from "@/frontend/lib/api";
 import { FootQuestion } from "@/frontend/components/ui/foot-question";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { tabListKeys } from "@/frontend/components/ui/tab-list";
 import { cn } from "@/frontend/lib/utils";
+import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { SMALL_KEY } from "./controls.tsx";
 
 /** Escape can ask to leave while the page is scrolled past its head. */
@@ -33,8 +35,7 @@ export function InstructionsPanel({
 }) {
 	const [activePath, setActivePath] = useState(parts[0]?.path ?? "");
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
-	const [error, setError] = useState<string | null>(null);
-	const [busy, setBusy] = useState(false);
+	const { busy, error, run } = useGuardedAction();
 	// "clear" is Reset on a part with no saved version: it only drops typed text.
 	const [asking, setAsking] = useState<"reset" | "clear" | "discard" | null>(null);
 	const part = parts.find((p) => p.path === activePath) ?? parts[0];
@@ -69,14 +70,11 @@ export function InstructionsPanel({
 		});
 
 	/** One request at a time; a failed or unreachable one shows `failure`. */
-	async function send(init: RequestInit, failure: string) {
+	async function change(init: RequestInit, failure: string) {
 		if (!part) return;
 		const path = part.path;
-		setError(null);
-		setBusy(true);
-		const res = await fetch(`/api/settings/prompts/${path}`, init).catch(() => null);
-		setBusy(false);
-		if (!res?.ok) return setError(failure);
+		const ok = await run(async () => ((await send(`/api/settings/prompts/${path}`, init)).error ? failure : null));
+		if (!ok) return;
 		forget(path);
 		onChanged();
 	}
@@ -87,14 +85,14 @@ export function InstructionsPanel({
 		const init: RequestInit =
 			text === part?.sourceText
 				? { method: "DELETE" }
-				: { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) };
-		return send(init, "Could not save. Try again.");
+				: jsonInit("PUT", { text });
+		return change(init, "Could not save. Try again.");
 	}
 
 	function reset() {
 		setAsking(null);
 		if (part?.overrideText === null) return forget(part.path);
-		return send({ method: "DELETE" }, "Could not reset. Try again.");
+		return change({ method: "DELETE" }, "Could not reset. Try again.");
 	}
 
 	const pick = (path: string) => {

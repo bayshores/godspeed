@@ -11,7 +11,9 @@ use std::sync::Arc;
 use gs_base::config::{is_absolute, resolve};
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
+use gs_base::tasks::detach;
 use gs_base::{clock, fsx, time};
+use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::transcript_for;
 use gs_core::spaces::linked_folder::folder_source;
 use gs_core::spaces::new_files::kinds_for_new_files;
@@ -125,7 +127,7 @@ fn set_folder_status(app: &App, space_id: &str, problem: Option<&str>, read: Opt
 fn wait_for_triage(app: &Arc<App>, space_id: &str, linking: bool) -> bool {
 	let Some(triage) = app.spaces.triaging.lock().get(space_id).copied() else { return false };
 	let (app, space_id) = (app.clone(), space_id.to_owned());
-	tokio::spawn(async move {
+	detach("spaces", async move {
 		triage_done(&app, &space_id, triage).await;
 		scan_linked_folder(&app, &space_id, linking);
 	});
@@ -230,7 +232,7 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 			continue;
 		}
 		if let Some(file) = known_file(rel) {
-			if file["statSig"].as_str() != Some(sig.as_str()) && file["status"].str_or_empty() != "extracting" {
+			if file["statSig"].as_str() != Some(sig.as_str()) && FileStatus::of(file) != Some(FileStatus::Extracting) {
 				to_process.push(file["id"].str_or_empty().to_owned());
 			}
 			continue;
@@ -240,9 +242,9 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 		file.insert("origin", "linked");
 		file.insert("name", rel.rsplit('/').next().unwrap_or(rel));
 		file.insert("path", rel.as_str());
-		file.insert("kind", "study");
+		file.insert("kind", FileKind::Study);
 		file.insert("contentFp", "");
-		file.insert("status", "pending");
+		file.insert("status", FileStatus::Pending);
 		file.insert("addedAt", time::iso_now());
 		if !linking {
 			file.insert("foundByScan", true);
@@ -261,7 +263,7 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 	let existing = app.stores.spaces.get_space(space_id).map(|r| r["files"].items().to_vec()).unwrap_or_default();
 	let kinds = kinds_for_new_files(&existing, &added);
 	for file in &mut added {
-		let kind = kinds.get(file["id"].str_or_empty()).cloned().unwrap_or_else(|| "study".to_owned());
+		let kind = kinds.get(file["id"].str_or_empty()).cloned().unwrap_or_else(|| FileKind::Study.as_str().to_owned());
 		if let Some(obj) = file.as_obj_mut() {
 			obj.insert("kind", kind);
 		}
@@ -305,7 +307,7 @@ fn triage_new_files(app: &Arc<App>, space_id: &str, added_ids: Vec<String>, gone
 	};
 	app.spaces.triaging.lock().insert(space_id.to_owned(), triage);
 	let (app, space_id) = (app.clone(), space_id.to_owned());
-	tokio::spawn(async move {
+	detach("spaces", async move {
 		let run = tokio::spawn(triage_files(app.clone(), space_id.clone(), added_ids, gone, announce));
 		if let Err(err) = run.await {
 			eprintln!("[spaces] new files in {space_id}: {err}");

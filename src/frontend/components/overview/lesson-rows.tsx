@@ -8,7 +8,7 @@ import { OUTCOME_BG } from "./styles";
 import type { LessonActions } from "./use-lesson-actions";
 
 /** A row that opens its lesson: lit under the mouse, under the focus and while its menu is open. */
-const ROW = "lh-press group relative hover:bg-tone has-[:focus-visible]:bg-tone";
+export const ROW = "lh-press group relative hover:bg-tone has-[:focus-visible]:bg-tone";
 
 /** Steps (or a homework's problems) as the page's 12-point blocks: done ones inked, the rest
  *  dim. With no label the words beside them say it. */
@@ -50,7 +50,7 @@ function MoreButton({ lesson, actions, className }: { lesson: LessonProgress; ac
 			aria-expanded={open}
 			data-testid="lesson-row-menu"
 			onClick={(e) => actions.onMenu(e.currentTarget, lesson.chatId)}
-			className={cn("lh-btn lh-btn-quiet relative z-10 h-7 text-[15px] group-hover:visible group-focus-within:visible", !open && "invisible", className)}
+			className={cn("lh-btn lh-btn-small lh-btn-quiet relative z-10 group-hover:visible group-focus-within:visible", !open && "invisible", className)}
 		>
 			More
 		</button>

@@ -15,12 +15,14 @@ use std::sync::Arc;
 use gs_agent::subagents::pi_run::{SubagentRunOptions, run_subagent};
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
+use gs_base::tasks::detach;
 use gs_base::{clock, ids, text, time};
 use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::messages::native_messages::to_llm_messages;
+use gs_core::session::prices::CallUsage;
 use gs_core::session::compaction::{
-	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, estimate_context_tokens, estimate_tokens, local_summary, new_compaction_marker, plan_tree_to_text,
-	serialize_for_summary,
+	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, estimate_context_tokens, estimate_tokens, local_summary, new_compaction_marker,
+	plan_tree_to_text, serialize_for_summary,
 };
 use gs_engine::turn::faux::Engine;
 use gs_json::{Json, json};
@@ -45,6 +47,11 @@ pub struct CompactionDeps {
 	pub threshold_tokens: f64,
 	/// The composed system prompt's estimate (chars / 4).
 	pub system_prompt_tokens: f64,
+}
+
+/// The token count at which a lesson on `model` is summarized, under the effective settings.
+pub fn summarize_at_tokens(effective: &Json, model: &Json) -> f64 {
+	effective_threshold_tokens(effective["compaction"]["thresholdTokens"].as_f64(), model["contextWindow"].as_f64())
 }
 
 /// Builds a chat's deps from its record as it is then; none when the chat is gone.
@@ -131,7 +138,7 @@ fn refine_when_quiet(app: &Arc<App>, build_deps: BuildDeps, chat_id: &str, delay
 	};
 	app.turns.refine_timers.lock().insert(chat_id.to_owned(), number);
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
-	tokio::spawn(async move {
+	detach("chat", async move {
 		clock::sleep(delay_ms).await;
 		{
 			let mut timers = app.turns.refine_timers.lock();
@@ -213,23 +220,11 @@ async fn summarize_and_replace(app: &Arc<App>, deps: &CompactionDeps, chat_id: &
 		app.stores.chats.save_messages(chat_id, &replaced)?;
 	}
 	// A real model call on the session's own engine: usage keys to the marker.
-	let step = json!({
-		"inputTokens": usage["input"],
-		"outputTokens": usage["output"],
-		"cacheReadTokens": usage["cacheRead"],
-		"cacheWriteTokens": usage["cacheWrite"],
-		"cacheWrite1hTokens": or_zero(&usage["cacheWrite1h"]),
-		"reasoningTokens": or_zero(&usage["reasoning"]),
-	});
+	let step = CallUsage::from_model_usage(&usage).to_json();
 	let entry = json!({ "id": ids::uuid(), "messageId": marker["id"], "at": time::iso_now(), "model": deps.model_id, "steps": [step] });
 	app.stores.chats.append_turn_usage(chat_id, &entry)?;
 	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(())
-}
-
-/// `value ?? 0`.
-pub(super) fn or_zero(value: &Json) -> Json {
-	if value.is_null() { json!(0) } else { value.clone() }
 }
 
 /// The one-shot summary call: zero tools, one turn, text out, with the last call's usage.
@@ -248,6 +243,7 @@ async fn summarize(app: &Arc<App>, prompt: &str, engine: &Engine) -> Result<(Str
 mod tests {
 	use gs_core::contracts::chat::COMPACTED_HISTORY_HEADER;
 	use gs_core::messages::native_messages::new_user_message;
+	use gs_core::messages::role::is_custom;
 	use gs_engine::turn::faux::{Scripted, faux_model};
 	use gs_engine::turn::messages::{faux_assistant_message, text_block};
 
@@ -267,6 +263,15 @@ mod tests {
 		id
 	}
 
+	#[test]
+	fn the_summary_point_is_the_setting_cut_to_fit_the_models_window() {
+		let model = |window: f64| faux_model("faux", "faux", "test", "Test", window, 32_000.0);
+		let setting = |tokens: f64| json!({ "compaction": { "thresholdTokens": tokens } });
+		assert_eq!(summarize_at_tokens(&setting(90_000.0), &model(1_000_000.0)), 90_000.0);
+		assert_eq!(summarize_at_tokens(&setting(90_000.0), &model(50_000.0)), effective_threshold_tokens(Some(90_000.0), Some(50_000.0)));
+		assert_eq!(summarize_at_tokens(&json!({}), &model(1_000_000.0)), effective_threshold_tokens(None, Some(1_000_000.0)));
+	}
+
 	fn deps(threshold_tokens: f64, script: &Arc<Scripted>) -> CompactionDeps {
 		let engine = Engine { model: faux_model("faux", "faux", "test", "Test", 1_000_000.0, 32_000.0), respond: script.clone() };
 		CompactionDeps { engine, model_id: "faux:test".to_owned(), threshold_tokens, system_prompt_tokens: 100.0 }
@@ -277,7 +282,7 @@ mod tests {
 	}
 
 	fn markers(app: &App, chat_id: &str) -> Vec<Json> {
-		app.stores.chats.get_chat(chat_id).unwrap()["messages"].items().iter().filter(|m| m["customType"].as_str() == Some("compaction")).cloned().collect()
+		app.stores.chats.get_chat(chat_id).unwrap()["messages"].items().iter().filter(|m| is_custom(m, "compaction")).cloned().collect()
 	}
 
 	fn active(app: &App, chat_id: &str) -> Option<Json> {

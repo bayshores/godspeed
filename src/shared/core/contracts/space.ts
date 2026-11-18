@@ -17,7 +17,7 @@
 /** "study" files are turned into graph facts by the extraction pipeline;
  *  "info" files (syllabus, assignments) are never extracted — the teacher
  *  can only read them. */
-export type SpaceFileKind = "study" | "info";
+type SpaceFileKind = "study" | "info";
 
 /** Where a space file lives: "copied" = the app's own copy under
  *  data/spaces/<id>/files; "linked" = inside the space's linked folder
@@ -30,7 +30,7 @@ type SpaceFileOrigin = "copied" | "linked";
  *  - ready: facts are in the space graph (or, for info files, readable)
  *  - failed: the last attempt failed (see `error`)
  *  - needs-whisper: a recording, but whisper.cpp/ffmpeg are not installed */
-export type SpaceFileStatus = "pending" | "extracting" | "ready" | "failed" | "needs-whisper";
+type SpaceFileStatus = "pending" | "extracting" | "ready" | "failed" | "needs-whisper";
 
 /** Installs the speech tool recordings need (whisper.cpp and ffmpeg). */
 export const SPEECH_TOOL_INSTALL = "brew install whisper-cpp ffmpeg";

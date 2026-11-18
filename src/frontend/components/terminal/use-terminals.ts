@@ -8,10 +8,11 @@
  */
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { FolderAgent } from "@/shared/core";
-import { postAgentFolder, savedAgent } from "@/frontend/components/agent-folder/agent-folder-api";
-import type { FolderView } from "@/frontend/components/agent-folder/agent-folder-model";
+import { savedAgent } from "@/frontend/components/agent-folder/agent-folder-api";
+import { useAgentFolderView } from "@/frontend/components/agent-folder/agent-folder-context";
 import { AgentStatusContext, type AgentStatus } from "@/frontend/components/agent-status";
 import { useServerEvent } from "@/frontend/components/server-events";
+import { send as sendRequest } from "@/frontend/lib/api";
 import { readBase64 } from "@/frontend/lib/read-base64";
 import {
 	ATTACH_MAX_BYTES,
@@ -62,6 +63,8 @@ export interface TerminalsApi {
 	/** Start lesson and a lesson's send: start the teacher hidden when it may (wakeAgent).
 	 *  True when it didn't because the learner picks the chat first. */
 	wake: () => boolean;
+	/** A wake is starting the teacher and its terminal is not there yet. */
+	waking: boolean;
 }
 
 const UNSTARTED = "Couldn't turn the teacher on. Try again.";
@@ -80,7 +83,8 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 	const [records, setRecords] = useState<Records>({ teacher: null, helper: null });
 	// The first list has answered: before it, no record says whether an agent runs.
 	const [loaded, setLoaded] = useState(false);
-	const [folder, setFolder] = useState("~/godspeed");
+	const { view: folderView, post: postFolder } = useAgentFolderView();
+	const folder = folderView?.short ?? "~/godspeed";
 	// The terminals that have checked in at least once.
 	const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
 	const [quietSince, setQuietSince] = useState<number | null>(null);
@@ -127,10 +131,6 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 				return old?.id === s.id ? { ...r, [role]: { ...old, ended: s.ended, prompt: s.prompt, url: s.url } } : r;
 			});
 		});
-		fetch("/api/agent-folder", { cache: "no-store" })
-			.then((res) => (res.ok ? (res.json() as Promise<FolderView>) : null))
-			.then((v) => v && on && setFolder(v.short))
-			.catch(() => {/* a start sets it */});
 		return () => {
 			on = false;
 			off();
@@ -148,10 +148,12 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 		let on = true;
 		const gone = runId && runGone ? resumed.current.get(runId) : undefined;
 		const url = `/api/teacher-chats${gone ? `?id=${encodeURIComponent(gone)}` : ""}`;
-		fetch(url, gone ? { method: "DELETE" } : { cache: "no-store" })
-			.then((r) => (r.ok ? (r.json() as Promise<{ chats: TeacherChat[] }>) : null))
-			.then((body) => on && setChats(Array.isArray(body?.chats) ? body.chats : []))
-			.catch(() => {/* the list waits for the next look */});
+		void sendRequest(url, gone ? { method: "DELETE" } : { cache: "no-store" }).then(({ body, status }) => {
+			// Unreachable: the list waits for the next look.
+			if (!on || status === 0) return;
+			const { chats } = body as { chats?: TeacherChat[] };
+			setChats(Array.isArray(chats) ? chats : []);
+		});
 		return () => {
 			on = false;
 		};
@@ -215,13 +217,11 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 	const start = useCallback(
 		async (role: TerminalRole, agent: FolderAgent, resume?: string): Promise<string | null> => {
 			if (!lh) return UNSTARTED;
-			let view: FolderView;
 			try {
-				view = await postAgentFolder({ action: "setup" });
+				await postFolder({ action: "setup" });
 			} catch (err) {
 				return reason(err);
 			}
-			setFolder(view.short);
 			try {
 				const { id } = await lh.start(role, agent, resume);
 				if (resume) resumed.current.set(id, resume);
@@ -231,7 +231,7 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 				return reason(err);
 			}
 		},
-		[lh],
+		[lh, postFolder],
 	);
 
 	const refused = teacherStartRefused(teacher, !!status?.outsideHere);
@@ -242,7 +242,7 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 			if (role === "teacher" && refused === "outside") {
 				// The folder is still set up: "Set up my folder" does its part.
 				try {
-					setFolder((await postAgentFolder({ action: "setup" })).short);
+					await postFolder({ action: "setup" });
 				} catch (err) {
 					return reason(err);
 				}
@@ -250,7 +250,7 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 			}
 			return start(role, agent, resume);
 		},
-		[refused, start],
+		[refused, start, postFolder],
 	);
 
 	// The helper starts by itself, once per teacher run.
@@ -312,21 +312,24 @@ function useTerminalsState(status: AgentStatus | null): TerminalsApi {
 	const agentHere = outsideHere || (teacherLive && teacherCheckedIn);
 	// Two sends close together start one teacher: the second comes before the first start's record.
 	const waking = useRef(false);
+	const [wakingShown, setWaking] = useState(false);
 	const wake = useCallback(() => {
 		const agent = lh && loaded && !waking.current && wakeAgent({ teacher, agentHere, outsideHere, saved: savedAgent() });
 		if (!agent) return false;
 		// With earlier chats the learner picks which one teaches.
 		if (chats.length > 0) return true;
 		waking.current = true;
+		setWaking(true);
 		void start("teacher", agent).finally(() => {
 			waking.current = false;
+			setWaking(false);
 		});
 		return false;
 	}, [lh, loaded, teacher, agentHere, outsideHere, chats, start]);
 
 	return useMemo(
-		() => ({ available: !!lh, teacher, helper, facts, folder, outsideHere, agentHere, loaded, chats, start: startRole, stop, answer, paste, send, addFile, wake }),
-		[lh, teacher, helper, facts, folder, outsideHere, agentHere, loaded, chats, startRole, stop, answer, paste, send, addFile, wake],
+		() => ({ available: !!lh, teacher, helper, facts, folder, outsideHere, agentHere, loaded, chats, start: startRole, stop, answer, paste, send, addFile, wake, waking: wakingShown }),
+		[lh, teacher, helper, facts, folder, outsideHere, agentHere, loaded, chats, startRole, stop, answer, paste, send, addFile, wake, wakingShown],
 	);
 }
 

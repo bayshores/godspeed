@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/frontend/components/activity-dock";
+import { getJson, jsonInit, send } from "@/frontend/lib/api";
 
 /**
  * The coverage block in the lesson menu: whether the
@@ -24,31 +25,15 @@ export interface SessionCoverage {
 /** One session's coverage read — null on transport/404 (callers render
  *  nothing rather than a fake zero; the honest-render doctrine). */
 async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
-	try {
-		const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
-		if (!res.ok) return null;
-		const body = (await res.json()) as { coverage?: SessionCoverage | null };
-		return body.coverage ?? null;
-	} catch {
-		return null;
-	}
+	return (await getJson<{ coverage?: SessionCoverage | null }>(`/api/chats/${encodeURIComponent(chatId)}`)).body?.coverage ?? null;
 }
 
 /** The manual-extract request. 409 (a run is already in flight) counts as
  *  started, so the caller shows the running state instead of an error.
  *  Returns false only on a real failure, where the caller reverts. */
 async function requestExtract(chatId: string): Promise<boolean> {
-	try {
-		const res = await fetch("/api/graph/coverage/extract", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ chatId }),
-		});
-		if (!res.ok && res.status !== 409) return false;
-		return true; // 202 started, or 409 already-running — both "running"
-	} catch {
-		return false;
-	}
+	const { error, status } = await send("/api/graph/coverage/extract", jsonInit("POST", { chatId }));
+	return !error || status === 409; // 202 started, or 409 already-running: both "running"
 }
 
 /**

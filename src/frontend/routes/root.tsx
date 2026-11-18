@@ -1,11 +1,11 @@
 import { useEffect } from "react";
-import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { Outlet } from "react-router";
 import { showsWelcome, useBoot } from "@/frontend/components/boot";
 import { DesktopEnv } from "@/frontend/components/desktop-env";
 import { AppShell } from "@/frontend/components/app-shell";
 import { ActivityProvider } from "@/frontend/components/activity-dock";
 import { ServerEventsProvider } from "@/frontend/components/server-events";
+import { SettingsProvider } from "@/frontend/components/settings-context";
 import { AgentStatusProvider, useAgentStatus } from "@/frontend/components/agent-status";
 import { AppearanceProvider } from "@/frontend/components/settings/appearance";
 import UpdateBanner from "@/frontend/components/update-banner";
@@ -18,11 +18,16 @@ import { WhatsNew } from "@/frontend/components/whats-new";
 import { FolderNotice } from "@/frontend/components/agent-folder/folder-notice";
 import { OldSetupNotice } from "@/frontend/components/agent-folder/old-setup";
 import { TerminalsProvider } from "@/frontend/components/terminal/use-terminals";
+import { AgentFolderProvider } from "@/frontend/components/agent-folder/agent-folder-context";
 import { PageTitle } from "./page-title";
 
-/** The agents' terminals follow the agent's live status. */
+/** The agents' terminals follow the agent's live status, in the godspeed folder. */
 function Terminals({ children }: { children: React.ReactNode }) {
-	return <TerminalsProvider status={useAgentStatus()}>{children}</TerminalsProvider>;
+	return (
+		<AgentFolderProvider>
+			<TerminalsProvider status={useAgentStatus()}>{children}</TerminalsProvider>
+		</AgentFolderProvider>
+	);
 }
 
 /** Around every screen: the providers, the app frame (or the onboarding on
@@ -40,40 +45,42 @@ export function Root() {
 			{/* The notification channel rides OUTSIDE everything: the top bar,
 			    dock and pages all subscribe. */}
 			<ServerEventsProvider>
-				<AgentStatusProvider>
-					<Terminals>
-						<SpaceProvider initialActive={boot.activeSpace} initialSpaces={boot.spaces}>
-							<AppearanceProvider initial={boot.appearance}>
-								<div className="flex h-dvh flex-col">
-									<ActivityProvider>
-										<SoundProvider initialOn={boot.sounds} initialStartupOn={boot.startupSound}>
-											{boot.onboarding ? (
-												<>
-													<PageTitle />
-													<Onboarding />
-												</>
-											) : (
-												<AppShell teacherName={boot.teacherName} welcome={welcome} whatsNewSince={welcome ? boot.whatsNewSince : null}>
-													<Outlet />
-												</AppShell>
-											)}
-										</SoundProvider>
-									</ActivityProvider>
-								</div>
-							</AppearanceProvider>
-						</SpaceProvider>
-						{/* Auto-update banner (pushed by the desktop shell) and the restart notice. */}
-						<PillPanel>
-							<UpdateBanner teacherName={boot.teacherName ?? DEFAULT_TEACHER_NAME} />
-							{boot.firstLoad === "restarted" && <RestartNotice />}
-							{!boot.onboarding && <OldSetupNotice />}
-						</PillPanel>
-						{/* "What's new" after an update (after the welcome screen when it
-						    shows); Settings reopens it. */}
-						{!boot.onboarding && <WhatsNew since={welcome ? null : boot.whatsNewSince} />}
-						{boot.folderNotice && <FolderNotice agent={boot.folderNotice} afterWelcome={welcome} />}
-					</Terminals>
-				</AgentStatusProvider>
+				<SettingsProvider boot={boot}>
+					<AgentStatusProvider>
+						<Terminals>
+							<SpaceProvider initialActive={boot.activeSpace} initialSpaces={boot.spaces}>
+								<AppearanceProvider initial={boot.appearance}>
+									<div className="flex h-dvh flex-col">
+										<ActivityProvider>
+											<SoundProvider>
+												{boot.onboarding ? (
+													<>
+														<PageTitle />
+														<Onboarding />
+													</>
+												) : (
+													<AppShell welcome={welcome} whatsNewSince={welcome ? boot.whatsNewSince : null}>
+														<Outlet />
+													</AppShell>
+												)}
+											</SoundProvider>
+										</ActivityProvider>
+									</div>
+								</AppearanceProvider>
+							</SpaceProvider>
+							{/* Auto-update banner (pushed by the desktop shell) and the restart notice. */}
+							<PillPanel>
+								<UpdateBanner />
+								{boot.firstLoad === "restarted" && <RestartNotice />}
+								{!boot.onboarding && <OldSetupNotice />}
+							</PillPanel>
+							{/* "What's new" after an update (after the welcome screen when it
+							    shows); Settings reopens it. */}
+							{!boot.onboarding && <WhatsNew since={welcome ? null : boot.whatsNewSince} />}
+							{boot.folderNotice && <FolderNotice agent={boot.folderNotice} afterWelcome={welcome} />}
+						</Terminals>
+					</AgentStatusProvider>
+				</SettingsProvider>
 			</ServerEventsProvider>
 		</>
 	);

@@ -2,7 +2,7 @@
  * The lesson's turn sheet: Your turn in each of its states (with the
  * answer box, its size, the question above it and the foot row), when it shows, the box's Enter
  * rules, the question's keys, folding and saved drafts, the read-first
- * reveal, the reading pane's waiting line and Stop, the practice
+ * reveal, the reading pane's desk and Stop, the practice
  * progress, and the view's message reuse.
  */
 import React, { act } from "react";
@@ -60,7 +60,7 @@ const quiz = { tool: "quiz", toolCallId: "q1", input: quizInput };
 const check = { tool: "quiz", toolCallId: "t1", input: { ...quizInput, type: "check" } };
 const written = { tool: "ask_user_question", toolCallId: "a1", input: { question: "Why does it converge?" } };
 const choice = { tool: "ask_user_question", toolCallId: "a2", input: { question: "How do you want to start?", options: [{ label: "From an example" }, { label: "From the definition" }] } };
-const problem = { toolCallId: "p1", statement: "Find E[N].", line: "Practice, problem 2", part: null };
+const problem = { toolCallId: "p1", statement: "Find E[N].", line: "Practice, problem 2", part: null, file: null };
 
 const marco: TeacherApi = {
 	name: "marco",
@@ -337,7 +337,7 @@ describe("Your turn in each state", () => {
 		assert.match(out, /data-mode="practice"/);
 		assert.match(out, /data-testid="problem-line"[^>]*>Practice, problem 2</);
 		assert.match(out, /data-testid="open-problem"[\s\S]*data-testid="problem-statement"[\s\S]*Find E\[N\]\./);
-		assert.match(out, /Your work/);
+		assert.match(out, /Your work or a question/);
 		assert.match(out, /data-testid="discard-problem"[^>]*>Discard problem</);
 		assert.doesNotMatch(out, /question-dock/);
 		assert.equal(out.split('data-testid="math-box"').length - 1, 1);
@@ -352,6 +352,38 @@ describe("Your turn in each state", () => {
 		const out = html({ problem: { ...problem, line: null, part: "b" } });
 		assert.doesNotMatch(out, /problem-line|problem-source/);
 		assert.match(out, /Find E\[N\]\./);
+	});
+
+	it("a homework problem's file and page sit at the end of the title line, and open the file", async () => {
+		const opened: string[] = [];
+		(window as unknown as { lh: unknown }).lh = { openPath: async (path: string) => void opened.push(path), showInFolder: async () => {} };
+		try {
+			const file = { name: "HW6.pdf", path: "/tmp/HW6.pdf", page: 2 };
+			assert.match(html({ problem: { ...problem, line: null, part: "b", file } }), /<h2[^>]*>Your turn<\/h2><button[^>]*data-testid="lesson-assignment"[^>]*title="HW6.pdf, page 2"/);
+			assert.doesNotMatch(html({ pending: quiz, problem: { ...problem, file } }), /lesson-assignment/, "not over a question asked while it is open");
+			await mounted(turn({ problem: { ...problem, file } }), async (host) => {
+				assert.equal(host.querySelector('[data-testid="lesson-assignment"]')!.textContent, "HW6.pdf, page 2");
+				await click(host, "lesson-assignment");
+			});
+			assert.deepEqual(opened, ["/tmp/HW6.pdf"]);
+		} finally {
+			delete (window as unknown as { lh?: unknown }).lh;
+		}
+	});
+
+	it("a homework problem folds the parts the learner is not on to their first line, and a click opens and folds one", async () => {
+		const statement = "Solve each equation.\n\n(a) First\n\n(b) Second\n\n(c) Third";
+		await mounted(turn({ problem: { ...problem, line: null, part: "b", statement } }), async (host) => {
+			const head = (label: string) => host.querySelector(`[data-part-head="${label}"]`)!;
+			assert.equal(head("a").getAttribute("role"), "button");
+			assert.equal(head("a").getAttribute("aria-expanded"), "false");
+			assert.equal(head("c").getAttribute("aria-expanded"), "false");
+			assert.match(host.querySelector("[data-part-current]")!.textContent!, /\(b\) Second/);
+			await act(async () => (head("a") as HTMLElement).click());
+			assert.equal(head("a").getAttribute("aria-expanded"), "true");
+			await act(async () => (head("a") as HTMLElement).click());
+			assert.equal(head("a").getAttribute("aria-expanded"), "false");
+		});
 	});
 
 	it("a problem without a line shows only the statement", () => {
@@ -398,7 +430,7 @@ describe("Your turn in each state", () => {
 		assert.match(html({ pending: quiz, busy: true }), skip, "Stop sits in the lesson text, not here");
 		assert.match(html({ problem, busy: true }), /data-testid="turn-foot"[\s\S]*data-testid="discard-problem"/);
 		assert.doesNotMatch(html({ pending: quiz, busy: true }), /stop-turn/);
-		assert.match(html({ pending: quiz }), /<h2[^>]*>Your turn<\/h2><div/, "the head is only the title");
+		assert.match(html({ pending: quiz }), /<h2[^>]*>Your turn<\/h2><\/div><div/, "the head is only the title");
 
 		const asked: string[] = [];
 		const handlers = { onSkipQuestion: () => asked.push("question"), onDiscardProblem: () => asked.push("problem") };
@@ -471,7 +503,7 @@ describe("Enter in the box", () => {
 		const typed: string[] = [];
 		let sent = 0;
 		await mounted(turn({ problem, value: "x^2", onChange: (v) => typed.push(v), onSend: () => sent++ }), async (host) => {
-			const view = await mathBoxView(host, "Your work");
+			const view = await mathBoxView(host, "Your work or a question");
 			await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: "+1" } }));
 			assert.deepEqual(typed, ["x^2+1"]);
 			await act(async () => void enter(view, true));
@@ -484,7 +516,7 @@ describe("Enter in the box", () => {
 	it("an empty Enter on a problem sends nothing", async () => {
 		let sent = 0;
 		await mounted(turn({ problem, onSend: () => sent++ }), async (host) => {
-			await act(async () => void enter(await mathBoxView(host, "Your work")));
+			await act(async () => void enter(await mathBoxView(host, "Your work or a question")));
 			assert.equal(sent, 0);
 		});
 	});
@@ -707,13 +739,15 @@ describe("the turn sheet", () => {
 describe("the reading pane", () => {
 	const readingProps = (over: Partial<React.ComponentProps<typeof ReadingPane>> = {}): React.ComponentProps<typeof ReadingPane> => ({
 		spaceId: undefined,
+		title: "Limits",
+		assignment: null,
 		messages: [],
 		phases: [],
 		status: "submitted",
 		busy: true,
-		turnInFlight: false,
 		waitingForAgent: false,
 		onStop: () => {},
+		onStartAgain: () => {},
 		goAhead: null,
 		queuedSteers: [],
 		arrivalsLive: false,
@@ -724,13 +758,13 @@ describe("the reading pane", () => {
 	});
 	const pane = (over: Partial<React.ComponentProps<typeof ReadingPane>> = {}) => renderToStaticMarkup(<ReadingPane {...readingProps(over)} />);
 
-	it("Thinking… while the agent works", () => {
-		assert.match(pane(), /Thinking…/);
+	it("the desk while the agent works", () => {
+		assert.match(pane(), /data-testid="agent-at-work" data-state="working"/);
 	});
 
-	it("while the teacher writes: Stop and the lines waiting for it at the foot; none when idle or at a stop", () => {
+	it("while the teacher writes: Stop and the lines waiting for it under the desk; none when idle or at a stop", () => {
 		const out = pane({ queuedSteers: [{ id: "s1", text: "and the variance?" }] });
-		assert.match(out, /Thinking…[\s\S]*data-testid="queued-steers"[\s\S]*?and the variance\?[\s\S]*data-testid="stop-turn"[^>]*>Stop</);
+		assert.match(out, /data-testid="agent-at-work"[\s\S]*data-testid="queued-steers"[\s\S]*?and the variance\?[\s\S]*data-testid="stop-turn"[^>]*>Stop</);
 		assert.doesNotMatch(pane({ busy: false, status: "ready" }), /stop-turn/);
 		assert.doesNotMatch(pane({ onStop: null }), /stop-turn/, "the teacher reading ahead at a stop is not stopped");
 	});
@@ -748,10 +782,10 @@ describe("the reading pane", () => {
 		});
 	});
 
-	it("no Thinking… while no agent takes the turn; the pill says it instead", () => {
+	it("a still desk while no agent takes the turn; the pill says it instead", () => {
 		const out = pane({ waitingForAgent: true });
-		assert.ok(!out.includes("Thinking…"), "no shimmer while nothing works");
-		assert.ok(!out.includes("lesson-waiting"));
+		assert.match(out, /data-testid="agent-at-work" data-state="waiting"/);
+		assert.ok(!out.includes("Thinking"), "no words while nothing works");
 	});
 
 	it("an empty lesson says it is new, with no promise of a probe", () => {

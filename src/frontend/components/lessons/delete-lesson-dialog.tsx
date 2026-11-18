@@ -5,20 +5,15 @@ import { CheckRow } from "@/frontend/components/ui/check-row";
 import { DeleteFoot, FailureRow } from "@/frontend/components/ui/delete-dialog-parts";
 import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
 import type { ChatDeleteMode, ChatListItem } from "@/shared/core";
-
-/** What "Also remove its graph traces" does, in the learner's words. */
-export const TRACES_COPY = {
-	checkbox: "delete-traces-checkbox",
-	title: "Also remove its graph traces",
-	body: "This lesson’s topics, links, and events leave the graph too. Topics other lessons or imported notes also cover survive; topics only this lesson created are removed entirely.",
-};
+import { send, serverError } from "@/frontend/lib/api";
+import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 
 type Lesson = Pick<ChatListItem, "id" | "title">;
 
 /**
- * "Delete lesson?": the lesson's name, what goes, and one unticked box,
- * "Also remove its graph traces" (unticked keeps everything the lesson
- * added to the graph).
+ * "Delete lesson?": the lesson's name, one unticked box, "Also remove what it
+ * added to the graph" (unticked keeps everything the lesson added), and
+ * the line that a delete cannot be undone.
  *
  * A delete the server refuses for now (a reply or a job is still running)
  * shows the server's line with "Try again", which is Delete pressed again.
@@ -35,37 +30,27 @@ export function DeleteLessonDialog({
 }) {
 	const { mounted, state, shown } = useLastWhileClosing(chat);
 	const [traces, setTraces] = useState(false);
-	const [busy, setBusy] = useState(false);
-	const [failure, setFailure] = useState<string | null>(null);
+	// It stays busy while it closes after the delete.
+	const { busy, error: failure, run: guard, reset } = useGuardedAction({ stayBusy: true });
 
 	// Each open starts clean, once the exit has played.
 	useEffect(() => {
 		if (!mounted) {
 			setTraces(false);
-			setBusy(false);
-			setFailure(null);
+			reset();
 		}
-	}, [mounted]);
+	}, [mounted, reset]);
 
 	const run = async () => {
-		if (!chat || busy) return;
+		if (!chat) return;
 		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
-		setBusy(true);
-		setFailure(null);
-		try {
-			const res = await fetch(`/api/chats/${chat.id}?mode=${mode}`, { method: "DELETE" });
-			const body = (await res.json()) as { error?: string };
-			if (!res.ok) {
-				setFailure(body.error ?? `Delete failed (${res.status})`);
-				setBusy(false);
-				return;
-			}
+		await guard(async () => {
+			const { error, body, status } = await send(`/api/chats/${chat.id}?mode=${mode}`, { method: "DELETE" });
+			if (error) return status === 0 ? "Delete failed: network error. Try again." : (serverError(body) ?? `Delete failed (${status})`);
 			forgetLessonDraft(chat.id);
 			onDeleted(chat.id);
-		} catch {
-			setFailure("Delete failed: network error. Try again.");
-			setBusy(false);
-		}
+			return null;
+		});
 	};
 
 	if (!mounted || !shown) return null;
@@ -120,11 +105,8 @@ export function DeleteLessonBody({
 			<p data-testid="delete-lesson-name" title={chat.title} className="truncate text-lg text-ink">
 				{chat.title}
 			</p>
-			<p className="text-lg text-ink">
-				This permanently removes the lesson: its messages, background jobs and graph-building history. Everything it added to the graph stays unless you check below. This cannot be undone.
-			</p>
-			<CheckRow testid={TRACES_COPY.checkbox} label={TRACES_COPY.title} checked={traces} disabled={busy} onToggle={() => onTraces(!traces)} />
-			<p className="text-[15px] text-ink-2">{TRACES_COPY.body}</p>
+			<CheckRow testid="delete-traces-checkbox" label="Also remove what it added to the graph" checked={traces} disabled={busy} onToggle={() => onTraces(!traces)} />
+			<p className="text-lg text-ink">This cannot be undone.</p>
 			{failure && <FailureRow testid="delete-failure" retryTestid="delete-retry" failure={failure} busy={busy} onRun={onRun} />}
 		</DialogSheet>
 	);

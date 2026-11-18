@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { hasProblems, type DeadlineProgress } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
+import { useOpenInSpace } from "@/frontend/components/use-join-space";
 import { SpaceDialog } from "@/frontend/components/space-dialog";
 import { useMinute } from "@/frontend/components/countdown";
-import { useLessonStart } from "@/frontend/components/home/use-lesson-start";
+import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import { ADD_DEADLINE_HREF } from "@/frontend/components/space-page/deadlines-tab-model";
 import { useOpenDeadlines } from "@/frontend/components/use-open-deadlines";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
@@ -32,16 +33,15 @@ export function HomePage() {
 	const [progressReady, setProgressReady] = useState(false);
 	if (!progressReady && shown.length > 0 && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
 	const nowMs = useMinute();
-	const navigate = useNavigate();
+	const openInSpace = useOpenInSpace();
 	const [addingSpace, setAddingSpace] = useState(false);
 	// The dialog compares its mode by identity: one object per open.
 	const createMode = useMemo(() => (addingSpace ? { kind: "create" as const } : null), [addingSpace]);
 	const addDeadline = useCallback(
 		(spaceId: string) => {
-			setActive(spaceId);
-			navigate(ADD_DEADLINE_HREF);
+			openInSpace(spaceId, ADD_DEADLINE_HREF);
 		},
-		[setActive, navigate],
+		[openInSpace],
 	);
 	const lesson = useLessonStart();
 
@@ -52,7 +52,14 @@ export function HomePage() {
 		return map;
 	}, [spacesProgress]);
 
-	const { studyDeadline, workOnHomework, continueStopped } = lesson;
+	const { studyDeadline, workOnHomework, continueStopped, studyTopics } = lesson;
+	const onStudyTopic = useCallback(
+		(spaceId: string, topicId: string) => {
+			setActive(spaceId);
+			void studyTopics([topicId], spaceId);
+		},
+		[setActive, studyTopics],
+	);
 	const onStart = useCallback(
 		(d: OpenDeadline) => {
 			setActive(d.spaceId);
@@ -114,6 +121,7 @@ export function HomePage() {
 				onAddSpace={() => setAddingSpace(true)}
 				onAddDeadline={addDeadline}
 				onOpenSpace={setActive}
+				onStudyTopic={onStudyTopic}
 			/>
 			<SpaceDialog mode={createMode} onClose={() => setAddingSpace(false)} />
 		</div>

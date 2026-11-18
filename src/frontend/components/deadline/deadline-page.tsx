@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, hasProblems, planDays } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
+import { useJoinSpace } from "@/frontend/components/use-join-space";
 import { DeadlineDialog } from "@/frontend/components/space-page/deadline-dialog";
 import { studioPath } from "@/frontend/components/cheat-sheet/use-cheat-sheet";
 import { useMinute } from "@/frontend/components/countdown";
-import { spaceFilePathOf, useSpaceRecord } from "@/frontend/components/files/space-files-api";
-import { jsonInit } from "@/frontend/lib/api";
+import { spaceFilePathOf } from "@/frontend/components/files/space-files-api";
+import { useSpaceRecord } from "@/frontend/components/files/space-record";
+import { jsonInit, send } from "@/frontend/lib/api";
 import { useTeacher } from "@/frontend/components/teacher/teacher-provider";
-import { useLessonStart } from "@/frontend/components/home/use-lesson-start";
+import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { useProgress } from "@/frontend/components/use-progress";
 import { JobFrame } from "@/frontend/components/work/job-frame";
@@ -34,14 +36,8 @@ import { useDeadlineRequest } from "./use-deadline-request";
  */
 export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlineId: string }) {
 	const navigate = useNavigate();
-	const { active, setActive, activeSpace } = useSpaces();
-	const [joined, setJoined] = useState(active === spaceId);
-	useEffect(() => {
-		if (!joined) {
-			if (active === spaceId) setJoined(true);
-			else setActive(spaceId);
-		} else if (active !== spaceId) navigate("/space", { replace: true });
-	}, [active, spaceId, joined, setActive, navigate]);
+	const { activeSpace } = useSpaces();
+	useJoinSpace(spaceId);
 
 	const { data, error, refresh } = useProgress();
 	const { record, reload } = useSpaceRecord(spaceId);
@@ -63,15 +59,10 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 		async (patch: Record<string, unknown>) => {
 			setSaving(true);
 			setSaveError(null);
-			try {
-				const res = await fetch(`/api/spaces/${encodeURIComponent(spaceId)}/deadlines/${encodeURIComponent(deadlineId)}`, jsonInit("PUT", patch));
-				if (!res.ok) throw new Error();
-				await Promise.all([reload(), refresh()]);
-			} catch {
-				setSaveError("Couldn't save that. Try again.");
-			} finally {
-				setSaving(false);
-			}
+			const { error } = await send(`/api/spaces/${encodeURIComponent(spaceId)}/deadlines/${encodeURIComponent(deadlineId)}`, jsonInit("PUT", patch));
+			if (error) setSaveError("Couldn't save that. Try again.");
+			else await Promise.all([reload(), refresh()]);
+			setSaving(false);
 		},
 		[spaceId, deadlineId, reload, refresh],
 	);

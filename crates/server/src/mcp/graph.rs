@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use gs_agent::extraction::extraction::NotesImportInput;
 use gs_base::re::Re;
+use gs_base::tasks::detach;
 use gs_core::contracts::space::safe_name;
+use gs_core::spaces::file_state::FileKind;
 use gs_json::{Json, json};
 use gs_services::App;
 use gs_services::app::agent_actions::note_agent_action;
@@ -44,7 +46,7 @@ pub fn import_notes(call: &ToolCall<'_>, args: &Json) -> Json {
 	let clean = safe_name(name);
 	let file_name = if Re::new(r"\.(md|markdown|txt)$", "i").test(&clean) { clean } else { format!("{clean}.md") };
 	// Only a note it imported or wrote before is replaced; the learner's own file never is.
-	let file = match gs_services::spaces::write_agent_file(app, &space_id, &file_name, &gs_base::text::utf8_bytes(text), "study") {
+	let file = match gs_services::spaces::write_agent_file(app, &space_id, &file_name, &gs_base::text::utf8_bytes(text), FileKind::Study) {
 		Ok((file, _)) => file,
 		Err(refused) => return failure(&refused),
 	};
@@ -57,7 +59,7 @@ pub fn import_notes(call: &ToolCall<'_>, args: &Json) -> Json {
 /// wait_for_work, and a failure is only logged.
 fn import_in_background(app: &Arc<App>, name: &str, text: &str) {
 	let (app, name, text) = (app.clone(), name.to_owned(), text.to_owned());
-	tokio::spawn(async move {
+	detach("mcp", async move {
 		let input = NotesImportInput { file_path: name.clone(), text, scope: None, source_id: None, may_be_space_info: false };
 		if let Err(err) = extraction(&app).import_notes(input).await {
 			eprintln!("[mcp] import of {name} failed: {err}");

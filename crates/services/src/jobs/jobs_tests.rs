@@ -3,16 +3,23 @@
 
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::{clock, fsx};
+use gs_core::messages::native_messages::{dangling_question_of, open_question_held};
+use gs_core::session::jobs::build_subagent_steer;
 use gs_engine::turn::agent::{Agent, AgentOptions};
 use gs_engine::turn::models::agent_engine;
 use gs_json::{Json, json, stringify_pretty};
 use parking_lot::Mutex;
 
+use super::lifecycle::SWEEP_THROTTLE_MS;
+use super::pump::{GRACE_MS, POLL_MS};
+use super::wake::{held_by, queue_steer, steer_id};
 use super::*;
+use crate::App;
 use crate::app::test_support::{scratch_dir, test_app};
-use crate::turns::turn_liveness::{begin_turn, end_turn};
+use crate::turns::turn_liveness::{begin_turn, end_turn, is_turn_running};
 
 const CHAT: &str = "chat_jobtest1_00000001";
 
@@ -199,20 +206,6 @@ async fn an_idle_chat_gets_one_wake_turn_carrying_every_marker() {
 	assert_eq!(ids, ["steer_job_a", "steer_job_b"]);
 	assert!(queued(&app, None).is_empty());
 	assert_eq!((delivery_status(&app, "job_a"), delivery_status(&app, "job_b")), ("delivered".into(), "delivered".into()));
-}
-
-#[tokio::test]
-async fn a_dismissed_question_holds_the_wake() {
-	let root = scratch_dir("jobs");
-	let app = test_app(&root);
-	write_chat(&app, CHAT, vec![json!({ "id": "msg_1", "role": "toolResult", "toolCallId": "c1", "toolName": "question", "details": { "dismissed": true } })]);
-	finished_job(&app, "job_a");
-	let calls = saving_runner(&app, 200);
-	deliver_job_result(&app, steer_for(&app, "job_a"));
-	clock::sleep(GRACE_MS + 300).await;
-	assert!(calls.lock().is_empty());
-	assert_eq!(queued(&app, None), [("steer_job_a".into(), false, false, false)]);
-	assert!(!app.jobs.wake.lock().pumping.contains(CHAT), "parked, not polling");
 }
 
 #[tokio::test]
