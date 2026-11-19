@@ -5,6 +5,7 @@
  */
 import { isWaitingFile, type SpaceFile, type SpaceSummary, type SpaceWork } from "@/shared/core";
 import type { AgentStatus } from "@/frontend/components/agent-status";
+import { backgroundLine } from "@/frontend/components/teacher/follow-status";
 
 /** A finished round shows for a day. */
 const SHOWN_MS = 24 * 60 * 60 * 1000;
@@ -20,8 +21,6 @@ export function workerName(agent: Pick<AgentStatus, "teaching" | "helperHere"> |
 }
 
 type WorkState =
-	/** Files wait and no agent takes work. */
-	| { kind: "waiting"; left: number }
 	/** `read`: the round's files finished so far; `total`: those and the ones still waiting. */
 	| { kind: "reading"; read: number; total: number }
 	| { kind: "grouping" };
@@ -39,10 +38,11 @@ export function filesProgress<S extends ProgressSpace>(spaces: readonly S[]): { 
 
 const isFresh = (work: SpaceWork | undefined, nowMs: number): work is SpaceWork & { endedAt: string } => !!work?.endedAt && nowMs - Date.parse(work.endedAt) < SHOWN_MS;
 
+/** Null while no agent takes the work: the pill says that it waits. */
 export function workState(i: { files: readonly SpaceFile[]; work: SpaceWork | undefined; grouping: boolean; working: boolean }): WorkState | null {
 	const waiting = i.files.filter(isWaitingFile).length;
 	if (waiting > 0) {
-		if (!i.working) return { kind: "waiting", left: waiting };
+		if (!i.working) return null;
 		const read = i.work?.endedAt ? 0 : (i.work?.fileIds.length ?? 0);
 		return { kind: "reading", read, total: read + waiting };
 	}
@@ -63,19 +63,16 @@ export function readNews(i: { files: readonly SpaceFile[]; work: SpaceWork | und
 
 /** What the work frame says. */
 interface FrameWords {
-	state: "working" | "waiting";
 	text: string;
-	count: string | null;
+	count: string;
 }
 
-const working = (count: string): FrameWords => ({ state: "working", text: "Working on this page", count });
+const working = (count: string): FrameWords => ({ text: "Working on this page", count });
 
 /** The frame of a space page. While it works it names no reader: the
  *  teacher and the helper may each read some of it. */
 export function spaceFrame(state: WorkState): FrameWords {
 	switch (state.kind) {
-		case "waiting":
-			return { state: "waiting", text: `${files(state.left)} ${state.left === 1 ? "is" : "are"} waiting.`, count: null };
 		case "reading":
 			return working(`${state.read} of ${files(state.total)}`);
 		case "grouping":
@@ -83,10 +80,10 @@ export function spaceFrame(state: WorkState): FrameWords {
 	}
 }
 
-/** The frame of a page one job works on (a lesson, a cheat sheet): what,
- *  or that it waits for the teacher. */
-export function jobFrame(worker: string | null, doing: string): FrameWords {
-	return worker ? working(doing) : { state: "waiting", text: "This page is waiting.", count: null };
+/** The frame of a page one job works on (a lesson, a cheat sheet): what it
+ *  does; null while no agent takes the job. */
+export function jobFrame(worker: string | null, doing: string): FrameWords | null {
+	return worker ? working(doing) : null;
 }
 
 /** The tag on the space's tab in the top bar. */
@@ -94,29 +91,31 @@ export function tabWorkTag(space: Pick<SpaceSummary, "filesLeft">): string | nul
 	return space.filesLeft > 0 ? `${space.filesLeft} left` : null;
 }
 
-/** Background work, for the pill: what it is, how far it is, and its
- *  short form as a tag. */
+/** Background work, for the pill: what it is and how far it is. */
 export interface WorkProgress {
 	doing: string;
 	count: string | null;
-	tag: string;
 }
 
 /**
- * The background work under way on every page: "Reading files", "6 of 17"
- * while files are read, a request's name when it is the
- * only work, else the number of jobs. `requests`: the deadline and plugin
- * requests' names ("Deadline: Wave Optics Final", "Memes"), not counted in `jobs`. Null when
- * nothing runs or no agent takes the work.
+ * The background work under way on every page, named: "Reading files",
+ * "6 of 17" while files are read, else the run or job in progress
+ * (backgroundLine), else a deadline's or plugin's request by its name
+ * ("Deadline: Wave Optics Final", "Memes"). Null when nothing runs or no
+ * agent takes the work.
  */
-export function workProgress(i: { worker: string | null; spaces: readonly ProgressSpace[]; jobs: number; requests: readonly string[] }): WorkProgress | null {
+export function workProgress(i: {
+	worker: string | null;
+	spaces: readonly ProgressSpace[];
+	extractions: Parameters<typeof backgroundLine>[0];
+	jobs: Parameters<typeof backgroundLine>[1];
+	requests: readonly string[];
+}): WorkProgress | null {
 	if (!i.worker) return null;
 	const { live, read, left } = filesProgress(i.spaces);
-	if (live.length > 0) return { doing: "Reading files", count: `${read} of ${read + left}`, tag: `${read} of ${files(read + left)}` };
-	const [request, ...more] = i.requests;
-	if (i.jobs === 0 && request !== undefined && more.length === 0) return { doing: request, count: null, tag: request };
-	const all = i.jobs + i.requests.length;
-	if (all === 0) return null;
-	const jobs = `${all} job${all === 1 ? "" : "s"}`;
-	return { doing: `Working on ${jobs}`, count: null, tag: jobs };
+	if (live.length > 0) return { doing: "Reading files", count: `${read} of ${read + left}` };
+	const line = backgroundLine(i.extractions, i.jobs);
+	if (line) return { doing: line.text, count: line.count ?? null };
+	const request = i.requests[0];
+	return request === undefined ? null : { doing: request, count: null };
 }

@@ -36,7 +36,7 @@ A Study session started from a deadline records `deadlineId` (a homework lesson 
 
 ### Unfinished lessons
 
-Each lesson row in the progress payload carries `step` (`{ done, total }`, the number the lesson's step bar shows, only when the lesson has a plan), `unfinished` (set only when true) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its side column, the finished ones in its Lessons sheet, never both), Today's Unfinished block and the Study page's Continue row all read it. Of the lessons started from one deadline, only the latest can be unfinished. A lesson is unfinished when:
+Each lesson row in the progress payload carries `step` (`{ done, total }`, the number the lesson's step bar shows, only when the lesson has a plan), `unfinished` (set only when true) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its side column, with the key that opens the newest in the card's head; the finished ones in its Lessons sheet, never both), Today's Unfinished block and the Study page's Continue row all read it. Of the lessons started from one deadline, only the latest can be unfinished. A lesson is unfinished when:
 
 1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
 2. It has a plan that has not reached its end, and either its count has not reached the last step or a stop is left to go on from.
@@ -44,7 +44,7 @@ Each lesson row in the progress payload carries `step` (`{ done, total }`, the n
 
 ### The study agent
 
-The teacher's prompt and tools, without the planning part (`teacher/10-planning.md`) and the deadline changes (the learner makes those outside lessons). `plan_init` is in the list only when `agent_writes_plan` is true (`core::session::plan_blocks`): the app made no tree, or the agent already wrote one. That is fixed for the whole lesson, so the tool list stays the same every turn. It adds:
+The teacher's prompt and tools, without the planning part (`teacher/10-planning.md`) and the deadline changes (the learner makes those outside lessons). `plan_init` is in the list only when `agent_writes_plan` is true (`core::session::plan`): the app made no tree, or the agent already wrote one. That is fixed for the whole lesson, so the tool list stays the same every turn. It adds:
 
 - `problem` and `conclude` (`agent::tools::practice`; `problem` carries topic's `nodeId`)
 - `topic_done`

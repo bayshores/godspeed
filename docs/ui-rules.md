@@ -9,12 +9,14 @@ A UI change must fit the app as if it was always there. Working is not finished.
 - Before building, work out the whole interaction: where it opens, its size, what it covers or moves, how it closes, every state.
 - A new part never squeezes or splits what the learner is working on.
 - Size follows content. Nothing small floats in a big empty box. A control sits beside what it acts on.
+- A box with nothing in it is not drawn. A column appears with its first thing (the cheat sheet's chat column, once something is asked). `npm run layout` fails a sheet or well that shows nothing.
 - Before showing the owner, look at each state in the real window as the owner would. Fix anything you would not call good.
 
 ## Say it once
 
 - Each fact shows in one place. No status, name, instruction or count repeated in a second label, sentence or chip visible at the same time.
 - A sentence never repeats the label of the button beside it.
+- The lesson text holds only lesson content: nothing the teacher was handed, no status of the app, no copy of the plan (the step row is its one home).
 - Failure help shows when it fails, not always.
 - Before calling a UI change finished, read every word on the changed screen in each state (empty, working, failed) and cut what is said twice.
 
@@ -59,14 +61,16 @@ The top bar is the one place for a page's own actions and for where the learner 
 
 | What | Where | How |
 |---|---|---|
-| A page's own actions | The bar's right side, after the teacher pill and before Menu, so the pill's changing words never move them | `BarActions`, each a small key in the bar's colors (`barWord`), held down and lit while its panel is open; Menu is the same key; never a row under the bar |
+| A page's own actions | The bar's right side, after the teacher pill and before Menu, so the pill's changing words never move them | `BarActions`, each a flat word as tall as the bar (`barWord`), a block of the bar's ink while its panel is open; Menu is the same word; never a row under the bar |
 | Where the learner is inside a space | After the lit space tab, on its paper, after a "›" | `BarCrumb`: a lesson's title, a deadline's name, "Cheat sheet" |
 | Find | A magnifying glass in the bar, on every page that can find; open, its field takes the place of that page's own words only, so on Files and Graph the space's Edit space stays, and on a lesson every word gives way | `BarFind` |
 | A shortcut | Inside the button whose action it is, read from the key registry | `KeyHint` and `keyShortcutProps` |
 
+- No key (`.lh-btn`) in the top bar or in a page's own bar (the mock's): every word there is flat like the tabs, and a key inside the pill is a flat chip. `npm run layout` fails a key in a bar. A pop-up that hangs from the bar keeps its keys.
+- A bar word is there only while it acts or tells something: no status for a thing that is not made yet, and no switched-off key for it (the cheat sheet's Show in Finder and Print show once the sheet is made).
 - Page tabs (Progress, Files, Graph, Deadlines) and keys inside a card stay on the page.
 - Bar words are real buttons or links, never a clickable span: the bar is the window's drag band, and only buttons, links and fields are cut out of it (`crates/shell/src/shim.js`).
-- Crowded, the bar gives way in this order (`space-tabs.tsx`): the pill's words, then the unlit tabs' names down to 8 letters, then those tabs scroll with the lit tab kept in view. The lit tab and its crumb never give way to the other tabs; in a strip too narrow for both, the crumb's name gives way down to 12 letters (`CrumbName`), then the lit tab's name down to its dot. The wordmark and the clock leave below 1200 points while a page has words in the bar, and below 760 always (`.lh-bar-spare`).
+- Crowded, the bar gives way in this order (`space-tabs.tsx`): the pill's words and its deadline's name (the countdown stays), then the unlit tabs' names down to 8 letters, then those tabs scroll with the lit tab kept in view. The lit tab and its crumb never give way to the other tabs; in a strip too narrow for both, the crumb's name gives way down to 12 letters (`CrumbName`), then the lit tab's name down to its dot. The wordmark and the clock leave below 1200 points while a page has words in the bar, and below 760 always (`.lh-bar-spare`).
 - Below 1100 points a page's words take a line of their own above the bar's, at its right end, so the bar is two lines tall (`.lh-bar-actions` in `globals.css`). Whatever sits under the bar reads its height from `--lh-bar-h`, never a fixed 48 points. A menu from a page's word hangs from that word's line and may cover the line below while it is open. Windows that stay open, the teacher's window and a plugin's window, hang under the whole bar and read `--lh-bar-h`.
 - Before calling a bar change finished, check that no page draws its actions under the bar, and look at the bar at 1440, 1100 and 800 points wide with the longest real names.
 
@@ -96,8 +100,11 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 - A different kind of object keeps its own numbers and says why: a card with a days block on its edge (Today's next card, Progress's next deadline, a Deadlines row) has no inset where the block is; the Graph picture runs under the tab row; side lists of picks in Settings have an 8-point inset as their rows carry their own; the Study page's back link sits above its title; a deadline's head is as tall as its days block.
 - The lesson page is read like a book, so its two sheets are reading surfaces (`.lh-reading`), not cards. The lesson text's sheet and "Your turn" keep a 56-point margin (`--lh-reading-inset`, 28 in a column under 640, `--lh-reading-inset-narrow`) with 40 points above and below, and the step line's words sit on the same margin. "Your turn" is headed at 28 points, a step above its 22-point question, where a card title at 20 would sit under the question. The text keeps a reading measure of 872 points while nothing waits. Everything else on the lesson page takes the shared values: its gaps are `--lh-gap` and its end is `--lh-page-end`. It has no head of its own (its title and words sit in the top bar), so its first sheet starts `--lh-gap` under the bar. Beside the text, both sheets fill the window like the pages of an open book: "Your turn" is exactly as tall as the window's room, the text's sheet at least that tall, the page ends `--lh-gap` under them, and only the lesson text scrolls. In "Your turn" the question or problem takes the room that is left, so the box and its keys rest at the sheet's foot, and scrolls in its own box when it is longer. A problem's parts the learner is not on fold to one line at every width, and a click opens one.
 - Only screens that are one centered box (onboarding, dialogs, Not found) stay centered.
-- `npm run layout` reports a "Your turn" foot row outside the window beside the lesson text, a card whose inset is off, a reading surface whose sides are not the reading inset, two neighbouring sheets in a page's column at a gap that is not `--lh-gap`, and a page h1 without `.lh-page-title`.
-- Before calling a page change finished, look at it at 1512, 1100 and 800 points wide, with the teacher's panel docked too.
+- `npm run layout` reports a "Your turn" foot row outside the window beside the lesson text, a card whose inset is off, a reading surface whose sides are not the reading inset, two neighbouring sheets in a page's column at a gap that is not `--lh-gap`, and a page h1 without `.lh-page-title` (a heading in rendered Markdown is its writer's and does not count). What the learner pans is marked `data-pans`, and a part of it out of view is not reported as hidden. One picture drawn on stacked boxes (a cheat sheet page with its zoomed part drawn sharper over it) is marked `data-picture`, and its boxes are not checked against each other.
+- A page works in the narrowest room the teacher's panel leaves it (480 points). No column has a fixed width that starves its neighbour: it gives way, or the columns go one over the other (the cheat sheet over its chat under 768 points; its pages one under another in a canvas under 640).
+- The teacher's terminal can leave the panel for a window of its own: the key is "Pop out", a quiet key in the screen's bottom row, after Paste; the way back is "Put back", the panel head's last key and the only key in the window's head. The window holds the head's status line, the screen and its row, no Hide, Follow, Chats or Activity, and works down to 400 by 300 points. On the Mac its head is its title bar, one dark sheet with the traffic lights in it. Popping out closes the panel, so the page gets the room; while the window is open the panel is Activity alone and the teacher pill lit means the window needs the learner. "Put back" in either window opens the panel on the screen.
+- A view that fits its content (the cheat sheet canvas) fits it again when its room changes, until the learner moves the view.
+- Before calling a page change finished, look at it at 1512, 1100 and 800 points wide, with the teacher's panel open too.
 
 ## Motion and waiting
 
@@ -119,5 +126,6 @@ Interface and lesson text are one face, Literata, so they stay apart by size, we
 - Dates and counts are DotGothic16 (`font-count`). Code and the agent's screen are the system monospace.
 - Italic only where a book would set it (a work's title, a term as it is defined), never for decoration.
 - Every button is a key, never a bare word: `lh-btn-main` for a view's one main action, `lh-btn` for the others, `lh-btn-quiet` (a lighter key) for its lesser ones, `barWord` on a dark bar.
+- A key is a tile like the g in the logo: a face inside a 2-point ink edge, on a dithered ink shadow down and to the right, with square corners. Pressing slides it into its shadow. A key's own color goes in `--lh-key` (its face) and `--lh-key-hover`, never in a fill, edge or corner utility.
 - A key takes its size from `lh-btn`, or `lh-btn-small` for a key in a row, a line of text or a card's corner. A new key never gets a height or font size of its own.
 - Before calling a UI change finished, check that a new key uses one of those two sizes and that no interface text is set at lesson text's size and weight.

@@ -34,10 +34,10 @@ Object.assign(globalThis, {
 globalThis.fetch = (() => new Promise(() => {})) as typeof fetch;
 
 const { TeacherPanel, agentLine } = await import("../../src/frontend/components/teacher/teacher-panel.tsx");
-const { PANEL_HEIGHT, PANEL_WIDTH, draggedHeight, keyedHeight, panelLayout, panelBody, panelStarts, shownScreen, storedHeight } = await import("../../src/frontend/components/teacher/dock-model.ts");
+const { PANEL_WIDTH, panelLayout, panelBody, panelStarts, shownScreen } = await import("../../src/frontend/components/teacher/dock-model.ts");
 const { waitingNotice } = await import("../../src/frontend/components/agent-status.tsx");
 const { ActivityList, TeacherActivity } = await import("../../src/frontend/components/teacher/teacher-activity.tsx");
-const { FollowButton } = await import("../../src/frontend/components/teacher/follow-button.tsx");
+const { PanelHead } = await import("../../src/frontend/components/teacher/panel-head.tsx");
 const { TeacherChats } = await import("../../src/frontend/components/teacher/teacher-chats.tsx");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
@@ -110,12 +110,12 @@ describe("the panel", () => {
 		assert.match(html, /data-testid="teacher-panel-agent"[^>]*class="[^"]*font-mono[^"]*"[^>]*>(<[^>]*>)*Ready</);
 		assert.doesNotMatch(html, /teacher-panel-name|teacher-panel-close|role="switch"/);
 	});
-	it("hangs from the top bar at the window's right edge as a window of the bar's sheet, with no blur", () => {
+	it("runs from the top bar down the window's right edge to its bottom, made of the bar's sheet, with no blur", () => {
 		const html = renderToStaticMarkup(panel());
-		assert.match(html, /^<div data-state="open" style="right:0" class="lh-hang fixed top-\(--lh-bar-h\) z-\[41\]"><section[^>]*data-testid="teacher-panel"/);
+		assert.match(html, /^<div data-state="open" style="right:0;--lh-hang-r:0px" class="lh-hang fixed top-\(--lh-bar-h\) z-\[41\] bottom-0"><section[^>]*data-testid="teacher-panel"/);
 		const section = /<section[^>]*>/.exec(html)![0];
 		assert.match(section, /class="lh-popup lh-hang-body /);
-		assert.match(section, new RegExp(`width:${PANEL_WIDTH.initial}px;height:${PANEL_HEIGHT.initial}px`));
+		assert.match(section, new RegExp(`width:${PANEL_WIDTH.initial}px;height:100%`));
 		assert.doesNotMatch(section, /border-l|bg-panel|blur/);
 	});
 	it("the status line says the teacher is off with no agent, and shows the waiting notice once while work waits", () => {
@@ -129,49 +129,35 @@ describe("the panel", () => {
 		const html = renderToStaticMarkup(panel({ agent: { ...IDLE, pendingWork: 2 } }));
 		assert.equal(html.split(`>${waitingNotice("Ada", false)}<`).length - 1, 1, "in the head, not again in Activity");
 	});
-	const at = (width: number, height = 852) => ({ width, height });
-	it("a window lies over the page at the size the learner left it, without pushing", () => {
-		assert.deepEqual(panelLayout(at(1440), 1440, { width: 620, height: 460 }), { width: 620, height: 460, push: 0 });
-		assert.deepEqual(panelLayout(at(800), 800, { width: 900, height: 320 }), { width: 800, height: 320, push: 0 }, "never wider than the window");
-	});
-	it("docked it is as wide as the learner left it, pushing the page while it keeps 480 px", () => {
-		const docked = (w: number, wanted: number) => panelLayout(at(w), w, { width: wanted, height: "full" });
-		assert.deepEqual(docked(1440, 440), { width: 440, height: null, push: 440 });
-		assert.deepEqual(docked(1440, 900), { width: 900, height: null, push: 900 });
-		assert.deepEqual(docked(1100, 900), { width: 620, height: null, push: 620 }, "narrower than asked: the page keeps 480");
-		assert.deepEqual(docked(840, 440), { width: 360, height: null, push: 360 }, "down to its narrowest");
+	it("is as wide as the learner left it, pushing the page while it keeps 480 px", () => {
+		const docked = (w: number, wanted: number) => panelLayout(w, w, wanted);
+		assert.deepEqual(docked(1440, 440), { width: 440, push: 440, squeezed: false });
+		assert.deepEqual(docked(1440, 900), { width: 900, push: 900, squeezed: true });
+		assert.deepEqual(docked(1100, 900), { width: 620, push: 620, squeezed: true }, "narrower than asked: the page keeps 480");
+		assert.deepEqual(docked(840, 440), { width: 360, push: 360, squeezed: true }, "down to its narrowest");
 		for (let w = 640; w <= 2000; w += 10) {
 			for (const wanted of [PANEL_WIDTH.min, PANEL_WIDTH.initial, PANEL_WIDTH.max]) {
 				const { width, push } = docked(w, wanted);
 				assert.ok(push === 0 || (push === width && w - push >= 480 && width >= PANEL_WIDTH.min), `${w}, ${wanted}`);
 			}
 		}
-		assert.deepEqual(panelLayout(at(1440, 400), 1440, { width: 620, height: 460 }), { width: 620, height: null, push: 620 }, "a window taller than the room is docked");
 	});
-	it("docked it covers a page with no room for its narrowest; a narrow window gets it across its whole width", () => {
-		const docked = (w: number, wanted: number) => panelLayout(at(w), w, { width: wanted, height: "full" });
-		assert.deepEqual(docked(800, 440), { width: 440, height: null, push: 0 });
-		assert.deepEqual(docked(700, 900), { width: 700, height: null, push: 0 });
-		assert.deepEqual(docked(600, 440), { width: 600, height: null, push: 0 });
-		assert.deepEqual(panelLayout(at(600), 600, { width: 440, height: 460 }), { width: 600, height: null, push: 0 }, "a window too");
+	it("covers a page with no room for its narrowest; a narrow window gets it across its whole width", () => {
+		const docked = (w: number, wanted: number) => panelLayout(w, w, wanted);
+		assert.deepEqual(docked(800, 440), { width: 440, push: 0, squeezed: true });
+		assert.deepEqual(docked(700, 900), { width: 700, push: 0, squeezed: true });
+		assert.deepEqual(docked(600, 440), { width: 600, push: 0, squeezed: true });
 	});
-	it("its bottom edge drags the height, docks near the window's bottom and comes back up out of the dock", () => {
-		assert.equal(draggedHeight(460, 500, 560, 852), 520);
-		assert.equal(draggedHeight(460, 500, 100, 852), PANEL_HEIGHT.min, "no shorter than the screen's 10 rows");
-		assert.equal(draggedHeight(460, 500, 860, 852), "full", "within 40 px of the bottom it docks");
-		assert.equal(draggedHeight(852, 898, 500, 852), 454, "dragged up from the dock it is a window again");
-		assert.equal(keyedHeight(460, "ArrowDown", 852), 476);
-		assert.equal(keyedHeight(460, "ArrowUp", 852), 444);
-		assert.equal(keyedHeight(800, "ArrowDown", 852), "full");
-		assert.equal(keyedHeight(852, "ArrowUp", 852), 796, "out of the dock in one press");
-		assert.equal(keyedHeight(460, "End", 852), "full");
-		assert.equal(keyedHeight(460, "Home", 852), PANEL_HEIGHT.min);
-		assert.equal(keyedHeight(460, "ArrowLeft", 852), null);
-		assert.equal(storedHeight(null), PANEL_HEIGHT.initial);
-		assert.equal(storedHeight("full"), "full");
-		assert.equal(storedHeight("512"), 512);
-		assert.equal(storedHeight("12"), PANEL_HEIGHT.min);
-		assert.equal(storedHeight("tall"), PANEL_HEIGHT.initial);
+	it("is squeezed, and offers to hide, while it covers the page or leaves it under 800 px", () => {
+		const squeezed = (w: number, wanted: number) => panelLayout(w, w, wanted).squeezed;
+		assert.ok(!squeezed(1512, 620), "892 left: a laptop's whole screen with the panel as it comes");
+		assert.ok(squeezed(1512, 720), "792 left");
+		assert.ok(squeezed(1288, 620), "668 left");
+		assert.ok(!squeezed(1288, 480), "808 left");
+		const head = (hide: (() => void) | null) => renderToStaticMarkup(<PanelHead title={null} status="Idle" lit={false} working={false} list={null} need={null} back={null} putBack={null} hide={hide} />);
+		assert.ok(!head(null).includes("teacher-panel-hide"));
+		assert.match(head(() => {}), /data-testid="teacher-panel-hide"[^>]*>Hide</);
+		assert.ok(!head(() => {}).includes("lh-btn-main"), "never the screen's bright key");
 	});
 	it("shows a key that starts the teacher: the start pair before any start, Start again once it ended, and in a browser above Activity", () => {
 		const ended = { id: "t1", role: "teacher" as const, agent: "claude" as const, startedAt: 0, ended: { stopped: true as const, code: null }, prompt: null, url: false };
@@ -188,16 +174,18 @@ describe("the panel", () => {
 		assert.equal(shownScreen("helper", true), "helper");
 	});
 	it("is the screen in the desktop app (Activity hangs from its key), Activity in a browser, lessons too", () => {
-		assert.equal(panelBody(true), "terminal");
-		assert.equal(panelBody(false), "activity");
+		assert.equal(panelBody(true, false), "terminal");
+		assert.equal(panelBody(false, false), "activity");
+		assert.equal(panelBody(true, true), "popped", "its screen in a window of its own: Activity stays");
+		assert.equal(panelBody(false, true), "activity", "no screens in a browser, whatever is said of a window");
 	});
-	it("never dims the page, and has edges and a corner to drag unless it takes the whole window", () => {
+	it("never dims the page, and has a left edge to drag and no other, unless it takes the whole window", () => {
 		const wasWidth = window.innerWidth;
 		try {
 			Object.assign(window, { innerWidth: 800 });
 			const over = mount(panel());
 			assert.ok(over.querySelector("[data-testid='teacher-panel-scrim']") === null);
-			for (const grip of ["resize-teacher", "resize-teacher-height", "resize-teacher-corner"]) assert.ok(over.querySelector(`[data-testid='${grip}']`) !== null, grip);
+			assert.deepEqual([...over.querySelectorAll("[data-testid^='resize-teacher']")].map((grip) => grip.getAttribute("data-testid")), ["resize-teacher"]);
 			assert.ok(over.querySelector("[data-whole]") === null);
 			Object.assign(window, { innerWidth: 600 });
 			const whole = mount(panel());
@@ -218,6 +206,7 @@ describe("the teacher's Activity", () => {
 			spaceNameOf={names}
 			feed={EMPTY}
 			waiting={null}
+			graph={null}
 			{...over}
 		/>
 	);
@@ -226,7 +215,7 @@ describe("the teacher's Activity", () => {
 		assert.match(renderToStaticMarkup(<TeacherActivity />), /data-testid="activity-empty"[^>]*>Nothing yet\. What Teacher reads and builds shows here\.</);
 	});
 	it("scrolls inside its parent, with no padding of its own", () => {
-		assert.match(renderToStaticMarkup(list()), /data-testid="activity-list" class="flex min-h-0 flex-1 flex-col gap-3\.5 overflow-y-auto"/);
+		assert.match(renderToStaticMarkup(list()), /data-testid="activity-list" class="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto"/);
 	});
 	it("holds no now box and no Follow: those sit beside the teacher's name", () => {
 		const html = renderToStaticMarkup(list());
@@ -240,6 +229,20 @@ describe("the teacher's Activity", () => {
 		act(() => root?.unmount());
 		assert.ok(mount(list({ recent: [], waiting: waitingNotice("Ada", false) })).querySelector("[data-testid='activity-empty']") === null, "the waiting line is something");
 	});
+	it("the open space's graph costs come last: who paid, each stage's tokens, the latest runs; never a dollar figure", () => {
+		const tokens = { inputTokens: 1500, outputTokens: 45, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 };
+		const stage = { runs: 1, unpricedRuns: 0, subscriptionRuns: 1, subscriptionProviders: ["Your agent"], tokens };
+		const costs = { stages: { extraction: stage, audit: { runs: 0, unpricedRuns: 1, tokens: { ...tokens, inputTokens: undefined, outputTokens: undefined } } }, runs: [{ startedAt: Date.now() - 12 * 60_000, title: "/notes/Graphing quiz prep.md", tokens, merged: { nodes: 1 } }] };
+		const el = mount(list({ recent: [], graph: { costs: costs as never, space: "Lab Algebra" } }));
+		assert.ok(el.querySelector("[data-testid='activity-empty']") === null, "costs are something");
+		assert.equal(
+			el.querySelector("[data-testid='graph-costs']")?.textContent,
+			"Graph costs, Lab AlgebraOn your agent's plan. Nothing is billed per use. 1 run unpriced.Building facts1.5k in, 45 outChecking facts– in, – outGraphing quiz prep.md1 merged12 min",
+		);
+		assert.ok(!el.textContent?.includes("$"));
+		act(() => root?.unmount());
+		assert.ok(mount(list()).querySelector("[data-testid='graph-costs']") === null);
+	});
 	it("Recent hides when there is nothing yet", () => {
 		assert.ok(mount(list({ recent: [] })).querySelector("[data-testid='activity-recent']") === null);
 	});
@@ -252,11 +255,20 @@ describe("the teacher's Activity", () => {
 		assert.match(rows[0]!.querySelector("[data-testid='activity-recent-time']")?.textContent ?? "", /^(Oct 2[89]|\d+ (min|hours?|days)|yesterday)$/);
 		assert.ok(el.querySelector("[data-testid='activity-recent'] button, [data-testid='activity-recent'] svg") === null);
 	});
-	it("Recent lists every row the server sent, scrolling inside the list", () => {
-		const many = Array.from({ length: 12 }, (_, i) => ({ ...ACTIONS[0]!, id: `a${i}` }));
+	it("Recent lists every change the server sent, scrolling inside the list", () => {
+		const many = Array.from({ length: 12 }, (_, i) => ({ ...ACTIONS[0]!, id: `a${i}`, label: `Adding Lab ${i}` }));
 		const el = mount(list({ recent: many }));
 		assert.equal(el.querySelectorAll("[data-testid='activity-recent-row']").length, 12);
 		assert.match(el.querySelector("[data-testid='activity-list']")?.className ?? "", /overflow-y-auto/);
+	});
+	it("changes that read the same, one after another, are one row with a count and the newest time; no line divides the rows", () => {
+		const same = Array.from({ length: 4 }, (_, i) => ({ ...ACTIONS[0]!, id: `a${i}`, at: new Date(Date.now() - (i + 1) * 3_600_000).toISOString() }));
+		const el = mount(list({ recent: [...same, ACTIONS[1]!, same[0]!] }));
+		const rows = [...el.querySelectorAll("[data-testid='activity-recent-row']")];
+		assert.equal(rows.length, 3, "a run of four, another change, then the first again");
+		assert.match(rows[0]!.textContent ?? "", /^Added Lab 44 timesCSE 291 hour$/);
+		assert.doesNotMatch(rows[2]!.textContent ?? "", /times/);
+		assert.doesNotMatch(el.innerHTML, /border-/);
 	});
 	it("Running in the background sits above Recent, with failed jobs and the waiting line", () => {
 		const failed = [{ id: "j1", kind: "pdf" as const, chatId: "c1", title: "06_Counting.pdf", error: "The PDF could not be read", at: "2026-10-28T16:00:00Z" }];
@@ -287,7 +299,7 @@ describe("the teacher name setting", () => {
 	});
 });
 
-describe("Follow beside the pill", () => {
+describe("Follow in the panel's head", () => {
 	const api = (over: Partial<TeacherApi>): TeacherApi => ({
 		name: "Ada",
 		follow: true,
@@ -308,23 +320,20 @@ describe("Follow beside the pill", () => {
 	const html = (over: Partial<TeacherApi>) =>
 		renderToStaticMarkup(
 			<TeacherContext.Provider value={api(over)}>
-				<FollowButton />
+				<PanelHead title={null} status="Idle" lit={false} working={false} list={{ open: false, onOpen: () => {} }} need={null} back={null} putBack={null} hide={null} />
 			</TeacherContext.Provider>,
 		);
-	it("says Following while the teacher works, and Follow once stopped", () => {
-		assert.match(html({}), /data-testid="follow-stop"[^>]*>Following</);
-		assert.match(html({ follow: false }), /data-testid="follow-start"[^>]*>Follow</);
-	});
-	it("shows nothing while the teacher is idle", () => {
-		assert.equal(html({ doing: null }), "");
+	it("says Following while it is on, and Follow once stopped, working or not", () => {
+		assert.match(html({}), /data-testid="follow-stop"[^>]*aria-pressed="true"[^>]*>Following</);
+		assert.match(html({ follow: false, doing: null }), /data-testid="follow-start"[^>]*aria-pressed="false"[^>]*>Follow</);
 	});
 });
 
 describe("the teacher's earlier chats", () => {
 	const now = Date.now();
 	const chats = [
-		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude" as const, name: "Limits proof", at: now - 2 * 3_600_000 },
-		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude" as const, name: null, at: now - 5 * 60_000 },
+		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude" as const, name: "Limits proof", at: now - 2 * 3_600_000, open: true },
+		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude" as const, name: null, at: now - 5 * 60_000, open: false },
 	];
 	const list = (over: Partial<React.ComponentProps<typeof TeacherChats>> = {}) => (
 		<TeacherChats chats={chats} choice="claude" onChoose={() => {}} onNew={() => {}} onResume={() => {}} busy={false} {...over} />
@@ -334,6 +343,12 @@ describe("the teacher's earlier chats", () => {
 		assert.equal(el.querySelector("[data-testid='teacher-chat-new']")?.textContent, "New chat");
 		const rows = [...el.querySelectorAll("[data-testid='teacher-chat']")].map((r) => r.textContent);
 		assert.deepEqual(rows, ["Limits proof2 hours", "A chat5 min"]);
+	});
+	it("while the teacher runs, the chat it is in says so and is no key", () => {
+		const el = mount(list({ running: true }));
+		assert.equal(el.querySelector("[data-testid='teacher-chat-open']")?.textContent, "Limits proofopen now");
+		assert.equal(el.querySelector("[data-testid='teacher-chat-open']")?.tagName, "DIV");
+		assert.deepEqual([...el.querySelectorAll("[data-testid='teacher-chat']")].map((r) => r.textContent), ["A chat5 min"]);
 	});
 	it("names the agent when both have chats", () => {
 		const el = mount(list({ chats: [chats[0]!, { ...chats[1]!, agent: "codex" }] }));

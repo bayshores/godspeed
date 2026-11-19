@@ -35,18 +35,15 @@ describe("workerName", () => {
 });
 
 describe("the work frame of a space", () => {
-	it("no agent: the files wait", () => {
-		const state = workState({ ...base, working: false, files: [file("a", "pending"), file("b", "pending")], work: undefined });
-		assert.deepEqual(state, { kind: "waiting", left: 2 });
-		assert.deepEqual(spaceFrame(state!), { state: "waiting", text: "2 files are waiting.", count: null });
-		assert.equal(spaceFrame({ kind: "waiting", left: 1 }).text, "1 file is waiting.");
+	it("no agent: no frame, the pill says that the files wait", () => {
+		assert.equal(workState({ ...base, working: false, files: [file("a", "pending"), file("b", "pending")], work: undefined }), null);
 	});
 
 	it("reading: how many of the round's files are finished", () => {
 		const work = { startedAt: "x", fileIds: ["a"], deadlineIds: [] };
 		const state = workState({ ...base, files: [file("old", "ready"), file("a", "ready"), file("b", "extracting"), file("c", "pending")], work });
 		assert.deepEqual(state, { kind: "reading", read: 1, total: 3 });
-		assert.deepEqual(spaceFrame(state!), { state: "working", text: "Working on this page", count: "1 of 3 files" });
+		assert.deepEqual(spaceFrame(state!), { text: "Working on this page", count: "1 of 3 files" });
 	});
 
 	it("before a round is recorded, none is read yet", () => {
@@ -55,7 +52,7 @@ describe("the work frame of a space", () => {
 
 	it("grouping the facts into topics", () => {
 		const state = workState({ ...base, grouping: true, files: [file("a", "ready")], work: undefined });
-		assert.deepEqual(spaceFrame(state!), { state: "working", text: "Working on this page", count: "grouping facts into topics" });
+		assert.deepEqual(spaceFrame(state!), { text: "Working on this page", count: "grouping facts into topics" });
 		assert.equal(workState({ ...base, grouping: true, working: false, files: [file("a", "ready")], work: undefined }), null);
 	});
 
@@ -90,9 +87,9 @@ describe("what the last round read, for the pill's notice", () => {
 });
 
 describe("the work frame of a page one job works on", () => {
-	it("says who and what, or that it waits", () => {
-		assert.deepEqual(jobFrame("Helper", "making your sheet"), { state: "working", text: "Working on this page", count: "making your sheet" });
-		assert.deepEqual(jobFrame(null, "making your sheet"), { state: "waiting", text: "This page is waiting.", count: null });
+	it("says what the job does, and nothing while no agent has it", () => {
+		assert.deepEqual(jobFrame("Helper", "making your sheet"), { text: "Working on this page", count: "making your sheet" });
+		assert.equal(jobFrame(null, "making your sheet"), null);
 	});
 });
 
@@ -114,16 +111,18 @@ describe("elsewhere", () => {
 		assert.equal(files(19), "19 files");
 	});
 
-	it("the top bar pill counts the files of every space being read, else the jobs", () => {
+	it("the top bar pill counts the files of every space being read, else names the work in progress", () => {
 		const spaces = [space({ filesLeft: 11, filesRead: 6 }), space({ filesLeft: 2 }), space({ filesLeft: 4, closed: true })];
-		assert.deepEqual(workProgress({ worker: "Helper", spaces, jobs: 3, requests: [] }), { doing: "Reading files", count: "6 of 19", tag: "6 of 19 files" });
-		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], jobs: 1, requests: [] }), { doing: "Working on 1 job", count: null, tag: "1 job" });
-		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], jobs: 2, requests: [] }), { doing: "Working on 2 jobs", count: null, tag: "2 jobs" });
-		assert.equal(workProgress({ worker: "Marco", spaces: [space({})], jobs: 0, requests: [] }), null);
-		assert.equal(workProgress({ worker: null, spaces, jobs: 3, requests: [] }), null, "no agent takes the work");
+		const none = { extractions: [], jobs: [], requests: [] };
+		const demo = [{ kind: "demo" as const }];
+		assert.deepEqual(workProgress({ worker: "Helper", spaces, ...none, jobs: demo }), { doing: "Reading files", count: "6 of 19" });
+		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], ...none, jobs: demo }), { doing: "Building a demo", count: null });
+		const part = { kind: "notes" as const, phase: "extracting", title: "Slides/06_Counting.pdf (3/12)", part: { i: 3, n: 12 } };
+		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], ...none, extractions: [part], jobs: demo }), { doing: "Reading 06_Counting.pdf", count: "3 of 12" }, "a file being read comes before a job");
+		assert.equal(workProgress({ worker: "Marco", spaces: [space({})], ...none }), null);
+		assert.equal(workProgress({ worker: null, spaces, ...none, jobs: demo }), null, "no agent takes the work");
 		const request = "Deadline: Wave Optics Final";
-		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], jobs: 0, requests: [request] }), { doing: request, count: null, tag: request }, "a deadline request alone says its name");
-		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], jobs: 1, requests: [request] }), { doing: "Working on 2 jobs", count: null, tag: "2 jobs" });
-		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], jobs: 0, requests: [request, "Deadlines: 3"] }), { doing: "Working on 2 jobs", count: null, tag: "2 jobs" });
+		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], ...none, requests: [request, "Deadlines: 3"] }), { doing: request, count: null }, "a request says its name");
+		assert.deepEqual(workProgress({ worker: "Marco", spaces: [space({})], ...none, jobs: demo, requests: [request] }), { doing: "Building a demo", count: null });
 	});
 });

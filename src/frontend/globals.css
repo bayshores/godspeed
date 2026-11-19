@@ -532,40 +532,68 @@ body {
 	}
 }
 
-/* Buttons are keycaps: a hard-cornered face on a darker bottom edge, which
-   sinks while pressed. .lh-btn-main is the one bright key of a view;
-   .lh-btn-quiet is a lighter key for its lesser actions. In the components
-   layer, so a size utility on one button wins. */
+/* Buttons are tiles, drawn like the g tile in the logo: a face inside an ink
+   edge, on a dithered ink shadow down and to the right. Pressing slides the
+   tile into its shadow. .lh-btn-main is the one dark key of a view;
+   .lh-btn-quiet is a paler key for its lesser actions. The shadow (::before)
+   and the face (::after) lie behind the label, so the focus ring stays
+   whole. --lh-key is the face, --lh-key-hover the face under the pointer.
+   In the components layer, so a size utility on one button wins. */
 @layer components {
 	.lh-btn {
-		--lh-key: color-mix(in srgb, var(--foreground) 26%, var(--background));
-		--lh-key-hover: color-mix(in srgb, var(--foreground) 34%, var(--background));
-		--lh-lip: 4px;
+		--lh-key: color-mix(in srgb, #fff 22%, var(--background));
+		--lh-key-hover: color-mix(in srgb, #fff 38%, var(--background));
+		--lh-key-edge: var(--foreground);
+		--lh-key-face: var(--lh-key);
+		/* How far the shadow falls. */
+		--lh-drop: 4px;
+		--lh-pad: 18px;
+		position: relative;
+		isolation: isolate;
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
 		height: 40px;
-		padding: 0 18px;
-		/* The bottom edge is a border, so the label centers on the face. */
-		border: 0 solid transparent;
-		border-bottom: var(--lh-lip) solid color-mix(in srgb, var(--lh-key) 48%, #000);
-		border-radius: 5px;
-		background: var(--lh-key) padding-box;
+		/* The label centers on the face, which leaves the shadow's room right and below. */
+		padding: 0 calc(var(--lh-pad) + var(--lh-drop) / 2) var(--lh-drop) calc(var(--lh-pad) - var(--lh-drop) / 2);
+		border: 0;
+		border-radius: 0;
+		background: none;
 		font-family: var(--font-ui);
 		font-size: 15px;
-		/* A touch above regular, so a legend holds its own on the key's grey face. */
+		/* A touch above regular, so a legend holds its own inside the ink edge. */
 		font-weight: 450;
 		line-height: 1.4;
 		white-space: nowrap;
 		color: var(--foreground);
+	}
+	.lh-btn::before,
+	.lh-btn::after {
+		content: "";
+		position: absolute;
+		z-index: -1;
+		pointer-events: none;
+	}
+	/* The shadow: the edge's ink through a one-pixel checker. */
+	.lh-btn::before {
+		inset: var(--lh-drop) 0 0 var(--lh-drop);
+		background: var(--lh-key-edge);
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 2px 2px;
+	}
+	.lh-btn::after {
+		inset: 0 var(--lh-drop) var(--lh-drop) 0;
+		border: 2px solid var(--lh-key-edge);
+		background: var(--lh-key-face);
 		transition: background-color var(--lh-dur-fast) var(--lh-ease-out);
 	}
 	.lh-btn:hover {
-		background-color: var(--lh-key-hover);
+		--lh-key-face: var(--lh-key-hover);
 	}
 	.lh-btn:active {
-		border-top-width: var(--lh-lip);
-		border-bottom-width: 0;
+		translate: var(--lh-drop) var(--lh-drop);
+	}
+	.lh-btn:active::before {
+		visibility: hidden;
 	}
 	.lh-btn:disabled {
 		opacity: 0.5;
@@ -575,43 +603,30 @@ body {
 	.lh-btn-danger {
 		--lh-key: var(--color-ans-wrong);
 		--lh-key-hover: var(--color-ans-wrong-hover);
+		--lh-key-edge: var(--color-ans-wrong);
 		font-weight: 560;
 		color: var(--background);
 	}
 	.lh-btn-main {
 		--lh-key: var(--lh-tint);
-		--lh-key-hover: color-mix(in srgb, var(--lh-tint) 88%, #fff);
+		--lh-key-hover: color-mix(in srgb, var(--lh-tint) 82%, #fff);
 		/* Light letters on a dark key read thinner than dark on light. */
 		font-weight: 560;
 		color: var(--background);
 	}
 	.lh-btn-quiet {
-		--lh-key: color-mix(in srgb, var(--foreground) 10%, var(--background));
-		--lh-key-hover: color-mix(in srgb, var(--foreground) 16%, var(--background));
-		border-bottom-color: color-mix(in srgb, var(--foreground) 26%, var(--background));
+		--lh-key: color-mix(in srgb, #fff 12%, var(--background));
+		--lh-key-hover: color-mix(in srgb, #fff 28%, var(--background));
+		--lh-key-edge: color-mix(in srgb, var(--foreground) 70%, var(--background));
+		--lh-drop: 3px;
 	}
 	/* A small key: one that sits in a line of text or a card's corner. */
 	.lh-btn-small {
+		--lh-drop: 3px;
+		--lh-pad: 10px;
 		gap: 6px;
 		height: 30px;
-		padding: 0 10px;
 		font-size: 14px;
-	}
-	/* A key on a dark bar: the app's top bar or a page's own. */
-	.lh-btn-bar {
-		--lh-key: color-mix(in srgb, var(--lh-bar-ink) 26%, var(--lh-bar));
-		--lh-key-hover: color-mix(in srgb, var(--lh-bar-ink) 34%, var(--lh-bar));
-		flex-shrink: 0;
-		color: var(--lh-bar-ink);
-	}
-	/* A bar key whose panel is open or whose page is shown: held down, in the bar's ink. */
-	.lh-btn-bar.lh-btn-on {
-		--lh-key: var(--lh-bar-ink);
-		--lh-key-hover: var(--lh-bar-ink);
-		border-top-width: var(--lh-lip);
-		border-bottom-width: 0;
-		font-weight: 560;
-		color: var(--lh-bar);
 	}
 }
 
@@ -1187,25 +1202,12 @@ body:has(.lh-own-bar) .lh-app-bar {
 .lh-hang[data-state="closed"] > .lh-hang-body > * {
 	animation: lh-fade-out 70ms var(--lh-ease-in) both;
 }
-/* The pill's panel: its rows are the notices, with a line between two. */
+/* The pill's panel: its rows are the notices. */
 .lh-hang-body > .lh-notices {
 	animation: none;
 }
 .lh-hang[data-state="open"] .lh-notices > * {
 	animation: lh-row-in var(--lh-dur) var(--lh-ease-out) 50ms both;
-}
-.lh-notice[data-shown] ~ .lh-notice[data-shown] {
-	border-top: 1px solid var(--border);
-}
-/* The time left before the notices fold: a bar along the panel's foot that
-   drains from where it stands. It stops while held (data-held). */
-.lh-drain > :not([data-held]) {
-	animation: lh-drain var(--lh-drain-ms) linear both;
-}
-@keyframes lh-drain {
-	to {
-		transform: scaleX(0);
-	}
 }
 /* The pill's new line rolls in from below. */
 .lh-pill-line {
@@ -1363,9 +1365,6 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	.lh-sheet-wrap::before {
 		animation: none !important;
 	}
-	.lh-drain {
-		display: none;
-	}
 	/* The Shimmer's sweep stops; its words stay, in the quiet ink. */
 	.lh-shimmer {
 		animation: none !important;
@@ -1518,10 +1517,13 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 /* The lesson's desk (components/lesson/agent-at-work.tsx, page-stage.tsx):
    the learner's files as paper in a well cut at the sheet's stepped corners.
-   The pile floats on two uneven loops so it never sits still, and waits
-   while the pages drift (data-drifting). With no agent at the desk the
-   paper is pale and still. On a dark background the paper is dimmed, so
-   it never glares. */
+   The paper stands straight, so its type stays sharp, and floats a few
+   pixels on two uneven loops so it never sits still; it waits while the
+   pages drift (data-drifting). The lines being read get the lesson's
+   highlighter as a bar in the margin, drawn down once the pages settle,
+   and the lines around them fade. With no agent at
+   the desk the paper is pale and still. On a dark background the paper is
+   dimmed, so it never glares. */
 .lh-desk {
 	--lh-paper: #e9e9e7;
 	--lh-paper-lip: #bdbdb8;
@@ -1544,37 +1546,47 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 }
 @keyframes lh-float-a {
 	0% {
-		transform: translate(0, 0) rotate(-1deg);
+		transform: translate(0, 0);
 	}
 	50% {
-		transform: translate(2px, -3px) rotate(-0.6deg);
+		transform: translate(2px, -3px);
 	}
 	100% {
-		transform: translate(-1px, 2px) rotate(-1.3deg);
+		transform: translate(-1px, 2px);
 	}
 }
 @keyframes lh-float-b {
 	from {
-		transform: translateY(0) rotate(0);
+		transform: translateY(0);
 	}
 	to {
-		transform: translateY(-2px) rotate(0.3deg);
+		transform: translateY(-2px);
 	}
 }
 .lh-float {
-	transform: rotate(-1deg);
 	animation: lh-float-a 9s ease-in-out infinite alternate;
 }
 .lh-float-2 {
 	animation: lh-float-b 5.3s ease-in-out infinite alternate;
 }
+.lh-read-mark {
+	background: linear-gradient(var(--lh-highlight), var(--lh-highlight)) no-repeat 0 0 / 6px 100%;
+	animation: lh-mark-in 900ms var(--lh-ease-out) backwards;
+}
+@keyframes lh-mark-in {
+	from {
+		background-size: 6px 0%;
+	}
+}
 [data-drifting] .lh-float,
-[data-drifting] .lh-float-2 {
+[data-drifting] .lh-float-2,
+[data-drifting] .lh-read-mark {
 	animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
 	.lh-float,
-	.lh-float-2 {
+	.lh-float-2,
+	.lh-read-mark {
 		animation: none;
 	}
 }
@@ -1767,12 +1779,7 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
    loops without a jump. */
 .lh-work-stripes {
 	background: repeating-linear-gradient(135deg, var(--lh-line) 0 5.657px, var(--lh-highlight) 5.657px 11.314px) 0 0 / 16px 100%;
-}
-.lh-work-stripes[data-state="working"] {
 	animation: lh-work-slide 1.6s linear infinite;
-}
-.lh-work-stripes[data-state="waiting"] {
-	background-image: repeating-linear-gradient(135deg, var(--lh-edge) 0 5.657px, var(--accent) 5.657px 11.314px);
 }
 @keyframes lh-work-slide {
 	to {
@@ -1780,7 +1787,7 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.lh-work-stripes[data-state="working"] {
+	.lh-work-stripes {
 		animation: none;
 	}
 }

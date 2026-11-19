@@ -4,6 +4,7 @@
 use tauri::{Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::window::{MAIN, TERMINAL_WINDOWS};
 use crate::{bug_report, fonts, open};
 
 /// The origin of the app page: the server's, or Vite's in `desktop:dev`.
@@ -11,8 +12,18 @@ pub struct AppOrigin(pub String);
 
 /// Only the main window's page on the app origin may call a command.
 pub fn trusted(webview: &Webview, state: &AppOrigin) -> Result<(), String> {
+	trusted_in(webview, state, &[MAIN])
+}
+
+/// The commands the terminal window may also call: the terminal commands, its own window's, and
+/// the few the page of any window needs (zoom, links, opening a path).
+pub fn trusted_terminal(webview: &Webview, state: &AppOrigin) -> Result<(), String> {
+	trusted_in(webview, state, &TERMINAL_WINDOWS)
+}
+
+fn trusted_in(webview: &Webview, state: &AppOrigin, labels: &[&str]) -> Result<(), String> {
 	let on_app_origin = webview.url().is_ok_and(|url| url.origin().ascii_serialization() == state.0);
-	if webview.label() == "main" && on_app_origin { Ok(()) } else { Err("Untrusted desktop request.".to_owned()) }
+	if labels.contains(&webview.label()) && on_app_origin { Ok(()) } else { Err("Untrusted desktop request.".to_owned()) }
 }
 
 /// The native folder picker: the chosen absolute path, or null when cancelled.
@@ -29,14 +40,14 @@ pub async fn pick_folder(webview: Webview, origin: State<'_, AppOrigin>) -> Resu
 /// Shows a file selected in Finder (the OS file manager).
 #[tauri::command(async)]
 pub fn show_in_folder(webview: Webview, origin: State<AppOrigin>, path: String) -> Result<(), String> {
-	trusted(&webview, &origin)?;
+	trusted_terminal(&webview, &origin)?;
 	open::show_in_folder(&path)
 }
 
 /// Opens a folder or a PDF in its default app.
 #[tauri::command(async)]
 pub fn open_path(webview: Webview, origin: State<AppOrigin>, path: String) -> Result<(), String> {
-	trusted(&webview, &origin)?;
+	trusted_terminal(&webview, &origin)?;
 	open::open_path(&path)
 }
 
@@ -63,7 +74,7 @@ pub mod appkit {
 
 	use tauri::{State, Webview};
 
-	use super::{AppOrigin, trusted};
+	use super::{AppOrigin, trusted, trusted_terminal};
 	use crate::mac::window::DoubleClick;
 	use crate::paths::Paths;
 	use crate::{mac, window};
@@ -90,16 +101,17 @@ pub mod appkit {
 		Ok(mac::window::drag_paths())
 	}
 
-	/// A double-click on the title bar does what System Settings says.
+	/// A double-click on the title bar a page draws does what System Settings says, to the
+	/// page's own window.
 	#[tauri::command]
 	pub fn title_bar_double_click(webview: Webview, origin: State<AppOrigin>) -> Result<(), String> {
-		trusted(&webview, &origin)?;
-		let main = window::main_window(&webview)?;
+		trusted_terminal(&webview, &origin)?;
+		let own = window::own_window(&webview)?;
 		match mac::window::double_click_action() {
-			DoubleClick::Minimize => main.minimize(),
+			DoubleClick::Minimize => own.minimize(),
 			DoubleClick::Nothing => Ok(()),
-			DoubleClick::Zoom if main.is_maximized().map_err(|err| err.to_string())? => main.unmaximize(),
-			DoubleClick::Zoom => main.maximize(),
+			DoubleClick::Zoom if own.is_maximized().map_err(|err| err.to_string())? => own.unmaximize(),
+			DoubleClick::Zoom => own.maximize(),
 		}
 		.map_err(|err| err.to_string())
 	}

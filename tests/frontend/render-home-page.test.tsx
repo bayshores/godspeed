@@ -326,7 +326,7 @@ function nextProgress(over: { lesson?: boolean; topic?: boolean } = {}): Progres
 describe("Today, under the deadlines: Unfinished and Work on next", () => {
 	const order = (html: string, ...ids: string[]) => ids.map((id) => html.indexOf(`data-testid="${id}"`));
 
-	it("both blocks sit after the deadlines and before the spaces, a key on each first row", () => {
+	it("both blocks sit after the deadlines and before the spaces, one key in each head", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress()]]) });
 		const at = order(html, "today-deadlines", "today-unfinished", "today-work-on-next", "today-spaces");
 		assert.ok(at.every((i) => i >= 0));
@@ -336,7 +336,10 @@ describe("Today, under the deadlines: Unfinished and Work on next", () => {
 		assert.ok(unfinished.includes("Pointers and arrays") && unfinished.includes("2 of 3") && unfinished.includes("Continue"));
 		const work = section(html, "today-work-on-next", "</section>");
 		assert.ok(work.includes("Master Theorem") && work.includes("weak") && work.includes("Study"));
-		assert.equal(count(html, "group-hover:bg-(--lh-key-hover)"), 2, "one key per block");
+		assert.match(tag(unfinished, "today-unfinished-key"), /href="\/chat\/l1"/);
+		assert.ok(unfinished.indexOf("today-unfinished-key") < unfinished.indexOf("today-unfinished-row"), "the key is in the head, above the rows");
+		assert.equal(count(work, 'data-testid="today-topic-key"'), 1);
+		assert.ok(work.indexOf("today-topic-key") < work.indexOf("today-topic-row"));
 	});
 
 	it("one block alone", () => {
@@ -593,7 +596,7 @@ describe("Picking in the week", () => {
 });
 
 /** The week grid's column sizes, one per column. */
-const gridColumns = (html: string) => html.match(/grid-template-columns:([^"]*)"/)![1]!.split(/ (?=minmax)/);
+const gridColumns = (html: string) => html.match(/--week-cols:([^"]*)"/)![1]!.split(/ (?=minmax)/);
 
 describe("Later, the eighth column", () => {
 	it("after the seven days: its head, then blocks by date, each with its date always under the name", () => {
@@ -612,8 +615,11 @@ describe("Later, the eighth column", () => {
 		const html = page({ lists: todayLists([d("q", "Quiz", "2026-10-29", "08:00"), OPEN[2]!], [], NOW) });
 		assert.deepEqual(gridColumns(html).slice(0, 4), ["minmax(min-content, var(--day-empty))", "minmax(0, 1fr)", "minmax(0, 1fr)", "minmax(min-content, var(--day-empty))"]);
 		assert.ok(html.includes("@max-[760px]:[--day-empty:0.6fr]"));
-		assert.match(section(html, "week-item-q", "</button>"), /hidden @min-\[1000px\]:block">8:00 AM<\/span>/);
+		assert.match(section(html, "week-item-q", "</button>"), /hidden @min-\[1000px\]:block @max-\[600px\]:block">8:00 AM<\/span>/);
 		assert.ok(!section(html, "week-item-hw5", "</button>").includes("@min-[1000px]:block"), "no time, no second line");
+		// Under 600px the week is rows: an empty day leaves, today and a day with something stay.
+		const narrow = [...html.matchAll(/<section data-testid="week-day-[^"]*" class="([^"]*)"/g)].map((m) => m[1]!.includes("@max-[600px]:hidden"));
+		assert.deepEqual(narrow.slice(0, 4), [false, false, false, true], "today is empty and stays");
 	});
 
 	it("nothing after the week: seven columns and no Later", () => {

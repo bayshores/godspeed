@@ -23,9 +23,11 @@ const { AgentNeed } = await import("../../src/frontend/components/onboarding/age
 const { TeacherPanel } = await import("../../src/frontend/components/teacher/teacher-panel.tsx");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 const { useTeacherPanel } = await import("../../src/frontend/components/teacher/use-teacher-panel.ts");
-const { panelBody } = await import("../../src/frontend/components/teacher/dock-model.ts");
+const { panelBody, shownScreen } = await import("../../src/frontend/components/teacher/dock-model.ts");
 const { NoAgentLine } = await import("../../src/frontend/components/agent-folder/no-agent-line.tsx");
+const { TerminalKey } = await import("../../src/frontend/components/terminal/terminal-key.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
+const { TerminalWindow } = await import("../../src/frontend/components/terminal/terminal-window.tsx");
 const { FirstRunScreen } = await import("../../src/frontend/components/terminal/first-run-screen.tsx");
 type Access = Parameters<typeof TerminalsProvider>[0]["status"];
 
@@ -41,7 +43,8 @@ beforeEach(() => {
 		configurable: true,
 		value: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v), removeItem: (k: string) => void stored.delete(k) },
 	});
-	globalThis.fetch = (async () => Response.json(FOLDER)) as unknown as typeof fetch;
+	// The Activity list asks for the open space's graph costs: none here.
+	globalThis.fetch = (async (url: string) => (url.startsWith("/api/graph/costs") ? new Response(null, { status: 404 }) : Response.json(FOLDER))) as unknown as typeof fetch;
 });
 afterEach(() => {
 	globalThis.fetch = realFetch;
@@ -49,8 +52,9 @@ afterEach(() => {
 
 /** The teacher's panel as the provider holds it. */
 function PanelHost({ children }: { children?: React.ReactNode }) {
-	const panel = useTeacherPanel();
-	const view = panelBody(!!useTerminals()?.available);
+	const panel = useTeacherPanel(null);
+	const terminals = useTerminals();
+	const view = panelBody(!!terminals?.available, !!terminals?.popped && shownScreen(panel.role, !!terminals.helper) === "teacher");
 	const api: TeacherApi = {
 		name: "Ada",
 		follow: false,
@@ -72,6 +76,7 @@ function PanelHost({ children }: { children?: React.ReactNode }) {
 			<TeacherStatus name="Ada" line="Ready" testid="status" />
 			<button type="button" data-testid="open-panel" onClick={() => panel.setOpen(true)} />
 			<button type="button" data-testid="open-terminal" onClick={() => panel.showTerminal()} />
+			<button type="button" data-testid="close-panel" onClick={() => panel.setOpen(false)} />
 			{children}
 			{panel.open && (
 				<TeacherPanel
@@ -81,7 +86,7 @@ function PanelHost({ children }: { children?: React.ReactNode }) {
 					list={panel.list}
 					onList={panel.setList}
 					screen={panel.role}
-					onScreen={panel.showTerminal}
+					onScreen={panel.showScreen}
 					focus={panel.focus}
 					state="open"
 				/>
@@ -155,7 +160,7 @@ describe("the web version", () => {
 	});
 });
 
-describe("never opening by itself", () => {
+describe("opening by itself", () => {
 	it("the trust question waits in the status line; a click there opens the screen with its one bright key", async () => {
 		const shell = fakeShell([teacher({ prompt: "trust" })]);
 		try {
@@ -168,6 +173,44 @@ describe("never opening by itself", () => {
 				assert.deepEqual(bright(), ["Trust folder"]);
 				await click("terminal-assist");
 				assert.ok(shell.calls.includes("answer trust"));
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("a question that comes opens the panel; answered, the panel it opened goes, but one the learner opened stays", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			await mounted(access({ terminals: [{ id: "t1", here: true }] }), async () => {
+				assert.ok(q("teacher-panel") === null);
+				await act(async () => shell.push({ id: "t1", ended: null, prompt: "menu", url: false }));
+				await settle();
+				assert.ok(q("teacher-panel") !== null, "the question opened it");
+				await act(async () => shell.push({ id: "t1", ended: null, prompt: null, url: false }));
+				await settle();
+				assert.ok(q("teacher-panel") === null, "answered: it went");
+				await click("open-terminal");
+				await act(async () => shell.push({ id: "t1", ended: null, prompt: "menu", url: false }));
+				await settle();
+				await act(async () => shell.push({ id: "t1", ended: null, prompt: null, url: false }));
+				await settle();
+				assert.ok(q("teacher-panel") !== null, "the learner opened it, so it stays");
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("a panel the learner closed does not come back for a question that was already there", async () => {
+		const shell = fakeShell([teacher({ prompt: "menu" })]);
+		try {
+			await mounted(access({ terminals: [{ id: "t1", here: true }] }), async () => {
+				assert.ok(q("teacher-panel") === null, "a question there at the start is no change");
+				await click("open-terminal");
+				await click("close-panel");
+				await faded();
+				assert.ok(q("teacher-panel") === null);
 			});
 		} finally {
 			shell.remove();
@@ -193,14 +236,14 @@ describe("never opening by itself", () => {
 		}
 	});
 
-	it("a teacher not checked in 20 s after its start, also after the system held the timers, says so and stays shut", async () => {
+	it("a teacher not checked in 20 s after its start, also after the system held the timers, says so and opens the panel without the keyboard", async () => {
 		const shell = fakeShell([teacher({ startedAt: Date.now() - 19_700, url: true })]);
 		try {
 			await mounted(access(), async () => {
 				await act(() => new Promise((r) => setTimeout(r, 500)));
 				await settle();
-				assert.equal(text("status"), "Finish signing in to Claude Code.");
-				assert.ok(q("teacher-panel") === null);
+				assert.equal(text("teacher-panel-agent"), "Finish signing in to Claude Code.");
+				assert.ok(q("teacher-panel") !== null, "the need opened it");
 			});
 		} finally {
 			shell.remove();
@@ -213,8 +256,8 @@ describe("never opening by itself", () => {
 				Date.now = () => realNow() + 15_000;
 				await act(async () => void dom.window.dispatchEvent(new dom.window.Event("focus")));
 				await settle();
-				assert.equal(text("status"), "Ada hasn't started teaching yet.");
-				assert.ok(q("teacher-panel") === null);
+				assert.equal(text("teacher-panel-agent"), "Ada hasn't started teaching yet.");
+				assert.ok(q("teacher-panel") !== null, "the need opened it");
 			});
 		} finally {
 			Date.now = realNow;
@@ -228,8 +271,7 @@ describe("never opening by itself", () => {
 			await mounted(access({ terminals: [{ id: "t1", here: true }] }), async () => {
 				await act(async () => shell.push({ id: "t1", ended: { stopped: false, code: 1 }, prompt: null, url: false }));
 				await settle();
-				assert.ok(q("teacher-panel") === null, "still shut");
-				await click("status");
+				assert.ok(q("teacher-panel") !== null, "the crash opened it");
 				await faded();
 				assert.equal(text("terminal-footer"), "", "the chip says it closed");
 				assert.ok(q("terminal-stop") === null, "nothing to stop");
@@ -335,6 +377,7 @@ describe("the screens", () => {
 				assert.equal(text("teacher-panel-name"), null);
 				assert.ok(q("teacher-panel-need") === null && q("teacher-panel-back") === null);
 				assert.ok(!/helper/i.test(q("teacher-panel")?.textContent ?? ""), "the panel never says helper");
+				assert.equal(text("terminal-stop"), "Turn off Ada", "says it ends the whole agent");
 				await click("terminal-stop");
 				assert.ok(shell.calls.includes("stop t1"));
 			});
@@ -358,6 +401,7 @@ describe("the screens", () => {
 				assert.equal(text("teacher-panel-agent"), "Background work is asking you something.");
 				assert.ok(q("teacher-panel-agent")?.classList.contains("bg-highlight"), "its chip carries the need");
 				assert.equal(text("terminal-footer"), "", "the chip already says what");
+				assert.equal(text("terminal-stop"), "Turn off Background work");
 				assert.ok(q("teacher-panel-need") === null && q("terminal-attach") === null);
 				await click("teacher-panel-back");
 				assert.equal(text("teacher-panel-name"), null);
@@ -511,6 +555,46 @@ describe("the screens", () => {
 	});
 });
 
+describe("a page's Teacher is off line", () => {
+	it("is not there while the open panel shows the start key itself", async () => {
+		const shell = fakeShell();
+		const beside = (panelStarts: boolean) => (
+			<TeacherContext.Provider value={{ panelStarts } as never}>
+				<NoAgentLine />
+			</TeacherContext.Provider>
+		);
+		try {
+			await mounted(access(), async () => assert.ok(q("no-agent") !== null), beside(false));
+			await mounted(access(), async () => assert.equal(q("no-agent"), null), beside(true));
+		} finally {
+			shell.remove();
+		}
+	});
+});
+
+describe("a page that asks the learner to write in the terminal", () => {
+	it("has a key that opens it while the teacher runs and the panel is closed, and none before a start", async () => {
+		await mounted(access({}), async () => assert.equal(q("terminal-key"), null, "no terminal to open"), <TerminalKey />);
+		const shell = fakeShell([teacher()]);
+		try {
+			await mounted(
+				access({ teaching: true, terminals: [{ id: "t1", here: true }] }),
+				async () => {
+					assert.equal(text("terminal-key"), "Open the terminal");
+					await click("terminal-key");
+					assert.ok(onTerminal(), "the panel shows the teacher's screen");
+					assert.equal(q("terminal-key"), null, "nothing to open while it is open");
+					await click("close-panel");
+					assert.equal(text("terminal-key"), "Open the terminal");
+				},
+				<TerminalKey />,
+			);
+		} finally {
+			shell.remove();
+		}
+	});
+});
+
 describe("the keyboard", () => {
 	it("a need that comes or goes by itself takes no keys: the box the learner types in keeps them; opened by the learner, the screen takes them", async () => {
 		const shell = fakeShell([teacher(), teacher({ id: "h1", role: "helper" })]);
@@ -531,12 +615,12 @@ describe("the keyboard", () => {
 				assert.ok(focused === box, "the learner types in the box");
 				await act(async () => shell.push({ id: "t1", ended: null, prompt: "menu", url: false }));
 				await settle();
-				assert.ok(q("teacher-panel") === null, "a permission menu does not open it");
+				assert.ok(q("teacher-panel") !== null, "a permission menu opens it");
 				assert.ok(focused === box, "the box kept the keyboard");
 				press(box, "1", 49);
 				press(box, "Enter", 13);
 				assert.ok(!wrote(), "no key reached the agent");
-				await click("status");
+				await click("open-terminal");
 				for (let i = 0; i < 10 && !screen(); i++) await settle();
 				assert.ok(focused === screen(), "opened by the learner, the screen takes the keyboard");
 				await act(async () => shell.push({ id: "t1", ended: null, prompt: null, url: false }));
@@ -646,6 +730,72 @@ describe("the footer", () => {
 	});
 });
 
+describe("the Chats key in the panel's head", () => {
+	const running = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
+	const chats = [
+		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude", name: "Limits proof", at: Date.now(), open: true },
+		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude", name: "Slope", at: Date.now() - 3_600_000, open: false },
+	];
+	const withChats = (list: unknown[]) => {
+		globalThis.fetch = (async (url: string) =>
+			url.startsWith("/api/graph/costs") ? new Response(null, { status: 404 }) : Response.json(url.startsWith("/api/teacher-chats") ? { chats: list } : FOLDER)) as unknown as typeof fetch;
+	};
+
+	it("no key with no chat to go back to, or before the teacher has a screen (the screen lists them)", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			withChats([]);
+			await mounted(running, async () => {
+				await click("status");
+				assert.ok(q("teacher-panel-chats") === null);
+			});
+		} finally {
+			shell.remove();
+		}
+		const none = fakeShell([]);
+		try {
+			withChats(chats);
+			await mounted(access(), async () => {
+				await click("open-terminal");
+				assert.ok(q("teacher-chats") !== null, "the screen lists the chats");
+				assert.ok(q("teacher-panel-chats") === null);
+			});
+		} finally {
+			none.remove();
+		}
+	});
+
+	it("it drops the chats, the open one marked; Activity takes its place; a pick turns the teacher off and starts it in that chat", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			withChats(chats);
+			await mounted(running, async () => {
+				await click("status");
+				await click("teacher-panel-chats");
+				const list = q("teacher-panel-list");
+				assert.equal(list?.getAttribute("aria-label"), "Chats");
+				assert.equal(list?.querySelector("[data-testid='teacher-chat-open']")?.textContent, "Limits proofopen now");
+				assert.equal(list?.querySelectorAll("[data-testid='teacher-chat']").length, 1);
+				await click("teacher-panel-activity");
+				assert.equal(q("teacher-panel-list")?.getAttribute("aria-label"), "Activity", "one list at a time");
+				await click("teacher-panel-chats");
+				assert.equal(q("teacher-panel-list")?.getAttribute("aria-label"), "Chats");
+
+				await click("teacher-chat");
+				assert.ok(shell.calls.includes("stop t1"), "the running teacher is turned off");
+				assert.ok(!shell.calls.some((c) => c.startsWith("start teacher")), "the start waits for it to end");
+				await act(async () => shell.push({ id: "t1", ended: { code: null, stopped: true }, prompt: null, url: false }));
+				await settle();
+				assert.ok(shell.calls.includes("start teacher claude 7c9e6679-7425-40de-944b-e07fc1f90ae7"), "then it starts in the chat picked");
+				await faded();
+				assert.ok(q("teacher-panel-list") === null, "the list went once it started");
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+});
+
 describe("the starter keys", () => {
 	const running = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
 	const starters = () => [...document.querySelectorAll('[data-testid="terminal-starter"]')].map((b) => b.textContent);
@@ -709,7 +859,7 @@ describe("the starter keys", () => {
 	it("none once the chat was used, by the learner's own line or before (a chat continued)", async () => {
 		const shell = fakeShell([teacher()]);
 		let used = false;
-		globalThis.fetch = (async (url: string) => Response.json(url.startsWith("/api/teacher-chats") ? { chats: used ? [{ id: "c1", agent: "claude", name: "hi", at: Date.now() }] : [] } : FOLDER)) as unknown as typeof fetch;
+		globalThis.fetch = (async (url: string) => (url.startsWith("/api/graph/costs") ? new Response(null, { status: 404 }) : Response.json(url.startsWith("/api/teacher-chats") ? { chats: used ? [{ id: "c1", agent: "claude", name: "hi", at: Date.now(), open: true }] : [] } : FOLDER))) as unknown as typeof fetch;
 		try {
 			await mounted(running, async () => {
 				await click("status");
@@ -765,6 +915,172 @@ describe("Restart now during a turn", () => {
 		} finally {
 			await act(async () => root.unmount());
 			host.remove();
+		}
+	});
+});
+
+describe("the terminal in a window of its own", () => {
+	const ON = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
+	const attaches = (shell: { calls: string[] }) => shell.calls.filter((c) => c === "attach t1").length;
+
+	it("shows Pop out on the teacher's screen only where the shell has the window", async () => {
+		const shell = fakeShell([teacher(), teacher({ id: "h1", role: "helper" })]);
+		try {
+			await mounted(ON, async () => {
+				await click("open-terminal");
+				assert.equal(q("terminal-pop-out"), null, "an older shell: no window to make");
+			});
+		} finally {
+			shell.remove();
+		}
+		const withWindow = fakeShell([teacher(), teacher({ id: "h1", role: "helper" })], true);
+		try {
+			await mounted(access({ teaching: true, terminals: [{ id: "t1", here: true }, { id: "h1", here: true }] }), async () => {
+				await click("open-terminal");
+				assert.equal(text("terminal-pop-out"), "Pop out");
+				await click("terminal-pop-out");
+				assert.ok(withWindow.calls.includes("window open Ada"), "titled with the teacher's name");
+				await act(async () => withWindow.push({ id: "h1", ended: null, prompt: "menu", url: false }));
+				await settle();
+				await click("teacher-panel-need");
+				await faded();
+				assert.equal(q("terminal-pop-out"), null, "background work's screen stays in the panel");
+			});
+		} finally {
+			withWindow.remove();
+		}
+	});
+
+	it("while it is open the column shows Activity with Follow and Put back, and no terminal", async () => {
+		const shell = fakeShell([teacher()], true);
+		try {
+			await mounted(ON, async () => {
+				await click("open-terminal");
+				assert.ok(q("terminal-footer") !== null);
+				const before = attaches(shell);
+				await act(async () => shell.windowOpen(true));
+				await settle();
+				assert.ok(q("teacher-panel") === null, "the column closes: the page gets its room back");
+				await click("open-panel");
+				assert.ok(q("terminal-footer") === null && q("terminal-pop-out") === null, "the screen left the column");
+				assert.ok(q("activity-list") !== null, "Activity is the body");
+				assert.ok(q("follow-start") !== null || q("follow-stop") !== null, "Follow stays");
+				assert.equal(text("teacher-panel-put-back"), "Put back");
+				assert.ok(q("teacher-panel-activity") === null, "no Activity key: it is the body");
+				await click("teacher-panel-put-back");
+				assert.ok(shell.calls.includes("window close"));
+				assert.ok(q("terminal-footer") === null, "the shell's report brings it back, not the key");
+				await act(async () => shell.windowOpen(false, true));
+				await settle();
+				assert.ok(q("terminal-footer") !== null, "the screen shows in the column again");
+				assert.ok(attaches(shell) > before, "and attaches again, so its output comes here");
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("put back from the terminal window opens the column on the screen", async () => {
+		const shell = fakeShell([teacher()], true);
+		try {
+			await mounted(ON, async () => {
+				await act(async () => shell.windowOpen(true));
+				assert.ok(q("teacher-panel") === null);
+				await act(async () => shell.windowOpen(false, true));
+				await settle();
+				assert.ok(q("terminal-footer") !== null);
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("closing the window by its own button leaves a shut column shut", async () => {
+		const shell = fakeShell([teacher()], true);
+		try {
+			await mounted(ON, async () => {
+				await act(async () => shell.windowOpen(true));
+				await act(async () => shell.windowOpen(false));
+				await settle();
+				assert.ok(q("teacher-panel") === null);
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("a question brings no panel while it is open; the pill lights and a click there brings the window forward", async () => {
+		const shell = fakeShell([teacher()], true);
+		try {
+			await mounted(ON, async () => {
+				await act(async () => shell.windowOpen(true));
+				await act(async () => shell.push({ id: "t1", ended: null, prompt: "menu", url: false }));
+				await settle();
+				assert.ok(q("teacher-panel") === null, "the panel stays shut");
+				await click("status");
+				assert.ok(shell.calls.includes("window focus"));
+				assert.ok(q("teacher-panel") === null, "and opens no column");
+				await act(async () => shell.windowOpen(false));
+				await settle();
+				assert.ok(q("teacher-panel") === null, "a question that came meanwhile does not open it on the way back");
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("every key that shows the terminal brings the window forward instead, even with the column open", async () => {
+		const shell = fakeShell([teacher()], true);
+		try {
+			await mounted(
+				ON,
+				async () => {
+					await act(async () => shell.windowOpen(true));
+					await click("terminal-key");
+					assert.equal(shell.calls.filter((c) => c === "window focus").length, 1);
+					await click("open-panel");
+					assert.equal(text("terminal-key"), "Open the terminal", "the column holds no terminal, so the key stays");
+					await click("terminal-key");
+					assert.equal(shell.calls.filter((c) => c === "window focus").length, 2);
+					assert.ok(q("terminal-footer") === null);
+				},
+				<TerminalKey />,
+			);
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("is a page with the status line, Put back, the screen and its bottom row, and no other panel key", async () => {
+		const shell = fakeShell([teacher()], true);
+		const host = document.createElement("div");
+		document.body.append(host);
+		const root = createRoot(host);
+		try {
+			await act(async () =>
+				root.render(
+					<MemoryRouter>
+						<ServerEventsProvider connect={noEvents as never}>
+							<TerminalsProvider status={ON} inTerminalWindow>
+								<TerminalWindow />
+							</TerminalsProvider>
+						</ServerEventsProvider>
+					</MemoryRouter>,
+				),
+			);
+			for (let i = 0; i < 10 && !q("terminal-footer"); i++) await settle();
+			assert.ok(q("terminal-window") !== null && q("teacher-panel-agent") !== null);
+			assert.ok(q("terminal-footer") !== null, "the screen with its row");
+			assert.ok(shell.calls.includes("attach t1"), "it attaches itself");
+			for (const gone of ["terminal-pop-out", "teacher-panel-hide", "teacher-panel-activity", "teacher-panel-chats", "follow-start", "follow-stop", "teacher-panel-need"]) assert.equal(q(gone), null, gone);
+			await click("teacher-panel-put-back");
+			assert.deepEqual(shell.calls.filter((c) => c.startsWith("window")), ["window close"], "it only closes: the column is the main window's");
+			assert.equal(shell.calls.filter((c) => c.startsWith("start")).length, 0, "and starts nothing by itself");
+		} finally {
+			await act(async () => root.unmount());
+			await settle();
+			host.remove();
+			shell.remove();
 		}
 	});
 });

@@ -18,14 +18,31 @@ The learner's agents (Claude Code or Codex) run in terminals the shell owns and 
 | `GODSPEED_RESUME` | The teacher's chat to go back to, only when the page picked one. The app's own value of each `GODSPEED_` variable here is dropped first. |
 | `Path` (Windows) | System and account values from the registry, so an agent installed after godspeed opened is found. Only both together replace the app's own. |
 
+### Which window shows it
+
+A terminal is attached to at most one window, by label: `main`, or `terminal` (the pop-out). The windows' labels are named once, in `window.rs`.
+
+| What | Rule |
+|---|---|
+| Attach from a window | That window now shows the terminal. It gets a snapshot of the screen, then every `terminal-output`, and no other window does. A window that showed it before is replaced without a message. |
+| Detach from a window | Stops output only when that window is the attached one. A page that unmounts after another window took over changes nothing. |
+| Typing, paste, starter keys, Attach | Accepted from the attached window only. All but Attach also need that window to have focus. Any other window gets "Show the terminal and click in it first." |
+| `terminal-state` | Goes to every window that exists, since a window that shows nothing yet must still learn that a terminal ended or asks a question. |
+| A window destroyed | Every terminal it showed is detached (`Terminals::window_closed`), so nothing is sent to it and no window may type until one attaches. |
+| Resize, answer, stop, list | Not tied to a window. |
+
+While the terminal window is open the main page mounts no view of the teacher's terminal (`TerminalsApi.popped`, [the terminal window](the-main-window.md#the-terminal-window)), so the two windows never fight over its output. Background work's terminal stays in the main window.
+
+The shell's `Outlet::push` takes a `To`: `To::Window(label)` for output and snapshots, `To::All` for state.
+
 ### While it runs
 
 Four threads per terminal: output, input, exit, and a clock that sleeps until it has work, so an idle or hidden terminal never wakes the app.
 
-- **Output** goes through a `vt100` screen (1000 lines of scrollback) and, only while attached, to the page as `terminal-output` 16 ms after the first waiting byte. More than 64 KB in one frame goes as a screen snapshot, so a program printing without pause can't hold up the window. If drawing the output panics, the shell stops the terminal, keeps reading and dropping output, and the screen says "godspeed couldn't read this terminal's screen, so it stopped it." with `ended` `{stopped: false, code: null}`. The shell answers the questions a program asks its terminal (cursor position, device attributes, status), because a hidden terminal has no page and ConPTY waits for the cursor position before the program starts; the page's own answers are dropped.
+- **Output** goes through a `vt100` screen (1000 lines of scrollback) and, only while attached, to the window that attached as `terminal-output` 16 ms after the first waiting byte. More than 64 KB in one frame goes as a screen snapshot, so a program printing without pause can't hold up the window. If drawing the output panics, the shell stops the terminal, keeps reading and dropping output, and the screen says "godspeed couldn't read this terminal's screen, so it stopped it." with `ended` `{stopped: false, code: null}`. The shell answers the questions a program asks its terminal (cursor position, device attributes, status), because a hidden terminal has no page and ConPTY waits for the cursor position before the program starts; the page's own answers are dropped.
 - **Input** is queued and written in order on its own thread, so a terminal that reads nothing never holds the window up. `terminal_write`, `terminal_answer` and `terminal_paste` run without `async`, keeping key order. `terminal_add_file` and `terminal_send` run off the main thread (see Attach and Send), so a key typed meanwhile can land before what they type.
-- **Typing** (`write`, `paste`, `send`) is refused unless that terminal is attached and the main window has focus. Paste drops escape characters and is bracketed when the program asked for bracketed paste. When the learner presses Enter on its own (not with Alt or Shift, not in a paste) while the shell sees no question on screen, the server hears `typed`. The trust and Enter buttons write through `answer`, so never count.
-- **Attach** (`add_file`) takes only the teacher's attached terminal, but not focus: a file dropped from Finder arrives while Finder still has it. Safe, because it types only a path the shell saved itself and refuses a path with a line break. It runs off the main thread, refuses a file over 20 MB from the base64 text's length before decoding, checks the first bytes (PNG, JPEG, GIF, WebP, PDF), writes `<folder>/.godspeed/attachments/<first 12 hex of the SHA-256>-<name>` (the name's last part, characters other than letters, digits, `.`, `-` and `_` as `_`), and types the path as a Finder drag does (a backslash before a space or a character a shell reads; on Windows in quotes when it has a space) and a space, bracketed when the program asked, no Enter. Right before typing it looks again: a terminal hidden or ended while the file was saved gets nothing, and a copy this attach made is removed.
+- **Typing** (`write`, `paste`, `send`) is refused unless that terminal is attached to the calling window and that window has focus. Paste drops escape characters and is bracketed when the program asked for bracketed paste. When the learner presses Enter on its own (not with Alt or Shift, not in a paste) while the shell sees no question on screen, the server hears `typed`. The trust and Enter buttons write through `answer`, so never count.
+- **Attach** (`add_file`) takes only the teacher's terminal attached to the calling window, but not focus: a file dropped from Finder arrives while Finder still has it. Safe, because it types only a path the shell saved itself and refuses a path with a line break. It runs off the main thread, refuses a file over 20 MB from the base64 text's length before decoding, checks the first bytes (PNG, JPEG, GIF, WebP, PDF), writes `<folder>/.godspeed/attachments/<first 12 hex of the SHA-256>-<name>` (the name's last part, characters other than letters, digits, `.`, `-` and `_` as `_`), and types the path as a Finder drag does (a backslash before a space or a character a shell reads; on Windows in quotes when it has a space) and a space, bracketed when the program asked, no Enter. Right before typing it looks again: a terminal hidden or ended while the file was saved gets nothing, and a copy this attach made is removed.
 - **Clear line** (`clear_line`, Claude Code's teacher only): a line the learner typed that went to a lesson or cheat sheet page. For up to 3 s the shell waits for the input box to show that line, then deletes it (`clear_input`).
 - **Nudge** (`nudge`, teacher only): the server's line for a quiet teacher. Each second for a minute, while no question shows, the shell types it, reads the input box back after 300 ms, and sends Enter only when the box holds exactly that line; otherwise it deletes what it typed. It never counts as `typed`.
 - **Send** (`send`, teacher only): a starter key's line. Refused while a question shows, for a line with a control character, and for an ended terminal. The shell types the line once the way Nudge does (read back after 300 ms, Enter only when the input holds exactly that line, else deleted again, so it never sends what the learner had typed there) and answers "Clear what you typed in the terminal, then try again." when it did not send. A sent line counts as `typed`, as the learner's own Enter does.
@@ -42,6 +59,20 @@ Matched by shape, since agents reword their screens. Screen text is only matched
 | `"enter"` | One of the last three lines opens with "Press Enter", or a sentence in it does. |
 
 A question counts once unchanged for 2 s. `url` is true while the screen shows an `http` or `https` address. The trust and Enter buttons send keys only if the shell sees that question on screen at that moment. Trust on "No" sends Down, then Enter once the shell sees the pointer on "Yes" (within 1 s); if the screen changed, nothing more.
+
+### The panel opens and closes by itself
+
+`teacher/panel-auto-model.ts` decides, `teacher/use-teacher-panel.ts` applies it. A need is `needsYou` for the teacher's or background work's terminal.
+
+| Rule | What happens |
+|---|---|
+| A need arises (none before) while the panel is closed | The panel opens on that terminal's screen without taking the keyboard. A need already there when the learner closed the panel does not reopen it. |
+| The learner is writing | A key in a writing box (text box, text field or editable element, not the terminal's screen) in the last 3 s holds the opening back until 3 s after the last key, if the need and the closed panel are still there. |
+| The need is settled | The panel closes, but only one that opened by itself and that the learner has not opened since. |
+| A lesson reply starts (the open lesson's `working` goes from false to true) with no need present | The panel closes, whoever opened it. A lesson already working when it first reports is no change. |
+| The teacher's terminal is popped out | The panel closes when it pops out, never opens by itself, and the need is not kept. The pill lights instead. |
+
+Size and dock are untouched, and the first terminal list after a reload is a start, not a change. Without a motion preference the panel hangs down from the bar; with reduced motion it appears and goes at once (`.lh-hang-body`).
 
 ### Stop, quit and the server
 
