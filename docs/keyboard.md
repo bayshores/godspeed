@@ -66,7 +66,7 @@ The Graph page's picture (`src/frontend/components/graph/constellation.tsx`) is 
 
 ## Question rows
 
-While a question is open, `src/frontend/components/question-dock.tsx` owns these keys. They work only when focus is not in a text field, and never with a modifier held.
+While a question is open, `src/frontend/components/question-dock.tsx` owns these keys. The rows of a choice problem (`open-problem-pane.tsx`) use the same keys through `use-choice-keys.ts`; there Enter sends and Tab moves to the "Your work" box. They work only when focus is not in a text field, and never with a modifier held.
 
 | Key | What it does |
 |---|---|
@@ -78,3 +78,7 @@ While a question is open, `src/frontend/components/question-dock.tsx` owns these
 | Tab | From the rows, moves focus to the lesson's writing box. With nothing focused, moves focus into the rows. |
 
 From the writing box, Tab moves on as usual, so it reaches Submit.
+
+## The next key in Your turn
+
+With no question or problem open, Enter away from a text field presses "Your turn"'s one key ("Continue", "Next problem", "Start problem N", "Done for today" or "Start again"), also at a stop.
