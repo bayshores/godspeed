@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { LoadingBox } from "@/frontend/components/loading";
 import { Link } from "react-router";
 import { currentVersion, DEFAULT_TEACHER_NAME, pageSizeLabel, type CheatSheetView } from "@/shared/core";
 import { useAgentStatus } from "@/frontend/components/agent-status";
@@ -8,7 +9,6 @@ import { fileBrowserName } from "@/frontend/components/files/files-model";
 import { useTeacher } from "@/frontend/components/teacher/teacher-provider";
 import { barWord } from "@/frontend/components/top-bar/bar-look";
 import { BarActions, BarCrumb, CrumbName } from "@/frontend/components/top-bar/bar-slots";
-import { TerminalKey } from "@/frontend/components/terminal/terminal-key";
 import { Pane } from "@/frontend/components/ui/pane";
 import { printPdf } from "./print-pdf";
 import { SheetCanvas } from "./sheet-canvas";
@@ -22,9 +22,9 @@ import { remakeSheet, sheetPdfFile, sheetPdfPath, showSheetPdf, useCheatSheet, u
  * sheet's deadline (a link back to it) and whose right side has, once the
  * sheet is made, Show in Finder and Print. The canvas on
  * the left holds the PDF with the earlier versions beside it, or, before
- * there is a sheet, says what to ask for. On the right is the sheet's
- * chat, once something is in it: lines typed in the teacher's terminal ask
- * about the sheet, a part pointed at, or a change.
+ * there is a sheet, says what to ask for over the box that asks. On the
+ * right is the sheet's chat, once something is in it: its box asks about
+ * the sheet, a part pointed at, or a change.
  */
 export function CheatSheetStudio({ spaceId, deadlineId, deadlineName }: { spaceId: string; deadlineId: string; deadlineName: string }) {
 	useJoinSpace(spaceId);
@@ -34,7 +34,7 @@ export function CheatSheetStudio({ spaceId, deadlineId, deadlineName }: { spaceI
 	return (
 		<div className="flex h-full flex-col">
 			<StudioHead deadlineId={deadlineId} deadlineName={deadlineName} />
-			{loadError ? <LoadFailed message="Couldn't load this cheat sheet." onRetry={() => void reload()} className="px-8 py-6" /> : <div className="flex-1" aria-hidden />}
+			{loadError ? <LoadFailed message="Couldn't load this cheat sheet." onRetry={() => void reload()} className="px-8 py-6" /> : <LoadingBox className="flex-1" />}
 		</div>
 	);
 }
@@ -109,7 +109,7 @@ function Studio({
 			pointed={pointed}
 			onClearPointed={() => setPointed(null)}
 			onShowVersion={current ? showVersion : undefined}
-			empty={current ? emptyChatLine(teacherName, true) : undefined}
+			empty={current ? emptyChatLine(true) : undefined}
 			bare={quiet}
 		/>
 	);
@@ -147,16 +147,15 @@ function Studio({
 								{current ? (
 									<SheetCanvas versions={view.sheet.versions} pdfUrl={pdfUrl} labelFor={versionLabel} focus={focus} onPoint={setPointed} paper={pageSizeLabel(current.pages)} />
 								) : (
-									<div data-testid="cheat-sheet-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-[18px] overflow-y-auto p-6 text-center">
-										<h2 className="text-[28px] leading-tight text-ink">What do you want on your cheat sheet?</h2>
-										<p className="max-w-[520px] text-lg leading-[1.45] text-ink-2">{emptyChatLine(teacherName, false)}</p>
-										{quiet && (
-											<>
-												<TerminalKey />
-												{chat}
-											</>
-										)}
-										{view.sheet.olderFormat && !view.running && <OlderSheet onRemake={() => void remakeSheet(spaceId, deadlineId).then(setFailed)} />}
+									<div data-testid="cheat-sheet-empty" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-x-14 gap-y-6 overflow-y-auto p-8 @[900px]:flex-row">
+										{/* The paper the sheet will be on, still blank. */}
+										<div aria-hidden className="hidden aspect-[17/22] h-[min(78%,620px)] shrink-0 bg-white @[900px]:block" />
+										<div className="flex w-full max-w-[520px] flex-col gap-[18px]">
+											<h2 className="text-[34px] leading-[1.15] text-ink">What do you want on your cheat sheet?</h2>
+											<p className="text-lg leading-[1.45] text-ink-2">{emptyChatLine(false)}</p>
+											{quiet && chat}
+											{view.sheet.olderFormat && !view.running && <OlderSheet onRemake={() => void remakeSheet(spaceId, deadlineId).then(setFailed)} />}
+										</div>
 									</div>
 								)}
 							</div>

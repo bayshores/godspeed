@@ -9,10 +9,10 @@ export function barBottom(): number {
 	return bottom;
 }
 
-/** Has `observer` see the top bar and the page's words in it change size: a page putting its words
- *  in the bar can give it a second line, or move them, with no window resize. */
+/** Has `observer` see the top bar and the page's words in it change size: a page's words come,
+ *  go and change with no window resize. */
 export function observeBar(observer: ResizeObserver): void {
-	// The second line is padding, so only the border box grows.
+	// The bar's second line, in a narrow window, is padding: only the border box grows.
 	for (const bar of document.querySelectorAll(BARS)) observer.observe(bar, { box: "border-box" });
 }
 
@@ -20,8 +20,9 @@ export function observeBar(observer: ResizeObserver): void {
  * A window hanging from the top bar over the page: the Teacher's, and a lesson plugin's page. It
  * is made of the bar and grows down out of it (.lh-hang), `right` px from the window's right edge.
  * Flush with that edge its right corner is square; with no height it is docked, running to the
- * window's bottom and meeting the bar square. Both are portaled to the body on open, so the one
- * opened last lies over the other.
+ * window's bottom, meeting the bar square and sliding out sideways from what is on its right, the
+ * strip (.lh-dock). Both are portaled to the body on open, so the one opened last lies over the
+ * other.
  */
 export function BarWindow({
 	right,
@@ -35,7 +36,7 @@ export function BarWindow({
 	right: number;
 	width: number;
 	height: number | null;
-	/** "closed" while it goes back up into the bar. */
+	/** "closed" while it goes back where it came from. */
 	state: "open" | "closed";
 	className?: string;
 	children: ReactNode;
@@ -43,7 +44,7 @@ export function BarWindow({
 	const docked = height === null;
 	const corners = docked ? 0 : right === 0 ? "0 0 0 var(--lh-hang-r)" : undefined;
 	return (
-		<div data-state={state} style={{ right, ...(docked && { "--lh-hang-r": "0px" }) } as CSSProperties} className={cn("lh-hang fixed top-(--lh-bar-h) z-[41]", docked && "bottom-0")}>
+		<div data-state={state} style={{ right, ...(docked && { "--lh-hang-r": "0px" }) } as CSSProperties} className={cn("lh-hang fixed top-(--lh-bar-h) z-[41]", docked && "lh-dock bottom-0")}>
 			<section
 				{...section}
 				data-state={state}

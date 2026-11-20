@@ -61,18 +61,27 @@ The top bar is the one place for a page's own actions and for where the learner 
 
 | What | Where | How |
 |---|---|---|
-| A page's own actions | The bar's right side, after the teacher pill and before Menu, so the pill's changing words never move them | `BarActions`, each a flat word as tall as the bar (`barWord`), a block of the bar's ink while its panel is open; Menu is the same word; never a row under the bar |
+| A page's own actions | The bar's right side, before Menu | `BarActions`, each a flat word as tall as the bar (`barWord`), a block of the bar's ink while its panel is open; Menu is the same word; never a row under the bar |
 | Where the learner is inside a space | After the lit space tab, on its paper, after a "›" | `BarCrumb`: a lesson's title, a deadline's name, "Cheat sheet" |
 | Find | A magnifying glass in the bar, on every page that can find; open, its field takes the place of that page's own words only, so on Files and Graph the space's Edit space stays, and on a lesson every word gives way | `BarFind` |
 | A shortcut | Inside the button whose action it is, read from the key registry | `KeyHint` and `keyShortcutProps` |
 
-- No key (`.lh-btn`) in the top bar or in a page's own bar (the mock's): every word there is flat like the tabs, and a key inside the pill is a flat chip. `npm run layout` fails a key in a bar. A pop-up that hangs from the bar keeps its keys.
+- No key (`.lh-btn`) in the top bar or in a page's own bar (the mock's): every word there is flat like the tabs. `npm run layout` fails a key in a bar. A pop-up that hangs from the bar keeps its keys.
 - A bar word is there only while it acts or tells something: no status for a thing that is not made yet, and no switched-off key for it (the cheat sheet's Show in Finder and Print show once the sheet is made).
 - Page tabs (Progress, Files, Graph, Deadlines) and keys inside a card stay on the page.
 - Bar words are real buttons or links, never a clickable span: the bar is the window's drag band, and only buttons, links and fields are cut out of it (`crates/shell/src/shim.js`).
-- Crowded, the bar gives way in this order (`space-tabs.tsx`): the pill's words and its deadline's name (the countdown stays), then the unlit tabs' names down to 8 letters, then those tabs scroll with the lit tab kept in view. The lit tab and its crumb never give way to the other tabs; in a strip too narrow for both, the crumb's name gives way down to 12 letters (`CrumbName`), then the lit tab's name down to its dot. The wordmark and the clock leave below 1200 points while a page has words in the bar, and below 760 always (`.lh-bar-spare`).
-- Below 1100 points a page's words take a line of their own above the bar's, at its right end, so the bar is two lines tall (`.lh-bar-actions` in `globals.css`). Whatever sits under the bar reads its height from `--lh-bar-h`, never a fixed 48 points. A menu from a page's word hangs from that word's line and may cover the line below while it is open. Windows that stay open, the teacher's window and a plugin's window, hang under the whole bar and read `--lh-bar-h`.
-- Before calling a bar change finished, check that no page draws its actions under the bar, and look at the bar at 1440, 1100 and 800 points wide with the longest real names.
+- Crowded, the bar gives way in this order (`space-tabs.tsx`): the unlit tabs' names down to 8 letters, then those tabs scroll with the lit tab kept in view. The lit tab and its crumb never give way to the other tabs; in a strip too narrow for both, the crumb's name gives way down to 12 letters (`CrumbName`), then the lit tab's name down to its dot. The date and the clock stay on every page at every width.
+- The bar is the same on every page: no page changes its height or takes a part of it away. Below 1100 points one line cannot hold it all, so it is two lines tall on every page, Home too: the date, the page's words and the clock above Home, the tabs and Menu (`.lh-bar-top` in `globals.css`). On that top line a Find field narrows before it would reach the date. Whatever sits under the bar reads its height from `--lh-bar-h`, never a fixed 48 points. A menu from a page's word hangs from that word's line and may cover the line below while it is open. Windows that stay open, the teacher's window and a plugin's window, hang under the whole bar and read `--lh-bar-h`.
+- Before calling a bar change finished, check that no page draws its actions under the bar, and look at the bar at 1440, 1100, 800 and 640 points wide with the longest real names, on Home and on a page with words in the bar.
+
+## The strip
+
+The strip is the teacher's panel at its narrowest, down the window's right edge under the top bar. What it holds and does is in [08.1.2](architecture/08.1.2-the-work-loop.md#the-strip).
+
+- It is 28 points wide (`--lh-strip`) on every page in the app shell and made of the top bar's dark. Nothing else sits on the window's right edge, and no page draws under it: a page ends where the strip starts.
+- Its marks (the square, the name, the arrow, "needs you", "your turn", the notices' count, a deadline's countdown) are plain words and shapes, never a key. Anything that needs a key or a longer line goes in its peek, which is a pop-up and keeps its keys.
+- A new thing the teacher says or waits for is a row in the peek or a notice, never a new mark or a control elsewhere in the bar.
+- Before calling a change to the strip, the peek or a page's right side finished, look at the page with the peek out and with the panel open, at 1512, 1100 and 800 points wide.
 
 ## Page layout
 
@@ -81,7 +90,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 | What | Value | Where it applies |
 |---|---|---|
 | Column | `.lh-page`: at most `--lh-page-w` (1460) wide, centered, sides `--lh-page-side` (32, or 24 when the room is under 900) | Every page |
-| Top of a page with a title | `--lh-page-top` (40) from the top bar to the title, or to a deadline's head (its name is in the bar) | Today, Study, a deadline, Settings, All facts, Lessons with no space |
+| Top of a page with a title | `--lh-page-top` (40) from the top bar to the title, or to a deadline's head (its name is in the bar) | Home, Study, a deadline, Settings, All facts, Lessons with no space |
 | Page title | `.lh-page-title`: `--lh-title` (44, or 34 when the room is under 900), regular | Every page's one h1 |
 | Title to what is under it | `--lh-head-gap` (32) | Under a page title, and above a second section title on a page (Done or past) |
 | Between cards | `--lh-gap` (24), across and down | Every page; also a tab row to the first card |
@@ -95,14 +104,14 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 | Fields | 40 high (`FIELD`, `SELECT`) | Every field |
 
 - Pages with the same head start their first card at the same height: a space's pages under the tab row, title pages under the title. The lesson page has no head: its first sheet starts `--lh-gap` under the bar.
-- Sheets side by side end on the same line: the shorter one grows to the taller one's foot (Today's spaces beside the week), and a block alone in a row of two takes the row (Today's "Unfinished").
-- The width is used, not stretched: wide, a page puts a second block in a side column (Today's spaces, Files' recent changes, the Study page's suggestions) or lays its cards and groups in columns (Deadlines, Settings). Fields stay field-sized and keys stay as wide as their words.
-- A different kind of object keeps its own numbers and says why: a card with a days block on its edge (Today's next card, Progress's next deadline, a Deadlines row) has no inset where the block is; the Graph picture runs under the tab row; side lists of picks in Settings have an 8-point inset as their rows carry their own; the Study page's back link sits above its title; a deadline's head is as tall as its days block.
-- The lesson page is read like a book, so its two sheets are reading surfaces (`.lh-reading`), not cards. The lesson text's sheet and "Your turn" keep a 56-point margin (`--lh-reading-inset`, 28 in a column under 640, `--lh-reading-inset-narrow`) with 40 points above and below, and the step line's words sit on the same margin. "Your turn" is headed at 28 points, a step above its 22-point question, where a card title at 20 would sit under the question. The text keeps a reading measure of 872 points until the lesson starts; from then on "Your turn" stays beside it for the whole lesson. Everything else on the lesson page takes the shared values: its gaps are `--lh-gap` and its end is `--lh-page-end`. It has no head of its own (its title and words sit in the top bar), so its first sheet starts `--lh-gap` under the bar. Beside the text, both sheets fill the window like the pages of an open book: "Your turn" is exactly as tall as the window's room, the text's sheet at least that tall, the page ends `--lh-gap` under them, and only the lesson text scrolls. In "Your turn" the question or problem takes the room that is left, so the box and its keys rest at the sheet's foot, and scrolls in its own box when it is longer. A problem's parts the learner is not on fold to one line at every width, and a click opens one.
+- Sheets side by side end on the same line: the shorter one grows to the taller one's foot (Home's spaces beside the week), and a block alone in a row of two takes the row (Home's "Unfinished").
+- The width is used, not stretched: wide, a page puts a second block in a side column (Home's spaces, Files' recent changes, the Study page's deadlines) or lays its cards and groups in columns (Deadlines, Settings). Fields stay field-sized and keys stay as wide as their words.
+- A different kind of object keeps its own numbers and says why: a card with a count block on its edge (Home's next card, Progress's next deadline, a Deadlines row, a Study page row, a deadline's head, the Files head) has no inset where the block is; the Graph picture runs under the tab row; side lists of picks in Settings have an 8-point inset as their rows carry their own; the Study page's back link sits above its title; a deadline's head sheet is at least as tall as its days block, with the page's main keys at its end.
+- The lesson page is read like a book, so its two sheets are reading surfaces (`.lh-reading`), not cards. The lesson text's sheet and "Your turn" keep a 56-point margin (`--lh-reading-inset`, 28 in a column under 640, `--lh-reading-inset-narrow`) with 40 points above and below, and the step line's words sit on the same margin. "Your turn" is headed at 28 points, a step above its 22-point question, where a card title at 20 would sit under the question. The text keeps a reading measure of 872 points until the lesson starts; from then on "Your turn" stays beside it for the whole lesson. An empty sheet is never drawn: while the lesson text holds nothing, "Your turn" sits alone in the middle at its own width. Everything else on the lesson page takes the shared values: its gaps are `--lh-gap` and its end is `--lh-page-end`. It has no head of its own (its title and words sit in the top bar), so its first sheet starts `--lh-gap` under the bar. Beside the text, both sheets fill the window like the pages of an open book: "Your turn" is exactly as tall as the window's room, the text's sheet at least that tall, the page ends `--lh-gap` under them, and only the lesson text scrolls. In "Your turn" the question or problem takes the room that is left, so the box and its keys rest at the sheet's foot, and scrolls in its own box when it is longer. A problem's parts the learner is not on fold to one line at every width, and a click opens one.
 - Only screens that are one centered box (onboarding, dialogs, Not found) stay centered.
 - `npm run layout` reports a "Your turn" foot row outside the window beside the lesson text, a card whose inset is off, a reading surface whose sides are not the reading inset, two neighbouring sheets in a page's column at a gap that is not `--lh-gap`, and a page h1 without `.lh-page-title` (a heading in rendered Markdown is its writer's and does not count). What the learner pans is marked `data-pans`, and a part of it out of view is not reported as hidden. One picture drawn on stacked boxes (a cheat sheet page with its zoomed part drawn sharper over it) is marked `data-picture`, and its boxes are not checked against each other.
 - A page works in the narrowest room the teacher's panel leaves it (480 points). No column has a fixed width that starves its neighbour: it gives way, or the columns go one over the other (the cheat sheet over its chat under 768 points; its pages one under another in a canvas under 640).
-- The teacher's terminal can leave the panel for a window of its own: the key is "Pop out", a quiet key in the screen's bottom row, after Paste; the way back is "Put back", the panel head's last key and the only key in the window's head. The window holds the head's status line, the screen and its row, no Hide, Follow, Chats or Activity, and works down to 400 by 300 points. On the Mac its head is its title bar, one dark sheet with the traffic lights in it. Popping out closes the panel, so the page gets the room; while the window is open the panel is Activity alone and the teacher pill lit means the window needs the learner. "Put back" in either window opens the panel on the screen.
+- The teacher's terminal can leave the panel for a window of its own: the key is "Pop out", a quiet key in the screen's bottom row, after Paste; the way back is "Put back", the panel head's last key and the only key in the window's head. The window holds the head's status line, the screen and its row, no Follow, Chats or Activity, and works down to 400 by 300 points. On the Mac its head is its title bar, one dark sheet with the traffic lights in it. Popping out closes the panel, so the page gets the room; while the window is open the panel is Activity alone and the strip lit with "needs you" means the window needs the learner. "Put back" in either window opens the panel on the screen.
 - A view that fits its content (the cheat sheet canvas) fits it again when its room changes, until the learner moves the view.
 - Before calling a page change finished, look at it at 1512, 1100 and 800 points wide, with the teacher's panel open too.
 
@@ -112,9 +121,25 @@ The app moves in one register, quick and quiet, like an e-ink page redrawing. Th
 
 - Things enter in `--lh-dur` (160 ms) and leave in `--lh-dur-fast` (110 ms). A leaving thing is held on screen by presence (`usePresence`, `useLastWhileClosing`) until its exit has played; nothing pops away.
 - Anything that replaces part of a page appears stepped (`.lh-block-in`, `.lh-set`), top to bottom, one thing moving at a time.
+- A page change is the one large move (`--lh-dur-page`, 420 ms): the pages are sheets lying side by side (`Travel`, `components/travel/`). A still copy of the old page leaves while the new one arrives.
+
+  | From, to | The window travels |
+  |---|---|
+  | Home, a space, what the + reaches, Settings | Sideways, in the order of the top bar |
+  | A space's tabs | Sideways under the space's head, in the order of the tabs; the head stays still |
+  | To a deeper page (a deadline's page or the start page, then a lesson, a mock, a cheat sheet) | The deeper page is laid on top from the bottom edge |
+  | Back from a deeper page | That sheet is taken off, downward |
+  | Settings sections, a mock's questions, a mock's screens (waiting, answering, results) | Sideways, in their order |
+  | An area's full instructions in Settings | Laid on top from the bottom edge, and taken off downward |
+
+- A new page takes its place in `travel-model.ts` (its depth and its column). A page never animates its own arrival.
+- The lit one of a row of tabs is marked by one box that slides to it (`useLitMarker`): the paper under the lit tab of the top bar, the underline of a space's tabs and of Settings. A tab never draws its own lit background or underline.
+- A page's own words in the top bar fade in with the page.
 - A new keyframe needs a reason the existing ones can't serve.
 - Every motion class has a reduced-motion switch: with reduced motion nothing is held, nothing animates and scrolls are instant.
-- A wait has the shape of what comes, at the place it will appear, and shows objects (the lesson's desk shows the learner's files as paper), not skeleton bars. It has one live element and repeats no word the top bar's pill already says.
+- A wait while data is read is `LoadingBox` (a still box in the size of what comes) or `LoadingLine` (where it has no size yet), in `components/loading.tsx`. Its one live element is the spinner. What replaces a wait the learner saw steps in (`useWaited` with `.lh-set`); what was there at first render never animates.
+- A failed load rises in (`LoadFailed`).
+- A wait has the shape of what comes, at the place it will appear, and shows objects (the lesson's desk shows the learner's files as paper), not skeleton bars. It has one live element and repeats no word the strip already says.
 - Before calling a waiting state finished, reload a lesson mid-wait at 1440, 1100 and 800 points wide: it shows without motion, in place, and nothing jumps when the reply lands.
 
 ## Type

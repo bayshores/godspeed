@@ -1,4 +1,4 @@
-/** The two blocks under Today's deadlines: the unfinished lessons and the topics to work on next,
+/** The two blocks under Home's deadlines: the unfinished lessons and the topics to work on next,
  *  each across every open space. Pure. */
 import type { LessonProgress, ProgressPayload, SpaceColor, TopicStatus } from "@/shared/core";
 import { workOnNextList } from "@/frontend/components/study-page/suggestions-model";
@@ -32,8 +32,7 @@ export function unfinishedAcross(spaces: readonly SpaceRef[], progress: Readonly
 	if (noSpace) sources.push({ spaceId: null, color: undefined, payload: noSpace });
 	return sources
 		.flatMap(({ spaceId, color, payload }) => {
-			const problemsOf = (deadlineId: string) => payload.deadlines.find((d) => d.id === deadlineId)?.problems;
-			return payload.lessons.filter((l) => l.unfinished).map((lesson) => ({ lesson, spaceId, color, blocks: stepBlocks(lesson, problemsOf) }));
+			return payload.lessons.filter((l) => l.unfinished).map((lesson) => ({ lesson, spaceId, color, blocks: stepBlocks(lesson, payload.deadlines) }));
 		})
 		.sort((a, b) => b.lesson.updatedAt.localeCompare(a.lesson.updatedAt))
 		.slice(0, TODAY_NEXT_ROWS);

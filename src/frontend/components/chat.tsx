@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StickToBottomContext } from "use-stick-to-bottom";
 import { useChatSession } from "@/frontend/components/session";
 import { visibleQueuedSteers } from "@/frontend/components/session-core";
-import { prefersReducedMotion } from "@/frontend/components/presence";
+import { prefersReducedMotion, usePresence } from "@/frontend/components/presence";
 import { JobsContext } from "@/frontend/components/jobs-context";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { agentWaiting, lessonAgentWaiting, useAgentStatus } from "@/frontend/components/agent-status";
@@ -21,7 +21,8 @@ import {
 	phaseTimeline,
 	planStepBar,
 	problemChoicesOf,
-	questionNeedsReveal,
+	problemPieceOf,
+	problemStatementOf,
 	topicParts,
 	type HomeworkView,
 	type LessonKind,
@@ -48,11 +49,12 @@ import { LessonBar } from "@/frontend/components/lesson/lesson-bar";
 import { PlanRow } from "@/frontend/components/lesson/plan-row";
 import { LessonScroll } from "@/frontend/components/lesson/lesson-scroll";
 import { homeworkStartLabel } from "@/frontend/components/lesson/plan-row-model";
+import { messageShows } from "@/frontend/components/lesson/message-row";
 import { ReadingPane } from "@/frontend/components/lesson/reading-pane";
 import { topicPageMarks } from "@/frontend/components/citations/page-excerpt-model";
 import { TurnSheet } from "@/frontend/components/lesson/turn-sheet";
-import { turnNext, turnPlace, type NextAction } from "@/frontend/components/lesson/turn-next-model";
-import { nothingWritten } from "@/frontend/components/lesson/wait-model";
+import { lastAnswered, turnNext, turnDrawn, type NextAction } from "@/frontend/components/lesson/turn-next-model";
+import { nothingWritten, titleEcho } from "@/frontend/components/lesson/wait-model";
 import type { QuestionHandle } from "@/frontend/components/question-dock";
 import { useTerminalLines } from "@/frontend/components/terminal/use-terminal-lines";
 import { Pane } from "@/frontend/components/ui/pane";
@@ -76,10 +78,10 @@ const NO_PAGES: ReadonlyMap<string, string> = new Map();
 /**
  * THE LESSON: its title and words in the top bar (LessonBar), then one page that scrolls (LessonScroll):
  * the step line, the lesson text's sheet and "Your turn" beside it for the
- * whole lesson (or under it in a small room while something waits), with
- * the cheat sheet beside both when
- * docked. The learner talks to the teacher in its terminal; those lines
- * come here (useTerminalLines). This component owns the lesson's state and
+ * whole lesson (or under it in a small room), with the cheat sheet beside
+ * both when docked. The learner talks to the teacher in "Your turn"'s box;
+ * a line typed in the teacher's terminal comes here the same way
+ * (useTerminalLines). This component owns the lesson's state and
  * wiring; the pieces live in src/frontend/components/lesson/.
  */
 
@@ -205,10 +207,6 @@ export function Chat({
 	const now = useNow(Boolean(claimedAt), 30_000);
 	const stuckMinutes = busy ? stuckClaimMinutes(claimedAt, now) : null;
 
-	/* The reading-thinking channel: thoughts noted in the box while reading,
-	 * kept when the check opens and riding its answer (or its dismissal) as
-	 * the separate readingThinking field. Each question has its own. */
-	const readingThinkingRef = useRef("");
 	const overlays = useLessonOverlays();
 	const { abortInFlightTurn, abortAsk, setAbortAsk, confirmAbort } = useLessonAbort({
 		chatId,
@@ -217,7 +215,6 @@ export function Chat({
 		pendingRef,
 		activeProblemRef,
 		busyRef,
-		readingThinkingRef,
 		focusOpen: overlays.focusOpen,
 		closeMermaid: overlays.closeMermaid,
 		skipReview,
@@ -235,19 +232,13 @@ export function Chat({
 		void send(stuck);
 	};
 
-	// The phase at every message (the teach seam) and the current phase.
+	// The phase at every message (the teach seam).
 	const phases = useMemo(() => phaseTimeline(messages, firstPhase(kind)), [messages, kind]);
-	const phase = phases.at(-1) ?? firstPhase(kind);
-	// A teach-phase check waits behind "Check your understanding".
-	const requiresReveal = pending !== null && pending.appPosed?.kind !== "review" && questionNeedsReveal(pending.tool, pending.input, phase);
 
 	const pendingQuestionId = pending?.toolCallId ?? null;
 	const draftsLoaded = drafts.draft !== null;
 	const draftRef = useRef(drafts.draft);
 	draftRef.current = drafts.draft;
-	useEffect(() => {
-		readingThinkingRef.current = pendingQuestionId ? (draftRef.current?.questions[pendingQuestionId]?.readingThinking ?? "") : "";
-	}, [pendingQuestionId, draftsLoaded]);
 
 	// ⌘T: set every "your thinking" row in the lesson to one state.
 	useEffect(() => {
@@ -282,7 +273,7 @@ export function Chat({
 	useTeacherLesson(status === "streaming", busy, draftHeld);
 	const attachments = useAttachmentDraft(chatId);
 
-	// A line typed to the teacher while it writes STEERS the reply (text
+	// A line sent to the teacher while it writes STEERS the reply (text
 	// only). Under a waiting question it is a side question, never while
 	// the teacher replies. An open problem is worked on in the box: plain
 	// messages.
@@ -294,7 +285,9 @@ export function Chat({
 	const freshProblems = useMemo(() => (kind === "homework" ? homeworkProblems(homework?.problems ?? [], messages) : null), [kind, homework, messages]);
 	const problems = useStableValue(freshProblems);
 	const startLabel = problems && homeworkStartLabel(problems.problems);
-	const teacherSpoke = useMemo(() => nativeMessages.some((m) => (m as { role?: string }).role === "assistant"), [nativeMessages]);
+	const unwritten = useMemo(() => nothingWritten(messages), [messages]);
+	// A reply saved with nothing in it (stopped before it began) is not the teacher speaking.
+	const teacherSpoke = useMemo(() => !unwritten && nativeMessages.some((m) => (m as { role?: string }).role === "assistant"), [unwritten, nativeMessages]);
 	const posedAny = useMemo(() => problemPosed(nativeMessages), [nativeMessages]);
 
 	// A pick from the homework's problem list. Why none can open yet: the
@@ -317,38 +310,12 @@ export function Chat({
 		if (problemId) saveQuestion(problemId, { form: { selection } });
 	};
 
-	// The problem's work in the box, with its picks, once the teacher is free.
-	// Under a waiting question the box's words are a side question instead.
-	const onSend = () => {
-		const t = textRef.current.trim();
-		if (pending) {
-			if (busy || !t) return;
-			editText("");
-			void sendLine(t, []).then((sent) => {
-				if (!sent) editText(restoreUnsent(t, textRef.current));
-			});
-			return;
-		}
-		const picked = problemPicked;
-		if (busy || (!t && picked.selected.size === 0 && attachments.files.length === 0)) return;
-		const drafts = attachments.files;
-		editText("");
-		pickProblem(emptyDockSelection());
-		attachments.clear();
-		void send({ type: "text", text: problemMessage(picked.selected, t), ...(drafts.length > 0 ? { attachments: drafts.map((f) => f.attachment) } : {}) }).then((sent) => {
-			if (sent) return;
-			editText(restoreUnsent(t, textRef.current));
-			pickProblem(picked);
-			attachments.restore(drafts);
-		});
-	};
-
-	/* A LINE FROM THE TERMINAL: while a turn runs (ours or a wake) it
-	 * steers it; idle it is the learner's next message (a raced settle 409s
-	 * and falls back to exactly that). Under a waiting question it is a
-	 * side question; about the opener or a question from earlier, it leaves
-	 * that open too. False when the lesson can't take it now: it goes on to
-	 * the agent. */
+	/* A LINE FOR THE TEACHER, from the box or its terminal: while a turn
+	 * runs (ours or a wake) it steers it; idle it is the learner's next
+	 * message (a raced settle 409s and falls back to exactly that). Under a
+	 * waiting question it is a side question; about the opener or a question
+	 * from earlier, it leaves that open too. False when the lesson can't
+	 * take it now: a terminal line then goes on to the agent. */
 	const sendLine = (line: string, files: ChatAttachment[]): Promise<boolean> => {
 		const t = line.trim();
 		if (busy && !sideOpen) return t && files.length === 0 ? steer(t) : Promise.resolve(false);
@@ -362,18 +329,34 @@ export function Chat({
 	};
 	useTerminalLines("lesson", sendLine);
 
+	// What the box holds, sent as a line: a problem's work goes with its
+	// picks. A line the lesson can't take is put back.
+	const sendBox = () => {
+		const t = textRef.current.trim();
+		const picked = pending ? emptyDockSelection() : problemPicked;
+		const files = attachments.files;
+		const line = problemMessage(picked.selected, t);
+		if (!line && files.length === 0) return;
+		editText("");
+		if (!pending) pickProblem(emptyDockSelection());
+		attachments.clear();
+		void sendLine(line, files.map((f) => f.attachment)).then((sent) => {
+			if (sent) return;
+			editText(restoreUnsent(t, textRef.current));
+			if (!pending) pickProblem(picked);
+			attachments.restore(files);
+		});
+	};
+
 	// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT: one input event, one
-	// turn. The reading thoughts ride along, and so do the box's files for
-	// an answer that takes them. The box empties; a refused answer puts
-	// its text and files back.
-	const onSubmitAnswer = (output: QuestionAnswerData) => {
+	// turn. The box's files ride along for an answer that takes them. The
+	// box empties; a refused answer puts its text and files back.
+	const onSubmitAnswer = (answer: QuestionAnswerData) => {
 		if (!pending) return;
-		const reading = readingThinkingRef.current.trim() || undefined;
 		const typed = textRef.current;
 		const files = answerTakesFiles(pending.tool) ? attachments.files : [];
 		editText("");
 		if (files.length > 0) attachments.clear();
-		const answer = reading ? { ...output, readingThinking: reading } : output;
 		const posed = pending.appPosed;
 		const sending =
 			posed?.kind === "review"
@@ -386,17 +369,6 @@ export function Chat({
 			if (typed.trim()) editText(restoreUnsent(typed, textRef.current));
 			if (files.length > 0) attachments.restore(files);
 		});
-	};
-
-	// "Check your understanding": what was typed while reading is kept as
-	// the reading thoughts, and the box empties for the answer.
-	const revealCheck = () => {
-		const thoughts = textRef.current.trim();
-		if (!thoughts || !pendingQuestionId) return;
-		const all = readingThinkingRef.current ? `${readingThinkingRef.current}\n${thoughts}` : thoughts;
-		readingThinkingRef.current = all;
-		saveQuestion(pendingQuestionId, { readingThinking: all });
-		editText("");
 	};
 
 	// ── the plan row's data ──
@@ -458,7 +430,7 @@ export function Chat({
 	const retry = () => {
 		if (!error) return;
 		const action = retryAction(lessonError(error.message).kind, { boxHasText: textRef.current.trim().length > 0, lastText: lastLearnerText(nativeMessages) });
-		if (action.type === "send-box") onSend();
+		if (action.type === "send-box") sendBox();
 		else if (action.type === "resend") void send({ type: sideOpen ? "side" : "text", text: action.text });
 		else if (action.type === "continue") void send({ type: "continue" });
 		else {
@@ -474,6 +446,8 @@ export function Chat({
 	const [pluginId, setPluginId] = useState<string | null>(null);
 	const openPlugin = lessonPlugins?.find((p) => p.id === pluginId) ?? null;
 	const sheetOpen = !!spaceId && sheet.state.open;
+	// The dock stays mounted through its fade-out; the grid still follows sheetOpen.
+	const dock = usePresence(sheetOpen);
 	const toggleSheet = () => {
 		setPluginId(null);
 		sheet.update({ open: !sheetOpen });
@@ -489,14 +463,15 @@ export function Chat({
 	}, [teacherOpen]);
 	const space = spaces.find((s) => s.id === spaceId);
 	const pluginContext = useMemo(
-		() => lessonPluginContext({ space: space ? { id: space.id, name: space.name } : null, title: rename.title, messages, pending, requiresReveal }),
-		[space, rename.title, messages, pending, requiresReveal],
+		() => lessonPluginContext({ space: space ? { id: space.id, name: space.name } : null, title: rename.title, messages, pending }),
+		[space, rename.title, messages, pending],
 	);
 
 	// With nothing to answer, "Your turn" says what is next and holds the one key that goes on.
 	const { atStop } = lessonStop;
 	const goLabel = goAheadLabel({ kind, homework: problems !== null, startLabel: startLabel ?? null, teacherSpoke, posedAny });
-	const next = turnNext({ stop: atStop, homework: problems !== null, goLabel, busy, error: error !== null, nothingWritten: nothingWritten(messages) });
+	const next = turnNext({ stop: atStop, homework: problems !== null, goLabel, busy, error: error !== null, nothingWritten: unwritten });
+	const answered = useMemo(() => lastAnswered(nativeMessages, messages), [nativeMessages, messages]);
 	const onNext = (action: NextAction) => {
 		if (action === "keep-going") {
 			if (atStop) keepGoing(atStop.stopOf);
@@ -505,19 +480,29 @@ export function Chat({
 	};
 	const stuckLine = stuck && stuckMinutes !== null ? { minutes: stuckMinutes, label: stuck.type === "text" ? "Stop and send again?" : "Stop and try again?", onStop: stopAndRetry } : null;
 	const errorLine = error && { text: lessonError(error.message).text, detail: error.message, onRetry: retry };
+	const problemPiece = useMemo(() => (activeProblem ? problemPieceOf(activeProblem.details) : null), [activeProblem]);
 	const problem = activeProblem && {
 		toolCallId: activeProblem.toolCallId,
-		statement: (activeProblem.input as { statement: string }).statement,
+		statement: problemStatementOf(activeProblem.input, activeProblem.details),
+		piece: problemPiece,
 		choices: problemChoices,
 		line: !openProblem && practice ? `Problem ${practice.blocks.length}` : null,
 		part: openProblem ? (problems?.part ?? null) : null,
-		file: openProblem && homework?.assignment ? { ...homework.assignment, page: openProblem.page } : null,
+		file: openProblem && homework?.assignment ? { ...homework.assignment, page: problemPiece?.piece.parts[0]?.page ?? openProblem.page } : null,
 	};
 
-	const turnAt = turnPlace({
+	const turnShows = turnDrawn({
 		started: teacherSpoke || busy,
 		holds: pending !== null || problem !== null || next?.key != null || stuckLine !== null || errorLine !== null || reviewRefused,
 	});
+
+	const stoppedEmpty = unwritten && !busy && error === null;
+	const echo = useMemo(() => titleEcho(messages, rename.title), [messages, rename.title]);
+	// With "Your turn" up and nothing drawn in the lesson text (a lesson that opens with a problem), its sheet is left out.
+	const textShows = useMemo(
+		() => busy || stoppedEmpty || messages.length === 0 || messages.some((m, i) => messageShows(m, i === echo, chatActions.openProblem)),
+		[busy, stoppedEmpty, messages, echo, chatActions.openProblem],
+	);
 
 	return (
 		<ChatActionsContext.Provider value={chatActions}>
@@ -544,14 +529,16 @@ export function Chat({
 										busy={busy}
 										contextRef={scrollContextRef}
 										reading={
+											turnShows && !textShows ? null : (
 											<Pane data-testid="lesson-reading" className="lh-text-fit flex min-w-0 flex-col">
 												<ReadingPane
 													spaceId={spaceId}
-													title={rename.title}
+													echo={echo}
 													messages={messages}
 													phases={phases}
 													status={status}
 													busy={busy}
+													stoppedEmpty={stoppedEmpty}
 													waitingForAgent={waitingForAgent}
 													onStop={atStop ? null : abortInFlightTurn}
 													queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -560,17 +547,15 @@ export function Chat({
 													arrive={arrive}
 												/>
 											</Pane>
+											)
 										}
-										turnBesideOnly={turnAt === "beside"}
 										turn={
-											turnAt ? (
+											turnShows ? (
 												<TurnSheet
 													// Remounts once the saved drafts are read, so the question starts from them.
 													key={draftsLoaded ? "drafts" : "loading"}
 													spaceId={spaceId}
 													pending={pending}
-													requiresReveal={requiresReveal}
-													onReveal={revealCheck}
 													initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}
 													onSaveQuestionDraft={(form) => {
 														if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
@@ -583,12 +568,13 @@ export function Chat({
 													onPickProblem={pickProblem}
 													onDiscardProblem={() => setAbortAsk("problem")}
 													next={next}
+													answered={answered}
 													onNext={onNext}
 													busy={busy}
 													boxRef={workBoxRef}
 													value={text}
 													onChange={editText}
-													onSend={onSend}
+													onSend={sendBox}
 													onHelpLine={(line) => void sendLine(line, [])}
 													attachments={attachments}
 													questionRef={questionRef}
@@ -598,8 +584,8 @@ export function Chat({
 											) : null
 										}
 									/>
-									{spaceId && sheetOpen && (
-										<div className="flex min-h-0 pt-(--lh-gap) pr-(--lh-page-side) pb-(--lh-gap) [grid-area:dock]">
+									{spaceId && dock.mounted && (
+										<div data-state={dock.state} className="lh-fade flex min-h-0 pt-(--lh-gap) pr-(--lh-page-side) pb-(--lh-gap) [grid-area:dock]">
 											<SheetDock
 												spaceId={spaceId}
 												sessionDeadlineId={deadlineId}

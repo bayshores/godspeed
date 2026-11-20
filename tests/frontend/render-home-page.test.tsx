@@ -1,5 +1,5 @@
 /**
- * Today: ticking a deadline done and undoing it (the shared read), the
+ * Home: ticking a deadline done and undoing it (the shared read), the
  * card (open and ticked done), the week's columns (picking, late, done,
  * "+N more"), Later, the whole page in each of its states, and a space's
  * fact grid on Progress.
@@ -34,12 +34,12 @@ Object.assign(globalThis, {
 
 const { MemoryRouter } = await import("react-router");
 const { NextCard } = await import("../../src/frontend/components/home-page/next-card.tsx");
-const { TodayBody } = await import("../../src/frontend/components/home-page/today-body.tsx");
-const { todayLists } = await import("../../src/frontend/components/home-page/home-page-model.ts");
+const { HomeBody } = await import("../../src/frontend/components/home-page/home-body.tsx");
+const { homeLists } = await import("../../src/frontend/components/home-page/home-page-model.ts");
 const { SpaceFacts } = await import("../../src/frontend/components/overview/space-facts.tsx");
 const { OpenDeadlinesProvider, useOpenDeadlines } = await import("../../src/frontend/components/use-open-deadlines.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-const { PillPanel } = await import("../../src/frontend/components/top-bar/pill-panel.tsx");
+const { PeekSheet } = await import("../../src/frontend/components/strip/peek-sheet.tsx");
 const { MAIN_KEY } = await import("../../src/frontend/components/overview/styles.ts");
 
 // Wed Oct 28 2026, 4:12 PM local.
@@ -125,7 +125,7 @@ describe("Ticking a deadline done", () => {
 		await mount(
 			<ServerEventsProvider connect={connect as never}>
 				<MemoryRouter>
-					<PillPanel>{null}</PillPanel>
+					<PeekSheet>{null}</PeekSheet>
 				</MemoryRouter>
 				<OpenDeadlinesProvider>
 					<Harness />
@@ -194,7 +194,7 @@ describe("The card", () => {
 	function card(props: Partial<React.ComponentProps<typeof NextCard>> = {}) {
 		return renderToStaticMarkup(
 			<MemoryRouter initialEntries={["/"]}>
-				<NextCard deadline={OPEN[3]!} progress={progressFor("mid", { ready: 0.4, date: "2026-11-05" })} color={2} nowMs={NOW} busy={false} onStart={() => {}} onDone={() => {}} onUndo={() => {}} {...props} />
+				<NextCard deadline={OPEN[3]!} progress={progressFor("mid", { ready: 0.4, date: "2026-11-05" })} color={2} nowMs={NOW} busyOn={null} onStart={() => {}} onDone={() => {}} onUndo={() => {}} {...props} />
 			</MemoryRouter>,
 		);
 	}
@@ -219,16 +219,17 @@ describe("The card", () => {
 
 	it("holds the page's one main button, beside a quiet Mark done, each as wide as its label", () => {
 		assert.ok(tag(html, "today-start").includes("lh-btn-main"));
-		assert.ok(tag(html, "today-start").includes(`class="${MAIN_KEY}"`), "the Progress page's main key");
+		assert.ok(tag(html, "today-start").includes(`class="lh-btn ${MAIN_KEY}"`), "the Progress page's main key");
 		assert.match(section(html, "today-start", "</button>"), />Study$/);
 		assert.ok(tag(html, "today-done").includes("lh-btn-quiet"));
 		assert.ok(!html.includes("w-full justify-center"));
 	});
 
-	it("homework is worked on; the main key waits while a lesson starts", () => {
-		const hw = card({ deadline: OPEN[2]!, progress: progressFor("hw5", { problems: { done: 2, total: 7 } }), busy: true });
-		assert.match(section(hw, "today-start", "</button>"), />Work on it$/);
-		assert.match(tag(hw, "today-start"), /disabled/);
+	it("homework is worked on; the main key shows it works while its lesson starts", () => {
+		const hw = card({ deadline: OPEN[2]!, progress: progressFor("hw5", { problems: { done: 2, total: 7 } }), busyOn: "homework hw5" });
+		assert.match(section(hw, "today-start", "</button>"), />Work on it<\/span>/);
+		assert.match(tag(hw, "today-start"), /disabled=""[^>]*aria-busy="true"|aria-busy="true"[^>]*disabled=""/);
+		assert.match(hw, /data-testid="today-start"[^>]*>.*braille-spinner/s);
 		assert.match(section(hw, "today-card-ready", "</span>"), />2 of 7 problems done$/);
 	});
 
@@ -236,7 +237,7 @@ describe("The card", () => {
 		const undone: string[] = [];
 		const el = await mount(
 			<MemoryRouter initialEntries={["/"]}>
-				<NextCard deadline={{ ...OPEN[2]!, done: true, doneAt: new Date(NOW).toISOString() }} progress={undefined} color={3} nowMs={NOW} busy={false} onStart={() => {}} onDone={() => {}} onUndo={(x) => undone.push(x.id)} />
+				<NextCard deadline={{ ...OPEN[2]!, done: true, doneAt: new Date(NOW).toISOString() }} progress={undefined} color={3} nowMs={NOW} busyOn={null} onStart={() => {}} onDone={() => {}} onUndo={(x) => undone.push(x.id)} />
 			</MemoryRouter>,
 		);
 		assert.ok(el.querySelector("h2")!.className.includes("line-through"));
@@ -279,20 +280,20 @@ function spaceProgress(over: { counts?: [number, number, number, number]; files?
 const LA = space("spc_la", "Linear Algebra", { color: 2 });
 const OS = space("spc_os", "Operating Systems", { color: 5 });
 
-function page(props: Partial<React.ComponentProps<typeof TodayBody>> = {}): string {
+function page(props: Partial<React.ComponentProps<typeof HomeBody>> = {}): string {
 	return renderToStaticMarkup(
 		<MemoryRouter initialEntries={["/"]}>
-			<TodayBody
+			<HomeBody
 				nowMs={NOW}
 				ready
 				spaces={[LA, OS]}
-				lists={todayLists([], [], NOW)}
+				lists={homeLists([], [], NOW)}
 				deadlineProgress={new Map()}
 				spacesProgress={new Map([["spc_la", spaceProgress({ counts: [9, 3, 0, 6] })], ["spc_os", spaceProgress({ counts: [4, 1, 0, 12] })]])}
 				noSpaceProgress={null}
 				progressErrors={new Map()}
 								newFiles={new Map()}
-				busy={false}
+				busyOn={null}
 				lessonError={null}
 				onStart={() => {}}
 				onDone={() => {}}
@@ -323,7 +324,7 @@ function nextProgress(over: { lesson?: boolean; topic?: boolean } = {}): Progres
 	} as unknown as ProgressPayload;
 }
 
-describe("Today, under the deadlines: Unfinished and Work on next", () => {
+describe("Home, under the deadlines: Unfinished and Work on next", () => {
 	const order = (html: string, ...ids: string[]) => ids.map((id) => html.indexOf(`data-testid="${id}"`));
 
 	it("both blocks sit after the deadlines and before the spaces, one key in each head", () => {
@@ -361,17 +362,17 @@ describe("Today, under the deadlines: Unfinished and Work on next", () => {
 		const started: string[][] = [];
 		const el = await mount(
 			<MemoryRouter initialEntries={["/"]}>
-				<TodayBody
+				<HomeBody
 					nowMs={NOW}
 					ready
 					spaces={[LA]}
-					lists={todayLists([], [], NOW)}
+					lists={homeLists([], [], NOW)}
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", nextProgress()]])}
 					noSpaceProgress={null}
 					progressErrors={new Map()}
 					newFiles={new Map()}
-					busy={false}
+					busyOn={null}
 					lessonError={null}
 					onStart={() => {}}
 					onDone={() => {}}
@@ -391,7 +392,7 @@ describe("Today, under the deadlines: Unfinished and Work on next", () => {
 	});
 });
 
-describe("Today, as a whole page", () => {
+describe("Home, as a whole page", () => {
 	const DONE_HW5 = { ...OPEN[2]!, done: true, doneAt: new Date(NOW).toISOString() };
 
 	it("waits in one block until everything is in", () => {
@@ -400,11 +401,11 @@ describe("Today, as a whole page", () => {
 		assert.ok(!html.includes('data-testid="today-studied"'));
 	});
 
-	it("with deadlines: the date and days studied, the card, the week with Later, then the spaces, with one main key", () => {
-		const html = page({ lists: todayLists(LA_OPEN, [DONE_HW5], NOW) });
-		const order = ["today-date", "today-studied", "today-card", "today-deadlines", "week-columns", "week-later", "today-spaces"].map((id) => html.indexOf(`data-testid="${id}"`));
+	it("with deadlines: the app's name and days studied, the card, the week with Later, then the spaces, with one main key", () => {
+		const html = page({ lists: homeLists(LA_OPEN, [DONE_HW5], NOW) });
+		const order = ["today-title", "today-studied", "today-card", "today-deadlines", "week-columns", "week-later", "today-spaces"].map((id) => html.indexOf(`data-testid="${id}"`));
 		assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1]!)), `sections in order: ${order.join(", ")}`);
-		assert.match(section(html, "today-date", "</h1>"), />Wednesday, October 28$/);
+		assert.match(section(html, "today-title", "</h1>"), />godspeed$/);
 		assert.equal(count(html, "lh-btn-main"), 1);
 		assert.match(section(html, "today-card", "</h2>"), /Quiz 2/);
 		assert.ok(section(html, "week-day-2026-11-01", "</section>").includes('data-testid="week-item-hw4"'));
@@ -418,7 +419,7 @@ describe("Today, as a whole page", () => {
 	});
 
 	it("the week: seven columns from today, today's head filled and named for a screen reader, a block per deadline", () => {
-		const html = page({ lists: todayLists([OPEN[0]!, ...LA_OPEN], [DONE_HW5], NOW) });
+		const html = page({ lists: homeLists([OPEN[0]!, ...LA_OPEN], [DONE_HW5], NOW) });
 		assert.equal(count(html, 'data-testid="week-day-'), 7);
 		const today = section(html, "week-day-2026-10-28", "</section>");
 		assert.match(today, /<h3 class="[^"]*bg-highlight[^"]*"><span aria-hidden="true">Wed<span class="font-count"> 28<\/span><\/span><span class="sr-only">Wednesday, today<\/span>/);
@@ -451,7 +452,7 @@ describe("Today, as a whole page", () => {
 	});
 
 	it("nothing due this week: seven empty days and Later, no sentence", () => {
-		const html = page({ lists: todayLists([LA_OPEN[2]!], [], NOW) });
+		const html = page({ lists: homeLists([LA_OPEN[2]!], [], NOW) });
 		assert.ok(!html.includes('data-testid="today-empty"'));
 		assert.equal(count(html, 'data-testid="week-day-'), 7);
 		assert.ok(section(html, "week-later", "</section>").includes('data-testid="week-item-fin"'));
@@ -473,7 +474,7 @@ describe("Today, as a whole page", () => {
 		]);
 		const html = page({ spacesProgress: progress });
 		assert.match(section(html, "today-studied", "</p>"), /You studied 2 of the last 7 days and answered 3 questions\.$/);
-		assert.ok(section(html, "today-date", "</header>").includes('data-testid="today-studied"'), "in the head, beside the date");
+		assert.ok(section(html, "today-title", "</header>").includes('data-testid="today-studied"'), "in the head, beside the app's name");
 	});
 
 	it("answers only in a lesson with no space count", () => {
@@ -483,10 +484,10 @@ describe("Today, as a whole page", () => {
 });
 
 describe("Picking in the week", () => {
-	function body(lists: ReturnType<typeof todayLists>, on: { done?: string[]; undone?: string[] } = {}) {
+	function body(lists: ReturnType<typeof homeLists>, on: { done?: string[]; undone?: string[] } = {}) {
 		return (
 			<MemoryRouter initialEntries={["/"]}>
-				<TodayBody
+				<HomeBody
 					nowMs={NOW}
 					ready
 					spaces={[LA, OS]}
@@ -496,7 +497,7 @@ describe("Picking in the week", () => {
 					noSpaceProgress={null}
 					progressErrors={new Map()}
 										newFiles={new Map()}
-					busy={false}
+					busyOn={null}
 					lessonError={null}
 					onStart={() => {}}
 					onDone={(x) => on.done?.push(x.id)}
@@ -515,7 +516,7 @@ describe("Picking in the week", () => {
 	const DONE_HW5 = { ...OPEN[2]!, done: true, doneAt: new Date(NOW).toISOString() };
 
 	it("the card shows the next thing until a block is picked; a click shows that one, pressed, and says so", async () => {
-		const el = await mount(body(todayLists(LA_OPEN, [DONE_HW5], NOW)));
+		const el = await mount(body(homeLists(LA_OPEN, [DONE_HW5], NOW)));
 		assert.equal(cardTitle(el), "Quiz 2");
 		assert.equal($(el, "week-item-q2")!.getAttribute("aria-pressed"), "true");
 		assert.equal($(el, "today-showing")!.textContent, "", "nothing said before a pick");
@@ -530,7 +531,7 @@ describe("Picking in the week", () => {
 
 	it("a picked one ticked done today: struck through with Undo and no main key", async () => {
 		const undone: string[] = [];
-		const el = await mount(body(todayLists(LA_OPEN, [DONE_HW5], NOW), { undone }));
+		const el = await mount(body(homeLists(LA_OPEN, [DONE_HW5], NOW), { undone }));
 		await act(async () => $(el, "week-item-hw5")!.click());
 		assert.equal(cardTitle(el), "HW 5");
 		assert.equal($(el, "today-start"), null);
@@ -540,27 +541,27 @@ describe("Picking in the week", () => {
 
 	it("Mark done on the picked one keeps it shown, struck through, once the lists say it is done", async () => {
 		const done: string[] = [];
-		const el = await mount(body(todayLists(LA_OPEN, [], NOW), { done }));
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW), { done }));
 		await act(async () => $(el, "week-item-hw4")!.click());
 		await act(async () => $(el, "today-done")!.click());
 		assert.deepEqual(done, ["hw4"]);
 		const hw4Done = { ...LA_OPEN[1]!, done: true, doneAt: new Date(NOW).toISOString() };
-		await act(async () => root!.render(body(todayLists([LA_OPEN[0]!, LA_OPEN[2]!], [hw4Done], NOW))));
+		await act(async () => root!.render(body(homeLists([LA_OPEN[0]!, LA_OPEN[2]!], [hw4Done], NOW))));
 		assert.equal(cardTitle(el), "Homework 4");
 		assert.ok($(el, "today-undo"));
 	});
 
 	it("a pick that leaves the lists falls back to the next thing", async () => {
-		const el = await mount(body(todayLists(LA_OPEN, [], NOW)));
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW)));
 		await act(async () => $(el, "week-item-hw4")!.click());
-		await act(async () => root!.render(body(todayLists([LA_OPEN[0]!], [], NOW))));
+		await act(async () => root!.render(body(homeLists([LA_OPEN[0]!], [], NOW))));
 		assert.equal(cardTitle(el), "Quiz 2");
 		assert.equal($(el, "today-showing")!.textContent, "Showing Quiz 2");
 	});
 
 	it("a day with more than four shows three and +N more, which unfolds the whole week; Show less folds it", async () => {
 		const busy = ["a", "b", "c", "e", "f"].map((id, i) => d(id, `Task ${id}`, "2026-10-30", `1${i}:00`));
-		const el = await mount(body(todayLists(busy, [], NOW)));
+		const el = await mount(body(homeLists(busy, [], NOW)));
 		const fri = () => $(el, "week-day-2026-10-30")!;
 		const shown = () => fri().querySelectorAll('[data-testid^="week-item-"]').length;
 		assert.equal(shown(), 3);
@@ -580,7 +581,7 @@ describe("Picking in the week", () => {
 	});
 
 	it("a Later block picks into the card, with its days left and its key", async () => {
-		const el = await mount(body(todayLists(LA_OPEN, [], NOW)));
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW)));
 		await act(async () => $(el, "week-item-fin")!.click());
 		assert.equal(cardTitle(el), "Final");
 		assert.equal($(el, "week-item-fin")!.getAttribute("aria-pressed"), "true");
@@ -589,7 +590,7 @@ describe("Picking in the week", () => {
 
 	it("a day with four shows all four and no key", async () => {
 		const four = ["a", "b", "c", "e"].map((id) => d(id, `Task ${id}`, "2026-10-30"));
-		const el = await mount(body(todayLists(four, [], NOW)));
+		const el = await mount(body(homeLists(four, [], NOW)));
 		assert.equal($(el, "week-day-2026-10-30")!.querySelectorAll('[data-testid^="week-item-"]').length, 4);
 		assert.equal($(el, "week-more"), null);
 	});
@@ -600,7 +601,7 @@ const gridColumns = (html: string) => html.match(/--week-cols:([^"]*)"/)![1]!.sp
 
 describe("Later, the eighth column", () => {
 	it("after the seven days: its head, then blocks by date, each with its date always under the name", () => {
-		const html = page({ lists: todayLists([OPEN[4]!, LA_OPEN[2]!], [], NOW) });
+		const html = page({ lists: homeLists([OPEN[4]!, LA_OPEN[2]!], [], NOW) });
 		const later = section(html, "week-later", "</section>");
 		assert.ok(html.indexOf('data-testid="week-day-2026-11-03"') < html.indexOf('data-testid="week-later"'));
 		assert.match(later, /<h3 class="[^"]*text-ink-2[^"]*"><span aria-hidden="true">Later<\/span><span class="sr-only">Later<\/span>/);
@@ -612,7 +613,7 @@ describe("Later, the eighth column", () => {
 	});
 
 	it("an empty day takes the narrow-week share, a day with something a whole one; a block's second line is its time alone", () => {
-		const html = page({ lists: todayLists([d("q", "Quiz", "2026-10-29", "08:00"), OPEN[2]!], [], NOW) });
+		const html = page({ lists: homeLists([d("q", "Quiz", "2026-10-29", "08:00"), OPEN[2]!], [], NOW) });
 		assert.deepEqual(gridColumns(html).slice(0, 4), ["minmax(min-content, var(--day-empty))", "minmax(0, 1fr)", "minmax(0, 1fr)", "minmax(min-content, var(--day-empty))"]);
 		assert.ok(html.includes("@max-[760px]:[--day-empty:0.6fr]"));
 		assert.match(section(html, "week-item-q", "</button>"), /hidden @min-\[1000px\]:block @max-\[600px\]:block">8:00 AM<\/span>/);
@@ -623,7 +624,7 @@ describe("Later, the eighth column", () => {
 	});
 
 	it("nothing after the week: seven columns and no Later", () => {
-		const html = page({ lists: todayLists([OPEN[0]!], [], NOW) });
+		const html = page({ lists: homeLists([OPEN[0]!], [], NOW) });
 		assert.ok(!html.includes('data-testid="week-later"'));
 		assert.equal(gridColumns(html).length, 7);
 	});
@@ -646,17 +647,17 @@ describe("Your spaces", () => {
 		const opened: string[] = [];
 		const el = await mount(
 			<MemoryRouter initialEntries={["/"]}>
-				<TodayBody
+				<HomeBody
 					nowMs={NOW}
 					ready
 					spaces={[LA]}
-					lists={todayLists([], [], NOW)}
+					lists={homeLists([], [], NOW)}
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", spaceProgress()]])}
 					noSpaceProgress={null}
 					progressErrors={new Map()}
 										newFiles={new Map([["spc_la", "2 new files since Monday"]])}
-					busy={false}
+					busyOn={null}
 					lessonError={null}
 						onStart={() => {}}
 					onDone={() => {}}
@@ -683,7 +684,7 @@ describe("Your spaces", () => {
 		assert.match(tag(row, "today-space-files"), /bg-highlight/);
 	});
 
-	it("a space with no files says what to add; one whose files are being read says nothing, as the top bar's pill says that", () => {
+	it("a space with no files says what to add; one whose files are being read says nothing, as the strip's peek says that", () => {
 		const progress = new Map([["spc_la", spaceProgress({ files: 0, facts: 0 })], ["spc_os", spaceProgress({ files: 4, facts: 0 })]]);
 		const html = page({ spaces: [LA, { ...OS, filesLeft: 4 }], spacesProgress: progress });
 		assert.match(section(html, "today-space-spc_la", "</li>"), />No study files yet\.</);

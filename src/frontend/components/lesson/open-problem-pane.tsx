@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from "react";
-import { toggleOption, type DockSelection, type ProblemChoices } from "@/shared/core";
+import { toggleOption, type DockSelection, type ProblemChoices, type ProblemPieceText } from "@/shared/core";
 import { ToolContentResponse } from "@/frontend/components/ai-elements/message";
+import { PagePiece } from "@/frontend/components/citations/page-piece";
+import { prefersReducedMotion } from "@/frontend/components/presence";
 import { ChoiceRows, SelectAllHint } from "./choice-rows";
 import { useChoiceKeys } from "./use-choice-keys";
 import { partMarks, toggled, type PartMarks } from "./problem-parts";
 import { proseVars } from "./question-parts";
+
+/** Room kept above the part, so the fade at the top of the box does not cover its first line. */
+const LEAD = 32;
+
+/** Brings the start of the part the learner is on to the top of the box "Your turn" scrolls in.
+ *  Under the lesson text there is no such box, and the page itself rests on the part. */
+function restAt(start: HTMLElement) {
+	const box = start.closest<HTMLElement>(".lh-turn-scroll");
+	if (!box || box.scrollHeight <= box.clientHeight) return;
+	box.scrollTo({ top: box.scrollTop + start.getBoundingClientRect().top - box.getBoundingClientRect().top - LEAD, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+}
 
 const MARKED = "[data-part-current], [data-part-head], [data-part-fold]";
 const NAMES = ["data-part-current", "data-part-head", "data-part-fold", "role", "tabindex", "aria-expanded"];
@@ -49,15 +62,25 @@ function ProblemChoiceRows({ choices, picked, onPick, onLeaveRows, onEnter }: Pr
  * The open problem under "Your turn": the whole problem, the part the teacher
  * marked open (data-part-current, where the page may rest) and every other
  * part folded to its first line, which opens it on a click and folds it on
- * the next. A problem with choices shows them under its statement. The
- * learner works on it in the writing box under it.
+ * the next. A problem printed in a file shows that piece of the page in its
+ * place, in the theme's ink or as printed. A problem with choices shows them
+ * under its statement. The learner works on it in the writing box under it.
  */
 export function OpenProblemPane({
 	statement,
+	piece,
+	printed = false,
+	onPieceFail,
 	part,
 	picks,
 }: {
 	statement: string;
+	/** Where the problem is printed in its file, and its words there. */
+	piece?: ProblemPieceText | null;
+	/** The piece on its white page, not in the theme's ink. */
+	printed?: boolean;
+	/** Told once the piece's words stand in for a picture that did not load. */
+	onPieceFail?: () => void;
 	/** The part the learner is on, as the problem labels it (homework only). */
 	part: string | null;
 	picks: ProblemPicks | null;
@@ -107,9 +130,15 @@ export function OpenProblemPane({
 	return (
 		<div data-testid="open-problem" className="flex flex-col gap-7">
 			{/* Holds a last-line fraction's denominator, which hangs 6px below its line box. */}
-			<div ref={statementRef} data-testid="problem-statement" className="pb-1.5" style={proseVars(18, 28)}>
-				<ToolContentResponse>{statement}</ToolContentResponse>
-			</div>
+			{piece ? (
+				<div data-testid="problem-piece" style={proseVars(18, 28)}>
+					<PagePiece piece={piece.piece} text={piece.text} part={part} printed={printed} onPlace={restAt} onFail={onPieceFail} />
+				</div>
+			) : (
+				<div ref={statementRef} data-testid="problem-statement" className="pb-1.5" style={proseVars(18, 28)}>
+					<ToolContentResponse>{statement}</ToolContentResponse>
+				</div>
+			)}
 			{picks && <ProblemChoiceRows {...picks} />}
 		</div>
 	);

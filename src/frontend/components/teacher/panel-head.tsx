@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { usePresence } from "@/frontend/components/presence";
+import { KEY_HELD } from "@/frontend/components/terminal/screen-key";
 import { useTerminals } from "@/frontend/components/terminal/use-terminals";
 import { cn } from "@/frontend/lib/utils";
 import { PanelChats } from "./panel-chats";
@@ -9,8 +10,6 @@ import { useTeacher } from "./teacher-context";
 /** The head's words are in the screen's font; its keys are plain words. */
 const TYPE = "font-mono text-[13px]";
 const KEY = cn("lh-btn lh-btn-quiet h-8 shrink-0", TYPE);
-/** A key held down: Follow while it is on, Chats and Activity while their list is open. */
-const HELD = "text-ink [--lh-key:var(--lh-key-hover)]";
 /** A key that needs the learner: lit like the chip that says so. */
 const LIT_KEY = "[--lh-key:var(--lh-highlight)] [--lh-key-hover:color-mix(in_srgb,var(--lh-highlight)_85%,#fff)] text-ink";
 
@@ -24,9 +23,8 @@ const LIT_KEY = "[--lh-key:var(--lh-highlight)] [--lh-key-hover:color-mix(in_srg
  * each drop their list over the top of the screen, one at a time. Background work's screen
  * has its name first, and Back. While the teacher's screen is in a window of
  * its own, Activity is the panel's body and its key gives way to Put back,
- * which is also the only key in that window's head. The pill that opened the
- * panel closes it; while the page has too little room beside the panel, Hide
- * here does too.
+ * which is also the only key in that window's head. The strip that opened
+ * the panel closes it.
  * Under a name the status takes its own row.
  */
 export function PanelHead({
@@ -38,9 +36,8 @@ export function PanelHead({
 	need,
 	back,
 	putBack,
-	hide,
 }: {
-	/** Null on the teacher's screen: the pill above names it. */
+	/** Null on the teacher's screen: the strip beside it names it. */
 	title: string | null;
 	status: string | null;
 	lit: boolean;
@@ -52,8 +49,6 @@ export function PanelHead({
 	back: (() => void) | null;
 	/** The teacher's screen is in its own window: the key that brings it back. */
 	putBack: (() => void) | null;
-	/** The page is squeezed: the key that closes the panel. */
-	hide: (() => void) | null;
 }) {
 	const teacher = useTeacher();
 	const terminals = useTerminals();
@@ -149,12 +144,6 @@ export function PanelHead({
 					</span>
 				)}
 				<div className="flex min-w-0 flex-1 items-center gap-2">{inRow && statusChip}</div>
-				{hide && (
-					// A step above the quiet keys beside it, and never the screen's bright key.
-					<button type="button" data-testid="teacher-panel-hide" onClick={hide} className={cn("lh-btn h-8 shrink-0", TYPE)}>
-						Hide
-					</button>
-				)}
 				{needKey.mounted && (
 					<button type="button" data-testid="teacher-panel-need" data-state={needKey.state} onClick={() => need?.()} className={cn("lh-btn h-8 shrink-0 px-3", TYPE, LIT_KEY, "lh-pop")}>
 						Background work needs you
@@ -171,7 +160,7 @@ export function PanelHead({
 							list?.onOpen(false);
 							setChatsWanted(!chatsOpen);
 						}}
-						className={cn(KEY, chatsOpen && HELD)}
+						className={cn(KEY, chatsOpen && KEY_HELD)}
 					>
 						Chats
 					</button>
@@ -182,7 +171,7 @@ export function PanelHead({
 						data-testid={teacher.follow ? "follow-stop" : "follow-start"}
 						aria-pressed={teacher.follow}
 						onClick={() => teacher.setFollow(!teacher.follow)}
-						className={cn(KEY, teacher.follow && HELD)}
+						className={cn(KEY, teacher.follow && KEY_HELD)}
 					>
 						{teacher.follow ? "Following" : "Follow"}
 					</button>
@@ -198,7 +187,7 @@ export function PanelHead({
 							setChatsWanted(false);
 							list.onOpen(!listOpen);
 						}}
-						className={cn(KEY, listOpen && HELD)}
+						className={cn(KEY, listOpen && KEY_HELD)}
 					>
 						Activity
 					</button>

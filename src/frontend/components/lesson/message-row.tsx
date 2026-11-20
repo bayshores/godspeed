@@ -1,5 +1,4 @@
 import { Fragment, memo } from "react";
-import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { paleSpaceColor } from "@/frontend/components/space-color";
 import { useSpaceColor } from "@/frontend/components/space-context";
 import { Message, MessageContent } from "@/frontend/components/ai-elements/message";
@@ -21,6 +20,7 @@ import {
 	isAttachmentPart,
 	messageAnchorId,
 	isQuestionTool,
+	PRACTICE_PROBLEM_TOOL,
 	teachStepIndex,
 	textPartMessageId,
 	type ArtifactPartProps,
@@ -37,18 +37,6 @@ import { MessageAttachments } from "./message-attachments";
 import { drawnSeparators } from "./message-row-model";
 import { FromEarlierCard } from "./from-earlier-card";
 import { KeptCard } from "./kept-card";
-import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
-import { startProblemLabel } from "./plan-row-model";
-
-/** The quiet system line: centered and muted, the transcript's voice
- *  for events that are not speech. */
-function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
-	return (
-		<div data-testid={testId} className="flex items-center justify-center gap-1.5 py-1 text-sm text-ink-2">
-			{children}
-		</div>
-	);
-}
 
 interface MessageRowProps {
 	message: LhViewMessage;
@@ -67,6 +55,21 @@ interface MessageRowProps {
 	/** Each Study topic's stored page mark, by the text it sits in (topicPageMarks). */
 	pageMarks: ReadonlyMap<string, string>;
 	arrive: Arrive;
+}
+
+/** Never drawn: the teacher's own scaffolding (space and graph context), read by the desk and the
+ *  model, and the learner's go-ahead. */
+const UNDRAWN: ReadonlySet<string> = new Set(["data-graph-context", "data-space-context", "data-practice-next"]);
+
+/**
+ * Whether MessageRow draws anything for this message (kept in step with it; unsure counts as
+ * drawn). The page leaves the lesson text's sheet out while nothing in it is drawn. `openProblem`:
+ * the open problem's call, which shows in "Your turn" only.
+ */
+export function messageShows(m: LhViewMessage, echo: boolean, openProblem: string | null): boolean {
+	if (m.role !== "user") return m.parts.some((p) => partShows(p, false) && !(p.type === `tool-${PRACTICE_PROBLEM_TOOL}` && p.toolCallId === openProblem));
+	if (m.parts.every((p) => UNDRAWN.has(p.type))) return false;
+	return !(echo && m.parts.every((p) => p.type === "text"));
 }
 
 /**
@@ -91,8 +94,10 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 			</div>
 		);
 	}
-	// The teacher's own scaffolding (space and graph context) is read by the desk and the model, never drawn.
-	if (m.role === "user" && m.parts.every((p) => p.type === "data-graph-context" || p.type === "data-space-context")) return null;
+	if (m.role === "user" && m.parts.every((p) => UNDRAWN.has(p.type))) {
+		// The go-ahead leaves an empty mark the page rests the reply at, its margin taking back the row gap.
+		return m.parts.some((p) => p.type === "data-practice-next") ? <div data-testid="go-ahead-mark" className="-mb-4" /> : null;
+	}
 	if (m.role === "user" && m.parts.some((p) => p.type.startsWith("data-") && !isAttachmentPart(p))) {
 		// Marker cards (custom messages): user-side scaffolding as cards; a
 		// thinking card's files sit under it.
@@ -169,23 +174,9 @@ function MarkerPart({ part }: { part: LhViewPart }) {
 			return <ThinkingCard data={part.data as PracticeThinkingData} />;
 		case "data-from-earlier":
 			return <FromEarlierCard data={part.data as FromEarlierData} />;
-		case "data-practice-next": {
-			const { homework, number } = part.data as { homework: boolean; number: string | null };
-			return <SignalLine testId="practice-next-line">{number ? startProblemLabel(number) : homework ? "Start problem" : "Next problem"}</SignalLine>;
-		}
 		default:
 			return null;
 	}
-}
-
-/** The learner's go-ahead or request, as a compact centered line. */
-function SignalLine({ testId, children }: { testId: string; children: string }) {
-	return (
-		<div data-testid={testId} className={cn("my-4 flex items-center justify-center gap-2.5", LABEL_TEXT)}>
-			<PixelIcon name="chevron" />
-			{children}
-		</div>
-	);
 }
 
 /** Whether AssistantPart draws anything for this part (kept in step with it). */
@@ -223,15 +214,9 @@ function AssistantPart({
 	arrive: Arrive;
 }) {
 	if (hideSteps && STEP_TOOLS.has(part.type.slice("tool-".length))) return null;
-	// A tool call that errored BACK TO THE AGENT is invisible work (the agent
-	// reads the error and retries): one quiet line. Aborts stay silent.
-	if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-		return (
-			<div className={cn("flex flex-col", arrive(slot))}>
-				<SystemLine testId="tool-retry">Retrying…</SystemLine>
-			</div>
-		);
-	}
+	// A tool call that errored back to the agent is the agent's own work: it
+	// reads the error and tries again, so the lesson shows nothing for it.
+	if (part.state === "output-error" && part.type.startsWith("tool-")) return null;
 	switch (part.type) {
 		case "text": {
 			const sourceId = textPartMessageId(part.id);

@@ -18,17 +18,24 @@ import { type Pads, restingTop, wholeLineTop } from "./lesson-scroll-model";
 const READING_MEASURE = "mx-auto w-full max-w-[872px]";
 const PAIR = "@min-[1280px]/room:max-w-none";
 const PAIR_GRID = "@min-[1280px]/room:grid @min-[1280px]/room:grid-cols-[minmax(0,1fr)_var(--lh-turn)] @min-[1280px]/room:items-start";
+/** "Your turn" with no lesson text yet: in the middle, at the width it keeps in the pair. */
+const ALONE = "@min-[1280px]/room:max-w-(--lh-turn)";
+/** "Your turn" moving over as the lesson text's sheet arrives beside it. */
+const MAKE_ROOM = { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 
 /** The jump key: in the gutter beside one column where the window leaves room, else in the sheet's side padding; in a pair, in the lesson text's. */
 const KEY = "@min-[688px]/room:right-[max(34px,calc((100%-872px)/2-48px))]";
 const PAIR_KEY = "@min-[1280px]/room:right-[calc((100%-var(--lh-pair))/2+var(--lh-turn)+38px)]";
 
-/** What the learner last sent: the start of the teacher's reply to it. */
-const LEARNER = "[data-testid=user-message], [data-testid=practice-next-line]";
+/** What the learner last sent, or the mark of his go-ahead: the start of the teacher's reply to it. */
+const LEARNER = "[data-testid=user-message], [data-testid=go-ahead-mark]";
 
 /** How long after a turn ends a change in the page's height places it at once, not smoothly: the
  *  desk's exit and the reply's arrival. */
 const LANDING_MS = 400;
+/** The glide to a new resting place: firm enough to arrive in about a third of a second, with no
+ *  long creep at its end, which reads as the page shaking. */
+const SETTLE = { damping: 0.6, stiffness: 0.12, mass: 1 };
 
 /** Text blocks whose lines the window's top edge may cut. */
 const LINES = "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th";
@@ -68,8 +75,9 @@ function linesAt(root: Element, y: number, origin: number): { top: number; botto
  * lesson text's sheet and, once the lesson has started, "Your turn". With room for both they sit
  * side by side for the whole lesson and "Your turn" holds still while the text scrolls, always
  * inside the window, where only its question or problem scrolls (.lh-turn-fit); with less it sits
- * under the text, each sheet as tall as what it holds, and only while it holds something to
- * answer or press (`turnBesideOnly` hides it there otherwise). The page rests where restingTop says: on open, when the
+ * under the text, each sheet as tall as what it holds. While the lesson text draws nothing (a
+ * lesson that opens with a problem), its sheet is left out and "Your turn" sits alone in the
+ * middle; when the text's sheet arrives, "Your turn" slides over to its side. The page rests where restingTop says: on open, when the
  * teacher asks (`restKey` changes) and while the teacher writes. When a reply lands it
  * holds still while the desk leaves, then is placed at once as the reply draws in. "Your turn"
  * fades out when it closes (a lesson reset) and, arriving with a reply, steps in after the
@@ -82,7 +90,6 @@ export function LessonScroll({
 	contextRef,
 	reading,
 	turn,
-	turnBesideOnly,
 }: {
 	/** The step line; nothing when the lesson has none. */
 	steps: ReactNode;
@@ -90,12 +97,10 @@ export function LessonScroll({
 	restKey: string;
 	busy: boolean;
 	contextRef: RefObject<StickToBottomContext | null>;
-	/** The lesson text's sheet. */
-	reading: ReactNode;
+	/** The lesson text's sheet; null while "Your turn" is up and the text draws nothing. */
+	reading: ReactNode | null;
 	/** "Your turn", once the lesson has started. */
 	turn: ReactNode | null;
-	/** "Your turn" holds nothing to answer or press: drawn beside the text, never under it. */
-	turnBesideOnly: boolean;
 }) {
 	const held = useLastWhileClosing(turn);
 	const closing = held.mounted && held.state === "closed" && !prefersReducedMotion();
@@ -105,8 +110,26 @@ export function LessonScroll({
 	const [stepIn, setStepIn] = useState<boolean | null>(hasTurn ? false : null);
 	if (hasTurn !== (stepIn !== null)) setStepIn(hasTurn ? true : null);
 
+	const pair = hasTurn && reading !== null;
+	const alone = hasTurn && reading === null;
+
 	const columnRef = useRef<HTMLDivElement>(null);
 	const pageRef = useRef<HTMLDivElement>(null);
+	const turnRef = useRef<HTMLDivElement>(null);
+	// Where "Your turn" stood alone, to slide it from there when the text's sheet takes its side.
+	const aloneLeft = useRef<number | null>(null);
+	useLayoutEffect(() => {
+		const el = turnRef.current;
+		if (alone) {
+			aloneLeft.current = el?.getBoundingClientRect().left ?? null;
+			return;
+		}
+		const from = aloneLeft.current;
+		aloneLeft.current = null;
+		if (!el || from === null || !pair || prefersReducedMotion()) return;
+		const left = el.getBoundingClientRect().left;
+		if (left !== from) el.animate([{ transform: `translateX(${from - left}px)` }, { transform: "none" }], MAKE_ROOM);
+	});
 
 	// The teacher writing back while "Your turn" stays open makes its reply the newest thing.
 	const replyRef = useRef(false);
@@ -117,9 +140,7 @@ export function LessonScroll({
 		// The desk is leaving: the page holds still until the reply takes its place.
 		if (contentElement.querySelector("[data-desk-closing]")) return scrollElement.scrollTop;
 		const origin = contentElement.getBoundingClientRect().top;
-		// A "Your turn" hidden under the text is not there.
-		const drawn = contentElement.querySelector("[data-testid=turn-sheet]");
-		const sheetEl = drawn && drawn.getClientRects().length > 0 ? drawn : null;
+		const sheetEl = contentElement.querySelector("[data-testid=turn-sheet]");
 		const sheetBox = sheetEl?.getBoundingClientRect();
 		const partBox = contentElement.querySelector("[data-part-current]")?.getBoundingClientRect();
 		// With nothing waiting, a reply is read from its start once it has landed; while it is worked on, the desk shows.
@@ -183,15 +204,15 @@ export function LessonScroll({
 		ro.observe(column);
 		return () => ro.disconnect();
 	}, [contextRef]);
-	// While the teacher works the page never gets shorter. WebKit lays the page out between a row
-	// leaving and the row that replaces it arriving (the desk taking Stop and the reply's steps), and
-	// would pull the page up by the gap, then glide back down.
+	// While the teacher works, and until its reply has landed, the page never gets shorter. WebKit lays
+	// the page out between a row leaving and the row that replaces it arriving (the desk taking Stop,
+	// the reply's steps, the desk leaving before the reply), and would pull the page up by the gap.
 	useLayoutEffect(() => {
 		const page = pageRef.current;
 		if (!page) return;
 		if (!busy) {
-			page.style.minHeight = "";
-			return;
+			const timer = setTimeout(() => (page.style.minHeight = ""), Math.max(0, landing.current - performance.now()));
+			return () => clearTimeout(timer);
 		}
 		const ro = new ResizeObserver(() => {
 			page.style.minHeight = `${page.offsetHeight}px`;
@@ -204,7 +225,9 @@ export function LessonScroll({
 		replyRef.current = false;
 		if (restKey === firstKey.current) return;
 		firstKey.current = restKey;
-		void contextRef.current?.scrollToBottom(prefersReducedMotion() ? "instant" : "smooth");
+		// What arrives with a landing reply is placed with it, not glided to.
+		const landed = performance.now() < landing.current;
+		void contextRef.current?.scrollToBottom(landed || prefersReducedMotion() ? "instant" : "smooth");
 		const frame = requestAnimationFrame(settleUp);
 		return () => cancelAnimationFrame(frame);
 	}, [restKey, contextRef, settleUp]);
@@ -219,18 +242,19 @@ export function LessonScroll({
 					<div className="px-(--lh-reading-inset) py-4 @max-[640px]/strip:px-(--lh-reading-inset-narrow)">{steps}</div>
 				</Pane>
 			</div>
-			<Conversation className="my-(--lh-gap) min-h-0 min-w-0 flex-1" initial="instant" contextRef={contextRef} targetScrollTop={target}>
+			<Conversation className="my-(--lh-gap) min-h-0 min-w-0 flex-1" initial="instant" resize="instant" {...SETTLE} contextRef={contextRef} targetScrollTop={target}>
 				<SessionMessageNavigation />
-				<ConversationContent className="gap-0 p-0" scrollClassName={cn("lh-lesson-window [overflow-anchor:none] [container-type:size]", hasTurn && "lh-lesson-pair")}>
+				<ConversationContent className="gap-0 p-0" scrollClassName={cn("lh-lesson-window [overflow-anchor:none] [container-type:size]", pair && "lh-lesson-pair", alone && "lh-lesson-alone")}>
 					{/* Side by side the sheets end at the window's foot, so "Your turn" has the window's height to fill. */}
 					<div ref={pageRef} className={cn("lh-page pb-(--lh-page-end)", hasTurn && "@min-[1280px]/room:pb-0")}>
-						<div ref={columnRef} data-testid="lesson-column" className={cn("@container/column flex flex-col gap-(--lh-gap)", READING_MEASURE, hasTurn && [PAIR, PAIR_GRID])}>
+						<div ref={columnRef} data-testid="lesson-column" className={cn("@container/column flex flex-col gap-(--lh-gap)", READING_MEASURE, pair && [PAIR, PAIR_GRID], alone && ALONE)}>
 							{reading}
 							{hasTurn && (
 								<div
+									ref={turnRef}
 									data-state={closing ? "closed" : "open"}
 									inert={closing}
-									className={cn("lh-turn-fit min-w-0", turnBesideOnly && "@max-[1280px]/room:hidden", closing ? "lh-fade" : stepIn && "lh-block-in")}
+									className={cn("lh-turn-fit min-w-0", closing ? "lh-fade" : stepIn && "lh-block-in")}
 									style={{ "--lh-block-delay": "240ms" } as CSSProperties}
 								>
 									{shownTurn}

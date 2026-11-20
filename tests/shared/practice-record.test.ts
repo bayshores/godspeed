@@ -21,6 +21,7 @@ import {
 import { needsContinuation } from "../../src/shared/core/native-scans.ts";
 import { activeProblemOf, problemChoicesOf, problemInputForConclude } from "../../src/shared/core/practice-problem.ts";
 import { projectView } from "../../src/shared/core/index.ts";
+import { PIECE_DETAILS } from "../piece-fixtures.ts";
 
 // ── builders (native-shaped test fixtures) ───────────────────────────────────
 
@@ -107,6 +108,13 @@ describe("activeProblemOf (the conclude-before-next-problem gate's fold)", () =>
 		assert.deepEqual(active?.input, { statement: "Show that…", mode: "recall", modelSolution: "Show that…" });
 	});
 
+	it("gives the pose ack's details, where a piece rides", () => {
+		const messages = problemPose("call_pp", "");
+		(messages[1] as LhMessage & ToolResultMessage).details = PIECE_DETAILS;
+		assert.deepEqual(activeProblemOf(messages)?.details, PIECE_DETAILS);
+		assert.equal(activeProblemOf(problemPose())?.details, null);
+	});
+
 	it("the learner's messages keep it active (they never conclude)", () => {
 		const messages = [
 			...problemPose(),
@@ -165,9 +173,9 @@ describe("activeProblemOf (the conclude-before-next-problem gate's fold)", () =>
 });
 
 describe("a homework pick in the view", () => {
-	it("draws the pick as its go-ahead line, and 0.6.74's Teach me this as his own line", () => {
+	it("marks the pick like any go-ahead, and draws 0.6.74's Teach me this as his own line", () => {
 		const pick = projectView([newOpenProblemMessage("2b")]).flatMap((m) => m.parts);
-		assert.deepEqual(pick.map((p) => [p.type, p.data]), [["data-practice-next", { homework: false, number: "2b" }]]);
+		assert.deepEqual(pick.map((p) => p.type), ["data-practice-next"]);
 		const old = { id: "m1", role: "custom", customType: "teach-me", content: "[TEACH ME] The learner asks you to teach the method of the open problem.", display: true, details: {}, timestamp: 1 } as LhMessage;
 		const view = projectView([old]);
 		assert.deepEqual([view[0]!.role, view[0]!.parts.map((p) => [p.type, p.text])], ["user", [["text", "Teach me this"]]]);
@@ -202,6 +210,18 @@ describe("needsContinuation (a persisted pose ack owes nothing)", () => {
 			...problemPose("call_p2", "the next one"),
 		];
 		assert.equal(needsContinuation(messages), false);
+	});
+
+	it("a pose ack that carries the piece it is printed as still ends the turn", () => {
+		const messages = problemPose("call_pp", "");
+		(messages[1] as LhMessage & ToolResultMessage).details = PIECE_DETAILS;
+		assert.equal(needsContinuation(messages), false);
+	});
+
+	it("a pose ack with any other details is not a deliberate end", () => {
+		const messages = problemPose("call_px");
+		(messages[1] as LhMessage & ToolResultMessage).details = { piece: { fileId: "f_1", parts: [] }, text: "" };
+		assert.equal(needsContinuation(messages), true);
 	});
 
 	it("an ERROR result is not a pose — the agent loop continues past it, so a record ending there (an abort) is owed the wake like any interrupted tool", () => {
@@ -249,23 +269,34 @@ describe("problemInputForConclude (the conclusion's hero is the pose's commitmen
 	});
 });
 
+describe("projectView and a problem printed in a file", () => {
+	const problemPart = (view: ReturnType<typeof projectView>) => view.flatMap((m) => m.parts).find((p) => p.type === "tool-problem")!;
+
+	it("hands the piece to the problem's part, where a bare ack hands nothing", () => {
+		const bare = problemPart(projectView(problemPose()));
+		assert.equal(bare.state, "input-available");
+		assert.equal(bare.output, undefined);
+		const messages = problemPose("call_pp", "");
+		(messages[1] as LhMessage & ToolResultMessage).details = PIECE_DETAILS;
+		const printed = problemPart(projectView(messages));
+		assert.equal(printed.state, "output-available");
+		assert.deepEqual(printed.output, PIECE_DETAILS);
+	});
+
+	it("does the same for the live result of a turn still running", () => {
+		const [call] = problemPose("call_pp", "");
+		const live = (output: unknown) => ({ executions: new Map([["call_pp", { isError: false, output }]]), inFlight: true, streamingIds: new Set<string>() });
+		assert.equal(problemPart(projectView([call!], live(PIECE_DETAILS))).state, "output-available");
+		assert.equal(problemPart(projectView([call!], live(PIECE_DETAILS))).output, PIECE_DETAILS);
+		assert.equal(problemPart(projectView([call!], live(null))).state, "input-available");
+	});
+});
+
 // ── the transcript face of the signal ───────────────────────────────────────
 
 describe("projectView renders the move-on signal", () => {
-	it("the practice-next marker projects the compact part (the centered NEXT PROBLEM line)", () => {
-		const view = projectView([newNextMessage()]);
-		const parts = view[0]?.parts ?? [];
-		assert.ok(
-			parts.some((p) => p.type === "data-practice-next"),
-			"the data-practice-next part rides the view",
-		);
-	});
-
-	it("the line knows whether the lesson works an assignment", () => {
-		const note = { id: "h", role: "custom", customType: "homework-context", content: "…", display: false, timestamp: 1 } as unknown as LhMessage;
-		const dataOf = (messages: LhMessage[]) => projectView(messages).flatMap((m) => m.parts).find((p) => p.type === "data-practice-next")?.data;
-		assert.deepEqual(dataOf([note, newNextMessage()]), { homework: true, number: null });
-		assert.deepEqual(dataOf([newNextMessage()]), { homework: false, number: null });
+	it("the practice-next marker projects a part with no words, which marks where the reply starts", () => {
+		assert.deepEqual(projectView([newNextMessage()]).map((m) => [m.role, m.parts.map((p) => [p.type, p.data])]), [["user", [["data-practice-next", undefined]]]]);
 	});
 });
 

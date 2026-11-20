@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { TerminalRecord } from "../../src/frontend/components/terminal/terminal-model.ts";
 import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
+import { WELCOME_KEY } from "../../src/frontend/components/teacher/panel-auto-model.ts";
+import { readStorage, writeStorage } from "../../src/frontend/lib/storage.ts";
 
 const { MemoryRouter } = await import("react-router");
 const { TerminalsProvider, useTerminals } = await import("../../src/frontend/components/terminal/use-terminals.ts");
@@ -25,7 +27,6 @@ const { TeacherContext } = await import("../../src/frontend/components/teacher/t
 const { useTeacherPanel } = await import("../../src/frontend/components/teacher/use-teacher-panel.ts");
 const { panelBody, shownScreen } = await import("../../src/frontend/components/teacher/dock-model.ts");
 const { NoAgentLine } = await import("../../src/frontend/components/agent-folder/no-agent-line.tsx");
-const { TerminalKey } = await import("../../src/frontend/components/terminal/terminal-key.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { TerminalWindow } = await import("../../src/frontend/components/terminal/terminal-window.tsx");
 const { FirstRunScreen } = await import("../../src/frontend/components/terminal/first-run-screen.tsx");
@@ -50,9 +51,12 @@ afterEach(() => {
 	globalThis.fetch = realFetch;
 });
 
+/** Whether the page the host stands for is Home. */
+let onHome = false;
+
 /** The teacher's panel as the provider holds it. */
 function PanelHost({ children }: { children?: React.ReactNode }) {
-	const panel = useTeacherPanel(null);
+	const panel = useTeacherPanel(null, onHome);
 	const terminals = useTerminals();
 	const view = panelBody(!!terminals?.available, !!terminals?.popped && shownScreen(panel.role, !!terminals.helper) === "teacher");
 	const api: TeacherApi = {
@@ -572,29 +576,6 @@ describe("a page's Teacher is off line", () => {
 	});
 });
 
-describe("a page that asks the learner to write in the terminal", () => {
-	it("has a key that opens it while the teacher runs and the panel is closed, and none before a start", async () => {
-		await mounted(access({}), async () => assert.equal(q("terminal-key"), null, "no terminal to open"), <TerminalKey />);
-		const shell = fakeShell([teacher()]);
-		try {
-			await mounted(
-				access({ teaching: true, terminals: [{ id: "t1", here: true }] }),
-				async () => {
-					assert.equal(text("terminal-key"), "Open the terminal");
-					await click("terminal-key");
-					assert.ok(onTerminal(), "the panel shows the teacher's screen");
-					assert.equal(q("terminal-key"), null, "nothing to open while it is open");
-					await click("close-panel");
-					assert.equal(text("terminal-key"), "Open the terminal");
-				},
-				<TerminalKey />,
-			);
-		} finally {
-			shell.remove();
-		}
-	});
-});
-
 describe("the keyboard", () => {
 	it("a need that comes or goes by itself takes no keys: the box the learner types in keeps them; opened by the learner, the screen takes them", async () => {
 		const shell = fakeShell([teacher(), teacher({ id: "h1", role: "helper" })]);
@@ -733,8 +714,8 @@ describe("the footer", () => {
 describe("the Chats key in the panel's head", () => {
 	const running = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
 	const chats = [
-		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude", name: "Limits proof", at: Date.now(), open: true },
-		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude", name: "Slope", at: Date.now() - 3_600_000, open: false },
+		{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", agent: "claude", name: "Limits proof", lesson: null, at: Date.now(), open: true },
+		{ id: "7c9e6679-7425-40de-944b-e07fc1f90ae7", agent: "claude", name: "Slope", lesson: null, at: Date.now() - 3_600_000, open: false },
 	];
 	const withChats = (list: unknown[]) => {
 		globalThis.fetch = (async (url: string) =>
@@ -796,24 +777,110 @@ describe("the Chats key in the panel's head", () => {
 	});
 });
 
+describe("a new learner's first look at Home", () => {
+	const running = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
+
+	it("opens the panel once, by itself, with the keyboard left where it is; never for anyone else or on another page", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			await mounted(running, async () => assert.ok(!onTerminal(), "no mark: nobody just finished onboarding"));
+			writeStorage(WELCOME_KEY, "1");
+			await mounted(running, async () => assert.ok(!onTerminal(), "not Home"));
+			assert.equal(readStorage(WELCOME_KEY), "1", "it still waits for Home");
+			onHome = true;
+			await mounted(running, async () => {
+				assert.ok(onTerminal());
+				assert.deepEqual(document.querySelectorAll('[data-testid="terminal-starter"]').length, 3, "with what to ask in front of them");
+			});
+			assert.equal(readStorage(WELCOME_KEY), null);
+			await mounted(running, async () => assert.ok(!onTerminal(), "once"));
+		} finally {
+			onHome = false;
+			writeStorage(WELCOME_KEY, null);
+			shell.remove();
+		}
+	});
+});
+
 describe("the starter keys", () => {
 	const running = access({ teaching: true, terminals: [{ id: "t1", here: true }] });
 	const starters = () => [...document.querySelectorAll('[data-testid="terminal-starter"]')].map((b) => b.textContent);
 
-	it("an unused chat shows three keys under Try asking; a click sends its words and the row goes", async () => {
+	// The harness has no space: the lines that start one.
+	const FIRST = ["Set up a space from my files", "Teach me a new topic", "Build me a path to a goal"];
+
+	it("an unused chat shows the page's keys under Try asking, then the key for the whole list; a click sends its words and the row folds into Ideas", async () => {
 		const shell = fakeShell([teacher()]);
 		try {
 			await mounted(running, async () => {
 				await click("status");
 				assert.equal(q("terminal-starters")?.firstElementChild?.textContent, "Try asking");
-				assert.deepEqual(starters(), ["What should I study?", "What's due?", "What can you do?"]);
-				assert.equal(document.querySelector('[data-testid="terminal-starter"]')?.getAttribute("title"), "What should I study?", "the first key's full words, for when it is cut");
+				assert.deepEqual(starters(), FIRST);
+				assert.equal(document.querySelector('[data-testid="terminal-starter"]')?.getAttribute("title"), FIRST[0], "a key's full words, for when it is cut");
+				assert.equal(text("terminal-everything"), "Everything Ada can do");
+				assert.ok(q("terminal-ideas-key") === null, "the row is there: nothing to bring back");
 				await click("terminal-starter");
-				assert.ok(shell.calls.includes("send What should I study?"));
+				assert.ok(shell.calls.includes(`send ${FIRST[0]}`));
 				await faded();
+				assert.ok(q("terminal-starters") === null);
+				assert.equal(text("terminal-ideas-key"), "Ideas");
+			});
+		} finally {
+			shell.remove();
+		}
+	});
+
+	it("Everything opens the whole list over the screen: a line that works is a key that sends it, one that cannot says what it needs", async () => {
+		const shell = fakeShell([teacher()]);
+		try {
+			await mounted(running, async () => {
+				await click("status");
+				assert.ok(q("terminal-ideas") === null);
+				await click("terminal-everything");
+				assert.equal(q("terminal-everything")?.getAttribute("aria-expanded"), "true");
+				assert.equal(starters().length, 0, "the list holds those lines, so the row keeps only its key");
+				assert.deepEqual([...q("terminal-ideas")!.querySelectorAll("h3")].map((h) => h.textContent), ["Learn", "Deadlines", "Spaces and files", "About you"]);
+				const off = [...document.querySelectorAll('[data-testid="terminal-idea-off"]')].map((r) => r.textContent);
+				assert.ok(off.includes("Make a cheat sheetneeds a deadline"));
+				assert.ok(off.every((line) => line?.includes("needs")));
+				assert.ok(document.querySelector('[data-testid="terminal-idea-off"]')?.tagName !== "BUTTON", "no key");
+				const quiz = [...document.querySelectorAll<HTMLElement>('[data-testid="terminal-idea"]')].find((b) => b.textContent === "Quiz me on what I've learned");
+				await act(async () => quiz!.click());
+				await settle();
+				assert.ok(shell.calls.includes("send Quiz me on what I've learned"));
+				await faded();
+				assert.ok(q("terminal-ideas") === null, "the list goes with the line");
 				assert.ok(q("terminal-starters") === null);
 			});
 		} finally {
+			shell.remove();
+		}
+	});
+
+	it("the list closes on Esc and on a click outside it, and the row stays", async () => {
+		const shell = fakeShell([teacher()]);
+		const realFocus = dom.window.HTMLElement.prototype.focus;
+		let focused: unknown = null;
+		dom.window.HTMLElement.prototype.focus = function (this: HTMLElement) {
+			focused = this;
+		};
+		try {
+			await mounted(running, async () => {
+				await click("status");
+				await click("terminal-everything");
+				assert.ok(focused === q("terminal-ideas"), "the keyboard is in the list, so Esc is not typed into the agent");
+				await act(async () => void document.dispatchEvent(Object.assign(new dom.window.Event("keydown", { bubbles: true }), { key: "Escape" })));
+				await faded();
+				assert.ok(q("terminal-ideas") === null);
+				await click("terminal-everything");
+				await act(async () => void document.body.dispatchEvent(new dom.window.Event("pointerdown", { bubbles: true })));
+				await faded();
+				assert.ok(q("terminal-ideas") === null);
+				assert.equal(starters().length, 3);
+				assert.equal(shell.calls.filter((c) => c.startsWith("send ")).length, 0);
+			});
+		} finally {
+			dom.window.HTMLElement.prototype.focus = realFocus;
 			shell.remove();
 		}
 	});
@@ -844,6 +911,7 @@ describe("the starter keys", () => {
 				await settle();
 				await faded();
 				assert.ok(q("terminal-starters") === null, "a question");
+				assert.ok(q("terminal-ideas-key") === null, "and no Ideas key");
 				await act(async () => shell.push({ id: "t1", ended: null, prompt: null, url: false }));
 				await settle();
 				assert.equal(starters().length, 3);
@@ -856,10 +924,10 @@ describe("the starter keys", () => {
 		}
 	});
 
-	it("none once the chat was used, by the learner's own line or before (a chat continued)", async () => {
+	it("once the chat was used, by the learner's own line or before (a chat continued), the row is folded into the Ideas key, which brings it back and folds it again", async () => {
 		const shell = fakeShell([teacher()]);
 		let used = false;
-		globalThis.fetch = (async (url: string) => (url.startsWith("/api/graph/costs") ? new Response(null, { status: 404 }) : Response.json(url.startsWith("/api/teacher-chats") ? { chats: used ? [{ id: "c1", agent: "claude", name: "hi", at: Date.now(), open: true }] : [] } : FOLDER))) as unknown as typeof fetch;
+		globalThis.fetch = (async (url: string) => (url.startsWith("/api/graph/costs") ? new Response(null, { status: 404 }) : Response.json(url.startsWith("/api/teacher-chats") ? { chats: used ? [{ id: "c1", agent: "claude", name: "hi", lesson: null, at: Date.now(), open: true }] : [] } : FOLDER))) as unknown as typeof fetch;
 		try {
 			await mounted(running, async () => {
 				await click("status");
@@ -868,6 +936,13 @@ describe("the starter keys", () => {
 				await say("teacher-chats-changed");
 				await faded();
 				assert.ok(q("terminal-starters") === null);
+				await click("terminal-ideas-key");
+				assert.equal(starters().length, 3);
+				assert.equal(q("terminal-ideas-key")?.getAttribute("aria-expanded"), "true");
+				await click("terminal-ideas-key");
+				await faded();
+				assert.ok(q("terminal-starters") === null);
+				assert.equal(text("terminal-ideas-key"), "Ideas");
 			});
 		} finally {
 			shell.remove();
@@ -892,6 +967,7 @@ describe("the starter keys", () => {
 			await settle();
 			assert.ok(q("first-run-screen") !== null);
 			assert.ok(q("terminal-starters") === null);
+			assert.ok(q("terminal-ideas-key") === null);
 		} finally {
 			await act(async () => root.unmount());
 			await settle();
@@ -1009,7 +1085,7 @@ describe("the terminal in a window of its own", () => {
 		}
 	});
 
-	it("a question brings no panel while it is open; the pill lights and a click there brings the window forward", async () => {
+	it("a question brings no panel while it is open; the status lights and a click there brings the window forward", async () => {
 		const shell = fakeShell([teacher()], true);
 		try {
 			await mounted(ON, async () => {
@@ -1036,15 +1112,13 @@ describe("the terminal in a window of its own", () => {
 				ON,
 				async () => {
 					await act(async () => shell.windowOpen(true));
-					await click("terminal-key");
+					await click("open-terminal");
 					assert.equal(shell.calls.filter((c) => c === "window focus").length, 1);
 					await click("open-panel");
-					assert.equal(text("terminal-key"), "Open the terminal", "the column holds no terminal, so the key stays");
-					await click("terminal-key");
+					await click("open-terminal");
 					assert.equal(shell.calls.filter((c) => c === "window focus").length, 2);
 					assert.ok(q("terminal-footer") === null);
 				},
-				<TerminalKey />,
 			);
 		} finally {
 			shell.remove();
@@ -1072,7 +1146,7 @@ describe("the terminal in a window of its own", () => {
 			assert.ok(q("terminal-window") !== null && q("teacher-panel-agent") !== null);
 			assert.ok(q("terminal-footer") !== null, "the screen with its row");
 			assert.ok(shell.calls.includes("attach t1"), "it attaches itself");
-			for (const gone of ["terminal-pop-out", "teacher-panel-hide", "teacher-panel-activity", "teacher-panel-chats", "follow-start", "follow-stop", "teacher-panel-need"]) assert.equal(q(gone), null, gone);
+			for (const gone of ["terminal-pop-out", "teacher-panel-activity", "teacher-panel-chats", "follow-start", "follow-stop", "teacher-panel-need"]) assert.equal(q(gone), null, gone);
 			await click("teacher-panel-put-back");
 			assert.deepEqual(shell.calls.filter((c) => c.startsWith("window")), ["window close"], "it only closes: the column is the main window's");
 			assert.equal(shell.calls.filter((c) => c.startsWith("start")).length, 0, "and starts nothing by itself");

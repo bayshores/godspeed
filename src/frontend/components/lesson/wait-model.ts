@@ -1,9 +1,9 @@
-import { isQuestionTool, type LhViewMessage } from "@/shared/core";
+import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type LhViewMessage } from "@/shared/core";
 import type { AgentWork, CardFile } from "./agent-at-work-model";
 
 /**
  * The lesson while the teacher works on a reply: the desk at the foot of the lesson text,
- * which shows the teacher's plan and the file it reads, never words the top bar's pill already says.
+ * which shows the teacher's plan and the file it reads, never words the strip already says.
  * Pure.
  */
 
@@ -11,7 +11,7 @@ import type { AgentWork, CardFile } from "./agent-at-work-model";
 export type DeskState = "waiting" | "working";
 
 /** Whether the desk shows: from the teacher's first plan or step in this reply until the reply's
- *  text lands. Before that, Stop stands alone and the top bar's pill says the teacher works. */
+ *  text lands. Before that, Stop stands alone and the strip says the teacher works. */
 export function deskState({ busy, waitingForAgent, work }: { busy: boolean; waitingForAgent: boolean; work: AgentWork | null }): DeskState | null {
 	if (!busy || !work || work.replied || (work.plan === null && work.steps.length === 0)) return null;
 	return waitingForAgent ? "waiting" : "working";
@@ -25,11 +25,18 @@ const textOf = (m: LhViewMessage) =>
 		.map((p) => p.text ?? "")
 		.join("\n");
 
+/** What ends a title the server cut short. */
+export const TITLE_CUT = "…";
+
 /** The index of the learner's first message when its words only repeat the lesson's title (a
- *  new lesson sends its title as its first message), else -1. */
+ *  new lesson sends its title as its first message, and a long one is saved cut), else -1. */
 export function titleEcho(messages: readonly LhViewMessage[], title: string): number {
 	const first = messages.findIndex((m) => m.role === "user" && m.parts.some((p) => p.type === "text"));
-	return first !== -1 && flat(title) !== "" && flat(textOf(messages[first]!)) === flat(title) ? first : -1;
+	const name = flat(title);
+	if (first === -1 || name === "") return -1;
+	const said = flat(textOf(messages[first]!));
+	const cut = name.endsWith(TITLE_CUT) && said.startsWith(name.slice(0, -TITLE_CUT.length));
+	return said === name || cut ? first : -1;
 }
 
 /** The space's files, from its card: the lesson's first message. */
@@ -76,12 +83,11 @@ export function heldBack(messages: readonly LhViewMessage[], mark: DeskMark): re
 	return [...kept.slice(0, -1), { ...last, parts }];
 }
 
-/** The learner has written and the teacher wrote nothing back: no words and no question (its
- *  first reply was stopped before it began). */
+/** The learner has written and the teacher wrote nothing back: no words, no question and no
+ *  problem (its first reply was stopped before it began). */
 export function nothingWritten(messages: readonly LhViewMessage[]): boolean {
 	const learner = messages.some((m) => m.role === "user" && m.parts.some((p) => p.type === "text"));
-	const wrote = messages.some(
-		(m) => m.role === "assistant" && m.parts.some((p) => (p.type === "text" ? !!p.text?.trim() : p.type.startsWith("tool-") && isQuestionTool(p.type.slice("tool-".length)))),
-	);
+	const asks = (tool: string) => isQuestionTool(tool) || tool === PRACTICE_PROBLEM_TOOL;
+	const wrote = messages.some((m) => m.role === "assistant" && m.parts.some((p) => (p.type === "text" ? !!p.text?.trim() : p.type.startsWith("tool-") && asks(p.type.slice("tool-".length)))));
 	return learner && !wrote;
 }

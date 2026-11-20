@@ -7,7 +7,7 @@ import { WAITING_TOPIC } from "./layout-seed.mjs";
  * `shows`. `ready` and `shows` name something drawn from the screen's data, not its frame, so the
  * check never runs on a screen still loading. `before` runs in the page first, on the screen
  * before it, for a change of data; it stays for the screens after it. `{space}`, `{lesson}`,
- * `{deadline}`, `{homeworkOpen}`, `{homeworkFirst}`, `{homeworkMany}`, `{homeworkOpenDeadline}`, `{longProblem}`, `{pending}`, `{pathSpace}`, the cheat sheet deadlines `{sheetMade}`, `{sheetVersions}` and `{waitingDeadline}`, the mock deadline `{mockRunDeadline}` and the mocks `{mockGraded}`, `{mockReady}`, `{mockRunning}` and `{mockPaused}` are the made-up data's ids (layout-seed.mjs). Scripts may await.
+ * `{deadline}`, `{homeworkOpen}`, `{homeworkFirst}`, `{homeworkMany}`, `{homeworkPrinted}`, `{homeworkOpenDeadline}`, `{longProblem}`, `{problemFirst}`, `{pending}`, `{sheetless}`, `{pathSpace}`, the cheat sheet deadlines `{sheetMade}`, `{sheetVersions}` and `{waitingDeadline}`, the mock deadline `{mockRunDeadline}` and the mocks `{mockGraded}`, `{mockReady}`, `{mockRunning}` and `{mockPaused}` are the made-up data's ids (layout-seed.mjs). Scripts may await.
  */
 
 export const WIDTHS = [1440, 1100, 800];
@@ -16,9 +16,14 @@ export const WIDTHS = [1440, 1100, 800];
 export const HTTP_OK = `.then((r) => { if (!r.ok) throw new Error(r.url + " answered " + r.status); return r; })`;
 
 const pause = `await new Promise((done) => setTimeout(done, 100))`;
-const openTeacher = `document.querySelector("[data-testid=live-pill]").click()`;
+/** Waits in the page, up to 10 s, for something a click before it brings. */
+const whenThere = (selector) => `for (let n = 0; n < 100 && !document.querySelector("${selector}"); n++) ${pause}`;
+const openTeacher = `document.querySelector("[data-testid=strip]").click()`;
+/** The pointer comes to rest on the strip, so its peek slides out. */
+const peekOut = `document.querySelector("[data-strip]").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))`;
+const peekShown = "[data-testid=peek][data-state=open] [data-testid=peek-status]";
 const deadlineCard = "[data-teacher-target='deadline:{deadline}']";
-/** Today's every part at once, from both spaces so the blocks' colors differ: five deadlines on one
+/** Home's every part at once, from both spaces so the blocks' colors differ: five deadlines on one
  *  day (so it folds to three and "+2 more"), one late, one ticked done today, more across the week,
  *  two later. Dates count from the day the check runs. */
 const busyDay = `const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString("sv");
@@ -39,7 +44,7 @@ const { deadlines } = await fetch("/api/deadlines")${HTTP_OK}.then((r) => r.json
 const done = deadlines.find((d) => d.name === "Git branching exercises");
 await fetch(base("{pathSpace}") + "/" + done.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ done: true }) })${HTTP_OK};`;
 
-/** A task due yesterday in the other space, so the top bar asks about it on every page but Today. */
+/** A task due yesterday in the other space, so the top bar asks about it on every page but Home. */
 const lateHomework = `const day = new Date(Date.now() - 86400000).toLocaleDateString("sv");
 await fetch("/api/spaces/{pathSpace}/deadlines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "homework", name: "Cover letter draft", date: day, fileIds: [] }) })${HTTP_OK};`;
 /** Takes that homework away again, so the screens after it are as before. */
@@ -54,8 +59,12 @@ await fetch("/api/spaces/{space}/deadlines/{homeworkOpenDeadline}", { method: "P
 const homeworkTomorrow = `const day = new Date(Date.now() + 86_400_000);
 const date = day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0");
 await fetch("/api/spaces/{space}/deadlines/{homeworkOpenDeadline}", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ date }) })${HTTP_OK};`;
-/** Every deadline the seed made, so Today has none. */
-const dropDeadlines = ["{deadline}", "{homeworkOpenDeadline}", "{homeworkFirstDeadline}", "{homeworkManyDeadline}", "{sheetMade}", "{sheetVersions}", "{mockRunDeadline}", "{waitingDeadline}"].map((id) => `await fetch("/api/spaces/{space}/deadlines/${id}", { method: "DELETE" })${HTTP_OK};`).join("\n");
+/** Two Study lessons on the exam, so its page lists them. */
+const twoLessons = `for (let n = 0; n < 2; n++) await fetch("/api/chats", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spaceId: "{space}", deadlineId: "{deadline}" }) })${HTTP_OK};`;
+const dropTwoLessons = `const { chats } = await fetch("/api/chats?space={space}")${HTTP_OK}.then((r) => r.json());
+for (const c of chats.filter((c) => c.deadlineId === "{deadline}" && c.kind === "study")) await fetch("/api/chats/" + c.id + "?mode=preserve-graph", { method: "DELETE" })${HTTP_OK};`;
+/** Every deadline the seed made, so Home has none. */
+const dropDeadlines = ["{deadline}", "{homeworkOpenDeadline}", "{homeworkFirstDeadline}", "{homeworkManyDeadline}", "{homeworkPrintedDeadline}", "{sheetMade}", "{sheetVersions}", "{mockRunDeadline}", "{waitingDeadline}"].map((id) => `await fetch("/api/spaces/{space}/deadlines/${id}", { method: "DELETE" })${HTTP_OK};`).join("\n");
 
 /** A folder that is always there and always empty, linked to the second space. */
 const linkedFolder = `await fetch("/api/spaces/{pathSpace}/folder", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "/private/var/empty" }) })${HTTP_OK};`;
@@ -66,13 +75,13 @@ await fetch("/api/spaces/{pathSpace}", { method: "PUT", headers: { "content-type
 /** A right-click on the element the expression `el` finds. */
 const rightClick = (el) => `{ const el = ${el}; const at = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: at.left + 10, clientY: at.top + 10 })); }`;
 
-/** A file added to the space with no agent to read it, so the pill says that work waits. It
+/** A file added to the space with no agent to read it, so the strip says that work waits. It
  *  can't be removed while it waits, so the stand-in agent started later takes it. */
 const waitingFile = `const form = new FormData();
 form.append("files", new File(["# Slopes\\n\\nRise over run."], "waiting-notes.md", { type: "text/markdown" }));
 await fetch("/api/spaces/{space}/files", { method: "POST", body: form })${HTTP_OK};`;
 /** The deadline asks for a study guide with no agent to make it. The deadline is deleted for
- *  "Today with no deadline", which ends the request. */
+ *  "Home with no deadline", which ends the request. */
 const waitingRequest = `await fetch("/api/spaces/{space}/deadlines/{deadline}/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "guide" }) })${HTTP_OK};`;
 
 /** The lesson made and never sent: opened at this address, the window sends its first message once,
@@ -81,9 +90,9 @@ const waitingLesson = `/chat/{pending}?prompt=${encodeURIComponent(WAITING_TOPIC
 /** The desk at the foot of that lesson, still while no agent takes the reply, at work once one does. */
 /** A lesson turn running: Stop at the lesson's foot. */
 const turnRuns = "[data-testid=stop-turn]";
-/** That lesson's reply stopped and the lesson deleted, so the screens after it are as before. A
+/** That lesson's reply stopped (a screen before may have stopped it already) and the lesson deleted, so the screens after it are as before. A
  *  lesson can't be deleted while its turn runs, so the delete is tried until the stop has ended it. */
-const dropWaitingLesson = `await fetch("/api/activity/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "turn", id: "{pending}" }) })${HTTP_OK};
+const dropWaitingLesson = `await fetch("/api/activity/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "turn", id: "{pending}" }) });
 for (let tries = 0; ; tries++) {
 	const res = await fetch("/api/chats/{pending}?mode=preserve-graph", { method: "DELETE" });
 	if (res.ok) break;
@@ -144,12 +153,13 @@ const sheetPage = (deadline) => `/space/deadline/${deadline}/cheat-sheet`;
 const mockPage = (mock) => `/space/mock/{space}/${mock}`;
 
 export const SCREENS = [
-	{ name: "Today with a deadline", url: "/", ready: deadlineCard },
-	{ name: "Today, the Add deadline menu", url: "/", ready: "[data-testid=home-add-deadline][aria-haspopup=menu]", setup: `document.querySelector("[data-testid=home-add-deadline]").click()`, shows: "[data-testid=home-add-deadline-menu][data-state=open]" },
-	{ name: "Today, the Menu list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=app-menu]").click()`, shows: "[data-testid=app-menu-list][data-state=open]" },
-	{ name: "Today, the plus list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=spaces-plus]").click()`, shows: "[data-testid=spaces-plus-list][data-state=open]" },
-	{ name: "Today, a space tab's menu", url: "/", ready: deadlineCard, setup: rightClick(`document.querySelector("[data-testid=space-option-{space}]")`), shows: "[data-testid=space-menu][data-state=open]" },
+	{ name: "Home with a deadline", url: "/", ready: deadlineCard },
+	{ name: "Home, the Add deadline menu", url: "/", ready: "[data-testid=home-add-deadline][aria-haspopup=menu]", setup: `document.querySelector("[data-testid=home-add-deadline]").click()`, shows: "[data-testid=home-add-deadline-menu][data-state=open]" },
+	{ name: "Home, the Menu list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=app-menu]").click()`, shows: "[data-testid=app-menu-list][data-state=open]" },
+	{ name: "Home, the plus list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=spaces-plus]").click()`, shows: "[data-testid=spaces-plus-list][data-state=open]" },
+	{ name: "Home, a space tab's menu", url: "/", ready: deadlineCard, setup: rightClick(`document.querySelector("[data-testid=space-option-{space}]")`), shows: "[data-testid=space-menu][data-state=open]" },
 	{ name: "Progress", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]" },
+	{ name: "Progress, the strip's peek", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]", setup: peekOut, shows: peekShown },
 	{ name: "Progress, every unfinished lesson shown", url: "/space", ready: "[data-testid=unfinished-show-all]", setup: `document.querySelector("[data-testid=unfinished-show-all]").click()`, shows: "[data-testid=unfinished-lessons] li:nth-child(5)" },
 	{ name: "Progress, a lesson's menu", url: "/space", ready: "[data-testid=lesson-row-menu]", setup: `document.querySelector("[data-testid=lesson-row-menu]").click()`, shows: "[data-testid=lesson-menu][data-state=open]" },
 	{ name: "Study", url: "/new", ready: "[data-testid=home-deadlines] [data-testid=home-study-deadline]", shows: "[data-testid=home-suggestions]" },
@@ -198,10 +208,12 @@ export const SCREENS = [
 	},
 	{ name: "Deadlines", url: "/space/deadlines", ready: "[data-testid=deadline-open]" },
 	{ name: "Deadline", url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-when]" },
-	{ name: "Homework deadline with its two keys", url: "/space/deadline/{homeworkOpenDeadline}", ready: "[data-testid=homework-card] [data-testid=deadline-work]" },
+	{ name: "Deadline with two lessons", before: twoLessons, url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-lessons] li:nth-child(2)" },
+	{ name: "Homework deadline with its two keys", before: dropTwoLessons, url: "/space/deadline/{homeworkOpenDeadline}", ready: "[data-testid=deadline-head] [data-testid=deadline-work]" },
 	{ name: "Progress with a homework next", before: `${homeworkCoversFile}\n${homeworkTomorrow}`, url: "/space", ready: "[data-testid=next-deadline] [data-testid=deadline-work]" },
 	{ name: "Lesson with a sourced reply, an open quiz and the plan", url: "/chat/{lesson}", ready: "[data-testid=cite-list]" },
 	{ name: "Lesson with a written-answer question", url: "/chat/{written}", ready: "[data-testid=question-dock]" },
+	{ name: "Lesson with a written-answer question beside the teacher's panel", url: "/chat/{written}", ready: "[data-testid=question-dock]", setup: openTeacher, shows: "[data-testid=terminal-none] [data-testid=open-agent]" },
 	{ name: "Lesson with a plugin's page open", url: "/chat/{lesson}", ready: "[data-testid=lesson-plugin-flashcards]", setup: `document.querySelector("[data-testid=lesson-plugin-flashcards]").click()`, shows: "[data-testid=plugin-window] [data-testid=plugin-frame][data-state=ready]" },
 	{ name: "Lesson, its menu", url: "/chat/{lesson}", ready: "[data-testid=lesson-more]", setup: `document.querySelector("[data-testid=lesson-more]").click()`, shows: "[data-testid=lesson-menu][data-state=open]" },
 	{
@@ -236,7 +248,16 @@ box.dispatchEvent(new Event("input", { bubbles: true })); ${pause}`,
 		setup: `document.querySelector("[data-part-head=a]").click()`,
 		shows: "[data-part-head=a][aria-expanded=true]",
 	},
+	{ name: "Homework lesson with a problem shown as its page, on part (b)", url: "/chat/{homeworkPrinted}", ready: "[data-testid=page-piece] img", shows: "[data-testid=piece-veil]" },
+	{
+		name: "Homework lesson with a problem's page as printed",
+		url: "/chat/{homeworkPrinted}",
+		ready: "[data-testid=page-piece] img",
+		setup: `document.querySelector("[data-testid=piece-printed]").click()`,
+		shows: "[data-testid=piece-printed][aria-pressed=true]",
+	},
 	{ name: "Lesson with a problem longer than the window", url: "/chat/{longProblem}", ready: "[data-testid=open-problem]" },
+	{ name: "Lesson that opens with a problem, Your turn alone", url: "/chat/{problemFirst}", ready: ".lh-lesson-alone [data-testid=open-problem]" },
 	{ name: "Homework lesson before a problem opens", url: "/chat/{homeworkFirst}", ready: "[data-testid=next-problem-button]" },
 	{ name: "Homework lesson with fourteen problems, the first done", url: "/chat/{homeworkMany}", ready: "[data-testid=plan-fold]" },
 	{ name: "Homework with fourteen problems, unfolded", url: "/chat/{homeworkMany}", ready: "[data-testid=plan-fold]", setup: unfoldSteps, shows: "[data-testid=plan-step][data-status=done] [data-testid=problem-pick]" },
@@ -249,8 +270,16 @@ box.dispatchEvent(new Event("input", { bubbles: true })); ${pause}`,
 		setup: `document.querySelector("[data-testid=lesson-cheat-sheet]").click(); ${pause}; localStorage.removeItem("lh:sheet-dock:{lesson}")`,
 		shows: "[data-testid=sheet-dock] [data-testid=sheet-dock-studio]",
 	},
+	{
+		name: "Lesson in a space with no cheat sheet, the column open",
+		url: "/chat/{sheetless}",
+		ready: "[data-testid=next-problem-button]",
+		setup: `document.querySelector("[data-testid=lesson-cheat-sheet]").click(); ${pause}; localStorage.removeItem("lh:sheet-dock:{sheetless}")`,
+		shows: "[data-testid=sheet-dock-none]",
+	},
 	{ name: "An address that is no page", url: "/nowhere", ready: "[data-testid=not-found]" },
 	{ name: "Space's plugin tab", url: "/space/plugin/flashcards", ready: "[data-testid=plugin-frame][data-state=ready]" },
+	{ name: "Home, the strip's peek", url: "/", ready: deadlineCard, setup: peekOut, shows: peekShown },
 	{ name: "Teacher's panel with no agent", url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=terminal-none] [data-testid=open-agent]" },
 	{ name: "Teacher's panel, the other agents", url: "/", ready: deadlineCard, setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=open-agent-menu]").click()`, shows: "[data-testid=open-agent-choices][data-state=open]" },
 	{
@@ -293,7 +322,7 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Mock being taken, asking to end it", url: mockPage("{mockRunning}"), ready: "[data-testid=mock-end]", setup: `document.querySelector("[data-testid=mock-end]").click()`, shows: "[data-testid=mock-end-confirm]" },
 	{ name: "Mock paused", url: mockPage("{mockPaused}"), ready: "[data-testid=mock-paused] [data-testid=mock-resume]" },
 	{ name: "Mock graded", url: mockPage("{mockGraded}"), ready: "[data-testid=mock-results] [data-testid=mock-feedback]" },
-	{ name: "Mock graded, an answer opened", url: mockPage("{mockGraded}"), ready: "[data-testid=mock-results] details summary", setup: `document.querySelector("[data-testid=mock-results] details summary").click()`, shows: "[data-testid=mock-results] details[open]" },
+	{ name: "Mock graded, an answer opened", url: mockPage("{mockGraded}"), ready: "[data-testid=mock-results] button[aria-expanded]", setup: `document.querySelector("[data-testid=mock-results] button[aria-expanded]").click()`, shows: "[data-testid=mock-results] .lh-collapse[data-state=open]" },
 	// The two screens below leave requests waiting for an agent; the lesson that follows them ends them.
 	{ name: "Cheat sheet while no agent is on it", before: askSheet, url: sheetPage("{waitingDeadline}"), ready: "[data-testid=sheet-working]" },
 	{ name: "Mock being written", before: askMock, url: "/space/deadline/{waitingDeadline}", ready: "[data-testid=deadline-mock-continue]", setup: `document.querySelector("[data-testid=deadline-mock-continue]").click()`, shows: "[data-testid=mock-writing]" },
@@ -316,6 +345,14 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=open-agent]").click()`,
 		shows: ".lh-reading:not(:has([data-testid=work-frame-open])) [data-testid=stop-turn]",
 	},
+	// Stop is pressed at the first width; the widths after it open the lesson already stopped.
+	{
+		name: "Lesson whose first reply was stopped with nothing written",
+		url: "/chat/{pending}",
+		ready: `${turnRuns}, [data-testid=nothing-written]`,
+		setup: `document.querySelector("${turnRuns}")?.click()`,
+		shows: "[data-testid=nothing-written]",
+	},
 	// Starter keys show only while no lesson turn waits, so the waiting lesson goes first. The stand-in agent may already run.
 	{
 		name: "The agent's screen",
@@ -327,6 +364,21 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	},
 	// The longest starter key: "Get me ready for" the deadline's name.
 	{ name: "The agent's screen on a deadline", url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-when]", setup: openTeacher, shows: "[data-testid=terminal-starters] [data-testid=terminal-starter]" },
+	{
+		name: "The agent's screen with everything the teacher can do",
+		url: "/",
+		ready: deadlineCard,
+		setup: `${openTeacher}; ${whenThere("[data-testid=terminal-everything]")}; document.querySelector("[data-testid=terminal-everything]").click()`,
+		shows: "[data-testid=terminal-ideas] [data-testid=terminal-idea]",
+	},
+	// Onboarding's mark: the panel opens by itself on Home, once.
+	{
+		name: "A new learner's first look at Home",
+		before: `localStorage.setItem("lh:teacher-welcome", "1")`,
+		url: "/",
+		ready: deadlineCard,
+		shows: "[data-testid=terminal-starters] [data-testid=terminal-starter]",
+	},
 	// The stand-in teacher runs by now. The window's own page, and the column of the main window while the shell says the window is open.
 	{
 		name: "The terminal window",
@@ -342,9 +394,9 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		setup: `window.__lhPush("terminal-window", { open: true }); ${pause}; ${openTeacher}`,
 		shows: "[data-testid=teacher-panel] [data-testid=teacher-panel-put-back]",
 	},
-	{ name: "Today with no deadline", before: dropDeadlines, url: "/", ready: "[data-testid=today-empty]" },
-	{ name: "Today on a busy day", before: busyDay, url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", shows: "[data-testid=week-later]" },
-	{ name: "Today, the week unfolded", url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", setup: `document.querySelector("[data-testid=week-more]").click()`, shows: "[data-testid=week-rest][data-state=open]" },
+	{ name: "Home with no deadline", before: dropDeadlines, url: "/", ready: "[data-testid=today-empty]" },
+	{ name: "Home on a busy day", before: busyDay, url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", shows: "[data-testid=week-later]" },
+	{ name: "Home, the week unfolded", url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", setup: `document.querySelector("[data-testid=week-more]").click()`, shows: "[data-testid=week-rest][data-state=open]" },
 	{ name: "Deadlines while the top bar asks about a late one", before: lateHomework, url: "/space/deadlines", ready: "[data-testid=overdue-notice] [data-testid=overdue-notice-done]" },
 	{
 		name: "Progress with a path, all shown",
@@ -377,7 +429,7 @@ for (let tries = 0; (await shell.list()).some((t) => t.role === "teacher" && !t.
 }
 await shell.start("teacher", "claude", "7c9e6679-7425-40de-944b-e07fc1f90ae7")`,
 		url: "/",
-		ready: "[data-testid=live-pill]",
+		ready: "[data-testid=strip]",
 		setup: `if (!document.querySelector("[data-teacher-panel]")) { ${openTeacher}; ${pause}; }
 for (let tries = 0; !document.querySelector("[data-testid=teacher-panel-chats]"); tries++) {
 	if (tries > 100) throw new Error("the Chats key never showed");

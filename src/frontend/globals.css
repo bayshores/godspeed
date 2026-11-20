@@ -43,13 +43,15 @@
    at least 4.5:1. Interface and reading text are Literata, dates and
    counts DotGothic16. */
 :root {
-	/* The top bar's height: two lines in a narrow window while a page has words in it (see .lh-bar-actions). */
+	/* The top bar's height: two lines in a narrow window (see .lh-bar-top). */
 	--lh-bar-h: 3rem;
+	/* The strip down the window's right edge takes this much of every page; 0 where there is none. */
+	--lh-strip: 0px;
 	/* The widest every page's column gets, the lesson page's included, and its sides: 32px, or
-	   24px when the page's room (the window less the teacher's docked panel) is under 900. The
-	   clamp is that step at 900, so no page needs a container to measure its room. */
+	   24px when the page's room (the window less the strip and the teacher's docked panel) is
+	   under 900. The clamp is that step at 900, so no page needs a container to measure its room. */
 	--lh-page-w: 1460px;
-	--lh-page-side: clamp(24px, (100vw - var(--lh-dock-push, 0px) - 899px) * 999, 32px);
+	--lh-page-side: clamp(24px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 32px);
 	/* One spacing for every page (docs/ui-rules.md): the top bar to a page's title, the title to
 	   what is under it, the gap between cards across and down (also a tab row to the first card),
 	   a card's inset, and the room under the last card. The title steps down with the sides. */
@@ -64,7 +66,7 @@
 	--lh-reading-inset-narrow: 28px;
 	/* The longest line of a sentence or paragraph outside lesson text. */
 	--lh-measure: 75ch;
-	--lh-title: clamp(34px, (100vw - var(--lh-dock-push, 0px) - 899px) * 999, 44px);
+	--lh-title: clamp(34px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 44px);
 	color-scheme: light;
 	--radius: 2px;
 	--background: #c9c7bd;
@@ -489,9 +491,9 @@ body {
 	.lh-tab[aria-current="true"] {
 		color: var(--foreground);
 	}
-	.lh-tab[aria-current="page"],
-	.lh-tab[aria-current="true"] {
-		border-bottom-color: var(--foreground);
+	/* The lit tab's underline: one line that slides to it (lit-marker.ts). */
+	.lh-tab-line {
+		border-bottom: 2px solid var(--foreground);
 	}
 }
 
@@ -667,7 +669,8 @@ body {
 
 /* The page under everything: paper with a faint dot grid. */
 .lh-dots {
-	background-image: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
+	--lh-dots: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
+	background-image: var(--lh-dots);
 	background-size: 16px 16px;
 }
 
@@ -720,6 +723,10 @@ body {
 	.lh-lesson-window.lh-lesson-pair {
 		--lh-col: var(--lh-pair);
 		--lh-cut-r: calc(var(--lh-cut-l) + var(--lh-pair) - var(--lh-gap) - var(--lh-turn));
+	}
+	/* "Your turn" alone fits the window whole, so nothing is cut. */
+	.lh-lesson-window.lh-lesson-alone {
+		mask: none;
 	}
 }
 
@@ -1008,7 +1015,7 @@ body {
                        the shim; manual use is for clickable NON-native
                        elements (spans/divs with onClick) only)
    - .lh-lights-gutter  the top bar's traffic-light gutter: lights
-                       end at x≈68, the wordmark starts at 80px (5rem)
+                       end at x≈68, the date starts at 80px (5rem)
    ───────────────────────────────────────────────────────────────────────── */
 /* 92px = measured lights' right edge (~75pt) + the lights' own 16px
    inset from the window edge — comfortable, symmetric air.
@@ -1021,8 +1028,11 @@ body {
 .lh-desktop {
 	--lh-zoom: 1;
 }
+.lh-desktop[data-lh-platform="darwin"] {
+	--lh-lights: calc(92px / var(--lh-zoom));
+}
 .lh-desktop[data-lh-platform="darwin"] .lh-lights-gutter {
-	padding-left: calc(92px / var(--lh-zoom));
+	padding-left: var(--lh-lights);
 }
 .lh-desktop .lh-wco-gutter {
 	padding-right: 0.75rem;
@@ -1034,10 +1044,10 @@ body {
 body:has(.lh-own-bar) .lh-app-bar {
 	display: none;
 }
-/* That bar stays whole across the window while the teacher's panel pushes
-   its page aside: the panel sits under it, as under the app's bar. */
+/* That bar stays whole across the window while the strip and the teacher's
+   panel push its page aside: both sit under it, as under the app's bar. */
 .lh-own-bar {
-	margin-right: calc(-1 * var(--lh-dock-push, 0px));
+	margin-right: calc(-1 * (var(--lh-dock-push, 0px) + var(--lh-strip)));
 }
 @media (prefers-reduced-motion: no-preference) {
 	.lh-own-bar {
@@ -1045,29 +1055,40 @@ body:has(.lh-own-bar) .lh-app-bar {
 	}
 }
 
-/* A page's own words in the top bar (bar-slots.tsx). As the bar narrows,
-   the pill's words go first, then the unlit tabs' names down to a few
-   letters, and then those tabs scroll (space-tabs.tsx). While a page has
-   words here the wordmark and the clock leave below 1200, and below 1100
-   the words take a line of their own above the bar's, at its right end. */
-@media (max-width: 1199px) {
-	.lh-app-bar:has(.lh-bar-actions > *) .lh-bar-spare {
-		display: none;
-	}
+/* The date, a page's own words (bar-slots.tsx) and the clock. On one
+   line the three sit in the bar itself: the date first, the words after
+   the tabs, the clock after Menu. As the bar narrows, the unlit tabs'
+   names go down to a few letters, and then those tabs scroll
+   (space-tabs.tsx). */
+.lh-bar-top {
+	display: contents;
 }
+/* Below 1100 one line cannot hold it all, so the bar is two lines on every
+   page: these three above the tabs and Menu. No page changes the
+   bar's height. */
 @media (max-width: 1099px) {
-	:root:has(.lh-app-bar .lh-bar-actions > *) {
+	:root:has(.lh-app-bar):not(:has(.lh-own-bar)) {
 		--lh-bar-h: 6rem;
 	}
-	.lh-app-bar:has(.lh-bar-actions > *) {
+	.lh-app-bar {
 		position: relative;
 		padding-top: 3rem;
 	}
-	.lh-bar-actions:not(:empty) {
+	.lh-bar-top {
 		position: absolute;
 		top: 0;
 		right: 0;
+		left: var(--lh-lights, 0px);
+		display: flex;
 		height: 3rem;
+	}
+	.lh-desktop .lh-bar-top {
+		right: 0.75rem;
+	}
+	.lh-bar-actions {
+		flex-shrink: 1;
+		min-width: 0;
+		margin-left: auto;
 	}
 }
 
@@ -1087,8 +1108,9 @@ body:has(.lh-own-bar) .lh-app-bar {
    Nothing bounces, nothing overshoots.
 
    Tokens: --lh-dur-fast (exits, presses) · --lh-dur (enters, state
-   changes) · --lh-dur-slow (larger surfaces: dialogs, view swaps) ·
-   --lh-ease-out (enters) · --lh-ease-in (exits).
+   changes) · --lh-dur-slow (larger surfaces: dialogs) · --lh-dur-page
+   (a whole page traveling, PAGE TRAVEL below) · --lh-ease-out (enters) ·
+   --lh-ease-in (exits).
 
    Enters take --lh-dur, exits --lh-dur-fast, held on screen by presence
    (usePresence, useLastWhileClosing) so nothing pops away. Anything that
@@ -1102,8 +1124,8 @@ body:has(.lh-own-bar) .lh-app-bar {
    - .lh-hang      a pop-up out of the top bar: grows down, rows after it
    - .lh-dialog    dialog panels: fade + 2% scale
    - .lh-fade      backdrops and anything that only fades
-   - .lh-rise      one-shot arrival (messages, cards, view content):
-                   fade + 4px rise (no exit)
+   - .lh-rise      one-shot arrival (messages, cards): fade + 4px rise
+                   (no exit)
    - .lh-press     pressable things that are not keys: ease the hover colors,
                    dip to 97% while pressed
    - .lh-collapse  a folding section: grid-rows 0fr ↔ 1fr (data-state)
@@ -1114,6 +1136,7 @@ body:has(.lh-own-bar) .lh-app-bar {
 	--lh-dur-fast: 110ms;
 	--lh-dur: 160ms;
 	--lh-dur-slow: 220ms;
+	--lh-dur-page: 420ms;
 	--lh-ease-out: cubic-bezier(0.2, 0, 0, 1);
 	--lh-ease-in: cubic-bezier(0.4, 0, 1, 1);
 }
@@ -1234,21 +1257,160 @@ body:has(.lh-own-bar) .lh-app-bar {
 .lh-hang[data-state="closed"] > .lh-hang-body > * {
 	animation: lh-fade-out 70ms var(--lh-ease-in) both;
 }
-/* The pill's panel: its rows are the notices. */
-.lh-hang-body > .lh-notices {
-	animation: none;
+
+/* The strip down the window's right edge (strip/strip.tsx): the teacher's
+   panel at its narrowest. It is made of the top bar and meets it square,
+   and the bar curves into it at the page's corner. Every page ends where
+   it starts (--lh-strip). Under the pointer it leans out toward the page
+   and its arrow steps that way; at rest, outside a lesson, the arrow
+   steps at the page once every few seconds. */
+:root:has(.lh-strip) {
+	--lh-strip: 28px;
 }
-.lh-hang[data-state="open"] .lh-notices > * {
-	animation: lh-row-in var(--lh-dur) var(--lh-ease-out) 50ms both;
+.lh-strip {
+	position: fixed;
+	top: var(--lh-bar-h);
+	right: 0;
+	bottom: 0;
+	z-index: 42;
+	width: var(--lh-strip);
 }
-/* The pill's new line rolls in from below. */
-.lh-pill-line {
-	animation: lh-pill-in var(--lh-dur) var(--lh-ease-out) both;
+.lh-strip::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 100%;
+	width: 14px;
+	height: 14px;
+	pointer-events: none;
+	background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--lh-bar) 14px);
 }
-@keyframes lh-pill-in {
+@media (hover: hover) {
+	.lh-strip:hover:not([data-open], [data-out]) {
+		width: calc(var(--lh-strip) + 6px);
+	}
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lh-strip {
+		transition: width var(--lh-dur-fast) var(--lh-ease-out);
+	}
+	.lh-strip-arrow[data-beckon] {
+		animation: lh-strip-beckon 4s steps(1, end) infinite;
+	}
+	.lh-strip:hover:not([data-open]) .lh-strip-arrow {
+		animation: lh-strip-step 0.72s steps(1, end) infinite;
+	}
+}
+@keyframes lh-strip-beckon {
+	82% {
+		transform: translateX(-2px);
+	}
+	88% {
+		transform: translateX(-4px);
+	}
+	94% {
+		transform: translateX(-2px);
+	}
+}
+@keyframes lh-strip-step {
+	33% {
+		transform: translateX(-2px);
+	}
+	66% {
+		transform: translateX(-4px);
+	}
+}
+
+/* The strip's peek (strip/peek-sheet.tsx): a sheet that slides out of the
+   strip's top, under the bar, with the bar and the strip curving into it.
+   Its rows arrive after it, top first. With no strip (the first steps) it
+   floats in the window's top right corner. */
+.lh-peek {
+	top: 12px;
+	right: 16px;
+}
+.lh-peek-body {
+	border-radius: 14px;
+	animation: lh-pop-in var(--lh-dur) var(--lh-ease-out) both;
+}
+.lh-peek[data-state="closed"] > .lh-peek-body {
+	animation: lh-pop-out var(--lh-dur-fast) var(--lh-ease-in) both;
+	pointer-events: none;
+}
+:root:has(.lh-strip) .lh-peek {
+	top: var(--lh-bar-h);
+	right: var(--lh-strip);
+}
+:root:has(.lh-strip) .lh-peek::before,
+:root:has(.lh-strip) .lh-peek::after {
+	content: "";
+	position: absolute;
+	width: 14px;
+	height: 14px;
+	pointer-events: none;
+	background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--lh-bar) 14px);
+	animation: lh-fade-in var(--lh-dur) var(--lh-ease-out) both;
+}
+:root:has(.lh-strip) .lh-peek::before {
+	top: 0;
+	right: 100%;
+}
+:root:has(.lh-strip) .lh-peek::after {
+	top: 100%;
+	right: 0;
+}
+:root:has(.lh-strip) .lh-peek[data-state="closed"]::before,
+:root:has(.lh-strip) .lh-peek[data-state="closed"]::after {
+	animation: lh-fade-out var(--lh-dur-fast) var(--lh-ease-in) both;
+}
+:root:has(.lh-strip) .lh-peek-body {
+	border-radius: 0 0 0 14px;
+	box-shadow: none;
+	animation: lh-side-in var(--lh-dur-slow) var(--lh-ease-out) both;
+}
+:root:has(.lh-strip) .lh-peek[data-state="closed"] > .lh-peek-body {
+	animation: lh-side-out var(--lh-dur-fast) var(--lh-ease-in) both;
+}
+.lh-peek[data-state="open"] .lh-peek-rows > *,
+.lh-peek[data-state="open"] .lh-notices > * {
+	animation: lh-side-row-in var(--lh-dur) var(--lh-ease-out) 50ms both;
+}
+.lh-peek[data-state="open"] .lh-peek-rows > :nth-child(2) {
+	animation-delay: 78ms;
+}
+.lh-peek[data-state="open"] .lh-peek-rows > :nth-child(3) {
+	animation-delay: 106ms;
+}
+.lh-peek[data-state="open"] .lh-peek-rows > :nth-child(n + 4) {
+	animation-delay: 134ms;
+}
+/* The teacher's docked panel slides out of the strip the same way. */
+.lh-dock > .lh-hang-body {
+	animation-name: lh-side-in;
+}
+.lh-dock[data-state="closed"] > .lh-hang-body {
+	animation-name: lh-side-out;
+}
+@keyframes lh-side-in {
+	from {
+		clip-path: inset(0 0 0 100%);
+	}
+	to {
+		clip-path: inset(0);
+	}
+}
+@keyframes lh-side-out {
+	from {
+		clip-path: inset(0);
+	}
+	to {
+		clip-path: inset(0 0 0 100%);
+	}
+}
+@keyframes lh-side-row-in {
 	from {
 		opacity: 0;
-		transform: translateY(9px);
+		transform: translateX(8px);
 	}
 }
 @keyframes lh-hang-in {
@@ -1382,7 +1544,107 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	min-height: 0;
 }
 
+/* A page's own words in the top bar (bar-slots.tsx) fade in with the page. */
+.lh-bar-actions > *,
+[data-testid="bar-crumb"] > * {
+	animation: lh-fade-in var(--lh-dur) var(--lh-ease-out) both;
+}
+
+/* The mark of the lit one of a row of tabs (lit-marker.ts): one box under
+   the tabs, moved to the lit one. It slides only when another tab lights. */
+.lh-lit-marker {
+	position: absolute;
+	z-index: -1;
+	pointer-events: none;
+}
+.lh-lit-marker[data-slide] {
+	transition: var(--lh-dur-slow) var(--lh-ease-out);
+	transition-property: left, top, width, height;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   PAGE TRAVEL (components/travel/travel.tsx). The one large move: the pages are
+   sheets lying side by side, and a page change travels from one to the next.
+   A still copy of the old page (.lh-travel-old) leaves while the new page
+   (.lh-travel-page) arrives. data-way, set only while they travel:
+   - right, left   the pages lie side by side in the order of their tabs,
+                   a strip of bare background between them
+   - up            a deeper page (a lesson) is laid on top from the bottom
+                   edge; the page under it stays still
+   - down          that sheet is taken off again
+   Reduced motion: nothing travels, the new page is just there. */
+.lh-travel {
+	position: relative;
+	height: 100%;
+}
+.lh-travel-page {
+	height: 100%;
+}
+.lh-travel-old {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+.lh-travel:not([data-way]) > .lh-travel-old {
+	display: none;
+}
+/* Clipped, not hidden: a field that takes focus as its page arrives must not scroll the traveling pages to itself. */
+.lh-travel[data-way] {
+	overflow: hidden;
+	overflow: clip;
+}
+/* The copy is a picture: nothing in it plays its own motion again. */
+.lh-travel-old *,
+.lh-travel-old *::before,
+.lh-travel-old *::after {
+	animation: none !important;
+	transition: none !important;
+}
+@keyframes lh-travel-leave {
+	to {
+		transform: var(--lh-travel-to);
+	}
+}
+@keyframes lh-travel-arrive {
+	from {
+		transform: var(--lh-travel-from);
+	}
+}
+.lh-travel[data-way="right"] {
+	--lh-travel-to: translateX(calc(-100% - 40px));
+	--lh-travel-from: translateX(calc(100% + 40px));
+}
+.lh-travel[data-way="left"] {
+	--lh-travel-to: translateX(calc(100% + 40px));
+	--lh-travel-from: translateX(calc(-100% - 40px));
+}
+.lh-travel[data-way="up"] {
+	--lh-travel-from: translateY(100%);
+}
+.lh-travel[data-way="down"] {
+	--lh-travel-to: translateY(100%);
+}
+.lh-travel:is([data-way="right"], [data-way="left"], [data-way="down"]) > .lh-travel-old {
+	animation: lh-travel-leave var(--lh-dur-page) var(--lh-ease-out) both;
+}
+.lh-travel:is([data-way="right"], [data-way="left"], [data-way="up"]) > .lh-travel-page {
+	animation: lh-travel-arrive var(--lh-dur-page) var(--lh-ease-out) both;
+}
+/* The sheet on top hides the page under it: it carries the page background. */
+.lh-travel[data-way="up"] > .lh-travel-page,
+.lh-travel[data-way="down"] > .lh-travel-old {
+	z-index: 1;
+	background-color: var(--background);
+	background-image: var(--lh-dots);
+	background-size: 16px 16px;
+}
+.lh-travel[data-way="up"] > .lh-travel-page {
+	position: relative;
+}
+
 @media (prefers-reduced-motion: reduce) {
+	.lh-bar-actions > *,
+	[data-testid="bar-crumb"] > *,
 	.lh-pop,
 	.lh-dialog,
 	.lh-fade,
@@ -1392,8 +1654,11 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	.lh-hang::after,
 	.lh-hang-body,
 	.lh-hang-body > *,
+	.lh-peek::before,
+	.lh-peek::after,
+	.lh-peek-body,
+	.lh-peek-rows > *,
 	.lh-notices > *,
-	.lh-pill-line,
 	.lh-sheet-wrap::before {
 		animation: none !important;
 	}
@@ -1404,7 +1669,8 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 		color: var(--muted-foreground) !important;
 	}
 	.lh-press,
-	.lh-collapse {
+	.lh-collapse,
+	.lh-lit-marker {
 		transition-duration: 0ms !important;
 	}
 	.lh-press:active:not(:disabled) {

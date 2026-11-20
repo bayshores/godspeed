@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { LoadingBox, useWaited } from "@/frontend/components/loading";
 import { useNavigate } from "react-router";
 import { DEFAULT_TEACHER_NAME, hasProblems, planDays } from "@/shared/core";
 import { spaceColorVar } from "@/frontend/components/space-color";
@@ -13,6 +14,10 @@ import { jsonInit, send } from "@/frontend/lib/api";
 import { useTeacher } from "@/frontend/components/teacher/teacher-provider";
 import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import { LoadFailed } from "@/frontend/components/load-failed";
+import { LessonCard } from "@/frontend/components/overview/lesson-card";
+import { LessonMenuLayer } from "@/frontend/components/overview/lesson-menu-layer";
+import { lessonsFor } from "@/frontend/components/overview/lesson-record-model";
+import { useLessonActions } from "@/frontend/components/overview/use-lesson-actions";
 import { useProgress } from "@/frontend/components/use-progress";
 import { JobFrame } from "@/frontend/components/work/job-frame";
 import { AboutSheet } from "./about-sheet";
@@ -27,12 +32,13 @@ import { useDeadlineMocks } from "./use-deadline-mocks";
 import { useDeadlineRequest } from "./use-deadline-request";
 
 /**
- * A deadline's page, opened from its row on Today, the space's Deadlines
+ * A deadline's page, opened from its row on Home, the space's Deadlines
  * tab or its Progress tab; the bar's tabs lead back. The page makes
- * the deadline's space the active one (Today lists every space);
+ * the deadline's space the active one (Home lists every space);
  * switching space afterwards goes to that space. Study works on today's
  * topics (all its topics once every one is strong). A test or interview
- * also has its mocks.
+ * also has its mocks. A deadline with two lessons or more lists them: with
+ * one, Study already opens it.
  */
 export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlineId: string }) {
 	const navigate = useNavigate();
@@ -49,6 +55,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 	const [editing, setEditing] = useState(false);
 
 	const current = data && data.spaceId === spaceId ? data : null;
+	const waited = useWaited(current !== null && nowMs !== null);
 	const deadline = current?.deadlines.find((d) => d.id === deadlineId) ?? null;
 	const saved = record?.deadlines?.find((d) => d.id === deadlineId) ?? null;
 	const material = useMemo(
@@ -80,6 +87,8 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 		[saved, save],
 	);
 	const plan = useMemo(() => (current && deadline ? planDays(current.today, deadline.date, deadline.topics) : []), [current, deadline]);
+	const lessonActions = useLessonActions(current?.lessons ?? null, spaceId);
+	const lessons = useMemo(() => lessonsFor(lessonActions.shown ?? [], deadlineId), [lessonActions.shown, deadlineId]);
 
 	const { studyDeadline, workOnHomework } = lesson;
 	const assignmentId = saved?.assignmentFileId;
@@ -126,9 +135,11 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 							material={material}
 							plan={plan}
 							nowMs={nowMs}
-							busy={lesson.busy}
+							waited={waited}
+							busyOn={lesson.busyOn}
 							startError={lesson.error ?? saveError}
 							onStart={onStart}
+							onWork={() => void workOnHomework(deadline)}
 							onEdit={() => setEditing(true)}
 							source={saved?.source}
 							teacherName={teacherName}
@@ -159,6 +170,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 									/>
 								)
 							}
+							lessons={lessons.length > 1 && <LessonCard title="Lessons" name="deadline" lessons={lessons} deadlines={current.deadlines} actions={lessonActions} />}
 							homework={
 								hasProblems(deadline.kind) && (
 									<HomeworkCard
@@ -166,11 +178,7 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 										problems={saved?.problems ?? []}
 										files={record?.files ?? []}
 										assignmentId={assignmentId}
-										busy={lesson.busy}
-										error={lesson.error ?? saveError}
 										saving={saving}
-										onStudy={onStart}
-										onWork={() => void workOnHomework(deadline)}
 										onPickAssignment={(id) => void save({ assignmentFileId: id })}
 										onOpenAssignment={openAssignment}
 										onMarkDone={(done) => void save({ done })}
@@ -182,13 +190,14 @@ export function DeadlinePage({ spaceId, deadlineId }: { spaceId: string; deadlin
 						<LoadFailed message="Couldn't load this deadline." onRetry={refresh} />
 					) : (
 						// Plain boxes until the space's progress arrives, so nothing jumps.
-						<div className="flex flex-col gap-(--lh-head-gap)" aria-hidden>
-							<div className="h-[120px] w-full bg-panel" />
-							<div className="h-[320px] w-full bg-panel" />
+						<div className="flex flex-col gap-(--lh-head-gap)">
+							<div className="h-[120px] w-full bg-panel" aria-hidden />
+							<LoadingBox className="h-[320px] bg-panel" />
 						</div>
 					)}
 				</div>
 				<DeadlineDialog mode={editMode} onClose={() => setEditing(false)} onRemoved={() => navigate("/space/deadlines")} />
+				<LessonMenuLayer actions={lessonActions} />
 			</div>
 		</JobFrame>
 	);

@@ -45,7 +45,7 @@ const draft = (over: Partial<AttachmentDraft> = {}): AttachmentDraft => ({
 
 function composer(over: { attachments?: AttachmentDraft; busy?: boolean; turn?: BoxTurn } = {}) {
 	const attachments = over.attachments ?? draft();
-	const view = lessonBox({ busy: over.busy ?? false, hasText: false, hasFiles: attachments.files.length > 0, turn: over.turn ?? { kind: "problem", picked: false } });
+	const view = lessonBox({ teacher: "Teacher", busy: over.busy ?? false, hasText: false, hasFiles: attachments.files.length > 0, turn: over.turn ?? { kind: "problem", picked: false } });
 	return renderToStaticMarkup(<LessonBox view={view} value="" onChange={() => {}} onAct={() => {}} onFocus={() => {}} attachments={attachments} boxRef={null} />);
 }
 
@@ -74,7 +74,7 @@ describe("the lesson box's waiting files", () => {
 		assert.match(html, /data-testid="attachment-error"[^>]*>Can&#x27;t use HEIC photos yet\. Export as JPG\.</);
 	});
 
-	it("while the teacher writes, a problem's work waits and Send stays off", () => {
+	it("while the teacher writes, files wait and Send stays off: a line that steers carries none", () => {
 		assert.match(composer({ busy: true }), /data-testid="composer-send"[^>]*disabled/);
 	});
 });
@@ -214,9 +214,14 @@ describe("the learner's message with files", () => {
 			const esc = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 			Object.defineProperty(esc, "key", { value: "Escape" });
 			await act(async () => void document.dispatchEvent(esc));
+			assert.equal(overlay()!.getAttribute("data-state"), "closed", "Esc starts the fade-out with the picture still there");
+			assert.ok(overlay()!.querySelector("img"), "the picture holds through the fade");
+			await act(() => new Promise((r) => setTimeout(r, 160)));
 			assert.ok(overlay() === null, "Esc closes");
 			await act(async () => thumb().click());
+			assert.equal(overlay()!.getAttribute("data-state"), "open");
 			await act(async () => (overlay() as HTMLElement).click());
+			await act(() => new Promise((r) => setTimeout(r, 160)));
 			assert.ok(overlay() === null, "a click closes");
 			await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="message-pdf"]')!.click());
 			assert.deepEqual(opened, ["/data/chats/chat_1/abc-Week 3 notes.pdf"]);

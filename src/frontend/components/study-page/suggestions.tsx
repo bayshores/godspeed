@@ -1,11 +1,14 @@
 import { memo, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { FileCoverage, TopicProgress } from "@/shared/core";
+import { Key } from "@/frontend/components/ui/key";
 import { InlineMath } from "@/frontend/components/overview/inline-math";
+import { StepBlocks } from "@/frontend/components/overview/lesson-rows";
 import { displayName, lessonHref } from "@/frontend/components/overview/overview-model";
+import { Pane } from "@/frontend/components/ui/pane";
 import { suggestionKey, suggestionLine, type Suggestion } from "./suggestions-model";
 
-const ACTION = "lh-btn shrink-0 text-[15px]";
+const ACTION = "shrink-0 text-[15px]";
 
 /**
  * "Suggested for <space>": Continue (the newest unfinished lesson, Open), Next up
@@ -16,7 +19,7 @@ const ACTION = "lh-btn shrink-0 text-[15px]";
 export const SuggestionList = memo(function SuggestionList({
 	spaceLabel: label,
 	suggestions,
-	busy,
+	busyOn,
 	onStudyFile,
 	onStudyTopic,
 	onStudyPath,
@@ -24,35 +27,35 @@ export const SuggestionList = memo(function SuggestionList({
 	/** The space's name; null = no space. */
 	spaceLabel: string | null;
 	suggestions: readonly Suggestion[];
-	busy: boolean;
+	busyOn: string | null;
 	onStudyFile: (file: FileCoverage) => void;
 	onStudyTopic: (topic: TopicProgress) => void;
 	onStudyPath: (topicId: string) => void;
 }) {
 	if (suggestions.length === 0) return null;
 	return (
-		<section data-testid="home-suggestions" className="lh-rise flex w-full flex-col gap-3">
+		<Pane data-testid="home-suggestions" className="lh-card lh-rise">
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">{label ? `Suggested for ${label}` : "Suggested"}</h2>
 			</div>
-			<ul className="flex w-full flex-col">
+			<ul className="flex w-full flex-col gap-4">
 				{suggestions.map((s) => (
-					<SuggestionRow key={suggestionKey(s)} suggestion={s} busy={busy} onStudyFile={onStudyFile} onStudyTopic={onStudyTopic} onStudyPath={onStudyPath} />
+					<SuggestionRow key={suggestionKey(s)} suggestion={s} busyOn={busyOn} onStudyFile={onStudyFile} onStudyTopic={onStudyTopic} onStudyPath={onStudyPath} />
 				))}
 			</ul>
-		</section>
+		</Pane>
 	);
 });
 
 const SuggestionRow = memo(function SuggestionRow({
 	suggestion: s,
-	busy,
+	busyOn,
 	onStudyFile,
 	onStudyTopic,
 	onStudyPath,
 }: {
 	suggestion: Suggestion;
-	busy: boolean;
+	busyOn: string | null;
 	onStudyFile: (file: FileCoverage) => void;
 	onStudyTopic: (topic: TopicProgress) => void;
 	onStudyPath: (topicId: string) => void;
@@ -62,40 +65,43 @@ const SuggestionRow = memo(function SuggestionRow({
 	if (s.kind === "continue") {
 		title = s.lesson.title;
 		action = (
-			<Link to={lessonHref(s.lesson.chatId)} data-testid="home-continue" className={ACTION}>
+			<Link to={lessonHref(s.lesson.chatId)} data-testid="home-continue" className={`lh-btn ${ACTION}`}>
 				Open
 			</Link>
 		);
 	} else if (s.kind === "next-up") {
 		title = displayName(s.file.name);
 		action = (
-			<button type="button" data-testid="home-study-file" disabled={busy} onClick={() => onStudyFile(s.file)} className={ACTION}>
+			<Key data-testid="home-study-file" busy={busyOn === s.file.name} disabled={busyOn !== null} onClick={() => onStudyFile(s.file)} className={ACTION}>
 				Study
-			</button>
+			</Key>
 		);
 	} else if (s.kind === "path") {
 		const topicId = s.topic.id;
 		title = s.topic.name;
 		action = (
-			<button type="button" data-testid="home-study-path" disabled={busy} onClick={() => onStudyPath(topicId)} className={ACTION}>
+			<Key data-testid="home-study-path" busy={busyOn === topicId} disabled={busyOn !== null} onClick={() => onStudyPath(topicId)} className={ACTION}>
 				Study
-			</button>
+			</Key>
 		);
 	} else {
 		title = s.topic.name;
 		action = (
-			<button type="button" data-testid="home-study-topic" disabled={busy} onClick={() => onStudyTopic(s.topic)} className={ACTION}>
+			<Key data-testid="home-study-topic" busy={busyOn === s.topic.id} disabled={busyOn !== null} onClick={() => onStudyTopic(s.topic)} className={ACTION}>
 				Study
-			</button>
+			</Key>
 		);
 	}
 	return (
-		<li data-testid={`home-suggestion-${s.kind}`} className="flex w-full items-center gap-3.5 px-1 py-[13px]">
-			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+		<li data-testid={`home-suggestion-${s.kind}`} className="flex w-full items-center gap-3.5">
+			<span className="flex min-w-0 flex-1 flex-col gap-1">
 				<span className="truncate text-[17px] leading-tight text-ink">
 					<InlineMath text={title} />
 				</span>
-				<span className="truncate text-base text-ink-2">{suggestionLine(s)}</span>
+				<span className="flex min-w-0 items-center gap-2.5 text-base text-ink-2">
+					{s.kind === "continue" && s.lesson.step && <StepBlocks done={s.lesson.step.done} total={s.lesson.step.total} />}
+					<span className="truncate">{suggestionLine(s)}</span>
+				</span>
 			</span>
 			{action}
 		</li>

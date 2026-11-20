@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clockText, goLabel, hasLessonsWithNoSpace, plusName, selectedTab, spaceMenuDescription } from "../../src/frontend/components/top-bar/top-bar-model.ts";
+import { clockText, dateText, goLabel, hasLessonsWithNoSpace, plusName, selectedTab, spaceMenuDescription } from "../../src/frontend/components/top-bar/top-bar-model.ts";
 import type { AgentAction } from "../../src/shared/core/events.ts";
 
 describe("the clock", () => {
@@ -14,13 +14,20 @@ describe("the clock", () => {
 	});
 });
 
+describe("the date", () => {
+	it("is month, day, year, each short number padded", () => {
+		assert.equal(dateText(new Date(2026, 10, 19)), "11/19/2026");
+		assert.equal(dateText(new Date(2027, 0, 5)), "01/05/2027");
+	});
+});
+
 describe("the lit tab", () => {
 	const spaces = [
 		{ id: "c21", closed: false },
 		{ id: "c29", closed: false },
 		{ id: "old", closed: true },
 	];
-	it("Today on the first page", () => {
+	it("Home on the first page", () => {
 		assert.equal(selectedTab("/", "c21", spaces), "today");
 		assert.equal(selectedTab("/", "old", spaces), "today", "even with a closed space in the window");
 	});
@@ -63,7 +70,7 @@ describe("the + list", () => {
 	});
 });
 
-describe("the pill's Go to key", () => {
+describe("the strip's Go to key", () => {
 	const offer: AgentAction = { id: "a1", at: "2026-11-01T10:00:00.000Z", agent: "Claude Code", label: "Reading 06_Counting.pdf", spaceId: "c21", target: null, page: "/space/files" };
 	it("nothing to offer, no key", () => {
 		assert.equal(goLabel({ following: false, offer: null, held: false }), null);

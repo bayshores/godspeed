@@ -30,9 +30,10 @@
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { PRACTICE_CONCLUDE_TOOL, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
+import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
 import { answeredCallIds, interruptedQuestions, sideHeldQuestions } from "./native-scans.ts";
 import { problemInputForConclude } from "./practice-problem.ts";
+import { problemPieceOf } from "./problem-piece.ts";
 import { activeCompactionOf } from "./compaction.ts";
 import { isQuestionTool, type AppPosed } from "./pending.ts";
 import { dismissedAnswer } from "./question-grading.ts";
@@ -175,8 +176,6 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// was summarized away. Everything before it stays visible to the
 	// user (full history is never hidden); only the MODEL's context jumps.
 	const compaction = activeCompactionOf(messages);
-	// The lesson works an assignment: its go-ahead line says so.
-	const homework = messages.some((m) => (m as { customType?: string }).customType === "homework-context");
 
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
@@ -206,7 +205,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "custom") {
-			projectMarker(m as LhMarkerMessage, out, homework);
+			projectMarker(m as LhMarkerMessage, out);
 			continue;
 		}
 
@@ -332,7 +331,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 function openerParts(opener: ShownOpener): LhViewPart[] {
 	const question: LhViewPart = {
 		type: "tool-quiz",
-		toolCallId: `opener_${opener.topicDoneCallId}`,
+		toolCallId: openerQuestionId(opener.topicDoneCallId),
 		input: opener.quiz,
 		state: "input-available",
 		appPosed: { kind: "opener", ref: opener.topicDoneCallId } satisfies AppPosed,
@@ -343,6 +342,11 @@ function openerParts(opener: ShownOpener): LhViewPart[] {
 		question.output = opener.answer.answer ?? { ...dismissedAnswer("quiz", String(opener.quiz.question ?? "")), answeredAt };
 	}
 	return [...(opener.lead ? [{ type: "text", id: openerLeadId(opener.topicDoneCallId), text: opener.lead, state: "done" }] : []), question];
+}
+
+/** The question part id of a shown opener. */
+export function openerQuestionId(topicDoneCallId: string): string {
+	return `opener_${topicDoneCallId}`;
 }
 
 /** The text part id of a shown opener's lead. */
@@ -429,8 +433,8 @@ export function reuseUnchangedMessages(
 
 /** The dock-owned tools: question tools (client-owned results — the dock
  *  mounts on the dangling call) and the practice pose (its ack is FINAL —
- *  details: null, never replaced — and the card + dock read the call's
- *  input; the placeholder must never flip the part to output-available).
+ *  details: null, or the piece it is printed as — and the card + dock read the call's
+ *  input; a bare placeholder must never flip the part to output-available).
  *  PRACTICE: problem joins the placeholder fork; conclude is
  *  a NORMAL tool part (its result acks with no payload, details null —
  *  but the ConcludeCard reads the call's input, and output-available with
@@ -464,7 +468,7 @@ function toolPartOf(
 			part.state = "output-error";
 			part.rawInput = block.arguments;
 			part.errorText = exec.errorText ?? "The tool call failed.";
-		} else if (isQuestion) {
+		} else if (isQuestion && !(block.name === PRACTICE_PROBLEM_TOOL && problemPieceOf(exec.output))) {
 			// The clean "Question posed" placeholder is IGNORED —
 			// question tools are client-owned; the dock mounts on the clean
 			// end, the answer arrives as a real toolResult.
@@ -515,7 +519,7 @@ function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage):
 }
 
 /** A marker's projected message (handoff, steers and the like). */
-function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[], homework: boolean): void {
+function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 	switch (marker.customType) {
 		case "graph-context": {
 			// The session's map context: user-side —
@@ -593,18 +597,11 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[], homework: 
 			});
 			return;
 		}
-		case "practice-next": {
-			// The learner's explicit move-on signal: a compact
-			// centered system line — the mono-caps chrome register, not prose.
-			// The model reads the marker's content; the transcript never shows
-			// it (the label is chrome, single-sourced in the renderer).
-			out.push({
-				id: marker.id,
-				role: "user",
-				parts: [{ type: "data-practice-next", id: `pn_${marker.id}`, data: { homework, number: (marker.details as { number?: string } | undefined)?.number ?? null } }],
-			});
+		case "practice-next":
+			// The learner's go-ahead. Nothing is drawn for it: the part marks
+			// where the teacher's reply to it starts.
+			out.push({ id: marker.id, role: "user", parts: [{ type: "data-practice-next", id: `pn_${marker.id}` }] });
 			return;
-		}
 		case "teach-me":
 			// Kept from 0.6.74's Teach me this button: his ask, read as his line.
 			out.push({ id: marker.id, role: "user", parts: [{ type: "text", text: "Teach me this" }] });

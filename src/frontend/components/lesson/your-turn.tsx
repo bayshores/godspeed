@@ -1,16 +1,19 @@
-import { useRef, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { useEnterSubmits } from "@/frontend/components/enter-submits";
 import { QuestionDock, type QuestionDockProps, type QuestionHandle } from "@/frontend/components/question-dock";
-import { DEFAULT_TEACHER_NAME, DONT_KNOW, type DockSelection, type findPendingToolCall, type ProblemChoices, type QuestionAnswerData, type QuestionFormDraft } from "@/shared/core";
+import { DEFAULT_TEACHER_NAME, DONT_KNOW, type DockSelection, type findPendingToolCall, type ProblemChoices, type ProblemPieceText, type QuestionAnswerData, type QuestionFormDraft } from "@/shared/core";
+import { useSettings } from "@/frontend/components/settings-context";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { cn } from "@/frontend/lib/utils";
 import type { AttachmentDraft } from "./attachment-tray";
 import { LessonBox } from "./lesson-box";
-import { HELP_LINES, lessonBox, questionTurn, type BoxAction, type BoxView } from "./lesson-box-model";
+import { HELP_LINES, lessonBox, lessonIdeas, questionTurn, type BoxAction, type BoxView } from "./lesson-box-model";
 import { OpenProblemPane, type ProblemPicks } from "./open-problem-pane";
 import { ProblemFile, type ProblemFileRef } from "./problem-file";
 import { TurnScroll } from "./turn-scroll";
-import type { NextAction, TurnNext } from "./turn-next-model";
+import { TurnSwap } from "./turn-swap";
+import { AnsweredTurn } from "./answered-turn";
+import type { NextAction, TurnShown } from "./turn-next-model";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
 
@@ -25,7 +28,7 @@ export interface YourTurnProps {
 	reviewRefused: boolean;
 	/** The open problem, with its line ("Problem 2", practice only) and, for
 	 *  homework, the part the learner is on and the file it is from. */
-	problem: { toolCallId: string; statement: string; choices: ProblemChoices | null; line: string | null; part: string | null; file: ProblemFileRef | null } | null;
+	problem: { toolCallId: string; statement: string; piece: ProblemPieceText | null; choices: ProblemChoices | null; line: string | null; part: string | null; file: ProblemFileRef | null } | null;
 	/** What is picked among the open problem's choices. */
 	problemPicked: DockSelection;
 	onPickProblem: (picked: DockSelection) => void;
@@ -33,16 +36,18 @@ export interface YourTurnProps {
 	onDiscardProblem: () => void;
 	/** The answer box, for the problem row to bring him back to his work. */
 	boxRef: RefObject<{ focus(): void } | null>;
-	/** With nothing to answer: what is next and its key, dimmed with no key while the teacher writes. */
-	next: TurnNext & { dim: boolean };
+	/** With nothing to answer: what is next and its key, or what stays while the teacher writes. */
+	shown: TurnShown;
+	/** Changes when what waits changes: the part above the box swaps then. */
+	swapKey: string;
 	onNext: (action: NextAction) => void;
 	busy: boolean;
 	/** The answer box's text. */
 	value: string;
 	onChange: (v: string) => void;
-	/** Sends the problem's work in the box. */
+	/** Sends what the box holds to the teacher: a question, or a problem's work. */
 	onSend: () => void;
-	/** Sends a "Stuck?" key's words, as a line typed in the teacher's terminal. */
+	/** Sends a "Stuck?" key's words, as a line typed in the box. */
 	onHelpLine: (line: string) => void;
 	attachments: AttachmentDraft;
 	/** The waiting question, for the lesson to read what is picked so far. */
@@ -54,31 +59,32 @@ export interface YourTurnProps {
 }
 
 const HELP_KEY = "lh-btn lh-btn-small";
+const NO_SWITCHES: Readonly<Record<string, boolean>> = {};
 
-const EXIT: Record<BoxView["exit"], { label: string; testId: string }> = {
+const EXIT: Record<NonNullable<BoxView["exit"]>, { label: string; testId: string }> = {
 	skip: { label: "Skip question", testId: "skip-question" },
 	discard: { label: "Discard problem", testId: "discard-problem" },
 };
 
 /**
  * YOUR TURN, the sheet beside the lesson's text (or under it), there for the
- * whole lesson once it has started (turnPlace). It holds one of:
- * - a check waiting behind "Check your understanding" (the learner reads
- *   first and can note thoughts in the box);
- * - a waiting question (QuestionDock) and the answer box;
- * - the open problem, worked on in the box;
- * - the next state: what is next and the one key that goes on (turnNext),
- *   dimmed with no key while the teacher writes;
+ * whole lesson once it has started (turnDrawn). Above its box it holds one of:
+ * - a waiting question (QuestionDock);
+ * - the open problem;
+ * - the next state: what is next and the one key that goes on (turnNext);
+ * - while the teacher writes with nothing waiting, the question just
+ *   answered (AnsweredTurn) or the last next line, dimmed (turnShown);
  * Its title is the problem's number when one is open ("Problem 3"), with the
- * way out of that state at the title row's end. Its foot row holds the
- * "Stuck?" keys, which ask for help in one click. Talking to the teacher
- * happens in its terminal. Beside the lesson text only the question or
- * problem shrinks to fit the window, scrolling in its own box (LessonScroll).
+ * way out of that state at the title row's end. The box at its foot is
+ * there in every state and stays still while the rest swaps: the learner
+ * answers in it, works in it and asks the teacher in it (lessonBox). Under
+ * it one row of keys sends a line in one click: "Stuck?" with a question
+ * or a problem waiting, "Try asking" with nothing waiting. Beside the lesson text
+ * only the question or problem shrinks to fit the window, scrolling in its
+ * own box (LessonScroll).
  */
 export function YourTurn({
 	pending,
-	revealPending,
-	onReveal,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
 	onSubmitAnswer,
@@ -89,7 +95,8 @@ export function YourTurn({
 	onPickProblem,
 	onDiscardProblem,
 	boxRef,
-	next,
+	shown,
+	swapKey,
 	onNext,
 	busy,
 	value,
@@ -100,64 +107,70 @@ export function YourTurn({
 	questionRef,
 	stuck,
 	error,
-}: YourTurnProps & {
-	/** The waiting question is a check still behind "Check your understanding". */
-	revealPending: boolean;
-	onReveal: () => void;
-}) {
+}: YourTurnProps) {
 	// Whether the question above the box has an answer picked.
 	const [picked, setPicked] = useState(false);
+	// The open problem's page in the theme's ink, or on white as its file prints it.
+	const [printed, setPrinted] = useState(false);
+	// The problem whose page did not load: its words show, so there is no page to turn white.
+	const [pieceFailed, setPieceFailed] = useState<string | null>(null);
 	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 
-	const turn = revealPending ? ({ kind: "read-first" } as const) : pending ? questionTurn(pending.tool, pending.input, picked, pending.appPosed?.kind) : problem ? ({ kind: "problem", picked: problemPicked.selected.size > 0 } as const) : null;
-	const view = turn && lessonBox({ busy, hasText: value.trim().length > 0, hasFiles: attachments.files.length > 0, turn });
+	const next = !pending && !problem && shown.kind === "next" ? shown : null;
+	const nextKey = next?.next.key ?? null;
+	const turn = pending
+		? questionTurn(pending.tool, pending.input, picked, pending.appPosed?.kind)
+		: problem
+			? ({ kind: "problem", picked: problemPicked.selected.size > 0 } as const)
+			: ({ kind: "ask", nextKey: nextKey !== null } as const);
+	const view = lessonBox({ teacher, busy, hasText: value.trim().length > 0, hasFiles: attachments.files.length > 0, turn });
+	// Nothing waits: the foot row offers what any lesson can be asked for.
+	const ideas = lessonIdeas(useSettings().record?.agent?.tools ?? NO_SWITCHES);
 
 	const act = (action: BoxAction) => {
 		if (action === "send") onSend();
-		else if (action === "submit") questionRef.current?.submit();
-		else onReveal();
+		else questionRef.current?.submit();
 	};
-	// Enter away from the box presses the main button, unless that would
-	// send what is typed; with nothing to answer it presses the next key.
-	const nextKey = !pending && !problem ? next.key : null;
+	const canAct = (action: BoxAction) => view.keys.some((k) => k.action === action && !k.disabled);
+	// Enter away from the box submits the answer, never sends what is
+	// typed; with nothing to answer it presses the next key.
 	useEnterSubmits(() => {
-		if (view) {
-			if (view.button.action !== "send" && !view.button.disabled) act(view.button.action);
-		} else if (nextKey) onNext(nextKey.action);
+		if (canAct("submit")) act("submit");
+		else if (nextKey) onNext(nextKey.action);
 	});
 
-	const picks: ProblemPicks | null =
-		problem?.choices && view
-			? { choices: problem.choices, picked: problemPicked, onPick: onPickProblem, onLeaveRows: () => boxRef.current?.focus(), onEnter: view.button.action === "send" && !view.button.disabled ? onSend : null }
-			: null;
+	const picks: ProblemPicks | null = problem?.choices
+		? { choices: problem.choices, picked: problemPicked, onPick: onPickProblem, onLeaveRows: () => boxRef.current?.focus(), onEnter: canAct("send") ? onSend : null }
+		: null;
 
-	const help = view?.help;
-	const exit = view && EXIT[view.exit];
-	const onExit = view?.exit === "skip" ? onSkipQuestion : onDiscardProblem;
+	const exit = view.exit && EXIT[view.exit];
+	const fileShown = pending ? null : (problem?.file ?? null);
+	const onExit = view.exit === "skip" ? onSkipQuestion : onDiscardProblem;
 	const fromEarlier = pending?.appPosed?.kind === "review";
 	const title = fromEarlier ? "From earlier" : !pending && problem?.line ? problem.line : "Your turn";
 
-	const mode = revealPending
-		? `reveal:${pending?.toolCallId}`
-		: pending
-			? `question:${pending.toolCallId}`
-			: problem
-				? `practice:${problem.toolCallId}`
-				: "next";
-	// The opening state appears still; later states rise in.
-	const initialModeRef = useRef(mode);
+	const mode = pending ? "question" : problem ? "practice" : shown.kind === "answered" ? "answered" : "next";
 
 	return (
 		// The lesson text's inset, so both sheets share their edges.
-		<div data-testid="your-turn" data-mode={mode.split(":")[0]} className="lh-reading flex min-h-0 flex-1 flex-col gap-7">
+		<div data-testid="your-turn" data-mode={mode} className="lh-reading flex min-h-0 flex-1 flex-col gap-7">
+			<TurnSwap swapKey={swapKey}>
 			<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
 				<h2 className="text-[28px] leading-tight text-ink">{title}</h2>
-				{!pending && problem?.file && <ProblemFile file={problem.file} />}
-				{exit && (
-					<button type="button" data-testid={exit.testId} onClick={onExit} className="lh-btn lh-btn-small lh-btn-quiet ml-auto">
-						{exit.label}
-					</button>
-				)}
+				{/* The keys stay on the title's line while they fit: a file's name shortens before a key drops under the title. */}
+				<div data-testid="turn-keys" className={cn("flex flex-1 basis-0 items-center justify-end gap-x-2 empty:hidden", fileShown ? "min-w-[min(100%,19rem)]" : "min-w-fit")}>
+					{fileShown && <ProblemFile file={fileShown} />}
+					{!pending && problem?.piece && pieceFailed !== problem.toolCallId && (
+						<button type="button" data-testid="piece-printed" aria-pressed={printed} onClick={() => setPrinted((on) => !on)} className={cn("lh-btn lh-btn-small", printed ? "lh-btn-main" : "lh-btn-quiet")}>
+							As printed
+						</button>
+					)}
+					{exit && (
+						<button type="button" data-testid={exit.testId} onClick={onExit} className="lh-btn lh-btn-small lh-btn-quiet">
+							{exit.label}
+						</button>
+					)}
+				</div>
 			</div>
 
 			{reviewRefused && (
@@ -166,8 +179,8 @@ export function YourTurn({
 				</p>
 			)}
 
-			<TurnScroll key={mode} className={mode === initialModeRef.current ? undefined : "lh-rise"}>
-				{pending && !revealPending && (
+			<TurnScroll>
+				{pending && (
 					<QuestionDock
 						ref={questionRef}
 						toolName={pending.tool as QuestionDockProps["toolName"]}
@@ -182,12 +195,13 @@ export function YourTurn({
 						busy={busy && !fromEarlier}
 					/>
 				)}
-				{!pending && problem && <OpenProblemPane statement={problem.statement} part={problem.part} picks={picks} />}
-				{!pending && !problem && (next.line || nextKey) && (
+				{!pending && problem && <OpenProblemPane statement={problem.statement} piece={problem.piece} printed={printed} onPieceFail={() => setPieceFailed(problem.toolCallId)} part={problem.part} picks={picks} />}
+				{!pending && !problem && shown.kind === "answered" && <AnsweredTurn answer={shown.answered.answer} />}
+				{next && (next.next.line || nextKey) && (
 					<div data-testid="turn-next" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-						{next.line && (
+						{next.next.line && (
 							<p data-testid="turn-next-line" className={cn("text-[18px] leading-[28px]", next.dim ? "text-ink-2" : "text-ink")}>
-								{next.line}
+								{next.next.line}
 							</p>
 						)}
 						{nextKey && (
@@ -198,6 +212,7 @@ export function YourTurn({
 					</div>
 				)}
 			</TurnScroll>
+			</TurnSwap>
 
 			{stuck && (
 				<div data-testid="turn-stuck" className="flex flex-col items-start gap-2.5 bg-highlight px-3.5 py-3 text-base text-ink">
@@ -218,23 +233,32 @@ export function YourTurn({
 				</div>
 			)}
 
-			{view && <LessonBox view={view} value={value} onChange={onChange} onAct={act} onFocus={() => questionRef.current?.fold()} attachments={attachments} boxRef={boxRef} />}
-			{help && (
-				<div data-testid="turn-foot" className="flex flex-wrap items-center gap-2.5">
-					<HelpKeys help={help} questionRef={questionRef} onHelpLine={onHelpLine} />
+			<LessonBox view={view} value={value} onChange={onChange} onAct={act} onFocus={() => questionRef.current?.fold()} attachments={attachments} boxRef={boxRef} />
+			{(view.help || turn.kind === "ask") && (
+				// Keys that wrap line up under the first key, not under the label.
+				<div data-testid="turn-foot" className="flex items-baseline gap-2.5">
+					<span className="mr-1 shrink-0 text-base text-ink-2">{view.help ? "Stuck?" : "Try asking"}</span>
+					<div className="flex min-w-0 flex-wrap items-center gap-2.5">
+						{view.help ? (
+							<HelpKeys help={view.help} questionRef={questionRef} onHelpLine={onHelpLine} />
+						) : (
+							ideas.map((line) => (
+								<button key={line} type="button" data-testid="lesson-idea" onClick={() => onHelpLine(line)} className={HELP_KEY}>
+									{line}
+								</button>
+							))
+						)}
+					</div>
 				</div>
 			)}
 		</div>
 	);
 }
 
-/** "Stuck?" and its three keys. */
+/** The three "Stuck?" keys. */
 function HelpKeys({ help, questionRef, onHelpLine }: { help: NonNullable<BoxView["help"]>; questionRef: RefObject<QuestionHandle | null>; onHelpLine: (line: string) => void }) {
 	return (
 		<>
-			<span className="mr-1 shrink-0 text-base text-ink-2">
-				Stuck?
-			</span>
 			<button
 				type="button"
 				data-testid="help-dont-know"
