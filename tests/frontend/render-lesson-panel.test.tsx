@@ -18,7 +18,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { YourTurn } from "../../src/frontend/components/lesson/your-turn.tsx";
 import { TurnSheet } from "../../src/frontend/components/lesson/turn-sheet.tsx";
-import type { NextAction, TurnNext } from "../../src/frontend/components/lesson/turn-next-model.ts";
+import { TurnPlaceContext, type TurnPlace } from "../../src/frontend/components/lesson/turn-place.ts";
+import type { NextAction, TurnNext, TurnNotes } from "../../src/frontend/components/lesson/turn-next-model.ts";
 import { LessonScroll } from "../../src/frontend/components/lesson/lesson-scroll.tsx";
 import type { QuestionHandle } from "../../src/frontend/components/question-dock.tsx";
 import { practiceProgress } from "../../src/frontend/components/lesson/practice-progress.ts";
@@ -68,7 +69,7 @@ const problem = { toolCallId: "p1", statement: "Find E[N].", piece: null, choice
 const NO_NEXT = { kind: "next", next: { line: null, key: null }, dim: false } as const;
 const atStop: TurnNext = { line: "Cross-validation is next.", key: { label: "Continue", action: "keep-going" } };
 const between: TurnNext = { line: null, key: { label: "Next problem", action: "next" } };
-const shown = (next: TurnNext, dim = false) => ({ kind: "next" as const, next, dim });
+const shown = (next: TurnNext, dim = false) => ({ next, dim });
 
 const marco: TeacherApi = {
 	name: "marco",
@@ -78,6 +79,9 @@ const marco: TeacherApi = {
 	panelStarts: false,
 	setPanelOpen: () => {},
 	showTerminal: () => {},
+	canAsk: false,
+	ask: () => {},
+	asking: null,
 	recent: [],
 	doing: null,
 	setLesson: () => {},
@@ -110,6 +114,7 @@ function turnProps(over: Partial<TurnProps> = {}): TurnProps {
 		problemPicked: emptyDockSelection(),
 		onPickProblem: () => {},
 		onDiscardProblem: () => {},
+		kept: null,
 		shown: NO_NEXT,
 		swapKey: "",
 		onNext: () => {},
@@ -123,6 +128,8 @@ function turnProps(over: Partial<TurnProps> = {}): TurnProps {
 		boxRef: { current: null },
 		stuck: null,
 		error: null,
+		onAnswerAsk: () => {},
+		askError: null,
 		...over,
 	};
 }
@@ -157,7 +164,7 @@ describe("Your turn in each state", () => {
 			const out = html({ busy, shown: shown(atStop) });
 			assert.match(out, /data-mode="next"/);
 			assert.match(out, /<h2[^>]*>Your turn<\/h2>[\s\S]*data-testid="turn-next"[\s\S]*data-testid="turn-next-line" class="[^"]*text-ink"[^>]*>Cross-validation is next\.<[\s\S]*data-testid="next-problem-button"/);
-			assert.match(out, /data-testid="next-problem-button" data-action="keep-going" class="lh-btn lh-btn-main ml-auto">Continue</);
+			assert.match(out, /data-testid="next-problem-button" data-action="keep-going" class="lh-btn lh-btn-main ml-auto shrink-0">Continue</);
 			assert.equal(out.split("lh-btn-main").length - 1, 1, "one bright key");
 			assert.match(out, /data-testid="turn-next"[\s\S]*data-testid="composer"[\s\S]*data-testid="composer-send"[^>]*disabled[^>]*>Ask Teacher</);
 			assert.doesNotMatch(out, /skip-question|discard-problem|stop-turn|Stop here|Keep going/);
@@ -181,9 +188,67 @@ describe("Your turn in each state", () => {
 		assert.deepEqual(pressed, ["keep-going", "next", "next"]);
 	});
 
+	it("under the text with nothing to answer, pinned or in the page: no head, the key that goes on at the end of the Try asking keys, and the box alone while the teacher works", () => {
+		for (const place of ["pinned", "under"] as const) {
+			const there = (n: React.ReactNode) => <TurnPlaceContext.Provider value={place}>{n}</TurnPlaceContext.Provider>;
+			const out = html({ shown: shown(atStop) }, there);
+			assert.match(out, /data-testid="your-turn"[^>]*class="[^"]*lh-turn-quiet/);
+			assert.doesNotMatch(out, /<h2/);
+			assert.match(out, /turn-next-line[^>]*>Cross-validation is next\.<\/p><\/div>[\s\S]*data-testid="composer"[\s\S]*data-testid="turn-foot"[\s\S]*Try asking[\s\S]*Quiz me<\/button><\/div><button[^>]*data-testid="next-problem-button"[^>]*>Continue</);
+			const busy = html({ busy: true, shown: shown({ line: "Cross-validation is next.", key: null }, true) }, there);
+			assert.match(busy, /data-testid="turn-swap"[^>]*class="[^"]*hidden[^"]*"><\/div>/);
+			assert.match(busy, /data-testid="composer"/);
+			assert.doesNotMatch(busy, /turn-next|turn-foot|<h2/);
+			for (const over of [{ pending: quiz }, { problem }]) {
+				const asked = html(over, there);
+				assert.match(asked, /<h2/, "a question or a problem keeps its head");
+				assert.doesNotMatch(asked, /lh-turn-quiet/);
+			}
+		}
+	});
+
 	it("the last topic: one line and Done for today", () => {
 		const out = html({ shown: shown({ line: "That was the last topic.", key: { label: "Done for today", action: "done-for-today" } }) });
 		assert.match(out, />That was the last topic\.<[\s\S]*data-action="done-for-today"[^>]*>Done for today</);
+	});
+
+	it("the last topic with notes: the pages and whether they are saved, no empty band before the box", () => {
+		const page = (topicId: string, saving: boolean) => ({ topicId, name: "Stars and bars", recall: null, color: "#888", kind: "godspeed" as const, path: saving ? null : "A/B.md", saving });
+		const end = (notes: TurnNotes) => shown({ line: "That was the last topic.", key: { label: "Done for today", action: "done-for-today" }, notes });
+		const saving = html({ shown: end({ pages: [page("t1", false), page("t2", true)], saved: "Saving to Obsidian", ask: null }) });
+		assert.equal(saving.split('data-testid="note-page"').length - 1, 2);
+		assert.match(saving, /data-saving/);
+		assert.match(saving, /data-testid="notes-saved"[^>]*>Saving to Obsidian</);
+		assert.match(html({ shown: end({ pages: [page("t1", false)], saved: "Saved to Obsidian", ask: null }) }), />Saved to Obsidian</);
+		const pinned = html({ shown: end({ pages: [page("t1", false)], saved: "Saved to Obsidian", ask: null }) }, (n) => <TurnPlaceContext.Provider value="pinned">{n}</TurnPlaceContext.Provider>);
+		assert.match(pinned, /note-page/);
+		assert.match(pinned, /overflow-x-auto/, "the sheet is short, so its pages keep one row that scrolls sideways");
+		assert.match(saving, /overflow-x-auto/, "on the right page too");
+		assert.match(pinned, />Saved to Obsidian</);
+	});
+
+	it("a My words ask: the ask is the line under the My words head, Done for today, Skip and Save are in the box and the limit is kept", async () => {
+		const ask = { topicId: "t1", name: "Stars and bars", maxLength: 10 };
+		const asking = shown({ line: "Explain stars and bars in your own words.", key: { label: "Done for today", action: "done-for-today" }, notes: { pages: [], saved: null, ask } });
+		const out = html({ shown: asking });
+		assert.match(out, /<h2[^>]*>My words<\/h2>[\s\S]*Explain stars and bars in your own words\./);
+		assert.match(out, /data-testid="words-leave"[^>]*>Done for today</);
+		assert.doesNotMatch(out, /next-problem-button/, "Done for today only in the box");
+		assert.match(out, /One or two sentences/);
+		assert.match(out, /data-testid="words-skip"[^>]*>Skip</);
+		assert.match(out, /data-testid="words-save"[^>]*disabled[^>]*>Save</);
+		const answers: unknown[] = [];
+		const onAnswerAsk = (topicId: string, reply: unknown) => answers.push([topicId, reply]);
+		const nexts: NextAction[] = [];
+		await mounted(turn({ shown: asking, value: "Halve it.", onAnswerAsk, onNext: (a: NextAction) => nexts.push(a) }), async (host) => {
+			await click(host, "words-save");
+			await click(host, "words-skip");
+			await click(host, "words-leave");
+		});
+		assert.deepEqual(answers, [["t1", { words: "Halve it." }], ["t1", { skip: true }]]);
+		assert.deepEqual(nexts, ["done-for-today"]);
+		assert.match(html({ shown: asking, value: "x".repeat(14) }), /Shorten it by 4 characters\./);
+		assert.match(html({ shown: asking, value: "x".repeat(14) }), /data-testid="words-save"[^>]*disabled/);
 	});
 
 	it("while the teacher writes: the next line dimmed, with no key", () => {
@@ -205,13 +270,17 @@ describe("Your turn in each state", () => {
 		const opener = { ...quiz, input: { ...quizInput, type: "predict" }, appPosed: { kind: "opener" as const, ref: "t1" } };
 		const out = html({ pending: opener, busy: true });
 		assert.match(out, /data-testid="skip-question"[^>]*>Skip question</);
-		assert.doesNotMatch(out, /question-kind|Prediction/, "no small label over the question");
+		assert.match(out, /<h2[^>]*>Prediction</, "the title says what waits");
+		assert.doesNotMatch(out, /question-kind/, "no small label over the question");
 	});
 
-	it("a question from earlier is titled so", () => {
+	it("the title says what waits: a question's kind, or that it is from earlier", () => {
 		const fromEarlier = { ...quiz, appPosed: { kind: "review" as const, ref: { chatId: "c_old", toolCallId: "rv1" } } };
 		assert.match(html({ pending: fromEarlier }), /<h2[^>]*>From earlier</);
-		assert.match(html({ pending: quiz }), /<h2[^>]*>Your turn</);
+		assert.match(html({ pending: quiz }), /<h2[^>]*>Quiz</);
+		assert.match(html({ pending: { ...quiz, input: { ...quizInput, type: "predict" } } }), /<h2[^>]*>Prediction</);
+		assert.match(html({ pending: written }), /<h2[^>]*>Question</);
+		assert.match(html({}), /<h2[^>]*>Your turn</, "with nothing asked");
 	});
 
 	it("a refused answer from earlier says so in one quiet line", () => {
@@ -442,18 +511,33 @@ describe("Your turn in each state", () => {
 		assert.match(out, /Find E\[N\]\./);
 	});
 
-	it("a homework problem's file and page sit at the end of the title line, and open the file", async () => {
+	it("a homework problem's page sits at the end of the title line and shows that page in the Document panel", async () => {
+		let shown = 0;
+		const pdf = { id: "f_hw", name: "HW6", path: "/tmp/HW6.pdf", pdf: true, pages: 4, aspect: 0.77 };
+		const file = { document: pdf, page: 2, first: true, onShow: () => void shown++ };
+		assert.match(html({ problem: { ...problem, line: null, part: "b", file } }), /<h2[^>]*>Your turn<\/h2><div data-testid="turn-keys"[^>]*><button[^>]*data-testid="lesson-assignment"[^>]*title="Page 2"/);
+		assert.doesNotMatch(html({ pending: quiz, problem: { ...problem, file } }), /lesson-assignment/, "not over a question asked while it is open");
+		assert.match(html({ problem: { ...problem, file: { ...file, document: { ...pdf, name: "HW6 key" }, first: false } } }), /title="HW6 key, page 2"/, "another file is named");
+		assert.doesNotMatch(html({ problem: { ...problem, file: { ...file, page: undefined } } }), /lesson-assignment/, "no page, no key");
+		await mounted(turn({ problem: { ...problem, file } }), async (host) => {
+			assert.equal(host.querySelector('[data-testid="lesson-assignment"]')!.textContent, "Page 2");
+			await click(host, "lesson-assignment");
+		});
+		assert.equal(shown, 1);
+	});
+
+	it("a homework problem in a file that is not a PDF names it, and the desktop shows it in its folder", async () => {
+		const notes = { id: "f_hw", name: "HW6 notes", path: "/tmp/HW6 notes.docx", pdf: false };
+		const file = { document: notes, page: 2, first: true, onShow: () => assert.fail("no panel for it") };
+		assert.doesNotMatch(html({ problem: { ...problem, file } }), /lesson-assignment/, "nothing on the web");
 		const opened: string[] = [];
-		(window as unknown as { lh: unknown }).lh = { openPath: async (path: string) => void opened.push(path), showInFolder: async () => {} };
+		(window as unknown as { lh: unknown }).lh = { showInFolder: async (path: string) => void opened.push(path) };
 		try {
-			const file = { name: "HW6.pdf", path: "/tmp/HW6.pdf", page: 2 };
-			assert.match(html({ problem: { ...problem, line: null, part: "b", file } }), /<h2[^>]*>Your turn<\/h2><div data-testid="turn-keys"[^>]*><button[^>]*data-testid="lesson-assignment"[^>]*title="HW6.pdf, page 2"/);
-			assert.doesNotMatch(html({ pending: quiz, problem: { ...problem, file } }), /lesson-assignment/, "not over a question asked while it is open");
 			await mounted(turn({ problem: { ...problem, file } }), async (host) => {
-				assert.equal(host.querySelector('[data-testid="lesson-assignment"]')!.textContent, "HW6.pdf, page 2");
+				assert.equal(host.querySelector('[data-testid="lesson-assignment"]')!.textContent, "HW6 notes");
 				await click(host, "lesson-assignment");
 			});
-			assert.deepEqual(opened, ["/tmp/HW6.pdf"]);
+			assert.deepEqual(opened, ["/tmp/HW6 notes.docx"]);
 		} finally {
 			delete (window as unknown as { lh?: unknown }).lh;
 		}
@@ -510,7 +594,7 @@ describe("Your turn in each state", () => {
 	});
 
 	it("Skip question and Discard problem are the way out of each state, at the end of the title row", async () => {
-		const skip = /<h2[^>]*>Your turn<\/h2><div data-testid="turn-keys"[^>]*><button[^>]*data-testid="skip-question"[^>]*>Skip question<\/button><\/div><\/div>[\s\S]*data-testid="composer"/;
+		const skip = /<h2[^>]*>(Quiz|Code|Question)<\/h2><div data-testid="turn-keys"[^>]*><button[^>]*data-testid="skip-question"[^>]*>Skip question<\/button><\/div><\/div>[\s\S]*data-testid="composer"/;
 		assert.match(html({ pending: quiz }), skip);
 		assert.match(html({ pending: { tool: "write_code", toolCallId: "w1", input: { question: "Write add.", language: "python" } } }), skip);
 		assert.match(html({ pending: written }), skip);
@@ -785,9 +869,7 @@ describe("saved drafts", () => {
 
 describe("the turn sheet", () => {
 	type SheetProps = React.ComponentProps<typeof TurnSheet>;
-	const column = ({ next = { line: null, key: null }, answered = null, ...over }: Partial<SheetProps> = {}) => (
-		<TurnSheet {...turnProps(over)} spaceId={undefined} {...over} next={next} answered={answered} />
-	);
+	const column = ({ next = { line: null, key: null }, ...over }: Partial<SheetProps> = {}) => <TurnSheet {...turnProps(over)} spaceId={undefined} {...over} next={next} />;
 	const swap = (host: HTMLElement) => host.querySelector('[data-testid="turn-swap"]')!;
 	// The old contents' exit (--lh-dur-fast) plays out.
 	const exitPlays = () => act(() => new Promise((done) => setTimeout(done, 150)));
@@ -812,6 +894,19 @@ describe("the turn sheet", () => {
 			assert.match(swap(host).className, /lh-rise/);
 			assert.ok(host.querySelector('[data-testid="question-dock"]') === null);
 			assert.equal(host.querySelector('[data-testid="next-problem-button"]')!.textContent, "Next problem");
+		});
+	});
+
+	it("a key that changes while the sheet is first drawn, the page finding out it is pinned, swaps at once", async () => {
+		function FoundPinned() {
+			const [pinned, setPinned] = React.useState(false);
+			React.useLayoutEffect(() => setPinned(true), []);
+			return <TurnPlaceContext.Provider value={pinned ? "pinned" : "under"}>{turn({ busy: true })}</TurnPlaceContext.Provider>;
+		}
+		await mounted(<FoundPinned />, async (host) => {
+			assert.equal(swap(host).getAttribute("data-state"), "open");
+			assert.doesNotMatch(swap(host).className, /lh-rise|lh-fade/, "nothing fades or rises as the lesson opens");
+			assert.match(swap(host).className, /hidden/, "pinned while the teacher works, it holds nothing");
 		});
 	});
 
@@ -845,15 +940,17 @@ describe("the turn sheet", () => {
 		});
 	});
 
-	const pickedVenus = { toolCallId: "q1", answer: buildAnswer(quizQD, { values: ["Venus"] }) };
+	const keptQuestion = (answer: QuestionAnswerData) => ({ kind: "question" as const, toolCallId: "q1", answer });
+	const pickedVenus = keptQuestion(buildAnswer(quizQD, { values: ["Venus"] }));
 	const optionRows = (host: HTMLElement) => [...host.querySelectorAll('[data-testid="answered-turn-option"]')];
 
-	it("while the teacher writes after an answer, the question stays dimmed with the pick and its verdict, until the next thing swaps in", async () => {
+	it("after an answer the question is kept, dimmed with the pick and its verdict, until the next thing swaps in", async () => {
 		await mounted(named(column({ pending: quiz })), async (host, show) => {
-			await show(named(column({ busy: true, next: null, answered: pickedVenus })));
+			await show(named(column({ busy: true, next: null, kept: pickedVenus })));
 			await exitPlays();
 			const pane = host.querySelector('[data-testid="answered-turn"]')!;
-			assert.equal(host.querySelector('[data-testid="your-turn"]')!.getAttribute("data-mode"), "answered");
+			assert.equal(host.querySelector('[data-testid="your-turn"]')!.getAttribute("data-mode"), "kept");
+			assert.match(host.querySelector("h2")!.textContent!, /Quiz/, "titled as the question was");
 			assert.ok(pane.hasAttribute("inert"), "nothing in it can be pressed");
 			assert.match(pane.textContent!, /Which planet is closest to the sun\?/);
 			const picked = optionRows(host).filter((r) => r.hasAttribute("data-picked"));
@@ -863,7 +960,7 @@ describe("the turn sheet", () => {
 			assert.equal(host.querySelector('[data-testid="composer-send"]')!.textContent, "Ask marco", "the box stays, to ask");
 			assert.match(host.querySelector('[data-testid="turn-foot"]')!.textContent!, /^Try asking/, "no Stuck? keys with nothing to answer");
 			assert.ok(host.querySelector('[data-testid="turn-next"]') === null);
-			await show(named(column({ pending: { ...quiz, toolCallId: "q2" }, answered: pickedVenus })));
+			await show(named(column({ pending: { ...quiz, toolCallId: "q2" } })));
 			assert.equal(swap(host).getAttribute("data-state"), "closed", "the next question swaps in with the fade");
 			await exitPlays();
 			assert.ok(host.querySelector('[data-testid="answered-turn"]') === null);
@@ -871,36 +968,61 @@ describe("the turn sheet", () => {
 		});
 	});
 
-	it("once the reply lands with nothing waiting, the next state takes over", async () => {
-		await mounted(named(column({ busy: true, next: null, answered: pickedVenus })), async (host, show) => {
-			await show(named(column({ next: between, answered: pickedVenus })));
+	it("once the reply lands, the key that goes on joins the kept question with no swap; the next state alone follows when it goes", async () => {
+		await mounted(named(column({ busy: true, next: null, kept: pickedVenus })), async (host, show) => {
+			const pane = host.querySelector('[data-testid="answered-turn"]')!;
+			await show(named(column({ next: atStop, kept: pickedVenus })));
+			assert.equal(swap(host).getAttribute("data-state"), "open", "nothing fades");
+			assert.equal(host.querySelector('[data-testid="answered-turn"]'), pane);
+			assert.equal(host.querySelector('[data-testid="turn-next-line"]')!.textContent, "Cross-validation is next.");
+			assert.equal(host.querySelector('[data-testid="next-problem-button"]')!.textContent, "Continue");
+			assert.ok(!host.querySelector('.lh-turn-scroll')!.contains(host.querySelector('[data-testid="turn-next"]')), "the key stays in sight under a long task");
+			await show(named(column({ next: between })));
 			await exitPlays();
 			assert.ok(host.querySelector('[data-testid="answered-turn"]') === null);
 			assert.equal(host.querySelector('[data-testid="next-problem-button"]')!.textContent, "Next problem");
 		});
 	});
 
+	it("a problem that closes is kept where it stood, dimmed and not pressable, with no way out and no swap", async () => {
+		const keptProblem = { kind: "problem" as const, toolCallId: problem.toolCallId, statement: problem.statement, piece: null, line: problem.line, discarded: false };
+		await mounted(named(column({ problem })), async (host, show) => {
+			const statement = host.querySelector('[data-testid="open-problem"]')!;
+			await show(named(column({ busy: true, next: null, kept: keptProblem })));
+			assert.equal(swap(host).getAttribute("data-state"), "open", "the same problem, so nothing fades");
+			assert.equal(host.querySelector('[data-testid="open-problem"]'), statement, "its statement is not drawn anew");
+			assert.ok(host.querySelector('[data-testid="kept-problem"]')!.hasAttribute("inert"));
+			assert.match(host.querySelector("h2")!.textContent!, /Practice, problem 2/);
+			assert.ok(host.querySelector('[data-testid="discard-problem"]') === null);
+			assert.ok(host.querySelector('[data-testid="kept-problem-discarded"]') === null);
+			assert.match(host.querySelector('[data-testid="turn-foot"]')!.textContent!, /^Try asking/, "no Stuck? keys once it is closed");
+			await show(named(column({ next: between, kept: { ...keptProblem, discarded: true } })));
+			assert.equal(host.querySelector('[data-testid="kept-problem-discarded"]')!.textContent, "Discarded");
+			assert.equal(host.querySelector('[data-testid="next-problem-button"]')!.textContent, "Next problem");
+		});
+	});
+
 	it("a skipped question says Skipped instead of a pick; I don't know is its verdict alone", () => {
-		const skipped = renderToStaticMarkup(named(column({ busy: true, next: null, answered: { toolCallId: "q1", answer: { ...dismissedAnswer("quiz", quizInput.question), answeredAt: "2026-11-19T10:00:00Z" } } })));
+		const skipped = renderToStaticMarkup(named(column({ busy: true, next: null, kept: keptQuestion({ ...dismissedAnswer("quiz", quizInput.question), answeredAt: "2026-11-19T10:00:00Z" }) })));
 		assert.match(skipped, /data-testid="answered-turn-skipped"[^>]*>Skipped</);
 		assert.doesNotMatch(skipped, /answered-turn-option|answer-result/);
-		const unsure = renderToStaticMarkup(named(column({ busy: true, next: null, answered: { toolCallId: "q1", answer: buildAnswer(quizQD, { dontKnow: true }) } })));
+		const unsure = renderToStaticMarkup(named(column({ busy: true, next: null, kept: keptQuestion(buildAnswer(quizQD, { dontKnow: true })) })));
 		assert.match(unsure, /data-testid="answer-result"[^>]*>Didn(?:'|&#x27;)t know</);
 		assert.doesNotMatch(unsure, /answered-turn-option|answered-turn-skipped/);
 	});
 
 	it("a right pick reads Right; a prediction shows the pick with no verdict", () => {
-		const right = renderToStaticMarkup(named(column({ busy: true, next: null, answered: { toolCallId: "q1", answer: buildAnswer(quizQD, { values: ["Mercury"] }) } })));
+		const right = renderToStaticMarkup(named(column({ busy: true, next: null, kept: keptQuestion(buildAnswer(quizQD, { values: ["Mercury"] })) })));
 		assert.match(right, /data-picked="true"[\s\S]*?Mercury[\s\S]*?data-testid="answer-result"[^>]*>Right</);
-		const guess = renderToStaticMarkup(named(column({ busy: true, next: null, answered: { toolCallId: "q1", answer: buildAnswer({ ...quizQD, questionType: "predict" }, { values: ["Venus"] }) } })));
+		const guess = renderToStaticMarkup(named(column({ busy: true, next: null, kept: keptQuestion(buildAnswer({ ...quizQD, questionType: "predict" }, { values: ["Venus"] })) })));
 		assert.match(guess, /data-picked="true"/);
 		assert.doesNotMatch(guess, /answer-result/, "a guess is never marked");
 	});
 });
 
 describe("the lesson page's pair", () => {
-	const page = (turn: React.ReactNode | null, reading: React.ReactNode | null = <div data-testid="lesson-reading" />) =>
-		renderToStaticMarkup(<LessonScroll steps={null} restKey="" busy={false} contextRef={{ current: null }} reading={reading} turn={turn} />);
+	const page = (turn: React.ReactNode | null, reading: React.ReactNode | null = <div data-testid="lesson-reading" />, open = true, place: TurnPlace = "beside") =>
+		renderToStaticMarkup(<LessonScroll steps={null} restKey="" busy={false} contextRef={{ current: null }} reading={reading} turn={turn} open={open} shutting={false} onShut={() => {}} onRest={() => {}} slim place={place} onPlace={() => {}} />);
 
 	it("draws Your turn alone, in the middle at its width in the pair, while the lesson text draws nothing", () => {
 		const alone = page(<aside data-testid="turn-sheet" />, null);
@@ -909,18 +1031,30 @@ describe("the lesson page's pair", () => {
 		assert.doesNotMatch(alone, /lesson-reading|room:grid|lh-lesson-pair/);
 	});
 
-	it("keeps Your turn beside the text for the whole lesson, and under it in a narrow room", () => {
+	it("open, Your turn is beside the text; in a narrow room it is under it", () => {
 		const started = page(<aside data-testid="turn-sheet" />);
-		assert.match(started, /data-testid="lesson-column" class="[^"]*@min-\[1280px\]\/room:grid/, "the pair stays");
+		assert.match(started, /data-testid="lesson-column" class="[^"]*@min-\[1280px\]\/room:grid/, "the pair");
+		assert.match(started, /lh-lesson-pair/);
 		assert.match(started, /class="lh-turn-fit min-w-0"[^>]*><aside data-testid="turn-sheet"/);
-		assert.doesNotMatch(started, /room:hidden/, "never hidden: the box is always there");
-		assert.doesNotMatch(page(null), /turn-sheet|@min-\[1280px\]\/room:grid/, "before the lesson starts the text is one column");
+		assert.doesNotMatch(started, /room:hidden|lh-lesson-closed/, "never hidden: the box is always there");
+	});
+
+	it("shut, the text is one page as wide as the open book's left page, from before the lesson starts", () => {
+		const shut = page(<aside data-testid="turn-sheet" />, undefined, false, "pinned");
+		assert.match(shut, /lh-lesson-closed/);
+		assert.match(shut, /data-testid="lesson-column" class="[^"]*@min-\[1280px\]\/room:max-w-none/, "the column keeps the pair's width, so the text's inset never changes");
+		assert.doesNotMatch(shut, /@min-\[1280px\]\/room:grid|lh-lesson-pair/);
+		assert.match(shut, /room:max-w-\(--lh-text\)/, "the pinned Your turn is as wide as the page");
+		const before = page(null, undefined, false, "under");
+		assert.match(before, /lh-lesson-closed/);
+		assert.doesNotMatch(before, /turn-sheet|@min-\[1280px\]\/room:grid/);
 	});
 });
 
 describe("the reading pane", () => {
 	const readingProps = (over: Partial<React.ComponentProps<typeof ReadingPane>> = {}): React.ComponentProps<typeof ReadingPane> => ({
 		spaceId: undefined,
+		stepNumbers: new Map(),
 		echo: -1,
 		messages: [],
 		phases: [],
@@ -933,6 +1067,8 @@ describe("the reading pane", () => {
 		arrivalsLive: false,
 		pageMarks: new Map(),
 		arrive: () => undefined,
+		bookTurns: false,
+		onDesk: () => {},
 		...over,
 	});
 	const pane = (over: Partial<React.ComponentProps<typeof ReadingPane>> = {}) => renderToStaticMarkup(<ReadingPane {...readingProps(over)} />);
@@ -993,7 +1129,7 @@ describe("the reading pane", () => {
 		);
 		assert.match(bubble, /data-testid="user-message"[^>]*style="[^"]*var\(--lh-space-5\)/);
 		assert.doesNotMatch(bubble, /--lh-space-3/);
-		assert.match(inSpaces(named(<TurnSheet {...turnProps()} spaceId="spc_lesson" next={null} answered={null} />)), /--lh-pale:[^"]*var\(--lh-space-5\)/);
+		assert.match(inSpaces(named(<TurnSheet {...turnProps()} spaceId="spc_lesson" next={null} />)), /--lh-pale:[^"]*var\(--lh-space-5\)/);
 		assert.doesNotMatch(pane({ messages, busy: false, status: "ready" }), /data-testid="user-message"[^>]*style=/, "a lesson with no space keeps the plain bubble");
 	});
 });

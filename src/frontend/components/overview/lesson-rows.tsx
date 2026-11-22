@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { LessonProgress } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";
-import { lessonHref } from "./overview-model";
+import { lessonHref, problemsDone } from "./overview-model";
 import { OUTCOME_BG } from "./styles";
 import type { LessonActions } from "./use-lesson-actions";
 
@@ -56,19 +56,11 @@ function MoreButton({ lesson, actions, className }: { lesson: LessonProgress; ac
 	);
 }
 
-/** The row's shell: a right-click opens the lesson menu; a failed rename says so under it. */
+/** The row's shell: lit while its menu is open; a failed rename says so under it. */
 function RowShell({ lesson, actions, itemClass, className, children }: { lesson: LessonProgress; actions: LessonActions; itemClass?: string; className: string; children: ReactNode }) {
 	return (
 		<li className={itemClass}>
-			<div
-				onContextMenu={(e) => {
-					e.preventDefault(); // the lesson menu instead of the native one
-					actions.onMenu(e.currentTarget, lesson.chatId);
-				}}
-				className={cn(ROW, className, actions.menuId === lesson.chatId && "bg-tone")}
-			>
-				{children}
-			</div>
+			<div className={cn(ROW, className, actions.menuId === lesson.chatId && "bg-tone")}>{children}</div>
 			{actions.renameFailedId === lesson.chatId && (
 				<p role="alert" data-testid="lesson-rename-failed" className="col-span-full px-3 pt-1 pb-2 text-[15px] text-ans-wrong">
 					Couldn&apos;t rename the lesson.
@@ -108,7 +100,7 @@ export function FinishedRow({ lesson: l, day, actions }: { lesson: LessonProgres
 
 /**
  * AN UNFINISHED LESSON (the side column): the title, then its steps as
- * blocks (a homework's: its deadline's problems).
+ * blocks, or its problems when it has some (a homework, a lesson on files).
  */
 export function UnfinishedRow({ lesson: l, blocks, actions }: { lesson: LessonProgress; blocks: { done: number; total: number } | null; actions: LessonActions }) {
 	return (
@@ -117,7 +109,7 @@ export function UnfinishedRow({ lesson: l, blocks, actions }: { lesson: LessonPr
 			<MoreButton lesson={l} actions={actions} className="-my-0.5" />
 			{blocks && (
 				<span className="col-span-2 flex">
-					<StepBlocks done={blocks.done} total={blocks.total} label={l.kind === "homework" ? `${blocks.done} of ${blocks.total} problems done` : `Step ${blocks.done} of ${blocks.total}`} />
+					<StepBlocks done={blocks.done} total={blocks.total} label={l.problems ? problemsDone(blocks) : `Step ${blocks.done} of ${blocks.total}`} />
 				</span>
 			)}
 		</RowShell>

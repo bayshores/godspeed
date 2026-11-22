@@ -4,7 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use gs_base::hash::sha256_text;
 use gs_base::{clock, time};
+use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::graph::graph::get_graph;
 use gs_core::session::plan_step_bar::{current_step_title, plan_position_lh};
@@ -63,6 +65,11 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	});
 	app.graph.readouts.0.lock().insert(chat_id.to_owned(), readout.clone());
 	Some(readout)
+}
+
+/// Whether the lesson's plan reached its end ("Done for today").
+pub fn lesson_ended(app: &App, chat_id: &str) -> bool {
+	lesson_readout(app, chat_id).and_then(|r| r.plan.as_ref().map(|plan| plan.contains_key("endedAt"))).unwrap_or(false)
 }
 
 /// Where a lesson's plan stands: its step bar's count (`done`, `total`), the stop it waits at
@@ -125,30 +132,94 @@ pub fn hinted_problems(app: &App, space_id: &str) -> Vec<Json> {
 		.collect()
 }
 
-/// The space's mistakes: answers given wrong and problems solved only with hints, each with the
-/// topics its facts are in (the cheat sheet's Watch out block).
-pub fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<Json>, String> {
-	let index = facts_by_message(&get_graph(graph_store_for(app, Some(space_id)).as_ref())?.nodes);
-	let topic_of: HashMap<&str, &Json> = progress["facts"].items().iter().map(|f| (f["id"].str_or_empty(), &f["topicId"])).collect();
-	let topics_of = |fact_ids: &[String]| -> Vec<Json> {
+/// Which topic each fact is in, and the facts each answer counts for.
+pub struct TopicLookup {
+	index: HashMap<String, Vec<String>>,
+	topic_of: HashMap<String, String>,
+	/// The grouped topics' ids.
+	known: HashSet<String>,
+}
+
+impl TopicLookup {
+	/// The topics the facts are in, each once.
+	fn of_facts(&self, fact_ids: &[String]) -> Vec<String> {
 		let mut seen = HashSet::new();
-		fact_ids.iter().filter_map(|id| topic_of.get(id.as_str()).and_then(|t| t.as_str())).filter(|t| !t.is_empty() && seen.insert(*t)).map(Json::from).collect()
-	};
+		fact_ids.iter().filter_map(|id| self.topic_of.get(id)).filter(|t| !t.is_empty() && seen.insert(t.as_str())).cloned().collect()
+	}
+
+	/// The grouped topics an answer counts for: its facts' topics, else its plan node when that
+	/// is a topic (as the progress derivation counts it).
+	pub fn of_answer(&self, answer: &Json) -> Vec<String> {
+		let hit: Vec<String> = self.of_facts(&facts_for_answer(answer, &self.index)).into_iter().filter(|t| self.known.contains(t)).collect();
+		self.or_node(hit, answer)
+	}
+
+	/// `topics`, or the plan node of `of` when that is a topic and `topics` is empty.
+	fn or_node(&self, topics: Vec<String>, of: &Json) -> Vec<String> {
+		match of["nodeId"].as_str().filter(|n| self.known.contains(*n)) {
+			Some(node) if topics.is_empty() => vec![node.to_owned()],
+			_ => topics,
+		}
+	}
+}
+
+/// `progress` is `progress_for` of the space.
+pub fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLookup, String> {
+	Ok(TopicLookup {
+		index: facts_by_message(&get_graph(graph_store_for(app, Some(space_id)).as_ref())?.nodes),
+		topic_of: progress["facts"].items().iter().filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["topicId"].as_str()?.to_owned()))).collect(),
+		known: progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str().map(str::to_owned)).collect(),
+	})
+}
+
+/// A mistake's id: the same each time it is read, short enough to send to the teacher.
+fn mistake_id(chat_id: &str, call_id: &str) -> String {
+	format!("m{}", &sha256_text(&format!("{chat_id}:{call_id}"))[..6])
+}
+
+/// The space's mistakes: answers given wrong and problems solved only with hints, each with an
+/// id and the topics its facts are in (the cheat sheet's Watch out block, and the vault notes).
+pub fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<Json>, String> {
+	let lookup = topic_lookup(app, space_id, progress)?;
 	let mut out = Vec::new();
 	for c in space_lessons(app, space_id) {
-		let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) else { continue };
+		let chat_id = c["id"].str_or_empty();
+		let Some(readout) = lesson_readout(app, chat_id) else { continue };
 		for a in readout.answers.iter().filter(|a| a["outcome"].as_str() == Some("wrong")) {
-			out.push(json!({ "text": a["question"], "kind": "wrong", "at": a["answeredAt"], "topicIds": topics_of(&facts_for_answer(a, &index)) }));
+			let topics = lookup.of_answer(a);
+			out.push(json!({ "id": mistake_id(chat_id, a["toolCallId"].str_or_empty()), "text": a["question"], "kind": "wrong", "at": a["answeredAt"], "topicIds": topics }));
 		}
 		for o in readout.outcomes.iter().filter(|o| o["outcome"].as_str() == Some("solvedWithHints")) {
 			let targets: Vec<String> = o["targets"].items().iter().map(|t| t.str_or_empty().to_owned()).collect();
-			out.push(json!({ "text": o["statement"], "kind": "hint", "at": o["at"], "topicIds": topics_of(&targets) }));
+			out.push(json!({ "id": mistake_id(chat_id, o["problemCallId"].str_or_empty()), "text": o["statement"], "kind": "hint", "at": o["at"], "topicIds": lookup.or_node(lookup.of_facts(&targets), o) }));
 		}
 	}
 	Ok(out)
 }
 
-/// The space's files with the source id their facts are born under.
+/// The grouped topics a lesson's answers since `since` (an ISO time) count for, each with how
+/// many answers, the most answered first.
+pub fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&str>) -> Result<Vec<(String, usize)>, String> {
+	let Some(space_id) = app.stores.chats.get_chat(chat_id).and_then(|c| c["spaceId"].as_str().map(str::to_owned)) else { return Ok(Vec::new()) };
+	let Some(readout) = lesson_readout(app, chat_id) else { return Ok(Vec::new()) };
+	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(Vec::new()) };
+	let lookup = topic_lookup(app, &space_id, &progress)?;
+	let since = since.and_then(time::parse_date);
+	let mut counts: Vec<(String, usize)> = Vec::new();
+	for answer in readout.answers.iter().filter(|a| since.is_none_or(|s| a["answeredAt"].as_str().and_then(time::parse_date).is_some_and(|at| at > s))) {
+		for topic in lookup.of_answer(answer) {
+			match counts.iter_mut().find(|(id, _)| *id == topic) {
+				Some((_, n)) => *n += 1,
+				None => counts.push((topic, 1)),
+			}
+		}
+	}
+	counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+	Ok(counts)
+}
+
+/// The space's files with the source id their facts are born under, and the problems listed for
+/// each.
 pub(super) fn progress_files(record: Option<&Json>) -> Vec<Json> {
 	let Some(record) = record else { return Vec::new() };
 	let space_id = record["id"].str_or_empty();
@@ -156,7 +227,13 @@ pub(super) fn progress_files(record: Option<&Json>) -> Vec<Json> {
 		.iter()
 		.map(|f| {
 			let source_id = f["sourceId"].as_str().map_or_else(|| source_id_for(space_id, f["id"].str_or_empty()), str::to_owned);
-			json!({ "id": f["id"], "name": f["name"], "kind": f["kind"], "sourceId": source_id })
+			let mut file = Obj::new();
+			for key in ["id", "name", "kind"] {
+				file.insert(key, f[key].clone());
+			}
+			file.insert("sourceId", source_id);
+			file.insert_present("problems", f.get("problems"));
+			Json::Obj(file)
 		})
 		.collect()
 }
@@ -199,7 +276,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 			homework_sessions.push(json!({ "chatId": c["id"], "deadlineId": c["deadlineId"], "createdAt": c["createdAt"] }));
 		}
 		let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) else { continue };
-		let mut lesson = picked(c, &["id", "title", "kind", "updatedAt", "deadlineId", "pendingQuestion", "pendingProblem"]);
+		let mut lesson = picked(c, &["id", "title", "kind", "updatedAt", "deadlineId", "fileIds", "pendingQuestion", "pendingProblem"]);
 		lesson.insert("answers", readout.answers.clone());
 		if let Some(plan) = &readout.plan {
 			lesson.insert("plan", plan.clone());
@@ -233,7 +310,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		"chains": graph.chains,
 		"topics": topics,
 		"files": progress_files(record.as_ref()),
-		"deadlines": record.as_ref().map_or_else(|| json!([]), |r| r["deadlines"].as_arr().map_or_else(|| json!([]), |d| Json::Arr(d.clone()))),
+		"deadlines": record.as_ref().map_or_else(|| json!([]), |r| with_problem_lists(r)["deadlines"].as_arr().map_or_else(|| json!([]), |d| Json::Arr(d.clone()))),
 		"lessons": lessons,
 		"deadlineSessions": deadline_sessions,
 		"homeworkSessions": homework_sessions,
@@ -312,7 +389,7 @@ pub(super) mod tests {
 		let deadline = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Onsite", "kind": "interview", "date": "2099-01-15" })).unwrap();
 		let mock = gs_core::mocks::mock::new_mock("mock_0000abcd", deadline["id"].str_or_empty(), 1.0, &json!({ "questions": 2 }), "2026-11-11T10:00:00.000Z");
 		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
-		let chat_id = app.stores.chats.create_chat("Strings", Some("study"), Some(&space_id), None).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Strings", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		// A review answer holds the lesson and reads progress while a space delete holds the space
 		// and waits for the lesson.
 		let (done_tx, done_rx) = channel();
@@ -340,7 +417,7 @@ pub(super) mod tests {
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].str_or_empty().to_owned();
 		let deadline = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm", "kind": "exam", "date": "2099-01-15" })).unwrap();
 		let deadline_id = deadline["id"].str_or_empty().to_owned();
-		let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.chats.save_tree(&chat_id, &tree()).unwrap();
 
 		assert_eq!(midterm(&app, &space_id, &deadline_id)["continueStudy"].get("inTopic"), None, "nothing asked yet");
@@ -386,7 +463,7 @@ pub(super) mod tests {
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].str_or_empty().to_owned();
 		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm", "kind": "exam", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
-		let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
 		assert_eq!(midterm(&app, &space_id, &deadline_id)["continueStudy"], json!({ "chatId": chat_id }), "no plan yet: reopened, nothing to count");
 		app.stores.chats.save_tree(&chat_id, &tree()).unwrap();
 		assert_eq!(midterm(&app, &space_id, &deadline_id)["continueStudy"], json!({ "chatId": chat_id, "done": 0, "total": 3 }));
@@ -397,7 +474,7 @@ pub(super) mod tests {
 		let root = scratch_dir("progress-lesson-plan");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].str_or_empty().to_owned();
-		let chat_id = app.stores.chats.create_chat("Regularization", Some("study"), Some(&space_id), None).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Regularization", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.chats.save_tree(&chat_id, &tree()).unwrap();
 		let row = |app: &App| progress_for(app, space_id.as_str(), None).unwrap().unwrap()["lessons"].items().iter().find(|l| l["chatId"].as_str() == Some(chat_id.as_str())).unwrap().clone();
 
@@ -418,14 +495,14 @@ pub(super) mod tests {
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
 		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
-		let homework = app.stores.chats.create_chat("HW6", Some("homework"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned();
+		let homework = app.stores.chats.create_chat("HW6", Some("homework"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
 		let d = midterm(&app, &space_id, &deadline_id);
 		assert_eq!(d.get("continueStudy"), None, "Study would reopen the homework");
 		assert_eq!(d["continueHomework"], json!(homework));
 		app.stores.chats.save_messages(&homework, &ended("c1", "reg")).unwrap();
 		assert_eq!(midterm(&app, &space_id, &deadline_id).get("studyEndedToday"), None, "homework is not studying");
 
-		let study = app.stores.chats.create_chat("Study for HW6", Some("study"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned();
+		let study = app.stores.chats.create_chat("Study for HW6", Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
 		let d = midterm(&app, &space_id, &deadline_id);
 		assert_eq!(d["continueStudy"]["chatId"], json!(study));
 		assert_eq!(d["continueHomework"], json!(homework));
@@ -440,7 +517,7 @@ pub(super) mod tests {
 		let lesson = |title: &str| {
 			// Each lesson's time is its own clock tick.
 			clock::advance(5);
-			app.stores.chats.create_chat(title, Some("study"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned()
+			app.stores.chats.create_chat(title, Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned()
 		};
 		let (study, practice) = (lesson("Study for Midterm"), lesson("Practice test"));
 		assert_eq!(midterm(&app, &space_id, &deadline_id)["continueStudy"]["chatId"], json!(practice), "the practice test, made and worked in last");
@@ -456,7 +533,7 @@ pub(super) mod tests {
 		let root = scratch_dir("progress-practice-solved");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
-		let chat_id = app.stores.chats.create_chat("Recurrences", Some("practice"), Some(&space_id), None).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Recurrences", Some("practice"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let row = |app: &App| progress_for(app, space_id.as_str(), None).unwrap().unwrap()["lessons"].items()[0].clone();
 		assert_eq!(row(&app)["unfinished"], json!(true), "nothing done yet");
 		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "n_rec")).unwrap();

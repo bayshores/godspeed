@@ -10,11 +10,12 @@ use axum::ServiceExt;
 use axum::extract::Request;
 use axum::serve::ListenerExt;
 use gs_base::config::Paths;
-use gs_base::tasks::detach;
+use gs_base::tasks::{self, detach};
 use gs_base::{clock, shutdown};
 use gs_server::{data_lock, http};
 use gs_services::App;
 use gs_services::app::deadline_reminder::start_deadline_reminders;
+use gs_services::app::menu_bar_countdown::start_menu_bar_countdown;
 use gs_services::app::teacher_nudge::start_teacher_nudges;
 use gs_shell_rpc::{ShellLink, ToShell};
 use tower::Layer;
@@ -25,6 +26,7 @@ const FORCE_EXIT_MS: u64 = 2000;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+	tasks::set_runtime();
 	if let Err(err) = clock::init_from_env() {
 		eprintln!("{err}");
 		return ExitCode::FAILURE;
@@ -71,6 +73,7 @@ async fn main() -> ExitCode {
 	gs_services::spaces::upgrade_old_preps(&app);
 	gs_services::mocks::mocks::ask_waiting_mocks(&app);
 	start_deadline_reminders(&app);
+	start_menu_bar_countdown(&app);
 	start_teacher_nudges(&app);
 	let router = http::server(app, &access);
 	let service = axum::middleware::from_fn_with_state(access, http::front).layer(router);
@@ -103,9 +106,12 @@ fn listen_for_terminals(app: &App, shell: &ShellLink) {
 fn watch_for_stop(shell: Option<ShellLink>) {
 	detach("shutdown", stop_on_signal());
 	if let Some(shell) = shell {
+		// What the shell's messages set off starts its tasks on the stored runtime (gs_base::tasks).
 		std::thread::spawn(move || {
+			// A panic while handling a message stops the server too: one that no longer hears the
+			// shell cannot start a terminal, and the shell starts a stopped server again.
+			let _stop = StopWhenDone;
 			shell.listen(std::io::stdin().lock());
-			shutdown::trigger();
 		});
 	} else if stdin_is_pipe() {
 		std::thread::spawn(|| {
@@ -120,6 +126,14 @@ fn watch_for_stop(shell: Option<ShellLink>) {
 			std::process::exit(143);
 		});
 	});
+}
+
+struct StopWhenDone;
+
+impl Drop for StopWhenDone {
+	fn drop(&mut self) {
+		shutdown::trigger();
+	}
 }
 
 #[cfg(unix)]

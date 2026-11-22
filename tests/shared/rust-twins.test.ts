@@ -3,7 +3,7 @@
  * side only fails here. Each Rust value is read from its source file as text.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS } from "../../src/shared/core/attachments.ts";
 import { MAX_LINKED_FILES, SIGNATURE_MAX, SPACE_ICONS, SUPPORTED_SPACE_FILE_EXTENSIONS } from "../../src/shared/core/contracts/space.ts";
@@ -12,7 +12,10 @@ import { subscriptionLabel } from "../../src/shared/core/prices.ts";
 import { RAMP_COLORS, rampColor, tally, topicStatus } from "../../src/shared/core/progress.ts";
 import { FACTORY_SETTINGS } from "../../src/shared/core/settings.ts";
 import { TOOL_SWITCH_LABELS } from "../../src/shared/core/tool-switches.ts";
+import { APP_ICONS } from "../../src/frontend/components/settings/appearance-model.ts";
 import { PIECE_WIDTHS } from "../../src/frontend/components/citations/page-piece-model.ts";
+import { MAX_LESSON_FILES } from "../../src/frontend/components/files/files-pick-model.ts";
+import { VAULT_WORDS } from "../../src/frontend/components/vault/vault-model.ts";
 import { TITLE_CUT } from "../../src/frontend/components/lesson/wait-model.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
@@ -44,6 +47,12 @@ describe("question tools", () => {
 describe("a lesson title cut short", () => {
 	it("ends with the mark the lesson page looks for", () => {
 		assert.ok(rust("contracts/graph").includes(`format!("{}${TITLE_CUT}"`));
+	});
+});
+
+describe("who writes a note", () => {
+	it("is the same two values", () => {
+		assert.deepEqual([...VAULT_WORDS], strings(rust("records/settings"), "VAULT_WORDS"));
 	});
 });
 
@@ -146,9 +155,42 @@ describe("factory settings", () => {
 	});
 });
 
+describe("app icons", () => {
+	it("have the same names in Settings, on the server, in the Mac shell and as picture files", () => {
+		const offered = APP_ICONS.flatMap(({ icon }) => (icon === null ? [] : [icon]));
+		assert.deepEqual(strings(rust("records/settings"), "APP_ICONS"), offered);
+		const shell = read("crates/shell/src/mac/app_icon.rs");
+		assert.deepEqual([...shell.matchAll(/icons\/choices\/(\w+)\.png/g)].map((m) => m[1]), offered);
+		assert.deepEqual([...shell.matchAll(/\("(\w+)", include_bytes/g)].map((m) => m[1]), offered);
+		for (const picture of ["graphite", ...offered]) assert.ok(read(`public/app-icons/${picture}.svg`).startsWith("<svg"), picture);
+	});
+});
+
+describe("files the page ships", () => {
+	it("each have a type the server sends them as", () => {
+		const types = read("crates/server/src/http/ui.rs");
+		const files = readdirSync(new URL("../../public", import.meta.url), { recursive: true, encoding: "utf-8" });
+		for (const file of files.filter((name) => name.includes("."))) assert.ok(types.includes(`"${file.slice(file.lastIndexOf("."))}" =>`), file);
+	});
+});
+
+describe("files one lesson works from", () => {
+	it("are as many on the Files page as the server takes", () => {
+		assert.equal(MAX_LESSON_FILES, number(read("crates/services/src/turns/files_lesson.rs"), "MAX_LESSON_FILES"));
+	});
+});
+
 describe("page picture widths", () => {
 	it("are the same steps", () => {
 		const inRust = read("crates/services/src/app/reading_pages.rs");
 		assert.deepEqual([...PIECE_WIDTHS], [...valueOf(inRust, "PIECE_WIDTHS").matchAll(/\d+/g)].map((m) => Number(m[0])));
+	});
+});
+
+describe("start script exit codes", () => {
+	it("are the ones the terminal screen reads", () => {
+		const scripts = rust("spaces/agent_folder");
+		const screen = read("src/frontend/components/terminal/terminal-model.ts");
+		for (const name of ["EXIT_NOT_INSTALLED", "EXIT_NO_NODE", "EXIT_OLD_AGENT"]) assert.equal(number(screen, name), number(scripts, name), name);
 	});
 });

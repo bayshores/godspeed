@@ -15,6 +15,8 @@ mod log;
 #[cfg(target_os = "macos")]
 mod mac;
 mod menu;
+#[cfg(target_os = "macos")]
+mod menu_bar_countdown;
 mod notify;
 mod old_app;
 mod open;
@@ -83,6 +85,7 @@ fn main() {
 			commands::pick_folder,
 			commands::show_in_folder,
 			commands::open_path,
+			commands::open_in_obsidian,
 			terminal::commands::terminal_start,
 			terminal::commands::terminal_attach,
 			terminal::commands::terminal_detach,
@@ -96,6 +99,8 @@ fn main() {
 			terminal::commands::terminal_list,
 			commands::report_bug,
 			commands::list_fonts,
+			#[cfg(target_os = "macos")]
+			commands::appkit::apply_app_icon,
 			#[cfg(target_os = "macos")]
 			commands::appkit::print_pdf,
 			#[cfg(target_os = "macos")]
@@ -152,6 +157,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 	first_run::run(&paths.user_data, &paths.updater_cache, &app.package_info().version.to_string());
 	#[cfg(not(target_os = "macos"))]
 	demo_webview::sweep(&paths.demo_data);
+	#[cfg(target_os = "macos")]
+	if let Err(err) = mac::app_icon::restore(&paths.data.join("settings.json")) {
+		log::line(&format!("app icon: {err}"));
+	}
 	app.manage(paths);
 	let server = match Server::choose() {
 		Ok(server) => server,

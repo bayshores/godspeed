@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { UpdateState } from "@/frontend/components/settings/update-settings.tsx";
 import type { FolderAgent } from "@/shared/core";
 import type { TerminalRecord, TerminalRole } from "@/frontend/components/terminal/terminal-model";
+import { useZoom } from "@/frontend/components/use-zoom";
 
 declare global {
 	interface Window {
@@ -15,6 +16,8 @@ declare global {
 			showInFolder?: (path: string) => Promise<void>;
 			/** Opens this folder in Finder (File Explorer), or this PDF in its default app. */
 			openPath?: (path: string) => Promise<void>;
+			/** Opens this note in Obsidian; the shell builds the obsidian:// link itself. */
+			openInObsidian?: (path: string) => Promise<void>;
 			/** The agents' terminals the shell runs (terminal/use-terminals.ts). */
 			terminals?: {
 				/** Resolves to the new terminal's id; rejects with a sentence saying why it couldn't start.
@@ -79,6 +82,8 @@ declare global {
 			onMenu?: (cb: (action: string) => void) => () => void;
 			/** Opens the system print sheet for a PDF in the data folder. Mac only. */
 			printPdf?: (path: string) => Promise<void>;
+			/** Puts the app icon saved in Settings on the Dock and on the app itself. Mac only. */
+			applyAppIcon?: () => Promise<void>;
 		};
 	}
 }
@@ -96,11 +101,10 @@ export function DesktopEnv() {
 			document.documentElement.classList.add("lh-desktop");
 			document.documentElement.dataset.lhPlatform = window.lh.platform ?? "";
 		}
-		const setZoomVar = (factor: number) => document.documentElement.style.setProperty("--lh-zoom", String(factor));
-		const off = window.lh?.onZoom?.(setZoomVar);
-		// The first paint can beat the first push.
-		void window.lh?.getZoom?.().then(setZoomVar);
-		return off;
 	}, []);
+	const zoom = useZoom();
+	useEffect(() => {
+		document.documentElement.style.setProperty("--lh-zoom", String(zoom));
+	}, [zoom]);
 	return null;
 }

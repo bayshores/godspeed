@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use gs_base::locale;
 use gs_json::{Json, Obj};
 
+use crate::contracts::space::display_name;
 use crate::spaces::file_state::FileKind;
 use crate::graph::session_clusters::birth_session_of;
 
 /// A fact's mark: its latest answer's outcome, or None when untested.
-fn fact_mark(fact: &Json) -> Option<&str> {
+pub fn fact_mark(fact: &Json) -> Option<&str> {
 	fact["answers"].items().last().and_then(|a| a["outcome"].as_str())
 }
 
@@ -41,6 +42,16 @@ pub fn from_lesson(point: &Json) -> bool {
 	!point["chatId"].str_or_empty().starts_with("src_")
 }
 
+/// Where a fact comes from: "lessons", "files" (notes and space files), or "both".
+pub fn fact_from(fact: &Json) -> &'static str {
+	let points = fact["provenance"].items();
+	match (points.iter().any(from_lesson), points.iter().any(|p| !from_lesson(p))) {
+		(true, true) => "both",
+		(true, false) => "lessons",
+		_ => "files",
+	}
+}
+
 /// Coverage for every study file, in the space's file order: `{ fileId, name, facts, inLessons,
 /// share }`.
 pub fn file_coverage(files: &[Json], facts: &[Json]) -> Vec<Json> {
@@ -61,6 +72,7 @@ pub fn file_coverage(files: &[Json], facts: &[Json]) -> Vec<Json> {
 			let mut o = Obj::new();
 			o.insert("fileId", f["id"].clone());
 			o.insert("name", f["name"].clone());
+			o.insert("displayName", display_name(f["name"].str_or_empty()));
 			o.insert("facts", facts);
 			o.insert("inLessons", in_lessons);
 			o.insert("share", (facts > 0).then(|| in_lessons as f64 / facts as f64));
@@ -96,6 +108,13 @@ mod tests {
 	}
 
 	#[test]
+	fn a_fact_comes_from_files_lessons_or_both() {
+		assert_eq!(fact_from(&json!({ "provenance": [{ "chatId": "src_a" }] })), "files");
+		assert_eq!(fact_from(&json!({ "provenance": [{ "chatId": "chat1" }] })), "lessons");
+		assert_eq!(fact_from(&json!({ "provenance": [{ "chatId": "src_a" }, { "chatId": "chat1" }] })), "both");
+	}
+
+	#[test]
 	fn coverage_counts_lessons_and_picks_the_next_file() {
 		let facts = [
 			json!({ "id": "1", "provenance": [{ "chatId": "src_a" }, { "chatId": "chat1" }] }),
@@ -110,7 +129,7 @@ mod tests {
 			json!({ "id": "f4", "name": "C", "kind": "study", "sourceId": "src_c" }),
 		];
 		let cov = file_coverage(&files, &facts);
-		assert_eq!(stringify(&Json::from(cov.clone())), r#"[{"fileId":"f1","name":"A","facts":2,"inLessons":1,"share":0.5},{"fileId":"f3","name":"B","facts":1,"inLessons":0,"share":0},{"fileId":"f4","name":"C","facts":0,"inLessons":0,"share":null}]"#);
+		assert_eq!(stringify(&Json::from(cov.clone())), r#"[{"fileId":"f1","name":"A","displayName":"A","facts":2,"inLessons":1,"share":0.5},{"fileId":"f3","name":"B","displayName":"B","facts":1,"inLessons":0,"share":0},{"fileId":"f4","name":"C","displayName":"C","facts":0,"inLessons":0,"share":null}]"#);
 		assert_eq!(next_up_file(&cov).map(|f| f["fileId"].as_str().unwrap()), Some("f3"));
 	}
 }

@@ -35,13 +35,13 @@
 	outline-offset: 2px;
 }
 
-/* Palette: Paper, the default: an e-ink page with ink text. These are
-   exactly derivedPalette(PAPER) in
+/* Palette: Graphite, the default: a dark page with pale text. These are
+   exactly derivedPalette(GRAPHITE) in
    src/frontend/components/settings/appearance-model.ts (a test holds them
-   equal). A background picked in Settings, Appearance is dark and moves
-   every surface, text level and status color with it. Every text level is
-   at least 4.5:1. Interface and reading text are Literata, dates and
-   counts DotGothic16. */
+   equal). A background picked in Settings, Appearance moves every surface,
+   text level and status color with it; Paper is the one light pick. Every
+   text level is at least 4.5:1. Interface and reading text are Literata,
+   dates and counts DotGothic16. */
 :root {
 	/* The top bar's height: two lines in a narrow window (see .lh-bar-top). */
 	--lh-bar-h: 3rem;
@@ -67,47 +67,47 @@
 	/* The longest line of a sentence or paragraph outside lesson text. */
 	--lh-measure: 75ch;
 	--lh-title: clamp(34px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 44px);
-	color-scheme: light;
+	color-scheme: dark;
 	--radius: 2px;
-	--background: #c9c7bd;
-	--foreground: #24231f;
-	--card: #d7d5cb;
-	--card-foreground: #24231f;
-	--primary: #24231f;
-	--primary-foreground: #c9c7bd;
-	--secondary: #d7d5cb;
-	--muted: #d7d5cb;
-	--muted-foreground: #4f4d45;
-	--accent: #cfcdc3;
-	--accent-foreground: #24231f;
-	--destructive: #78433c;
-	--border: #a9a79d;
-	--input: #a9a79d;
-	--ring: #4f4d45;
+	--background: #161616;
+	--foreground: #e6e6e6;
+	--card: #1e1e1e;
+	--card-foreground: #e6e6e6;
+	--primary: #e6e6e6;
+	--primary-foreground: #161616;
+	--secondary: #1e1e1e;
+	--muted: #1e1e1e;
+	--muted-foreground: #a9a9a9;
+	--accent: #2c2c2c;
+	--accent-foreground: #e6e6e6;
+	--destructive: #c4847a;
+	--border: #454545;
+	--input: #454545;
+	--ring: #a9a9a9;
 	/* Field borders and empty bars: the quietest line that still shows (3:1). */
-	--lh-edge: #6d6b62;
+	--lh-edge: #6b6b6b;
 	/* A pop-up's box, and a hovered row in it. */
-	--lh-tip: #dddbd1;
+	--lh-tip: #2a2a2a;
 	/* The top bar and the text on it. */
-	--lh-bar: #24231f;
-	--lh-bar-ink: #d7d5cb;
+	--lh-bar: #0a0a0a;
+	--lh-bar-ink: #e6e6e6;
 	/* The highlighter: a picked option, today's date. */
-	--lh-highlight: #d8cb8e;
+	--lh-highlight: #5a5332;
 	/* Status colors: right / wrong, the confidence ramp (levels 1 to 5) and
 	   the topic ramp (wrong to right). Each reads as text and carries
 	   text-background as a fill. */
-	--lh-ans-right: #3f5948;
-	--lh-ans-wrong: #78433c;
-	--lh-conf-1: #78433c;
-	--lh-conf-2: #6c4a2f;
-	--lh-conf-3: #5f5229;
-	--lh-conf-4: #52553a;
-	--lh-conf-5: #3f5948;
-	--lh-ramp-1: #78433c;
-	--lh-ramp-2: #6c4a2f;
-	--lh-ramp-3: #5f5229;
-	--lh-ramp-4: #52553a;
-	--lh-ramp-5: #3f5948;
+	--lh-ans-right: #739d81;
+	--lh-ans-wrong: #c4847a;
+	--lh-conf-1: #c4847a;
+	--lh-conf-2: #c0875a;
+	--lh-conf-3: #c2aa5c;
+	--lh-conf-4: #91976b;
+	--lh-conf-5: #739d81;
+	--lh-ramp-1: #c4847a;
+	--lh-ramp-2: #c0875a;
+	--lh-ramp-3: #c2aa5c;
+	--lh-ramp-4: #91976b;
+	--lh-ramp-5: #739d81;
 	/* The eight space colors, the same on every background, and the ink
 	   that sits on them. */
 	--lh-space-1: #6f8da6;
@@ -121,24 +121,24 @@
 	--lh-on-space: #24231f;
 	/* Mixed into a space color for the pale block of a row that can wait:
 	   white on Paper, black on a dark background. */
-	--lh-space-wash: #ffffff;
+	--lh-space-wash: #000000;
 	/* The Done stamp. */
 	--lh-stamp: #b3665c;
 	/* The work frame's line: ink on Paper, a grey on a dark background. */
-	--lh-line: #24231f;
+	--lh-line: #959595;
 	/* A sheet's fill and the lip under it. A well is a field's fill: the
 	   sheet color on the page, the page color on a sheet. */
-	--lh-sheet: #d7d5cb;
-	--lh-sheet-lip: #b0aea5;
+	--lh-sheet: #262626;
+	--lh-sheet-lip: #383838;
 	--lh-well: var(--lh-sheet);
-	/* The code editor's syntax colors (Shiki's github-light; .dark below
-	   swaps in github-dark, as the code blocks do). */
-	--lh-code-keyword: #b31d28;
-	--lh-code-string: #032f62;
-	--lh-code-number: #005cc5;
-	--lh-code-type: #8a3b00;
-	--lh-code-function: #5a32a3;
-	--lh-code-comment: #4f4d45;
+	/* The code editor's syntax colors (Shiki's github-dark; Paper below
+	   swaps in github-light, as the code blocks do). */
+	--lh-code-keyword: #ff7b72;
+	--lh-code-string: #a5d6ff;
+	--lh-code-number: #79c0ff;
+	--lh-code-type: #ffa657;
+	--lh-code-function: #d2a8ff;
+	--lh-code-comment: #8b949e;
 	/* Emphasis inks default to the regular text color. Explicit overrides
 	   land via the appearance settings vars. */
 	--lh-ink-strong: var(--foreground);
@@ -148,29 +148,29 @@
 	--lh-prose-leading: 1.65;
 	/* Lesson text sits a step below the text color so bold and italic
 	   (which stay at the full text color) stand out. */
-	--lh-ink-body: #33322c;
+	--lh-ink-body: #cfcfcf;
 	/* Bold words in lesson text sit on a highlighter block. */
 	--lh-mark-bg: var(--lh-highlight);
 	/* Markdown heading weight (appearance settings). */
 	--lh-heading-weight: 600;
 	/* The quietest text (labels, finished lessons, hints). */
-	--lh-ink-3: #535149;
+	--lh-ink-3: #959595;
 	/* The strongest ink: hover darkening, focus edges, graph strokes. */
-	--lh-ink-max: #000000;
+	--lh-ink-max: #ffffff;
 	/* The one accent (selected row, main button): ink on Paper, a pale
 	   tint of the background's hue on a dark background. */
-	--lh-tint: #24231f;
+	--lh-tint: #dedede;
 }
 
-/* A dark background (Settings, Appearance) sets its palette on <html>. */
-.dark {
-	color-scheme: dark;
-	--lh-code-keyword: #ff7b72;
-	--lh-code-string: #a5d6ff;
-	--lh-code-number: #79c0ff;
-	--lh-code-type: #ffa657;
-	--lh-code-function: #d2a8ff;
-	--lh-code-comment: #8b949e;
+/* Paper, the one light background: <html> loses its dark class and takes Paper's palette. */
+:root:not(.dark) {
+	color-scheme: light;
+	--lh-code-keyword: #b31d28;
+	--lh-code-string: #032f62;
+	--lh-code-number: #005cc5;
+	--lh-code-type: #8a3b00;
+	--lh-code-function: #5a32a3;
+	--lh-code-comment: #4f4d45;
 }
 
 /* Pop-ups (menus, notices, dialogs) are made of the top bar: its color and
@@ -534,6 +534,68 @@ body {
 	}
 }
 
+/* A note as a page: lighter than the sheet it lies on, one corner folded over. A page still being
+   written is only its outline. */
+@layer components {
+	.lh-note-page {
+		position: relative;
+		width: 168px;
+		height: 212px;
+		flex-shrink: 0;
+		background: var(--color-tone);
+		clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%);
+	}
+	.lh-note-page::before {
+		content: "";
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: 22px;
+		height: 22px;
+		background: linear-gradient(to bottom left, transparent 50%, var(--color-tone-2) 50%);
+	}
+	/* Pages in rows of whole pages: what does not fit a row wraps under it. */
+	.lh-note-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 12px;
+	}
+	.lh-note-page-saving {
+		background: transparent;
+		clip-path: none;
+		outline: 2px dashed var(--color-tone-2);
+		outline-offset: -2px;
+	}
+	.lh-note-page-saving::before {
+		content: none;
+	}
+	/* A folder tab on a sheet's top edge (the Graph panel's way back to its topic): the sheet's fill,
+	   its top corners cut in pixel steps, reaching 8px down over the sheet's own corner. */
+	.lh-folder-tab {
+		background: var(--lh-sheet);
+		clip-path: polygon(0 8px, 4px 8px, 4px 4px, 8px 4px, 8px 0, calc(100% - 8px) 0, calc(100% - 8px) 4px, calc(100% - 4px) 4px, calc(100% - 4px) 8px, 100% 8px, 100% 100%, 0 100%);
+	}
+	.lh-folder-tab:hover {
+		background: color-mix(in srgb, var(--foreground) 6%, var(--lh-sheet));
+	}
+	/* A link to open, in a well with 2px pixel corners: the Graph panel's linked facts and topics. */
+	.lh-link-chip {
+		background: var(--lh-well);
+		clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+	}
+	.lh-link-chip:hover {
+		background: var(--color-tone);
+	}
+	/* A scrolling middle that dissolves at its foot in 2px pixels, so what is cut reads as more below. */
+	.lh-scroll-fade {
+		padding-bottom: 16px;
+		mask-image: linear-gradient(#000, #000), url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%228%22%20height%3D%2216%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20d%3D%22M0%200h2v2h-2zM2%200h2v2h-2zM4%200h2v2h-2zM6%200h2v2h-2zM2%202h2v2h-2zM6%202h2v2h-2zM0%204h2v2h-2zM4%204h2v2h-2zM6%204h2v2h-2zM2%206h2v2h-2zM6%206h2v2h-2zM0%208h2v2h-2zM4%208h2v2h-2zM4%2012h2v2h-2z%22/%3E%3C/svg%3E");
+		mask-size: 100% calc(100% - 16px), 8px 16px;
+		mask-position: 0 0, 0 100%;
+		mask-repeat: no-repeat, repeat-x;
+	}
+}
+
 /* Buttons are tiles, drawn like the g tile in the logo: a face inside an ink
    edge, on a dithered ink shadow down and to the right. Pressing slides the
    tile into its shadow. .lh-btn-main is the one dark key of a view;
@@ -675,7 +737,8 @@ body {
 }
 
 /* The lesson under the top bar: the page (the step line over one scrolling column, LessonScroll)
-   and, when docked, the cheat sheet beside it at the width the learner dragged it. */
+   and, when docked, the panel beside it (the cheat sheet or the Document panel) at the width the
+   learner dragged it. */
 .lh-lesson-body {
 	display: grid;
 	grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr);
@@ -683,14 +746,14 @@ body {
 .lh-lesson-body[data-dock] {
 	grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) auto;
 }
-.lh-sheet-dock {
+.lh-lesson-dock {
 	width: var(--lh-dock-w);
 }
 @container lesson (max-width: 999px) {
 	.lh-lesson-body[data-dock] {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
 	}
-	.lh-lesson-body[data-dock] .lh-sheet-dock {
+	.lh-lesson-body[data-dock] .lh-lesson-dock {
 		width: 100%;
 	}
 	.lh-lesson-body[data-dock] .lh-dock-resize {
@@ -720,6 +783,9 @@ body {
 	mask-composite: exclude;
 }
 @container room (width >= 1280px) {
+	.lh-lesson-window.lh-lesson-closed {
+		--lh-col: var(--lh-text);
+	}
 	.lh-lesson-window.lh-lesson-pair {
 		--lh-col: var(--lh-pair);
 		--lh-cut-r: calc(var(--lh-cut-l) + var(--lh-pair) - var(--lh-gap) - var(--lh-turn));
@@ -732,10 +798,15 @@ body {
 
 /* The lesson text and "Your turn" side by side (LessonScroll), measured on the page's room:
    the pair is the page's column, and "Your turn" is 688 where there is room, giving way first
-   down to 560 so the text keeps at least 632 and is never narrower. */
+   down to 560 so the text keeps at least 632 and is never narrower. The text's page is as wide
+   shut as it is open, so its lines never wrap anew when the book opens or shuts. */
 .lh-lesson-room {
 	--lh-pair: min(100cqw - 2 * var(--lh-page-side), var(--lh-page-w));
+}
+.lh-lesson-room,
+.lh-lesson-closed :is(.lh-text-sheets, .lh-turn-fit) {
 	--lh-turn: clamp(560px, min((var(--lh-pair) - var(--lh-gap)) / 2, var(--lh-pair) - var(--lh-gap) - 632px), 688px);
+	--lh-text: calc(var(--lh-pair) - var(--lh-gap) - var(--lh-turn));
 }
 /* Side by side, the two sheets are the pages of an open book: both fill the page's window (the
    scroller is a size container, so 100cqh is its height), and the text's grows past it. "Your
@@ -746,7 +817,7 @@ body {
 	.lh-text-fit {
 		min-height: 100cqh;
 	}
-	.lh-turn-fit {
+	:is(.lh-lesson-pair, .lh-lesson-alone) .lh-turn-fit {
 		position: sticky;
 		top: 0;
 		display: flex;
@@ -757,6 +828,66 @@ body {
 		flex: 1 1 auto;
 		overflow-y: auto;
 	}
+	/* The shut book: one page in the middle of the pair's width, with "Your turn" pinned under
+	   its window. With "Your turn" in the page instead (or none yet), the text fills what is left
+	   of the window, as in the one column of a narrow room. */
+	.lh-lesson-closed :is(.lh-text-sheets, .lh-turn-fit) {
+		/* Inside the column 100cqw is the column's own width, so the pair is the column's whole width here. */
+		--lh-pair: 100%;
+		width: var(--lh-text);
+		margin-inline: auto;
+	}
+	.lh-lesson-closed:not(.lh-lesson-pinned) .lh-lesson-column {
+		min-height: calc(100cqh - var(--lh-page-end));
+	}
+	.lh-lesson-closed:not(.lh-lesson-pinned) :is(.lh-text-sheets, .lh-text-fit) {
+		flex: 1 1 auto;
+		min-height: 0;
+	}
+}
+/* In one column the lesson text's newest sheet fills what is left of its window as well, so a short lesson, or one
+   whose first reply is still written, shows no bare page under it. In a room high enough
+   (PIN_ROOM in LessonScroll) "Your turn" is pinned under
+   that window (.lh-turn-foot) and closer set, so the text keeps more of the room. A question is
+   shown whole before the text is: the text keeps a few lines, and only past that does the
+   question or problem scroll in its own box. */
+@container room (width < 1280px) {
+	.lh-lesson-column:has(> .lh-text-sheets) {
+		min-height: calc(100cqh - var(--lh-page-end));
+	}
+	.lh-lesson-pinned .lh-lesson-column:has(> .lh-text-sheets) {
+		min-height: 100cqh;
+	}
+	.lh-text-sheets,
+	.lh-text-fit {
+		flex: 1 1 auto;
+	}
+}
+.lh-turn-foot .lh-turn-fit {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+/* Pinned, the sheet is as tall as what it holds and only gets lower to fit. */
+.lh-turn-foot [data-testid="turn-sheet"],
+.lh-turn-foot [data-testid="turn-sheet"] > .lh-sheet,
+.lh-turn-foot .lh-reading {
+	flex: 0 1 auto;
+}
+.lh-turn-foot .lh-turn-scroll {
+	flex: 1 1 auto;
+	overflow-y: auto;
+}
+/* Of the room under the step line; the text's window keeps 88 points between its two gaps. */
+.lh-turn-foot {
+	max-height: calc(100% - 136px);
+}
+.lh-turn-foot .lh-reading {
+	padding-block: 28px;
+}
+.lh-turn-foot .lh-reading,
+.lh-turn-foot [data-testid="turn-swap"] {
+	gap: 20px;
 }
 
 /* A reading surface: the lesson text's sheet and "Your turn". */
@@ -767,6 +898,10 @@ body {
 	.lh-reading {
 		padding: 28px var(--lh-reading-inset-narrow) 32px;
 	}
+}
+/* "Your turn" under the text with nothing to answer: a low sheet, so the lesson text keeps the window. */
+.lh-reading.lh-turn-quiet {
+	padding-block: 20px;
 }
 
 /* The answer box is as tall as its text, up to five lines, then scrolls. One line is as tall
@@ -786,6 +921,15 @@ body {
 }
 .lh-answer-lines .cm-editor .cm-content,
 .lh-answer-lines [data-testid="math-box"] > div[aria-hidden] {
+	min-height: 96px;
+}
+/* The box keeps its lowest height itself as well. While its editor is put in, one layout pass
+   sees the box with nothing in it; a problem scrolled to its part beside it (.lh-turn-scroll)
+   would grow for that pass and lose its place. */
+.lh-answer-line [data-testid="math-box"] {
+	min-height: 40px;
+}
+.lh-answer-lines [data-testid="math-box"] {
 	min-height: 96px;
 }
 
@@ -884,6 +1028,9 @@ body {
 	border: 1px solid var(--border);
 	background: color-mix(in oklab, var(--background) 92%, black);
 	padding: 0.375rem;
+	/* Streamdown leaves a block out of sight undrawn, at a guessed height of 200px: the page under
+	   it would change height as the block comes near the window. Its own style is set on the element. */
+	content-visibility: visible !important;
 }
 [data-streamdown="code-block-header"] {
 	display: none;
@@ -1510,6 +1657,22 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	animation: lh-rise-in var(--lh-dur) var(--lh-ease-out) both;
 }
 
+/* The open problem's box on its page in the Document panel: one that comes after the lesson
+   opened closes in on it once. */
+@keyframes lh-box-in {
+	from {
+		opacity: 0;
+		outline-offset: 14px;
+	}
+}
+.lh-doc-box {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 4px;
+}
+.lh-doc-box-in {
+	animation: lh-box-in var(--lh-dur-slow) var(--lh-ease-out) both;
+}
+
 /* A plot's held-back lines and slider, once his guess is answered: drawn in
    left to right in four steps. */
 @keyframes lh-draw-in {
@@ -1546,12 +1709,28 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 /* A page's own words in the top bar (bar-slots.tsx) fade in with the page. */
 .lh-bar-actions > *,
+.lh-bar-zoom,
 [data-testid="bar-crumb"] > * {
 	animation: lh-fade-in var(--lh-dur) var(--lh-ease-out) both;
 }
 
 /* The mark of the lit one of a row of tabs (lit-marker.ts): one box under
    the tabs, moved to the lit one. It slides only when another tab lights. */
+/* The tab strip (SpaceTabs) fades out at an end that cuts tabs off. Its lit tab is never wider
+   than the strip, and while tabs are cut off, the strip less the fades' overhang past its padding
+   (2 × (24 − 16) px), so centered its dot and name are clear of both fades. */
+.lh-tab-strip[data-cut="end"] {
+	mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+}
+.lh-tab-strip[data-cut="start"] {
+	mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
+}
+.lh-tab-strip[data-cut="both"] {
+	mask-image: linear-gradient(to right, transparent, black 24px, black calc(100% - 24px), transparent);
+}
+.lh-tab-strip[data-cut] > [data-lit] {
+	max-width: calc(100% - 16px);
+}
 .lh-lit-marker {
 	position: absolute;
 	z-index: -1;
@@ -1644,11 +1823,13 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 @media (prefers-reduced-motion: reduce) {
 	.lh-bar-actions > *,
+	.lh-bar-zoom,
 	[data-testid="bar-crumb"] > *,
 	.lh-pop,
 	.lh-dialog,
 	.lh-fade,
 	.lh-rise,
+	.lh-doc-box,
 	.lh-draw-in,
 	.lh-hang::before,
 	.lh-hang::after,
@@ -1858,6 +2039,90 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	}
 }
 
+/* The pencil at the foot of the lesson text while the teacher works on a
+   reply (components/lesson/pencil-line.tsx). It writes a line of
+   handwriting in hard steps, lifts, goes back and writes it again over the
+   faded line, so the row is never empty once it has written. The component
+   sets the line's width and step count. Reduced motion: the written line
+   and the pencil at its end, still. */
+.lh-pencil {
+	--lh-pencil-ms: 2600ms;
+	position: relative;
+	flex: none;
+	width: calc(var(--lh-pencil-w) + 32px);
+	height: 32px;
+}
+.lh-pencil-ink,
+.lh-pencil-ghost {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	color: var(--lh-ink-body);
+}
+.lh-pencil-ink {
+	opacity: 0.8;
+	animation: lh-pencil-ink var(--lh-pencil-ms) steps(var(--lh-pencil-steps), end) infinite;
+}
+.lh-pencil-ghost {
+	opacity: 0.3;
+	animation: lh-appear 1ms steps(1, end) calc(var(--lh-pencil-ms) * 0.68) backwards;
+}
+.lh-pencil-tip {
+	position: absolute;
+	bottom: 4px;
+	left: 0;
+	color: var(--lh-tint);
+	animation: lh-pencil-move var(--lh-pencil-ms) steps(var(--lh-pencil-steps), end) infinite;
+}
+.lh-pencil[data-state="waiting"] .lh-pencil-tip {
+	color: var(--lh-ink-3);
+	animation: none;
+}
+@keyframes lh-pencil-ink {
+	0% {
+		clip-path: inset(0 100% 0 0);
+	}
+	68%,
+	86% {
+		clip-path: inset(0 0 0 0);
+		animation-timing-function: steps(1, end);
+	}
+	86.01%,
+	100% {
+		clip-path: inset(0 100% 0 0);
+	}
+}
+@keyframes lh-pencil-move {
+	0% {
+		transform: translate(0, 0);
+	}
+	68% {
+		transform: translate(var(--lh-pencil-w), 0);
+		animation-timing-function: steps(1, end);
+	}
+	74%,
+	86% {
+		transform: translate(calc(var(--lh-pencil-w) + 4px), -6px);
+		animation-timing-function: steps(1, end);
+	}
+	86.01%,
+	100% {
+		transform: translate(0, -6px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-pencil-ink,
+	.lh-pencil-tip {
+		animation: none;
+	}
+	.lh-pencil-ghost {
+		display: none;
+	}
+	.lh-pencil[data-state="working"] .lh-pencil-tip {
+		transform: translate(var(--lh-pencil-w), 0);
+	}
+}
+
 /* Space cover ink: the studied part of a space's signature, masked with a
    soft edge at --ink. A registered property so the edge can ease: it
    fills in from the left when the page opens, and moves when progress
@@ -1874,27 +2139,23 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	}
 }
 
-@keyframes lh-grow-in {
-	from {
-		width: 0;
-	}
-}
-
 .lh-ink {
 	mask-image: linear-gradient(90deg, #000 calc(var(--ink) - 3%), transparent calc(var(--ink) + 3%));
 	transition: --ink 600ms ease;
 	animation: lh-ink-in 900ms ease-out;
 }
 
+/* A bar that is there when its page opens is just there; it glides only when its share changes. */
 .lh-grow {
 	transition: width 600ms ease;
-	animation: lh-grow-in 900ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.lh-ink,
 	.lh-grow {
 		transition: none;
+	}
+	.lh-ink {
 		animation: none;
 	}
 }
@@ -1946,8 +2207,12 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
    - .lh-block-in      a bar block, fact square, sheet of paper or plan
                        item that steps in (--lh-block-delay);
-   - .lh-set           a reply that landed: its blocks step in top to
-                       bottom, 30 ms apart, the eighth and later together;
+   - .lh-set           what replaced a wait: its blocks step in top to
+                       bottom, 30 ms apart, the eighth and later together
+                       (a reply that landed prints line by line instead,
+                       lesson/use-print-in.ts);
+   - .lh-print         an opened fact's big moon prints its pixel rows top
+                       to bottom, in nine hard steps;
    - .lh-flash-right/-wrong  a checked answer's card flips to inverse green
                        or red for a beat, then settles;
    - the streaming block cursor blinks. */
@@ -1986,6 +2251,19 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 }
 .lh-set > :nth-child(n + 8) {
 	animation-delay: 210ms;
+}
+
+/* Its own keyframe: lh-draw-in uncovers left to right, a moon prints top to bottom, two of its 18 rows a step. */
+@keyframes lh-print-rows {
+	from {
+		clip-path: inset(0 0 100% 0);
+	}
+	to {
+		clip-path: inset(0);
+	}
+}
+.lh-print {
+	animation: lh-print-rows 180ms steps(9, end) both;
 }
 
 /* The Graph picture's reveal: each cluster and its name ink in at --lh-at,
@@ -2031,6 +2309,7 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 @media (prefers-reduced-motion: reduce) {
 	.lh-block-in,
 	.lh-set > *,
+	.lh-print,
 	.lh-reveal,
 	.lh-reveal-line,
 	.lh-flash-right [data-testid="answered-card"],

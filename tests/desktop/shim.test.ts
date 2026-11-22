@@ -21,12 +21,14 @@ function page({ body = "", platform = "darwin", origin = ORIGIN, stored = null, 
 	const { document, Element, Event } = parseHTML(`<!doctype html><html><body>${body}</body></html>`);
 	const invoked: Invoked = [];
 	const posted: unknown[] = [];
+	const pinches: { by: number; x: number; y: number }[] = [];
 	const storage = new Map<string, string>();
 	if (stored !== null) storage.set("lh-zoom", stored);
 	const window: Record<string, unknown> = {
 		innerWidth: 1000,
 		innerHeight: 800,
 		addEventListener: (type: string, listener: EventListener) => document.addEventListener(type, listener),
+		dispatchEvent: (e: CustomEvent) => pinches.push(e.detail),
 		chrome: { webview: { postMessageWithAdditionalObjects: (message: unknown, objects: unknown[]) => posted.push([message, objects]) } },
 		__TAURI_INTERNALS__: {
 			invoke: async (cmd: string, args?: unknown) => {
@@ -46,7 +48,7 @@ function page({ body = "", platform = "darwin", origin = ORIGIN, stored = null, 
 		return event.defaultPrevented;
 	};
 	const lh = window.lh as Record<string, (...args: unknown[]) => unknown> | undefined;
-	return { document, window, lh, invoked, posted, storage, fire };
+	return { document, window, lh, invoked, posted, storage, fire, pinches };
 }
 
 /** Gives each element on the page its box, as the browser's layout would. */
@@ -64,9 +66,11 @@ test("every window.lh member calls its shell command with its arguments", async 
 	await lh!.pickFolder!();
 	await lh!.showInFolder!("/a/b.pdf");
 	await lh!.openPath!("/a");
+	await lh!.openInObsidian!("/a/b.md");
 	lh!.reportBug!();
 	await lh!.listFonts!();
 	await lh!.printPdf!("/a/b.pdf");
+	await lh!.applyAppIcon!();
 	await lh!.getUpdateState!();
 	await lh!.checkForUpdates!();
 	lh!.installUpdate!();
@@ -77,9 +81,11 @@ test("every window.lh member calls its shell command with its arguments", async 
 		["pick_folder"],
 		["show_in_folder", { path: "/a/b.pdf" }],
 		["open_path", { path: "/a" }],
+		["open_in_obsidian", { path: "/a/b.md" }],
 		["report_bug"],
 		["list_fonts"],
 		["print_pdf", { path: "/a/b.pdf" }],
+		["apply_app_icon"],
 		["update_state"],
 		["update_check"],
 		["update_install"],
@@ -142,10 +148,12 @@ test("the terminal window members call their commands and hear whether it is ope
 	assert.deepEqual(heard, [{ open: true }, { open: false }], "a push before the first listener is kept for it");
 });
 
-test("only the Mac prints through the system sheet", () => {
-	assert.equal(typeof page({ platform: "darwin" }).lh!.printPdf, "function");
-	assert.equal(page({ platform: "win32" }).lh!.printPdf, undefined);
-	assert.equal(page({ platform: "linux" }).lh!.printPdf, undefined);
+test("only the Mac prints through the system sheet and changes its app icon", () => {
+	for (const member of ["printPdf", "applyAppIcon"] as const) {
+		assert.equal(typeof page({ platform: "darwin" }).lh![member], "function", member);
+		assert.equal(page({ platform: "win32" }).lh![member], undefined, member);
+		assert.equal(page({ platform: "linux" }).lh![member], undefined, member);
+	}
 });
 
 test("a page that is not the app gets no window.lh and no listeners", () => {
@@ -193,6 +201,63 @@ test("the zoom keys the menu does not claim step the zoom", () => {
 	assert.equal(fire("keydown", { key: "+" }), false);
 	assert.equal(fire("keydown", { key: "a", metaKey: true }), false);
 	assert.deepEqual(invoked, [["zoom_step", { dir: 1 }], ["zoom_step", { dir: 1 }], ["zoom_step", { dir: -1 }], ["zoom_reset"]]);
+});
+
+/** A wheel at `at` milliseconds; a pinch is a wheel with Ctrl held. */
+const wheel = (at: number, deltaY: number, keys: object = { ctrlKey: true }) => ({ timeStamp: at, deltaY, deltaMode: 0, clientX: 300, clientY: 200, ...keys });
+/** How much bigger each pinch the page was sent made it, to two places. */
+const sizes = (pinches: { by: number }[]) => pinches.map((p) => Math.round(p.by * 100) / 100);
+
+test("a pinch or a scroll with the key held is sent to the page with where it is, a mouse notch a quarter at most", () => {
+	const { fire, invoked, pinches } = page();
+	assert.equal(fire("wheel", wheel(1000, -10)), true);
+	assert.equal(fire("wheel", wheel(1010, 10)), true);
+	assert.equal(fire("wheel", wheel(2000, -120, { metaKey: true })), true);
+	assert.equal(fire("wheel", wheel(3000, 3, { ctrlKey: true, deltaMode: 1 })), true);
+	assert.deepEqual(sizes(pinches), [1.11, 0.9, 1.25, 0.8]);
+	assert.deepEqual([pinches[0]!.x, pinches[0]!.y], [300, 200]);
+	assert.deepEqual(invoked, [], "the app's size stays");
+});
+
+test("a key pressed while a scroll still coasts does not magnify, and a plain scroll is left alone", () => {
+	const { fire, pinches } = page();
+	assert.equal(fire("wheel", wheel(1000, 40, {})), false);
+	assert.equal(fire("wheel", wheel(1016, 40, { metaKey: true })), false);
+	assert.equal(fire("wheel", wheel(1032, 40, { ctrlKey: true })), false);
+	assert.deepEqual(pinches, []);
+	assert.equal(fire("wheel", wheel(1500, -10, { metaKey: true })), true, "a new scroll with the key held magnifies");
+	assert.deepEqual(sizes(pinches), [1.11]);
+});
+
+test("the Mac's pinch events are sent by how far the pinch has grown, and its wheels are not counted again", () => {
+	const { fire, pinches } = page();
+	assert.equal(fire("gesturestart", { scale: 1, clientX: 10, clientY: 20 }), true);
+	assert.equal(fire("gesturechange", { scale: 1.1, clientX: 10, clientY: 20 }), true);
+	assert.equal(fire("gesturechange", { scale: 1.21, clientX: 10, clientY: 20 }), true);
+	assert.equal(fire("wheel", wheel(1000, -60)), true);
+	assert.equal(fire("gesturechange", { scale: 1, clientX: 10, clientY: 20 }), true);
+	assert.equal(fire("gestureend", { scale: 1 }), true);
+	assert.deepEqual(sizes(pinches), [1.1, 1.1, 0.83]);
+	assert.deepEqual([pinches[0]!.x, pinches[0]!.y], [10, 20]);
+});
+
+test("a view that zooms itself keeps its pinch", () => {
+	const ownWheel = readFileSync(new URL("../../src/frontend/lib/own-wheel.ts", import.meta.url), "utf8");
+	const mark = /const OWN_ZOOM = "([^"]+)"/.exec(ownWheel)?.[1];
+	assert.ok(mark && SOURCE.includes(`const OWN_ZOOM = "${mark}"`), "the page and the shim name the mark the same");
+	const { document, fire, pinches } = page({ body: `<div ${mark}><p id="in"></p></div><p id="out"></p>` });
+	assert.equal(fire("wheel", wheel(1000, -40), document.querySelector("#in")), false);
+	assert.equal(fire("gesturestart", { scale: 1 }, document.querySelector("#in")), false);
+	assert.equal(fire("gesturechange", { scale: 2 }, document.querySelector("#in")), false);
+	assert.deepEqual(pinches, []);
+	assert.equal(fire("wheel", wheel(2000, -10), document.querySelector("#out")), true);
+	assert.deepEqual(sizes(pinches), [1.11]);
+});
+
+test("the page and the shim name the pinch event the same", () => {
+	const model = readFileSync(new URL("../../src/frontend/components/magnifier/magnifier-model.ts", import.meta.url), "utf8");
+	const name = /export const PINCH = "([^"]+)"/.exec(model)?.[1];
+	assert.ok(name && SOURCE.includes(`const PINCH = "${name}"`));
 });
 
 test("the browser's own context menu never shows", () => {

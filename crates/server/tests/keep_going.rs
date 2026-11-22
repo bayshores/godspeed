@@ -22,7 +22,7 @@ async fn serve() -> (Arc<App>, u16) {
 	let app = App::new(Paths::new(dir.join("data"), dir.join("home"), dir.join("tmp"), dir), None);
 	let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
 	let port = listener.local_addr().unwrap().port();
-	tokio::spawn(axum::serve(listener, gs_server::http::server(app.clone(), &Access::default())).into_future());
+	gs_base::tasks::spawn("test", axum::serve(listener, gs_server::http::server(app.clone(), &Access::default())).into_future());
 	(app, port)
 }
 
@@ -52,7 +52,7 @@ fn stopped() -> Vec<Json> {
 #[tokio::test]
 async fn keep_going_answers_each_case() {
 	let (app, port) = serve().await;
-	let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None).unwrap()["id"].as_str().unwrap().to_owned();
+	let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	app.stores.chats.save_messages(&chat_id, &stopped()).unwrap();
 	let path = format!("/api/chats/{chat_id}/keep-going");
 
@@ -71,7 +71,7 @@ async fn keep_going_answers_each_case() {
 #[tokio::test]
 async fn kept_drops_and_brings_back_a_part_of_a_kept_sentence() {
 	let (app, port) = serve().await;
-	let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None).unwrap()["id"].as_str().unwrap().to_owned();
+	let chat_id = app.stores.chats.create_chat("Study for Midterm", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 	let keep = json!({ "text": "Lambda prices large weights.", "fits": "The leash fits one part.", "stops": "It stops at new data." });
 	app.stores.chats.save_messages(&chat_id, &[
 		json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q5", "name": "quiz", "arguments": { "nodeId": "reg", "keep": keep } }], "timestamp": 1 }),

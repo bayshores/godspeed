@@ -163,10 +163,12 @@ async fn the_pipeline_and_the_topic_grouper_match_node() {
 	]);
 	let requests = script(&host, &topic_replies, "submit_topics");
 	let input = TopicGrouperInput {
+		notes: None,
 		space_name: "Algorithms".into(),
 		facts: facts.clone(),
 		chains: graph.chains.clone(),
 		current: vec![json!({ "id": "tpc_aaaaaaaaaa", "name": "Old", "members": [ids[0].clone()], "material": "concept" })],
+		loose: None,
 		engine: host.engine(),
 		abort: None,
 	};

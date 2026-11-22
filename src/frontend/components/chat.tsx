@@ -4,6 +4,7 @@ import { useChatSession } from "@/frontend/components/session";
 import { visibleQueuedSteers } from "@/frontend/components/session-core";
 import { prefersReducedMotion, usePresence } from "@/frontend/components/presence";
 import { JobsContext } from "@/frontend/components/jobs-context";
+import { cn } from "@/frontend/lib/utils";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { agentWaiting, lessonAgentWaiting, useAgentStatus } from "@/frontend/components/agent-status";
 import { latestTree } from "@/frontend/components/plan-latest";
@@ -16,7 +17,7 @@ import {
 	emptyDockSelection,
 	findPendingToolCall,
 	firstPhase,
-	homeworkProblems,
+	lessonProblems,
 	kbdEventForAction,
 	phaseTimeline,
 	planStepBar,
@@ -24,13 +25,16 @@ import {
 	problemPieceOf,
 	problemStatementOf,
 	topicParts,
-	type HomeworkView,
+	type LessonDocuments,
+	type LessonProblemList,
 	type LessonKind,
 	type LhMessage,
 	type PlanTree,
 	type ChatAttachment,
 	type DockSelection,
 	type QuestionAnswerData,
+	type JobRecord,
+	type ReviewQuestion,
 	withOpenReview,
 } from "@/shared/core";
 import { problemMessage } from "@/frontend/components/lesson/problem-choices-model";
@@ -39,7 +43,8 @@ import { holdsDraft } from "@/frontend/components/lesson/lesson-drafts-model";
 import { lastLearnerText, lessonError, retryAction } from "@/frontend/components/lesson/lesson-error-model";
 import { useLessonDrafts } from "@/frontend/components/lesson/use-lesson-drafts";
 import { useArrivals } from "@/frontend/components/lesson/arrivals";
-import { LessonStepsContext, answerAnchorSelector } from "@/frontend/components/lesson/step-context";
+import { useSheetGlide } from "@/frontend/components/use-sheet-glide";
+import { answerAnchorSelector } from "@/frontend/components/lesson/card-anchors";
 import { practiceProgress } from "@/frontend/components/lesson/practice-progress";
 import { useLessonServer, type LessonStats } from "@/frontend/components/lesson/use-lesson-server";
 import { useTitleRename } from "@/frontend/components/lesson/use-title-rename";
@@ -48,26 +53,34 @@ import { useFromEarlier } from "@/frontend/components/lesson/use-from-earlier";
 import { LessonBar } from "@/frontend/components/lesson/lesson-bar";
 import { PlanRow } from "@/frontend/components/lesson/plan-row";
 import { LessonScroll } from "@/frontend/components/lesson/lesson-scroll";
-import { homeworkStartLabel } from "@/frontend/components/lesson/plan-row-model";
+import { problemStartLabel } from "@/frontend/components/lesson/plan-row-model";
 import { messageShows } from "@/frontend/components/lesson/message-row";
 import { ReadingPane } from "@/frontend/components/lesson/reading-pane";
 import { topicPageMarks } from "@/frontend/components/citations/page-excerpt-model";
 import { TurnSheet } from "@/frontend/components/lesson/turn-sheet";
-import { lastAnswered, turnNext, turnDrawn, type NextAction } from "@/frontend/components/lesson/turn-next-model";
+import { useLessonNotes } from "@/frontend/components/vault/use-lesson-notes";
+import { bookOpen, heldTask, turnNext, turnDrawn, type NextAction } from "@/frontend/components/lesson/turn-next-model";
+import type { TurnPlace } from "@/frontend/components/lesson/turn-place";
+import { useBook } from "@/frontend/components/lesson/use-book";
 import { nothingWritten, titleEcho } from "@/frontend/components/lesson/wait-model";
 import type { QuestionHandle } from "@/frontend/components/question-dock";
 import { useTerminalLines } from "@/frontend/components/terminal/use-terminal-lines";
-import { Pane } from "@/frontend/components/ui/pane";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { takeStartFiles } from "@/frontend/components/lesson/start-files";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { LessonOverlays, useLessonOverlays } from "@/frontend/components/lesson/lesson-overlays";
 import { useLessonAbort } from "@/frontend/components/lesson/use-lesson-abort";
 import { useTeacherLesson } from "@/frontend/components/teacher/teacher-provider";
-import { SheetDock, useSheetDock } from "@/frontend/components/cheat-sheet/sheet-dock";
+import { SheetDock } from "@/frontend/components/cheat-sheet/sheet-dock";
+import { useLessonDock } from "@/frontend/components/lesson/lesson-dock";
+import { openPanel, type DockPanelKind } from "@/frontend/components/lesson/lesson-dock-model";
+import { DocumentPanel } from "@/frontend/components/lesson/document-panel";
+import { documentChoices, problemDocument, problemPlace, shownDocument } from "@/frontend/components/lesson/document-model";
+import { useLessonDocuments } from "@/frontend/components/lesson/use-lesson-documents";
 import { lessonPluginContext } from "@/frontend/components/lesson/lesson-plugins-model";
 import { PluginWindow } from "@/frontend/components/lesson/plugin-window";
 import { useSpaces } from "@/frontend/components/space-context";
+import type { InstalledPlugin } from "@/frontend/lib/plugins-api";
 import { usePluginsAt } from "@/frontend/lib/use-plugins-at";
 import { useStableValue } from "@/frontend/lib/use-stable-value";
 import { useNow } from "@/frontend/components/use-now";
@@ -78,9 +91,10 @@ const NO_PAGES: ReadonlyMap<string, string> = new Map();
 /**
  * THE LESSON: its title and words in the top bar (LessonBar), then one page that scrolls (LessonScroll):
  * the step line, the lesson text's sheet and "Your turn" beside it for the
- * whole lesson (or under it in a small room), with the cheat sheet beside
- * both when docked. The learner talks to the teacher in "Your turn"'s box;
- * a line typed in the teacher's terminal comes here the same way
+ * whole lesson (or under it in a small room), with the panel beside both
+ * when one is open: the lesson's document or the cheat sheet. The learner
+ * talks to the teacher in "Your turn"'s box; a line typed in the teacher's
+ * terminal comes here the same way
  * (useTerminalLines). This component owns the lesson's state and
  * wiring; the pieces live in src/frontend/components/lesson/.
  */
@@ -93,11 +107,15 @@ export function Chat({
 	initialPrompt,
 	initiallyInFlight,
 	initialStats,
+	initialJobs = null,
+	plugins: loadedPlugins,
+	openedReview = null,
 	kind = "teach",
 	initialTree,
 	spaceId,
 	deadlineId,
-	homework,
+	problemList,
+	documents: loadedDocuments,
 }: {
 	chatId: string;
 	title: string;
@@ -106,8 +124,11 @@ export function Chat({
 	spaceId?: string;
 	deadlineId?: string;
 	initialMessages: LhMessage[];
-	/** A homework lesson's deadline: its problems fill the plan row. */
-	homework?: HomeworkView;
+	/** A homework lesson's or a lesson on files' problem list: its problems
+	 *  fill the plan row. */
+	problemList?: LessonProblemList;
+	/** The files its Document panel shows, as the page's loader read them (null: the read failed). */
+	documents?: LessonDocuments | null;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** Practice lessons show their problems instead of a plan; study
@@ -122,6 +143,12 @@ export function Chat({
 	initiallyInFlight?: boolean;
 	/** The stats row's figures from the route's read of the record. */
 	initialStats: LessonStats;
+	/** The lesson's jobs as the page's loader read them (null: the read failed). */
+	initialJobs?: JobRecord[] | null;
+	/** The installed plugins as the page's loader read them (null: the read failed). */
+	plugins?: InstalledPlugin[] | null;
+	/** The question from earlier the page's loader was served, if one shows now. */
+	openedReview?: ReviewQuestion | null;
 }) {
 	// THE SESSION HOOK: the record is native history; the view is derived
 	// client-side (core/view.ts projectView).
@@ -132,6 +159,7 @@ export function Chat({
 		session,
 		initiallyInFlight: initiallyInFlight ?? false,
 		initialStats,
+		initialJobs,
 	});
 	const rename = useTitleRename(chatId, title);
 
@@ -193,6 +221,7 @@ export function Chat({
 	// its agent. The open one shows before the teacher's own question.
 	const { question: reviewQuestion, answer: answerReview, skip: skipReview, refused: reviewRefused } = useFromEarlier({
 		chatId,
+		opened: openedReview,
 		waiting: kind === "study" && (busy || noAgent),
 		open: teacherPending !== null || activeProblem !== null,
 		busy,
@@ -236,9 +265,6 @@ export function Chat({
 	const phases = useMemo(() => phaseTimeline(messages, firstPhase(kind)), [messages, kind]);
 
 	const pendingQuestionId = pending?.toolCallId ?? null;
-	const draftsLoaded = drafts.draft !== null;
-	const draftRef = useRef(drafts.draft);
-	draftRef.current = drafts.draft;
 
 	// ⌘T: set every "your thinking" row in the lesson to one state.
 	useEffect(() => {
@@ -248,8 +274,8 @@ export function Chat({
 	}, []);
 
 	// ── the answer box ──
-	const [text, setText] = useState("");
-	const textRef = useRef("");
+	const [text, setText] = useState(drafts.draft.composer);
+	const textRef = useRef(text);
 	const applyText = useCallback((v: string) => {
 		textRef.current = v;
 		setText(v);
@@ -262,12 +288,9 @@ export function Chat({
 		},
 		[applyText, saveComposer],
 	);
-	useEffect(() => {
-		if (draftsLoaded && draftRef.current?.composer) applyText(draftRef.current.composer);
-	}, [draftsLoaded, applyText]);
 
 	// Follow never takes the window away from unsent text.
-	const draftHeld = drafts.draft !== null && holdsDraft(drafts.draft, pendingQuestionId ?? activeProblem?.toolCallId ?? null);
+	const draftHeld = holdsDraft(drafts.draft, pendingQuestionId ?? activeProblem?.toolCallId ?? null);
 	// The teacher's status in a lesson: Talking while it writes, Thinking
 	// while the turn runs.
 	useTeacherLesson(status === "streaming", busy, draftHeld);
@@ -281,16 +304,21 @@ export function Chat({
 	const questionRef = useRef<QuestionHandle>(null);
 	const sendBlocked = sendBlockedReason(sideOpen);
 
-	// A homework lesson's problems: the deadline's list plus this lesson's posts and done marks.
-	const freshProblems = useMemo(() => (kind === "homework" ? homeworkProblems(homework?.problems ?? [], messages) : null), [kind, homework, messages]);
+	// The lesson's problems: its list plus this lesson's posts and done marks. A lesson on files
+	// with none listed is a plan lesson.
+	const freshProblems = useMemo(() => {
+		if (kind !== "homework" && !problemList) return null;
+		const folded = lessonProblems(problemList?.problems ?? [], messages);
+		return kind === "homework" || folded.problems.length > 0 ? folded : null;
+	}, [kind, problemList, messages]);
 	const problems = useStableValue(freshProblems);
-	const startLabel = problems && homeworkStartLabel(problems.problems);
+	const startLabel = problems && problemStartLabel(problems.problems);
 	const unwritten = useMemo(() => nothingWritten(messages), [messages]);
 	// A reply saved with nothing in it (stopped before it began) is not the teacher speaking.
 	const teacherSpoke = useMemo(() => !unwritten && nativeMessages.some((m) => (m as { role?: string }).role === "assistant"), [unwritten, nativeMessages]);
 	const posedAny = useMemo(() => problemPosed(nativeMessages), [nativeMessages]);
 
-	// A pick from the homework's problem list. Why none can open yet: the
+	// A pick from the lesson's problem list. Why none can open yet: the
 	// lesson's own words for a reply under way, or the question waiting.
 	const openBlocked = busy ? (waitingForAgent ? `Waiting for ${teacherName}` : "The teacher is writing.") : pending ? "Answer the question first." : null;
 	const workBoxRef = useRef<{ focus(): void }>(null);
@@ -305,7 +333,7 @@ export function Chat({
 	// What is picked among the open problem's choices, kept like the box's text.
 	const problemId = activeProblem?.toolCallId ?? null;
 	const problemChoices = useMemo(() => (activeProblem ? problemChoicesOf(activeProblem.input) : null), [activeProblem]);
-	const problemPicked = (problemId && drafts.draft?.questions[problemId]?.form?.selection) || emptyDockSelection();
+	const problemPicked = (problemId && drafts.draft.questions[problemId]?.form?.selection) || emptyDockSelection();
 	const pickProblem = (selection: DockSelection) => {
 		if (problemId) saveQuestion(problemId, { form: { selection } });
 	};
@@ -375,7 +403,7 @@ export function Chat({
 	const planTree = useMemo(() => latestTree(messages) ?? initialTree ?? null, [messages, initialTree]);
 	const freshBar = useMemo(() => (kind === "practice" || kind === "homework" ? null : planStepBar(planTree, messages)), [kind, planTree, messages]);
 	const openProblem = problems?.open ? problems.problems.find((p) => p.number === problems.open) : undefined;
-	const planHomework = useMemo(() => (problems ? { problems: problems.problems, open: problems.open, blocked: openBlocked } : null), [problems, openBlocked]);
+	const planProblems = useMemo(() => (problems ? { problems: problems.problems, open: problems.open, blocked: openBlocked } : null), [problems, openBlocked]);
 	// Stable while nothing in it changed, so streaming never redraws the bar.
 	const stepBar = useStableValue(freshBar);
 	const planEdges = useStableValue(planTree?.edges ?? null);
@@ -408,23 +436,6 @@ export function Chat({
 	// Click a done step: scroll back to its first answered question.
 	const jumpToAnswer = useCallback((toolCallId: string) => scrollToCard(answerAnchorSelector(toolCallId)), [scrollToCard]);
 
-	// The demo's error report follows the writing box's rules: never past a
-	// waiting question, and a running turn is steered.
-	const chatActions = useMemo(
-		() => ({
-			chatId,
-			sendBlocked,
-			sendText: (t: string) => {
-				if (sendBlocked !== null) return;
-				if (busyRef.current) void steer(t);
-				else void send({ type: "text", text: t });
-			},
-			dropKept,
-			openProblem: activeProblem?.toolCallId ?? null,
-		}),
-		[chatId, send, steer, sendBlocked, dropKept, activeProblem?.toolCallId],
-	);
-
 	// The error notice's Try again: send again what didn't go through, run a
 	// failed reply again, or read the lesson again (and attach to a running reply).
 	const retry = () => {
@@ -438,19 +449,36 @@ export function Chat({
 			resumeStream();
 		}
 	};
-	const sheet = useSheetDock(chatId, deadlineId);
-	// A plugin's window lies over the page; opening the cheat sheet closes it. It and the
+	// The panel beside the lesson: its document (a lesson built on files with a PDF) or the cheat sheet (a lesson in a space).
+	const lessonDock = useLessonDock(chatId, deadlineId);
+	const { documents: docView, reload: reloadDocuments } = useLessonDocuments(chatId, loadedDocuments);
+	const documents = docView?.documents ?? null;
+	const shownDoc = shownDocument(documents ?? [], lessonDock.state.fileId);
+	const docChoices = documentChoices(documents ?? []);
+	const [docSeq, setDocSeq] = useState(0);
+	// A remembered Document panel whose files all left the space closes.
+	const docGone = documents !== null && shownDoc === null && lessonDock.state.panel === "document";
+	const { update: updateDock } = lessonDock;
+	useEffect(() => {
+		if (docGone) updateDock({ panel: null });
+	}, [docGone, updateDock]);
+	// A plugin's window lies over the page; opening a panel closes it. It and the
 	// Teacher's window are both made of the bar and hang over the same corner, so one shows at a time.
-	const { plugins: lessonPlugins } = usePluginsAt("lesson");
+	const { plugins: lessonPlugins } = usePluginsAt("lesson", loadedPlugins);
 	const { spaces } = useSpaces();
 	const [pluginId, setPluginId] = useState<string | null>(null);
 	const openPlugin = lessonPlugins?.find((p) => p.id === pluginId) ?? null;
-	const sheetOpen = !!spaceId && sheet.state.open;
-	// The dock stays mounted through its fade-out; the grid still follows sheetOpen.
-	const dock = usePresence(sheetOpen);
-	const toggleSheet = () => {
+	const panel = openPanel(lessonDock.state.panel, { sheet: !!spaceId, document: shownDoc !== null });
+	// The panel stays mounted through its fade-out; the grid still follows `panel`.
+	const dock = usePresence(panel !== null);
+	// A panel left open is just there when the lesson shows; one opened later fades in.
+	const [dockThere, setDockThere] = useState(panel !== null);
+	if (dockThere && panel === null) setDockThere(false);
+	const lastPanel = useRef(panel);
+	if (panel) lastPanel.current = panel;
+	const togglePanel = (kind: DockPanelKind) => {
 		setPluginId(null);
-		sheet.update({ open: !sheetOpen });
+		updateDock({ panel: panel === kind ? null : kind });
 	};
 	const togglePlugin = (id: string) => {
 		setPluginId(pluginId === id ? null : id);
@@ -469,9 +497,9 @@ export function Chat({
 
 	// With nothing to answer, "Your turn" says what is next and holds the one key that goes on.
 	const { atStop } = lessonStop;
-	const goLabel = goAheadLabel({ kind, homework: problems !== null, startLabel: startLabel ?? null, teacherSpoke, posedAny });
-	const next = turnNext({ stop: atStop, homework: problems !== null, goLabel, busy, error: error !== null, nothingWritten: unwritten });
-	const answered = useMemo(() => lastAnswered(nativeMessages, messages), [nativeMessages, messages]);
+	const goLabel = goAheadLabel({ kind, problemList: problems !== null, startLabel: startLabel ?? null, teacherSpoke, posedAny });
+	const lessonNotes = useLessonNotes(chatId, atStop?.kind === "end");
+	const next = turnNext({ stop: atStop, problemList: problems !== null, goLabel, busy, error: error !== null, nothingWritten: unwritten, notes: lessonNotes.notes, obsidian: lessonNotes.obsidian });
 	const onNext = (action: NextAction) => {
 		if (action === "keep-going") {
 			if (atStop) keepGoing(atStop.stopOf);
@@ -481,6 +509,14 @@ export function Chat({
 	const stuckLine = stuck && stuckMinutes !== null ? { minutes: stuckMinutes, label: stuck.type === "text" ? "Stop and send again?" : "Stop and try again?", onStop: stopAndRetry } : null;
 	const errorLine = error && { text: lessonError(error.message).text, detail: error.message, onRetry: retry };
 	const problemPiece = useMemo(() => (activeProblem ? problemPieceOf(activeProblem.details) : null), [activeProblem]);
+	const listFileId = docView?.listFileId ?? null;
+	const place = useStableValue(activeProblem ? problemPlace(problemPiece?.piece ?? null, openProblem?.page, listFileId) : null);
+	const placeDoc = problemDocument(documents ?? [], place, openProblem ? listFileId : null);
+	const showProblem = () => {
+		setPluginId(null);
+		updateDock({ panel: "document", ...(place ? { fileId: place.fileId } : {}) });
+		setDocSeq((n) => n + 1);
+	};
 	const problem = activeProblem && {
 		toolCallId: activeProblem.toolCallId,
 		statement: problemStatementOf(activeProblem.input, activeProblem.details),
@@ -488,8 +524,58 @@ export function Chat({
 		choices: problemChoices,
 		line: !openProblem && practice ? `Problem ${practice.blocks.length}` : null,
 		part: openProblem ? (problems?.part ?? null) : null,
-		file: openProblem && homework?.assignment ? { ...homework.assignment, page: problemPiece?.piece.parts[0]?.page ?? openProblem.page } : null,
+		file: placeDoc ? { document: placeDoc, page: place?.page, first: placeDoc.id === listFileId, onShow: showProblem } : null,
 	};
+
+	// The task he last finished stays beside the text until the lesson goes on from it.
+	const held = useMemo(() => heldTask(nativeMessages, messages, { busy, goOn: next?.key != null || error !== null }), [nativeMessages, messages, busy, next?.key, error]);
+	const heldTurn = useMemo(
+		() =>
+			held &&
+			(held.kind === "question"
+				? held
+				: {
+						kind: held.kind,
+						toolCallId: held.toolCallId,
+						statement: problemStatementOf(held.input, held.details),
+						piece: problemPieceOf(held.details),
+						line: problems === null && practice ? `Problem ${practice.finished + (held.discarded ? 1 : 0)}` : null,
+						discarded: held.discarded,
+					}),
+		[held, problems, practice],
+	);
+	const opens = bookOpen({ question: pending ? (pending.appPosed?.kind === "review" ? "review" : "teacher") : null, problem: problem !== null, held: held !== null });
+	// The desk in the lesson text, also while it leaves: the book waits for it.
+	const [deskUp, setDeskUp] = useState(false);
+	const book = useBook(opens, heldTurn, busy, deskUp);
+	const { open } = book;
+	const sheetGlide = useSheetGlide(book.turning);
+	// While it is shut and the teacher works, a task that streams in waits for the reply to land.
+	const turnPending = open || pending?.appPosed?.kind === "review" ? pending : null;
+	const turnProblem = open ? problem : null;
+	const slim = turnPending === null && stuckLine === null && errorLine === null && !reviewRefused && attachments.files.length === 0;
+	// Where the page last laid "Your turn" out: only beside the text or alone does it keep the finished task,
+	// and the lesson's notes take its place there when they come.
+	const [turnPlace, setTurnPlace] = useState<TurnPlace>("under");
+	const kept = !turnPending && !turnProblem && !next?.notes && (turnPlace === "beside" || turnPlace === "alone") ? book.held : null;
+	const inTurn = activeProblem?.toolCallId ?? kept?.toolCallId ?? null;
+	// The demo's error report follows the writing box's rules: never past a
+	// waiting question, and a running turn is steered.
+	const chatActions = useMemo(
+		() => ({
+			chatId,
+			sendBlocked,
+			sendText: (t: string) => {
+				if (sendBlocked !== null) return;
+				if (busyRef.current) void steer(t);
+				else void send({ type: "text", text: t });
+			},
+			dropKept,
+			inTurn,
+		}),
+		[chatId, send, steer, sendBlocked, dropKept, inTurn],
+	);
+
 
 	const turnShows = turnDrawn({
 		started: teacherSpoke || busy,
@@ -500,112 +586,134 @@ export function Chat({
 	const echo = useMemo(() => titleEcho(messages, rename.title), [messages, rename.title]);
 	// With "Your turn" up and nothing drawn in the lesson text (a lesson that opens with a problem), its sheet is left out.
 	const textShows = useMemo(
-		() => busy || stoppedEmpty || messages.length === 0 || messages.some((m, i) => messageShows(m, i === echo, chatActions.openProblem)),
-		[busy, stoppedEmpty, messages, echo, chatActions.openProblem],
+		() => busy || stoppedEmpty || messages.length === 0 || messages.some((m, i) => messageShows(m, i === echo, inTurn)),
+		[busy, stoppedEmpty, messages, echo, inTurn],
 	);
 
 	return (
 		<ChatActionsContext.Provider value={chatActions}>
 			<SessionMermaidContext.Provider value={overlays.mermaidActions}>
 				<JobsContext.Provider value={jobs}>
-					<LessonStepsContext.Provider value={stepNumbers}>
-						<div className="@container/lesson flex h-full min-w-0 flex-1 flex-col">
-							<LessonBar
-								chatId={chatId}
-								rename={rename}
-								spaceId={spaceId}
-								sheet={spaceId ? { open: sheetOpen, onToggle: toggleSheet } : undefined}
-								plugins={{ words: lessonPlugins ?? [], open: openPlugin?.id ?? null, onToggle: togglePlugin }}
-								usage={{ turns, contextTokens, summarizeAt, pricing }}
-								scopeRef={sessionFindScopeRef}
-								scrollContextRef={scrollContextRef}
-							/>
-							<PluginWindow plugin={openPlugin} context={pluginContext} onClose={closePlugin} />
-							<div className="min-h-0 flex-1">
-								<div ref={sessionFindScopeRef} data-dock={sheetOpen ? "" : undefined} className="lh-dots lh-lesson-body relative h-full">
-									<LessonScroll
-										steps={<PlanRow kind={kind} spaceId={spaceId} stepBar={stepBar} edges={planEdges} stop={lessonStop.stop} homework={planHomework} practice={stablePractice} onJump={jumpToAnswer} onPick={openPick} onOpenPlan={overlays.openPlan} />}
-										restKey={[pending?.toolCallId, problem?.toolCallId, problem?.part, atStop?.stopOf].join(" ")}
-										busy={busy}
-										contextRef={scrollContextRef}
-										reading={
-											turnShows && !textShows ? null : (
-											<Pane data-testid="lesson-reading" className="lh-text-fit flex min-w-0 flex-col">
-												<ReadingPane
-													spaceId={spaceId}
-													echo={echo}
-													messages={messages}
-													phases={phases}
-													status={status}
-													busy={busy}
-													stoppedEmpty={stoppedEmpty}
-													waitingForAgent={waitingForAgent}
-													onStop={atStop ? null : abortInFlightTurn}
-													queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-													arrivalsLive={arrivalsLive}
-													pageMarks={pageMarks}
-													arrive={arrive}
-												/>
-											</Pane>
-											)
-										}
-										turn={
-											turnShows ? (
-												<TurnSheet
-													// Remounts once the saved drafts are read, so the question starts from them.
-													key={draftsLoaded ? "drafts" : "loading"}
-													spaceId={spaceId}
-													pending={pending}
-													initialQuestionDraft={pendingQuestionId ? drafts.draft?.questions[pendingQuestionId]?.form : undefined}
-													onSaveQuestionDraft={(form) => {
-														if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
-													}}
-													onSubmitAnswer={onSubmitAnswer}
-													onSkipQuestion={() => setAbortAsk("question")}
-													reviewRefused={reviewRefused}
-													problem={problem}
-													problemPicked={problemPicked}
-													onPickProblem={pickProblem}
-													onDiscardProblem={() => setAbortAsk("problem")}
-													next={next}
-													answered={answered}
-													onNext={onNext}
-													busy={busy}
-													boxRef={workBoxRef}
-													value={text}
-													onChange={editText}
-													onSend={sendBox}
-													onHelpLine={(line) => void sendLine(line, [])}
-													attachments={attachments}
-													questionRef={questionRef}
-													stuck={stuckLine}
-													error={errorLine}
-												/>
-											) : null
-										}
-									/>
-									{spaceId && dock.mounted && (
-										<div data-state={dock.state} className="lh-fade flex min-h-0 pt-(--lh-gap) pr-(--lh-page-side) pb-(--lh-gap) [grid-area:dock]">
+					<div className="@container/lesson flex h-full min-w-0 flex-1 flex-col">
+						<LessonBar
+							chatId={chatId}
+							rename={rename}
+							spaceId={spaceId}
+							doc={shownDoc ? { open: panel === "document", onToggle: () => togglePanel("document") } : undefined}
+							sheet={spaceId ? { open: panel === "sheet", onToggle: () => togglePanel("sheet") } : undefined}
+							plugins={{ words: lessonPlugins ?? [], open: openPlugin?.id ?? null, onToggle: togglePlugin }}
+							usage={{ turns, contextTokens, summarizeAt, pricing }}
+							scopeRef={sessionFindScopeRef}
+							scrollContextRef={scrollContextRef}
+						/>
+						<PluginWindow plugin={openPlugin} context={pluginContext} onClose={closePlugin} />
+						<div className="min-h-0 flex-1">
+							<div ref={sessionFindScopeRef} data-dock={panel ? "" : undefined} className="lh-dots lh-lesson-body relative h-full">
+								<LessonScroll
+									steps={<PlanRow kind={kind} spaceId={spaceId} stepBar={stepBar} edges={planEdges} stop={lessonStop.stop} problemList={planProblems} practice={stablePractice} onJump={jumpToAnswer} onPick={openPick} onOpenPlan={overlays.openPlan} />}
+									restKey={[pending?.toolCallId, problem?.toolCallId, problem?.part, atStop?.stopOf].join(" ")}
+									busy={busy}
+									contextRef={scrollContextRef}
+									open={open}
+									shutting={book.shutting}
+									onShut={book.shut}
+									onRest={book.rest}
+									slim={slim}
+									place={turnPlace}
+									onPlace={setTurnPlace}
+									reading={
+										turnShows && !textShows ? null : (
+										<ReadingPane
+											spaceId={spaceId}
+											stepNumbers={stepNumbers}
+											echo={echo}
+											messages={messages}
+											phases={phases}
+											status={status}
+											busy={busy}
+											stoppedEmpty={stoppedEmpty}
+											waitingForAgent={waitingForAgent}
+											onStop={atStop ? null : abortInFlightTurn}
+											queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+											arrivalsLive={arrivalsLive}
+											pageMarks={pageMarks}
+											arrive={arrive}
+											bookTurns={book.turning}
+											onDesk={setDeskUp}
+											sheetRef={sheetGlide}
+										/>
+										)
+									}
+									turn={
+										turnShows ? (
+											<TurnSheet
+												sheetRef={sheetGlide}
+												spaceId={spaceId}
+												pending={turnPending}
+												initialQuestionDraft={pendingQuestionId ? drafts.draft.questions[pendingQuestionId]?.form : undefined}
+												onSaveQuestionDraft={(form) => {
+													if (pendingQuestionId) saveQuestion(pendingQuestionId, { form });
+												}}
+												onSubmitAnswer={onSubmitAnswer}
+												onSkipQuestion={() => setAbortAsk("question")}
+												reviewRefused={reviewRefused}
+												problem={turnProblem}
+												problemPicked={problemPicked}
+												onPickProblem={pickProblem}
+												onDiscardProblem={() => setAbortAsk("problem")}
+												next={book.shutting ? null : next}
+												kept={kept}
+												onNext={onNext}
+												busy={busy}
+												boxRef={workBoxRef}
+												value={text}
+												onChange={editText}
+												onSend={sendBox}
+												onHelpLine={(line) => void sendLine(line, [])}
+												attachments={attachments}
+												questionRef={questionRef}
+												stuck={stuckLine}
+												error={errorLine}
+												onAnswerAsk={(topicId, reply) => void lessonNotes.answer(topicId, reply).then((saved) => saved && editText(""))}
+												askError={lessonNotes.answering.error}
+											/>
+										) : null
+									}
+								/>
+								{dock.mounted && (
+									<div data-state={dock.state} className={cn("flex min-h-0 pt-(--lh-gap) pr-(--lh-page-side) pb-(--lh-gap) [grid-area:dock]", !dockThere && "lh-fade")}>
+										{lastPanel.current === "document" && shownDoc ? (
+											<DocumentPanel
+												choices={docChoices}
+												shown={shownDoc}
+												place={place}
+												seq={docSeq}
+												there={dockThere}
+												onPick={(id) => updateDock({ fileId: id })}
+												onRetry={() => void reloadDocuments()}
+												onClose={() => updateDock({ panel: null })}
+											/>
+										) : lastPanel.current === "sheet" && spaceId ? (
 											<SheetDock
 												spaceId={spaceId}
 												sessionDeadlineId={deadlineId}
-												picked={sheet.state.deadlineId}
-												onPick={(id) => sheet.update({ deadlineId: id })}
-												onClose={() => sheet.update({ open: false })}
+												picked={lessonDock.state.deadlineId}
+												onPick={(id) => updateDock({ deadlineId: id })}
+												onClose={() => updateDock({ panel: null })}
 											/>
-										</div>
-									)}
+										) : null}
+									</div>
+								)}
 
-									<LessonOverlays
-										overlays={overlays}
-										planTree={planTree}
-										messages={messages}
-										abort={{ mode: abortAsk, onClose: () => setAbortAsk(null), onConfirm: confirmAbort, busy: busy && pending?.appPosed?.kind !== "review" }}
-									/>
-								</div>
+								<LessonOverlays
+									overlays={overlays}
+									planTree={planTree}
+									messages={messages}
+									abort={{ mode: abortAsk, onClose: () => setAbortAsk(null), onConfirm: confirmAbort, busy: busy && pending?.appPosed?.kind !== "review" }}
+								/>
 							</div>
 						</div>
-					</LessonStepsContext.Provider>
+					</div>
 				</JobsContext.Provider>
 			</SessionMermaidContext.Provider>
 		</ChatActionsContext.Provider>

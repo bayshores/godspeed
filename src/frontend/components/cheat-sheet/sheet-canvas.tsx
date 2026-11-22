@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { pageCaption, type SheetVersion } from "@/shared/core";
+import { ownWheel } from "@/frontend/lib/own-wheel";
 import { cn } from "@/frontend/lib/utils";
 import { KEY_ON_INK } from "@/frontend/components/ui/card-parts";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -15,14 +16,12 @@ import {
 	stacksPages,
 	toWorld,
 	wheelCamera,
-	zoomAt,
-	zoomLabel,
 	zoomStep,
 	type Artboard,
 	type Pointed,
-	type Camera,
 	type Rect,
 } from "./canvas-model";
+import { zoomAt, zoomLabel, type Camera } from "@/frontend/lib/camera";
 import { drawPage, usePdfs } from "./pdf";
 import { PdfPage } from "./pdf-page";
 
@@ -149,17 +148,14 @@ export function SheetCanvas({
 		fitTo(focus.n);
 	}, [sized, focus, fitTo]);
 
-	// Wheel: a native listener, since React's is passive and can't stop the page zooming.
 	useEffect(() => {
 		const el = box.current;
 		if (!el) return;
-		const onWheel = (e: WheelEvent) => {
+		return ownWheel(el, (e) => {
 			e.preventDefault();
 			const r = el.getBoundingClientRect();
 			move((c) => wheelCamera(c, e, { x: e.clientX - r.left, y: e.clientY - r.top }));
-		};
-		el.addEventListener("wheel", onWheel, { passive: false });
-		return () => el.removeEventListener("wheel", onWheel);
+		});
 	}, [move]);
 
 	const drag = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -230,7 +226,7 @@ export function SheetCanvas({
 						setPointError(null);
 						setPointing((p) => !p);
 					}}
-					className={cn("lh-btn text-[15px]", pointing && "lh-btn-main")}
+					className={cn("lh-btn", pointing && "lh-btn-main")}
 				>
 					Point at the sheet
 				</button>
@@ -360,7 +356,7 @@ export function SheetCanvas({
 
 function ToolButton({ label, onClick, className, children }: { label: string; onClick: () => void; className?: string; children: React.ReactNode }) {
 	return (
-		<button type="button" aria-label={label} title={label} onClick={onClick} className={cn("lh-btn text-[15px]", className)}>
+		<button type="button" aria-label={label} title={label} onClick={onClick} className={cn("lh-btn", className)}>
 			{children}
 		</button>
 	);

@@ -4,7 +4,7 @@
 |---|---|
 | Label | `main`, one at a time. |
 | Size | 1440 × 900 logical, centered, minimum 640 × 600. |
-| Color | `appearance.background` from `<data>/settings.json`, read for each new window, else Paper `#c9c7bd`. |
+| Color | `appearance.background` from `<data>/settings.json`, read for each new window, else Graphite `#161616`. |
 | Title | `godspeed`, then the page's `document.title` (empty and unchanged titles skipped). |
 | Mac title bar | `TitleBarStyle::Overlay`, `hidden_title(true)`, `traffic_light_position(16, 25)`. |
 | Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it. |
@@ -38,8 +38,16 @@ Ladder: `[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]`. Applying a factor sets the we
 
 - The menu owns `CmdOrCtrl+0`, `CmdOrCtrl+=` and `CmdOrCtrl+-`. muda has no Plus key.
 - The shim's `keydown` listener catches the keys the menu does not claim (⌘ or Ctrl with `=`, `+`, `-` or `0`) and calls `zoom_step` or `zoom_reset`. Menu keys never reach the page, so exactly one applies.
+- A trackpad pinch, or a scroll with ⌘ or Ctrl held, does not change the factor: the shim sends it to the page as an `lh-pinch` event on `window` (`{ by, x, y }`: how much bigger, and the pointer's point), and the page magnifies there ([Magnifier](magnifier-menu-bar-and-icon.md#magnifier)). One mouse notch is a quarter at most. Its listeners are in the capture phase, before the terminal takes the wheel.
+  - A pinch reaches it as `wheel` events with Ctrl held, and in WebKit on the Mac as `gesturestart`, `gesturechange` and `gestureend` too. A pinch counted from its gesture events is not counted again from its wheels.
+  - Wheels less than 100 ms apart are one run, and the keys at its start decide for all of it, so a key pressed while a scroll coasts does not magnify.
+  - A view that zooms itself (the graph, a cheat sheet, a diagram or plan in focus) takes its wheel with `ownWheel` in `src/frontend/lib/own-wheel.ts`, which marks it `data-lh-own-zoom`. The shim leaves a wheel or pinch over that mark alone.
+  - A wheel inside a demo or plugin frame never reaches the shim. Linux's web view keeps a pinch to itself.
+- While the factor is not 1 the top bar shows it ("125%", `BarZoom` in `src/frontend/components/top-bar/bar-zoom.tsx`); a click calls `set_zoom` with 1. While the page is magnified the same word shows the magnifier's size instead, and a click ends it. The page reads the factor through `useZoom` (`src/frontend/components/use-zoom.ts`) only.
 - Settings > Appearance "Text size" is a slider over the ladder. It calls `set_zoom` and follows every `zoom` push, so the keys and the menu move it too. The browser build has no slider.
 - The shim saves each pushed factor in `localStorage["lh-zoom"]` and calls `set_zoom` with it at document start.
+
+The magnifier is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#magnifier).
 
 ### Menu
 
@@ -71,6 +79,8 @@ A push sent before the page has loaded waits in one slot (`window::push_when_loa
 | Wayland may not focus | The compositor decides. |
 | The screens lab never focuses | `window::focus` and the app show skip it, so a check never takes the learner's screen. |
 | Browser mode has no shell | The page goes there; nothing brings a browser tab forward. |
+
+The Mac menu bar countdown is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#menu-bar-countdown).
 
 ### Single instance
 
@@ -116,7 +126,7 @@ WebKit asks `on_navigation` about every frame without saying which. So the shell
 
 ### Context menus
 
-The shim adds a `contextmenu` listener on `window` that calls `preventDefault()`. The app's own menus handle the event earlier.
+The shim adds a `contextmenu` listener on `window` that calls `preventDefault()`, so the browser's own menu never shows. The app opens no right-click menu of its own (ESLint fails `onContextMenu` in `src/frontend`), so a right-click does nothing.
 
 ### Spellcheck and text substitution
 
@@ -142,3 +152,5 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 ### Printing
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
+
+The app icon is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#app-icon).

@@ -1,6 +1,6 @@
 /**
- * The Graph page: the picture with its docked topic and fact panels over a
- * fixture ProgressPayload, picking and closing by mouse and Escape, Find,
+ * The Graph page: the picture with its topic and fact panels as a slip
+ * under it over a fixture ProgressPayload, picking and closing by mouse and Escape, Find,
  * the empty space, the foot line (counts) and the top bar's words (Find,
  * Add files), the
  * opening reveal, and the screen's load failure.
@@ -26,10 +26,15 @@ import { GraphScreen } from "../../src/frontend/components/graph/graph-screen.ts
 import { Constellation } from "../../src/frontend/components/graph/constellation.tsx";
 import type { Aim, Flight } from "../../src/frontend/components/graph/constellation-camera.ts";
 import type { InView } from "../../src/frontend/components/graph/use-in-view.ts";
+import type { PanelRoom } from "../../src/frontend/components/graph/use-link-fit.ts";
 import { FAINT } from "../../src/frontend/components/graph/styles.ts";
 import { ServerEventsProvider } from "../../src/frontend/components/server-events.tsx";
+import { SpaceProvider } from "../../src/frontend/components/space-context.tsx";
+import { ProgressProvider } from "../../src/frontend/components/use-progress.tsx";
 import { MemoryRouter } from "react-router";
-import { answers, fixture } from "../graph-fixture.ts";
+import { answers, fixture, unsorted } from "../graph-fixture.ts";
+import { DEFAULT_TEACHER_NAME } from "../../src/shared/core/index.ts";
+import { REVEAL_MS } from "../../src/frontend/components/graph/constellation-reveal.ts";
 
 // The picture measures names, so the static renders need a DOM too.
 const dom = parseHTML("<html><body></body></html>");
@@ -50,10 +55,33 @@ Object.assign(globalThis, {
 		unobserve() {}
 		disconnect() {}
 	},
+	MutationObserver: class {
+		observe() {}
+		disconnect() {}
+	},
 });
 Object.assign(dom.window, { innerWidth: 1280, innerHeight: 800 });
 // The reveal asks the media query once and reads its live value after.
 const reducedMotion = { matches: false };
+/** A slip's room at rest in a wide window. */
+const SLIP: PanelRoom = { stacked: false, width: 1100, height: 300, most: 360, motion: "still" };
+/** Lays out each panel `base` points plus 60 per link chip, the way a browser would, while `run` goes. */
+async function withChipHeights(run: () => Promise<void>, base = 0) {
+	const proto = dom.window.HTMLElement.prototype;
+	const own = Object.getOwnPropertyDescriptor(proto, "offsetHeight");
+	Object.defineProperty(proto, "offsetHeight", {
+		configurable: true,
+		get(this: HTMLElement) {
+			return this.matches("[data-testid=fact-pane], [data-testid=topic-pane]") ? base + 60 * this.querySelectorAll("[data-testid=fact-link], [data-testid=topic-link], [data-testid=links-more]").length : 0;
+		},
+	});
+	try {
+		await run();
+	} finally {
+		if (own) Object.defineProperty(proto, "offsetHeight", own);
+		else delete (proto as { offsetHeight?: number }).offsetHeight;
+	}
+}
 Object.assign(dom.window, { matchMedia: () => reducedMotion });
 // The picture lays out again once the page's font is in.
 Object.assign(dom.document, { fonts: { ready: Promise.resolve() } });
@@ -69,10 +97,15 @@ Object.defineProperty(dom.document, "activeElement", { get: () => (focused?.isCo
 
 const noop = () => {};
 const NO_BLEED = { left: 0, right: 0, top: 0, bottom: 0 };
-const inRouter = (tree: React.ReactNode) => <MemoryRouter initialEntries={["/graph"]}>{tree}</MemoryRouter>;
+const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
+const inRouter = (tree: React.ReactNode) => (
+	<MemoryRouter initialEntries={["/graph"]}>
+		<ServerEventsProvider connect={quietEvents as never}>{tree}</ServerEventsProvider>
+	</MemoryRouter>
+);
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const body = (over: Partial<React.ComponentProps<typeof GraphBody>> = {}) =>
-	inRouter(<GraphBody data={fixture()} matches={null} sources={null} studying={false} studyError={null} onStudy={noop} onStudyFact={noop} onInView={noop} aim={null} onFly={noop} {...over} />);
+	inRouter(<GraphBody data={fixture()} matches={null} sources={null} note={null} studying={false} studyError={null} onStudy={noop} onStudyFact={noop} onInView={noop} aim={null} onFly={noop} {...over} />);
 
 describe("the picture", () => {
 	const html = renderToStaticMarkup(body());
@@ -84,10 +117,10 @@ describe("the picture", () => {
 		for (const gone of ["deadline-pane", "work-on-next", "study-these", "level-columns", "cell-key", "Midterm 1"]) assert.ok(!html.includes(gone), gone);
 	});
 
-	it("a picked topic docks its panel beside the picture", () => {
+	it("a picked topic opens its panel as a slip under the picture", () => {
 		const picked = renderToStaticMarkup(body({ initialSelected: "t-var" }));
 		assert.equal(count(picked, 'data-testid="graph-picture"'), 1);
-		assert.match(picked, /data-testid="graph-panel"[\s\S]*data-testid="topic-pane"/);
+		assert.match(picked, /data-testid="graph-picture"[\s\S]*data-testid="graph-panel"[^>]*>[\s\S]*data-testid="topic-pane"/);
 	});
 
 	it("Find dims the topics it doesn't light", () => {
@@ -111,36 +144,43 @@ describe("the picked topic", () => {
 	const data = fixture();
 	const mini = data.topics.find((t) => t.id === "t-mini")!;
 	const html = renderToStaticMarkup(
-		<TopicPane topic={mini} topics={data.topics} links={data.topicLinks} facts={data.facts} onClose={noop} onSelectTopic={noop} onOpenFact={noop} onStudy={noop} studying={false} studyError={null} />,
+		inRouter(<TopicPane topic={mini} topics={data.topics} links={data.topicLinks} facts={data.facts} room={SLIP} onClose={noop} onSelectTopic={noop} onOpenFact={noop} onStudy={noop} studying={false} studyError={null} />),
 	);
 
 	it("names the topic, with Close, its fact count and score, and the sure-miss note", () => {
 		assert.match(html, /<h2[^>]*>Minibatch noise</);
-		assert.match(html, /data-testid="topic-pane-close"[\s\S]*?Close</);
+		assert.match(html, /data-testid="topic-pane-close"[^>]*aria-label="Close"/);
 		assert.match(html, /data-testid="topic-score"[^>]*>6 facts, 3 of 7 right</);
 		assert.match(html, /data-testid="topic-note"[^>]*>On 4 of the misses you picked 4 or 5, so you felt sure\.</);
 	});
 
-	it("needs first and leads to as small outlined buttons", () => {
+	it("needs first and leads to as chips, not keys", () => {
 		const needs = html.slice(html.indexOf('data-testid="needs-first"'), html.indexOf('data-testid="leads-to"'));
 		assert.ok(needs.includes(">Needs first<"));
 		assert.ok(needs.includes("Variance") && needs.includes("Derivatives"));
-		assert.match(needs, /data-testid="topic-chip"[^>]*class="lh-btn h-auto/);
+		assert.match(needs, /data-testid="topic-link"[^>]*class="lh-link-chip /);
+		assert.ok(!needs.includes("lh-btn"));
 		assert.ok(html.slice(html.indexOf('data-testid="leads-to"')).includes("Momentum"));
 	});
 
-	it("Facts: the first four with their squares, Show all, math as KaTeX", () => {
-		assert.ok(html.includes(">Facts<"));
-		assert.equal(count(html, 'data-testid="fact-row"'), 4);
-		assert.ok(html.includes("Show all 6"));
-		assert.ok(html.includes('class="katex"'), "1/B renders through KaTeX");
-		assert.match(html, /role="img" aria-label="0 of 1 right"/);
+	it("a topic with no links leaves both groups out", () => {
+		const alone = renderToStaticMarkup(
+			inRouter(<TopicPane topic={mini} topics={data.topics} links={[]} facts={data.facts} room={SLIP} onClose={noop} onSelectTopic={noop} onOpenFact={noop} onStudy={noop} studying={false} studyError={null} />),
+		);
+		assert.ok(!alone.includes("needs-first") && !alone.includes("leads-to"));
+	});
+
+	it("every fact is its moon, weakest first, named for a screen reader", () => {
+		assert.equal(count(html, 'data-testid="fact-moon"'), 6);
+		const labels = [...html.matchAll(/data-testid="fact-moon" aria-label="([^"]*)"/g)].map((m) => m[1]);
+		assert.equal(labels[0], "Minibatch gradient is unbiased, 0 of 1 right");
+		assert.ok(labels.includes("Noise can help escape flat regions, In a lesson, not answered"));
 	});
 
 	it("Study is the one main key, outside the part that scrolls", () => {
 		const scroller = html.slice(html.indexOf("overflow-y-auto"), html.indexOf('data-testid="study-topic"'));
-		assert.ok(scroller.includes('data-testid="fact-row"'), "the facts scroll");
-		assert.match(html, /data-testid="study-topic"[^>]*class="lh-btn lh-btn-main[^"]*"><span[^>]*>Study</);
+		assert.ok(scroller.includes('data-testid="fact-moon"'), "the moons scroll");
+		assert.match(html, /data-testid="study-topic"[^>]*class="lh-btn lh-btn-main"[^>]*>Study</);
 		assert.equal(count(html, "lh-btn-main"), 1);
 	});
 });
@@ -148,34 +188,186 @@ describe("the picked topic", () => {
 describe("the picked fact", () => {
 	const data = fixture();
 	const f6 = data.facts.find((f) => f.id === "f6")!;
+	const mini = data.topics.find((t) => t.id === "t-mini")!;
 	const sources: FactSources = {
 		chains: [
 			{ premises: ["f3", "f4"], conclusion: "f6" },
 			{ premises: ["f6"], conclusion: "f9" },
 		],
-		fileSources: { src_a: "/Users/me/cse/lecture 5.pdf" },
+		fileSources: { src_a: "lecture 5.pdf", src_b: "notes/week 2.md" },
 		sessions: { "chat-1": "Study: Minibatch noise" },
 	};
-	const pane = (over: Partial<React.ComponentProps<typeof FactPane>> = {}) =>
-		renderToStaticMarkup(inRouter(<FactPane fact={f6} topicName="Minibatch noise" facts={data.facts} sources={sources} onBack={noop} onClose={noop} onOpenFact={noop} onStudy={noop} studying={false} studyError={null} {...over} />));
+	const props = (over: Partial<React.ComponentProps<typeof FactPane>> = {}): React.ComponentProps<typeof FactPane> => ({
+		fact: f6,
+		topic: mini,
+		facts: data.facts,
+		sources,
+		room: SLIP,
+		onBack: noop,
+		onClose: noop,
+		onOpenFact: noop,
+		onStudy: noop,
+		studying: false,
+		studyError: null,
+		...over,
+	});
+	const pane = (over: Partial<React.ComponentProps<typeof FactPane>> = {}) => renderToStaticMarkup(inRouter(<FactPane {...props(over)} />));
 
-	it("back and Close, what it says, its answers, where it came from, what it builds on and leads to, and Study", () => {
+	it("the topic's tab and Close, its moon and answers, its name and what it says, its lesson, what it builds on and leads to, and Study", () => {
 		const html = pane();
 		assert.match(html, /data-testid="fact-pane-back"[\s\S]*?Minibatch noise/);
-		assert.match(html, /data-testid="fact-pane-close"[\s\S]*?Close</);
+		assert.match(html, /data-testid="fact-pane-close"[^>]*aria-label="Close"/);
+		assert.match(html, /<h2[^>]*>[\s\S]*?class="katex"/, "the name's math renders through KaTeX");
 		assert.ok(html.includes('data-testid="fact-statement"'));
-		assert.match(html, /1 of 2 right, last /);
-		assert.match(html, /From the lesson Study: Minibatch noise/);
-		assert.match(html, /data-testid="fact-source-open"[^>]*href="\/chat\/chat-1"/);
+		assert.match(html, /data-testid="fact-answers"[^>]*>1 of 2 right, last /);
+		assert.match(html, /data-testid="fact-source-open"[^>]*href="\/chat\/chat-1"[\s\S]*?>Study: Minibatch noise</);
+		assert.ok(!html.includes("From "), "no line saying where it came from: the key names it");
 		const builds = html.slice(html.indexOf('data-testid="builds-on"'), html.indexOf('data-testid="fact-leads-to"'));
 		assert.ok(builds.includes("Variance adds") && builds.includes("Variance scales"));
 		assert.ok(html.slice(html.indexOf('data-testid="fact-leads-to"')).includes("Batch size and learning rate"));
-		assert.match(html, /data-testid="study-fact"[^>]*class="lh-btn lh-btn-main[^"]*"><span[^>]*>Study</);
+		assert.match(html, /data-testid="study-fact"[^>]*class="lh-btn lh-btn-main"[^>]*>Study</);
 	});
 
-	it("a fact from a space file names the file", () => {
-		const html = pane({ fact: { ...f6, born: "src_a" } });
-		assert.match(html, /From lecture 5\.pdf/);
+	it("a statement that only says the name again shows once", () => {
+		const html = pane({ fact: { ...f6, statement: `${f6.name}.` } });
+		assert.ok(!html.includes('data-testid="fact-statement"'));
+	});
+
+	it("a fact never asked says so", () => {
+		assert.match(pane({ fact: { ...f6, answers: [] } }), /data-testid="fact-answers"[^>]*>Not asked yet</);
+	});
+
+	it("the topic's tab goes back to the topic; a fact opened with no topic has none", async () => {
+		let back = 0;
+		const { q } = await mount(inRouter(<FactPane {...props({ onBack: () => back++ })} />));
+		await act(async () => q("fact-pane-back")!.click());
+		assert.equal(back, 1);
+		assert.ok(!pane({ topic: null }).includes("fact-pane-back"));
+	});
+
+	it("at rest the links fold to what fits the slip whole; the chip opens them all", async () => {
+		const many: FactSources = { ...sources, chains: ["f1", "f2", "f3", "f4", "f5", "f7", "f8"].map((id) => ({ premises: ["f6"], conclusion: id })) };
+		await withChipHeights(async () => {
+			const { q } = await mount(inRouter(<FactPane {...props({ sources: many })} />));
+			const leads = () => q("fact-leads-to")!.querySelectorAll("[data-testid=fact-link]").length;
+			assert.equal(leads(), 4, "four chips and the fold chip fill the 300 points");
+			assert.equal(q("links-more")!.textContent, "3 more");
+			await act(async () => q("links-more")!.click());
+			assert.equal(leads(), 7);
+			assert.equal(q("links-more"), null);
+		});
+	});
+
+	it("words a little taller than the share grow the slip, with no call for the panel alone", async () => {
+		let tooTall = 0;
+		await withChipHeights(async () => {
+			const { q } = await mount(inRouter(<FactPane {...props({ sources: { ...sources, chains: [] }, room: { ...SLIP, onTooTall: () => tooTall++ } })} />));
+			assert.ok(q("fact-pane"));
+			assert.equal(tooTall, 0);
+		}, 330);
+	});
+
+	it("words too tall for the slip's greatest height with every link folded ask for the panel alone", async () => {
+		let tooTall = 0;
+		await withChipHeights(async () => {
+			const { q } = await mount(inRouter(<FactPane {...props({ room: { ...SLIP, onTooTall: () => tooTall++ } })} />));
+			assert.ok(q("fact-pane"));
+			assert.ok(tooTall > 0);
+			assert.equal(q("fact-pane")!.querySelectorAll("[data-testid=fact-link]").length, 0, "every link folded first");
+		}, 400);
+	});
+
+	it("links that fit show whole, with no fold chip", async () => {
+		const five: FactSources = { ...sources, chains: ["f1", "f2", "f3", "f4", "f5"].map((id) => ({ premises: ["f6"], conclusion: id })) };
+		await withChipHeights(async () => {
+			const { q } = await mount(inRouter(<FactPane {...props({ sources: five })} />));
+			assert.equal(q("fact-leads-to")!.querySelectorAll("[data-testid=fact-link]").length, 5);
+			assert.equal(q("links-more"), null);
+		});
+	});
+
+	it("a topic's links fold the same way, shared between its two groups", async () => {
+		const others = Array.from({ length: 7 }, (_, i) => ({ ...data.topics[0]!, id: `t-other-${i}`, name: `Other ${i}` }));
+		const topics = [...data.topics, ...others];
+		const links = others.map((t, i) => (i % 2 ? { from: mini.id, to: t.id, weight: 1 } : { from: t.id, to: mini.id, weight: 1 }));
+		await withChipHeights(async () => {
+			const { q } = await mount(inRouter(<TopicPane topic={mini} topics={topics} links={links} facts={data.facts} room={SLIP} onClose={noop} onSelectTopic={noop} onOpenFact={noop} onStudy={noop} studying={false} studyError={null} />));
+			assert.equal(q("topic-pane")!.querySelectorAll("[data-testid=topic-link]").length, 3);
+			await act(async () => q("links-more")!.click());
+			assert.equal(q("topic-pane")!.querySelectorAll("[data-testid=topic-link]").length, others.length);
+		});
+	});
+
+	// A source only names its file: the space's record finds the file, the server its full path.
+	async function fromSpaceFile(born: "src_a" | "src_b", path: string | null) {
+		const shown: string[] = [];
+		const opened: string[] = [];
+		Object.assign(dom.window, { lh: { platform: "darwin", showInFolder: async (p: string) => void shown.push(p), openPath: async (p: string) => void opened.push(p) } });
+		const original = globalThis.fetch;
+		globalThis.fetch = (async (url: string) => {
+			if (url === "/api/spaces/sp1")
+				return Response.json({ space: { id: "sp1", files: [{ id: "f1", name: "lecture 5.pdf", sourceId: "src_a" }, { id: "f2", name: "week 2.md", sourceId: "src_b" }] }, folder: null });
+			if (url === "/api/spaces/sp1/files/f1" || url === "/api/spaces/sp1/files/f2") return path ? Response.json({ path }) : Response.json({ error: "gone" }, { status: 404 });
+			return Response.json({ error: "none" }, { status: 404 });
+		}) as typeof fetch;
+		const { q } = await mount(
+			inRouter(
+				<SpaceProvider initialActive="sp1" initialSpaces={[]}>
+					<FactPane {...props({ fact: { ...f6, born }, topic: null })} />
+				</SpaceProvider>,
+			),
+		);
+		await until(() => q("fact-source-open"), "the file's key");
+		return {
+			q,
+			shown,
+			opened,
+			click: () => act(async () => q("fact-source-open")!.click()),
+			done: () => {
+				globalThis.fetch = original;
+				delete (dom.window as { lh?: unknown }).lh;
+			},
+		};
+	}
+
+	it("a PDF's key is named after it and opens it at its full path", async () => {
+		const page = await fromSpaceFile("src_a", "/Users/me/cse/lecture 5.pdf");
+		try {
+			assert.equal(page.q("fact-source-open")!.textContent, "lecture 5.pdf");
+			await page.click();
+			await until(() => page.opened.length, "the file opened");
+			assert.deepEqual(page.opened, ["/Users/me/cse/lecture 5.pdf"]);
+			assert.deepEqual(page.shown, []);
+			assert.equal(page.q("fact-source-error"), null);
+		} finally {
+			page.done();
+		}
+	});
+
+	it("any other file's key shows it in the file browser at its full path", async () => {
+		const page = await fromSpaceFile("src_b", "/Users/me/cse/notes/week 2.md");
+		try {
+			assert.equal(page.q("fact-source-open")!.textContent, "week 2.md");
+			assert.equal(page.q("fact-source-open")!.getAttribute("title"), "Show week 2.md in Finder");
+			await page.click();
+			await until(() => page.shown.length, "the file shown");
+			assert.deepEqual(page.shown, ["/Users/me/cse/notes/week 2.md"]);
+			assert.deepEqual(page.opened, []);
+		} finally {
+			page.done();
+		}
+	});
+
+	it("a file that is not on this computer says so", async () => {
+		const page = await fromSpaceFile("src_b", null);
+		try {
+			await page.click();
+			await until(() => page.q("fact-source-error"), "the error line");
+			assert.equal(page.q("fact-source-error")!.textContent, "Can't find this file on your computer.");
+			assert.deepEqual(page.shown, []);
+		} finally {
+			page.done();
+		}
 	});
 
 	it("before the graph loads: no source or links, the rest shows", () => {
@@ -187,6 +379,12 @@ describe("the picked fact", () => {
 	it("a Study start that failed says so under the key", () => {
 		const html = pane({ studyError: "Couldn't start the lesson. Try again." });
 		assert.match(html.slice(html.indexOf('data-testid="study-fact"')), /data-testid="study-start-error"[^>]*>Couldn&#x27;t start the lesson\. Try again\.</);
+	});
+
+	it("stacked for a narrow room: one column, the moon beside the name", () => {
+		const html = pane({ room: { ...SLIP, stacked: true } });
+		assert.match(html, /data-testid="fact-pane"[^>]*class="[^"]*flex-col/);
+		assert.ok(html.indexOf("<svg") < html.indexOf("<h2"), "the moon comes before the name");
 	});
 });
 
@@ -201,6 +399,11 @@ describe("the foot line", () => {
 		assert.match(html, /data-testid="open-chain-table"[^>]*>[\s\S]*?248[\s\S]*?facts</);
 		assert.match(text(foot({ topicCount: 1, factCount: 1 })), /1topic1fact/);
 		for (const gone of ["graph-find", "graph-costs", "import-notes", "Add files", "Costs"]) assert.ok(!html.includes(gone), gone);
+	});
+
+	it("before any topic it counts only facts, and zoomed in keeps them beside Whole space", () => {
+		assert.equal(text(foot({ topicCount: 0, factCount: 12 })), "12facts");
+		assert.equal(text(foot({ topicCount: 0, factCount: 12, inView: { topics: 0, facts: 0, lit: 0, name: null } })), "12factsWhole space");
 	});
 
 	it("with no facts there are no counts", () => {
@@ -318,12 +521,12 @@ const frames = () => new Promise<void>((resolve) => requestAnimationFrame(() => 
 const escape = () => act(async () => fire(dom.window as unknown as Element, "keydown", { key: "Escape" }));
 
 describe("picking in the page", () => {
-	it("a topic opens its panel; a fact row opens the fact; Escape closes the fact, then the topic", async () => {
+	it("a topic opens its panel; a fact's moon opens the fact; Escape closes the fact, then the topic", async () => {
 		const { q, topic } = await mount(body());
 		assert.equal(topic("t-mini").tagName, "BUTTON", "each topic is a button");
 		await act(async () => topic("t-mini").click());
 		assert.ok(q("topic-pane"));
-		await act(async () => q("fact-row")!.click());
+		await act(async () => q("fact-moon")!.click());
 		assert.ok(q("fact-pane") && !q("topic-pane"));
 		await escape();
 		assert.ok(q("topic-pane") && !q("fact-pane"), "back to the topic");
@@ -344,7 +547,7 @@ describe("picking in the page", () => {
 
 	it("a fact's Close closes the fact and its topic", async () => {
 		const { q } = await mount(body({ initialSelected: "t-mini" }));
-		await act(async () => q("fact-row")!.click());
+		await act(async () => q("fact-moon")!.click());
 		await act(async () => q("fact-pane-close")!.click());
 		assert.ok(!q("fact-pane") && !q("topic-pane"));
 	});
@@ -358,7 +561,7 @@ describe("picking in the page", () => {
 		assert.ok(!q("topic-pane"));
 	});
 
-	it("with little room, the panel takes the picture's place", async () => {
+	it("in a room too low or too narrow for both, the panel takes the picture's place", async () => {
 		const box = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, "clientWidth");
 		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 900 });
 		try {
@@ -403,7 +606,7 @@ function Page({
 	return inRouter(
 		<BarHost>
 			<GraphBar hasFacts={hasFacts} find={find} importNotes={importNotes} />
-			<GraphBody data={data} matches={matches} sources={sources} studying={false} studyError={null} onStudy={noop} onStudyFact={noop} onInView={setInView} aim={aim} onFly={fly} />
+			<GraphBody data={data} matches={matches} sources={sources} note={null} studying={false} studyError={null} onStudy={noop} onStudyFact={noop} onInView={setInView} aim={aim} onFly={fly} />
 			<GraphFoot
 				hasFacts={hasFacts}
 				topicCount={data.topics.length}
@@ -498,7 +701,7 @@ describe("finding from the top bar", () => {
 	it("Escape in the field clears it first, then closes the fact, then the topic", async () => {
 		const { q, topic } = await mount(<Page />);
 		await act(async () => topic("t-mini").click());
-		await act(async () => q("fact-row")!.click());
+		await act(async () => q("fact-moon")!.click());
 		await act(async () => q("graph-find")!.click());
 		await typeInto(box(q), "momentum");
 		await act(async () => fire(box(q), "keydown", { key: "Escape" }));
@@ -545,6 +748,68 @@ describe("finding from the top bar", () => {
 
 });
 
+describe("before any topic", () => {
+	const NOTE = "Quigley sorts these 12 facts into topics next.";
+	const waiting = (over: Partial<React.ComponentProps<typeof GraphBody>> = {}) => body({ data: unsorted(), note: NOTE, ...over });
+	/** The loose squares' centres, read from their drawn paths. */
+	const squares = () =>
+		[...host!.querySelectorAll("[data-testid=graph-loose] path")].flatMap((p) => [...p.getAttribute("d")!.matchAll(/M([\d.-]+) ([\d.-]+)h([\d.]+)/g)].map((m) => ({ x: +m[1]! + +m[3]! / 2, y: +m[2]! + +m[3]! / 2 })));
+	const picture = () => host!.querySelector<HTMLElement>("[data-testid=graph-picture]")!;
+
+	it("the facts are loose squares with the line under them, and no topic or Ungrouped anywhere", () => {
+		const html = renderToStaticMarkup(waiting());
+		assert.ok(html.includes('data-testid="graph-loose"'));
+		assert.equal(count(html, NOTE), 1);
+		assert.ok(!html.includes('data-testid="graph-topic"') && !html.includes("Ungrouped"));
+		assert.ok(!renderToStaticMarkup(waiting({ note: null })).includes("graph-sorts-next"), "no line, nothing said");
+	});
+
+	it("a square opens its fact alone: no back key, no topic panel, and Escape closes it", async () => {
+		const { q } = await mount(waiting());
+		const [at] = squares();
+		assert.ok(at, "a square is drawn");
+		await act(async () => void fire(picture(), "click", { clientX: at.x, clientY: at.y, detail: 1 }));
+		assert.ok(q("fact-pane") && !q("topic-pane") && !q("fact-pane-back"));
+		await escape();
+		assert.ok(!q("fact-pane") && !q("graph-panel"));
+	});
+
+	it("when the topics arrive each fact travels from its square to its place while the names ink in; with reduced motion all is simply there", async () => {
+		/** Each drawn fact's centre, from the picture's square paths, sorted. */
+		const centres = (root: ParentNode | string) => {
+			const ds = typeof root === "string" ? [...root.matchAll(/<path d="(M[^"]*)"/g)].map((m) => m[1]!) : [...root.querySelectorAll("[data-testid=graph-picture] svg g[fill]:not([fill=none]) > path")].map((p) => p.getAttribute("d")!);
+			return ds
+				.flatMap((d) => [...d.matchAll(/M([\d.-]+) ([\d.-]+)h([\d.]+)v/g)].map((m) => `${(+m[1]! + +m[3]! / 2).toFixed(0)},${(+m[2]! + +m[3]! / 2).toFixed(0)}`))
+				.sort();
+		};
+		await mount(waiting());
+		// The tab's own opening is over before the topics come.
+		await act(async () => new Promise((resolve) => setTimeout(resolve, REVEAL_MS + 20)));
+		const squaresWere = centres(host!);
+		assert.equal(squaresWere.length, 12);
+		await act(async () => root!.render(body({ data: fixture() })));
+		assert.deepEqual(centres(host!), squaresWere, "each fact starts where its square was");
+		assert.ok(host!.querySelector("[data-testid=graph-topic].lh-reveal"), "the names ink in");
+		assert.ok(!host!.querySelector("[data-testid=graph-picture] svg .lh-reveal"), "the facts travel instead of inking in");
+		assert.ok(!host!.querySelector("[data-testid=graph-sorts-next]"));
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
+		reducedMotion.matches = true;
+		try {
+			const settled = centres(renderToStaticMarkup(body({ data: fixture() })));
+			assert.deepEqual(centres(host!), settled, "each fact lands in its place");
+			assert.notDeepEqual(settled, squaresWere);
+			await act(async () => root!.unmount());
+			host!.remove();
+			await mount(waiting());
+			await act(async () => root!.render(body({ data: fixture() })));
+			assert.deepEqual(centres(host!), settled, "with reduced motion they are there at once");
+			assert.ok(!host!.querySelector(".lh-reveal"));
+		} finally {
+			reducedMotion.matches = false;
+		}
+	});
+});
+
 describe("keyboard focus", () => {
 	const active = () => document.activeElement;
 
@@ -562,8 +827,8 @@ describe("keyboard focus", () => {
 	it("closing from inside the panel puts focus back on the topic; Escape on a fact lands on the topic's Close", async () => {
 		const { q, topic } = await mount(body());
 		await act(async () => topic("t-mini").click());
-		q("fact-row")!.focus();
-		await act(async () => q("fact-row")!.click());
+		q("fact-moon")!.focus();
+		await act(async () => q("fact-moon")!.click());
 		await escape();
 		assert.ok(active() === q("topic-pane-close"));
 		await act(async () => q("topic-pane-close")!.click());
@@ -598,7 +863,6 @@ describe("the graph screen", () => {
 			urls.push(url);
 			return Response.json({ error: "boom" }, { status: 500 });
 		}) as typeof fetch;
-		const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 		try {
 			host = document.createElement("div");
 			document.body.append(host);
@@ -607,7 +871,9 @@ describe("the graph screen", () => {
 				root!.render(
 					<MemoryRouter initialEntries={["/graph"]}>
 						<ServerEventsProvider connect={quietEvents as never}>
-							<GraphScreen />
+							<ProgressProvider>
+								<GraphScreen />
+							</ProgressProvider>
 						</ServerEventsProvider>
 					</MemoryRouter>,
 				),
@@ -627,13 +893,14 @@ describe("the graph screen", () => {
 	it("Whole space, once it is gone, hands focus back to the picture's Tab stop", async () => {
 		const original = globalThis.fetch;
 		globalThis.fetch = (async (url: string) => (url.startsWith("/api/progress") ? Response.json(fixture()) : Response.json({ error: "none" }, { status: 404 }))) as typeof fetch;
-		const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 		reducedMotion.matches = true;
 		try {
 			const { q, topic } = await mount(
 				<MemoryRouter initialEntries={["/graph"]}>
 					<ServerEventsProvider connect={quietEvents as never}>
-						<GraphScreen />
+						<ProgressProvider>
+							<GraphScreen />
+						</ProgressProvider>
 					</ServerEventsProvider>
 				</MemoryRouter>,
 			);
@@ -652,19 +919,48 @@ describe("the graph screen", () => {
 	});
 });
 
+describe("the graph screen before any topic", () => {
+	it("the line names the teacher and counts the facts; while a grouping run goes the work frame says it, so the line is gone", async () => {
+		const original = globalThis.fetch;
+		reducedMotion.matches = true;
+		try {
+			for (const grouping of [false, true]) {
+				globalThis.fetch = (async (url: string) => (url.startsWith("/api/progress") ? Response.json({ ...unsorted(), grouping }) : Response.json({ error: "none" }, { status: 404 }))) as typeof fetch;
+				const { q } = await mount(
+					<MemoryRouter initialEntries={["/graph"]}>
+						<ServerEventsProvider connect={quietEvents as never}>
+							<ProgressProvider>
+								<GraphScreen />
+							</ProgressProvider>
+						</ServerEventsProvider>
+					</MemoryRouter>,
+				);
+				await until(() => q("graph-loose"), "the loose facts");
+				assert.equal(q("graph-sorts-next")?.textContent ?? null, grouping ? null : `${DEFAULT_TEACHER_NAME} sorts these 12 facts into topics next.`);
+				assert.equal(q("graph-foot")!.textContent, "12facts");
+				await act(async () => root!.unmount());
+				host!.remove();
+			}
+		} finally {
+			reducedMotion.matches = false;
+			globalThis.fetch = original;
+		}
+	});
+});
+
 describe("a picture too tall for its box", () => {
 	it("draws smaller, and its names, too small to read, let the pointer through to the stars", () => {
 		const data = fixture();
 		const html = renderToStaticMarkup(
 			<Constellation
 				topics={data.topics}
+				note={null}
 				links={data.topicLinks}
 				facts={data.facts}
 				chains={null}
 				width={1192}
 				height={60}
 				bleed={NO_BLEED}
-				docked={false}
 				reveal={null}
 				pickedId={null}
 				pickedFactId={null}
@@ -719,7 +1015,7 @@ describe("zooming the picture", () => {
 	it("a topic named in the panel's Leads to is picked and drawn as its figure", async () => {
 		const { q, topic } = await mount(<Page />);
 		await act(async () => topic("t-mini").click());
-		const chip = [...q("leads-to")!.querySelectorAll<HTMLElement>('[data-testid="topic-chip"]')].find((c) => c.textContent!.includes("Momentum"))!;
+		const chip = [...q("leads-to")!.querySelectorAll<HTMLElement>('[data-testid="topic-link"]')].find((c) => c.textContent!.includes("Momentum"))!;
 		await act(async () => chip.click());
 		assert.match(q("topic-pane")!.querySelector("h2")!.textContent!, /Momentum/);
 		assert.ok(isNear());
@@ -749,7 +1045,7 @@ describe("zooming the picture", () => {
 	it("zoomed out to several topics, the foot counts topics and facts in view", async () => {
 		const { q, topic } = await mount(<Page />);
 		await act(async () => topic("t-mini").click());
-		await wheel(700);
+		await wheel(400);
 		assert.ok(zoom() !== null, "still zoomed in");
 		const [, topics, facts] = q("graph-in-view")!.textContent!.match(/^(\d+)topics(\d+)facts$/) ?? [];
 		assert.ok(topics !== undefined, `counts, not a topic's name: ${q("graph-in-view")!.textContent}`);
@@ -772,7 +1068,7 @@ describe("zooming the picture", () => {
 		await wheel(-150);
 		assert.ok(zoom() !== null, "zoomed by hand");
 		await act(async () => topic("t-mini").click());
-		await act(async () => q("fact-row")!.click());
+		await act(async () => q("fact-moon")!.click());
 		assert.ok(q("fact-pane"));
 		await escape();
 		assert.ok(q("topic-pane") && !q("fact-pane"), "the fact first");
@@ -852,18 +1148,18 @@ describe("the camera's small behaviours", () => {
 			fire(picture(), "wheel", { deltaY: -400, deltaMode: 0, ctrlKey: false, clientX: 600, clientY: 100 });
 			await frames();
 		});
-	const constellation = ({ onPick = noop, onPickFact = noop, bleed = NO_BLEED, docked = false, onInView = noop, aim = null }: { onPick?: (id: string | null) => void; onPickFact?: (id: string) => void; bleed?: typeof NO_BLEED; docked?: boolean; onInView?: (v: InView | null) => void; aim?: Aim | null } = {}) => {
+	const constellation = ({ onPick = noop, onPickFact = noop, bleed = NO_BLEED, onInView = noop, aim = null }: { onPick?: (id: string | null) => void; onPickFact?: (id: string) => void; bleed?: typeof NO_BLEED; onInView?: (v: InView | null) => void; aim?: Aim | null } = {}) => {
 		const data = fixture();
 		return (
 			<Constellation
 				topics={data.topics}
+				note={null}
 				links={data.topicLinks}
 				facts={data.facts}
 				chains={null}
 				width={1192}
 				height={600}
 				bleed={bleed}
-				docked={docked}
 				reveal={null}
 				pickedId={null}
 				pickedFactId={null}
@@ -883,13 +1179,13 @@ describe("the camera's small behaviours", () => {
 		const small = (
 			<Constellation
 				topics={data.topics}
+				note={null}
 				links={data.topicLinks}
 				facts={data.facts}
 				chains={null}
 				width={1192}
 				height={60}
 				bleed={NO_BLEED}
-				docked={false}
 				reveal={null}
 				pickedId={null}
 				pickedFactId={null}
@@ -944,17 +1240,12 @@ describe("the camera's small behaviours", () => {
 		assert.equal(fixture().facts.find((f) => f.id === opened[0])?.topicId, "t-deriv", "its fact opens");
 	});
 
-	it("with a panel docked, a topic name right of the box is hidden", async () => {
+	it("zoomed in, a topic name drawn right of the box shows", async () => {
 		const pastBox = () =>
 			[...host!.querySelectorAll<HTMLElement>("[data-testid=graph-topic]")].filter((b) => parseFloat(b.style.left) + parseFloat(b.style.width) > 1192).map((b) => b.style.opacity !== "0");
-		for (const docked of [false, true]) {
-			await mount(constellation({ bleed: WIDE, aim: onMini, docked }));
-			assert.ok(pastBox().length > 0, "a name right of the box");
-			assert.equal(pastBox().some(Boolean), !docked, docked ? "hidden beside a panel" : "shown with no panel");
-			await act(async () => root!.unmount());
-			host!.remove();
-			root = undefined;
-		}
+		await mount(constellation({ bleed: WIDE, aim: onMini }));
+		assert.ok(pastBox().length > 0, "a name right of the box");
+		assert.ok(pastBox().some(Boolean));
 	});
 
 	it("a click right after a drag that was cancelled still works", async () => {
@@ -1362,7 +1653,7 @@ describe("when the lines draw in", () => {
 		const { q, topic } = await mount(<Page data={data()} sources={sources} />);
 		await landOn(topic, "t-mini");
 		await windowEnds();
-		await act(async () => q("fact-row")!.click());
+		await act(async () => q("fact-moon")!.click());
 		assert.ok(q("fact-pane"), "the fact opened");
 		await step(400);
 		noLines("a fact open");

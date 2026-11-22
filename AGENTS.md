@@ -28,6 +28,7 @@ Design every feature as part of the whole app.
 - Reuse the names, controls, looks and flows the app uses for the same idea. One way per action, one home per thing.
 - A new feature that overlaps an old one: merge them or remove the old one in the same change. Two features never do the same job.
 - A plan says where the feature touches the rest of the app (Home, spaces, lessons, deadlines, the agent's pane, the agent's tools, the godspeed folder) and what changes there.
+- A feature is finished only when a learner can find it from the screen (a visible control, or for a thing only the teacher makes, a control on the page where it will show) and it has a row in `docs/features.md`. A plan says where the learner finds it.
 
 # No guessing
 
@@ -73,6 +74,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **Failures are seen**
 - No silent failure: an error is shown, logged with where it happened, or handled for a stated reason. A damaged data file is kept aside, never read as empty and overwritten. Rust specifics: `docs/rust-server.md`.
+- A box allowed to stretch past what it holds carries `data-fills="<reason>"`, which the layout check reads. Nothing else exempts a box from its hollow-box finding.
 
 **Plain names and short comments**
 - One name per idea, everywhere (UI, code, tools, tests). Example: "deadline", never mixed with "exam" or "assignment".
@@ -81,6 +83,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 **Done means clean**
 - `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs the same.
 - The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `demo_webview.rs`, `crates/shell/src/linux/`). After touching such a file, the change is finished only when CI's check job is green, or the same lint passed on the build box.
+- `npm run check` does not run `npm run layout`, whose stand-in teacher (`scripts/layout-seed.mjs`) plays every lesson. After changing what the teacher is sent or refused (a tool refusal, a reply sent back, a work item), run `npm run layout` on the Mac before merging.
 - Before calling a change finished, reread the diff and cut anything unused, duplicated or over-built. Ask of each new piece: is this data already loaded somewhere, does a helper already do this, does the server already know this, can two copies disagree?
 - A new class of mistake gets a rule here or, better, a check in `npm run check`, in the same change that fixes it.
 
@@ -91,12 +94,13 @@ Read only what the task needs. One topic per file; a README in each docs folder 
 | Task | Read |
 |---|---|
 | Any screen, control, pop-up or label | `docs/ui-rules.md` |
+| Adding, moving or removing a feature | `docs/features.md` |
 | Commands, file layout, testing | `docs/development.md` |
 | Layers, data ownership, chat turn, graph, study, agent boundary | `docs/architecture/README.md` |
 | Rust crates, server process, locks | `docs/rust-server.md` |
 | Desktop shell, `window.lh`, terminals, updates | `docs/tauri-shell/README.md` |
 | Building and releasing the desktop app | `docs/desktop-release.md` |
-| Writing a plugin | `docs/plugins.md` |
+| Writing a plugin | `docs/plugins/README.md` |
 | Teaching behavior and prompts | `docs/teaching-methodology.md` |
 | Compaction | `docs/compaction-accounting.md` |
 | Broken math or escaping in tool-call text | `docs/tool-content-recovery.md` |

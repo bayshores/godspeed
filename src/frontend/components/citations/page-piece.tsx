@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ToolContentResponse } from "@/frontend/components/ai-elements/message";
 import { useAppearance } from "@/frontend/components/settings/appearance";
 import { useElementWidth } from "@/frontend/lib/use-element-width";
@@ -6,6 +6,7 @@ import { cn } from "@/frontend/lib/utils";
 import type { ProblemPiece } from "@/shared/core";
 import { PageMarks } from "./page-excerpt";
 import { markBox, partAspect, partSrc, pieceWidth, veils } from "./page-piece-model";
+import { SteadyImg } from "./steady-img";
 
 const pct = (n: number) => `${n * 100}%`;
 
@@ -15,7 +16,8 @@ const pct = (n: number) => `${n * 100}%`;
  * screen readers. The part the learner is on stays clear while the other labelled parts are
  * veiled in the color under them; where that part starts is marked data-part-current and told
  * to `onPlace`, for the page or box around it to rest there. A picture that does not load gives
- * way to the words.
+ * way to the words. A drawn picture never goes blank when its column changes width: it is asked
+ * for again only once the column is wider than it has been, and keeps showing while that loads.
  */
 export function PagePiece({
 	piece,
@@ -31,13 +33,15 @@ export function PagePiece({
 	quiet?: boolean;
 	part?: string | null;
 	printed?: boolean;
-	/** Told where the part the learner is on starts, each time that place changes. */
-	onPlace?: (start: HTMLElement) => void;
+	/** Told where the part the learner is on starts: as the piece is first drawn, and each time the learner moves on to another part (`moved`). */
+	onPlace?: (start: HTMLElement, moved: boolean) => void;
 	/** Told once the words stand in for a picture that did not load. */
 	onFail?: () => void;
 }) {
 	const { bodyInk } = useAppearance();
 	const [width, boxRef] = useElementWidth<HTMLDivElement>(0);
+	const widest = useRef(0);
+	widest.current = Math.max(widest.current, width);
 	// A failure belongs to the piece that had it, not to the next one this component draws.
 	const key = JSON.stringify(piece);
 	const [failedKey, setFailedKey] = useState<string | null>(null);
@@ -47,10 +51,12 @@ export function PagePiece({
 	const place = current && `${current.part}:${current.at}`;
 	const onPlaceRef = useRef(onPlace);
 	onPlaceRef.current = onPlace;
-	useEffect(() => {
-		if (anchorRef.current) onPlaceRef.current?.(anchorRef.current);
+	const placed = useRef(false);
+	// Before the piece is first drawn, so it opens resting on its part.
+	useLayoutEffect(() => {
+		if (anchorRef.current) onPlaceRef.current?.(anchorRef.current, placed.current);
+		placed.current = true;
 	}, [place]);
-
 	if (failedKey === key) {
 		return text ? (
 			<ToolContentResponse>{text}</ToolContentResponse>
@@ -60,7 +66,7 @@ export function PagePiece({
 			</p>
 		);
 	}
-	const asked = pieceWidth(width, window.devicePixelRatio || 1);
+	const asked = pieceWidth(widest.current, window.devicePixelRatio || 1);
 	return (
 		<div ref={boxRef} data-testid="page-piece" data-picture="" className={cn("relative flex w-full flex-col gap-2", quiet && "opacity-60")}>
 			<span className="sr-only">{text}</span>
@@ -68,17 +74,16 @@ export function PagePiece({
 				const mark = markBox(piece, i);
 				return (
 					<div key={i} className={cn("relative w-full", printed && "bg-white")} style={{ aspectRatio: partAspect(p) }}>
-						{width > 0 && (
-							<img
+						{widest.current > 0 && (
+							<SteadyImg
+								// A new piece starts afresh; the same piece keeps its picture while a new one loads.
+								key={`${key}:${i}`}
 								src={partSrc(piece.fileId, p, asked, printed ? null : bodyInk)}
 								alt=""
-								loading="lazy"
-								decoding="async"
-								onError={() => {
+								onFail={() => {
 									setFailedKey(key);
 									onFail?.();
 								}}
-								className="absolute inset-0 block h-full w-full"
 							/>
 						)}
 						{mark && <PageMarks boxes={[mark]} />}

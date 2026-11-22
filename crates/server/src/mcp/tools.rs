@@ -10,7 +10,7 @@ use gs_services::app::open_page::open_page;
 
 use super::reply::{failure, outcome};
 use super::schema::check_arguments;
-use super::{spaces, graph, lessons, memory, work};
+use super::{spaces, graph, lessons, memory, vault, work};
 
 static TOOLS: LazyLock<Json> = LazyLock::new(|| gs_json::parse(include_str!("tools.json")).unwrap_or_default());
 
@@ -42,6 +42,11 @@ impl ToolCall<'_> {
 	/// the one the call says.
 	pub fn agent(&self) -> Option<String> {
 		self.terminal.and_then(|t| self.app.bridge.terminal_chat(t)).or_else(|| super::caller::agent_id_of(self.meta))
+	}
+
+	/// The folder's waiter wakes this session with each work item (`caller::woken`).
+	pub fn woken(&self) -> bool {
+		super::caller::woken(self.meta)
 	}
 }
 
@@ -81,6 +86,8 @@ pub async fn call_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
 		"forget" => memory::forget(call, &args),
 		"save_rule" => memory::save_rule(call, &args),
 		"open_page" => outcome(open_page(call.app, call.caller, &args)),
+		"search_vault" => vault::search_vault(call, &args),
+		"write_vault_note" => vault::write_vault_note(call, &args),
 		other => spaces::space_tool(call, other, &args).await.unwrap_or_else(|| failure(&format!("Tool {other} not found"))),
 	}
 }
@@ -91,15 +98,24 @@ mod tests {
 	use gs_core::spaces::space_path::PATH_COVERS_MAX;
 	use gs_core::spaces::space_tools::{SPACE_ARG_TEXT, SPACE_TOOL_TEXT};
 	use gs_core::records::agent_notes::NOTE_MAX_CHARS;
+	use gs_services::turns::files_lesson::MAX_LESSON_FILES;
 
 	use super::*;
 
 	#[test]
 	fn lists_every_tool_in_order() {
 		let names: Vec<&str> = tool_list().as_arr().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-		assert_eq!(names.len(), 25);
+		assert_eq!(names.len(), 27);
 		assert_eq!(names[..3], ["wait_for_work", "respond", "read_work"]);
-		assert_eq!(names[22..], ["start_lesson", "open_page", "unlink_space_folder"]);
+		assert_eq!(names[22..], ["start_lesson", "open_page", "unlink_space_folder", "search_vault", "write_vault_note"]);
+	}
+
+	/// Claude Code defers MCP tools until a search finds them; the two every work item needs load
+	/// upfront, so no turn spends a search on them.
+	#[test]
+	fn the_answer_tools_load_upfront() {
+		let upfront: Vec<&str> = tool_list().as_arr().unwrap().iter().filter(|t| t["_meta"]["anthropic/alwaysLoad"].as_bool() == Some(true)).filter_map(|t| t["name"].as_str()).collect();
+		assert_eq!(upfront, ["respond", "read_work"]);
 	}
 
 	/// Clients and listings read a missing hint as the risky default, so every tool states all four.
@@ -133,5 +149,7 @@ mod tests {
 			assert_eq!(covers["maxLength"].as_f64(), Some(PATH_COVERS_MAX as f64), "{tool}");
 		}
 		assert_eq!(input_schema("remember").unwrap()["properties"]["text"]["maxLength"].as_f64(), Some(NOTE_MAX_CHARS as f64));
+		let files = &input_schema("start_lesson").unwrap()["properties"]["file_ids"];
+		assert_eq!((files["description"].as_str(), files["maxItems"].as_f64()), (Some(SPACE_ARG_TEXT.lesson_files), Some(MAX_LESSON_FILES as f64)));
 	}
 }

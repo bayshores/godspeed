@@ -38,6 +38,9 @@
 		"name": "respond",
 		"title": "Respond to work",
 		"description": "Answer a work item as a model would: text for the learner (or the task) and/or calls to tools listed in the item. Returns next work item in the same conversation when the app needs you again at once (e.g. tool results), or status \"turn_complete\".",
+		"_meta": {
+			"anthropic/alwaysLoad": true
+		},
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -95,6 +98,9 @@
 		"name": "read_work",
 		"title": "Read more of a work item",
 		"description": "Read one page of a long work item, or (full: true) get the whole item again: instructions, every tool, whole conversation, for when you lost track. Item says it has several pages: read all before responding.",
+		"_meta": {
+			"anthropic/alwaysLoad": true
+		},
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -184,7 +190,7 @@
 	{
 		"name": "search_graph",
 		"title": "Search the knowledge graph",
-		"description": "Search one space's knowledge graph (each space has its own): facts (propositions) the learner learned and reasoning chains connecting them. No query: most recent facts.",
+		"description": "Search one space's knowledge graph (each space has its own): facts (propositions) from the learner's files and lessons, each with from (files, lessons or both) and asked (the learner's latest answer on it: right, hinted, wrong, dontKnow, or never), and reasoning chains connecting them. A fact never asked is not one the learner holds. No query: most recent facts.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -690,7 +696,7 @@
 	{
 		"name": "add_space_file",
 		"title": "Add a file to a space",
-		"description": "Copy a file from this computer into a space, or write one with name and text instead of path (one you wrote before by that name is replaced, keeps its id). Supported: .md .txt, code files (.c .py .java .js and the like), plain text with no extension, .pdf .docx .pptx .epub, .vtt .srt (transcripts) and .mp3 .m4a .wav .mp4 .mov (recordings, transcribed locally with whisper.cpp). Google Docs links (.gdoc) need saving as PDF or Word first. Study files are turned into facts by you, through wait_for_work.",
+		"description": "Copy a file from this computer into a space, or write one with name and text instead of path (one you wrote before by that name is replaced, keeps its id). A file you build for the learner (practice test, worksheet, its .tex source): build it in the godspeed folder's made/<space name>/ and add the finished file from there; adding it again by that name replaces it and keeps its id, and a .tex beside its PDF shows as one file. Supported: .md .txt, code files (.c .py .java .js and the like), plain text with no extension, .pdf .docx .pptx .epub, .vtt .srt (transcripts) and .mp3 .m4a .wav .mp4 .mov (recordings, transcribed locally with whisper.cpp). Google Docs links (.gdoc) need saving as PDF or Word first. Study files are turned into facts by you, through wait_for_work.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -717,6 +723,10 @@
 						"info"
 					],
 					"description": "\"study\" = study material turned into graph facts (notes, readings, transcripts, recordings); \"info\" = space info the teacher can read, never facts (syllabus, schedule, logistics)."
+				},
+				"lesson_id": {
+					"type": "string",
+					"description": "The lesson the file is for, if any: a later session is told the lesson has it."
 				}
 			},
 			"required": [
@@ -1009,7 +1019,7 @@
 	{
 		"name": "start_lesson",
 		"title": "Start or continue a lesson",
-		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session, like a practice test the learner gave you. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. You teach it through wait_for_work; learner follows in the godspeed window.",
+		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); the first names it; ids from read_space with files:true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. You teach it through wait_for_work; learner follows in the godspeed window.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1025,7 +1035,16 @@
 				},
 				"deadline_id": {
 					"type": "string",
-					"description": "A deadline's id from read_space. Alone: its Study key. With topic: the new session is for that deadline."
+					"description": "A deadline's id from read_space. Alone: its Study key. With topic or file_ids: the new session is for that deadline."
+				},
+				"file_ids": {
+					"minItems": 1,
+					"maxItems": 8,
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"description": "Space file ids, first file first: it names the lesson and holds its problem list. 1 to 8."
 				},
 				"homework": {
 					"type": "boolean",
@@ -1105,6 +1124,144 @@
 		"annotations": {
 			"readOnlyHint": false,
 			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "search_vault",
+		"title": "Search the learner's vault",
+		"description": "Search the learner's Obsidian vault, their own notes and godspeed's, by words. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated.",
+		"inputSchema": {
+			"type": "object",
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {
+				"query": {
+					"type": "string",
+					"minLength": 1,
+					"description": "What to look for, in plain words."
+				},
+				"path": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Instead of query: a note's path as search_vault gave it, relative to the vault."
+				},
+				"limit": {
+					"description": "Most notes to return (default 8).",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 30
+				},
+				"space_id": {
+					"type": "string",
+					"description": "Only notes in this space's folder of the vault."
+				}
+			},
+			"required": []
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "write_vault_note",
+		"title": "Write a vault note",
+		"description": "Write what the learner answered about one idea into their Obsidian vault: a new note, or an update of godspeed's note for that topic (one note per topic). godspeed writes the file and its properties; you send the words. A note the learner changed is kept as they left it, and kept in the answer names what was left alone. If the learner already has a note on the idea, send covered_by (its path from search_vault) and nothing else: no note is written and the two are linked. waiting: the vault cannot be reached now, and the note is written once it can.",
+		"inputSchema": {
+			"type": "object",
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {
+				"space_id": {
+					"type": "string"
+				},
+				"topic_id": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The topic's id from read_space."
+				},
+				"title": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 80,
+					"description": "The note's name, up to 80 characters. Names a new file only; an existing note keeps its name."
+				},
+				"text": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 1200,
+					"description": "What it is and when it applies, 2 to 5 sentences, Markdown, math as $...$. Up to 1,200 characters."
+				},
+				"recall": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 200,
+					"description": "One question the learner can answer without their notes. Up to 200 characters."
+				},
+				"mistakes": {
+					"type": "array",
+					"maxItems": 6,
+					"description": "What went wrong, at most 6. godspeed merges them by kind and keeps the newest wording.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"description": "The id the notes block gave this mistake. Leave it out for a mistake you add yourself."
+							},
+							"text": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 160,
+								"description": "What went wrong and the fix, one line. Up to 160 characters."
+							},
+							"kind": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 30,
+								"description": "The kind of mistake in 1 to 3 words. Reuse a kind the note already lists when it is the same mistake. Up to 30 characters."
+							}
+						},
+						"required": [
+							"text",
+							"kind"
+						]
+					}
+				},
+				"source": {
+					"type": "string",
+					"minLength": 1,
+					"description": "One passage id from search_space_files: the note links the page it came from."
+				},
+				"links": {
+					"type": "array",
+					"maxItems": 6,
+					"items": {
+						"type": "string",
+						"minLength": 1
+					},
+					"description": "Up to 6 names of notes in the vault, or notes written in the same pass, to list under Related."
+				},
+				"covered_by": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The path of one of the learner's own notes that already covers the idea, from search_vault, or of a kept note the block listed (it then becomes this topic's note). Send nothing else with it."
+				},
+				"asked": {
+					"type": "boolean",
+					"description": "true only when the learner asked for this note now (Note this): then a note the learner removed is written again."
+				}
+			},
+			"required": [
+				"space_id",
+				"topic_id"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": false,
+			"destructiveHint": false,
 			"idempotentHint": true,
 			"openWorldHint": false
 		}

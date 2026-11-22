@@ -37,6 +37,7 @@ List: `EventKind` in `crates/base/src/events.rs`, mirrored in `src/shared/core/e
 | `cheat-sheet-changed` | `{deadlineId}` | a cheat sheet's versions, chat or request changed (`services::cheat_sheets`) |
 | `deadline-request-changed` | `{spaceId, deadlineId}` | a deadline request started or ended (`services::spaces::deadline_requests`) |
 | `space-checked` | `{run, spaceId, agent, lines, said}` | a space check changed something: `lines` for the learner, `said` the agent's last line or null (`services::spaces::space_checks`) |
+| `vault-notes-changed` | `{}` | the notes folder setting changed, or a note godspeed writes there was written, found again, marked removed or began waiting (`services::vault`) |
 
 ### 10.3 Rules for emitters
 
@@ -50,7 +51,7 @@ List: `EventKind` in `crates/base/src/events.rs`, mirrored in `src/shared/core/e
 - Handlers read refs (`localStreamRef`, `turnInFlightRef`, `statusRef`), never stale render state.
 - On `turn-started`, a lesson ignores event when `localStreamRef.current` is held (its own turn just began) or it is already attached. Otherwise it attaches to running turn (`GET /api/chats/{id}/stream`).
 - While attached, stream's final event settles turn. A `turn-settled` refetch (`syncFromServer`) would swap in a stale snapshot, so it is skipped. An error status detaches and refetches.
-- A record read from the server goes through `useServerResource` (`src/frontend/components/use-server-resource.ts`): it names the events that read it again (with an optional test on the payload), reads again on reconnect, lets the newest read win and keeps the last value when a read fails. Each record has one owner in the window (a provider or one hook); other components read from it. The space pages share one progress read (`ProgressProvider` in the space layout); a page outside them reads its own.
+- A record read from the server goes through `useServerResource` (`src/frontend/components/use-server-resource.ts`): it names the events that read it again (with an optional test on the payload), reads again on reconnect, lets the newest read win and keeps the last value when a read fails. Each record has one owner in the window (a provider or one hook); other components read from it. The active space's progress is read once for the window (`ProgressProvider` in the app shell), as its record is (`ActiveSpaceRecordProvider`), so every page that shows them opens with them drawn.
 - Bursty events coalesce into one fetch per window with a trailing debounce (`debounceMs`, or `useTrailing` in `src/frontend/lib/use-trailing.ts`): 250 ms for the lesson list and the activity feed, 400 ms for progress.
 - Every consumer refetches once when channel opens or reopens.
 
@@ -58,5 +59,6 @@ List: `EventKind` in `crates/base/src/events.rs`, mirrored in `src/shared/core/e
 
 - Coverage block in lesson menu (`CoverageMenuBlock`, `src/frontend/components/extraction-coverage.tsx`) reads every 2 s while open, because events channel only reports extraction phases.
 - The 409 retry (`session-core.ts`) polls every 500 ms while another turn runs and gives up after 30 s.
+- The notes folder is looked at once a minute by the scanner (`vault::maintain::minute_check`), because files change outside godspeed; the window hears of a change by `vault-notes-changed`.
 - Dock clock ticks every second (`use-now.ts`), no network.
 - Mount fast paths stay: `initiallyInFlight`, mount-time `needsContinuation` check, and the `lh:chat-renamed` window event for instant same-tab updates.

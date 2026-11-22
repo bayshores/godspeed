@@ -5,12 +5,11 @@ import { CARD, SMALL_BTN } from "@/frontend/components/ui/card-parts";
 import { ResultTag } from "@/frontend/components/result-tag";
 import { ThinkingBlock } from "@/frontend/components/thinking-block";
 import { useFold } from "@/frontend/components/use-fold";
-import { useStepNumber } from "@/frontend/components/lesson/step-context";
 import { cn } from "@/frontend/lib/utils";
 import { MessageResponse, ToolContentResponse } from "@/frontend/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/shared/core";
-import { answerForPresentation, confidenceLevel, fencedCode, parseAskInput, parseQuizInput, questionKindLabel } from "@/shared/core";
-import { guessResultLine, isPrediction } from "./answered-card-model";
+import { answerForPresentation, confidenceLevel, fencedCode, parseAskInput, parseQuizInput } from "@/shared/core";
+import { answeredKindLabel, guessResultLine, isPrediction } from "./answered-card-model";
 
 /** Lesson prose at a given size/leading/color (the markdown renderer reads
  *  these variables). */
@@ -20,9 +19,6 @@ export function proseVars(size: number, leading: number, ink: string): React.CSS
 
 /** The board names a prediction as the learner's own; other kinds keep their word. */
 const kindWords = (label: string) => (label === "Prediction" ? "Your prediction" : label);
-
-/** Old answers carry no tool name: their kind stands in for it. */
-const KIND_TOOL = { quiz: "quiz", explain: "explain", code: "write_code", ask: "ask" } as const;
 
 /** The verdict tag: Right / Wrong / Didn't know (quiz answers only; a
  *  prediction is never marked). */
@@ -83,7 +79,7 @@ export function QuizWhy({ answer }: { answer: QuestionAnswerData }) {
 
 /**
  * An answered question in the lesson: one
- * compact card: the verdict, "Quiz, step 10, sure 4 of 5" and
+ * compact card: the verdict, "Quiz, sure 4 of 5" and
  * a Why button over the question, and under it what he picked (a quiz or an
  * ask with choices). A prediction has no verdict; under his pick it names
  * the right answer when he missed, and on a plot what the line gives. The
@@ -111,7 +107,6 @@ export function AnsweredCard({
 	const answer = answerForPresentation(savedAnswer, input);
 	const [open, setOpen] = useState(defaultOpen);
 	const fold = useFold(open);
-	const step = useStepNumber(input);
 	if (answer.dismissed) {
 		return (
 			<div data-testid="answered-card" className="flex items-baseline gap-1.5 text-[15px] text-ink-2">
@@ -153,8 +148,7 @@ export function AnsweredCard({
 				{isQuiz && !isPrediction(answer) && <ResultChip answer={answer} />}
 				<span className="font-count text-[15px] text-ink-2">
 					<span data-testid="answer-kind">
-						{kindWords(questionKindLabel(answer.tool ?? KIND_TOOL[answer.kind], answer.questionType))}
-						{step !== undefined && `, step ${step}`}
+						{kindWords(answeredKindLabel(answer))}
 					</span>
 					{isQuiz && !answer.dontKnow && answer.confidence != null && (
 						<span data-testid="answered-confidence">, sure {confidenceLevel(answer.confidence)} of 5</span>

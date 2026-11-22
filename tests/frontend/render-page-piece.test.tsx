@@ -31,7 +31,7 @@ describe("PagePiece", () => {
 			const imgs = images(host);
 			assert.deepEqual(
 				imgs.map((i) => i.getAttribute("src")),
-				["/api/cited/f_123/page/2?crop=0.1,0.6,0.9,0.95&w=1440&ink=33322c", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,0.5&w=1440&ink=33322c"],
+				["/api/cited/f_123/page/2?crop=0.1,0.6,0.9,0.95&w=1440&ink=cfcfcf", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,0.5&w=1440&ink=cfcfcf"],
 			);
 			for (const img of imgs) {
 				assert.equal(img.getAttribute("alt"), "");
@@ -69,7 +69,7 @@ describe("PagePiece", () => {
 	it("draws the same picture quietly at 60 percent", async () => {
 		await mounted(<PagePiece piece={PIECE} text="" quiet />, (host) => {
 			assert.match(host.querySelector('[data-testid="page-piece"]')!.className, /opacity-60/);
-			assert.match(images(host)[0]!.getAttribute("src")!, /ink=33322c/);
+			assert.match(images(host)[0]!.getAttribute("src")!, /ink=cfcfcf/);
 		});
 	});
 
@@ -92,6 +92,40 @@ describe("PagePiece", () => {
 			await rerender(<PagePiece piece={SINGLE_PIECE} text="" />);
 			assert.equal(images(host).length, 1);
 		});
+	});
+
+	it("keeps its picture while its column changes width, and asks again only once the column is wider than it was", async () => {
+		let boxWidth = 600;
+		const resized: (() => void)[] = [];
+		const { ResizeObserver: before } = globalThis as unknown as { ResizeObserver: unknown };
+		Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { get: () => boxWidth, configurable: true });
+		Object.assign(globalThis, {
+			ResizeObserver: class {
+				constructor(callback: () => void) {
+					resized.push(callback);
+				}
+				observe() {}
+				disconnect() {}
+			},
+		});
+		const resize = (w: number) => act(async () => ((boxWidth = w), resized.forEach((r) => r())));
+		const sources = (host: HTMLElement) => images(host).map((i) => [i.getAttribute("src")!.replace(/^.*&w=(\d+).*$/, "$1"), i.getAttribute("aria-hidden") === "true" ? "loading" : "shown"]);
+		try {
+			await mounted(<PagePiece piece={SINGLE_PIECE} text="" />, async (host) => {
+				assert.deepEqual(sources(host), [["1440", "shown"]]);
+				await resize(300);
+				assert.deepEqual(sources(host), [["1440", "shown"]], "narrower: the same picture, asked for once");
+				await resize(800);
+				assert.deepEqual(sources(host), [["1440", "shown"], ["1920", "loading"]], "wider: the drawn picture stays while a sharper one loads");
+				await act(async () => images(host)[1]!.dispatchEvent(new dom.window.Event("load")));
+				assert.deepEqual(sources(host), [["1920", "shown"]]);
+				await resize(700);
+				assert.deepEqual(sources(host), [["1920", "shown"]]);
+			});
+		} finally {
+			Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { get: () => 600, configurable: true });
+			Object.assign(globalThis, { ResizeObserver: before });
+		}
 	});
 
 	it("marks where a problem starts on a page shown whole", async () => {

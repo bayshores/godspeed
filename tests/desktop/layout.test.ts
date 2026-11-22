@@ -4,9 +4,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent } from "../../scripts/layout.mjs";
-import { cross, cutOf, inkOf, lineBox, meet, offGap, offInset, outside, probes, scrollerClip, sticksOut } from "../../scripts/layout-page.mjs";
-import { workOf } from "../../scripts/layout-seed.mjs";
-import { SCREENS } from "../../scripts/layout-screens.mjs";
+import { boxMoved, carried, cross, cutOf, emptyBand, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, roomUnder, scrollerClip, sticksOut, tightPad, tooWide } from "../../scripts/layout-page.mjs";
+import { PLAN_ORDER_SENT_BACK, workOf } from "../../scripts/layout-seed.mjs";
+import { SCREENS, widthsOf } from "../../scripts/layout-screens.mjs";
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
 
@@ -46,11 +46,77 @@ describe("spacing", () => {
 		assert.ok(!offGap(48, 24), "columns that end at different heights");
 	});
 
+	it("a page has empty room when it ends well under the last thing it holds", () => {
+		assert.equal(roomUnder(584, 584), 0);
+		assert.equal(roomUnder(584.4, 583), 0, "rounding");
+		assert.equal(roomUnder(584, 507), 77);
+		assert.equal(roomUnder(500, 584), 0, "what it holds may reach past it");
+	});
+
 	it("a box's sides are off unless all of them match one of the allowed insets", () => {
 		assert.ok(!offInset([24, 24, 24.4], [24]));
 		assert.ok(offInset([24, 20, 24], [24]));
 		assert.ok(!offInset([28, 28], [56, 28]), "a reading surface in a narrow column");
 		assert.ok(offInset([56, 28], [56, 28]), "both sides take the same step");
+	});
+});
+
+describe("hollow box", () => {
+	it("finds the tallest band between two drawn things that nothing crosses", () => {
+		// A title and a key at the top, the writing box and the keys at the foot.
+		const band = emptyBand([box(0, 500, 300, 540), box(0, 20, 200, 48), box(220, 20, 300, 60), box(0, 560, 300, 600)]);
+		assert.deepEqual([band?.top, band?.bottom, band?.height], [60, 500, 440]);
+		assert.deepEqual(band?.above, box(220, 20, 300, 60), "the thing reaching lowest above it");
+		assert.deepEqual(band?.below, box(0, 500, 300, 540));
+	});
+
+	it("a tall thing beside short ones closes the band it crosses", () => {
+		assert.equal(emptyBand([box(0, 0, 100, 20), box(200, 0, 300, 400), box(0, 380, 100, 400)]), null);
+	});
+
+	it("room above the first thing and under the last is not a band, nor one thing alone", () => {
+		assert.equal(emptyBand([box(0, 300, 100, 320)]), null);
+		assert.equal(emptyBand([]), null);
+		assert.equal(emptyBand([box(0, 10, 100, 30), box(0, 30, 100, 50)]), null, "touching things leave no band");
+	});
+
+	it("a band is hollow past 160 px and past 35% of its sheet", () => {
+		assert.ok(hollow(200, 500));
+		assert.ok(!hollow(160, 300), "160 px is the least");
+		assert.ok(!hollow(300, 1000), "under 35% of a tall sheet");
+		assert.ok(hollow(351, 1000));
+	});
+});
+
+describe("the opening watch", () => {
+	const at = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
+
+	it("a box moved when it moves or changes size by more than 2 pixels", () => {
+		assert.ok(!boxMoved(at(0, 0, 100, 40), at(2, 1, 101, 42)), "rounding");
+		assert.ok(boxMoved(at(0, 0, 100, 40), at(0, 12, 100, 40)));
+		assert.ok(boxMoved(at(0, 0, 100, 40), at(0, 0, 100, 80)), "it grew");
+	});
+
+	it("names what moved or left since the first paint, and what is new", () => {
+		const first = { "1": at(0, 0, 100, 40), "2": at(0, 60, 100, 40), "3": at(0, 120, 100, 40) };
+		const later = { "1": at(0, 0, 100, 40), "2": at(0, 90, 100, 40), "4": at(0, 200, 100, 40) };
+		assert.deepEqual(movedSince(first, later), {
+			moved: [
+				{ id: "2", from: at(0, 60, 100, 40), to: at(0, 90, 100, 40) },
+				{ id: "3", from: at(0, 120, 100, 40), to: null },
+			],
+			arrived: ["4"],
+		});
+		assert.deepEqual(movedSince(first, first), { moved: [], arrived: [] });
+	});
+
+	it("a box carried by the box around it, or gone with it, is that box's move", () => {
+		const outer = { id: "1", from: at(0, 100, 600, 400), to: at(0, 140, 600, 400) };
+		assert.ok(carried({ id: "2", from: at(20, 120, 200, 40), to: at(20, 160, 200, 40) }, outer));
+		assert.ok(!carried({ id: "2", from: at(20, 120, 200, 40), to: at(20, 200, 200, 40) }, outer), "it moved further");
+		assert.ok(!carried({ id: "2", from: at(20, 120, 200, 40), to: at(20, 160, 200, 80) }, outer), "it grew too");
+		assert.ok(carried({ id: "2", from: at(20, 120, 200, 40), to: null }, { ...outer, to: null }), "it left with it");
+		assert.ok(!carried({ id: "2", from: at(20, 120, 200, 40), to: null }, outer), "it left on its own");
 	});
 });
 
@@ -114,6 +180,21 @@ describe("cut-off letters", () => {
 	});
 });
 
+describe("keys", () => {
+	it("a key with less than 8 points beside its words is tight", () => {
+		assert.equal(tightPad(4, 4), true);
+		assert.equal(tightPad(8, 20), false);
+	});
+	it("keys on three lines are a pile, a row of keys is one line", () => {
+		assert.equal(linesOf([10, 11, 10]), 1);
+		assert.equal(linesOf([10, 50, 90]), 3);
+	});
+	it("a key far wider than its words is wide", () => {
+		assert.equal(tooWide(300, 80), true);
+		assert.equal(tooWide(120, 80), false);
+	});
+});
+
 describe("the channel", () => {
 	it("an answer is ok, a JSON value or an error", () => {
 		assert.equal(readAnswer("ok"), "ok");
@@ -160,6 +241,11 @@ describe("the walk", () => {
 		assert.equal(scrolledWords("end"), "scrolled to the end");
 	});
 
+	it("checks lessons at 1320 too, where the lesson's reading inset changes", () => {
+		assert.deepEqual(widthsOf({ url: "/chat/{lesson}" }), [1440, 1320, 1100, 800]);
+		assert.deepEqual(widthsOf({ url: "/space" }), [1440, 1100, 800]);
+	});
+
 	it("every screen has a name, an address and a selector to wait for", () => {
 		const names = new Set<string>();
 		for (const screen of SCREENS) {
@@ -189,6 +275,11 @@ describe("the stand-in agent", () => {
 		const text = '{"status":"work","workId":"work_1","lessonId":"chat_lab","lessonTitle":"Slope","kind":"lesson","tools":[{"name":"x"';
 		assert.deepEqual(workOf(text), { lessonId: "chat_lab", task: undefined, text });
 		assert.equal(workOf('{"status":"work","workId":"w","kind":"background task","task":"Graph extraction: a.md"}').task, "Graph extraction: a.md");
+	});
+
+	it("knows the server's words for a card it sends back for plan order", () => {
+		const server = fs.readFileSync(new URL("../../crates/agent/src/tools/questions.rs", import.meta.url), "utf-8");
+		assert.ok(server.includes(PLAN_ORDER_SENT_BACK));
 	});
 });
 

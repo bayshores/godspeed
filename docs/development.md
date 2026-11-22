@@ -11,12 +11,13 @@ A desktop learning app. Its screens are a React app built with Vite (`src/fronte
 | Doc | Covers |
 |---|---|
 | [architecture/README.md](architecture/README.md) | Layers, the import law, the systems and how they talk, the rules that always hold. |
-| [plugins.md](plugins.md) | Writing a plugin: manifest, host tools, look, trying it, getting it listed. |
+| [plugins/README.md](plugins/README.md) | Writing a plugin: manifest, host tools, look, trying it, getting it listed. |
 | [rust-server.md](rust-server.md) | The crates, rules every Rust module follows, locks, the server process and its environment variables. |
 | [tauri-shell/README.md](tauri-shell/README.md) | The desktop shell. |
 | [desktop-release.md](desktop-release.md) | Builds, CI and releases on all three operating systems. |
 | [teaching-methodology.md](teaching-methodology.md) | The theory of teaching the agent prompts are built from. |
 | [keyboard.md](keyboard.md) | Keyboard shortcuts. |
+| [features.md](features.md) | Every feature, the control that reaches it and who makes it; checked by `tests/shared/features.test.ts`. |
 | [compaction-accounting.md](compaction-accounting.md) | How long lessons get shortened, the size meter, usage counts. |
 | [tool-content-recovery.md](tool-content-recovery.md) | How broken LaTeX in tool calls is repaired for display. |
 | `crates/agent/prompts/README.md` | How the agent prompts are put together. |
@@ -42,18 +43,25 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run typecheck` | `tsc --noEmit`. Unused variables and parameters are errors. |
 | `npm run deadcode` | knip: unused files, exports, types and npm packages. |
 | `npm run rust:check` | `cargo test --workspace`, the shell's `screens` tests, clippy with `-D warnings` (also with the shell's `screens` and `self-test` features), and `cargo machete`. |
-| `npm run layout` | Mac only: runs the debug app on made-up data in a window nobody sees (fully transparent, no Dock icon, never the front app), walks the screens in `scripts/layout-screens.mjs` at 1440, 1100 and 800 points, each as it opens, scrolled 80 px and scrolled to the end, and fails on text drawn over text, text or a control another box is drawn over, a box spilling out of its parent, sideways scrolling, text or a control a clipping box hides (also before a scrolling box's left or top edge, or outside the window, where no scrolling reaches it), or letters it cuts off. Findings and pictures go to `target/layout/`. Not part of `check` (it builds the app and starts it): run it yourself before calling a UI change finished, one run at a time. CI runs it on macOS 15, whose web view is older than a developer's: a screen that needs a newer one (a library built for the latest browsers only) fails there and passes here. |
+| `npm run layout` | Mac only: runs the debug app on made-up data in a window nobody sees (fully transparent, no Dock icon, never the front app) and walks the screens in `scripts/layout-screens.mjs` in two passes, described in the table below. Findings and pictures go to `target/layout/`; with `LAYOUT_STATES` set to a folder, every lesson screen is also photographed there as it opens, at each width. Not part of `check` (it builds the app and starts it): run it yourself before calling a UI change finished, one run at a time. CI runs it on macOS 15, whose web view is older than a developer's: a screen that needs a newer one (a library built for the latest browsers only) fails there and passes here. |
 | `npm run desktop:dev` | Vite, the debug Rust server and the Tauri shell pointed at Vite. |
 | `npm run desktop:local` | Unsigned local Mac app in `target/release/bundle/macos/`. |
 | `npm run desktop:dist` | Signed, notarized Mac app and DMG. `scripts/mac-dist.sh` says what it needs. |
 
 A change is done when `npm run check` passes.
 
+The two passes of `npm run layout`:
+
+| Pass | Which screens, which widths | Fails on |
+|---|---|---|
+| Opening | The first screen at each address, at its widest and narrowest width. With motion on, the page is opened from Home (Home itself from Progress) as a link opens it, not by a full load, and watched for 1.5 s from its first paint, each frame read as it is drawn. | A sheet or a bar's word or key that moves, changes size or leaves after the first paint, a sheet that arrives later, the screen scrolling by itself, and an animation or transition on what was there at the first paint. The page's travel, its words fading into the top bar, the lit tab's marker sliding and the pencil that writes while the teacher works are the motion rule's own and pass. |
+| Still | Every screen at 1440, 1100 and 800 points wide, a lesson at 1320 too (its reading inset changes between 1280 and about 1367), 680 high. A screen with a `height` of its own, as the lessons with "Your turn" pinned, is left out with a warning where the display is too low for it. Motion off, each as it opens, scrolled 80 px and scrolled to the end. | Text drawn over text, text or a control another box is drawn over, a box spilling out of its parent, sideways scrolling, text or a control a clipping box hides (also before a scrolling box's left or top edge, or outside the window, where no scrolling reaches it), letters it cuts off, a question in "Your turn" that opens scrolled past its first line, and a sheet with a tall empty band between two things it holds (over 160 px and over 35% of the sheet), unless the sheet carries `data-fills` with its reason. Also: a marked line cut by the edge of a box that scrolls it (cut tail), a picture that did not load (broken picture), a scrolling page that ends below the last thing it holds (empty room), a sheet or well over 160 by 120 px with nothing in it (empty box), a key in a bar (bar key), "Your turn" with its foot row outside the lesson's window (turn foot), two neighbouring sheets apart by other than the shared gap, or a heading that is not the page's title (spacing), a key too wide or too tight for its words (wide key, tight key), three or more keys stacked on three or more lines (key pile) and a title cut with "..." (cut title). |
+
 To check a new screen or state with `npm run layout`:
 
 1. Add one entry to `scripts/layout-screens.mjs`: a name, its `url`, and a `ready` selector for something drawn from the screen's data (not its frame, which shows before the data).
 2. For a state the URL does not reach, add `setup` (a page script that clicks) and `shows` (the selector it waits for), or `before` (a page script that changes the data first).
-3. Every menu and pop-up gets its own entry that opens it, with `[data-state=open]` in `shows`: a `MenuShell` menu carries it once it is placed.
+3. Every menu and pop-up gets its own entry that opens it, with `[data-state=open]` in `shows`: a `MenuShell` menu carries it once it is placed. At each width the walk brings the key that opened a menu or pop-up back into the window, so a row a narrower window pushed down is not reported as a menu outside the window.
 4. If the state needs data that is not there, have the stand-in agent in `scripts/layout-seed.mjs` write it through MCP.
 
 Release builds run on the target OS, not as cross-builds from macOS. See [desktop-release.md](desktop-release.md) for Windows and Linux packages and the release flow.
@@ -155,6 +163,7 @@ Shared helpers sit in `tests/` itself.
 | `fetch-pdfium.mjs` | Downloads pdfium's library for this OS into `.stage/`. |
 | `fetch-onnxruntime.mjs` | Downloads ONNX Runtime's library into `.stage/` (Linux and Intel Macs). |
 | `fetch-library.mjs` | Shared download and checksum code for the two above. |
+| `make-icons.mjs` | Draws every app icon file. Run it after changing an icon drawing and commit what it writes. See [The app icon](desktop-release.md#the-app-icon). |
 | `compile-icon.mjs` | Compiles the Mac app icon into `.stage/Assets.car`. |
 | `dev-resources.mjs` | Makes `.dev-resources/`, the folder a debug server runs in. |
 | `dev-fresh.sh` | The `dev:fresh` instance. |
@@ -177,7 +186,7 @@ Each is described in [architecture/README.md](architecture/README.md), in the se
 | Background jobs and the wake pipeline | 5 and 5.1 |
 | Compaction | 5, details in [compaction-accounting.md](compaction-accounting.md) |
 | The knowledge graph and extraction | 6 |
-| Spaces, linked folders, deadlines, source marks | 6.1 |
+| Spaces, linked folders, deadlines, source marks, problem lists, cheat sheets | 6.1 and 6.4 to 6.7 |
 | Interviews and mocks | 6.2 |
 | Study sessions | 7 |
 

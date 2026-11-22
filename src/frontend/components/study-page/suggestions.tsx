@@ -4,8 +4,10 @@ import type { FileCoverage, TopicProgress } from "@/shared/core";
 import { Key } from "@/frontend/components/ui/key";
 import { InlineMath } from "@/frontend/components/overview/inline-math";
 import { StepBlocks } from "@/frontend/components/overview/lesson-rows";
-import { displayName, lessonHref } from "@/frontend/components/overview/overview-model";
+import { stepBlocks } from "@/frontend/components/overview/lesson-record-model";
+import { lessonHref } from "@/frontend/components/overview/overview-model";
 import { Pane } from "@/frontend/components/ui/pane";
+import { cn } from "@/frontend/lib/utils";
 import { suggestionKey, suggestionLine, type Suggestion } from "./suggestions-model";
 
 const ACTION = "shrink-0 text-[15px]";
@@ -19,6 +21,7 @@ const ACTION = "shrink-0 text-[15px]";
 export const SuggestionList = memo(function SuggestionList({
 	spaceLabel: label,
 	suggestions,
+	arrives,
 	busyOn,
 	onStudyFile,
 	onStudyTopic,
@@ -27,6 +30,8 @@ export const SuggestionList = memo(function SuggestionList({
 	/** The space's name; null = no space. */
 	spaceLabel: string | null;
 	suggestions: readonly Suggestion[];
+	/** It comes after the page opened (the space's progress was read late), so it rises in. */
+	arrives: boolean;
 	busyOn: string | null;
 	onStudyFile: (file: FileCoverage) => void;
 	onStudyTopic: (topic: TopicProgress) => void;
@@ -34,7 +39,7 @@ export const SuggestionList = memo(function SuggestionList({
 }) {
 	if (suggestions.length === 0) return null;
 	return (
-		<Pane data-testid="home-suggestions" className="lh-card lh-rise">
+		<Pane data-testid="home-suggestions" className={cn("lh-card", arrives && "lh-rise")}>
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">{label ? `Suggested for ${label}` : "Suggested"}</h2>
 			</div>
@@ -60,6 +65,7 @@ const SuggestionRow = memo(function SuggestionRow({
 	onStudyTopic: (topic: TopicProgress) => void;
 	onStudyPath: (topicId: string) => void;
 }) {
+	const blocks = s.kind === "continue" ? stepBlocks(s.lesson) : null;
 	let title: string;
 	let action: ReactNode;
 	if (s.kind === "continue") {
@@ -70,9 +76,9 @@ const SuggestionRow = memo(function SuggestionRow({
 			</Link>
 		);
 	} else if (s.kind === "next-up") {
-		title = displayName(s.file.name);
+		title = s.file.displayName;
 		action = (
-			<Key data-testid="home-study-file" busy={busyOn === s.file.name} disabled={busyOn !== null} onClick={() => onStudyFile(s.file)} className={ACTION}>
+			<Key data-testid="home-study-file" busy={busyOn === s.file.fileId} disabled={busyOn !== null} onClick={() => onStudyFile(s.file)} className={ACTION}>
 				Study
 			</Key>
 		);
@@ -99,7 +105,7 @@ const SuggestionRow = memo(function SuggestionRow({
 					<InlineMath text={title} />
 				</span>
 				<span className="flex min-w-0 items-center gap-2.5 text-base text-ink-2">
-					{s.kind === "continue" && s.lesson.step && <StepBlocks done={s.lesson.step.done} total={s.lesson.step.total} />}
+					{blocks && <StepBlocks done={blocks.done} total={blocks.total} />}
 					<span className="truncate">{suggestionLine(s)}</span>
 				</span>
 			</span>

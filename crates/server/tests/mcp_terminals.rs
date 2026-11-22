@@ -29,6 +29,15 @@ async fn wait(app: &Arc<App>, terminal: Option<&str>) -> (u16, String) {
 
 /// A tools/call from `terminal` and the agent session `agent`, when given.
 async fn call(app: &Arc<App>, terminal: Option<&str>, agent: Option<&str>, tool: &str, arguments: &str) -> (u16, String) {
+	send(app, terminal, agent.map(|a| format!(r#""godspeed/agent":"{a}""#)), tool, arguments).await
+}
+
+/// The same from a Claude Code session the folder's waiter wakes, as its connector sends it.
+async fn woken(app: &Arc<App>, terminal: Option<&str>, agent: &str, tool: &str, arguments: &str) -> (u16, String) {
+	send(app, terminal, Some(format!(r#""godspeed/agent":"{agent}","godspeed/wakes":true"#)), tool, arguments).await
+}
+
+async fn send(app: &Arc<App>, terminal: Option<&str>, meta: Option<String>, tool: &str, arguments: &str) -> (u16, String) {
 	let mut headers = HeaderMap::new();
 	headers.insert("host", HeaderValue::from_static("127.0.0.1:48065"));
 	headers.insert("authorization", HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap());
@@ -37,7 +46,7 @@ async fn call(app: &Arc<App>, terminal: Option<&str>, agent: Option<&str>, tool:
 	if let Some(id) = terminal {
 		headers.insert("x-godspeed-terminal", HeaderValue::from_str(id).unwrap());
 	}
-	let meta = agent.map(|a| format!(r#","_meta":{{"godspeed/agent":"{a}"}}"#)).unwrap_or_default();
+	let meta = meta.map(|m| format!(r#","_meta":{{{m}}}"#)).unwrap_or_default();
 	let body = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}{meta}}}}}"#);
 	let res = handle_mcp_request(app, &Method::POST, &headers, body.as_bytes()).await;
 	let status = res.status().as_u16();
@@ -57,7 +66,7 @@ async fn an_ended_terminals_agent_is_refused_at_the_door_and_in_its_wait() {
 	assert!(!body.contains(CLOSED));
 
 	app.bridge.set_live_terminals(vec![TERMINAL.to_owned()], Some(TERMINAL.to_owned()));
-	let open = tokio::spawn({
+	let open = gs_base::tasks::spawn("test", {
 		let app = app.clone();
 		async move { wait(&app, Some(TERMINAL)).await }
 	});
@@ -75,7 +84,7 @@ async fn an_ended_terminals_agent_is_refused_at_the_door_and_in_its_wait() {
 async fn typing_in_the_terminal_ends_its_wait_with_a_note() {
 	let app = app();
 	app.bridge.set_live_terminals(vec![TERMINAL.to_owned()], Some(TERMINAL.to_owned()));
-	let open = tokio::spawn({
+	let open = gs_base::tasks::spawn("test", {
 		let app = app.clone();
 		async move { wait(&app, Some(TERMINAL)).await }
 	});
@@ -107,7 +116,7 @@ fn opened(app: &App, label: &str) -> bool {
 }
 
 #[tokio::test]
-async fn what_the_teacher_terminal_starts_opens_and_its_running_waiter_needs_no_second() {
+async fn what_the_teacher_terminal_starts_opens_and_a_woken_session_ends_its_turn_for_its_turns() {
 	let app = app();
 	let helper = "f".repeat(32);
 	app.bridge.set_live_terminals(vec![TERMINAL.to_owned(), helper.clone()], Some(TERMINAL.to_owned()));
@@ -118,18 +127,21 @@ async fn what_the_teacher_terminal_starts_opens_and_its_running_waiter_needs_no_
 	call(&app, Some(TERMINAL), None, "create_space", r#"{"name":"Biology","icon":"dna"}"#).await;
 	assert!(opened(&app, "Creating Biology"), "the learner asked in the teacher's terminal");
 
-	let (_, body) = call(&app, Some(TERMINAL), Some("sess-1"), "start_lesson", r#"{"topic":"Cells"}"#).await;
-	assert!(body.contains("The lesson is in the godspeed window. Wait with the waiter"), "{body}");
-	call(&app, None, Some("sess-2"), "wait_for_work", r#"{"timeout_seconds":1}"#).await;
-	let waiter = tokio::spawn({
-		let app = app.clone();
-		async move { call(&app, Some(TERMINAL), Some("sess-1"), "wait_for_work", r#"{"timeout_seconds":5}"#).await }
-	});
-	gs_base::clock::sleep(50).await;
-	let (_, body) = call(&app, Some(TERMINAL), Some("sess-1"), "start_lesson", r#"{"topic":"Mitosis"}"#).await;
-	assert!(body.contains("The lesson is in the godspeed window. Your waiter already running brings its turns."), "{body}");
-	assert!(opened(&app, "Starting Mitosis"));
-	waiter.abort();
+	let (_, body) = woken(&app, Some(TERMINAL), "sess-1", "start_lesson", r#"{"topic":"Cells"}"#).await;
+	assert!(body.contains("The lesson is in the godspeed window. Tell the user so in one short line, then end your turn; godspeed wakes you when work arrives."), "{body}");
+	assert!(opened(&app, "Starting Cells"));
+	let (_, body) = call(&app, None, Some("sess-2"), "start_lesson", r#"{"topic":"Mitosis"}"#).await;
+	assert!(body.contains("The lesson is in the godspeed window. Call wait_for_work with lesson_id"), "nothing wakes an agent started some other way: {body}");
+}
+
+#[tokio::test]
+async fn a_woken_session_that_waits_itself_is_answered_at_once() {
+	let app = app();
+	app.bridge.set_live_terminals(vec![TERMINAL.to_owned()], Some(TERMINAL.to_owned()));
+	let before = std::time::Instant::now();
+	let (_, body) = woken(&app, Some(TERMINAL), "sess-1", "wait_for_work", r#"{"timeout_seconds":45}"#).await;
+	assert!(before.elapsed() < std::time::Duration::from_secs(5), "its waiter does the waiting");
+	assert!(body.contains(r#"Nothing to do right now. End your turn with only the word \\\"Waiting.\\\"; godspeed wakes you when work arrives."#), "{body}");
 }
 
 #[tokio::test]
@@ -146,16 +158,15 @@ async fn typing_while_respond_waits_for_a_follow_up_ends_the_turn_with_a_note() 
 			break;
 		}
 	}
-	let responding = tokio::spawn({
+	let responding = gs_base::tasks::spawn("test", {
 		let app = app.clone();
-		async move { call(&app, Some(TERMINAL), Some("sess-1"), "respond", &format!(r#"{{"work_id":"{work_id}","text":"Cells are small.","wait_seconds":5}}"#)).await }
+		async move { woken(&app, Some(TERMINAL), "sess-1", "respond", &format!(r#"{{"work_id":"{work_id}","text":"Cells are small.","wait_seconds":5}}"#)).await }
 	});
 	gs_base::clock::sleep(50).await;
 	app.bridge.typed(TERMINAL, gs_base::clock::now_ms());
 	let (status, body) = responding.await.unwrap();
 	assert_eq!(status, 200);
-	// The session id comes as Claude Code sends it, and its waiter ended when it took the turn.
-	assert!(body.contains(r#"{\"status\":\"turn_complete\",\"note\":\"Turn done. The learner typed to you in your terminal. Answer them there. Wait with the waiter"#), "{body}");
+	assert!(body.contains(r#"{\"status\":\"turn_complete\",\"note\":\"Turn done. The learner typed to you in your terminal. Answer them there, then end your turn; godspeed wakes you when work arrives.\"}"#), "{body}");
 }
 
 /// The text of a tool result.
@@ -198,7 +209,7 @@ async fn start_lesson_starts_or_continues_a_deadlines_study_or_homework() {
 	let back = gs_json::parse(&start(format!(r#"{{"deadline_id":"{exam}"}}"#)).await).unwrap();
 	assert_eq!((back["status"].as_str(), &back["lessonId"]), (Some("continued"), &practice["lessonId"]), "Study continues the lesson worked in last");
 
-	assert_eq!(start("{}".to_owned()).await, "Give topic or deadline_id.");
+	assert_eq!(start("{}".to_owned()).await, "Give topic, deadline_id or file_ids.");
 	assert_eq!(start(r#"{"topic":"Sums","homework":true}"#.to_owned()).await, "homework takes deadline_id alone, not a topic (\"Sums\").");
 	assert_eq!(start(format!(r#"{{"topic":"Sums","deadline_id":"{exam}","homework":true}}"#)).await, "homework takes deadline_id alone, not a topic (\"Sums\").");
 	assert_eq!(start(format!(r#"{{"topic":"Sums","deadline_id":"{exam}","space_id":"spc_other"}}"#)).await, format!("No deadline \"{exam}\". Use read_space."));
@@ -207,6 +218,31 @@ async fn start_lesson_starts_or_continues_a_deadlines_study_or_homework() {
 	assert_eq!(start(format!(r#"{{"deadline_id":"{exam}","homework":true}}"#)).await, "Midterm is not homework or a project, so it has no problems to work on. Leave homework out to study for it.");
 	app.stores.spaces.update_space(&space_id, &gs_json::json!({ "closed": true })).unwrap();
 	assert_eq!(start(format!(r#"{{"deadline_id":"{exam}"}}"#)).await, "This space is closed. Ask the learner to reopen it first.");
+}
+
+#[tokio::test]
+async fn start_lesson_starts_or_continues_a_lesson_on_files() {
+	let app = app();
+	let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+	let file = |id: &str, name: &str| gs_json::json!({ "id": id, "origin": "copied", "name": name, "path": name, "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" });
+	app.stores.spaces.save_files(&space_id, vec![file("f_test", "Practice midterm.pdf"), file("f_key", "Key.pdf")], &[]).unwrap();
+	let exam = app.stores.spaces.add_deadline(&space_id, &gs_json::json!({ "name": "Midterm", "kind": "exam", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
+	let start = |args: String| {
+		let app = app.clone();
+		async move { text(&call(&app, None, None, "start_lesson", &args).await.1) }
+	};
+
+	let made = gs_json::parse(&start(format!(r#"{{"file_ids":["f_test","f_key"],"deadline_id":"{exam}"}}"#)).await).unwrap();
+	assert_eq!((made["status"].as_str(), made["title"].as_str()), (Some("started"), Some("Practice midterm")), "{made:?}");
+	let chat = app.stores.chats.get_chat(made["lessonId"].str_or_empty()).unwrap();
+	assert_eq!((chat["fileIds"].clone(), chat["deadlineId"].as_str(), chat["spaceId"].as_str()), (gs_json::json!(["f_test", "f_key"]), Some(exam.as_str()), Some(space_id.as_str())));
+	let again = gs_json::parse(&start(r#"{"file_ids":["f_test"]}"#.to_owned()).await).unwrap();
+	assert_eq!((again["status"].as_str(), &again["lessonId"]), (Some("continued"), &made["lessonId"]));
+
+	assert_eq!(start(r#"{"file_ids":["f_test"],"topic":"Limits"}"#.to_owned()).await, "file_ids takes no topic and no homework: the first file names the lesson.");
+	assert_eq!(start(format!(r#"{{"file_ids":["f_test"],"deadline_id":"{exam}","homework":true}}"#)).await, "file_ids takes no topic and no homework: the first file names the lesson.");
+	assert_eq!(start(r#"{"file_ids":["f_gone"]}"#.to_owned()).await, "No file \"f_gone\". Use read_space with files: true.");
+	assert!(start(r#"{"file_ids":["a","b","c","d","e","f","g","h","i"]}"#.to_owned()).await.contains("file_ids"), "more than 8 fails the schema");
 }
 
 #[tokio::test]

@@ -20,6 +20,15 @@ A UI change must fit the app as if it was always there. Working is not finished.
 - Failure help shows when it fails, not always.
 - Before calling a UI change finished, read every word on the changed screen in each state (empty, working, failed) and cut what is said twice.
 
+## Obsidian and Notes folder
+
+| Where the notes go | The interface says |
+|---|---|
+| A folder Obsidian lists, or one that holds `.obsidian/` | "Obsidian": "Saved to Obsidian", "Open in Obsidian" |
+| Any other folder | "Notes folder" or "Notes": "Saved to your notes folder", "Show in Finder" |
+
+"Vault" is only a word in code and docs, never in the interface.
+
 ## No button behind a button
 
 A click does the thing; it does not open a box holding the button for the thing.
@@ -44,7 +53,24 @@ A button is as wide as its words.
 
 - No button stretched across its sheet, row or page.
 - A button sits at the end of the row or sheet it acts on.
-- Before calling a UI change finished, look for a button wider than its label needs on the changed screen.
+- A key keeps at least 8 points beside its words: its padding comes from `lh-btn` or `lh-btn-small`, never a `px-` of its own.
+- `npm run layout` fails a key more than 96 points wider than its words ("wide key") and a key with less than 8 points beside its words ("tight key").
+
+## No key piles
+
+A list of things to open (related topics, linked facts, files) is rows, not keys. Keys are for actions.
+
+- A row is a square in the thing's color and its name. Rows may wrap as chips, each a well with the thing's square or moon and its name, like the links in a Graph panel (`LinkChips` in `components/graph/link-chips.tsx`). The whole row or chip is the click.
+- A title wraps; it is never cut with "...". Only the top bar's names give way, as the Top bar section says.
+- `npm run layout` fails three or more keys stacked on three or more lines in one group ("key pile") and a cut title ("cut title"), outside pop-ups and bars.
+
+## Nothing hidden
+
+A feature has a control a learner can see.
+
+- A key, gesture, right-click or hover may repeat a visible control. It is never the only way to something.
+- A thing only the teacher makes has its asking control on the page where it will show, drawn before the thing exists.
+- Before calling a UI change finished, run `tests/shared/features.test.ts`, and read the changed screen for a control at rest that reaches each feature it touches.
 
 ## Look at the real window
 
@@ -53,7 +79,7 @@ The Mac app draws with WebKit, not Chrome; a page right in a browser can overlap
 - Before calling a UI change finished, look at it in the real app window (the debug shell) at 1440, 1100 and 800 points wide. A browser screenshot does not count.
 - Check each state the change touches, scrolled a little and at the scroll end too, for text on text, text under another box, content spilling out of its box and sideways scrolling.
 - Anything that sticks out of its own box (a tag, a badge, a pop-up) sits on a layer above what can move under it, or does not stick out at all. Pop-ups go through `MenuShell` or a dialog, which no box can clip.
-- `npm run layout` checks the screens in `scripts/layout-screens.mjs` in the real window at all three widths, each as it opens, scrolled 80 px and scrolled to the end, for overlapping text, text or a control another box is drawn over, spills, sideways scrolling, hidden text and cut-off letters. CI runs it on the Mac; `npm run check` does not. Run it yourself before calling a UI change finished. A new screen or state gets an entry there.
+- `npm run layout` checks the screens in `scripts/layout-screens.mjs` in the real window at all three widths, each as it opens, scrolled 80 px and scrolled to the end, for overlapping text, text or a control another box is drawn over, spills, sideways scrolling, hidden text, cut-off letters, a page that scrolls into empty room under the last thing it holds and a question in "Your turn" that opens scrolled past its first line. CI runs it on the Mac; `npm run check` does not. Run it yourself before calling a UI change finished. A new screen or state gets an entry there.
 
 ## Top bar
 
@@ -64,6 +90,7 @@ The top bar is the one place for a page's own actions and for where the learner 
 | A page's own actions | The bar's right side, before Menu | `BarActions`, each a flat word as tall as the bar (`barWord`), a block of the bar's ink while its panel is open; Menu is the same word; never a row under the bar |
 | Where the learner is inside a space | After the lit space tab, on its paper, after a "›" | `BarCrumb`: a lesson's title, a deadline's name, "Cheat sheet" |
 | Find | A magnifying glass in the bar, on every page that can find; open, its field takes the place of that page's own words only, so on Files and Graph the space's Edit space stays, and on a lesson every word gives way | `BarFind` |
+| The app's size while it is not 100%, or the page's while a pinch magnifies it | Before Menu, on Menu's line when the bar is two lines | `BarZoom`: the number ("125%"), there only while zoomed or magnified; a click goes back to 100% |
 | A shortcut | Inside the button whose action it is, read from the key registry | `KeyHint` and `keyShortcutProps` |
 
 - No key (`.lh-btn`) in the top bar or in a page's own bar (the mock's): every word there is flat like the tabs. `npm run layout` fails a key in a bar. A pop-up that hangs from the bar keeps its keys.
@@ -107,7 +134,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 - Sheets side by side end on the same line: the shorter one grows to the taller one's foot (Home's spaces beside the week), and a block alone in a row of two takes the row (Home's "Unfinished").
 - The width is used, not stretched: wide, a page puts a second block in a side column (Home's spaces, Files' recent changes, the Study page's deadlines) or lays its cards and groups in columns (Deadlines, Settings). Fields stay field-sized and keys stay as wide as their words.
 - A different kind of object keeps its own numbers and says why: a card with a count block on its edge (Home's next card, Progress's next deadline, a Deadlines row, a Study page row, a deadline's head, the Files head) has no inset where the block is; the Graph picture runs under the tab row; side lists of picks in Settings have an 8-point inset as their rows carry their own; the Study page's back link sits above its title; a deadline's head sheet is at least as tall as its days block, with the page's main keys at its end.
-- The lesson page is read like a book, so its two sheets are reading surfaces (`.lh-reading`), not cards. The lesson text's sheet and "Your turn" keep a 56-point margin (`--lh-reading-inset`, 28 in a column under 640, `--lh-reading-inset-narrow`) with 40 points above and below, and the step line's words sit on the same margin. "Your turn" is headed at 28 points, a step above its 22-point question, where a card title at 20 would sit under the question. The text keeps a reading measure of 872 points until the lesson starts; from then on "Your turn" stays beside it for the whole lesson. An empty sheet is never drawn: while the lesson text holds nothing, "Your turn" sits alone in the middle at its own width. Everything else on the lesson page takes the shared values: its gaps are `--lh-gap` and its end is `--lh-page-end`. It has no head of its own (its title and words sit in the top bar), so its first sheet starts `--lh-gap` under the bar. Beside the text, both sheets fill the window like the pages of an open book: "Your turn" is exactly as tall as the window's room, the text's sheet at least that tall, the page ends `--lh-gap` under them, and only the lesson text scrolls. In "Your turn" the question or problem takes the room that is left, so the box and its keys rest at the sheet's foot, and scrolls in its own box when it is longer. A problem's parts the learner is not on fold to one line at every width, and a click opens one.
+- The lesson page is read like a book, so its two sheets are reading surfaces (`.lh-reading`), not cards. The lesson text's sheet and "Your turn" keep a 56-point margin (`--lh-reading-inset`, 28 in a column under 640, `--lh-reading-inset-narrow`) with 40 points above and below, and the step line's words sit on the same margin. "Your turn" is headed at 28 points, a step above its 22-point question, where a card title at 20 would sit under the question; the head says what waits in the word its answered card will carry (Prediction, Quiz, Explain, Code, Question; "Problem 3" on a problem) and reads "Your turn" only when nothing is asked. The text keeps a reading measure of 872 points until the lesson starts. From then on, in a room wide enough for two pages, the lesson is a book: open while the learner has a question, a problem or the task he last finished to work on, with "Your turn" on the right page; shut otherwise, one page in the middle as wide as the open book's left page, with "Your turn" a strip of the writing box and one row of keys pinned under it. The right page is never empty, and a task is drawn once: on the right page while it is kept, then as a card in the text. The lesson text is one sheet per step (a plan step; a problem in practice and homework), `--lh-gap` apart, so the page's background shows where one step ends. A sheet carries its step's number on a tab in the space's color at its left edge, beside its first line; the step's name stays in the step line. Two replies on one sheet are parted by room, never a line. An empty sheet is never drawn: a step has no sheet until something of it is drawn, and while the lesson text holds nothing, "Your turn" sits alone in the middle at its own width. Everything else on the lesson page takes the shared values: its gaps are `--lh-gap` and its end is `--lh-page-end`. It has no head of its own (its title and words sit in the top bar), so its first sheet starts `--lh-gap` under the bar. Beside the text, both sheets fill the window like the pages of an open book: "Your turn" is exactly as tall as the window's room, the text's newest sheet at least that tall, the page ends `--lh-gap` under them, and only the lesson text scrolls. In a room too narrow for the two side by side (under 1280 points) and at least 640 points high under the step line, the text keeps the window and "Your turn" is pinned at the window's foot under it, never scrolled away: with nothing to answer it is the writing box and one row of keys, with the key that goes on at the row's end and no head, and while the teacher works it is the box alone. A waiting question or an open problem is shown whole there, with closer margins (28 points above and below), and scrolls in its own box only when the window is too low to leave the text 88 points. In a lower room "Your turn" sits in the page under the text, as tall as what it holds, and the page ends `--lh-page-end` under it. In "Your turn" the question or problem takes the room that is left, so the box and its keys rest at the sheet's foot, and scrolls in its own box when it is longer. A problem's parts the learner is not on fold to one line at every width, and a click opens one.
 - Only screens that are one centered box (onboarding, dialogs, Not found) stay centered.
 - `npm run layout` reports a "Your turn" foot row outside the window beside the lesson text, a card whose inset is off, a reading surface whose sides are not the reading inset, two neighbouring sheets in a page's column at a gap that is not `--lh-gap`, and a page h1 without `.lh-page-title` (a heading in rendered Markdown is its writer's and does not count). What the learner pans is marked `data-pans`, and a part of it out of view is not reported as hidden. One picture drawn on stacked boxes (a cheat sheet page with its zoomed part drawn sharper over it) is marked `data-picture`, and its boxes are not checked against each other.
 - A page works in the narrowest room the teacher's panel leaves it (480 points). No column has a fixed width that starves its neighbour: it gives way, or the columns go one over the other (the cheat sheet over its chat under 768 points; its pages one under another in a canvas under 640).
@@ -119,8 +146,9 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 
 The app moves in one register, quick and quiet, like an e-ink page redrawing. The tokens and classes live in the motion blocks of `src/frontend/globals.css`.
 
+- Motion is part of every UI change, built in the same change without being asked: for each new or changed thing, decide how it arrives, leaves, changes size, swaps what it holds, and answers the pointer and a press. Nothing pops in, vanishes or snaps. A UI change is finished only when its motion has been filmed and watched frame by frame; pictures of it at rest are not enough.
 - Things enter in `--lh-dur` (160 ms) and leave in `--lh-dur-fast` (110 ms). A leaving thing is held on screen by presence (`usePresence`, `useLastWhileClosing`) until its exit has played; nothing pops away.
-- Anything that replaces part of a page appears stepped (`.lh-block-in`, `.lh-set`), top to bottom, one thing moving at a time.
+- Anything that replaces part of a page appears stepped (`.lh-block-in`, `.lh-set`), top to bottom, one thing moving at a time. A teacher's reply prints line by line (`usePrintIn`).
 - A page change is the one large move (`--lh-dur-page`, 420 ms): the pages are sheets lying side by side (`Travel`, `components/travel/`). A still copy of the old page leaves while the new one arrives.
 
   | From, to | The window travels |
@@ -135,10 +163,15 @@ The app moves in one register, quick and quiet, like an e-ink page redrawing. Th
 - A new page takes its place in `travel-model.ts` (its depth and its column). A page never animates its own arrival.
 - The lit one of a row of tabs is marked by one box that slides to it (`useLitMarker`): the paper under the lit tab of the top bar, the underline of a space's tabs and of Settings. A tab never draws its own lit background or underline.
 - A page's own words in the top bar fade in with the page.
+- The lesson's book opens or shuts only when a reply has landed whole, at most once per reply, never while the learner reads a reply that is still arriving and never on a stopped or failed one. The page takes its new layout and its rest in one step, and the pages are moved there with transforms and clips: no line wraps anew, the writing box and the row under it stay in sight and keep the keyboard, and the page does not scroll by itself during the move or after it. Between two tasks nothing slides. With reduced motion nothing slides and the page is placed at once.
+- Before calling a change to the lesson's layout or its scrolling finished, film the book opening and shutting in the real window with the clock slowed, three rounds in a row, and list every change of the scroll position after the reply landed: one placement at the flip, then only what follows a card that opens. Check it once with reduced motion and once while typing in the box.
+- The lesson's two sheets glide to a new height where they would jump (`useSheetGlide`: a reply landing, the desk opening, a key arriving in "Your turn"), 110 to 320 ms by how far the edge travels, sheets that change together in the same time. What a sheet holds is laid out at its new size at once and the edge uncovers it. The page holds still while they glide, then glides to its rest once. A new width or a window of another size lays the page out at once.
+- The Graph slip travels in from past the room's foot by its own height (220 to 320 ms by height, `--lh-ease-out`) and leaves the same way (110 to 160 ms, `--lh-ease-in`), cut at the room's foot so it never draws over the foot line; a panel shown alone does the same from the room's foot. The panel is laid over the picture and taken off it: the picture stays drawn under a panel in its place until the panel has arrived, then fades out, and it takes the whole room with its fade the moment a panel starts to leave, so no frame shows an empty room. A panel that moves between the slip and the picture's place keeps its sheet, whose top edge travels between the two places. A panel that replaces another keeps the slip: its edge glides to the new height (`useSheetGlide`) and uncovers the new panel, whose blocks step in top to bottom; a panel that grows in place ("N more") rides its edge up and its new rows come up from the foot. The picture re-fits once to the final height. An opened fact's moon prints row by row (`.lh-print`), link chips step in left to right 20 ms apart and a topic's moons 15 ms apart, the last of a row by 160 ms (`slip-motion-model.ts`). A panel there at first render is simply there.
 - A new keyframe needs a reason the existing ones can't serve.
 - Every motion class has a reduced-motion switch: with reduced motion nothing is held, nothing animates and scrolls are instant.
 - A wait while data is read is `LoadingBox` (a still box in the size of what comes) or `LoadingLine` (where it has no size yet), in `components/loading.tsx`. Its one live element is the spinner. What replaces a wait the learner saw steps in (`useWaited` with `.lh-set`); what was there at first render never animates.
 - A failed load rises in (`LoadFailed`).
+- A page opens at rest: after it first shows, nothing in it moves, arrives or changes size by itself. What the first drawing needs is read before it: server data in the route's loader (the active space's record, progress and sheets are read once for the window, in the app shell), stored state (a draft, an open panel, a dragged width) in the state's initializer, a measured layout in a layout effect. An effect after mount never reads what the first drawing depends on.
 - A wait has the shape of what comes, at the place it will appear, and shows objects (the lesson's desk shows the learner's files as paper), not skeleton bars. It has one live element and repeats no word the strip already says.
 - Before calling a waiting state finished, reload a lesson mid-wait at 1440, 1100 and 800 points wide: it shows without motion, in place, and nothing jumps when the reply lands.
 

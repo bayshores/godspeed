@@ -51,6 +51,13 @@ pub fn open_path(webview: Webview, origin: State<AppOrigin>, path: String) -> Re
 	open::open_path(&path)
 }
 
+/// Opens a note in Obsidian.
+#[tauri::command(async)]
+pub fn open_in_obsidian(webview: Webview, origin: State<AppOrigin>, path: String) -> Result<(), String> {
+	trusted(&webview, &origin)?;
+	open::open_in_obsidian(&path)
+}
+
 #[tauri::command]
 pub fn report_bug(webview: Webview, origin: State<AppOrigin>) -> Result<(), String> {
 	trusted(&webview, &origin)?;
@@ -92,6 +99,13 @@ pub mod appkit {
 	pub fn print_pdf(webview: Webview, origin: State<AppOrigin>, paths: State<Paths>, path: String) -> Result<(), String> {
 		trusted(&webview, &origin)?;
 		mac::print::print_pdf(&window::main_window(&webview)?, &pdf_in(&paths.data, &path)?)
+	}
+
+	/// The Dock and the app's own bundle take the app icon saved in Settings.
+	#[tauri::command]
+	pub fn apply_app_icon(webview: Webview, origin: State<AppOrigin>, paths: State<Paths>) -> Result<(), String> {
+		trusted(&webview, &origin)?;
+		mac::app_icon::apply(&paths.data.join("settings.json"))
 	}
 
 	/// The paths of the files being dragged over the window (WebKit gives the page none).

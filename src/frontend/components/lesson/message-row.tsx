@@ -1,8 +1,9 @@
-import { Fragment, memo } from "react";
+import { Fragment, memo, useContext } from "react";
+import { FiledCard } from "@/frontend/components/filed-card";
+import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { paleSpaceColor } from "@/frontend/components/space-color";
 import { useSpaceColor } from "@/frontend/components/space-context";
 import { Message, MessageContent } from "@/frontend/components/ai-elements/message";
-import { CitedResponse } from "@/frontend/components/citations/cited-response";
 import { excerptParts } from "@/frontend/components/citations/page-excerpt-model";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/frontend/components/ai-elements/reasoning";
 import { LiveToolCard } from "@/frontend/components/artifacts/live-tool-card";
@@ -13,14 +14,12 @@ import { isPrediction } from "@/frontend/components/answered-card-model";
 import { PhaseDivider } from "@/frontend/components/phase-divider";
 import { ThinkingCard, type PracticeThinkingData } from "@/frontend/components/practice-cards";
 import { CompactionCutDivider, type CompactionDividerData } from "@/frontend/components/compaction-divider";
-import { Separator } from "@/frontend/components/ui/separator";
 import { cn } from "@/frontend/lib/utils";
 import {
 	firstSourceTextParts,
 	isAttachmentPart,
 	messageAnchorId,
 	isQuestionTool,
-	PRACTICE_PROBLEM_TOOL,
 	teachStepIndex,
 	textPartMessageId,
 	type ArtifactPartProps,
@@ -37,6 +36,7 @@ import { MessageAttachments } from "./message-attachments";
 import { drawnSeparators } from "./message-row-model";
 import { FromEarlierCard } from "./from-earlier-card";
 import { KeptCard } from "./kept-card";
+import { ReplyPassage } from "./reply-passage";
 
 interface MessageRowProps {
 	message: LhViewMessage;
@@ -55,6 +55,9 @@ interface MessageRowProps {
 	/** Each Study topic's stored page mark, by the text it sits in (topicPageMarks). */
 	pageMarks: ReadonlyMap<string, string>;
 	arrive: Arrive;
+	/** The parts this row draws, for a reply that runs over two sheets (stepSheets): `from` up to, not including, `to`. All of them when left out. */
+	from?: number;
+	to?: number;
 }
 
 /** Never drawn: the teacher's own scaffolding (space and graph context), read by the desk and the
@@ -63,11 +66,12 @@ const UNDRAWN: ReadonlySet<string> = new Set(["data-graph-context", "data-space-
 
 /**
  * Whether MessageRow draws anything for this message (kept in step with it; unsure counts as
- * drawn). The page leaves the lesson text's sheet out while nothing in it is drawn. `openProblem`:
- * the open problem's call, which shows in "Your turn" only.
+ * drawn). The page leaves the lesson text's sheet out while nothing in it is drawn. `inTurn`:
+ * the call of the task "Your turn" shows (the open problem, or the task kept beside the text),
+ * which is drawn there only.
  */
-export function messageShows(m: LhViewMessage, echo: boolean, openProblem: string | null): boolean {
-	if (m.role !== "user") return m.parts.some((p) => partShows(p, false) && !(p.type === `tool-${PRACTICE_PROBLEM_TOOL}` && p.toolCallId === openProblem));
+export function messageShows(m: LhViewMessage, echo: boolean, inTurn: string | null): boolean {
+	if (m.role !== "user") return m.parts.some((p) => partShows(p, false) && (inTurn === null || p.toolCallId !== inTurn));
 	if (m.parts.every((p) => UNDRAWN.has(p.type))) return false;
 	return !(echo && m.parts.every((p) => p.type === "text"));
 }
@@ -77,7 +81,7 @@ export function messageShows(m: LhViewMessage, echo: boolean, openProblem: strin
  * streams only the message being written redraws — every other row keeps
  * its previous message object (reuseUnchangedMessages) and skips.
  */
-export const MessageRow = memo(function MessageRow({ message: m, spaceId, index: mi, echo, teachSeam, streamingLast, hideSteps, pageMarks, arrive }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({ message: m, spaceId, index: mi, echo, teachSeam, streamingLast, hideSteps, pageMarks, arrive, from = 0, to = m.parts.length }: MessageRowProps) {
 	if (m.role === "user" && isSubagentSteer(m)) {
 		// Sub-agent delivery: no bubble — the artifact card sits in the column.
 		return (
@@ -112,7 +116,7 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 		return <UserMessage message={m} spaceId={spaceId} echo={echo} className={arrive(`${mi}`)} />;
 	}
 	// The teach seam's step: -1 = before the whole group; a later index =
-	// at that step boundary, replacing its plain hairline.
+	// at that step boundary, in place of its room.
 	const seamStep = teachSeam ? teachStepIndex(m.parts) : null;
 	// A native message lives in exactly one view group, so the row can pick
 	// its anchors alone.
@@ -121,15 +125,15 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 	const pages = excerptParts(m.parts, pageMarks);
 	return (
 		<Fragment>
-			{seamStep === -1 && <PhaseDivider phase="teach" />}
+			{seamStep === -1 && from === 0 && <PhaseDivider phase="teach" />}
 			<Message className="max-w-full">
 				<MessageContent className="w-full">
-				{m.parts.map((part, pi) => (
+				{m.parts.map((part, pi) => pi >= from && pi < to && (
 					<AssistantPart
 						key={part.type === "text" ? part.id || pi : pi}
 						part={part}
 						slot={`${mi}:${pi}`}
-						separator={separators.has(pi)}
+						separator={separators.has(pi) && pi > from}
 						teachBoundary={seamStep === pi}
 						anchor={part.type === "text" && part.id && anchors.has(part.id) ? part.id : undefined}
 						page={pages.get(pi)}
@@ -203,7 +207,7 @@ function AssistantPart({
 }: {
 	part: LhViewPart;
 	slot: string;
-	/** Draw this step-start's hairline (drawnSeparators). */
+	/** This step-start sits between two replies that both draw (drawnSeparators): room is left there. */
 	separator: boolean;
 	teachBoundary: boolean;
 	anchor?: string;
@@ -213,6 +217,7 @@ function AssistantPart({
 	hideSteps: boolean;
 	arrive: Arrive;
 }) {
+	const inTurn = useContext(ChatActionsContext)?.inTurn ?? null;
 	if (hideSteps && STEP_TOOLS.has(part.type.slice("tool-".length))) return null;
 	// A tool call that errored back to the agent is the agent's own work: it
 	// reads the error and tries again, so the lesson shows nothing for it.
@@ -220,17 +225,7 @@ function AssistantPart({
 	switch (part.type) {
 		case "text": {
 			const sourceId = textPartMessageId(part.id);
-			return (
-				<div
-					id={anchor && sourceId ? messageAnchorId(sourceId) : undefined}
-					data-source-message-id={sourceId ?? undefined}
-					className="lh-source-passage"
-				>
-					{/* While it streams, an unclosed diagram fence shows "still drawing", not a doomed parse. A reply
-					    that just landed draws in block by block. */}
-					<CitedResponse text={part.text ?? ""} page={page} isAnimating={streaming} className={streaming ? "lh-streaming" : undefined} landed={!!arrive(slot)} />
-				</div>
-			);
+			return <ReplyPassage id={anchor && sourceId ? messageAnchorId(sourceId) : undefined} sourceId={sourceId ?? undefined} text={part.text ?? ""} page={page} streaming={streaming} landed={!!arrive(slot)} />;
 		}
 		case "reasoning":
 			return (
@@ -246,26 +241,31 @@ function AssistantPart({
 						<PhaseDivider phase="teach" />
 					</div>
 				);
-			return separator && !hideSteps ? <Separator className="my-3" /> : null;
+			return separator && !hideSteps ? <div aria-hidden className="h-3" /> : null;
 		case "tool-quiz":
 		case "tool-probe":
 		case "tool-ask_user_question":
 		case "tool-explain":
 		case "tool-recall":
-		case "tool-write_code":
+		case "tool-write_code": {
 			// Pending questions live in the Your-turn panel; answered ones
 			// render as graded records (the step bar jumps to them).
 			if (part.state !== "output-available") return null;
+			// Asked while "Your turn" still shows the answer, so the card filed into the text later is no arrival.
+			const rise = arrive(slot);
 			return (
-				<div data-answer-call={part.toolCallId} className={cn("flex scroll-mt-4 flex-col gap-2", arrive(slot), arrive(slot) && answerFlash(part.output as QuestionAnswerData))}>
-					{part.kept ? (
-						<KeptCard kept={part.kept as KeptCardData} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId!} />
-					) : (
-						<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} plotValue={part.plotValue as number | undefined} />
-					)}
-					{part.files && <MessageAttachments parts={part.files} />}
-				</div>
+				<FiledCard away={part.toolCallId === inTurn}>
+					<div data-answer-call={part.toolCallId} className={cn("flex scroll-mt-4 flex-col gap-2", rise, rise && answerFlash(part.output as QuestionAnswerData))}>
+						{part.kept ? (
+							<KeptCard kept={part.kept as KeptCardData} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId!} />
+						) : (
+							<AnsweredCard answer={part.output as QuestionAnswerData} input={part.input} plotValue={part.plotValue as number | undefined} />
+						)}
+						{part.files && <MessageAttachments parts={part.files} />}
+					</div>
+				</FiledCard>
 			);
+		}
 		default: {
 			if (!part.type.startsWith("tool-")) return null;
 			// A tool call being written: the live card (spinner + activity

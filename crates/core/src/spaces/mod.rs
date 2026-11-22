@@ -1,4 +1,4 @@
-//! Space files and folders, the agent folder, briefings and today's note.
+//! Space files and folders, the agent folder, briefings, today's note and the menu bar countdown.
 
 pub mod file_groups;
 pub mod file_state;
@@ -16,11 +16,14 @@ pub mod agent_folder;
 pub mod old_setup;
 pub mod agent_briefing;
 pub mod today_note;
+pub mod menu_bar_countdown;
 pub mod time_zone_names;
 pub mod deadline_requests;
 pub mod check_lines;
 pub mod space_deadlines;
 pub mod prep_upgrade;
+pub mod problem_list;
 pub mod space_path;
 pub mod space_record;
 pub mod space_work;
+pub mod tex_source;

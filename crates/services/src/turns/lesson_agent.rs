@@ -23,14 +23,14 @@ use gs_core::session::plan::agent_writes_plan;
 use gs_core::spaces::space_tools::ToolOutcome;
 use gs_core::graph::ports::GraphStore;
 use gs_core::records::settings_resolution::graph_tools_enabled;
-use gs_core::records::teaching_areas::learner_rules_section;
+use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
 use gs_core::session::tool_switches::switched_off;
 use gs_engine::turn::agent::Agent;
 use gs_engine::turn::faux::Engine;
 use gs_json::{Json, json};
 
 use super::chat_handler::send_first_message;
-use super::homework::homework_deadline;
+use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
 use crate::App;
@@ -43,6 +43,7 @@ use crate::spaces::citations::check_cites;
 use crate::spaces::space_card::space_card_for;
 use crate::spaces::space_search::space_search;
 use crate::jobs::deliver_job_result;
+use crate::vault::lesson_vault_tool;
 
 /// What one turn's agent is built from.
 pub(super) struct TurnAgent {
@@ -60,6 +61,21 @@ fn lesson_space_rules(app: &App, space_id: Option<&str>) -> Option<(String, Vec<
 	let cls = app.stores.spaces.get_space(space_id?)?;
 	let rules = cls["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
 	Some((cls["name"].str_or_empty().to_owned(), rules))
+}
+
+/// The learner's rules and his lesson's space rules, as both rule texts take them.
+fn with_lesson_rules<T>(app: &App, effective: &Json, space_id: Option<&str>, text: impl FnOnce(&Json, Option<(&str, &[String])>) -> T) -> T {
+	let space_rules = lesson_space_rules(app, space_id);
+	text(&effective["agent"]["rules"], space_rules.as_ref().map(|(name, rules)| (name.as_str(), rules.as_slice())))
+}
+
+/// The rules block a lesson's later work items end with (`every_turn_rules`).
+pub fn every_turn_rules_for(app: &App, lesson: &Json) -> String {
+	let effective = app.stores.settings.effective_settings().unwrap_or_else(|err| {
+		eprintln!("[work item] reading the settings for the learner's rules failed: {err}");
+		Json::Null
+	});
+	with_lesson_rules(app, &effective, lesson["spaceId"].as_str(), every_turn_rules)
 }
 
 /// search_graph over the lesson's own graph only, a few facts and chains at a time.
@@ -130,7 +146,6 @@ fn agent_space_actions(app: &Arc<App>) -> SpaceActions {
 pub(super) fn build_lesson_agent(app: &Arc<App>, record: &Json, effective: &Json, turn: TurnAgent) -> Arc<Agent> {
 	let TurnAgent { chat_id, messages, teaching, side_turn, engine } = turn;
 	let lesson_scope = record["spaceId"].as_str();
-	let space_rules = lesson_space_rules(app, lesson_scope);
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let opts = AgentBuildOptions {
@@ -138,7 +153,7 @@ pub(super) fn build_lesson_agent(app: &Arc<App>, record: &Json, effective: &Json
 		on_usage: None,
 		tools: None,
 		tool_toggles: toggles,
-		learner_rules: Some(learner_rules_section(&effective["agent"]["rules"], space_rules.as_ref().map(|(name, rules)| (name.as_str(), rules.as_slice())))),
+		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		chat_id: Some(chat_id.clone()),
 		side_turn,
 		..AgentBuildOptions::new(engine, &app.stores.prompt_overrides)
@@ -156,26 +171,27 @@ pub(super) fn build_lesson_agent(app: &Arc<App>, record: &Json, effective: &Json
 		save_rule: Some(save_rule(app, lesson_scope)),
 		space_actions: Some(agent_space_actions(app)),
 		open_page: Some(agent_open_page(app)),
+		write_vault_note: lesson_vault_tool(app, &chat_id, record),
 	};
 	let teacher = || TeacherToolContext { plan: PlanContext { chat_id: chat_id.clone(), chat_store: chats.clone() }, jobs: jobs.clone(), side: side.clone() };
 
 	let pages = problem_pages(app, lesson_scope, None);
 	let kind = record["kind"].as_str();
-	match (kind, lesson_scope, record["deadlineId"].as_str()) {
-		(Some("practice"), ..) => {
+	match (kind, lesson_problem_list(app, record)) {
+		(Some("practice"), _) => {
 			let ctx = PracticeToolContext { chat_id, chat_store: chats, graph_nodes: Some(graph_nodes(app, lesson_scope)), jobs: Some(jobs), side, pages };
 			create_practice_agent(&ctx, opts)
 		}
-		(Some("homework"), Some(space_id), Some(deadline_id)) if !space_id.is_empty() && !deadline_id.is_empty() => {
-			let ctx = HomeworkToolContext { chat_id, chat_store: chats, homework: homework_deadline(app, space_id, deadline_id), jobs: Some(jobs), side, pages: problem_pages(app, Some(space_id), Some(deadline_id)) };
+		(Some("homework"), Some(homework)) => {
+			let ctx = HomeworkToolContext { chat_id, chat_store: chats, homework, jobs: Some(jobs), side, pages: problem_pages(app, lesson_scope, record["deadlineId"].as_str()) };
 			create_homework_agent(&ctx, opts)
 		}
-		(Some("study"), ..) => {
+		(Some("study"), problems) => {
 			let marks_app = app.clone();
 			let check_marks = Arc::new(move |text: &str| check_cites(&marks_app, text));
 			// Study sends deadline changes outside lessons, so it has no deadline tools.
 			let teacher = TeacherToolContext { side: LessonSide { space_actions: None, ..side.clone() }, ..teacher() };
-			create_study_agent(&StudyToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, writes_plan: agent_writes_plan(record) }, opts)
+			create_study_agent(&StudyToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, writes_plan: agent_writes_plan(record), problems }, opts)
 		}
 		_ if teaching => create_teacher_agent(Some(&teacher()), opts),
 		_ => {

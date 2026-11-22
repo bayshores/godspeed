@@ -41,7 +41,7 @@ const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
 pub fn factory_settings() -> Json {
 	json!({
 		"version": CURRENT_SETTINGS_VERSION,
-		"general": { "autoUpdate": true, "activeSpace": "none", "teacherName": DEFAULT_TEACHER_NAME, "startupSound": true, "sounds": true, "deadlineReminders": true },
+		"general": { "autoUpdate": true, "activeSpace": "none", "teacherName": DEFAULT_TEACHER_NAME, "startupSound": true, "sounds": true, "deadlineReminders": true, "menuBarCountdown": true },
 		"appearance": {
 			"background": null,
 			"fontFamily": null,
@@ -97,6 +97,9 @@ fn sanitize_general(raw: &Json) -> Json {
 	if let Some(reminders) = raw["deadlineReminders"].as_bool() {
 		out.insert("deadlineReminders", reminders);
 	}
+	if let Some(countdown) = raw["menuBarCountdown"].as_bool() {
+		out.insert("menuBarCountdown", countdown);
+	}
 	Json::Obj(out)
 }
 
@@ -131,17 +134,48 @@ fn sanitize_agent(raw: &Json) -> Json {
 	Json::Obj(out)
 }
 
+/// Who writes a note's "My words": the teacher, or the learner at a lesson's end.
+pub const VAULT_WORDS: [&str; 2] = ["teacher", "mine"];
+pub const DEFAULT_VAULT_WORDS: &str = "teacher";
+
+/// The vault section: the folder notes go in and who writes "My words". A bad value drops.
+pub fn sanitize_vault(raw: &Json) -> Json {
+	let mut out = Obj::new();
+	if let Some(path) = raw["path"].as_str().map(gs_base::text::trim).filter(|p| !p.is_empty()) {
+		out.insert("path", path);
+	}
+	if let Some(words) = raw["words"].as_str().filter(|w| VAULT_WORDS.contains(w)) {
+		out.insert("words", words);
+	}
+	Json::Obj(out)
+}
+
+/// The vault folder and the words choice with the default filled in. `record` is the saved
+/// settings, None on first boot.
+pub fn resolve_vault(record: Option<&Json>) -> (Option<String>, &'static str) {
+	let vault = record.map_or(&Json::Null, |r| &r["vault"]);
+	let words = VAULT_WORDS.iter().find(|w| vault["words"].as_str() == Some(w)).copied().unwrap_or(DEFAULT_VAULT_WORDS);
+	(vault["path"].as_str().map(str::to_owned), words)
+}
+
+/// The app icons Settings offers besides the app's own, as `appearance.appIcon` names them.
+pub const APP_ICONS: [&str; 2] = ["paper", "classic"];
+
 fn sanitize_appearance(raw: &Json) -> Json {
 	let mut out = Obj::new();
 	if let Some(background) = raw.get("background") {
 		let color = hex_or_null(background);
-		// The two light colors older versions offered read as Paper.
+		// The two light colors older versions offered read as no pick.
 		let retired = color.as_str().is_some_and(|c| ["#f4f1ea", "#ffffff"].contains(&c.to_lowercase().as_str()));
 		out.insert("background", if retired { Json::Null } else { color });
 	}
 	if let Some(font) = raw.get("fontFamily") {
 		let named = font.as_str().filter(|f| !gs_base::text::trim(f).is_empty());
 		out.insert("fontFamily", named.map_or(Json::Null, Json::from));
+	}
+	if let Some(icon) = raw.get("appIcon") {
+		let offered = icon.as_str().filter(|name| APP_ICONS.contains(name));
+		out.insert("appIcon", offered.map_or(Json::Null, Json::from));
 	}
 	// Retired: an old file's heading weight and bold and italic colors stay as stored and are never read.
 	out.insert_present("mdRendering", raw.get("mdRendering"));
@@ -169,7 +203,7 @@ pub fn sanitize_user_settings(raw: &Json) -> Option<Json> {
 	let version = raw["version"].as_f64().filter(|v| v.is_finite() && v.fract() == 0.0 && *v >= 1.0);
 	out.insert("version", version.unwrap_or(CURRENT_SETTINGS_VERSION as f64));
 	// `compaction` held only a retired knob: an old file's section rides along as stored.
-	let sections: [(&str, Section); 5] = [("general", sanitize_general), ("agent", sanitize_agent), ("appearance", sanitize_appearance), ("graph", sanitize_graph), ("plugins", sanitize_plugin_settings)];
+	let sections: [(&str, Section); 6] = [("general", sanitize_general), ("agent", sanitize_agent), ("appearance", sanitize_appearance), ("graph", sanitize_graph), ("plugins", sanitize_plugin_settings), ("vault", sanitize_vault)];
 	for (key, sanitize) in sections {
 		if raw[key].as_obj().is_some() {
 			out.insert(key, sanitize(&raw[key]));
@@ -204,6 +238,28 @@ mod tests {
 	}
 
 	#[test]
+	fn an_app_icon_is_one_of_the_offered_ones_or_the_app_s_own() {
+		assert_eq!(clean(r#"{"appearance":{"appIcon":"classic"}}"#), r#"{"version":3,"appearance":{"appIcon":"classic"}}"#);
+		for other in [r#""gold""#, "7", "null"] {
+			assert_eq!(clean(&format!(r#"{{"appearance":{{"appIcon":{other}}}}}"#)), r#"{"version":3,"appearance":{"appIcon":null}}"#, "{other}");
+		}
+	}
+
+	#[test]
+	fn the_vault_keeps_a_path_and_a_known_words_choice() {
+		assert_eq!(clean(r#"{"vault":{"path":" /Users/me/Notes ","words":"mine","x":1}}"#), r#"{"version":3,"vault":{"path":"/Users/me/Notes","words":"mine"}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":"  ","words":"nobody"}}"#), r#"{"version":3,"vault":{}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":5,"words":true}}"#), r#"{"version":3,"vault":{}}"#);
+	}
+
+	#[test]
+	fn the_vault_words_default_to_the_teacher() {
+		assert_eq!(resolve_vault(None), (None, "teacher"));
+		assert_eq!(resolve_vault(Some(&parse(r#"{"vault":{"path":"/n","words":"mine"}}"#).unwrap())), (Some("/n".to_owned()), "mine"));
+		assert_eq!(resolve_vault(Some(&parse(r#"{"vault":{"words":"x"}}"#).unwrap())), (None, "teacher"));
+	}
+
+	#[test]
 	fn version_and_shapes() {
 		assert_eq!(clean("{}"), r#"{"version":3}"#);
 		assert_eq!(clean(r#"{"version":0}"#), r#"{"version":3}"#);
@@ -220,6 +276,12 @@ mod tests {
 	fn deadline_reminders_keep_only_a_boolean() {
 		assert_eq!(clean(r#"{"general":{"deadlineReminders":false}}"#), r#"{"version":3,"general":{"deadlineReminders":false}}"#);
 		assert_eq!(clean(r#"{"general":{"deadlineReminders":"no"}}"#), r#"{"version":3,"general":{}}"#);
+	}
+
+	#[test]
+	fn menu_bar_countdown_keeps_only_a_boolean() {
+		assert_eq!(clean(r#"{"general":{"menuBarCountdown":false}}"#), r#"{"version":3,"general":{"menuBarCountdown":false}}"#);
+		assert_eq!(clean(r#"{"general":{"menuBarCountdown":"no"}}"#), r#"{"version":3,"general":{}}"#);
 	}
 
 	#[test]

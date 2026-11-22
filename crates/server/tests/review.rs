@@ -21,7 +21,7 @@ async fn serve() -> (Arc<App>, u16) {
 	let app = App::new(Paths::new(dir.join("data"), dir.join("home"), dir.join("tmp"), dir), None);
 	let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
 	let port = listener.local_addr().unwrap().port();
-	tokio::spawn(axum::serve(listener, gs_server::http::server(app.clone(), &Access::default())).into_future());
+	gs_base::tasks::spawn("test", axum::serve(listener, gs_server::http::server(app.clone(), &Access::default())).into_future());
 	(app, port)
 }
 
@@ -42,7 +42,7 @@ async fn post(port: u16, path: &str, body: &Json) -> (u16, Json) {
 fn space_with_a_question(app: &App) -> (String, String) {
 	let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let lesson = |messages: &[Json]| {
-		let id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), None).unwrap()["id"].as_str().unwrap().to_owned();
+		let id = app.stores.chats.create_chat("Study for Midterm", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
 		app.stores.chats.save_tree(&id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] })).unwrap();
 		app.stores.chats.save_messages(&id, messages).unwrap();
 		id

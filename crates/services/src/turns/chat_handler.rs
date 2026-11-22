@@ -8,11 +8,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
-use gs_agent::teacher::prompt_segments::AgentKind;
-use gs_agent::teacher::teacher_agent::compose_instructions;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
-use gs_base::{ids, text, time};
+use gs_base::{ids, time};
 use gs_core::contracts::chat::extracts_facts;
 use gs_core::messages::app_notes::app_note_for;
 use gs_core::messages::attachments::ChatAttachment;
@@ -32,7 +30,7 @@ use parking_lot::Mutex;
 use super::attachments::{AttachmentError, store_attachments};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::apply_parked_dismissal;
-use super::homework::homework_view;
+use super::lesson_problems::problems_view;
 use super::job_host::run_job;
 use super::lesson_agent::{TurnAgent, build_lesson_agent};
 use super::review::askable;
@@ -42,6 +40,7 @@ use super::turn_service::{persist_turn, trigger_extraction};
 use crate::App;
 use crate::app::agent_actions::record_answer;
 use crate::app::today_note::today_note_for;
+use crate::graph::progress::lesson_ended;
 use crate::spaces::space_actions::SendFirstMessage;
 use crate::jobs::{note_steers_durable, reconcile_user_steers, register_live_agent, settle_steers, unregister_live_agent};
 
@@ -122,7 +121,7 @@ pub fn send_first_message(app: &Arc<App>) -> SendFirstMessage {
 /// still be saved and its turn run.
 pub fn handle_chat_input(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ReplyFuture {
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
-	Box::pin(async move { tokio::spawn(async move { run(&app, &chat_id, input).await }).await.unwrap_or_else(ChatReply::thrown) })
+	Box::pin(async move { gs_base::tasks::spawn("chat", async move { run(&app, &chat_id, input).await }).await.unwrap_or_else(ChatReply::thrown) })
 }
 
 fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
@@ -157,7 +156,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 
 	// The compaction gate: a record still over the threshold is shortened now, at once (no
 	// model). It runs before the appends and begin_turn, and the record is read again after it.
-	ensure_compacted(app, &compaction_deps(app, &record, &effective), chat_id);
+	ensure_compacted(app, &compaction_deps(app, &effective), chat_id);
 
 	let accepted = match write_ahead(app, chat_id, &input, &attachments) {
 		Ok(accepted) => accepted,
@@ -220,9 +219,9 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		_ => None,
 	};
 
-	// A pick names one of the deadline's problems.
+	// A pick names one of the lesson's problems.
 	if let TurnInput::Chat(ChatInput::Open { number }) = input {
-		let view = homework_view(app, record["spaceId"].str_or_empty(), record["deadlineId"].str_or_empty());
+		let view = problems_view(app, &record);
 		if !view.is_some_and(|v| v["problems"].items().iter().any(|p| p["number"].as_str() == Some(number.as_str()))) {
 			return Err(ChatReply::error(400, &format!("no problem numbered {number}")));
 		}
@@ -400,6 +399,9 @@ impl Settle {
 			trigger_extraction(app, chat_id, scope, chunk_tokens);
 		}
 		apply_parked_dismissal(app, chat_id)?;
+		if lesson_ended(app, chat_id) {
+			crate::vault::queue_lesson(app, chat_id);
+		}
 		end_turn(app, chat_id);
 		unregister_turn(app, chat_id);
 		unregister_live_agent(app, chat_id);
@@ -436,31 +438,18 @@ fn kick(app: &Arc<App>, chat_id: &str) {
 	let id = chat_id.to_owned();
 	let build = Arc::new(move || {
 		let app = weak.upgrade()?;
-		let fresh = app.stores.chats.get_chat(&id)?;
+		app.stores.chats.get_chat(&id)?;
 		let effective = app.stores.settings.effective_settings().ok()?;
-		Some(compaction_deps(&app, &fresh, &effective))
+		Some(compaction_deps(&app, &effective))
 	});
 	kick_compaction(app, build, chat_id);
 }
 
-/// The agent the next turn builds for this record.
-fn agent_kind_of(record: &Json) -> AgentKind {
-	match record["kind"].as_str() {
-		Some("practice") => AgentKind::Practice,
-		Some("study") => AgentKind::Study,
-		Some("homework") => AgentKind::Homework,
-		_ if has_probe_done(record["messages"].items()) => AgentKind::Teacher,
-		_ => AgentKind::Prober,
-	}
-}
-
 /// The compaction settings for a lesson, shared by the turn-start gate and the settle kick.
-fn compaction_deps(app: &Arc<App>, record: &Json, effective: &Json) -> CompactionDeps {
+fn compaction_deps(app: &Arc<App>, effective: &Json) -> CompactionDeps {
 	let engine = agent_engine(&app.bridge);
-	let agent_kind = agent_kind_of(record);
 	let threshold_tokens = summarize_at_tokens(effective, &engine.model);
-	let system_prompt_tokens = (text::len16(&compose_instructions(agent_kind, &app.stores.prompt_overrides)) as f64 / 4.0).ceil();
-	CompactionDeps { model_id: model_id_of(&engine.model), engine, threshold_tokens, system_prompt_tokens }
+	CompactionDeps { model_id: model_id_of(&engine.model), engine, threshold_tokens }
 }
 
 /// Wires the wake pipeline to this composition at start-up: its steers run turns through
@@ -499,7 +488,7 @@ mod tests {
 	use crate::turns::turn_runs::attach_turn;
 
 	fn lesson(app: &App) -> String {
-		app.stores.chats.create_chat("Sets", None, None, None).unwrap()["id"].as_str().unwrap().to_owned()
+		app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned()
 	}
 
 	fn text(text: &str) -> TurnInput {
@@ -516,7 +505,7 @@ mod tests {
 		let app = test_app(&root);
 		let chat_id = lesson(&app);
 		assert!(begin_turn(&app, &chat_id));
-		let starting = tokio::spawn({
+		let starting = gs_base::tasks::spawn("test", {
 			let (app, chat_id) = (app.clone(), chat_id.clone());
 			async move {
 				let _unstarted = Unstarted { app: &app, chat_id: &chat_id };
@@ -548,22 +537,28 @@ mod tests {
 	}
 
 	#[test]
-	fn a_pick_names_one_of_the_deadlines_problems() {
+	fn a_pick_names_one_of_the_lessons_problems() {
 		let root = scratch_dir("chat-open-pick");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let sheet = json!({ "id": "f_test", "origin": "copied", "name": "Practice.pdf", "path": "p", "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" });
+		app.stores.spaces.save_files(&space_id, vec![sheet], &[]).unwrap();
 		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW6", "kind": "homework", "date": "2099-01-15" })).unwrap()["id"].str_or_empty().to_owned();
-		let problems = super::super::homework::homework_deadline(&app, &space_id, &deadline_id);
-		assert_eq!(problems.post(&[json!({ "number": "2b", "title": "Sums", "text": "Sum 1 to n." })]), None);
-		problems.mark_done("2b");
-		let chat_id = app.stores.chats.create_chat("HW6", Some("homework"), Some(&space_id), Some(&deadline_id)).unwrap()["id"].str_or_empty().to_owned();
-		let pick = |number: &str| TurnInput::Chat(ChatInput::Open { number: number.to_owned() });
-		let refused = write_ahead(&app, &chat_id, &pick("7"), &[]).err().map(|reply| reply.status);
-		assert_eq!(refused, Some(400));
-		let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err().map(|r| (r.status, format!("{:?}", r.body)));
-		assert_eq!(opened, None, "a done one opens again");
-		end_turn(&app, &chat_id);
-		assert_eq!(custom_types(&app, &chat_id).last().map(String::as_str), Some("practice-next"));
+		let homework = app.stores.chats.create_chat("HW6", Some("homework"), Some(&space_id), Some(&deadline_id), &[]).unwrap();
+		let on_files = app.stores.chats.create_chat("Practice", Some("study"), Some(&space_id), None, &["f_test".to_owned()]).unwrap();
+		for chat in [homework, on_files] {
+			let problems = super::super::lesson_problems::lesson_problem_list(&app, &chat).unwrap();
+			assert_eq!(problems.post(&[json!({ "number": "2b", "title": "Sums", "text": "Sum 1 to n." })]), None);
+			problems.mark_done("2b");
+			let chat_id = chat["id"].str_or_empty().to_owned();
+			let pick = |number: &str| TurnInput::Chat(ChatInput::Open { number: number.to_owned() });
+			let refused = write_ahead(&app, &chat_id, &pick("7"), &[]).err().map(|reply| reply.status);
+			assert_eq!(refused, Some(400));
+			let opened = write_ahead(&app, &chat_id, &pick("2b"), &[]).err().map(|r| (r.status, format!("{:?}", r.body)));
+			assert_eq!(opened, None, "a done one opens again");
+			end_turn(&app, &chat_id);
+			assert_eq!(custom_types(&app, &chat_id).last().map(String::as_str), Some("practice-next"), "{:?}", chat["kind"]);
+		}
 	}
 
 	/// A stop a day ago that he kept going from an hour ago, then `tail`.
@@ -643,11 +638,11 @@ mod tests {
 		let mut events = app.events.subscribe();
 		// The turn is held up after its input is saved, before its handle is registered.
 		let held = app.jobs.wake.lock();
-		let request = tokio::spawn(handle_chat_input(&app, &chat_id, text("What is a set?")));
+		let request = gs_base::tasks::spawn("test", handle_chat_input(&app, &chat_id, text("What is a set?")));
 		std::thread::sleep(std::time::Duration::from_millis(200));
 		assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|e| e.kind == EventKind::TurnStarted));
 		assert!(saved(&app, &chat_id, "What is a set?"));
-		let attach = tokio::spawn({
+		let attach = gs_base::tasks::spawn("test", {
 			let (app, chat_id) = (app.clone(), chat_id.clone());
 			async move { attach_turn(&app, &chat_id).await.is_some() }
 		});

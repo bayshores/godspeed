@@ -11,6 +11,7 @@ use gs_base::tasks::detach;
 use gs_base::{events::EventKind, fsx, ids, time};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::recordings_to_recheck;
+use gs_core::spaces::tex_source::pair_tex_files;
 use gs_core::contracts::space::{safe_name, supported_space_file_extensions};
 use gs_core::graph::graph_deletion::delete_source_traces;
 use gs_files::text::{is_readable_space_file, looks_like_text};
@@ -44,14 +45,15 @@ pub(super) fn new_file_id() -> String {
 }
 
 /// Replaces the space's file list with `change(files)` and records `removed` in the Recent
-/// changes. Recordings a transcript now covers (or no longer covers) go back to pending and are
-/// queued. The record as saved; None for an unknown space.
+/// changes. Recordings a transcript now covers (or no longer covers), and .tex files whose PDF
+/// came or went, go back to pending and are queued. The record as saved; None for an unknown space.
 pub(super) fn mutate_files(app: &Arc<App>, space_id: &str, change: impl FnOnce(Vec<Json>) -> Vec<Json>, removed: &[Json]) -> Option<Json> {
 	let (next, recheck) = {
 		let _guard = app.locks.lock(LockKey::Space(space_id));
 		let record = app.stores.spaces.get_space(space_id)?;
 		let mut files = change(record["files"].items().to_vec());
-		let recheck = recordings_to_recheck(&files);
+		let mut recheck = recordings_to_recheck(&files);
+		recheck.extend(pair_tex_files(&mut files));
 		for file in &mut files {
 			if file["id"].as_str().is_some_and(|id| recheck.iter().any(|r| r == id))
 				&& let Some(obj) = file.as_obj_mut()
@@ -205,8 +207,8 @@ pub fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str, bytes:
 	Ok(patched.unwrap_or(file))
 }
 
-/// Copies a file from an absolute path on this computer (MCP add_space_file), as the agent's kind.
-pub fn add_file_from_path(app: &Arc<App>, space_id: &str, abs_path: &str, kind: FileKind) -> SpaceOutcome<Json> {
+/// The bytes of the file at an absolute path on this computer.
+fn read_at(abs_path: &str) -> SpaceOutcome<Vec<u8>> {
 	if !is_absolute(abs_path) {
 		return fail(400, "bad_path", "Give the file's full (absolute) path");
 	}
@@ -216,8 +218,28 @@ pub fn add_file_from_path(app: &Arc<App>, space_id: &str, abs_path: &str, kind: 
 	if !meta.is_file() {
 		return fail(400, "not_a_file", format!("{abs_path} is not a file"));
 	}
-	let bytes = std::fs::read(abs_path).map_err(|err| super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(abs_path))))?;
-	add_file(app, space_id, &node_basename(abs_path), &bytes, Some(kind), false)
+	std::fs::read(abs_path).map_err(|err| super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(abs_path))))
+}
+
+/// Copies a file from an absolute path on this computer (MCP add_space_file), as the agent's kind.
+pub fn add_file_from_path(app: &Arc<App>, space_id: &str, abs_path: &str, kind: FileKind) -> SpaceOutcome<Json> {
+	add_file(app, space_id, &node_basename(abs_path), &read_at(abs_path)?, Some(kind), false)
+}
+
+/// Copies in a file the agent built in the godspeed folder's made/ (a practice test, its .tex).
+/// It is the agent's own, as one it writes from text: adding it again by that name replaces it
+/// and keeps its id. `made_from` is where its source stays, from the godspeed folder, so a later
+/// session finds it to change and build again.
+pub fn add_made_file(app: &Arc<App>, space_id: &str, abs_path: &str, made_from: &str, kind: FileKind) -> Result<(Json, bool), String> {
+	let bytes = read_at(abs_path).map_err(|failure| failure.error)?;
+	let (file, replaced) = write_agent_file(app, space_id, &node_basename(abs_path), &bytes, kind)?;
+	let kept = patch_file(app, space_id, file["id"].str_or_empty(), &[("madeFrom", Some(made_from.into()))]);
+	Ok((kept.unwrap_or(file), replaced))
+}
+
+/// Marks a file as made or added for a lesson, so the agent's briefing lists it with that lesson.
+pub fn tie_file_to_lesson(app: &Arc<App>, space_id: &str, file_id: &str, lesson_id: &str) -> Option<Json> {
+	patch_file(app, space_id, file_id, &[("lessonId", Some(lesson_id.into()))])
 }
 
 /// `path.basename`: the last part, trailing separators ignored.
@@ -259,8 +281,8 @@ pub fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome
 	Ok(())
 }
 
-/// Removes a file and its facts. A copied file's copy is deleted; a linked file is refused (it
-/// would come back on the next scan).
+/// Removes a file and its facts, and a PDF's .tex with it (the two are one item). A copied file's
+/// copy is deleted; a linked file is refused (it would come back on the next scan).
 pub fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	let record = app.stores.spaces.get_space(space_id);
 	let Some((record, file)) = record.and_then(|r| file_in(&r, file_id).cloned().map(|f| (r, f))) else {
@@ -271,6 +293,10 @@ pub fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcom
 	}
 	if import_running(app, space_id, &file) {
 		return fail(409, "extraction_running", "This file is being turned into facts. Try again when it finishes.");
+	}
+	// The .tex first, so it is never left without its PDF and read on its own. Pairs are one to one.
+	if let Some(source) = record["files"].items().iter().find(|f| f["pdfId"].as_str() == Some(file_id)) {
+		drop_file(app, &record, source, true);
 	}
 	drop_file(app, &record, &file, true);
 	Ok(())
@@ -364,6 +390,22 @@ mod tests {
 		drop(held);
 		assert_eq!(replace.join().unwrap().map(drop), Err(404));
 		assert!(!app.paths.spaces.join(&id).exists());
+	}
+
+	#[tokio::test]
+	async fn a_tex_is_paired_with_its_pdf_and_removed_with_it() {
+		let root = scratch_dir("tex-pair");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap().to_owned();
+		let file = |fid: &str, name: &str| json!({ "id": fid, "origin": "copied", "name": name, "path": format!("{fid}/{name}"), "kind": "study", "contentFp": "", "status": "pending", "addedAt": "2030-01-01T00:00:00.000Z" });
+		app.stores.spaces.save_files(&id, vec![file("f_tex", "HW 3.tex"), file("f_pdf", "HW 3.pdf"), file("f_notes", "Notes.md")], &[]).unwrap();
+		let saved = mutate_files(&app, &id, |files| files, &[]).unwrap();
+		assert_eq!(saved["files"][0]["pdfId"].as_str(), Some("f_pdf"));
+		remove_file(&app, &id, "f_pdf").map_err(|failure| failure.status).unwrap();
+		let left = app.stores.spaces.get_space(&id).unwrap();
+		let names: Vec<&str> = left["files"].items().iter().map(|f| f["name"].str_or_empty()).collect();
+		assert_eq!(names, ["Notes.md"]);
 	}
 
 	#[test]

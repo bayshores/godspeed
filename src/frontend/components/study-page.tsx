@@ -5,8 +5,8 @@ import { useMinute } from "@/frontend/components/countdown";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { useSpaces } from "@/frontend/components/space-context";
+import { useWaited } from "@/frontend/components/loading";
 import { useProgress } from "@/frontend/components/use-progress";
-import { displayName } from "@/frontend/components/overview/overview-model";
 import { COMING_UP_ROWS, DeadlineRows } from "@/frontend/components/study-page/deadline-rows";
 import { FactsPicker } from "@/frontend/components/study-page/facts-picker";
 import { useGraphSnapshot } from "@/frontend/components/graph/use-graph-snapshot";
@@ -32,6 +32,7 @@ export function NewLesson() {
 	const { data } = useProgress();
 	// Progress for a space the window just left is never shown.
 	const progress = data && data.spaceId === activeSpaceId ? data : null;
+	const waited = useWaited(progress !== null);
 
 	const [topic, setTopic] = useState("");
 	/* The topic MIRROR: the start reads the ref, kept current at every
@@ -48,9 +49,9 @@ export function NewLesson() {
 
 	const topicInputRef = useRef<HTMLTextAreaElement>(null);
 
-	const { start, studyTopics, studyPathTopic, studyDeadline, workOnHomework } = lesson;
+	const { start, studyTopics, studyFiles, studyPathTopic, studyDeadline, workOnHomework } = lesson;
 	const startTopic = () => void start({ title: topicRef.current, picks, files: attachments.files.map((f) => f.attachment) });
-	const studyFile = useCallback((file: FileCoverage) => void start({ title: displayName(file.name), id: file.name }), [start]);
+	const studyFile = useCallback((file: FileCoverage) => void studyFiles([file.fileId]), [studyFiles]);
 	const studyTopic = useCallback((t: TopicProgress) => void studyTopics([t.id]), [studyTopics]);
 	const studyPath = useCallback((topicId: string) => void studyPathTopic(topicId), [studyPathTopic]);
 
@@ -63,7 +64,7 @@ export function NewLesson() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="@container/page lh-page flex flex-col gap-(--lh-head-gap) pt-(--lh-page-top) pb-(--lh-page-end)">
 					<div className="flex flex-col items-start gap-2.5">
-						<Link to="/space" data-testid="page-back" className="lh-btn lh-btn-quiet text-[15px]">
+						<Link to="/space" data-testid="page-back" className="lh-btn lh-btn-quiet">
 							<PixelIcon name="chevron" className="-scale-x-100" />
 							Progress
 						</Link>
@@ -104,6 +105,7 @@ export function NewLesson() {
 								key={activeSpaceId ?? "none"}
 								spaceLabel={activeSpace?.name ?? null}
 								suggestions={suggestions}
+								arrives={waited}
 								busyOn={lesson.busyOn}
 								onStudyFile={studyFile}
 								onStudyTopic={studyTopic}

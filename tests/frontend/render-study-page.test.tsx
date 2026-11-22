@@ -49,7 +49,7 @@ const LESSON: LessonProgress = {
 	step: { done: 1, total: 11 },
 	unfinished: true,
 };
-const FILE: FileCoverage = { fileId: "f4", name: "Rosen 6.2 — Probability theory.pdf", facts: 22, inLessons: 0, share: 0 };
+const FILE: FileCoverage = { fileId: "f4", name: "Rosen 6.2 — Probability theory.pdf", displayName: "Rosen 6.2 — Probability theory", facts: 22, inLessons: 0, share: 0 };
 
 function topic(id: string, name: string, status: TopicProgress["status"], right: number, answered: number): TopicProgress {
 	return {
@@ -84,6 +84,7 @@ function list(props: Partial<React.ComponentProps<typeof SuggestionList>> = {}) 
 			<SuggestionList
 				spaceLabel="CSE 21"
 				suggestions={SUGGESTIONS}
+				arrives={false}
 				busyOn={null}
 				onStudyFile={() => {}}
 				onStudyTopic={() => {}}
@@ -162,6 +163,11 @@ describe("Study page: suggestions", () => {
 		assert.ok(list({ spaceLabel: null }).includes(">Suggested</h2>"));
 	});
 
+	it("rises in only when it comes after the page opened", () => {
+		assert.doesNotMatch(list(), /lh-rise/, "the list the page opened with is just there");
+		assert.match(list({ arrives: true }), /lh-rise/);
+	});
+
 	it("nothing to suggest: nothing renders", () => {
 		assert.equal(list({ suggestions: [] }), "");
 	});
@@ -176,6 +182,13 @@ describe("Study page: suggestions", () => {
 		assert.ok(html.includes("HW4 methods: expected value"));
 		assert.ok(html.includes(">Continue, step 1 of 11</span>"));
 		assert.match(html, /<a[^>]*href="\/chat\/c1"[^>]*data-testid="home-continue"|data-testid="home-continue"[^>]*href="\/chat\/c1"/);
+	});
+
+	it("Continue on a lesson with problems: its problems as blocks, as Home and Progress draw them", () => {
+		const listed: Suggestion[] = [{ kind: "continue", lesson: { ...LESSON, problems: { done: 2, total: 5 } } }];
+		const html = row(list({ suggestions: listed }), "home-suggestion-continue");
+		assert.ok(html.includes(">Continue, 2 of 5 problems done</span>"));
+		assert.equal(html.split('data-testid="step-blocks"')[1]!.split("</span></span>")[0]!.split("<span").length - 1, 5);
 	});
 
 	it("Continue with no step shown yet: no step", () => {
@@ -228,6 +241,7 @@ describe("Study page: actions", () => {
 				<SuggestionList
 					spaceLabel="CSE 21"
 					suggestions={SUGGESTIONS}
+					arrives={false}
 					busyOn={null}
 					onStudyFile={(f) => learned.push(f)}
 					onStudyTopic={(t) => practiced.push(t)}
@@ -274,7 +288,7 @@ describe("Study page: actions", () => {
 	});
 
 	it("a start in flight: the key pressed shows it works and the others are only disabled", () => {
-		const html = list({ busyOn: FILE.name });
+		const html = list({ busyOn: FILE.fileId });
 		const key = (testid: string) => html.match(new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`))![0];
 		assert.match(key("home-study-file"), /disabled=""/);
 		assert.match(key("home-study-file"), /aria-busy="true"/);
@@ -318,13 +332,17 @@ describe("Study page: actions", () => {
 		return { lesson: () => lesson.current!, pushed, sent };
 	}
 
-	it("a start that fails says so, and a retry clears it", async () => {
+	it("a start that fails says the server's reason, and a retry clears it", async () => {
 		const original = globalThis.fetch;
 		let ok = false;
 		try {
 			const { lesson, pushed } = await harness(() => ok);
-			await act(async () => lesson().start({ title: "Induction" }));
-			assert.equal(lesson().error, "Couldn't start the lesson. Try again.");
+			let failed: string | null | undefined;
+			await act(async () => {
+				failed = await lesson().start({ title: "Induction" });
+			});
+			assert.equal(lesson().error, "boom");
+			assert.equal(failed, "boom", "the start resolves to the reason");
 			assert.equal(lesson().busy, false);
 			ok = true;
 			await act(async () => lesson().start({ title: "Induction" }));
@@ -347,7 +365,7 @@ describe("Study page: actions", () => {
 				return hang(...args);
 			}) as typeof fetch;
 			assert.equal(lesson().busyOn, null);
-			let started!: Promise<void>;
+			let started!: Promise<unknown>;
 			await act(async () => {
 				started = Promise.resolve(lesson().studyDeadline({ id: "d1" }));
 			});
@@ -376,6 +394,22 @@ describe("Study page: actions", () => {
 			assert.deepEqual(sent.at(-1), { topicIds: ["t1", "t2"] });
 			assert.deepEqual(pushed, [`/chat/chat_1?prompt=${encodeURIComponent("Study: Counting, Sets")}`]);
 			assert.ok(sent.every((body) => !("kind" in body)), "every new lesson is a study session");
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+
+	it("studying files sends their ids in order; a lesson that goes on opens with no first message", async () => {
+		const original = globalThis.fetch;
+		try {
+			const { lesson, sent, pushed } = await harness(() => true);
+			await act(async () => lesson().studyFiles(["f_test", "f_key"]));
+			assert.deepEqual(sent.at(-1), { fileIds: ["f_test", "f_key"] });
+			assert.deepEqual(pushed, [`/chat/chat_1?prompt=${encodeURIComponent("Study: Counting, Sets")}`]);
+			const again = await harness(() => true);
+			globalThis.fetch = (async () => Response.json({ id: "chat_9", title: "Practice midterm", continued: true })) as typeof fetch;
+			await act(async () => again.lesson().studyFiles(["f_test"]));
+			assert.deepEqual(again.pushed, ["/chat/chat_9"]);
 		} finally {
 			globalThis.fetch = original;
 		}

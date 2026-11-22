@@ -21,6 +21,7 @@
     "allow-pick-folder",
     "allow-show-in-folder",
     "allow-open-path",
+    "allow-open-in-obsidian",
     "allow-terminal-start",
     "allow-terminal-attach",
     "allow-terminal-detach",
@@ -34,6 +35,7 @@
     "allow-terminal-list",
     "allow-report-bug",
     "allow-list-fonts",
+    "allow-apply-app-icon",
     "allow-print-pdf",
     "allow-drag-paths",
     "allow-title-bar-double-click"

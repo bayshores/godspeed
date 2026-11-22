@@ -535,7 +535,7 @@
 				{
 					"path": "teacher/28-predictions.md",
 					"shared": false,
-					"sourceSha": "312790b71fcfc42383344ae3c9b8477217a91634a092a027978b402142c4044e"
+					"sourceSha": "2965b5acdf5bb3cd72fdb6b1bb2d88b19f5cfe2a0dd43a5e62de75bc00dd0de2"
 				},
 				{
 					"path": "teacher/30-question-principles.md",
@@ -560,7 +560,7 @@
 				{
 					"path": "shared/11-learner-first.md",
 					"shared": true,
-					"sourceSha": "ab29280433a6fa56348eba0c1947249cf2b4e650f6af5ef397da82b365891101"
+					"sourceSha": "50035fee316bb1af3da3eb417c08aa22958c2d83701d7f74c90b9c3aae82a405"
 				},
 				{
 					"path": "shared/12-space-context.md",
@@ -580,7 +580,7 @@
 				{
 					"path": "shared/15-accuracy.md",
 					"shared": true,
-					"sourceSha": "8d914fe64951fe218cfc3b61cd10bd5de3781a252280a6202aa177cfbc314afb"
+					"sourceSha": "f708f5851cab816daaa40b713d4c886c19ff6e0712ab05953ae6a0e3e757a711"
 				},
 				{
 					"path": "shared/16-mental-model.md",
@@ -590,7 +590,7 @@
 				{
 					"path": "shared/20-question-tools.md",
 					"shared": true,
-					"sourceSha": "0ed77f16a7e1ddf961b873eb52ea3751871ef5a3ad8a8142f8a49e4fa2eccbfa"
+					"sourceSha": "63ecf37c34d317b999573ffd5ad88059a97dc8151fa705eff20d58cfe0531eab"
 				},
 				{
 					"path": "shared/25-confidence.md",
@@ -610,12 +610,12 @@
 				{
 					"path": "shared/40-formatting.md",
 					"shared": true,
-					"sourceSha": "0d7130507fd950c525296f2f21de0eb92b2df78db7a1d373540c3071b099062a"
+					"sourceSha": "4845994ca512d5665d3ba0c287b24d462b96bcffc6c1702a73c9ae7d5a14f855"
 				},
 				{
 					"path": "prober/10-probe-doctrine.md",
 					"shared": false,
-					"sourceSha": "e0260c1b74fc5b87f8729cc92c8a304d9a626345fd0f703ffd5fc2c8f0738943"
+					"sourceSha": "8a9e1171756ded0d62adf9d7633e39a0552c1cc847e04759a9e7f0bcc4a1fcfd"
 				}
 			],
 			"supported": [
@@ -637,6 +637,7 @@
 				"shared/35-work-plan.md",
 				"shared/40-formatting.md",
 				"study/10-study.md",
+				"study/20-files.md",
 				"system-prompt.md",
 				"teacher/05-method.md",
 				"teacher/10-planning.md",

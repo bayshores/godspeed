@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/frontend/lib/utils";
 import { LoadingLine, useWaited } from "@/frontend/components/loading";
-import { DEFAULT_TEACHER_NAME, fileGroups, type FileCoverage, type FolderStatus } from "@/shared/core";
+import { DEFAULT_TEACHER_NAME, fileGroups, type FileCoverage, type FileWork, type FolderStatus } from "@/shared/core";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
@@ -14,11 +14,14 @@ import { BarFind } from "@/frontend/components/top-bar/bar-find";
 import { BarActions } from "@/frontend/components/top-bar/bar-slots";
 import { useBarFind } from "@/frontend/components/use-bar-find";
 import { useProgress } from "@/frontend/components/use-progress";
+import { useGuardedAction } from "@/frontend/components/use-guarded-action";
+import { ON_INK_MAIN, PICKED_COLUMN, PickedBar } from "@/frontend/components/picked-bar";
+import { Key } from "@/frontend/components/ui/key";
+import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import type { WriteResult } from "@/frontend/lib/api";
 import { readStorage, writeStorage } from "@/frontend/lib/storage";
 import { AddFilesButton } from "./add-files";
 import {
-	spaceFilePathOf,
 	linkSpaceFolder,
 	removeSpaceFile,
 	retrySpaceFile,
@@ -26,11 +29,13 @@ import {
 	unlinkSpaceFolder,
 	uploadSpaceFiles,
 } from "./space-files-api";
+import { showSpaceFile } from "./show-space-file";
 import { useSpaceRecord } from "./space-record";
 import { ConfirmDialog } from "./confirm-dialog";
-import type { FileRowActions } from "./file-row";
+import type { FileRowActions, RowPick } from "./file-row";
 import { FileGroupSection } from "./files-sections";
-import { confirmCopy, dropTitle, fileBrowserName, filesSummary, filterGroups, type FileConfirm } from "./files-model";
+import { askInsideLine, confirmCopy, dropTitle, entryRows, fileBrowserName, filesSummary, filterGroups, type FileConfirm } from "./files-model";
+import { FULL_LINE, MAX_LESSON_FILES, keepListed, pickedNames, togglePick } from "./files-pick-model";
 import { newSince } from "./folder-status-model";
 import { FolderStatusLine, LinkedFolderButton, LinkFolderButton, LinkFolderField, ROW_BUTTON } from "./linked-folder";
 import { RECENT_CHANGES_KEY, RecentChanges } from "./recent-changes";
@@ -47,9 +52,15 @@ import { PickSpace } from "@/frontend/components/pick-space";
  * read sorts it into study material or space info. Unlink, Remove and Move
  * to Space info ask first, saying how many facts go.
  *
- * Coverage per file comes from the shared progress payload; the record
- * re-reads on spaces-changed, so statuses update as files are built, and
- * each minute while a folder is linked, so its "checked" time stays true.
+ * "Pick files to study" in the head, or a click on a row, starts picking: every
+ * row shows a tick box and the picked bar rises, with the picked names, Clear
+ * (Cancel while none is picked) and Study, which starts a lesson on them in the
+ * order they were picked. Picks last while the learner stays on the page.
+ *
+ * Coverage and work (problems, lesson) per file come from the shared
+ * progress payload; the record re-reads on spaces-changed, so statuses
+ * update as files are built, and each minute while a folder is linked, so
+ * its "checked" time stays true.
  */
 export function FilesPage() {
 	const { active } = useSpaces();
@@ -100,7 +111,9 @@ function FilesPageBody() {
 		if (linked && prev !== null && minute !== prev) void reload();
 	}, [linked, minute, reload]);
 	const { data } = useProgress();
-	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
+	const teacherApi = useTeacher();
+	const teacher = teacherApi?.name ?? DEFAULT_TEACHER_NAME;
+	const askTeacher = teacherApi?.canAsk ? teacherApi.ask : null;
 	const [confirm, setConfirm] = useState<FileConfirm | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(0);
@@ -117,7 +130,39 @@ function FilesPageBody() {
 		if (data && data.spaceId === active) for (const f of data.files) map.set(f.fileId, f);
 		return map;
 	}, [data, active]);
+	const work = useMemo(() => {
+		const map = new Map<string, FileWork>();
+		if (data && data.spaceId === active) for (const w of data.fileWork) map.set(w.fileId, w);
+		return map;
+	}, [data, active]);
+
+	const lesson = useLessonStart();
+	const study = useGuardedAction();
+	const { setError: setStudyError } = study;
+	const [picked, setPicked] = useState<readonly string[]>([]);
+	const [picking, setPicking] = useState(false);
+	const boxes = picking || picked.length > 0;
+	// A click on a held row says why it no longer picks, where a refusal shows.
+	const onPick = useCallback(
+		(fileId: string, held: boolean) => {
+			setStudyError(held ? FULL_LINE : null);
+			if (!held) setPicked((p) => togglePick(p, fileId));
+		},
+		[setStudyError],
+	);
+	const clearPicks = useCallback(() => {
+		setStudyError(null);
+		setPicked([]);
+		setPicking(false);
+	}, [setStudyError]);
+	const full = picked.length >= MAX_LESSON_FILES;
+	const pickOf = useCallback((fileId: string): RowPick => (picked.includes(fileId) ? "picked" : full ? "held" : "free"), [picked, full]);
+	const pickedLine = useMemo(() => pickedNames(picked, new Map(record?.files.map((f) => [f.id, f.name]))), [picked, record]);
 	const groups = useMemo(() => fileGroups(record?.files ?? []), [record]);
+	// A picked file whose row goes (it left the space, or a .tex joined its PDF's row) leaves the picks.
+	useEffect(() => {
+		if (record) setPicked((p) => keepListed(p, new Set(groups.flatMap((g) => g.items.flatMap((i) => entryRows(i.files).map((r) => r.file.id))))));
+	}, [record, groups]);
 	const shown = useMemo(() => filterGroups(groups, query), [groups, query]);
 	const searching = query.trim() !== "";
 	const arrived = useMemo(() => (record && minute !== null ? newSince(record.files, minute) : null), [record, minute]);
@@ -139,7 +184,7 @@ function FilesPageBody() {
 
 	const actions = useMemo<FileRowActions | null>(() => {
 		if (!spaceId) return null;
-		const showInFolder = typeof window !== "undefined" ? window.lh?.showInFolder : undefined;
+		const desktop = typeof window !== "undefined" ? window.lh?.showInFolder : undefined;
 		return {
 			onKind: (file, kind) => {
 				if (kind === "info") setConfirm({ kind: "move", file });
@@ -147,12 +192,11 @@ function FilesPageBody() {
 			},
 			onRetry: (fileId) => void run(() => retrySpaceFile(spaceId, fileId)),
 			onRemove: (file) => setConfirm({ kind: "remove", file }),
-			show: showInFolder && {
+			show: desktop && {
 				label: `Show in ${fileBrowserName(window.lh?.platform)}`,
 				run: (fileId) =>
-					void spaceFilePathOf(spaceId, fileId).then((path) => {
-						if (path) void showInFolder(path);
-						else setError("Can't find this file on your computer.");
+					void showSpaceFile(spaceId, fileId, "folder").then((failed) => {
+						if (failed) setError(failed);
 					}),
 			},
 		};
@@ -197,6 +241,11 @@ function FilesPageBody() {
 	};
 
 	const showRecent = !searching && changes.length > 0;
+	const noMatch = (
+		<p data-testid="files-no-match" className="text-[15px] text-ink-2">
+			No file names have “{query.trim()}”.
+		</p>
+	);
 	const showInFinder = shortcuts && openPath && (
 		<Hint label={`Shortcuts to these files in your godspeed folder, for you and ${teacher}.`} side="bottom">
 			<button type="button" data-testid="files-show-shortcuts" onClick={() => void openPath(shortcuts)} className={ROW_BUTTON}>
@@ -207,7 +256,7 @@ function FilesPageBody() {
 
 	return (
 		<div
-			className="h-full overflow-y-auto"
+			className={cn("h-full overflow-y-auto", PICKED_COLUMN)}
 			data-testid="files-page"
 			onDragOver={(e) => {
 				if (!Array.from(e.dataTransfer.types).includes("Files")) return;
@@ -228,7 +277,7 @@ function FilesPageBody() {
 			}}
 		>
 			<h1 className="sr-only">Files</h1>
-			<div className={cn("@container/page lh-page flex flex-col gap-(--lh-gap) pt-(--lh-gap) pb-(--lh-page-end)", waited && "lh-set")}>
+			<div className={cn("@container/page lh-page flex flex-1 flex-col gap-(--lh-gap) pt-(--lh-gap) pb-(--lh-page-end)", waited && "lh-set")}>
 				{!active && <PickSpace line="Pick a space to see its files." />}
 				{active && !record && !failed && <LoadingLine className="text-[15px]" />}
 				{active && !record && failed && <LoadFailed message="Couldn't load this space's files." onRetry={() => void reload()} />}
@@ -274,6 +323,11 @@ function FilesPageBody() {
 										{record.linkedFolder && <FolderStatusLine path={record.linkedFolder} status={folderStatus} now={minute} />}
 									</div>
 									{showInFinder}
+									{record.files.length > 0 && !boxes && (
+										<button type="button" data-testid="files-pick" onClick={() => setPicking(true)} className="lh-btn shrink-0">
+											Pick files to study
+										</button>
+									)}
 								</div>
 							</Pane>
 						)}
@@ -294,9 +348,16 @@ function FilesPageBody() {
 							</Pane>
 						)}
 						{searching && shown.length === 0 && (
-							<p data-testid="files-no-match" className="text-[15px] text-ink-2">
-								No file names have “{query.trim()}”.
-							</p>
+							askTeacher ? (
+								<Pane className="lh-card flex-row flex-wrap items-center justify-end gap-4">
+									<div className="min-w-0 flex-1 basis-[160px]">{noMatch}</div>
+									<Key data-testid="files-ask-inside" onClick={() => askTeacher(askInsideLine(query))} className="shrink-0">
+										Ask {teacher} to look inside
+									</Key>
+								</Pane>
+							) : (
+								noMatch
+							)
 						)}
 						{(showRecent || shown.length > 0) && (
 							// Wide, recent changes take a column beside the files.
@@ -314,6 +375,10 @@ function FilesPageBody() {
 											collapsed={!searching && collapsed.has(group.key)}
 											onToggle={toggle}
 											coverage={coverage}
+											work={work}
+											pickOf={pickOf}
+											onPick={onPick}
+											boxes={boxes}
 											disabled={disabled}
 											teacher={teacher}
 											actions={actions}
@@ -325,6 +390,11 @@ function FilesPageBody() {
 					</>
 				)}
 			</div>
+			<PickedBar open={boxes} line={picked.length > 0 ? pickedLine : "No files picked yet"} clearLabel={picked.length > 0 ? "Clear" : "Cancel"} failure={study.error} testids={{ bar: "files-picked-bar", line: "files-picked-names", clear: "files-picked-clear" }} onClear={clearPicks}>
+				<Key data-testid="files-picked-study" busy={study.busy} disabled={picked.length === 0} onClick={() => void study.run(() => lesson.studyFiles(picked))} className={ON_INK_MAIN}>
+					Study
+				</Key>
+			</PickedBar>
 			<ConfirmDialog copy={confirmText} onConfirm={onConfirm} onClose={closeConfirm} />
 		</div>
 	);

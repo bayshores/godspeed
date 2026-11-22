@@ -12,7 +12,7 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 **The homework agent** (working on one assignment's problems, hints only) has no base either: `homework/*.md`, then practice's `20-hints.md`, then the same shared files as practice.
 
-**The study agent** is the teacher's parts except `10-planning.md`, then practice's `20-hints.md`, then `study/*.md`, then every shared file except `14-deadline-changes.md` (both in `STUDY_SKIPPED`). Study plans from its [Study plan] note, or writes its own plan with `plan_init` when the space has no topics for the lesson, has no deadline tools, and `study/10-study.md` sends deadline changes to the terminal, outside lessons.
+**The study agent** is the teacher's parts except `10-planning.md`, then practice's `20-hints.md`, then `study/*.md` (`study/20-files.md` only in a lesson on files, `FILES_PART`), then every shared file except `14-deadline-changes.md` (both in `STUDY_SKIPPED`). Study plans from its [Study plan] note, or writes its own plan with `plan_init` when the space has no topics for the lesson, has no deadline tools, and `study/10-study.md` sends deadline changes to the terminal, outside lessons.
 
 **The shared files** hold the doctrine every agent shares: the voice (`10-voice.md`), the learner's question first (`11-learner-first.md`), source marks (`13-source-marks.md`, also in `PRACTICE_SHARED`), deadline changes mid-lesson (`14-deadline-changes.md`, read by the teacher, the prober, practice and homework, not by Study), accuracy (`15-accuracy.md`), the mental model and space context, plus tool, file and format mechanics. See the folder for the full list.
 
@@ -21,7 +21,7 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 **After the fragments**, every agent's system prompt gets two optional parts, in this order (`teacher_agent.rs`):
 
 1. One note naming the tools the learner switched off in Settings (`switched_off_tools_note` in `crates/core/src/session/tool_switches.rs`), so the model doesn't plan around a tool the fragments still mention. Each agent's note covers only the switchable tools it carries (`switches` in `teacher_agent.rs`): the teacher can lose `research`, `demo`, `visual` and `pdf`; the prober, practice and homework can lose `research` and `pdf`. No tool off, no note.
-2. The learner's teaching rules (`learner_rules_section` in `crates/core/src/records/teaching_areas.rs`).
+2. The learner's teaching rules (`learner_rules_section` in `crates/core/src/records/teaching_areas.rs`). A lesson's later work items repeat the same rules in a short block of their own (`every_turn_rules`, same file).
 
 Only numeric-prefix files load (`\d+-*.md`), so other files like this README never enter the model's prompt.
 

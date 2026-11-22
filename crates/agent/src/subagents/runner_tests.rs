@@ -94,7 +94,7 @@ fn setup(name: &str, engine: Option<Engine>, demo: Result<DemoRunResult, String>
 
 /// A lesson and a running job of `kind` in it.
 fn job(host: &Host, kind: &str, input: Option<Json>) -> String {
-	let chat = host.chats.create_chat("Lesson", None, None, None).unwrap();
+	let chat = host.chats.create_chat("Lesson", None, None, None, &[]).unwrap();
 	let init = CreateJobInit { kind, chat_id: chat["id"].as_str().unwrap(), tool_call_id: "call_job", activity: None, input };
 	host.jobs.create_job(&init).unwrap()["id"].as_str().unwrap().to_owned()
 }
@@ -250,7 +250,7 @@ async fn an_aborted_job_unwinds_without_writing_an_outcome() {
 	});
 	let host = setup("abort", Some(faux_engine(&script)), no_demo());
 	let id = job(&host, "visual", Some(json!({ "brief": "x" })));
-	let task = tokio::spawn(create_job_runner(host.clone()).run_job(id.clone(), None));
+	let task = gs_base::tasks::spawn("test", create_job_runner(host.clone()).run_job(id.clone(), None));
 	while !is_job_live(&host.aborts, &id) {
 		tokio::task::yield_now().await;
 	}

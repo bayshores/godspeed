@@ -1,19 +1,24 @@
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import type { GetTargetScrollTop, StickToBottomContext } from "use-stick-to-bottom";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import type { StickToBottomContext } from "use-stick-to-bottom";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/frontend/components/ai-elements/conversation";
 import { prefersReducedMotion } from "@/frontend/components/presence";
 import { SessionMessageNavigation } from "@/frontend/components/session-navigation";
 import { useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
 import { Pane } from "@/frontend/components/ui/pane";
 import { cn } from "@/frontend/lib/utils";
-import { type Pads, restingTop, wholeLineTop } from "./lesson-scroll-model";
+import { TurnPlaceContext, type TurnPlace } from "./turn-place";
+import { FilingContext } from "@/frontend/components/filed-card";
+import { usePageRest } from "./use-page-rest";
 
 /**
  * The lesson text's reading measure: the page's one width of its own. Everything else takes
  * the shared page width and sides (`.lh-page`). With room for both (1280 = the text's 632, the
- * gap, "Your turn"'s 560 and two page sides; a container query cannot read the tokens), the lesson text and "Your turn" sit side by side
- * across the page's width, sized by `.lh-lesson-room`; with less, "Your turn" sits under the
- * text in one column.
+ * gap, "Your turn"'s 560 and two page sides; a container query cannot read the tokens), the lesson
+ * is a book: open, the lesson text and "Your turn" sit side by side across the page's width, sized
+ * by `.lh-lesson-room`; shut, the text is one page in the middle, as wide as the open book's left
+ * page (`.lh-lesson-closed`), with "Your turn" pinned under its window. With less room the text is
+ * one column and "Your turn" is pinned under its window.
  */
 const READING_MEASURE = "mx-auto w-full max-w-[872px]";
 const PAIR = "@min-[1280px]/room:max-w-none";
@@ -26,62 +31,56 @@ const MAKE_ROOM = { duration: 240, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" };
 /** The jump key: in the gutter beside one column where the window leaves room, else in the sheet's side padding; in a pair, in the lesson text's. */
 const KEY = "@min-[688px]/room:right-[max(34px,calc((100%-872px)/2-48px))]";
 const PAIR_KEY = "@min-[1280px]/room:right-[calc((100%-var(--lh-pair))/2+var(--lh-turn)+38px)]";
+const SHUT_KEY = "@min-[1280px]/room:right-[calc((100%-var(--lh-text))/2-48px)]";
+/** The pinned "Your turn" under the shut book's one page: as wide as that page. */
+const SHUT_FOOT = "@min-[1280px]/room:max-w-(--lh-text)";
 
-/** What the learner last sent, or the mark of his go-ahead: the start of the teacher's reply to it. */
-const LEARNER = "[data-testid=user-message], [data-testid=go-ahead-mark]";
-
-/** How long after a turn ends a change in the page's height places it at once, not smoothly: the
- *  desk's exit and the reply's arrival. */
-const LANDING_MS = 400;
 /** The glide to a new resting place: firm enough to arrive in about a third of a second, with no
  *  long creep at its end, which reads as the page shaking. */
 const SETTLE = { damping: 0.6, stiffness: 0.12, mass: 1 };
 
-/** Text blocks whose lines the window's top edge may cut. */
-const LINES = "p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th";
-const BLOCKS = "pre, img, figure, table, .katex-display";
 
-/** Whether the column lays its sheets side by side (its container query decides). */
-function sideBySide(column: HTMLElement | null): boolean {
-	return column !== null && getComputedStyle(column).display === "grid";
+/** The room under the step line at which "Your turn" is pinned under the text's window: lower, a question
+ *  with its box and keys would leave the text a sliver, so there it stays in the page, under the text.
+ *  Under the shut book's page it is pinned in any room while it is only its box and keys (`slim`). */
+const PIN_ROOM = 640;
+
+/** The room at which the right page keeps the task the learner last finished: lower, its box and keys
+ *  leave that task a sliver, so it is drawn in the text as in a narrow window. */
+const KEEP_ROOM = 520;
+
+/** Subscribes to what never changes. */
+const NO_CHANGE = () => () => {};
+
+/** Whether the column lays its sheets under each other (its container query decides). */
+function oneColumn(column: HTMLElement | null): boolean {
+	return column !== null && getComputedStyle(column).display === "flex";
 }
 
-/** The page's padding above and under its sheets, as its CSS sets them. */
-function padsOf(column: HTMLElement | null): Pads {
-	const style = column?.parentElement ? getComputedStyle(column.parentElement) : null;
-	return { top: parseFloat(style?.paddingTop ?? "0"), end: parseFloat(style?.paddingBottom ?? "0") };
+/** Moves "Your turn" to its other place in the page; the box the learner types in keeps the keyboard. */
+function moveTurn(box: HTMLElement, slot: HTMLElement): void {
+	const typing = box.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+	slot.append(box);
+	typing?.focus({ preventScroll: true });
 }
 
-/** The line boxes in `root` that cross `y`, measured from `origin`. */
-function linesAt(root: Element, y: number, origin: number): { top: number; bottom: number }[] {
-	const crosses = (r: DOMRect) => r.top - origin < y && r.bottom - origin > y;
-	const out: { top: number; bottom: number }[] = [];
-	for (const el of root.querySelectorAll(`${LINES}, ${BLOCKS}`)) {
-		const box = el.getBoundingClientRect();
-		if (!crosses(box)) continue;
-		let rects: Iterable<DOMRect> = [box];
-		if (el.matches(LINES)) {
-			const range = document.createRange();
-			range.selectNodeContents(el);
-			rects = range.getClientRects();
-		}
-		for (const r of rects) if (crosses(r)) out.push({ top: r.top - origin, bottom: r.bottom - origin });
-	}
-	return out;
-}
 
 /**
  * THE LESSON PAGE: the step line pinned on top, then the page that scrolls as a whole: the
- * lesson text's sheet and, once the lesson has started, "Your turn". With room for both they sit
- * side by side for the whole lesson and "Your turn" holds still while the text scrolls, always
- * inside the window, where only its question or problem scrolls (.lh-turn-fit); with less it sits
- * under the text, each sheet as tall as what it holds. While the lesson text draws nothing (a
+ * lesson text's sheet and, once the lesson has started, "Your turn". With room for both the
+ * lesson is a book. While the learner has something to work on (`open`: a question, a problem, or
+ * the task he last finished) it lies open: the two sit side by side and "Your turn" holds still
+ * while the text scrolls, always inside the window, where only its question or problem scrolls
+ * (.lh-turn-fit). With nothing to work on it is shut: one page in the middle with "Your turn" a
+ * strip pinned under it. With less room it is
+ * pinned at the window's foot, under the window the text scrolls in, only as tall as what the
+ * learner can do now (TurnPlaceContext), so the text keeps the window, or, in a room too low for that
+ * (PIN_ROOM), it sits in the page under the text. While the lesson text draws nothing (a
  * lesson that opens with a problem), its sheet is left out and "Your turn" sits alone in the
- * middle; when the text's sheet arrives, "Your turn" slides over to its side. The page rests where restingTop says: on open, when the
- * teacher asks (`restKey` changes) and while the teacher writes. When a reply lands it
- * holds still while the desk leaves, then is placed at once as the reply draws in. "Your turn"
- * fades out when it closes (a lesson reset) and, arriving with a reply, steps in after the
- * reply's text. Scrolled up, the key in the corner brings the learner back.
+ * middle; when the text's sheet arrives, "Your turn" slides over to its side. Where the page
+ * stands in its window is usePageRest's. "Your turn" fades out when it closes (a lesson reset)
+ * and, arriving with a reply, steps in after the reply's text. Scrolled up, the key in the corner
+ * brings the learner back.
  */
 export function LessonScroll({
 	steps,
@@ -90,6 +89,13 @@ export function LessonScroll({
 	contextRef,
 	reading,
 	turn,
+	open,
+	shutting,
+	onShut,
+	onRest,
+	slim,
+	place,
+	onPlace,
 }: {
 	/** The step line; nothing when the lesson has none. */
 	steps: ReactNode;
@@ -101,6 +107,18 @@ export function LessonScroll({
 	reading: ReactNode | null;
 	/** "Your turn", once the lesson has started. */
 	turn: ReactNode | null;
+	/** The book lies open: the learner has a question, a problem or the task he last finished to work on. */
+	open: boolean;
+	/** The book is about to shut: the kept task leaves the right page, then `onShut` is called (useBook). */
+	shutting: boolean;
+	onShut: () => void;
+	/** The pages stand where the book now lies (useBook's `rest`). */
+	onRest: () => void;
+	/** "Your turn" holds only its box and keys. */
+	slim: boolean;
+	/** Where "Your turn" stands, as this page last laid it out, and the way to say so. */
+	place: TurnPlace;
+	onPlace: (place: TurnPlace) => void;
 }) {
 	const held = useLastWhileClosing(turn);
 	const closing = held.mounted && held.state === "closed" && !prefersReducedMotion();
@@ -112,10 +130,47 @@ export function LessonScroll({
 
 	const pair = hasTurn && reading !== null;
 	const alone = hasTurn && reading === null;
+	const beside = pair && open;
+	const shut = reading !== null && !beside;
+	const pinned = place === "pinned";
 
 	const columnRef = useRef<HTMLDivElement>(null);
-	const pageRef = useRef<HTMLDivElement>(null);
 	const turnRef = useRef<HTMLDivElement>(null);
+	// "Your turn" is drawn into a box of its own, which stands in the page's column or at the window's
+	// foot. Moving the box keeps what the learner typed and picked, where drawing it anew would not.
+	const roomRef = useRef<HTMLDivElement>(null);
+	const underRef = useRef<HTMLDivElement>(null);
+	const pageSlot = useRef<HTMLDivElement>(null);
+	const footRef = useRef<HTMLDivElement>(null);
+	const footSlot = useRef<HTMLDivElement>(null);
+	// A page drawn to text has no window to move it in: there it is drawn in the column.
+	const inWindow = useSyncExternalStore(NO_CHANGE, () => true, () => false);
+	const [turnBox] = useState(() => (inWindow ? Object.assign(document.createElement("div"), { className: "contents" }) : null));
+	useLayoutEffect(() => {
+		const room = roomRef.current;
+		const under = underRef.current;
+		if (!room || !under || !hasTurn || !turnBox) return;
+		const place = () => {
+			const column = columnRef.current;
+			const stacked = pair && oneColumn(column);
+			// The room is wide enough for the book (the column's container query lifts its reading measure).
+			const wide = column !== null && getComputedStyle(column).maxWidth === "none";
+			const pin = stacked && (under.clientHeight >= PIN_ROOM || (wide && slim));
+			const slot = (pin ? footSlot : pageSlot).current;
+			const foot = footRef.current;
+			// Shown and hidden here, with the move, so no frame draws the foot's room without its sheet. Shown before
+			// the sheet moves in: a box in a hidden place cannot take the keyboard back.
+			if (foot && pin) foot.hidden = false;
+			if (slot && turnBox.parentElement !== slot) moveTurn(turnBox, slot);
+			if (foot && !pin) foot.hidden = true;
+			onPlace(alone ? "alone" : pin ? "pinned" : stacked ? "under" : under.clientHeight < KEEP_ROOM ? "tight" : "beside");
+		};
+		place();
+		const ro = new ResizeObserver(place);
+		ro.observe(room);
+		ro.observe(under);
+		return () => ro.disconnect();
+	}, [hasTurn, pair, alone, beside, slim, turnBox, onPlace]);
 	// Where "Your turn" stood alone, to slide it from there when the text's sheet takes its side.
 	const aloneLeft = useRef<number | null>(null);
 	useLayoutEffect(() => {
@@ -131,140 +186,60 @@ export function LessonScroll({
 		if (left !== from) el.animate([{ transform: `translateX(${from - left}px)` }, { transform: "none" }], MAKE_ROOM);
 	});
 
-	// The teacher writing back while "Your turn" stays open makes its reply the newest thing.
-	const replyRef = useRef(false);
-	// Lines keep their place while the teacher writes; the page only settles on a whole line at rest.
-	const busyRef = useRef(busy);
-	busyRef.current = busy;
-	const target = useCallback<GetTargetScrollTop>((end, { scrollElement, contentElement }) => {
-		// The desk is leaving: the page holds still until the reply takes its place.
-		if (contentElement.querySelector("[data-desk-closing]")) return scrollElement.scrollTop;
-		const origin = contentElement.getBoundingClientRect().top;
-		const sheetEl = contentElement.querySelector("[data-testid=turn-sheet]");
-		const sheetBox = sheetEl?.getBoundingClientRect();
-		const partBox = contentElement.querySelector("[data-part-current]")?.getBoundingClientRect();
-		// With nothing waiting, a reply is read from its start once it has landed; while it is worked on, the desk shows.
-		const reply =
-			replyRef.current && (sheetEl || !busyRef.current)
-				? ([...contentElement.querySelectorAll(LEARNER)].at(-1) ?? contentElement.querySelector("[data-testid=lesson-reading]"))
-				: null;
-		const rest = restingTop(end, {
-			view: scrollElement.clientHeight,
-			pads: padsOf(columnRef.current),
-			sheet: sheetBox ? { top: sheetBox.top - origin, height: sheetBox.height, beside: sideBySide(columnRef.current) } : null,
-			part: sheetBox && partBox ? partBox.top - sheetBox.top : null,
-			reply: reply ? reply.getBoundingClientRect().top - origin : null,
-		});
-		const text = contentElement.querySelector("[data-testid=lesson-reading]");
-		return busyRef.current || !text ? rest : wholeLineTop(rest, linesAt(text, rest, origin));
-	}, []);
+	const rest = usePageRest({ contextRef, roomRef, columnRef, turnRef, footRef, busy, pinned, restKey, beside, open, shutting, onShut, onRest });
+	// A step line the lesson opened with is just there; one that arrives later steps in.
+	const stepsRef = useRef<HTMLDivElement>(null);
+	const [stepsLate, setStepsLate] = useState(false);
+	useLayoutEffect(() => setStepsLate(stepsRef.current?.getClientRects().length === 0), []);
 
-	/** Following the page only moves it down; this brings it up to where it now rests. */
-	const settleUp = useCallback(() => {
-		const context = contextRef.current;
-		if (!context || context.state.escapedFromLock) return;
-		const rest = context.state.calculatedTargetScrollTop;
-		if (rest < context.state.scrollTop) context.state.scrollTop = rest;
-	}, [contextRef]);
 
-	const wasBusy = useRef(busy);
-	const landing = useRef(0);
-	useLayoutEffect(() => {
-		const was = wasBusy.current;
-		wasBusy.current = busy;
-		if (was && !busy) landing.current = performance.now() + LANDING_MS;
-		if (!busy || was) return;
-		replyRef.current = true;
-		const frame = requestAnimationFrame(settleUp);
-		return () => cancelAnimationFrame(frame);
-	}, [busy, settleUp]);
-	// The window, or the step line above, changing the page's height keeps a page that rests where it should there.
-	useLayoutEffect(() => {
-		const scroller = contextRef.current?.scrollRef.current;
-		if (!scroller) return;
-		let height = scroller.clientHeight;
-		const ro = new ResizeObserver(() => {
-			const context = contextRef.current;
-			if (scroller.clientHeight === height || !context) return;
-			height = scroller.clientHeight;
-			if (!context.state.escapedFromLock) void context.scrollToBottom("instant");
-		});
-		ro.observe(scroller);
-		return () => ro.disconnect();
-	}, [contextRef]);
-	// A landing reply changes the page's height: it is placed before it is drawn, so it appears in place.
-	useLayoutEffect(() => {
-		const column = columnRef.current;
-		if (!column) return;
-		const ro = new ResizeObserver(() => {
-			const context = contextRef.current;
-			if (!context || context.state.escapedFromLock || performance.now() > landing.current) return;
-			context.state.scrollTop = context.state.calculatedTargetScrollTop;
-		});
-		ro.observe(column);
-		return () => ro.disconnect();
-	}, [contextRef]);
-	// While the teacher works, and until its reply has landed, the page never gets shorter. WebKit lays
-	// the page out between a row leaving and the row that replaces it arriving (the desk taking Stop,
-	// the reply's steps, the desk leaving before the reply), and would pull the page up by the gap.
-	useLayoutEffect(() => {
-		const page = pageRef.current;
-		if (!page) return;
-		if (!busy) {
-			const timer = setTimeout(() => (page.style.minHeight = ""), Math.max(0, landing.current - performance.now()));
-			return () => clearTimeout(timer);
-		}
-		const ro = new ResizeObserver(() => {
-			page.style.minHeight = `${page.offsetHeight}px`;
-		});
-		ro.observe(page);
-		return () => ro.disconnect();
-	}, [busy]);
-	const firstKey = useRef(restKey);
-	useLayoutEffect(() => {
-		replyRef.current = false;
-		if (restKey === firstKey.current) return;
-		firstKey.current = restKey;
-		// What arrives with a landing reply is placed with it, not glided to.
-		const landed = performance.now() < landing.current;
-		void contextRef.current?.scrollToBottom(landed || prefersReducedMotion() ? "instant" : "smooth");
-		const frame = requestAnimationFrame(settleUp);
-		return () => cancelAnimationFrame(frame);
-	}, [restKey, contextRef, settleUp]);
-
+	const turnSheet = (
+		<TurnPlaceContext.Provider value={place}>
+			<div
+				ref={turnRef}
+				data-state={closing ? "closed" : "open"}
+				inert={closing}
+				className={cn("lh-turn-fit min-w-0", closing ? "lh-fade" : stepIn && "lh-block-in")}
+				style={{ "--lh-block-delay": "240ms" } as CSSProperties}
+			>
+				{shownTurn}
+			</div>
+		</TurnPlaceContext.Provider>
+	);
 	return (
-		<div className="lh-lesson-room @container/room flex min-h-0 min-w-0 flex-col [grid-area:main]">
+		<div ref={roomRef} className="lh-lesson-room @container/room flex min-h-0 min-w-0 flex-col [grid-area:main]">
 			{/* A sheet of its own. The page scrolls in the window a gap under it, where every sheet's top edge stops, so the
-			    lesson text and "Your turn" begin at one height. Shown only when the step line draws something, and
-			    then it steps in with the reply's text (the step replays when :has() shows it). */}
-			<div className="lh-page shrink-0 pt-(--lh-gap) [&:not(:has(>section>div>*))]:hidden">
-				<Pane className={cn("@container/strip lh-block-in [--lh-block-delay:var(--lh-dur-fast)]", READING_MEASURE, hasTurn && PAIR)}>
+			    lesson text and "Your turn" begin at one height. Shown only when the step line draws something; one that
+			    arrives after the lesson opened steps in with the reply's text (the step plays when :has() shows it). */}
+			<div ref={stepsRef} className="lh-page shrink-0 pt-(--lh-gap) [&:not(:has(>section>div>*))]:hidden">
+				<Pane className={cn("@container/strip", stepsLate && "lh-block-in [--lh-block-delay:var(--lh-dur-fast)]", READING_MEASURE, PAIR)}>
 					<div className="px-(--lh-reading-inset) py-4 @max-[640px]/strip:px-(--lh-reading-inset-narrow)">{steps}</div>
 				</Pane>
 			</div>
-			<Conversation className="my-(--lh-gap) min-h-0 min-w-0 flex-1" initial="instant" resize="instant" {...SETTLE} contextRef={contextRef} targetScrollTop={target}>
-				<SessionMessageNavigation />
-				<ConversationContent className="gap-0 p-0" scrollClassName={cn("lh-lesson-window [overflow-anchor:none] [container-type:size]", pair && "lh-lesson-pair", alone && "lh-lesson-alone")}>
-					{/* Side by side the sheets end at the window's foot, so "Your turn" has the window's height to fill. */}
-					<div ref={pageRef} className={cn("lh-page pb-(--lh-page-end)", hasTurn && "@min-[1280px]/room:pb-0")}>
-						<div ref={columnRef} data-testid="lesson-column" className={cn("@container/column flex flex-col gap-(--lh-gap)", READING_MEASURE, pair && [PAIR, PAIR_GRID], alone && ALONE)}>
-							{reading}
-							{hasTurn && (
-								<div
-									ref={turnRef}
-									data-state={closing ? "closed" : "open"}
-									inert={closing}
-									className={cn("lh-turn-fit min-w-0", closing ? "lh-fade" : stepIn && "lh-block-in")}
-									style={{ "--lh-block-delay": "240ms" } as CSSProperties}
-								>
-									{shownTurn}
-								</div>
-							)}
+			<div ref={underRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<Conversation className="my-(--lh-gap) min-h-0 min-w-0 flex-1" initial="instant" resize="instant" {...SETTLE} contextRef={contextRef} targetScrollTop={rest.target}>
+					<SessionMessageNavigation />
+					<ConversationContent className="gap-0 p-0" scrollClassName={cn("lh-lesson-window [overflow-anchor:none] [container-type:size]", beside && "lh-lesson-pair", alone && "lh-lesson-alone", shut && "lh-lesson-closed", pinned && "lh-lesson-pinned")}>
+						{/* With "Your turn" beside it or pinned under its window, the text's sheet ends at the window's foot. */}
+						<div className={cn("lh-page", pinned ? "pb-0" : "pb-(--lh-page-end)", (beside || alone) && "@min-[1280px]/room:pb-0")}>
+							<div ref={columnRef} data-testid="lesson-column" className={cn("lh-lesson-column @container/column flex flex-col gap-(--lh-gap)", READING_MEASURE, reading !== null && PAIR, beside && PAIR_GRID, alone && ALONE)}>
+								<FilingContext.Provider value={rest.onFile}>{reading}</FilingContext.Provider>
+								{hasTurn && (
+									<div ref={pageSlot} className="contents">
+										{!turnBox && turnSheet}
+									</div>
+								)}
+							</div>
 						</div>
-					</div>
-				</ConversationContent>
-				<ConversationScrollButton className={cn(KEY, hasTurn && PAIR_KEY)} />
-			</Conversation>
+					</ConversationContent>
+					<ConversationScrollButton className={cn(KEY, shut && SHUT_KEY, (beside || alone) && PAIR_KEY)} />
+				</Conversation>
+				{/* "Your turn" pinned (its height: .lh-turn-foot). */}
+				<div ref={footRef} hidden className="lh-turn-foot lh-page flex min-h-0 shrink-0 flex-col pb-(--lh-gap)">
+					<div ref={footSlot} className={cn("flex min-h-0 flex-col", READING_MEASURE, SHUT_FOOT)} />
+				</div>
+			</div>
+			{hasTurn && turnBox && createPortal(turnSheet, turnBox)}
 		</div>
 	);
 }

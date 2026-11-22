@@ -60,6 +60,63 @@
 		e.preventDefault();
 	});
 
+	// A pinch or ⌘/Ctrl + scroll magnifies the page at the pointer (magnifier.tsx), except over a
+	// view that zooms itself. The page gets it as a PINCH event: how much bigger, and where.
+	// Must match OWN_ZOOM in src/frontend/lib/own-wheel.ts.
+	const OWN_ZOOM = "data-lh-own-zoom";
+	// Must match PINCH in src/frontend/components/magnifier/magnifier-model.ts.
+	const PINCH = "lh-pinch";
+	const ownZoom = (e) => e.target instanceof Element && e.target.closest(`[${OWN_ZOOM}]`);
+	const RUN_GAP_MS = 100;
+	// One mouse wheel notch is 100 px: it magnifies by a quarter, not by e.
+	const MOST = 1.25;
+	const pinchBy = (px, e) => {
+		const by = Math.min(MOST, Math.max(1 / MOST, Math.exp(-px / 100)));
+		window.dispatchEvent(new CustomEvent(PINCH, { detail: { by, x: e.clientX, y: e.clientY } }));
+	};
+
+	// WebKit on the Mac reports a pinch as gesture events: `scale` is its size against its start.
+	// The last scale counted, or 0 with no pinch of the app's.
+	let pinch = 0;
+	for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+		window.addEventListener(
+			type,
+			(e) => {
+				if (type === "gesturestart") pinch = ownZoom(e) ? 0 : 1;
+				if (!pinch) return;
+				e.preventDefault();
+				if (type === "gestureend") pinch = 0;
+				else if (type === "gesturechange") {
+					// A wheel's pinch is 100 px for each e-fold; this one counts the same.
+					pinchBy(-100 * Math.log(e.scale / pinch), e);
+					pinch = e.scale;
+				}
+			},
+			{ capture: true },
+		);
+	}
+
+	// Other web views send a pinch as wheels with Ctrl held. The keys at the start of a run of
+	// wheels decide for the whole run, so a key pressed while a scroll still coasts never zooms.
+	let lastWheel = -Infinity;
+	let zooming = false;
+	window.addEventListener(
+		"wheel",
+		(e) => {
+			const held = e.ctrlKey || e.metaKey;
+			if (e.timeStamp - lastWheel > RUN_GAP_MS) zooming = held;
+			lastWheel = e.timeStamp;
+			if (!held || !zooming || ownZoom(e)) return;
+			e.preventDefault();
+			// The terminal would scroll, or hand the wheel to its program.
+			e.stopPropagation();
+			// A pinch counted from its gesture events is not counted again.
+			if (pinch) return;
+			pinchBy(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY, e);
+		},
+		{ capture: true, passive: false },
+	);
+
 	// The window never sends a navigation to the browser (it cannot tell this page from a demo
 	// iframe), so a click on a web or mail link goes out here.
 	window.addEventListener("click", (e) => {
@@ -169,6 +226,7 @@
 		pickFolder: () => invoke("pick_folder"),
 		showInFolder: (path) => invoke("show_in_folder", { path }),
 		openPath: (path) => invoke("open_path", { path }),
+		openInObsidian: (path) => invoke("open_in_obsidian", { path }),
 		// The agents' terminals: the page names a role and an agent, never a program or a folder.
 		terminals: {
 			start: (role, agent, resume) => invoke("terminal_start", { role, agent, resume: resume ?? null }),
@@ -204,6 +262,9 @@
 		onOpenSettings: (cb) => subscribe("open-settings", cb),
 		onMenu: (cb) => subscribe("menu", cb),
 	};
-	// Only the Mac prints through the system's own sheet.
-	if (PLATFORM === "darwin") window.lh.printPdf = (path) => invoke("print_pdf", { path });
+	// Only the Mac prints through the system's own sheet and changes its Dock icon.
+	if (PLATFORM === "darwin") {
+		window.lh.printPdf = (path) => invoke("print_pdf", { path });
+		window.lh.applyAppIcon = () => invoke("apply_app_icon");
+	}
 })();

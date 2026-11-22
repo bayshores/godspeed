@@ -1,16 +1,28 @@
 import { WAITING_TOPIC } from "./layout-seed.mjs";
 
 /**
- * layout-screens.mjs — the screens `npm run layout` checks, in order, each at every width.
+ * layout-screens.mjs — the screens `npm run layout` checks, in order.
  *
- * A screen opens at `url`, waits for `ready`, runs `setup` in the page (clicks), then waits for
+ * Every screen is checked at 1440, 1100 and 800 points wide, a lesson ("/chat/") at 1320 too
+ * (widthsOf). A screen opens at `url`, waits for `ready`, runs `setup` in the page (clicks), then waits for
  * `shows`. `ready` and `shows` name something drawn from the screen's data, not its frame, so the
- * check never runs on a screen still loading. `before` runs in the page first, on the screen
+ * check never runs on a screen still loading. `height` gives it a window higher than the
+ * check's own. `before` runs in the page first, on the screen
  * before it, for a change of data; it stays for the screens after it. `{space}`, `{lesson}`,
- * `{deadline}`, `{homeworkOpen}`, `{homeworkFirst}`, `{homeworkMany}`, `{homeworkPrinted}`, `{homeworkOpenDeadline}`, `{longProblem}`, `{problemFirst}`, `{pending}`, `{sheetless}`, `{pathSpace}`, the cheat sheet deadlines `{sheetMade}`, `{sheetVersions}` and `{waitingDeadline}`, the mock deadline `{mockRunDeadline}` and the mocks `{mockGraded}`, `{mockReady}`, `{mockRunning}` and `{mockPaused}` are the made-up data's ids (layout-seed.mjs). Scripts may await.
+ * `{deadline}`, `{homeworkOpen}`, `{homeworkFirst}`, `{homeworkMany}`, `{homeworkPrinted}`, `{homeworkOpenDeadline}`, `{longProblem}`, `{problemFirst}`, `{twoSheets}`, `{askedFirst}`, `{codeChoices}`, the lessons that stand at a state of "Your turn" `{explained}`, `{quizAnswered}`, `{concluded}`, `{skipped}`, `{discarded}` and `{lastTopic}`, `{pending}`, `{sheetless}`, `{pathSpace}`, `{vault}`, the cheat sheet deadlines `{sheetMade}`, `{sheetVersions}` and `{waitingDeadline}`, the mock deadline `{mockRunDeadline}` and the mocks `{mockGraded}`, `{mockReady}`, `{mockRunning}` and `{mockPaused}` are the made-up data's ids (layout-seed.mjs). Scripts may await.
  */
 
-export const WIDTHS = [1440, 1100, 800];
+const WIDTHS = [1440, 1100, 800];
+/** A lesson is also checked at 1320: between 1280 and about 1367 its reading inset changes. */
+const LESSON_WIDTHS = [1440, 1320, 1100, 800];
+
+/** The widths a screen is checked at, widest first. */
+export function widthsOf(screen) {
+	return screen.url.startsWith("/chat/") ? LESSON_WIDTHS : WIDTHS;
+}
+/** A window high enough for "Your turn" pinned under the lesson text (`height` on a screen). A screen too
+ *  low for it, as GitHub's Mac runner has, leaves that screen unchecked with a warning. */
+const TALL = 860;
 
 /** After a fetch in the page: an HTTP error throws, so a setup that failed is not walked past. */
 export const HTTP_OK = `.then((r) => { if (!r.ok) throw new Error(r.url + " answered " + r.status); return r; })`;
@@ -52,6 +64,13 @@ const dropLateHomework = `const { deadlines } = await fetch("/api/deadlines")${H
 const late = deadlines.find((d) => d.name === "Cover letter draft");
 if (late) await fetch("/api/spaces/{pathSpace}/deadlines/" + late.id, { method: "DELETE" })${HTTP_OK};`;
 
+/** A space with nothing in it, made and opened. It stays, so its screen is the last before Onboarding. */
+const newSpace = `const made = await fetch("/api/spaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Backend development", description: "Become a backend developer" }) })${HTTP_OK}.then((r) => r.json());
+const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json());
+await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, activeSpace: made.space.id }) })${HTTP_OK};`;
+/** A lesson in that space, which is still the open one. */
+const lessonInNewSpace = `const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json());
+await fetch("/api/chats", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "HTTP basics", spaceId: settings.general.activeSpace }) })${HTTP_OK};`;
 /** The homework with a problem open covers the made-up file, as the exam does not, so it can be Progress's next deadline. */
 const homeworkCoversFile = `const { space } = await fetch("/api/spaces/{space}")${HTTP_OK}.then((r) => r.json());
 await fetch("/api/spaces/{space}/deadlines/{homeworkOpenDeadline}", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ fileIds: [space.files[0].id] }) })${HTTP_OK};`;
@@ -72,8 +91,6 @@ const linkedFolder = `await fetch("/api/spaces/{pathSpace}/folder", { method: "P
 const closedSpace = `const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json());
 await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, activeSpace: "{space}" }) })${HTTP_OK};
 await fetch("/api/spaces/{pathSpace}", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ closed: true }) })${HTTP_OK};`;
-/** A right-click on the element the expression `el` finds. */
-const rightClick = (el) => `{ const el = ${el}; const at = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: at.left + 10, clientY: at.top + 10 })); }`;
 
 /** A file added to the space with no agent to read it, so the strip says that work waits. It
  *  can't be removed while it waits, so the stand-in agent started later takes it. */
@@ -100,6 +117,38 @@ for (let tries = 0; ; tries++) {
 	await new Promise((done) => setTimeout(done, 100));
 }`;
 
+
+/** What the notes folder tells the page, made up: the server writes no notes in this check, so the page's reads of them are answered here,
+ *  one page for each of the lab space's real topics, and the server's own "notes changed" event, which a write of the same setting sends,
+ *  makes the page read again. */
+const RECALLS = ["How do you undo ax + b = c, one step at a time?", "When may you do the same thing to both sides of an equation?", "What do you do first to isolate the variable?", "What do the slope and the intercept tell you about a line?", "How does a word problem become an equation?"];
+const KINDS = ["godspeed", "kept", "mine", "godspeed", "godspeed"];
+/** Two more pages, so Progress has more than a row of them. */
+const EXTRA_PAGES = [
+	{ topicId: "extra-1", name: "Systems of equations", recall: "How many solutions can two lines share?", color: "", kind: "godspeed", path: "Lab Algebra/Systems of equations.md", saving: false },
+	{ topicId: "extra-2", name: "Inequalities", recall: "When does an inequality flip?", color: "", kind: "godspeed", path: "Lab Algebra/Inequalities.md", saving: false },
+];
+/** The page-side list of the first `take` topics' pages (more with `extra`); the `waiting` ones are still being written. */
+const pagesOf = (take, { extra = false, waiting = [] } = {}) => `[...topics.slice(0, ${take}).map((topic, n) => ({
+	topicId: topic.id, name: topic.name, recall: ${JSON.stringify(RECALLS)}[n] ?? null, color: topic.color, kind: ${JSON.stringify(KINDS)}[n],
+	path: "Lab Algebra/" + topic.name + ".md", saving: false, ...(${JSON.stringify(waiting)}.includes(n) ? { kind: "godspeed", path: null, saving: true } : {}),
+})), ...${extra ? JSON.stringify(EXTRA_PAGES) : "[]"}.map((page) => ({ ...page, color: topics[0].color }))]`;
+/** Answers the page's reads of the notes (a path with "vault-notes") with `answer`, then has the server say the notes changed. `status` is what the notes folder's own read says besides. */
+const notesAre = (answer, status = "{}") => `window.__realFetch ??= window.fetch.bind(window);
+const { topics: all } = await (await window.__realFetch("/api/progress?space={space}&today=" + new Date().toLocaleDateString("en-CA"))).json();
+const topics = all.filter((topic) => !topic.ungrouped);
+window.fetch = (url, init) => {
+	const path = String(url);
+	if (path.includes("vault-notes")) return Promise.resolve(Response.json(${answer}));
+	if (path === "/api/vault" && !init?.method) return window.__realFetch(url, init).then(async (r) => Response.json({ ...(await r.json()), ...${status} }));
+	return window.__realFetch(url, init);
+};
+await window.__realFetch("/api/vault", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ words: "teacher" }) })${HTTP_OK}`;
+const spaceNotes = (pages) => notesAre(`{ notes: ${pages} }`);
+const lessonNotes = (pages, asks = "[]") => notesAre(`{ pages: ${pages}, asks: ${asks} }`);
+const ASKED = `[{ topicId: topics[0].id, name: topics[0].name, maxLength: 600 }]`;
+const unlinkVault = `await fetch("/api/vault", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: null }) })${HTTP_OK};`;
+
 /** Find opened in the top bar by its magnifying glass `key`, with `word` typed into its `field`. */
 const findWord = (key, field, word) => `document.querySelector("[data-testid=${key}]").click(); ${pause};
 const box = document.querySelector("[data-testid=${field}] input");
@@ -115,6 +164,11 @@ const unfoldSteps = `document.querySelector("[data-testid=plan-fold]").click(); 
 
 /** A click on the first topic with facts in the Graph's picture. */
 const pickTopic = `[...document.querySelectorAll("[data-testid=graph-topic]")].find((topic) => !/\\b0 facts/.test(topic.getAttribute("aria-label"))).click()`;
+/** A click on the topic that needs two topics first and leads to two more. */
+const pickMiddleTopic = `[...document.querySelectorAll("[data-testid=graph-topic]")].find((topic) => topic.getAttribute("aria-label").startsWith("Solving linear equations")).click()`;
+/** A click on the first loose square in the Graph's picture, where the second space's two facts wait for topics. */
+const pickSquare = `{ const at = document.querySelector("[data-testid=graph-loose] path").getBoundingClientRect();
+document.querySelector("[data-testid=graph-picture]").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: at.left + at.width / 2, clientY: at.top + at.height / 2, detail: 1 })); }`;
 
 /** Waits for the Graph's camera to come to rest: a flight takes 0.3 s, so its zoom reads the same on two looks apart. `arrived` is the page expression that says the camera went where the screen asked; a narrow window shows the panel in the picture's place, and then there is nothing to wait for. */
 const cameraRests = (arrived) => `{ const picture = () => document.querySelector("[data-testid=graph-picture]");
@@ -156,16 +210,50 @@ export const SCREENS = [
 	{ name: "Home with a deadline", url: "/", ready: deadlineCard },
 	{ name: "Home, the Add deadline menu", url: "/", ready: "[data-testid=home-add-deadline][aria-haspopup=menu]", setup: `document.querySelector("[data-testid=home-add-deadline]").click()`, shows: "[data-testid=home-add-deadline-menu][data-state=open]" },
 	{ name: "Home, the Menu list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=app-menu]").click()`, shows: "[data-testid=app-menu-list][data-state=open]" },
+	{ name: "Home, the keyboard shortcuts list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=app-menu]").click(); ${pause}; document.querySelector("[data-testid=menu-shortcuts]").click()`, shows: "[data-testid=shortcuts][data-state=open]" },
 	{ name: "Home, the plus list", url: "/", ready: deadlineCard, setup: `document.querySelector("[data-testid=spaces-plus]").click()`, shows: "[data-testid=spaces-plus-list][data-state=open]" },
-	{ name: "Home, a space tab's menu", url: "/", ready: deadlineCard, setup: rightClick(`document.querySelector("[data-testid=space-option-{space}]")`), shows: "[data-testid=space-menu][data-state=open]" },
 	{ name: "Progress", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]" },
+	{ name: "Progress, Edit space", url: "/space", ready: "[data-testid=space-edit]", setup: `document.querySelector("[data-testid=space-edit]").click()`, shows: "[data-testid=space-dialog][data-state=open] [data-testid=space-close]" },
 	{ name: "Progress, the strip's peek", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]", setup: peekOut, shows: peekShown },
 	{ name: "Progress, every unfinished lesson shown", url: "/space", ready: "[data-testid=unfinished-show-all]", setup: `document.querySelector("[data-testid=unfinished-show-all]").click()`, shows: "[data-testid=unfinished-lessons] li:nth-child(5)" },
 	{ name: "Progress, a lesson's menu", url: "/space", ready: "[data-testid=lesson-row-menu]", setup: `document.querySelector("[data-testid=lesson-row-menu]").click()`, shows: "[data-testid=lesson-menu][data-state=open]" },
 	{ name: "Study", url: "/new", ready: "[data-testid=home-deadlines] [data-testid=home-study-deadline]", shows: "[data-testid=home-suggestions]" },
 	{ name: "Files", url: "/space/files", ready: "[data-testid=files-list] > *" },
 	{ name: "Files, Find open", url: "/space/files", ready: "[data-testid=files-find]", setup: findWord("files-find", "files-search", "notes"), shows: "[data-testid=files-search]" },
+	// The app's own terminal runs here, so the page can hand the teacher a line: the key shows beside the sentence.
+	{ name: "Files, nothing found", url: "/space/files", ready: "[data-testid=files-find]", setup: findWord("files-find", "files-search", "zzzqx"), shows: "[data-testid=files-ask-inside]" },
 	{ name: "Files, a file's menu", url: "/space/files", ready: "[data-testid=files-list] button[aria-label^='More for']", setup: `document.querySelector("[data-testid=files-list] button[aria-label^='More for']").click()`, shows: "[data-testid^=space-file-menu-body-][data-state=open]" },
+	// The worksheet and its .tex are one row; its menu and Remove act on both.
+	{
+		name: "Files, a .tex and its PDF's menu",
+		url: "/space/files",
+		ready: "[data-testid=files-list] [data-testid^=space-file-source-]",
+		setup: `document.querySelector("[data-testid^=space-file-source-]").closest("li").querySelector("button[aria-label^='More for']").click()`,
+		shows: "[data-testid^=space-file-menu-body-][data-state=open]",
+	},
+	{
+		name: "Files, removing a .tex and its PDF asks first",
+		url: "/space/files",
+		ready: "[data-testid=files-list] [data-testid^=space-file-source-]",
+		setup: `document.querySelector("[data-testid^=space-file-source-]").closest("li").querySelector("button[aria-label^='More for']").click(); ${pause}; document.querySelector("[data-testid^=space-file-remove-]").click()`,
+		shows: "[data-testid=files-confirm]",
+	},
+	// Picking files to study. The homework assignments (the made-up notes and the worksheet) carry problem lists, drawn as blocks after their names.
+	{ name: "Files, a file's problems as blocks", url: "/space/files", ready: "[data-testid=files-list] [data-testid^=space-file-blocks-]" },
+	{
+		name: "Files, two files picked",
+		url: "/space/files",
+		ready: "[data-testid=files-list] [data-testid^=space-file-pick-]",
+		setup: `const rows = document.querySelectorAll("[data-testid=files-list] [data-testid^=space-file-pick-]"); rows[0].click(); ${pause}; rows[1].click()`,
+		shows: "[data-testid=files-picked-bar][data-state=open] [data-testid=files-picked-study]",
+	},
+	{
+		name: "Files, picking files",
+		url: "/space/files",
+		ready: "[data-testid=files-head] [data-testid=files-pick]",
+		setup: `document.querySelector("[data-testid=files-pick]").click()`,
+		shows: "[data-testid=files-picked-bar][data-state=open] [data-testid=files-picked-clear]",
+	},
 	{ name: "Graph", url: "/graph", ready: "[data-testid=graph-picture] [data-testid=graph-topic]", setup: fitsWindow },
 	{ name: "Graph, finding a word", url: "/graph", ready: "[data-testid=graph-find]", setup: findWord("graph-find", "graph-find-field", "undo"), shows: "[data-testid=graph-find-field]" },
 	{ name: "Graph, Find open", url: "/graph", ready: "[data-testid=graph-find]", setup: `document.querySelector("[data-testid=graph-find]").click(); ${pause}`, shows: "[data-testid=graph-find-field]" },
@@ -178,6 +266,14 @@ export const SCREENS = [
 		shows: "[data-testid=graph-panel] [data-testid=topic-pane]",
 	},
 	{
+		name: "Graph, a topic with several topics it needs and leads to",
+		url: "/graph",
+		ready: "[data-testid=graph-topic]",
+		setup: `${pickMiddleTopic}; ${cameraRests(`picture().hasAttribute("data-near") && document.querySelector("[data-figure]")`)}; ${fitsWindow}`,
+		// Links that do not fit the slip whole fold behind "N more", so a group shows a chip either way.
+		shows: "[data-testid=topic-pane]:has([data-testid=needs-first] [data-testid=topic-link]):has([data-testid=leads-to] :is([data-testid=topic-link], [data-testid=links-more]))",
+	},
+	{
 		name: "Graph, zoomed by hand",
 		url: "/graph",
 		ready: "[data-testid=graph-picture] [data-testid=graph-topic]",
@@ -188,8 +284,15 @@ export const SCREENS = [
 		name: "Graph, a fact picked",
 		url: "/graph",
 		ready: "[data-testid=graph-topic]",
-		setup: `${pickTopic}; ${pause}; document.querySelector("[data-testid=topic-pane] [data-testid=fact-row]").click()`,
+		setup: `${pickTopic}; ${pause}; document.querySelector("[data-testid=topic-pane] [data-testid=fact-moon]").click()`,
 		shows: "[data-testid=graph-panel] [data-testid=fact-pane]",
+	},
+	{
+		name: "Graph, a fact from a file that builds on facts and leads to others",
+		url: "/graph",
+		ready: "[data-testid=graph-topic]",
+		setup: `${pickMiddleTopic}; ${pause}; document.querySelector("[data-testid=topic-pane] [data-testid=fact-moon][aria-label^='Isolate the variable']").click(); ${cameraRests(`picture().hasAttribute("data-near")`)}; ${fitsWindow}`,
+		shows: "[data-testid=fact-pane]:has([data-testid=fact-source-open]):has([data-testid=builds-on] [data-testid=fact-link]):has([data-testid=fact-leads-to] :is([data-testid=fact-link], [data-testid=links-more]))",
 	},
 	{
 		name: "Graph beside the teacher's panel, whose Activity ends with the graph's costs",
@@ -198,13 +301,6 @@ export const SCREENS = [
 		// The page is narrowest here: the panel takes its room.
 		setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=teacher-panel-activity]").click()`,
 		shows: "[data-testid=activity-list] [data-testid=graph-costs]",
-	},
-	{
-		name: "Graph, a fact's menu",
-		url: "/graph",
-		ready: "[data-testid=graph-topic]",
-		setup: `${pickTopic}; ${pause}; ${rightClick(`document.querySelector("[data-testid=topic-pane] [data-testid=fact-row]")`)}`,
-		shows: "[data-testid=fact-context-menu][data-state=open]",
 	},
 	{ name: "Deadlines", url: "/space/deadlines", ready: "[data-testid=deadline-open]" },
 	{ name: "Deadline", url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-when]" },
@@ -256,7 +352,49 @@ box.dispatchEvent(new Event("input", { bubbles: true })); ${pause}`,
 		setup: `document.querySelector("[data-testid=piece-printed]").click()`,
 		shows: "[data-testid=piece-printed][aria-pressed=true]",
 	},
+	// The Document panel: the worksheet's pages beside the lesson, the open problem boxed. It stays open for this screen only.
+	{
+		name: "Homework lesson with the Document panel open",
+		url: "/chat/{homeworkPrinted}",
+		ready: "[data-testid=page-piece] img",
+		setup: `document.querySelector("[data-testid=lesson-document]").click(); ${pause}; localStorage.removeItem("lh:sheet-dock:{homeworkPrinted}")`,
+		shows: "[data-testid=document-dock] [data-testid=document-box]",
+	},
+	// The lesson on files (`{filesLesson}`): a practice quiz with its answer key, problem 1 done and problem 2 open as its page.
+	{ name: "Lesson on files as it opens", url: "/chat/{filesLesson}", ready: "[data-testid=page-piece] img" },
+	{
+		name: "Lesson on files with the Document panel open",
+		url: "/chat/{filesLesson}",
+		ready: "[data-testid=page-piece] img",
+		setup: `document.querySelector("[data-testid=lesson-document]").click(); ${pause}; localStorage.removeItem("lh:sheet-dock:{filesLesson}")`,
+		shows: "[data-testid=document-dock]:has([data-testid=document-dock-pick]) [data-testid=document-box]",
+	},
+	{
+		name: "Lesson on files with the answer key in the Document panel",
+		url: "/chat/{filesLesson}",
+		ready: "[data-testid=page-piece] img",
+		setup: `document.querySelector("[data-testid=lesson-document]").click(); ${whenThere("[data-testid=document-dock-pick]")};
+const pick = document.querySelector("select[data-testid=document-dock-pick]");
+Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(pick, pick.options[1].value);
+pick.dispatchEvent(new Event("change", { bubbles: true })); ${pause}; localStorage.removeItem("lh:sheet-dock:{filesLesson}")`,
+		shows: "[data-testid=document-pages] [data-testid=document-page]:only-child img",
+	},
+	{ name: "Lesson with two steps, a sheet for each", url: "/chat/{twoSheets}", ready: "[data-testid=lesson-sheet] ~ [data-testid=lesson-sheet] [data-testid=sheet-step]" },
+	{ name: "Lesson with two steps beside the teacher's panel", url: "/chat/{twoSheets}", ready: "[data-testid=lesson-sheet] ~ [data-testid=lesson-sheet] [data-testid=sheet-step]", setup: openTeacher, shows: "[data-testid=terminal-none] [data-testid=open-agent]" },
+	{ name: "Lesson with a question of the learner's own before the step's answer", url: "/chat/{askedFirst}", ready: "[data-testid=lesson-sheet] ~ [data-testid=lesson-sheet] [data-testid=user-message]", shows: "[data-testid=question-dock]" },
+	{ name: "Lesson with a question whose choices are code, longer than the window", url: "/chat/{codeChoices}", ready: "[data-testid=question-dock] pre" },
 	{ name: "Lesson with a problem longer than the window", url: "/chat/{longProblem}", ready: "[data-testid=open-problem]" },
+	{ name: "Lesson with an open quiz in a tall window, Your turn pinned", url: "/chat/{lesson}", ready: "[data-testid=cite-list]", height: TALL },
+	{ name: "Lesson with a question whose choices are code in a tall window", url: "/chat/{codeChoices}", ready: "[data-testid=question-dock] pre", height: TALL },
+	{ name: "Lesson with a problem longer than a tall window", url: "/chat/{longProblem}", ready: "[data-testid=open-problem]", height: TALL },
+	{ name: "Homework lesson before a problem opens, in a tall window", url: "/chat/{homeworkFirst}", ready: "[data-testid=next-problem-button]", height: TALL },
+	// "Your turn" with nothing to answer, after each way a step can end.
+	{ name: "Lesson where the teacher explained and asked nothing, Your turn holds Continue", url: "/chat/{explained}", ready: "[data-testid=next-problem-button][data-action=next]" },
+	{ name: "Lesson with a quiz answered and the teacher's reply landed", url: "/chat/{quizAnswered}", ready: "[data-testid=next-problem-button][data-action=next]" },
+	{ name: "Lesson with a problem concluded, Continue to the next topic", url: "/chat/{concluded}", ready: "[data-testid=next-problem-button][data-action=keep-going]" },
+	{ name: "Lesson with a question skipped and the teacher's reply landed", url: "/chat/{skipped}", ready: "[data-testid=next-problem-button][data-action=next]" },
+	{ name: "Lesson with a problem discarded", url: "/chat/{discarded}", ready: "[data-testid=next-problem-button]" },
+	{ name: "Lesson at the end of its last topic, Done for today", url: "/chat/{lastTopic}", ready: "[data-testid=next-problem-button][data-action=done-for-today]" },
 	{ name: "Lesson that opens with a problem, Your turn alone", url: "/chat/{problemFirst}", ready: ".lh-lesson-alone [data-testid=open-problem]" },
 	{ name: "Homework lesson before a problem opens", url: "/chat/{homeworkFirst}", ready: "[data-testid=next-problem-button]" },
 	{ name: "Homework lesson with fourteen problems, the first done", url: "/chat/{homeworkMany}", ready: "[data-testid=plan-fold]" },
@@ -308,7 +446,29 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	},
 	{ name: "Settings, Appearance", url: "/settings?section=appearance", ready: "[data-testid=appearance-preview]" },
 	{ name: "Settings, Appearance, the font list", url: "/settings?section=appearance", ready: "[data-testid=font-trigger]", setup: `document.querySelector("[data-testid=font-trigger]").click()`, shows: "[data-testid=font-menu][data-state=open] [data-testid=font-option-default]" },
-	{ name: "Settings, General", url: "/settings?section=general", ready: "[data-testid=teacher-name-row]" },
+	{ name: "Settings, General", url: "/settings?section=general", ready: "[data-testid=teacher-name-row]", shows: "[data-testid=group-vault] [data-testid=vault-pick]" },
+	{
+		name: "Settings, General, an Obsidian vault picked",
+		before: `await fetch("/api/vault", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "{vault}" }) })${HTTP_OK};`,
+		url: "/settings?section=general",
+		ready: "[data-testid=group-vault] [data-testid=vault-folder][data-state=ok]",
+		shows: "[data-testid=vault-unlink]",
+	},
+	{ name: "Progress with notes in Obsidian", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]", setup: spaceNotes(pagesOf(5, { extra: true })), shows: "[data-testid=notes-card] [data-testid=note-page]" },
+	{ name: "Progress with notes, all shown", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]", setup: `${spaceNotes(pagesOf(5, { extra: true }))};\n${whenThere("[data-testid=notes-all]")}; document.querySelector("[data-testid=notes-all]").click()`, shows: "[data-testid=notes-card][data-all] [data-testid=note-page]:nth-child(7)" },
+	{ name: "Graph, a topic with a note", url: "/graph", ready: "[data-testid=graph-topic]", setup: `${spaceNotes(pagesOf(5))}; ${pickTopic}; ${cameraRests(`picture().hasAttribute("data-near") && document.querySelector("[data-figure]")`)}`, shows: "[data-testid=topic-pane] [data-testid=topic-note-open]" },
+	{ name: "Lesson end, the notes being saved", height: TALL, url: "/chat/{lastTopic}", ready: "[data-testid=your-turn]", setup: lessonNotes(pagesOf(3, { waiting: [2] })), shows: "[data-testid=end-notes] [data-saving]" },
+	{ name: "Lesson end, the notes saved", height: TALL, url: "/chat/{lastTopic}", ready: "[data-testid=your-turn]", setup: lessonNotes(pagesOf(3)), shows: "[data-testid=notes-saved]" },
+	{
+		name: "Lesson end, asked for my words",
+		height: TALL,
+		url: "/chat/{lastTopic}",
+		ready: "[data-testid=your-turn]",
+		setup: lessonNotes(pagesOf(3), ASKED),
+		shows: "[data-testid=words-leave]",
+	},
+	{ name: "Notes that could not be saved", url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]", setup: notesAre(`{ notes: ${pagesOf(3, { waiting: [0, 1] })} }`, `{ waiting: { names: [topics[0].name, topics[1].name], why: "The disk is full." } }`), shows: "[data-testid=vault-notice] [data-testid=vault-notice-key]" },
+	{ name: "Progress with no notes folder", before: unlinkVault, url: "/space", ready: "[data-testid=lesson-record] [data-testid=lesson-row]" },
 	{ name: "Cheat sheet, not made", url: sheetPage("{deadline}"), ready: "[data-testid=cheat-sheet-empty]" },
 	{ name: "Cheat sheet, not made, beside the teacher's panel", url: sheetPage("{deadline}"), ready: "[data-testid=cheat-sheet-empty]", setup: openTeacher, shows: "[data-testid=terminal-none] [data-testid=open-agent]" },
 	{ name: "Cheat sheet, made, two pages", url: sheetPage("{sheetMade}"), ready: sheetDrawn(2), shows: "[data-testid=sheet-made]" },
@@ -402,13 +562,15 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		name: "Progress with a path, all shown",
 		before: `const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json()); await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, activeSpace: "{pathSpace}" }) })${HTTP_OK}`,
 		url: "/space",
-		ready: "[data-testid=space-path-show-all]",
+		ready: "[data-testid=space-path-show-all] + [data-testid=path-change]",
 		setup: `document.querySelector("[data-testid=space-path-show-all]").click()`,
 		shows: "[data-testid=space-path-rows] li:nth-child(7)",
 	},
+	// The path space is open: its two facts are too few to sort into topics.
+	{ name: "Graph, facts not sorted yet", url: "/graph", ready: "[data-testid=graph-picture] [data-testid=graph-sorts-next]", setup: fitsWindow },
+	{ name: "Graph, a fact picked before any topic", url: "/graph", ready: "[data-testid=graph-picture] [data-testid=graph-loose]", setup: pickSquare, shows: "[data-testid=graph-panel] [data-testid=fact-pane]" },
 	{ name: "Files, the linked folder's box", before: linkedFolder, url: "/space/files", ready: "[data-testid=space-folder]", setup: `document.querySelector("[data-testid=space-folder]").click()`, shows: "[data-testid=space-folder-box][data-state=open]" },
 	{ name: "The plus list with a closed space", before: closedSpace, url: "/", ready: "[data-testid=spaces-plus]", setup: `document.querySelector("[data-testid=spaces-plus]").click()`, shows: "[data-testid=spaces-plus-list][data-state=open] [data-testid=closed-space-{pathSpace}]" },
-	{ name: "A closed space's menu", url: "/", ready: "[data-testid=spaces-plus]", setup: `document.querySelector("[data-testid=spaces-plus]").click(); ${pause}; ${rightClick(`document.querySelector("[data-testid=closed-space-{pathSpace}]")`)}`, shows: "[data-testid=space-menu][data-state=open]" },
 	{
 		name: "Lesson with a 40-letter title among five open spaces",
 		before: `${moreSpaces}\n${longTitle}`,
@@ -438,6 +600,9 @@ for (let tries = 0; !document.querySelector("[data-testid=teacher-panel-chats]")
 document.querySelector("[data-testid=teacher-panel-chats]").click()`,
 		shows: "[data-testid=teacher-panel-list] [data-testid=teacher-chat-open]",
 	},
+	{ name: "Progress, a new space", before: newSpace, url: "/space", ready: "[data-testid=space-start] [data-testid=space-start-path]" },
+	// With a lesson the new space is no longer empty: the deadline's place holds the two ways it still lacks.
+	{ name: "Progress, a lesson but no deadline", before: lessonInNewSpace, url: "/space", ready: "[data-testid=next-deadline-none] [data-testid=space-start-path]" },
 	{
 		name: "Onboarding",
 		before: `${dropLateHomework}; const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json()); await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, onboarded: false }) })${HTTP_OK}`,
