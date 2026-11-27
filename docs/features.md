@@ -22,8 +22,8 @@ To add a row:
 |---|---|---|---|---|---|
 | Home | Home | `nav-home` | | learner | |
 | Next deadline with its Start key | Home | `today-start` | | learner | |
-| Study page | Study | `home-study-input` | | learner | `new`, `new-session` |
-| Start a lesson from a typed topic | Study | `home-topic-input` | | learner | `start_lesson` |
+| Study page | Study; top bar, plus list | `plus-study` | Home, the plus list | learner | `new`, `new-session` |
+| Start a lesson from a typed topic, before the first space too | Home; Study | `home-study-input` | Home with no space | learner | `start_lesson` |
 | Add a space | Top bar, plus list | `spaces-plus` | Home, the plus list | learner | `create_space` |
 | Switch between spaces | Top bar | `space-tabs` | | learner | |
 | Edit a space's name and description | Space head, Edit space | `space-edit` | | learner | `update_space` |

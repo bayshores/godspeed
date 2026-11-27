@@ -29,10 +29,11 @@ export function HomePage() {
 	const outlines = useMemo(() => gaps.filter((g): g is RhythmGap => isRhythmGap(g) && shownIds.includes(g.spaceId)), [gaps, shownIds]);
 	const spacesProgress = useSpacesProgress(shownIds);
 	const newFiles = useNewFiles(shown);
-	// The sections' words need each space's progress and new files, so they
-	// wait for them the first time and never change under the reader.
+	// The sections' words need each space's progress and new files, and with
+	// no space the lessons that have none, so they wait for them the first
+	// time and never change under the reader.
 	const [progressReady, setProgressReady] = useState(false);
-	if (!progressReady && shown.length > 0 && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
+	if (!progressReady && loaded && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
 	const nowMs = useMinute();
 	const openInSpace = useOpenInSpace();
 	const [addingSpace, setAddingSpace] = useState(false);
@@ -62,9 +63,9 @@ export function HomePage() {
 		[setActive, studyTopics],
 	);
 	const onStudyTyped = useCallback(
-		(spaceId: string, title: string) => {
+		(spaceId: string | null, title: string) => {
 			setActive(spaceId);
-			void start({ title, spaceId });
+			void start({ title, spaceId: spaceId ?? undefined });
 		},
 		[setActive, start],
 	);
@@ -81,7 +82,7 @@ export function HomePage() {
 		[setActive, studyDeadline, workOnHomework, continueStopped, deadlineProgress],
 	);
 
-	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && (shown.length === 0 || progressReady);
+	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && progressReady;
 	const lists = useMemo(() => (deadlines && nowMs !== null ? homeLists(deadlines, doneToday, nowMs) : null), [deadlines, doneToday, nowMs]);
 
 	// Back from a lesson's Done for today (?lit=deadline:<id>): its card lights once.

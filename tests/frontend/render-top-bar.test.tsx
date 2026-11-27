@@ -402,6 +402,7 @@ describe("a space page's head", () => {
 });
 
 describe("the +", () => {
+	const STUDY_ROW = "Study something new" + keyText("new-session");
 	const openList = async () => {
 		await click(q("spaces-plus")!);
 		await act(async () => {});
@@ -425,20 +426,29 @@ describe("the +", () => {
 		await settle();
 		assert.ok(requests.includes("GET /api/chats"));
 	});
-	it("with no closed space and no lesson without one it only offers Add a space", async () => {
+	it("with no closed space and no lesson without one it offers Study something new and Add a space", async () => {
 		await mount(<SpaceTabs selected="c29" />, { spaces: SPACES.filter((s) => !s.closed), lessons: LESSONS.filter((l) => l.spaceId) });
-		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Add a space");
+		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Study something new or add a space");
 		await openList();
-		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), ["Add a space"]);
+		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), [STUDY_ROW, "Add a space"]);
 		assert.doesNotMatch(q("spaces-plus-list")!.textContent!, /Closed/);
 	});
-	it("Add a space, then the closed spaces, then the lessons with no space", async () => {
+	it("Study something new, Add a space, then the closed spaces, then the lessons with no space", async () => {
 		await mount(<SpaceTabs selected="c29" />);
-		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Add a space or reopen a closed one");
+		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Study something new, add a space or reopen a closed one");
 		await openList();
 		await settle();
-		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), ["Add a space", "MATH 18", "Lessons with no space"]);
+		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), [STUDY_ROW, "Add a space", "MATH 18", "Lessons with no space"]);
 		assert.equal(document.querySelector("[data-testid='spaces-plus-list'] [role='group']")!.textContent, "ClosedMATH 18");
+	});
+	it("Study something new is a link to the Study page with its key, and closes the list", async () => {
+		await mount(<SpaceTabs selected="c29" />);
+		await openList();
+		assert.equal(q("plus-study")!.getAttribute("href"), "/new");
+		assert.equal(q("plus-study")!.getAttribute("aria-keyshortcuts"), ariaKey("new-session"));
+		await click(q("plus-study")!);
+		await act(async () => {});
+		assert.equal(q("spaces-plus-list")?.getAttribute("data-state") ?? "closed", "closed");
 	});
 	it("Lessons with no space leaves the space and opens Progress", async () => {
 		await mount(<SpaceTabs selected="c29" />);

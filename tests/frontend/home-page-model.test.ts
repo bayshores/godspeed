@@ -15,7 +15,7 @@ import {
 	type SpacesProgress,
 } from "../../src/frontend/components/home-page/home-page-model.ts";
 
-const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null };
+const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null, read: false };
 const payload = (tag: string) => ({ tag }) as unknown as ProgressPayload;
 
 describe("foldSpacesProgress", () => {
@@ -73,6 +73,11 @@ describe("spacesSettled", () => {
 
 	it("waits while a space has neither data nor an error", () => {
 		assert.equal(spacesSettled(["a", "b", "c"], state), false);
+	});
+
+	it("with no space, waits for the first round, which reads the lessons with no space", () => {
+		assert.equal(spacesSettled([], EMPTY), false);
+		assert.equal(spacesSettled([], foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }])), true);
 	});
 });
 

@@ -10,8 +10,10 @@ export interface SpacesProgress {
 	progress: ReadonlyMap<string, ProgressPayload>;
 	/** Why a space's last read failed. */
 	errors: ReadonlyMap<string, string>;
-	/** The lessons with no space, for the week line; null before the first read. */
+	/** The lessons with no space, for the week line and Unfinished; null before the first read. */
 	noSpace: ProgressPayload | null;
+	/** A round of reads is back. */
+	read: boolean;
 }
 
 /** `spaceId` null: the lessons with no space. */
@@ -29,12 +31,13 @@ export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly stri
 		if (read && "error" in read) errors.set(spaceId, read.error);
 	}
 	const none = reads.find((r) => r.spaceId === null);
-	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace };
+	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace, read: true };
 }
 
-/** Every space has either data or a failed read, so no row waits on another. */
+/** A round is back and every space has either data or a failed read, so no
+ *  row waits on another. With no space, the round alone settles it. */
 export function spacesSettled(spaceIds: readonly string[], state: SpacesProgress): boolean {
-	return spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
+	return state.read && spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
 }
 
 /** The week is today and the six days after it; a deadline further away is Later. */

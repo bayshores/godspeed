@@ -574,11 +574,19 @@ describe("Home, as a whole page", () => {
 		assert.ok(!/class="grid[^"]*items-start/.test(html), "every column as tall as the fullest");
 	});
 
-	it("no spaces: the sentence and Add a space, nothing else", () => {
+	it("no spaces: the study line, the sentence and Add a space, nothing else", () => {
 		const html = page({ spaces: [], spacesProgress: new Map() });
 		assert.match(section(html, "today-empty", "</p>"), /None yet\. A space holds one subject&#x27;s files, deadlines and lessons\./);
 		assert.ok(tag(html, "today-add-space").includes("lh-btn-main"));
-		for (const id of ["today-studied", "today-spaces", "home-add-deadline"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+		assert.ok(html.includes('data-testid="home-study-input"'), "a topic can be typed before the first space");
+		for (const id of ["today-studied", "today-spaces", "home-add-deadline", "home-study-space", "today-unfinished"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+	});
+
+	it("no spaces, with a lesson left unfinished: it shows under the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress() });
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf('data-testid="today-unfinished"'));
+		assert.ok(section(html, "today-unfinished", "</ul>").includes("Pointers and arrays"));
+		assert.ok(!html.includes('data-testid="today-work-on-next"'), "a topic to work on needs a space");
 	});
 
 	it("spaces but no deadlines: no card and no week, the sentence, the spaces and Add a deadline", () => {
@@ -907,7 +915,7 @@ describe("Home's study line", () => {
 				onAddDeadline={() => {}}
 				onOpenSpace={() => {}}
 				onStudyTopic={() => {}}
-				onStudyTyped={(spaceId, title) => void start({ title, spaceId })}
+				onStudyTyped={(spaceId, title) => void start({ title, spaceId: spaceId ?? undefined })}
 			/>
 		);
 	}
@@ -983,12 +991,19 @@ describe("Home's study line", () => {
 		assert.deepEqual(posts, [{ title: "Deadlock", spaceId: "spc_os" }]);
 	});
 
-	it("is drawn once the page is ready and there is a space, with its name for a screen reader", () => {
+	it("with no space there is no chip, and the line starts a lesson with no space", async () => {
+		await line([]);
+		assert.ok($("home-study-space") === null);
+		await type("Eigenvalues");
+		await pressEnter();
+		assert.deepEqual(posts, [{ title: "Eigenvalues" }]);
+	});
+
+	it("is drawn once the page is ready, with its name for a screen reader", () => {
 		const html = page();
 		assert.match(tag(html, "home-study-input"), /aria-label="What do you want to study\?"/);
 		assert.match(tag(html, "home-study-input"), /placeholder="What do you want to study\?"/);
 		assert.ok(!page({ ready: false }).includes("home-study"));
-		assert.ok(!page({ spaces: [] }).includes("home-study"));
 	});
 });
 

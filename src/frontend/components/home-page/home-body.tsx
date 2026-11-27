@@ -48,8 +48,8 @@ interface HomeBodyProps {
 	onOpenSpace: (spaceId: string) => void;
 	/** Starts a lesson on one topic of a space. */
 	onStudyTopic: (spaceId: string, topicId: string) => void;
-	/** Starts a lesson on a typed topic in one space. */
-	onStudyTyped: (spaceId: string, title: string) => void;
+	/** Starts a lesson on a typed topic in one space, or in none while there is no space. */
+	onStudyTyped: (spaceId: string | null, title: string) => void;
 }
 
 /**
@@ -57,7 +57,8 @@ interface HomeBodyProps {
  * down, each part lighter than the one before: the app's name and the days
  * studied, the card with the deadline or outline picked in the week (the
  * next thing to do until one is picked, or ticked done on the card; never an outline), the week with Later, the lessons left unfinished and the topics to work on next, then the spaces. With no
- * space yet, the spaces card alone, with the key for the first.
+ * space yet, the study line, the spaces card with the key for the first,
+ * and the lessons left unfinished.
  */
 export function HomeBody(p: HomeBodyProps) {
 	// A pick that leaves the lists falls back to the next thing to do.
@@ -80,30 +81,33 @@ export function HomeBody(p: HomeBodyProps) {
 	const color = (d: OpenDeadline) => space(d.spaceId)?.color;
 	const unfinished = useMemo(() => unfinishedAcross(p.spaces, p.spacesProgress, p.noSpaceProgress), [p.spaces, p.spacesProgress, p.noSpaceProgress]);
 	const topics = useMemo(() => topicsToWorkOn(p.spaces, p.spacesProgress), [p.spaces, p.spacesProgress]);
-	const head = p.ready && p.nowMs !== null && p.spaces.length > 0 ? p.nowMs : null;
+	const head = p.ready && p.nowMs !== null ? p.nowMs : null;
 	return (
 		<div className="@container/page lh-page flex flex-col gap-(--lh-head-gap) pt-(--lh-page-top) pb-(--lh-page-end)">
 			<header className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
 				<h1 data-testid="today-title" className="lh-page-title">
 					godspeed
 				</h1>
-				{head !== null && <StudiedLine progress={p.spacesProgress} noSpace={p.noSpaceProgress} nowMs={head} />}
+				{head !== null && p.spaces.length > 0 && <StudiedLine progress={p.spacesProgress} noSpace={p.noSpaceProgress} nowMs={head} />}
 				{head !== null && <StudyLine spaces={p.spaces} busyOn={p.busyOn} onStudy={p.onStudyTyped} />}
 			</header>
 			{!p.ready || p.nowMs === null ? (
 				<LoadingBox data-testid="home-loading" className="h-[320px] bg-panel" />
 			) : p.spaces.length === 0 ? (
-				<Pane className="lh-card">
-					<div className="lh-card-head">
-						<h2 className="lh-card-title">Your spaces</h2>
-						<button type="button" data-testid="today-add-space" onClick={p.onAddSpace} className="lh-btn lh-btn-main">
-							Add a space
-						</button>
-					</div>
-					<p data-testid="today-empty" className="text-item text-ink-2">
-						None yet. A space holds one subject&apos;s files, deadlines and lessons.
-					</p>
-				</Pane>
+				<div className={cn("flex flex-col gap-(--lh-gap)", waited && "lh-set")}>
+					<Pane className="lh-card">
+						<div className="lh-card-head">
+							<h2 className="lh-card-title">Your spaces</h2>
+							<button type="button" data-testid="today-add-space" onClick={p.onAddSpace} className="lh-btn lh-btn-main">
+								Add a space
+							</button>
+						</div>
+						<p data-testid="today-empty" className="text-item text-ink-2">
+							None yet. A space holds one subject&apos;s files, deadlines and lessons.
+						</p>
+					</Pane>
+					<HomeNext unfinished={unfinished} topics={topics} busyOn={p.busyOn} onOpenSpace={p.onOpenSpace} onStudyTopic={p.onStudyTopic} />
+				</div>
 			) : (
 				<>
 					{/* Wide, the spaces take a column beside the card and the week and end level with them; the blocks under run the page's width. */}

@@ -67,8 +67,8 @@ describe("the + list", () => {
 		assert.equal(hasLessonsWithNoSpace([{ spaceId: "c21" }, {}]), true);
 	});
 	it("its name says what the list offers", () => {
-		assert.equal(plusName(false), "Add a space");
-		assert.equal(plusName(true), "Add a space or reopen a closed one");
+		assert.equal(plusName(false), "Study something new or add a space");
+		assert.equal(plusName(true), "Study something new, add a space or reopen a closed one");
 	});
 });
 
