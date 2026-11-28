@@ -1,5 +1,6 @@
 //! Page state, with no look in it.
 
+pub(crate) mod activity;
 pub(crate) mod home;
 
 use gpui_kit::SharedString;

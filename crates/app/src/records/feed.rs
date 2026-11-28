@@ -25,12 +25,14 @@ pub(crate) struct Snapshot {
 	pub(crate) deadlines: Read<Deadlines>,
 	/// Each open space's progress, by space id.
 	pub(crate) progress: HashMap<SharedString, Read<SpaceProgress>>,
+	/// The teacher's name, as the learner set it.
+	pub(crate) teacher: Read<SharedString>,
 }
 
 impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
-		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new() }
+		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), teacher: Read::Waiting { since } }
 	}
 }
 
@@ -40,6 +42,7 @@ pub(crate) struct Feed {
 	data: Snapshot,
 	reading_spaces: Task<()>,
 	reading_deadlines: Task<()>,
+	reading_teacher: Task<()>,
 	reading_progress: HashMap<SharedString, Task<()>>,
 	_changes: Task<()>,
 }
@@ -50,6 +53,7 @@ impl Feed {
 		let mut feed = Feed::holding(Some(app), Snapshot::waiting(cx.background_executor().now()), _changes);
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
+		feed.read_teacher(cx);
 		feed
 	}
 
@@ -60,7 +64,7 @@ impl Feed {
 	}
 
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
-		Feed { app, data, reading_spaces: Task::ready(()), reading_deadlines: Task::ready(()), reading_progress: HashMap::new(), _changes: changes }
+		Feed { app, data, reading_spaces: Task::ready(()), reading_deadlines: Task::ready(()), reading_teacher: Task::ready(()), reading_progress: HashMap::new(), _changes: changes }
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
@@ -93,9 +97,15 @@ impl Feed {
 	fn changed(&mut self, kind: EventKind, cx: &mut Context<Self>) {
 		match kind {
 			// A new list of spaces reads their progress again when it lands.
-			EventKind::SpacesChanged | EventKind::RecordChanged => {
+			EventKind::SpacesChanged => {
 				self.read_spaces(cx);
 				self.read_deadlines(cx);
+			}
+			// The settings are a record too.
+			EventKind::RecordChanged => {
+				self.read_spaces(cx);
+				self.read_deadlines(cx);
+				self.read_teacher(cx);
 			}
 			_ => self.read_progress(cx),
 		}
@@ -117,6 +127,15 @@ impl Feed {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_deadlines = bridge::read(cx, "deadlines", move || Deadlines::from_open(&gs_services::spaces::list_open_deadlines(&app)), |feed, read, cx| {
 			feed.data.deadlines = read.map_or_else(Read::Failed, Read::Ready);
+			cx.notify();
+		});
+	}
+
+	/// The services give the usual name when the settings cannot be read.
+	fn read_teacher(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.reading_teacher = bridge::read(cx, "teacher", move || SharedString::from(gs_services::app::teacher_name(&app)), |feed, read, cx| {
+			feed.data.teacher = read.map_or_else(Read::Failed, Read::Ready);
 			cx.notify();
 		});
 	}
@@ -213,5 +232,7 @@ mod tests {
 		let feed = cx.new(|cx| Feed::new(app, cx));
 		cx.condition(&feed, |feed, _| feed.data().progress.len() == 2 && feed.data().progress.values().all(|read| read.ready().is_some())).await;
 		cx.condition(&feed, |feed, _| feed.data().deadlines.ready().is_some_and(|deadlines| deadlines.open.is_empty())).await;
+		// A learner who never named the teacher has the usual name.
+		cx.condition(&feed, |feed, _| feed.data().teacher.ready().is_some_and(|name| name == "Teacher")).await;
 	}
 }

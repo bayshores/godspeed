@@ -1,183 +1,168 @@
-//! Quiet's frame: the sidebar on the window's own tone, and the content panel with its head,
-//! inset from the window's other edges. At a narrow window the sidebar is hidden.
+//! Quiet's frame: the sidebar on the window's own tone, the content panel with its head inset from
+//! the window's other edges, and Activity as a second inset panel beside it, or in the page's
+//! place where the page would keep too little. At a narrow window the sidebar is hidden, and the
+//! head's sidebar key slides it in over the page, which dims.
+
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px};
 
-use crate::frame::{Frame, go_to};
+use super::sidebar::sidebar;
+use crate::frame::{Frame, act, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
+use crate::kit::marks::{dot, square};
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{activity, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
+use crate::motion::moment::Moment;
+use crate::motion::{self, Travel, fill};
 use crate::pages::{Place, SpacePage};
+use crate::pages::activity::ActivityRoom;
 use crate::records::spaces::Space;
 
-/// The sidebar's top row, where the Mac's window buttons sit.
-const BUTTONS_ROW: f32 = 44.;
 /// The head's room on its left for the window buttons, when the sidebar is hidden and the head is
 /// the window's top.
 const BUTTONS_ROOM: f32 = 78.;
-/// The app menu's rows, each leading to its own place.
-const MENU: [&str; 5] = ["Settings", "Search lessons", "Keyboard shortcuts", "Release notes", "Report a bug"];
 
 #[cfg(target_os = "macos")]
 pub(in crate::look) fn traffic_lights() -> gpui_kit::Point<Pixels> {
 	gpui_kit::point(px(16.), px(16.))
 }
 
+/// The page's width without Activity: the window less the docked sidebar and the inset at the
+/// right, and at the left too where no sidebar is docked.
+fn page_without_activity(window: Pixels, nav: Option<Pixels>, inset: Pixels) -> Pixels {
+	match nav {
+		Some(nav) => window - nav - inset,
+		None => window - inset * 2.,
+	}
+}
+
 pub(in crate::look) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let width = Width::of(window.viewport_size().width);
-	let tokens = &cx.look().tokens;
-	let nav = tokens.size.nav.at(width);
-	let inset = tokens.space.inset.at(width);
-	let sidebar = nav.map(|nav| sidebar(&parts, nav, window, cx));
+	let viewport = window.viewport_size().width;
+	let width = Width::of(viewport);
+	let (nav, inset, beside, over, dim) = {
+		let tokens = &cx.look().tokens;
+		(tokens.size.nav.at(width), tokens.space.inset.at(width), tokens.size.activity, tokens.size.nav_over, tokens.surface.dim)
+	};
+	let room = ActivityRoom::of(page_without_activity(viewport, nav, inset), beside, inset);
+	let (moves, slide) = (cx.look().moves.activity, cx.look().moves.slide);
+	// Read on every frame, so each value is at rest where it is and travels on its next change.
+	let open = parts.activity.is_open();
+	let (shown, slid, dimmed) = window.with_element_namespace("frame", |window| {
+		let share = |on: bool| if on { 1. } else { 0. };
+		let shown = motion::to("activity", share(open), moves.width, Travel::Place, window, cx);
+		(shown, motion::to("slide", share(parts.nav_out), slide, Travel::Place, window, cx), motion::to("dim", share(parts.nav_out), slide, Travel::Tone, window, cx))
+	});
+	let docked = nav.map(|nav| sidebar(&parts, nav, window, cx));
+	let overlay = (nav.is_none() && (slid > 0. || dimmed > 0.)).then(|| {
+		let shade = div().id("dim").absolute().inset_0().bg(dim.opacity(dimmed)).occlude().on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(false, cx))).test_support();
+		let side = div().absolute().top_0().bottom_0().left(-over * (1. - slid)).w(over).child(sidebar(&parts, over, window, cx));
+		[shade.into_any_element(), side.into_any_element()]
+	});
 	let head = head(&parts, width, nav.is_none(), window, cx);
-	let page = div().id(reg("page")).flex_1().min_h_0().child(parts.page).test_support();
-	let panel = v_flex().id(reg("panel")).size_full().min_w_0().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(head).child(page).test_support();
+	let content = activity::content(&parts.frame, &parts.teacher, room.hides(), window, cx);
+	let page = div().id(reg("page")).size_full().child(parts.page).test_support().into_any_element();
+	let (area, column) = match room {
+		ActivityRoom::TakesPage => (swap(page, content, open, parts.activity_changed, window, cx), None),
+		ActivityRoom::Beside { .. } => {
+			// The contents fade in as it opens; closing, they go with its width.
+			let contents = match parts.activity_changed {
+				Some(changed) if open => moves.from + (1. - moves.from) * changed.at(moves.contents, moves.after, Travel::Tone, window, cx),
+				_ => 1.,
+			};
+			(page, (shown > 0.).then(|| docked_activity(content, shown, inset, contents, cx)))
+		}
+	};
+	let tokens = &cx.look().tokens;
+	let panel = v_flex().id(reg("panel")).size_full().min_w_0().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(head).child(div().flex_1().min_h_0().child(area)).test_support();
 	let left = if nav.is_some() { px(0.) } else { inset };
 	h_flex()
+		.relative()
 		.size_full()
 		.bg(tokens.surface.frame)
-		.children(sidebar)
+		.children(docked)
 		.child(div().flex_1().min_w_0().h_full().pt(inset).pr(inset).pb(inset).pl(left).child(panel))
+		.children(column)
+		.children(overlay.into_iter().flatten())
 		.into_any_element()
 }
 
-/// A row of the sidebar, picked while it is the place you are.
-fn nav_row(thing: &str, picked: bool, cx: &App) -> Key {
+/// Activity docked at the right as a second panel, with the `shown` share of its width and of the
+/// inset at its right, its contents at their full width and clipped while it opens or closes.
+fn docked_activity(content: AnyElement, shown: f32, inset: Pixels, contents: f32, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl("nav", thing), KeyKind::Nav).selected(picked).h(tokens.size.nav_row).min_w_0().px(px(8.)).gap(px(8.))
+	let full = tokens.size.activity;
+	let panel = div().id(reg("activity")).size_full().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(div().w(full).h_full().opacity(contents).child(content)).test_support();
+	div().flex_none().w((full + inset) * shown).h_full().pt(inset).pr(inset * shown).pb(inset).child(panel).into_any_element()
 }
 
-/// The words of a sidebar row: text-1 while picked, text-2 at rest.
-fn nav_words(text: impl Into<SharedString>, thing: &str, picked: bool, cx: &App) -> Words {
-	let tokens = &cx.look().tokens;
-	Words::new(text, Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("nav", thing)
+/// Activity in the page's area: the page fades out, then Activity fades in, and back on close.
+fn swap(page: AnyElement, content: AnyElement, open: bool, changed: Option<Moment>, window: &mut Window, cx: &App) -> AnyElement {
+	let moves = cx.look().moves.activity;
+	let activity = div().id(reg("activity")).size_full().child(content).test_support().into_any_element();
+	let (going, coming) = if open { (page, activity) } else { (activity, page) };
+	let Some(changed) = changed else { return coming };
+	let out = changed.at(moves.out, Duration::ZERO, Travel::Tone, window, cx);
+	if out < 1. {
+		return div().size_full().opacity(1. - out).child(going).into_any_element();
+	}
+	let into = changed.at(moves.into, moves.out.length, Travel::Tone, window, cx);
+	div().size_full().opacity(into).child(coming).into_any_element()
 }
 
-fn sidebar(parts: &FrameParts, width: Pixels, window: &Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let place_row = |thing: &str, words: &'static str, icon: IconName, place: Place| {
-		let picked = parts.place == place;
-		let colour = if picked { tokens.text.one } else { tokens.text.two };
-		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(colour)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
+/// Where you are, along the panel's top. With the sidebar hidden it starts after the window
+/// buttons with the key that slides the sidebar in, and ends with the teacher's dot.
+fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let content = {
+		let tokens = &cx.look().tokens;
+		match &parts.head {
+			Head::Home { long, short } => Words::new(if width == Width::Narrow { short.clone() } else { long.clone() }, Role::Body, tokens.text.two).named("head", "where").into_any_element(),
+			Head::Lesson { title } | Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
+			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
+		}
 	};
-	let add = nav_row("add-space", false, cx)
-		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tokens.text.three))
-		.child(Words::new("Add a space", Role::Ui, tokens.text.three).named("nav", "add-space"))
-		.on_click(go_to(&parts.frame, Place::Outside("New space"), window));
-	let app_row = h_flex()
-		.h(px(36.))
-		.flex_none()
-		.justify_between()
-		.child(app_menu(&parts.frame, cx))
-		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).on_click(go_to(&parts.frame, Place::Outside("Search"), window)));
-	v_flex()
-		.id(reg("nav"))
-		.w(width)
-		.h_full()
-		.flex_none()
-		.px(px(8.))
-		.bg(tokens.surface.side)
-		.child(div().h(px(BUTTONS_ROW)).flex_none())
-		.child(app_row)
-		.child(div().h(px(12.)).flex_none())
-		.child(place_row("home", "Home", IconName::House, Place::Home))
-		.child(place_row("ask", "Ask", IconName::MessageCircle, Place::Ask))
-		.child(div().h(px(20.)).flex_none())
-		.children(parts.spaces.iter().map(|space| space_row(parts, space, window, cx)))
-		.child(add)
-		.test_support()
-		.into_any_element()
-}
-
-fn space_row(parts: &FrameParts, space: &Space, window: &Window, cx: &App) -> AnyElement {
-	let thing = format!("space-{}", space.id);
-	let picked = matches!(&parts.place, Place::Space { id, .. } if *id == space.id);
-	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
-	nav_row(&thing, picked, cx)
-		.child(square(space.colour, cx))
-		.child(nav_words(space.name.clone(), &thing, picked, cx).cut())
-		.on_click(go_to(&parts.frame, progress, window))
-		.into_any_element()
-}
-
-/// "godspeed" with its chevron, which opens the app menu.
-fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let trigger = Key::new(ctl("nav", "app"), KeyKind::Nav)
-		.h(tokens.size.bar_key)
-		.px(px(8.))
-		.gap(px(4.))
-		.child(Words::new("godspeed", Role::Body, tokens.text.one).named("nav", "app"))
-		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
-	let frame = frame.clone();
-	Popover::new("app-menu")
-		.trigger(trigger)
-		.w(px(220.))
-		.p(px(4.))
-		.content(move |_, _, cx| {
-			let popover = cx.entity();
-			let rows = MENU.map(|name| {
-				let (frame, popover) = (frame.clone(), popover.clone());
-				let thing = name.to_lowercase().replace(' ', "-");
-				let tokens = &cx.look().tokens;
-				Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing)).on_click(move |_, window, cx| {
-					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
-					frame.update(cx, |frame, cx| frame.go(Place::Outside(name), cx));
-				})
-			});
-			v_flex().children(rows)
-		})
-		.into_any_element()
-}
-
-/// Where you are, along the panel's top.
-fn head(parts: &FrameParts, width: Width, buttons: bool, window: &Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let content = match &parts.head {
-		Head::Home { long, short } => Words::new(if width == Width::Narrow { short.clone() } else { long.clone() }, Role::Body, tokens.text.two).named("head", "where").into_any_element(),
-		Head::Lesson { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
-		Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
-		Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
-	};
+	let sidebar_key = narrow.then(|| keys::icon("head", "sidebar", IconName::PanelLeft, "Sidebar", cx).selected(parts.nav_out).on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(true, cx))));
+	let teacher = narrow.then(|| {
+		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
+		key.child(dot(tokens.text.three)).on_click(act(&parts.frame, window, Frame::toggle_activity))
+	});
 	h_flex()
 		.id(reg("head"))
 		.h(tokens.size.head)
 		.flex_none()
 		.min_w_0()
-		.pl(if buttons { px(BUTTONS_ROOM) } else { px(16.) })
+		.gap(px(8.))
+		.pl(if narrow { px(BUTTONS_ROOM) } else { px(16.) })
 		.pr(px(8.))
-		.child(content)
+		.children(sidebar_key)
+		.child(h_flex().flex_1().min_w_0().child(content))
+		.children(teacher)
 		.test_support()
 		.into_any_element()
 }
 
-/// A space's square and name, its four tabs, and at the right the Edit space key.
-fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &Window, cx: &App) -> AnyElement {
+/// A space's square and name, its four tabs under one sliding fill, and at the right the Edit
+/// space key.
+fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let tabs = SpacePage::ALL.map(|tab| {
 		let thing = format!("tab-{}", tab.name().to_lowercase());
 		let picked = tab == page;
 		let words = Words::new(tab.name(), Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
 		let place = Place::Space { id: space.id.clone(), page: tab };
-		Key::new(ctl("head", &thing), KeyKind::Flat).selected(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
+		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
 	});
 	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.colour, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
 	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).on_click(go_to(frame, Place::Outside("Edit space"), window));
-	h_flex()
-		.flex_1()
-		.min_w_0()
-		.gap(px(16.))
-		.child(name)
-		.child(h_flex().flex_none().gap(px(2.)).children(tabs))
-		.child(div().flex_1())
-		.child(edit)
-		.into_any_element()
+	let tone = tokens.surface.selected;
+	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
+	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);
+	h_flex().flex_1().min_w_0().gap(px(16.)).child(name).child(tabs).child(div().flex_1()).child(edit).into_any_element()
 }

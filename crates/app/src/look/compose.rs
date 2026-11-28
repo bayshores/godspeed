@@ -3,10 +3,12 @@
 
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
 
-use crate::records::spaces::Space;
 use crate::frame::Frame;
-use crate::pages::{Place, SpacePage};
+use crate::motion::moment::Moment;
+use crate::pages::activity::ActivityState;
 use crate::pages::home::HomeModel;
+use crate::pages::{Place, SpacePage};
+use crate::records::spaces::Space;
 
 /// The four widths every look uses, read from the window for the frame and from the page's own
 /// room for a page.
@@ -76,6 +78,13 @@ pub(crate) struct FrameParts {
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
+	/// The teacher's name, for its key and Activity.
+	pub(crate) teacher: SharedString,
+	pub(crate) activity: ActivityState,
+	/// When Activity last opened or closed; none if it never has.
+	pub(crate) activity_changed: Option<Moment>,
+	/// The navigation is slid in over a narrow page.
+	pub(crate) nav_out: bool,
 }
 
 pub(crate) trait Compose: Sync {

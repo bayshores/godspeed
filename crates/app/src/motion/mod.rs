@@ -2,6 +2,7 @@
 //! transitions and springs, or a `Moment`, and keeps the reduced-motion rule in one place: a place,
 //! size or offset is at its end at once, and a tone (an opacity or a colour) still fades, briefly.
 
+pub(crate) mod fill;
 pub(crate) mod moment;
 
 use std::rc::Rc;

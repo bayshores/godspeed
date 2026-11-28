@@ -37,6 +37,8 @@ pub(crate) struct Surfaces {
 	pub(crate) overlay: Hsla,
 	/// The blocks that stand where a part of a page will be while its read is out.
 	pub(crate) placeholder: Hsla,
+	/// Behind the navigation sliding in over a narrow page.
+	pub(crate) dim: Hsla,
 }
 
 pub(crate) struct TextTiers {
@@ -94,6 +96,10 @@ pub(crate) struct Spacing {
 pub(crate) struct Sizes {
 	/// The navigation column's width; nothing at a width where it is hidden.
 	pub(crate) nav: ByWidth<Option<Pixels>>,
+	/// The navigation's width when it slides in over a narrow page.
+	pub(crate) nav_over: Pixels,
+	/// Activity docked beside the page.
+	pub(crate) activity: Pixels,
 	pub(crate) nav_row: Pixels,
 	/// The page head along the panel's top.
 	pub(crate) head: Pixels,

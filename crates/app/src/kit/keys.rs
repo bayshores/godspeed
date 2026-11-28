@@ -1,7 +1,8 @@
 //! Keys. A key is flat (a row, a tab or an icon key, with no fill at rest) or plain (an ordinary
 //! key with words, on a fill of its own). Under the pointer its fill fades in with the look's hover
 //! move; held down it steps to its pressed tone while its content sinks 1 pt, and both come back
-//! with the look's press move. A picked key has its picked fill instead.
+//! with the look's press move. A picked key has its picked fill instead, unless a sliding fill behind
+//! its list draws it.
 
 use std::rc::Rc;
 
@@ -41,6 +42,8 @@ pub(crate) struct Key {
 	id: ElementId,
 	kind: KeyKind,
 	picked: bool,
+	/// Its picked fill is the sliding one behind its list, so its own stays clear while picked.
+	slid: bool,
 	base: Div,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
@@ -49,7 +52,14 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, base: div().flex().items_center().flex_none().cursor_pointer(), on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), on_click: None, tip: None }
+	}
+
+	/// Picked as `picked`, with its picked fill drawn by the sliding fill behind its list.
+	pub(crate) fn slid(mut self, picked: bool) -> Key {
+		self.picked = picked;
+		self.slid = true;
+		self
 	}
 
 	pub(crate) fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Key {
@@ -102,6 +112,7 @@ impl RenderOnce for Key {
 			// A spring may pass its end; the content never rises above its place.
 			let sink = motion::pressed(held, &press, window, cx).clamp(0., 1.);
 			let (target, mv) = match (self.picked, over) {
+				(true, _) if self.slid => (tones.rest, hover.leave),
 				(true, _) => (picked, hover.enter),
 				(false, true) => (tones.hover, hover.enter),
 				(false, false) => (tones.rest, hover.leave),

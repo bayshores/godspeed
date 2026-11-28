@@ -15,6 +15,11 @@ pub(crate) struct Moves {
 	pub(crate) placeholder: Pulse,
 	/// A countdown's changed digits.
 	pub(crate) roll: Roll,
+	/// The picked row's or tab's fill, sliding to the next pick.
+	pub(crate) fill: Move,
+	/// The navigation sliding in over a narrow page, and the dim behind it.
+	pub(crate) slide: Move,
+	pub(crate) activity: ActivityMoves,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,4 +97,17 @@ pub(crate) struct Roll {
 	pub(crate) step: Move,
 	/// How far a digit travels up and out.
 	pub(crate) travel: Pixels,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ActivityMoves {
+	/// Its width, while the page beside it narrows or widens in step.
+	pub(crate) width: Move,
+	/// Its contents fading in from `from`, `after` it begins to open.
+	pub(crate) contents: Move,
+	pub(crate) after: Duration,
+	pub(crate) from: f32,
+	/// Where it takes the page's area: the one going fades out, then the one coming fades in.
+	pub(crate) out: Move,
+	pub(crate) into: Move,
 }

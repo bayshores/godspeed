@@ -1,0 +1,153 @@
+//! Quiet's sidebar, on the window's own tone: the row for the Mac's window buttons, the app row
+//! with its menu and the magnifier, the places and the open spaces under one sliding fill for the
+//! picked one, and the teacher's row pinned at the foot, which opens and closes Activity.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+
+use crate::frame::{Frame, act, go_to};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::marks::{dot, square};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::compose::FrameParts;
+use crate::motion::fill;
+use crate::pages::{Place, SpacePage};
+use crate::records::spaces::Space;
+
+/// The sidebar's top row, where the Mac's window buttons sit.
+const BUTTONS_ROW: f32 = 44.;
+const TEACHER_ROW: f32 = 44.;
+/// The app menu's rows, each leading to its own place.
+const MENU: [&str; 5] = ["Settings", "Search lessons", "Keyboard shortcuts", "Release notes", "Report a bug"];
+/// The rows under the sliding fill before the spaces: Home, Ask and the room between.
+const ROWS_BEFORE_SPACES: usize = 3;
+
+/// A row of the sidebar, picked while it is the place you are.
+fn nav_row(thing: &str, picked: bool, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl("nav", thing), KeyKind::Nav).slid(picked).h(tokens.size.nav_row).min_w_0().px(px(8.)).gap(px(8.))
+}
+
+/// The words of a sidebar row: text-1 while picked, text-2 at rest.
+fn nav_words(text: impl Into<SharedString>, thing: &str, picked: bool, cx: &App) -> Words {
+	let tokens = &cx.look().tokens;
+	Words::new(text, Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("nav", thing)
+}
+
+pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let app_row = h_flex()
+		.h(px(36.))
+		.flex_none()
+		.justify_between()
+		.child(app_menu(&parts.frame, cx))
+		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).on_click(go_to(&parts.frame, Place::Outside("Search"), window)));
+	let rows = rows(parts, window, cx);
+	let tokens = &cx.look().tokens;
+	v_flex()
+		.id(reg("nav"))
+		.w(width)
+		.h_full()
+		.flex_none()
+		.px(px(8.))
+		.pb(px(8.))
+		.bg(tokens.surface.side)
+		.child(div().h(px(BUTTONS_ROW)).flex_none())
+		.child(app_row)
+		.child(div().h(px(12.)).flex_none())
+		.child(rows)
+		.child(div().flex_1())
+		.child(teacher_row(parts, window, cx))
+		.test_support()
+		.into_any_element()
+}
+
+/// Home, Ask, the open spaces and "Add a space", with the picked one's fill sliding between them.
+fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	let place_row = |thing: &str, words: &'static str, icon: IconName, place: Place, cx: &App| {
+		let picked = parts.place == place;
+		let colour = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
+		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(colour)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
+	};
+	let three = cx.look().tokens.text.three;
+	let add = nav_row("add-space", false, cx)
+		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(three))
+		.child(Words::new("Add a space", Role::Ui, three).named("nav", "add-space"))
+		.on_click(go_to(&parts.frame, Place::Outside("New space"), window));
+	let list = v_flex()
+		.child(place_row("home", "Home", IconName::House, Place::Home, cx))
+		.child(place_row("ask", "Ask", IconName::MessageCircle, Place::Ask, cx))
+		.child(div().h(px(20.)).flex_none())
+		.children(parts.spaces.iter().map(|space| space_row(parts, space, window, cx)))
+		.child(add);
+	let picked = match &parts.place {
+		Place::Home => Some(0),
+		Place::Ask => Some(1),
+		Place::Space { id, .. } => parts.spaces.iter().position(|space| &space.id == id).map(|at| ROWS_BEFORE_SPACES + at),
+		Place::Lesson | Place::Outside(_) => None,
+	};
+	let tone = cx.look().tokens.surface.nav_selected;
+	fill::sliding("nav", list, picked, tone, window, cx)
+}
+
+fn space_row(parts: &FrameParts, space: &Space, window: &Window, cx: &App) -> AnyElement {
+	let thing = format!("space-{}", space.id);
+	let picked = matches!(&parts.place, Place::Space { id, .. } if *id == space.id);
+	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
+	nav_row(&thing, picked, cx)
+		.child(square(space.colour, cx))
+		.child(nav_words(space.name.clone(), &thing, picked, cx).cut())
+		.on_click(go_to(&parts.frame, progress, window))
+		.into_any_element()
+}
+
+/// The teacher's status dot and name, and the panel icon: one key that opens and closes Activity.
+/// While the teacher does nothing, its dot is still and no words follow its name.
+fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl("nav", "teacher"), KeyKind::Nav)
+		.h(px(TEACHER_ROW))
+		.min_w_0()
+		.px(px(8.))
+		.gap(px(8.))
+		.child(dot(tokens.text.three))
+		.child(Words::new(parts.teacher.clone(), Role::Ui, tokens.text.two).named("nav", "teacher").cut())
+		.child(div().flex_1())
+		.child(Icon::new(IconName::PanelRight).size(px(16.)).text_color(tokens.text.three))
+		.on_click(act(&parts.frame, window, Frame::toggle_activity))
+		.into_any_element()
+}
+
+/// "godspeed" with its chevron, which opens the app menu.
+fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let trigger = Key::new(ctl("nav", "app"), KeyKind::Nav)
+		.h(tokens.size.bar_key)
+		.px(px(8.))
+		.gap(px(4.))
+		.child(Words::new("godspeed", Role::Body, tokens.text.one).named("nav", "app"))
+		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
+	let frame = frame.clone();
+	Popover::new("app-menu")
+		.trigger(trigger)
+		.w(px(220.))
+		.p(px(4.))
+		.content(move |_, _, cx| {
+			let popover = cx.entity();
+			let rows = MENU.map(|name| {
+				let (frame, popover) = (frame.clone(), popover.clone());
+				let thing = name.to_lowercase().replace(' ', "-");
+				let tokens = &cx.look().tokens;
+				Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing)).on_click(move |_, window, cx| {
+					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
+					frame.update(cx, |frame, cx| frame.go(Place::Outside(name), cx));
+				})
+			});
+			v_flex().children(rows)
+		})
+		.into_any_element()
+}

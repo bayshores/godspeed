@@ -1,15 +1,16 @@
 //! The trial's layout check: each look's frames, drawn off screen by the Mac's text system in four
 //! windows whose pages land in the four width classes, with the rules of `rules` checked on each
-//! frame. The 1500 wide frames are kept as pictures in the tests' temporary folder. Rule 7, every
-//! place reached from a control, is walked once in Quiet.
+//! frame. The 1500 wide frames are kept as pictures in the tests' temporary folder, and with
+//! Activity open every width's. Rule 7, every place reached from a control, is walked in `reach`.
 
+mod reach;
 mod rules;
 mod views;
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, Pixels, Size, px, size};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
 use gs_base::clock;
 
 use self::rules::Found;
@@ -18,6 +19,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::look::{self, ActiveLook as _, LookKind};
+use crate::pages::activity::ActivityRoom;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
@@ -36,6 +38,8 @@ enum Shows {
 	/// A space's Files tab, which the trial leaves out.
 	SpaceFiles,
 	Ask,
+	/// Home with data, and Activity opened by the teacher's key.
+	HomeActivity,
 }
 
 impl Shows {
@@ -44,13 +48,13 @@ impl Shows {
 		match self {
 			Shows::HomeWaiting => Snapshot::waiting(now - Duration::from_secs(1)),
 			Shows::HomeFailed => views::failed(),
-			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask => views::with_data(clock::now_ms()),
+			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::HomeActivity => views::with_data(clock::now_ms()),
 		}
 	}
 
 	fn place(self) -> Place {
 		match self {
-			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed => Place::Home,
+			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed | Shows::HomeActivity => Place::Home,
 			Shows::SpaceFiles => Place::Space { id: "spc_prob".into(), page: SpacePage::Files },
 			Shows::Ask => Place::Ask,
 		}
@@ -63,12 +67,13 @@ impl Shows {
 			Shows::HomeFailed => "home-failed",
 			Shows::SpaceFiles => "space-files",
 			Shows::Ask => "ask",
+			Shows::HomeActivity => "home-activity",
 		}
 	}
 }
 
-/// The page area the frame leaves in a window of `window`: less the sidebar when it shows, and the
-/// inset on each side it is not.
+/// The page area the frame leaves in a window of `window` with Activity closed: less the sidebar
+/// when it shows, and the inset on each side it is not.
 fn predicted_page(window: Size<Pixels>, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
 	let class = Width::of(window.width);
@@ -99,14 +104,56 @@ fn open(kind: LookKind, width: f32, data: impl FnOnce(Instant) -> Snapshot, plac
 	(cx, window, frame)
 }
 
+/// Clicks `control` and lets every move it starts end: the test clock moves past the longest, and
+/// the frame is drawn twice, since a sliding fill is measured on one frame and drawn on the next.
+fn click_and_settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
+	cx.update_window(window, |_, window, cx| window.click(control, cx)).unwrap();
+	settle(cx, window);
+}
+
+fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(Duration::from_millis(500));
+	cx.update_window(window, |_, window, cx| {
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+}
+
+/// The teacher's key: its row in the sidebar, or its dot in the head where the sidebar is hidden.
+fn teacher_key(width: f32) -> ElementId {
+	if Width::of(px(width)) == Width::Narrow { ctl("head", "teacher") } else { ctl("nav", "teacher") }
+}
+
 fn check(kind: LookKind, shows: Shows) {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, _frame) = open(kind, width, |now| shows.data(now), shows.place());
-		let (found, viewport, predicted) = cx.update_window(window, |_, window, cx| (Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx))).unwrap();
-		let breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::room(&found, predicted, class)].concat();
+		let activity = matches!(shows, Shows::HomeActivity);
+		if activity {
+			click_and_settle(&mut cx, window, teacher_key(width));
+		} else {
+			settle(&mut cx, window);
+		}
+		let (found, viewport, without, beside, inset) = cx
+			.update_window(window, |_, window, cx| {
+				let tokens = &cx.look().tokens;
+				(Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx), tokens.size.activity, tokens.space.inset.at(class))
+			})
+			.unwrap();
+		let room = activity.then(|| ActivityRoom::of(without, beside, inset));
+		// With Activity beside, the page is what it leaves; where it takes the page, no page is drawn.
+		let page = match room {
+			None => Some((without, class)),
+			Some(ActivityRoom::Beside { page }) => Some((page, Width::of(page))),
+			Some(ActivityRoom::TakesPage) => None,
+		};
+		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, beside, without)].concat();
+		if let Some((predicted, class)) = page {
+			breaches.extend(rules::room(&found, predicted, class));
+		}
 		assert!(breaches.is_empty(), "{} {shows:?} in a window {width} by {HEIGHT}:\n{}", kind.name(), breaches.join("\n"));
-		if width == 1500. {
-			headless::picture(&mut cx, window, &format!("{}-{}", shows.picture(), kind.name().to_lowercase()));
+		if width == 1500. || activity {
+			headless::picture(&mut cx, window, &format!("{}-{width}-{}", shows.picture(), kind.name().to_lowercase()));
 		}
 	}
 }
@@ -137,6 +184,11 @@ fn quiet_ask() {
 }
 
 #[test]
+fn quiet_home_with_activity() {
+	check(LookKind::Quiet, Shows::HomeActivity);
+}
+
+#[test]
 fn tool_home() {
 	check(LookKind::Tool, Shows::HomeWithData);
 }
@@ -161,47 +213,9 @@ fn tool_ask() {
 	check(LookKind::Tool, Shows::Ask);
 }
 
-/// Rule 7: every place of the trial is reached from a control on screen, in Quiet at a medium
-/// window, where the sidebar shows. Each step clicks its controls in turn and lands at its place.
 #[test]
-fn every_place_is_reachable_in_quiet() {
-	let (mut cx, window, frame) = open(LookKind::Quiet, 1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	let space = |id: &str, page| Place::Space { id: id.into(), page };
-	let mut walk = vec![
-		(vec![ctl("nav", "ask")], Place::Ask),
-		(vec![ctl("nav", "home"), ctl("home", "starter")], Place::Lesson),
-		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
-		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
-		(vec![ctl("head", "tab-graph")], space("spc_span", SpacePage::Graph)),
-		(vec![ctl("head", "tab-progress")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "edit-space")], Place::Outside("Edit space")),
-		(vec![ctl("nav", "add-space")], Place::Outside("New space")),
-		(vec![ctl("nav", "search")], Place::Outside("Search")),
-		(vec![ctl("nav", "home"), ctl("home", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
-	];
-	for (thing, name) in [("settings", "Settings"), ("search-lessons", "Search lessons"), ("keyboard-shortcuts", "Keyboard shortcuts"), ("release-notes", "Release notes"), ("report-a-bug", "Report a bug")] {
-		walk.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], Place::Outside(name)));
-	}
-	for (clicks, place) in walk {
-		let at = cx
-			.update_window(window, |_, window, cx| {
-				for control in &clicks {
-					window.click(control.clone(), cx);
-					// The page change is ended at once, so the next control is on the new page.
-					frame.update(cx, |frame, _| frame.open_at(frame.place()));
-					window.render_frame(cx);
-				}
-				frame.read(cx).place()
-			})
-			.unwrap();
-		assert_eq!(at, place, "after clicking {clicks:?}");
-	}
-	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
-	// The picture waits for the menu's entry and the keys' fades and springs to end.
-	cx.background_executor.advance_clock(Duration::from_millis(400));
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	headless::picture(&mut cx, window, "app-menu-quiet");
+fn tool_home_with_activity() {
+	check(LookKind::Tool, Shows::HomeActivity);
 }
 
 #[test]

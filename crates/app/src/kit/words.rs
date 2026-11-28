@@ -31,12 +31,24 @@ pub(crate) struct Words {
 	colour: Hsla,
 	/// `<page>:<thing>` for its test id.
 	name: Option<String>,
-	cut: bool,
+	fit: Fit,
+}
+
+/// How a line meets the end of its room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fit {
+	/// One line as wide as its text, so a line too long for its row shows past the row's edge in
+	/// the layout check instead of hiding.
+	Own,
+	/// One line, cut with an ellipsis where the room ends.
+	Cut,
+	/// As many lines as the room needs, as wide as its parent.
+	Wraps,
 }
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, colour: Hsla) -> Words {
-		Words { text: text.into(), role, colour, name: None, cut: false }
+		Words { text: text.into(), role, colour, name: None, fit: Fit::Own }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -46,7 +58,13 @@ impl Words {
 
 	/// Cut with an ellipsis where the room ends, instead of taking its own width.
 	pub(crate) fn cut(mut self) -> Words {
-		self.cut = true;
+		self.fit = Fit::Cut;
+		self
+	}
+
+	/// Wrapped onto as many lines as its parent's width needs.
+	pub(crate) fn wraps(mut self) -> Words {
+		self.fit = Fit::Wraps;
 		self
 	}
 }
@@ -55,11 +73,13 @@ impl RenderOnce for Words {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
-		let line = div().font_family(tokens.fonts.ui).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour).whitespace_nowrap();
-		// One line takes its text's own width, so a line too long for its row shows past the row's
-		// edge in the layout check instead of hiding.
-		let line = if self.cut { line.min_w_0().overflow_hidden().text_ellipsis() } else { line.flex_none() };
-		let kind = if self.cut { "cut" } else { "txt" };
+		let line = div().font_family(tokens.fonts.ui).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour);
+		let line = match self.fit {
+			Fit::Own => line.whitespace_nowrap().flex_none(),
+			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),
+			Fit::Wraps => line.whitespace_normal().w_full(),
+		};
+		let kind = if self.fit == Fit::Cut { "cut" } else { "txt" };
 		let element: AnyElement = match self.name {
 			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(self.text).test_support().into_any_element(),
 			None => line.child(self.text).into_any_element(),

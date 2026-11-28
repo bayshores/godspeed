@@ -12,6 +12,9 @@ use crate::records::feed::Snapshot;
 use crate::records::progress::SpaceProgress;
 use crate::records::spaces::Space;
 
+/// The name the owner gave the teacher.
+const TEACHER: &str = "Quigley";
+
 /// Home with data: three spaces (one with a name too long for its row, one with no files on a
 /// path, one whose progress failed), a late deadline, one due today, one stopped yesterday, and
 /// one with no day.
@@ -45,13 +48,14 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		.into_iter()
 		.map(|(id, read)| (id.into(), read))
 		.collect(),
+		teacher: Read::Ready(TEACHER.into()),
 	}
 }
 
 /// The spaces and the deadlines could not be read.
 pub(crate) fn failed() -> Snapshot {
 	let why = || "the folder could not be read".to_owned();
-	Snapshot { spaces: Read::Failed(why()), deadlines: Read::Failed(why()), progress: Default::default() }
+	Snapshot { spaces: Read::Failed(why()), deadlines: Read::Failed(why()), progress: Default::default(), teacher: Read::Ready(TEACHER.into()) }
 }
 
 /// Every record above is one the services could send.

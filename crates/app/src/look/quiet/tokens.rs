@@ -1,9 +1,11 @@
 //! Quiet's values, from its design file's token and motion tables: true greys with no hue, one tone
 //! step between the window and the panel instead of a line.
 
+use std::time::Duration;
+
 use gpui_kit::{BoxShadow, FontWeight, point, px, rgba};
 
-use crate::look::moves::{Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll, SpringSpec};
+use crate::look::moves::{ActivityMoves, Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll, SpringSpec};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -16,6 +18,7 @@ pub(crate) fn tokens() -> Tokens {
 			selected: hex(0x292929),
 			overlay: hex(0x222222),
 			placeholder: hex(0x1e1e1e),
+			dim: hex(0x050505).opacity(0.6),
 		},
 		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393) },
 		status: Status { wrong: hex(0xec7b74) },
@@ -34,6 +37,8 @@ pub(crate) fn tokens() -> Tokens {
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
+			nav_over: px(240.),
+			activity: px(360.),
 			nav_row: px(32.),
 			head: px(44.),
 			starter_row: px(40.),
@@ -55,11 +60,23 @@ pub(crate) fn tokens() -> Tokens {
 pub(crate) fn moves() -> Moves {
 	let out = Curve::Bezier(0.22, 1., 0.36, 1.);
 	let leave = Curve::Bezier(0.4, 0., 1., 1.);
+	// The design's move curve, for things that travel across the window.
+	let across = Curve::Bezier(0.65, 0., 0.35, 1.);
 	Moves {
 		hover: Hover { enter: Move::ms(80, out), leave: Move::ms(120, leave) },
 		press: Press { down: Move::ms(60, out), back: Back::Spring(SpringSpec { stiffness: 700., damping: 38., mass: 1. }) },
 		page: PageChange { leave: Move::ms(80, leave), enter: Move::ms(140, out), rise: px(6.) },
-		placeholder: Pulse { period: std::time::Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(120, out) },
+		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(120, out) },
 		roll: Roll { step: Move::ms(220, out), travel: px(8.) },
+		fill: Move::ms(180, across),
+		slide: Move::ms(220, across),
+		activity: ActivityMoves {
+			width: Move::ms(240, across),
+			contents: Move::ms(120, out),
+			after: Duration::from_millis(80),
+			from: 0.,
+			out: Move::ms(100, leave),
+			into: Move::ms(160, out),
+		},
 	}
 }

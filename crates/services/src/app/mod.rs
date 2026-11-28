@@ -43,6 +43,7 @@ pub mod window_page;
 mod whats_new;
 
 pub use settings_put::{patch_settings_section, put_settings_section};
+pub use settings_record::teacher_name;
 
 /// This service's live state inside `App` (registries, timers, caches).
 #[derive(Default)]

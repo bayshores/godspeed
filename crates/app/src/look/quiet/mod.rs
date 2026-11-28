@@ -3,6 +3,7 @@
 
 pub(in crate::look) mod frame;
 pub(in crate::look) mod home;
+mod sidebar;
 mod tokens;
 
 use gpui_kit::{AnyElement, App, Window};

@@ -21,6 +21,9 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 		// The Kit's tooltip reads its fill from here.
 		theme.tokens.popover = tokens.surface.overlay.into();
 		theme.popover_foreground = tokens.text.one;
+		// The Kit's switch, off: a selected-tone track and a thumb in the supporting text's tone.
+		theme.tokens.switch = tokens.surface.selected.into();
+		theme.tokens.switch_thumb = tokens.text.two.into();
 		theme.font_family = tokens.fonts.ui.into();
 		theme.font_size = tokens.type_.body.size;
 		theme.mono_font_family = tokens.fonts.mono.into();

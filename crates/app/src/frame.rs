@@ -21,6 +21,7 @@ use crate::look::{self, ActiveLook as _, LookKind};
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
+use crate::pages::activity::ActivityState;
 use crate::pages::home::HomeModel;
 use crate::records::Read;
 use crate::records::feed::Feed;
@@ -41,6 +42,11 @@ pub(crate) struct Frame {
 	left: Option<(Place, Moment)>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
 	now: i64,
+	activity: ActivityState,
+	/// When Activity last opened or closed, for its move; none if it never has.
+	activity_changed: Option<Moment>,
+	/// The navigation is slid in over a narrow page.
+	nav_out: bool,
 	lesson: Entity<LessonScreen>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
@@ -77,7 +83,8 @@ impl Frame {
 			apply_system_reduce_motion(cx);
 			cx.notify();
 		});
-		let mut frame = Frame { samples, open, feed, place: Place::Home, left: None, now: clock::now_ms(), lesson, bar, _feed, _clock: Task::ready(()), _activation };
+		let (activity, activity_changed, nav_out) = (ActivityState::default(), None, false);
+		let mut frame = Frame { samples, open, feed, place: Place::Home, left: None, now: clock::now_ms(), activity, activity_changed, nav_out, lesson, bar, _feed, _clock: Task::ready(()), _activation };
 		frame.tick(cx);
 		frame
 	}
@@ -132,6 +139,11 @@ impl Frame {
 		self.place.clone()
 	}
 
+	#[cfg(test)]
+	pub(crate) fn activity(&self) -> ActivityState {
+		self.activity
+	}
+
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
 	pub(crate) fn open_at(&mut self, place: Place) {
@@ -139,12 +151,34 @@ impl Frame {
 		self.left = None;
 	}
 
-	/// Goes to `place`: the page there comes in with the look's page change.
+	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
+	/// slid in over a narrow page slides away.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.nav_out = false;
 		if place != self.place {
 			self.left = Some((std::mem::replace(&mut self.place, place), Moment::now(cx)));
-			cx.notify();
 		}
+		cx.notify();
+	}
+
+	/// The teacher's key: the learner opens or closes Activity.
+	pub(crate) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
+		self.activity.toggle();
+		self.activity_changed = Some(Moment::now(cx));
+		cx.notify();
+	}
+
+	/// Activity's close key, or "Hide".
+	pub(crate) fn close_activity(&mut self, cx: &mut Context<Self>) {
+		self.activity.close();
+		self.activity_changed = Some(Moment::now(cx));
+		cx.notify();
+	}
+
+	/// Slides the navigation in over a narrow page, or away.
+	pub(crate) fn slide_nav(&mut self, out: bool, cx: &mut Context<Self>) {
+		self.nav_out = out;
+		cx.notify();
 	}
 
 	/// Reads another sample's folder in place of the open one. The route stays where it is.
@@ -217,6 +251,11 @@ pub(crate) fn go_to(frame: &Entity<Frame>, place: Place, window: &Window) -> imp
 	window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.go(place.clone(), cx))
 }
 
+/// A click handler that makes `change` to the frame.
+pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame, &mut Context<Frame>)) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+	window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| change(frame, cx))
+}
+
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let frame = cx.entity();
@@ -224,7 +263,9 @@ impl Render for Frame {
 		let head = self.head(&spaces, cx);
 		let page = self.page_area(&frame, window, cx);
 		let (look, open) = (cx.look().kind, self.open);
-		let parts = FrameParts { frame: frame.clone(), place: self.place.clone(), spaces, head, page };
+		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
+		let (activity, activity_changed, nav_out) = (self.activity, self.activity_changed, self.nav_out);
+		let parts = FrameParts { frame: frame.clone(), place: self.place.clone(), spaces, head, page, teacher, activity, activity_changed, nav_out };
 		let composed = cx.look().compose().frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, look, open, window))
 	}

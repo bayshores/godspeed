@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{FontWeight, px};
 
-use crate::look::moves::{Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll};
+use crate::look::moves::{ActivityMoves, Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -18,6 +18,7 @@ pub(crate) fn tokens() -> Tokens {
 			selected: hex(0x3d3c36),
 			overlay: hex(0x2c2c28),
 			placeholder: hex(0x353530),
+			dim: hex(0x000000).opacity(0.45),
 		},
 		text: TextTiers { one: hex(0xebe9e2), two: hex(0xaeaba1), three: hex(0x97948a) },
 		status: Status { wrong: hex(0xe3959a) },
@@ -36,6 +37,8 @@ pub(crate) fn tokens() -> Tokens {
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(240.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
+			nav_over: px(280.),
+			activity: px(320.),
 			nav_row: px(32.),
 			head: px(40.),
 			starter_row: px(32.),
@@ -60,5 +63,16 @@ pub(crate) fn moves() -> Moves {
 		// The Kit skeleton's pulse: full to half and back every 2 s.
 		placeholder: Pulse { period: Duration::from_secs(2), low: 0.5, high: 1., reveal: Move::ms(150, Curve::Quint) },
 		roll: Roll { step: Move::ms(300, Curve::Quint), travel: px(10.) },
+		fill: Move::ms(180, Curve::Quint),
+		slide: Move::ms(240, Curve::Quint),
+		// Where Activity takes the page, the swap is Tool's page change.
+		activity: ActivityMoves {
+			width: Move::ms(240, Curve::Quint),
+			contents: Move::ms(240, Curve::Quint),
+			after: Duration::ZERO,
+			from: 0.4,
+			out: Move::ms(80, Curve::Quint),
+			into: Move::ms(150, Curve::Quint),
+		},
 	}
 }
