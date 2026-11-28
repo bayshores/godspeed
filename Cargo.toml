@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.100"
 license = "AGPL-3.0-only"
 publish = false
 
@@ -23,6 +23,7 @@ gs-runtime = { path = "crates/runtime" }
 gs-engine = { path = "crates/engine" }
 gs-agent = { path = "crates/agent" }
 gs-services = { path = "crates/services" }
+gs-server = { path = "crates/server" }
 gs-shell-rpc = { path = "crates/shell-rpc" }
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "multipart"] }
@@ -34,6 +35,10 @@ file-id = { version = "0.2.3", default-features = false }
 fontdb = "0.23"
 futures-util = "0.3.34"
 getrandom = "0.3.4"
+# GPUI Kit: gpui (gpui-pre =0.3.14, a weekly snapshot of Zed's), its platform backends, GPUI Base and
+# the components behind one pin. On the Mac the Kit compiles the Metal shaders when the app starts,
+# since building them ahead needs Xcode's separate Metal Toolchain.
+gpui-kit = "=0.11.0"
 gtk = "=0.18.2"
 htmd = "0.5.6"
 http-body-util = "0.1.5"
@@ -105,6 +110,26 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.gs-search]
+opt-level = 3
+
+# GPUI Kit's guide: unoptimized, gpui lays out and draws slowly even in a dev build. Of the crates it
+# names, rustybuzz and ttf-parser are left out, since the server's SVG crates use them too.
+[profile.dev.package.gpui-pre]
+opt-level = 3
+
+[profile.dev.package.gpui-pre-platform]
+opt-level = 3
+
+[profile.dev.package.gpui-component]
+opt-level = 3
+
+[profile.dev.package.gpui-kit]
+opt-level = 3
+
+[profile.dev.package.gpui-kit-assets]
+opt-level = 3
+
+[profile.dev.package.taffy]
 opt-level = 3
 
 [profile.release]

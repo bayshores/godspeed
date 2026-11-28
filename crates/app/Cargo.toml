@@ -1,0 +1,25 @@
+[package]
+name = "gs-app"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "godspeed-app"
+path = "src/main.rs"
+
+[dependencies]
+gs-json.workspace = true
+gs-base.workspace = true
+gs-services.workspace = true
+gs-server.workspace = true
+gpui-kit.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true
