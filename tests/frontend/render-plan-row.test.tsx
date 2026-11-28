@@ -102,7 +102,7 @@ describe("the folded line", () => {
 		assert.equal(line(html), "Gradient as an expectation Step 2 of 3");
 		assert.equal(named(html), "Step 2 of 3, Gradient as an expectation");
 		assert.match(html, /class="shrink-0 font-count[^"]*">Step 2 of 3</, "the count keeps the count font");
-		assert.equal([...html.matchAll(/class="block h-\[5px\] min-w-0 flex-1/g)].length, 3, "one block per step");
+		assert.equal([...html.matchAll(/class="block h-2 min-w-0 flex-1/g)].length, 3, "one block per step");
 		assert.doesNotMatch(html, /plan-step|<ol/);
 	});
 

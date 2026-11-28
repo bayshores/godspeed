@@ -72,7 +72,7 @@ export function HomeNext({
 									{blocks && (
 										<span className="flex items-center gap-2.5 pl-[22px]">
 											<StepBlocks done={blocks.done} total={blocks.total} />
-											<span className="font-count text-ui text-ink-2">
+											<span className="font-count text-ink-2">
 												{blocks.done} of {blocks.total}
 											</span>
 										</span>

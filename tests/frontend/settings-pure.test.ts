@@ -14,6 +14,7 @@ import {
 	derivedPalette,
 	GRAPHITE,
 	PAPER,
+	SPACE_COLORS,
 	readableBackground,
 	resolveAppearance,
 	staleVarNames,
@@ -52,9 +53,10 @@ describe("derivedPalette — every surface and text color follows the background
 		assert.equal(p["--card"], "#1c1c1c");
 		assert.equal(p["--accent"], "#2a2a2a");
 		assert.equal(p["--border"], "#434343");
-		assert.equal(p["--foreground"], "#e6e6e6");
+		assert.equal(p["--foreground"], "#d0cec8", "soft ink, never white");
+		assert.equal(p["--lh-sheet"], p["--card"], "a sheet and a panel are one step above the page");
 		assert.equal(p["--primary-foreground"], "#141414", "primary buttons take the background as their text");
-		assert.equal(p["--lh-tint"], "#dedede", "a gray background gets a gray accent");
+		assert.equal(p["--lh-tint"], "#d4d1ca", "a gray background gets the soft ink as its accent");
 	});
 
 	it("the accent is a pale tint of the background's hue", () => {
@@ -106,6 +108,8 @@ describe("derivedPalette — every surface and text color follows the background
 		// The shadcn aliases the stylesheet leaves out fall back on their own; every lh token is declared.
 		const palette = Object.entries(derivedPalette(GRAPHITE)).filter(([name]) => name.startsWith("--lh-") || declared.has(name));
 		for (const [name, value] of palette) assert.equal(declared.get(name), value, name);
+		// The second inks are worked out from the space colors, which the stylesheet holds too.
+		SPACE_COLORS.forEach((color, i) => assert.equal(declared.get(`--lh-space-${i + 1}`), color, `space color ${i + 1}`));
 		// The page starts dark, before the saved appearance is read.
 		assert.match(fs.readFileSync("src/frontend/index.html", "utf-8"), /<html[^>]*class="dark"/);
 	});

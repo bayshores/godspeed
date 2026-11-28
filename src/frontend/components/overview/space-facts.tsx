@@ -23,7 +23,7 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 		<Pane data-testid="space-facts" className="lh-card">
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">
-					Facts{total > 0 && <span className="font-count text-ui whitespace-nowrap text-ink-2">{` ${studied} of ${total} studied`}</span>}
+					Facts{total > 0 && <span className="font-count whitespace-nowrap text-ink-2">{` ${studied} of ${total} studied`}</span>}
 				</h2>
 			</div>
 			{progress.files.length === 0 ? (

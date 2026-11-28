@@ -342,7 +342,7 @@ describe("The card", () => {
 		assert.match(tag(html, "today-card-ready"), /bg-highlight/);
 		assert.match(section(html, "today-card-ready", "</span>"), />40% ready$/);
 		assert.ok(html.includes("background:var(--lh-space-2)"), "the tile in the space's color");
-		assert.match(html, /w-\[112px\][^>]*>.*text-\[42px\][^>]*>8<\/span><span[^>]*>days<\/span>/, "the days left over their unit");
+		assert.match(html, /w-\[112px\][^>]*>.*text-\[48px\][^>]*>8<\/span><span[^>]*>days<\/span>/, "the days left over their unit");
 		assert.match(tag(html, "today-card"), /overflow-hidden/, "the tile is cut to the card's corners");
 		assert.ok(html.includes('data-teacher-target="deadline:mid"'));
 	});

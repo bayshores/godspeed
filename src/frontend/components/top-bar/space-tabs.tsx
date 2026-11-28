@@ -33,6 +33,7 @@ export function SpaceTabs({ selected }: { selected: string }) {
 	const { spaces, setActive } = useSpaces();
 	const [dialog, setDialog] = useState<SpaceDialogMode | null>(null);
 	const openSpaces = spaces.filter((s) => !s.closed);
+	const litSpace = openSpaces.find((s) => s.id === selected);
 	const strip = useTabStrip("[data-lit]", `${selected} ${openSpaces.length}`);
 	const navRef = useRef<HTMLElement>(null);
 	// After the strip has brought the lit tab into sight. A page change slides it too, as the crumb comes or goes.
@@ -44,7 +45,8 @@ export function SpaceTabs({ selected }: { selected: string }) {
 		// Starts squeezed (every unlit name at its few letters) and grows to full
 		// names with the room the bar's chips leave; below squeezed, the tabs scroll.
 		<nav ref={navRef} aria-label="Spaces" data-testid="space-tabs" className="relative isolate mr-auto flex max-w-max min-w-0 grow basis-[min-content] items-stretch">
-			<div ref={paper} hidden aria-hidden className="lh-lit-marker bg-background" />
+			{/* Under a space's tab the block is the space's color, an index tab; under Home, Ask and the + it is the page's paper. */}
+			<div ref={paper} hidden aria-hidden className={cn("lh-lit-marker", !litSpace && "bg-background")} style={litSpace && { background: spaceColorVar(litSpace.color) }} />
 			<Link to="/" data-testid="nav-home" aria-current={selected === "today" ? "page" : undefined} data-lit={selected === "today" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "today"))}>
 				Home
 			</Link>
@@ -82,7 +84,8 @@ export function SpaceTabs({ selected }: { selected: string }) {
 									barTabState(lit),
 								)}
 							>
-								<span aria-hidden className="size-2.5 shrink-0" style={{ background: spaceColorVar(c.color) }} />
+								{/* On its own color the square is in the ink the name is in. */}
+								<span aria-hidden className="size-2.5 shrink-0" style={{ background: lit ? "var(--lh-on-space)" : spaceColorVar(c.color) }} />
 								{/* Capped: a tab shrinks by its full width, so one long name
 								    would squeeze the others to a letter. */}
 								<span title={c.name} style={lit ? undefined : { minWidth: c.name.length > TAB_NAME_LETTERS ? `${TAB_NAME_LETTERS}ch` : "max-content" }} className="max-w-[240px] truncate">

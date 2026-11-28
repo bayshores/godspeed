@@ -79,7 +79,7 @@
 	--lh-page-end: 64px;
 	/* The longest line of a sentence or paragraph outside lesson text. */
 	--lh-measure: 75ch;
-	--lh-title: clamp(34px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 44px);
+	--lh-title: clamp(44px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 64px);
 	color-scheme: dark;
 	/* A corner is cut in pixel steps: two of --lh-step on a sheet and a pop-up, and one of 2px
 	   (--lh-notch) on what is small: a field, a chip, a row of a menu. */
@@ -97,34 +97,34 @@
 	--lh-z-dialog: 50;
 	--lh-z-welcome: 60;
 	--background: #0c0c0c;
-	--foreground: #e6e6e6;
+	--foreground: #c7c4bd;
 	--card: #141414;
-	--card-foreground: #e6e6e6;
-	--primary: #e6e6e6;
+	--card-foreground: #c7c4bd;
+	--primary: #c7c4bd;
 	--primary-foreground: #0c0c0c;
 	--muted: #141414;
-	--muted-foreground: #9c9c9c;
+	--muted-foreground: #9e9b94;
 	--accent: #222222;
-	--destructive: #be796f;
+	--destructive: #ca7166;
 	--border: #3b3b3b;
-	--ring: #9c9c9c;
+	--ring: #9e9b94;
 	/* Field borders and empty bars: the quietest line that still shows (3:1). */
-	--lh-edge: #626262;
+	--lh-edge: #65625e;
 	/* The top bar and the text on it. */
 	--lh-bar: #000000;
-	--lh-bar-ink: #e6e6e6;
+	--lh-bar-ink: #c7c4bd;
 	/* The highlighter: a picked option, today's date. */
 	--lh-highlight: #5a5332;
 	/* Status colors: right / wrong, the confidence ramp (levels 1 to 5) and
 	   the topic ramp (wrong to right). Each reads as text and carries
 	   text-background as a fill. */
-	--lh-ans-right: #6f9a7e;
-	--lh-ans-wrong: #be796f;
-	--lh-ramp-1: #be796f;
-	--lh-ramp-2: #c0875a;
-	--lh-ramp-3: #c2aa5c;
-	--lh-ramp-4: #8e9467;
-	--lh-ramp-5: #6f9a7e;
+	--lh-ans-right: #5c9f76;
+	--lh-ans-wrong: #ca7166;
+	--lh-ramp-1: #ca7166;
+	--lh-ramp-2: #cc8141;
+	--lh-ramp-3: #c9a938;
+	--lh-ramp-4: #8e9650;
+	--lh-ramp-5: #5c9f76;
 	/* The eight space colors, the same on every background, and the ink
 	   that sits on them. */
 	--lh-space-1: #6f8da6;
@@ -136,6 +136,18 @@
 	--lh-space-7: #8e9467;
 	--lh-space-8: #a9836a;
 	--lh-on-space: #24231f;
+	/* Each space color as a second ink, as a two-color print has one: brighter than the color
+	   on a dark page, deeper on Paper. --lh-spot is the one of the space the window is in
+	   (space-color.ts names it on <html>), and the text's ink outside a space. */
+	--lh-spot-1: #98c3e7;
+	--lh-spot-2: #d5b0d4;
+	--lh-spot-3: #91cea7;
+	--lh-spot-4: #ff9a8b;
+	--lh-spot-5: #ddbb46;
+	--lh-spot-6: #8accc9;
+	--lh-spot-7: #bcc584;
+	--lh-spot-8: #e7b18d;
+	--lh-spot: var(--foreground);
 	/* How much of a space color a line drawn in it keeps, the rest being the ink
 	   (spaceLineColor): all of it on a dark background, half on Paper, so the
 	   line shows at 3:1 on the page, a sheet and a well. */
@@ -146,10 +158,10 @@
 	/* The Done stamp. */
 	--lh-stamp: #b3665c;
 	/* The work frame's line: ink on Paper, a grey on a dark background. */
-	--lh-line: #898989;
+	--lh-line: #8c8982;
 	/* A sheet's fill and the lip under it. A well is a field's fill: the
 	   sheet color on the page, the page color on a sheet. */
-	--lh-sheet: #1c1c1c;
+	--lh-sheet: #141414;
 	--lh-sheet-lip: #3a3a3a;
 	--lh-well: var(--lh-sheet);
 	/* The code editor's syntax colors (Shiki's github-dark; Paper below
@@ -169,18 +181,18 @@
 	--lh-prose-leading: 1.65;
 	/* Lesson text sits a step below the text color so bold and italic
 	   (which stay at the full text color) stand out. */
-	--lh-ink-body: #cfcfcf;
+	--lh-ink-body: #b7b4ad;
 	/* Bold words in lesson text sit on a highlighter block. */
 	--lh-mark-bg: var(--lh-highlight);
 	/* Markdown heading weight (appearance settings). */
 	--lh-heading-weight: 600;
 	/* The quietest text (labels, finished lessons, hints). */
-	--lh-ink-3: #898989;
+	--lh-ink-3: #8c8982;
 	/* The strongest ink: hover darkening, focus edges, graph strokes. */
-	--lh-ink-max: #ffffff;
+	--lh-ink-max: #e8e4dd;
 	/* The one accent (selected row, main button): ink on Paper, a pale
 	   tint of the background's hue on a dark background. */
-	--lh-tint: #dedede;
+	--lh-tint: #d4d1ca;
 }
 
 /* Paper, the one light background: <html> loses its dark class and takes Paper's palette. */
@@ -286,30 +298,32 @@
 	--font-count: var(--font-dot), ui-monospace, monospace;
 	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 	--font-sans: var(--font-literata), Georgia, serif;
-	--text-xs: 12px;
-	--text-xs--line-height: 1.5;
+	/* A book's few sizes: 13, 15, 17, 22, 28, 34. 12 and 14 are no rungs (they read as 13 and 15),
+	   and 16 is the counting face's own, set by .font-count. */
+	--text-xs: initial;
+	--text-xs--line-height: initial;
 	--text-sm: 13px;
 	--text-sm--line-height: 1.5;
-	/* 14 is no rung (it reads as 15, so interface words are text-ui), and 16 is the counting face's
-	   own: DotGothic16 is drawn on 16 points. Words a step above the interface are text-item. */
 	--text-base: initial;
 	--text-base--line-height: initial;
-	--text-lg: 16px;
-	--text-lg--line-height: 1.5;
-	--text-xl: 20px;
-	--text-xl--line-height: 1.4;
-	--text-2xl: 26px;
-	--text-2xl--line-height: 1.3;
-	--text-3xl: 34px;
-	--text-3xl--line-height: 1.2;
+	--text-lg: initial;
+	--text-lg--line-height: initial;
+	--text-xl: 28px;
+	--text-xl--line-height: 1.2;
+	--text-2xl: initial;
+	--text-2xl--line-height: initial;
+	--text-3xl: initial;
+	--text-3xl--line-height: initial;
 	/* Rungs that set the size alone, so the line height stays the box's own: interface words, the
-	   name of a thing in a row or on a big key, a tab, a long question, what is asked. lib/utils.ts
-	   names them to the class merger, which would read an unknown text-* as a color. */
+	   name of a thing in a row, on a big key or on a tab, a long question, what is asked (set
+	   light, as a large size is). lib/utils.ts names them to the class merger, which would read
+	   an unknown text-* as a color. */
 	--text-ui: 15px;
 	--text-item: 17px;
-	--text-tab: 18px;
 	--text-head: 22px;
-	--text-ask: 28px;
+	--text-ask: 34px;
+	--text-ask--font-weight: 300;
+	--text-ask--letter-spacing: -0.015em;
 	/* Line heights with a size of their own: a title or a count, what is asked, a key's or a tag's words. */
 	--leading-title: 1.2;
 	--leading-ask: 1.3;
@@ -369,6 +383,24 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
+	/* Interface words stand on lines of 24, a row and a half of the page's dots. */
+	line-height: 1.6;
+	text-wrap: pretty;
+	/* Figures in a sentence are a book's, with ascenders and descenders. */
+	font-variant-numeric: oldstyle-nums proportional-nums;
+}
+/* Figures that are counted, lined up or computed stand at full height in columns. */
+:is(.tabular-nums, .font-count, .font-mono, code, kbd, .katex) {
+	font-variant-numeric: lining-nums tabular-nums;
+}
+/* Quiet words that are not a control are set as a book sets its notes, in italic. */
+:is(p, span, div, li, time):is(.text-ink-2, .text-ink-3):not(.font-count, .font-count *, .font-mono, .font-mono *, kbd, button, button *, a, a *, [role="tab"], [role="tab"] *, .lh-btn, .lh-tab, .lh-tab *),
+::placeholder {
+	font-style: italic;
+}
+/* Light letters on a dark page are drawn thinner, or they swell. */
+.dark body {
+	-webkit-font-smoothing: antialiased;
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
@@ -487,12 +519,18 @@ body {
 }
 
 /* A page's head and its cards. A card is a sheet with the inset on its sides and bottom, a
-   40-point head line for its title and key (so titles in side-by-side cards line up), and 12
+   48-point head line for its title and key (so titles in side-by-side cards line up), and 12
    points from that line to its content. */
 @layer components {
+	/* The counting face is drawn on 16 points, and sharp only at 16 and its multiples (32, 48, 64). */
+	.font-count {
+		font-size: 16px;
+	}
 	.lh-page-title {
 		font-size: var(--lh-title);
-		line-height: 1.2;
+		line-height: 1.125;
+		font-weight: 300;
+		letter-spacing: -0.02em;
 		color: var(--foreground);
 		overflow-wrap: break-word;
 	}
@@ -504,7 +542,7 @@ body {
 	}
 	.lh-card-head {
 		display: flex;
-		min-height: 40px;
+		min-height: 48px;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
@@ -513,7 +551,9 @@ body {
 	.lh-card-title {
 		min-width: 0;
 		font-size: var(--text-xl);
-		line-height: 1.375;
+		line-height: 1.2;
+		font-weight: 300;
+		letter-spacing: -0.012em;
 		color: var(--foreground);
 	}
 	/* A heading inside a card, a panel or a dialog: a group's name over its rows, one choice's or one result's name. */
@@ -536,8 +576,8 @@ body {
 		gap: 7px;
 		border-bottom: 2px solid transparent;
 		padding: 10px 14px;
-		font-size: var(--text-tab);
-		line-height: 28px;
+		font-size: var(--text-item);
+		line-height: 24px;
 		white-space: nowrap;
 		color: var(--muted-foreground);
 	}
@@ -702,7 +742,7 @@ body {
 		z-index: -1;
 		pointer-events: none;
 		transition: var(--lh-dur-fast) var(--lh-ease-out);
-		transition-property: background-color, top, right, bottom, left, border-bottom-width;
+		transition-property: background-color, translate, top, right, bottom, left, border-bottom-width;
 	}
 	.lh-btn::after {
 		inset: 0 var(--lh-drop) var(--lh-drop) 0;
@@ -793,6 +833,31 @@ body {
 		bottom: 0;
 		border-bottom-width: 0;
 	}
+	/* A plate under the pointer rises a point off its lip; its foot stays where it was. */
+	.lh-btn:not(.lh-btn-main, .lh-btn-danger, .lh-btn-quiet):hover:not(:active, [data-pending]) {
+		translate: 0 -1px;
+	}
+	.lh-btn:not(.lh-btn-main, .lh-btn-danger, .lh-btn-quiet):hover:not(:active, [data-pending])::after {
+		bottom: -1px;
+		border-bottom-width: calc(var(--lh-lip) + 1px);
+	}
+	/* A tile under the pointer rises off its shadow, which stays on the page. */
+	:is(.lh-btn-main, .lh-btn-danger):hover:not(:active, [data-pending]) {
+		translate: -2px -2px;
+	}
+	:is(.lh-btn-main, .lh-btn-danger):hover:not(:active, [data-pending])::before {
+		translate: 2px 2px;
+	}
+	/* A word key under the pointer is swept by a highlighter in the second ink, left to right. */
+	.lh-btn-quiet::after {
+		background-image: linear-gradient(color-mix(in oklab, var(--lh-spot) 30%, transparent), color-mix(in oklab, var(--lh-spot) 30%, transparent));
+		background-repeat: no-repeat;
+		background-size: 0% 100%;
+		transition-property: background-color, background-size, top, right, bottom, left, border-bottom-width;
+	}
+	.lh-btn-quiet:hover:not(:disabled)::after {
+		background-size: 100% 100%;
+	}
 	/* A word that starts a column of text stands on the column's edge; its plate reaches past it. */
 	.lh-btn-flush {
 		margin-left: calc(var(--lh-pad) * -1);
@@ -824,11 +889,76 @@ body {
 	color: var(--foreground);
 }
 
+/* THE SECOND INK. The space the window is in is named on <html> (useSpaceInk, space-color.ts).
+   --lh-space is its color and --lh-spot its second ink, which marks small things only: the line
+   under the lit tab, a quiet count or date, the main key's edge and shadow, a source mark, a
+   link's underline, a sheet's lip. Never a fill over the page, a sheet or text. */
+:root[data-space="1"] {
+	--lh-space: var(--lh-space-1);
+	--lh-spot: var(--lh-spot-1);
+}
+:root[data-space="2"] {
+	--lh-space: var(--lh-space-2);
+	--lh-spot: var(--lh-spot-2);
+}
+:root[data-space="3"] {
+	--lh-space: var(--lh-space-3);
+	--lh-spot: var(--lh-spot-3);
+}
+:root[data-space="4"] {
+	--lh-space: var(--lh-space-4);
+	--lh-spot: var(--lh-spot-4);
+}
+:root[data-space="5"] {
+	--lh-space: var(--lh-space-5);
+	--lh-spot: var(--lh-spot-5);
+}
+:root[data-space="6"] {
+	--lh-space: var(--lh-space-6);
+	--lh-spot: var(--lh-spot-6);
+}
+:root[data-space="7"] {
+	--lh-space: var(--lh-space-7);
+	--lh-spot: var(--lh-spot-7);
+}
+:root[data-space="8"] {
+	--lh-space: var(--lh-space-8);
+	--lh-spot: var(--lh-spot-8);
+}
+:root[data-space] .lh-tab-line {
+	border-bottom: 4px solid var(--lh-spot);
+}
+:root[data-space] .font-count.text-ink-2 {
+	color: var(--lh-spot);
+}
+:root[data-space] .lh-btn-main {
+	--lh-key-edge: var(--lh-spot);
+}
+:root[data-space] .lh-cite {
+	color: var(--lh-spot);
+}
+:root[data-space] .lh-prose a {
+	text-decoration-color: var(--lh-spot);
+}
+.dark[data-space] .lh-sheet {
+	--lh-sheet-lip: color-mix(in oklab, var(--lh-space) 70%, var(--background));
+}
+::selection {
+	background: color-mix(in oklab, var(--lh-spot) 38%, transparent);
+}
+/* The lit space tab is a block of the space's color (space-tabs.tsx): every word on it, the
+   page's crumb too, is in the ink that reads on a space color. */
+.lh-tab-strip > [data-lit] :is(a, span, button) {
+	color: var(--lh-on-space);
+}
+
 /* The page under everything: paper with a faint dot grid. */
 .lh-dots {
 	--lh-dots: radial-gradient(color-mix(in oklab, var(--foreground) 10%, transparent) 1px, transparent 1px);
 	background-image: var(--lh-dots);
-	background-size: 16px 16px;
+	/* A row of dots every 24 points, the line interface words stand on. */
+	background-size: 16px 24px;
+	background-position: 0 6px;
 }
 
 /* The lesson under the top bar: the page (the step line over one scrolling column, LessonScroll)
@@ -1107,6 +1237,51 @@ body {
 	color: var(--color-ink);
 }
 
+/* The lesson's typing box is a blank on a form: a frame of two points with a key's cut corners
+   round a fill a little deeper than the page, and no slab. With the cursor in it the frame
+   turns to the second ink and a dotted shadow slides out from under it, the one the main key
+   has. Both are drawn behind what the box holds, so nothing in it is cut. */
+.lh-answer-box {
+	--lh-frame: color-mix(in oklab, var(--foreground) 34%, var(--background));
+	--lh-blank: color-mix(in oklab, var(--background), var(--lh-space-wash) 24%);
+	position: relative;
+	isolation: isolate;
+}
+.lh-answer-box::before,
+.lh-answer-box::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+}
+.lh-answer-box::after {
+	background:
+		linear-gradient(var(--lh-blank), var(--lh-blank)) 5px 2px / calc(100% - 10px) calc(100% - 4px),
+		linear-gradient(var(--lh-blank), var(--lh-blank)) 2px 5px / calc(100% - 4px) calc(100% - 10px),
+		linear-gradient(var(--lh-frame), var(--lh-frame)) 3px 0 / calc(100% - 6px) 100%,
+		linear-gradient(var(--lh-frame), var(--lh-frame)) 0 3px / 100% calc(100% - 6px);
+	background-repeat: no-repeat;
+}
+.lh-answer-box::before {
+	opacity: 0;
+	background: var(--lh-spot);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 2px 2px;
+	transition: translate var(--lh-dur-fast) var(--lh-ease-out);
+}
+.lh-answer-box:hover {
+	--lh-frame: color-mix(in oklab, var(--foreground) 55%, var(--background));
+}
+.lh-answer-box:focus-within {
+	--lh-frame: var(--lh-spot);
+}
+.lh-answer-box:focus-within::before {
+	opacity: 1;
+	translate: 4px 4px;
+}
+.lh-answer-box .cm-editor {
+	background: transparent;
+}
 /* The writing row's field is one line tall, as a key is, and as tall as its text up to five
    lines, then scrolls. */
 .lh-answer-box .cm-editor {
@@ -1961,9 +2136,20 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 
 /* The sink goes down and comes back up in --lh-dur-fast; the colors ease in --lh-dur. */
 .lh-press {
-	transition-property: color, background-color, border-color, box-shadow, opacity, transform;
-	transition-duration: var(--lh-dur), var(--lh-dur), var(--lh-dur), var(--lh-dur), var(--lh-dur), var(--lh-dur-fast);
+	transition-property: color, background-color, border-color, box-shadow, opacity, transform, translate;
+	transition-duration: var(--lh-dur), var(--lh-dur), var(--lh-dur), var(--lh-dur-fast), var(--lh-dur), var(--lh-dur-fast), var(--lh-dur-fast);
 	transition-timing-function: var(--lh-ease-out);
+}
+/* What can be pressed shows a bar of the second ink at its left under the pointer. */
+.lh-press:hover {
+	box-shadow: inset 4px 0 0 var(--lh-spot);
+}
+/* An answer rises to the pointer instead, and settles under the press. */
+.lh-choice:hover:not([aria-disabled="true"], :disabled) {
+	box-shadow: none;
+}
+.lh-choice:hover:not([aria-disabled="true"], :disabled, :active) {
+	translate: 0 -3px;
 }
 /* A pending one stays pressed even while it is switched off for the wait (Home's topic row). */
 .lh-press:is(:active:not(:disabled), [data-pending]) {
@@ -2043,7 +2229,7 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 }
 .lh-lit-marker[data-slide] {
 	transition: var(--lh-dur-slow) var(--lh-ease-out);
-	transition-property: left, top, width, height;
+	transition-property: left, top, width, height, background-color;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -2120,7 +2306,8 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	z-index: 1;
 	background-color: var(--background);
 	background-image: var(--lh-dots);
-	background-size: 16px 16px;
+	background-size: 16px 24px;
+	background-position: 0 6px;
 }
 .lh-travel[data-way="up"] > .lh-travel-page {
 	position: relative;

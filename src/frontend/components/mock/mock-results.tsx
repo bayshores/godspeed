@@ -41,7 +41,7 @@ export function MockResults({ view }: { view: MockView }) {
 					</section>
 
 					<Pane className="lh-card w-full shrink-0 gap-1 sm:sticky sm:top-6 sm:w-[292px]">
-						<p data-testid="mock-solved" className="font-count text-3xl leading-tight text-ink">
+						<p data-testid="mock-solved" className="font-count text-[32px] leading-tight text-ink">
 							{solvedCount(mock)} of {mock.questions.length} right
 						</p>
 						{used !== null && <p className="text-ui text-ink-2">{usedLine(used, mock.format)}</p>}
@@ -69,7 +69,7 @@ function QuestionRow({ n, question: q, view, teacher, busyOn, onGoOver }: { n: n
 	const wrote = useFold(wroteOpen);
 	return (
 		<li data-testid={`mock-result-${q.id}`} className="flex gap-3.5 px-1 py-4">
-			<span aria-hidden className="flex size-8 shrink-0 items-center justify-center lh-notch border-2 border-ink font-count text-lg leading-none text-ink">
+			<span aria-hidden className="flex size-8 shrink-0 items-center justify-center lh-notch border-2 border-ink font-count leading-none text-ink">
 				{n}
 			</span>
 			<div className="flex min-w-0 flex-1 flex-col gap-2">

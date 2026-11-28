@@ -31,7 +31,7 @@ describe("PagePiece", () => {
 			const imgs = images(host);
 			assert.deepEqual(
 				imgs.map((i) => i.getAttribute("src")),
-				["/api/cited/f_123/page/2?crop=0.1,0.57,0.9,0.95&w=1440&ink=cfcfcf", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,0.53&w=1440&ink=cfcfcf"],
+				["/api/cited/f_123/page/2?crop=0.1,0.57,0.9,0.95&w=1440&ink=b7b4ad", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,0.53&w=1440&ink=b7b4ad"],
 			);
 			for (const img of imgs) {
 				assert.equal(img.getAttribute("alt"), "");
@@ -81,7 +81,7 @@ describe("PagePiece", () => {
 	it("draws the same picture quietly at 60 percent", async () => {
 		await mounted(<PagePiece piece={PIECE} text="" quiet />, (host) => {
 			assert.match(host.querySelector('[data-testid="page-piece"]')!.className, /opacity-60/);
-			assert.match(images(host)[0]!.getAttribute("src")!, /ink=cfcfcf/);
+			assert.match(images(host)[0]!.getAttribute("src")!, /ink=b7b4ad/);
 		});
 	});
 
@@ -154,7 +154,7 @@ describe("PagePiece", () => {
 		await mounted(<PagePiece piece={PIECE} text="" whole onPlace={(start) => placed.push(start.style.top)} />, (host) => {
 			assert.deepEqual(
 				images(host).map((i) => i.getAttribute("src")),
-				["/api/cited/f_123/page/2?crop=0.1,0,0.9,0.95&w=1440&ink=cfcfcf", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,1&w=1440&ink=cfcfcf"],
+				["/api/cited/f_123/page/2?crop=0.1,0,0.9,0.95&w=1440&ink=b7b4ad", "/api/cited/f_123/page/3?crop=0.1,0.05,0.9,1&w=1440&ink=b7b4ad"],
 			);
 			assert.equal(host.querySelectorAll('[data-testid="piece-edge"]').length, 0);
 			assert.equal(host.querySelectorAll('[data-testid="piece-veil"]').length, 2, "the page over the problem and the page under it");

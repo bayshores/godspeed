@@ -13,7 +13,7 @@ export const TeacherNote = memo(function TeacherNote({ note, nowMs }: { note: Sp
 		<Pane data-testid="teacher-note" className="lh-card gap-0.5">
 			<p className="font-prose text-item leading-snug text-ink">{note.text}</p>
 			{when && (
-				<p className="font-count text-ui text-ink-2">
+				<p className="font-count text-ink-2">
 					{teacherName}, {when}
 				</p>
 			)}

@@ -132,7 +132,7 @@ function BootLog({ lines, skipped }: { lines: readonly string[]; skipped: boolea
 	const shown = instant ? total : Math.min(typed, total);
 	let left = shown;
 	return (
-		<div data-testid="welcome-status" className="flex min-h-[78px] flex-col items-center gap-1.5 font-count text-ui leading-5.5 text-ink-2">
+		<div data-testid="welcome-status" className="flex min-h-[78px] flex-col items-center gap-1.5 font-count leading-5.5 text-ink-2">
 			<span className="sr-only">{lines.join(", ")}</span>
 			{lines.map((line, i) => {
 				const part = line.slice(0, Math.max(0, left));

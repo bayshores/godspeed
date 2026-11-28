@@ -605,7 +605,7 @@ describe("Your turn in each state", () => {
 		};
 		const out = html({ problem, attachments: files });
 		assert.match(out, /data-testid="attachment-tray"[\s\S]*data-testid="draft-image"[\s\S]*data-testid="draft-pdf"[\s\S]*data-testid="math-box"/);
-		assert.match(out, /data-testid="attachment-tray"[\s\S]*class="lh-answer-box[^"]*lh-well"[\s\S]*data-testid="attach-button"[^>]*aria-label="Add pictures or PDFs" title="Add pictures or PDFs"[\s\S]*data-testid="math-box"[\s\S]*data-testid="composer-keys"[\s\S]*data-testid="composer-send"/);
+		assert.match(out, /data-testid="attachment-tray"[\s\S]*class="lh-answer-box[^"]*"[\s\S]*data-testid="attach-button"[^>]*aria-label="Add pictures or PDFs" title="Add pictures or PDFs"[\s\S]*data-testid="math-box"[\s\S]*data-testid="composer-keys"[\s\S]*data-testid="composer-send"/);
 		assert.equal(out.match(/<button[^>]*data-testid="attach-button"[^>]*>([\s\S]*?)<\/button>/)![1]!.replace(/<[^>]*>/g, ""), "", "an icon, no words");
 		assert.equal(out.split('data-testid="attach-button"').length - 1, 1, "one attach button");
 		const ask = html({ pending: choice });

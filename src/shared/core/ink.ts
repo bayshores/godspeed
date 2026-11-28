@@ -1,27 +1,31 @@
 /**
  * Text and edge colors that read well on any dark background. Each level
- * starts from the default gray, takes a hint of the background's hue (in
- * OKLCH, so the tint looks even across colors), then moves lighter until
- * it meets its contrast minimum. A picked color is first made dark enough
+ * starts at its own lightness as a soft ink (half the background's hue,
+ * half the warm of paper, in OKLCH so it looks even across colors), then
+ * moves lighter until it meets its contrast minimum. A picked color is first made dark enough
  * (darkBackground); Paper, the one light background, has hand-picked text
  * (appearance-model.ts). Browser-safe, pure.
  */
 
-type InkLevel = "text" | "body" | "muted" | "faint" | "edge";
+type InkLevel = "max" | "text" | "body" | "muted" | "faint" | "edge";
 
-/** Each level's contrast minimum (WCAG ratio) and its default gray. Every
+/** Each level's contrast minimum (WCAG ratio) and the lightness it starts at
+ *  (OKLCH). Text is kept well under white, which glares on a dark page. Every
  *  text level is at least 4.5 (small text); an edge (field borders, empty
  *  bars) needs 3. */
-const LEVELS: Record<InkLevel, { min: number; gray: string }> = {
-	text: { min: 7, gray: "#e6e6e6" },
-	body: { min: 6, gray: "#cfcfcf" },
-	muted: { min: 4.5, gray: "#8d8d8d" },
-	faint: { min: 4.5, gray: "#7a7a7a" },
-	edge: { min: 3, gray: "#5a5a5a" },
+const LEVELS: Record<InkLevel, { min: number; l: number }> = {
+	max: { min: 7, l: 0.92 },
+	text: { min: 7, l: 0.82 },
+	body: { min: 6, l: 0.76 },
+	muted: { min: 4.5, l: 0.68 },
+	faint: { min: 4.5, l: 0.62 },
+	edge: { min: 3, l: 0.47 },
 };
 
-/** How much of the background's hue text takes (OKLCH chroma). */
+/** The most of the background's hue text takes (OKLCH chroma), and the warm
+ *  of paper it is mixed with half and half. */
 const TINT = 0.03;
+const WARM = { c: 0.02, h: (85 * Math.PI) / 180 };
 
 type Rgb = [number, number, number];
 
@@ -71,6 +75,20 @@ function fromOklch({ l, c, h }: Oklch): string {
 	]);
 }
 
+/** The soft ink of a background at one lightness, before it is made readable. */
+function softInk(background: Oklch, l: number): string {
+	const hue = Math.min(TINT, background.c);
+	const [a, b] = [(hue * Math.cos(background.h) + WARM.c * Math.cos(WARM.h)) / 2, (hue * Math.sin(background.h) + WARM.c * Math.sin(WARM.h)) / 2];
+	return fromOklch({ l, c: Math.hypot(a, b), h: Math.atan2(b, a) });
+}
+
+/** A space color as a second ink: the same hue, brighter and stronger on a dark page,
+ *  deeper on Paper, so a digit, a line or a frame drawn in it stands out of the text. */
+export function spotInk(color: string, dark: boolean): string {
+	const { c, h } = toOklch(color);
+	return fromOklch(dark ? { l: 0.8, c: c * 1.35, h } : { l: 0.4, c: c * 1.4, h });
+}
+
 function luminance(hex: string): number {
 	const [r, g, b] = channels(hex).map(toLinear) as Rgb;
 	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -96,11 +114,11 @@ export function darkBackground(color: string, surfaces: (background: string) => 
 	return background;
 }
 
-/** The accent: a pale tint of the background's hue (gray when it has
- *  none), readable as text on the background. */
+/** The accent: a pale tint of the background's hue (the soft ink when it
+ *  has none), readable as text on the background. */
 export function tintFor(background: string): string {
 	const bg = toOklch(background);
-	const tinted = bg.c < 0.01 ? fromOklch({ l: 0.9, c: 0, h: 0 }) : fromOklch({ l: 0.82, c: 0.08, h: bg.h });
+	const tinted = bg.c < 0.01 ? softInk(bg, 0.86) : fromOklch({ l: 0.82, c: 0.08, h: bg.h });
 	return reach(tinted, [background], LEVELS.text.min);
 }
 
@@ -125,9 +143,7 @@ function reach(color: string, surfaces: readonly string[], min: number): string 
 /** One ink level for a background, readable on it and on the given panels. */
 export function inkFor(background: string, level: InkLevel, panels: readonly string[] = []): string {
 	const spec = LEVELS[level];
-	const bg = toOklch(background);
-	const tinted = fromOklch({ l: toOklch(spec.gray).l, c: Math.min(TINT, bg.c), h: bg.h });
-	return reach(tinted, [background, ...panels], spec.min);
+	return reach(softInk(toOklch(background), spec.l), [background, ...panels], spec.min);
 }
 
 /** True when this level can meet its minimum on the background and every panel. */

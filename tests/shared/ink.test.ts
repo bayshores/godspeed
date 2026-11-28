@@ -1,6 +1,6 @@
 /**
  * Text colors for dark backgrounds (core/ink.ts): each level readable on
- * the background and its panels, a hint of the background's hue, a picked
+ * the background and its panels, a soft ink that leans to the background's hue, a picked
  * color made dark enough, the accent tint, and bold/italic colors kept
  * readable.
  */
@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { contrast, darkBackground, inkFor, readableAccent, shiftHex, tintFor } from "../../src/shared/core/ink.ts";
 
 type InkLevel = Parameters<typeof inkFor>[1];
-const MINIMUM: Record<InkLevel, number> = { text: 7, body: 6, muted: 4.5, faint: 4.5, edge: 3 };
+const MINIMUM: Record<InkLevel, number> = { max: 7, text: 7, body: 6, muted: 4.5, faint: 4.5, edge: 3 };
 const LEVELS = Object.keys(MINIMUM) as InkLevel[];
 
 function rgb(hex: string): number[] {
@@ -33,8 +33,8 @@ describe("shiftHex", () => {
 });
 
 describe("inkFor", () => {
-	it("keeps the default grays on black", () => {
-		assert.deepEqual(LEVELS.map((l) => inkFor("#000000", l)), ["#e6e6e6", "#cfcfcf", "#8d8d8d", "#7a7a7a", "#5a5a5a"]);
+	it("gives its soft inks on black, the strongest still under white", () => {
+		assert.deepEqual(LEVELS.map((l) => inkFor("#000000", l)), ["#e8e4dd", "#c7c4bd", "#b4b1aa", "#9b9891", "#89867f", "#5d5a55"]);
 	});
 
 	it("meets every level's minimum on the background and its panels", () => {
@@ -51,11 +51,11 @@ describe("inkFor", () => {
 		assert.equal(inkFor("#3a7d44", "text"), "#ffffff");
 	});
 
-	it("takes a hint of the background's hue", () => {
+	it("leans to the background's hue, and to the warm of paper on a gray one", () => {
 		const [r, g, b] = rgb(inkFor("#2a0f16", "text"));
 		assert.ok(r! > g! && r! > b! - 10, "text on wine leans warm");
 		const [nr, ng, nb] = rgb(inkFor("#161616", "muted"));
-		assert.ok(nr === ng && ng === nb, "a gray background gives gray text");
+		assert.ok(nr! > ng! && ng! > nb! && nr! - nb! < 16, "a gray background gives faintly warm text");
 	});
 });
 
@@ -74,10 +74,10 @@ describe("darkBackground", () => {
 });
 
 describe("tintFor", () => {
-	it("is a readable pale tint of the background's hue, gray on a gray background", () => {
+	it("is a readable pale tint of the background's hue, the soft ink on a gray background", () => {
 		assert.equal(tintFor("#000000"), tintFor("#161616"));
 		const [r, g, b] = rgb(tintFor("#000000"));
-		assert.ok(r === g && g === b, "gray on black");
+		assert.ok(r! > g! && g! > b! && r! - b! < 16, "faintly warm on black");
 		const [fr, fg, fb] = rgb(tintFor("#0e1712"));
 		assert.ok(fg! > fr! && fg! > fb!, "green on Forest");
 		for (const bg of ["#000000", "#0d1320", "#0e1712", "#1d1422"]) assert.ok(contrast(tintFor(bg), bg) >= 7, bg);

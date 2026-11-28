@@ -143,7 +143,7 @@ function SlipBody({
 						{view.line}
 					</span>
 					{view.count && (
-						<span ref={count} data-testid="follow-slip-count" style={STEP_IN} className="font-count shrink-0 text-(length:--text-sm)">
+						<span ref={count} data-testid="follow-slip-count" style={STEP_IN} className="font-count shrink-0">
 							{view.count}
 						</span>
 					)}

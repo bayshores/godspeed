@@ -74,7 +74,7 @@ export function WebSearch() {
 							<>
 								{view.used !== null && (
 									<div className="flex items-center gap-4">
-										<span data-testid="web-search-used" className="font-count text-[40px] leading-none text-ink">
+										<span data-testid="web-search-used" className="font-count text-[48px] leading-none text-ink">
 											{view.used.toLocaleString("en-US")}
 										</span>
 										<div className="flex min-w-0 flex-1 flex-col gap-1.5">

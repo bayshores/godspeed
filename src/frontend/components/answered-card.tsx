@@ -193,7 +193,7 @@ export function AnsweredCard({
 			{fold.mounted && (
 				<div className="lh-collapse" data-state={fold.state} data-testid="answer-details">
 					<div className="flex flex-col gap-2.5 px-4 pb-4">
-						<span className="font-count text-ui text-ink-2">
+						<span className="font-count text-ink-2">
 							<span data-testid="answer-kind">{kindWords(answeredKindLabel(answer))}</span>
 							{isQuiz && !answer.dontKnow && answer.confidence != null && <span data-testid="answered-confidence">, sure {confidenceLevel(answer.confidence)} of 5</span>}
 						</span>

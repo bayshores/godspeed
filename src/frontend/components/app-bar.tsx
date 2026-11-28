@@ -14,6 +14,7 @@
  */
 
 import { useLocation } from "react-router";
+import { useSpaceInk } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { NoiseWord } from "@/frontend/components/noise";
@@ -28,6 +29,7 @@ export function AppBar() {
 	const { pathname } = useLocation();
 	const { spaces, active } = useSpaces();
 	const selected = selectedTab(pathname, active, spaces);
+	useSpaceInk(spaces.find((s) => s.id === selected)?.color ?? null);
 	const { actionsRef } = useBarHosts();
 	return (
 		<header data-testid="app-bar" className="lh-app-bar lh-drag lh-lights-gutter lh-wco-gutter flex h-(--lh-bar-h) shrink-0 select-none items-stretch bg-bar text-bar-ink">
@@ -48,7 +50,7 @@ export function AppBar() {
 function BarDate() {
 	const minute = useMinute();
 	return (
-		<span data-testid="bar-date" className="font-count -order-1 flex shrink-0 items-center pr-4 pl-5 text-ui tabular-nums max-[1099px]:pl-4">
+		<span data-testid="bar-date" className="font-count -order-1 flex shrink-0 items-center pr-4 pl-5 tabular-nums max-[1099px]:pl-4">
 			{minute === null ? "" : dateText(new Date(minute))}
 		</span>
 	);
@@ -58,7 +60,7 @@ function BarDate() {
 function Clock() {
 	const minute = useMinute();
 	return (
-		<span data-testid="bar-clock" className="font-count relative order-1 flex shrink-0 items-center pr-5 pl-3 text-ui tabular-nums max-[1099px]:pr-3">
+		<span data-testid="bar-clock" className="font-count relative order-1 flex shrink-0 items-center pr-5 pl-3 tabular-nums max-[1099px]:pr-3">
 			<PageWait />
 			{minute === null ? "" : clockText(new Date(minute))}
 		</span>

@@ -165,7 +165,7 @@ export function CoversSheet({
 function Days({ testid, label, days }: { testid: string; label: string; days: readonly Day[] }) {
 	return (
 		<div data-testid={testid} className="flex gap-2 py-1">
-			<span className="w-[70px] shrink-0 py-[5px] font-count text-ui text-ink">{label}</span>
+			<span className="w-[70px] shrink-0 py-[5px] font-count text-ink">{label}</span>
 			<ul className="min-w-0 flex-1">
 				{days.map((day) => (
 					<DayRow key={day.key} day={day} />
@@ -191,7 +191,7 @@ function DayRow({ day, open = false, children }: { day: Day; open?: boolean; chi
 	return (
 		<li data-testid="deadline-day-row" data-state={open ? "open" : day.state} className="flex min-w-0 items-center gap-2.5 py-[5px]">
 			<DayMark state={day.state} open={open} />
-			{day.date && <span className="w-14 shrink-0 font-count text-ui text-ink-2">{monthDay(day.date)}</span>}
+			{day.date && <span className="w-14 shrink-0 font-count text-ink-2">{monthDay(day.date)}</span>}
 			<Tip title={day.title} body={`${day.names.join(", ")}, ${STATE_WORD[day.state]}`}>
 				<span tabIndex={0} className="min-w-0 truncate text-ui text-ink">
 					{day.title}

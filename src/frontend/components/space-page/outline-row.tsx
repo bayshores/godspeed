@@ -29,7 +29,7 @@ export function OutlineRow({
 		<div data-testid={testid} style={{ "--lh-dash": spaceLineColor(color) } as CSSProperties} className="lh-dashed flex h-full min-h-[84px] items-center">
 			{count && <CountBlock size="list" color={null} {...count} />}
 			<span className="flex min-w-0 flex-1 flex-col gap-[3px] px-(--lh-inset) py-3">
-				<span className="text-xl leading-tight break-words text-ink">{name}</span>
+				<span className="text-head leading-tight break-words text-ink">{name}</span>
 				<span className="text-ui leading-snug text-ink-2">{line}</span>
 			</span>
 			<span className="flex shrink-0 items-center gap-2.5 pr-(--lh-inset)">{keys}</span>

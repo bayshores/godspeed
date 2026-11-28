@@ -177,7 +177,7 @@ function DeadlineRow({
 				<span className={BLOCK_ROW}>
 					<span className={cn(BLOCK_ROW_WORDS, "gap-[3px]")}>
 						{/* Stretched over the row, so a click anywhere opens the page. */}
-						<Link to={deadlineHref(d.id)} data-testid="deadline-open" title={d.name} className={cn("text-xl leading-tight break-words after:absolute after:inset-0", d.done ? "text-ink-3" : "text-ink")}>
+						<Link to={deadlineHref(d.id)} data-testid="deadline-open" title={d.name} className={cn("text-head leading-tight break-words after:absolute after:inset-0", d.done ? "text-ink-3" : "text-ink")}>
 							{d.name}
 						</Link>
 						<span className="text-ui leading-snug text-balance text-ink-2">{deadlineLine(d, progress, nowMs)}</span>

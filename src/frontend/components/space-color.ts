@@ -1,3 +1,4 @@
+import { useInsertionEffect } from "react";
 import type { SpaceColor } from "@/shared/core";
 
 /** The space colors by number, named for screen readers. */
@@ -22,4 +23,23 @@ export function spaceLineColor(color: SpaceColor): string {
 /** The space color washed pale, for a surface that carries dark text. */
 export function paleSpaceColor(color: SpaceColor): string {
 	return `color-mix(in srgb, ${spaceColorVar(color)} 57%, var(--lh-space-wash))`;
+}
+
+/** The lip of a sheet that holds one space's block, on a page that shows several spaces. */
+export function spaceLipColor(color: SpaceColor): string {
+	return `color-mix(in oklab, ${spaceColorVar(color)} 46%, var(--background))`;
+}
+
+/** Names the space the window is in on <html>, where the stylesheet reads it: that space's
+ *  second ink marks the small things of its pages. `null` outside a space. Named before any
+ *  layout effect measures the new page, or the page would draw in the old ink and fade to its own. */
+export function useSpaceInk(color: SpaceColor | null): void {
+	useInsertionEffect(() => {
+		const root = document.documentElement;
+		if (color === null) delete root.dataset.space;
+		else root.dataset.space = String(color);
+		return () => {
+			delete root.dataset.space;
+		};
+	}, [color]);
 }

@@ -113,7 +113,7 @@ function Results({ onClose }: { onClose: () => void }) {
 									<span className="truncate text-item text-ink">{c.title}</span>
 									<span className="truncate text-ui text-ink-2">{spaceName(spaces, c.spaceId)}</span>
 								</span>
-								<span className="font-count shrink-0 text-sm text-ink-2">{lessonAge(c.updatedAt)}</span>
+								<span className="font-count shrink-0 text-ink-2">{lessonAge(c.updatedAt)}</span>
 								<PixelIcon name="chevron" className="text-ink" />
 							</button>
 						);

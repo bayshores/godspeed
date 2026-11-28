@@ -93,7 +93,7 @@ export const PlanRow = memo(function PlanRow({
 
 	return (
 		<div data-testid="practice-progress" className="flex min-w-0 shrink-0 items-center gap-3">
-			{summary.count && <span className="shrink-0 font-count text-lg text-ink">{summary.count}</span>}
+			{summary.count && <span className="shrink-0 font-count text-ink">{summary.count}</span>}
 			<span className="flex min-w-0 gap-1">
 				{summary.blocks.map((block) => (
 					<Block key={block.key} block={block} color={color} />
@@ -170,12 +170,12 @@ function StepsRow({
 				{!open && (
 					<span aria-hidden className="flex min-w-0 flex-1 gap-1">
 						{steps.map((s) => (
-							<span key={s.key} className={cn("block h-[5px] min-w-0 flex-1", TONE[s.tone])} style={s.tone === "current" ? { background: color } : undefined} />
+							<span key={s.key} className={cn("block h-2 min-w-0 flex-1", TONE[s.tone])} style={s.tone === "current" ? { background: color } : undefined} />
 						))}
 					</span>
 				)}
 				{!open && line.name && <span className="max-w-[45%] min-w-0 truncate text-ui text-ink-2 group-hover:text-ink">{line.name}</span>}
-				<span className="shrink-0 font-count text-tab text-ink-2 group-hover:text-ink">{line.count}</span>
+				<span className="shrink-0 font-count text-ink-2 group-hover:text-ink">{line.count}</span>
 				<PixelIcon name="chevron" className={cn("text-ink-2 transition-transform duration-(--lh-dur) ease-(--lh-ease-out) group-hover:text-ink", open ? "ml-auto -rotate-90" : "rotate-90")} />
 			</button>
 			{fold.mounted && (

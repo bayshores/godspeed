@@ -85,7 +85,7 @@ export const FINISHED_LIST = "grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-
 export function FinishedRow({ lesson: l, day, actions, ...moves }: Moves & { lesson: LessonProgress; day: string | null; actions: LessonActions }) {
 	return (
 		<RowShell lesson={l} actions={actions} {...moves} itemClass="col-span-full grid grid-cols-subgrid" className="col-span-full grid h-10 grid-cols-subgrid items-center px-3">
-			<span className="font-count text-ui text-ink-2">{day}</span>
+			<span className="font-count text-ink-2">{day}</span>
 			<TitleCell lesson={l} actions={actions} className="truncate" />
 			<MoreButton lesson={l} actions={actions} />
 			{l.answered > 0 ? (

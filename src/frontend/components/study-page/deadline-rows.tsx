@@ -56,7 +56,7 @@ export function DeadlineRows({
 							<CountBlock size="list" color={color} pale={!dueThisWeek(d, nowMs)} {...countLeft(dueAtMs(d), nowMs)} />
 							<span className={BLOCK_ROW}>
 								<span className={cn(BLOCK_ROW_WORDS, "gap-1.5")}>
-									<Link to={deadlineHref(d.id)} title={d.name} className="truncate text-xl leading-tight text-ink hover:underline">
+									<Link to={deadlineHref(d.id)} title={d.name} className="truncate text-head leading-tight text-ink hover:underline">
 										{d.name}
 									</Link>
 									<span className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-ui leading-snug text-ink-2">

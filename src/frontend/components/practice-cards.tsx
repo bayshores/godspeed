@@ -132,7 +132,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 						{label}
 					</span>
 				) : (
-					<span className="font-count text-ui text-ink-2">Concluded</span>
+					<span className="font-count text-ink-2">Concluded</span>
 				)}
 				{folds && (
 					<button

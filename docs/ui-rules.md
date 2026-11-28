@@ -124,11 +124,11 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 |---|---|---|
 | Column | `.lh-page`: at most `--lh-page-w` (1460) wide, centered, sides `--lh-page-side` (32, or 24 when the room is under 900) | Every page |
 | Top of a page with a title | `--lh-page-top` (40) from the top bar to the title, or to a deadline's head (its name is in the bar) | Home, Study, a deadline, Settings, All facts, Lessons with no space |
-| Page title | `.lh-page-title`: `--lh-title` (44, or 34 when the room is under 900), regular | Every page's one h1 |
+| Page title | `.lh-page-title`: `--lh-title` (64, or 44 when the room is under 900), light | Every page's one h1 |
 | Title to what is under it | `--lh-head-gap` (32) | Under a page title, and above a second section title on a page (Done or past) |
 | Between cards | `--lh-gap` (24), across and down | Every page; also a tab row to the first card |
 | Card | `.lh-card` on a sheet: inset `--lh-inset` (24) on the sides and bottom, 20 on top | Every card with a title or plain content |
-| Card head | `.lh-card-head`: one 40-point line for the title and its key, 12 points above the content | Every card title, and a section title outside a card |
+| Card head | `.lh-card-head`: one 48-point line for the title (28, light) and its key, 12 points above the content | Every card title, and a section title outside a card |
 | Card title | `.lh-card-title`: 20, regular | Every card, section, dialog and pop-up title |
 | Heading inside a card | `.lh-inner-title`: 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title classes; `tests/repo/headings.test.ts` fails one drawn with classes of its own |
 | Dialog | `DialogSheet` (`components/ui/dialog-sheet.tsx`): the card title, Close, one padding, the page dimmed under it; 560 wide, or 780 with `wide` for a list or a document | Every dialog; a picture shown full size covers the page in paper instead |
@@ -183,8 +183,9 @@ The app moves in one register, quick and quiet, like an e-ink page redrawing. Th
 
 - A new page takes its place in `travel-model.ts` (its depth and its column). A page never animates its own arrival.
 - A page read before it shows (a route with a loader: a lesson, a deadline, a mock, a cheat sheet) keeps the old page until it is read, so the click is answered at once (`components/top-bar/page-wait.tsx`). Every link that leads there stays pressed (`data-pending`, which the press rules take as `:active`), and a key that starts or reopens a lesson stays busy until the page shows. A read that outlasts `--lh-dur-slow` shows the spinner in the clock's left padding, so nothing in the bar moves; it fades in with `--lh-dur` and out with `--lh-dur-fast` as the page changes. A quicker read shows only the press, and the old page's still copy keeps it.
-- The lit one of a row of tabs is marked by one box that slides to it (`useLitMarker`): the paper under the lit tab of the top bar, the underline of a space's tabs and of Settings, the fill of the picked one of a `Segmented` pick, whose words change color as it slides. A tab never draws its own lit background or underline.
+- The lit one of a row of tabs is marked by one box that slides to it (`useLitMarker`): the block under the lit tab of the top bar (the page's paper under Home and Ask, the space's color under a space's tab, whose words change ink as it slides), the underline of a space's tabs and of Settings, the fill of the picked one of a `Segmented` pick, whose words change color as it slides. A tab never draws its own lit background or underline.
 - A press sinks and comes back up in `--lh-dur-fast`: a key onto its lip or into its shadow, anything else that presses (`.lh-press`) by 1 point. Nothing shrinks under the pointer.
+- Under the pointer a thing answers before it is pressed, in `--lh-dur-fast`: a plate rises 1 point off its lip, a main key 2 points off its shadow, a word key is swept by a highlighter in the second ink, a row that presses takes a 4-point bar of the second ink on its left, and an answer choice rises 3 points.
 - A check box's mark set after the box first drew is drawn in left to right in four steps, in `--lh-dur` (`.lh-draw-in` with `.lh-draw-quick`); taken away, it goes at once.
 - A page's own words in the top bar fade in with the page.
 - The lesson's book opens or shuts only when a reply has landed whole, at most once per reply, never while the learner reads a reply that is still arriving and never on a stopped or failed one. The page takes its new layout and its rest in one step, and the pages are moved there with transforms and clips: no line wraps anew, the writing row keeps the keyboard and a line being typed, and the page does not scroll by itself during the move or after it. Between two tasks nothing slides. With reduced motion nothing slides and the page is placed at once.
@@ -224,28 +225,27 @@ Every corner is cut in pixel steps. Nothing is round, and nothing is outlined wi
 
 Interface and lesson text are one face, Literata, so they stay apart by size, weight and color, as a book sets its running text apart from its headings and notes.
 
-- Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and titles are regular weight, labels medium. Nothing in the interface is heavier than medium, except the legend of a main or danger key.
+- Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and titles are light (a page's title, a card's title, what is asked), labels medium. Nothing in the interface is heavier than medium, except the legend of a main or danger key.
+- Text is set as a book sets it: old-style figures in running words, lining figures where numbers line up (a count, code, math), a 1.6 line, and no word alone on a paragraph's last line.
+- Ink is never pure white or pure gray. Every ink is a soft warm paper color that takes half its hue from the background (`src/shared/core/ink.ts`), and each still reaches its contrast: 7 to 1 for words, 4.5 for quiet words, 3 for an edge.
 - No small grey label: a line the learner needs is `text-ui` even when it is quiet, and one that says what is already clear is cut. Only a count or a date in the counting face and code may be small and quiet (`tests/repo/small-labels.test.ts`).
-- Every text size is a rung of the ladder in `globals.css` (`@theme`). A component never sets a size, a line height, a corner, a timing or a layer of its own: lint fails `text-[15px]`, `leading-[1.4]`, `rounded-[3px]`, `duration-300`, `ease-out` and `z-[41]`. Text from 30 px up is a display size (a count block's numeral, the wordmark) and is set where it is drawn.
+- Every text size is a rung of the ladder in `globals.css` (`@theme`). A component never sets a size, a line height, a corner, a timing or a layer of its own: lint fails `text-[15px]`, `leading-[1.4]`, `rounded-[3px]`, `duration-300`, `ease-out` and `z-[41]`. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
 
 | Class | Size | For |
 |---|---|---|
-| `text-xs` | 12 | A key's shortcut mark, a page number |
-| `text-sm` | 13 | A count or a date beside a name, code |
+| `text-sm` | 13 | A key's shortcut mark, a page number, code |
 | `text-ui` | 15 | Interface words: rows, fields, keys |
-| `text-lg` | 16 | A count in the counting face (`font-count`), which is drawn on 16 points; never words |
-| `text-item` | 17 | The name of a thing in a row or tile, a big key's legend, the sentence a dialog or an empty box says |
-| `text-tab` | 18 | A tab |
-| `text-xl` | 20 | A card's title |
-| `text-head` | 22 | A long question, the one line of a box that holds only it (a failed load, a mock being written) |
-| `text-2xl` | 26 | A space's signature |
-| `text-ask` | 28 | What is asked |
-| `text-3xl` | 34 | What is asked on a page of its own |
+| `text-item` | 17 | The name of a thing in a row or tile, a tab, a big key's legend, the sentence a dialog or an empty box says |
+| `text-head` | 22 | A long question, a space's signature, the one line of a box that holds only it (a failed load, a mock being written) |
+| `text-xl` | 28 | A card's title |
+| `text-ask` | 34 | What is asked, set light |
 
-- `text-ui`, `text-item`, `text-tab`, `text-head` and `text-ask` set the size alone; the others set their line height too. Where one of the others must leave the line height to its box (a key, a line inside reading text), take its size alone: `text-(length:--text-sm)`. A size added to the ladder is also named in `lib/utils.ts`, or the class merger reads it as a color (`tests/frontend/type-ladder.test.ts`).
+- `text-ui`, `text-item`, `text-head` and `text-ask` set the size alone; the others set their line height too. Where one of the others must leave the line height to its box (a key, a line inside reading text), take its size alone: `text-(length:--text-sm)`. A size added to the ladder is also named in `lib/utils.ts`, or the class merger reads it as a color (`tests/frontend/type-ladder.test.ts`).
 - Settings, Appearance, Reading font changes lesson text only; the interface stays Literata.
-- Dates and counts are DotGothic16 (`font-count`). Code and the agent's screen are the system monospace.
-- Italic only where a book would set it (a work's title, a term as it is defined), never for decoration.
+- Dates and counts are DotGothic16 (`font-count`), which is drawn on a 16-point grid: it is 16 points by itself, or a display size of 32, 48 or 64 in a count block, and never a size of the ladder (lint fails `font-count` beside one). Code and the agent's screen are the system monospace.
+- Italic is the voice of a quiet line: words in the second or third ink (`text-ink-2`, `text-ink-3`) and a field's placeholder are set in Literata's italic by the stylesheet (the math box sets its own in `math-box-view.ts`). A key, a link, a tab, a count and code never are. Elsewhere italic is only where a book would set it (a work's title, a term as it is defined).
+- A space has a second ink, its own color made bright enough to read on the background (`--lh-spot`, from `spotInk`; outside a space it is the text ink). It goes on small things only: the line under a space's tabs, quiet counts and dates, a main key's shadow, a source mark's and a link's underline, the lip of a sheet, the caret, selected text and the frame of a typing box. A space's color is never a tint over the page.
+- A box the learner types an answer into is a framed blank, not a filled field (`.lh-answer-box`): a 2-point frame, a dotted shadow in the second ink that slides out 4 points while the box holds the keyboard.
 - Keys come in three ranks, so a view's one main action is the only heavy thing on it:
 
 | Rank | Class | Look | For |

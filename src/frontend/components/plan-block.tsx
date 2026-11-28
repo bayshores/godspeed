@@ -32,9 +32,9 @@ const BOX: Record<PlanNodeStatus, string> = {
 	upcoming: "fill-panel/50 stroke-ink",
 };
 const TEXT: Record<PlanNodeStatus, string> = {
-	visited: "fill-ink text-xs",
-	current: "fill-ink text-xs font-medium",
-	upcoming: "fill-ink-2 text-xs",
+	visited: "fill-ink text-sm",
+	current: "fill-ink text-sm font-medium",
+	upcoming: "fill-ink-2 text-sm",
 };
 
 /** The diagram itself: positioned nodes + bezier edges. Pure-ish render:

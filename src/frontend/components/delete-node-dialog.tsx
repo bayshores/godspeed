@@ -100,7 +100,7 @@ export function DeleteNodeBody({
 			foot={<DeleteFoot cancelTestid="node-delete-cancel" confirmTestid="node-delete-confirm" busy={busy} onClose={onClose} onRun={onRun} />}
 		>
 			{/* Many names stop at 8; the title has the full count. */}
-			<p data-testid={one ? "node-name-code" : "node-names-code"} className="font-count text-lg break-words text-ink">
+			<p data-testid={one ? "node-name-code" : "node-names-code"} className="font-count break-words text-ink">
 				{one ? nodes[0]?.name : nodes.slice(0, 8).map((n) => n.name).join(", ") + (nodes.length > 8 ? `, and ${nodes.length - 8} more` : "")}
 			</p>
 			<p data-testid="node-permanence-line" className="text-item text-ink">

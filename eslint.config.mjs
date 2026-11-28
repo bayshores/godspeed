@@ -37,10 +37,10 @@ const OWN_VALUES = [
 const CLASS_NODES = ["Literal[value=", "TemplateElement[value.raw="];
 const ownValues = [
 	...OWN_VALUES.flatMap(([pattern, what]) => CLASS_NODES.map((node) => ({ selector: `${node}/(^|[\\s:])${pattern}/]`, message: `This class sets ${what}.` }))),
-	// 16 points is the size the counting face is drawn at, and no other text takes it.
+	// The counting face is sharp only at 16 points, which .font-count sets, and at its multiples.
 	...CLASS_NODES.map((node) => ({
-		selector: `${node}/^(?![^]*font-count)[^]*(^|[\\s:])text-lg(?![-\\w])/]`,
-		message: "text-lg (16) is for a count in the counting face (font-count): words are text-ui (15) or text-item (17).",
+		selector: `${node}/^(?=[^]*(^|\\s)font-count(\\s|$))[^]*(^|[\\s:])text-(sm|ui|item|head|xl|ask|\\(length)(?![-\\w])/]`,
+		message: "The counting face (font-count) takes no size of the type ladder: it is 16 points by itself, or a display size of 32, 48 or 64 (text-[32px]).",
 	})),
 ];
 

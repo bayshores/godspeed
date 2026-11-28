@@ -144,7 +144,7 @@ export function KeptCard({ kept, answer: savedAnswer, input, toolCallId }: { kep
 					<div className="flex flex-col gap-2 pt-2.5">
 						<div className="flex flex-wrap items-center gap-2.5">
 							<span className={chip("right", "tag")}>Right</span>
-							<span className="font-count text-ui text-ink-2">
+							<span className="font-count text-ink-2">
 								{questionKindLabel(answer.tool ?? "quiz", answer.questionType)}
 								{answer.confidence != null && `, sure ${confidenceLevel(answer.confidence)} of 5`}
 							</span>

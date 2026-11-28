@@ -668,7 +668,7 @@ export function Constellation({
 				<span
 					key={hovered.topic.id}
 					aria-hidden
-					className="lh-fade pointer-events-none absolute whitespace-nowrap text-xs leading-4 text-muted-foreground"
+					className="lh-fade pointer-events-none absolute whitespace-nowrap text-sm leading-4 text-muted-foreground"
 					style={{ left: sx(topicTip.left), top: sy(topicTip.top) }}
 				>
 					{topicCountLine(hovered.topic.members.length, hovered.topic)}
@@ -678,7 +678,7 @@ export function Constellation({
 				<div aria-hidden className="lh-fade pointer-events-none absolute z-20 flex" style={{ left: starTip.left, top: starTip.top, width: starTip.w }}>
 					<div className="lh-sheet flex w-full flex-col gap-1 px-3.5 pt-2.5 pb-3.5">
 						<div className="text-sm text-foreground">{pointed.name}</div>
-						<div className="text-xs text-muted-foreground">{factCellLabel(pointed)}</div>
+						<div className="text-sm text-muted-foreground">{factCellLabel(pointed)}</div>
 					</div>
 				</div>
 			)}

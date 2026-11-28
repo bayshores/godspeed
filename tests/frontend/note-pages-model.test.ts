@@ -25,7 +25,7 @@ describe("the ask", () => {
 
 describe("a page", () => {
 	it("shrinks a long name instead of cutting it", () => {
-		assert.equal(nameSize("Combinations"), "text-tab");
+		assert.equal(nameSize("Combinations"), "text-item");
 		assert.equal(nameSize("Counting strings and subsets"), "text-item");
 		assert.equal(nameSize("Permutations and combinations with repeats"), "text-ui");
 	});
