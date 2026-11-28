@@ -1,6 +1,6 @@
 //! The segment meter: shares laid end to end over a track. On first show each segment fills from
 //! empty with the look's meter move, a little after the one before it; later it glides to a new
-//! share. A status or a problem gets its colour here.
+//! share. A status or a problem gets its color here.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Window, div, px, relative};
@@ -13,11 +13,11 @@ use crate::motion::{self, Travel};
 /// The space between two segments.
 const APART: f32 = 2.;
 
-/// A topic's status on a meter: strong in its space's colour, shaky in it at 60 %, weak in the
-/// wrong colour at 70 %, not tested on the track.
-pub(crate) fn status_colour(status: TopicStatus, colour: usize, cx: &App) -> Hsla {
+/// A topic's status on a meter: strong in its space's color, shaky in it at 60 %, weak in the
+/// wrong color at 70 %, not tested on the track.
+pub(crate) fn status_color(status: TopicStatus, color_index: usize, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
-	let fill = tokens.spaces[colour].fill;
+	let fill = tokens.spaces[color_index].fill;
 	match status {
 		TopicStatus::Strong => fill,
 		TopicStatus::Shaky => fill.opacity(0.6),
@@ -26,14 +26,14 @@ pub(crate) fn status_colour(status: TopicStatus, colour: usize, cx: &App) -> Hsl
 	}
 }
 
-/// A problem on a meter: done in its space's colour, not done on the track.
-pub(crate) fn problem_colour(done: bool, colour: usize, cx: &App) -> Hsla {
+/// A problem on a meter: done in its space's color, not done on the track.
+pub(crate) fn problem_color(done: bool, color_index: usize, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
-	if done { tokens.spaces[colour].fill } else { tokens.surface.track }
+	if done { tokens.spaces[color_index].fill } else { tokens.surface.track }
 }
 
 /// A meter named `id`, as wide as its parent gives it, `filled` of it taken by `parts`, each a
-/// weight and a colour, side by side in the share their weights give them.
+/// weight and a color, side by side in the share their weights give them.
 pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (height, track) = (tokens.size.meter, tokens.surface.track);
@@ -45,10 +45,10 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, window: &mut W
 		parts
 			.iter()
 			.enumerate()
-			.map(|(at, (weight, colour))| {
+			.map(|(at, (weight, color))| {
 				let share = motion::to(at, weight / total * filled, moves.glide, Travel::Place, window, cx);
 				let first = shown.at(moves.first, moves.apart * u32::try_from(at).unwrap_or(0), Travel::Place, window, cx);
-				div().h_full().flex_none().w(relative(share * first)).bg(*colour).into_any_element()
+				div().h_full().flex_none().w(relative(share * first)).bg(*color).into_any_element()
 			})
 			.collect()
 	});

@@ -5,13 +5,13 @@
 
 use std::time::Duration;
 
-use gpui_kit::SharedString;
+use gpui_kit::{Context, SharedString, Task};
 use gs_core::session::approval_card::approval_card;
 use gs_core::session::teacher_steps::own_tool_input_step;
+use gs_core::session::turn_cause::TurnCause;
 use gs_json::{Json, json};
 
 use super::recorded::{ASK_REPLY, STEP_FOUR, STEP_ONE, reply};
-use crate::derive::lesson::Cause;
 use crate::pages::activity::ActivityRow;
 
 /// What the teacher seems to do after a stay-and-watch key, and when: what was asked, two steps
@@ -26,7 +26,7 @@ pub(crate) fn watch(asked: SharedString) -> [(Duration, ActivityRow); 4] {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Event {
 	/// It starts working, for this reason.
-	Live(Cause),
+	Live(TurnCause),
 	/// A step, in its words; `reads` when the step opens the printed page.
 	Step { words: SharedString, reads: bool },
 	/// It asks to search the web, and waits for Allow or Deny.
@@ -56,6 +56,21 @@ pub(crate) enum Turn {
 
 pub(crate) type Timeline = Vec<(Duration, Event)>;
 
+/// Plays `timeline` on a view from now: each event lands at its time through `land`. The playing
+/// stops when the view is gone, which happens only once its window has closed.
+pub(crate) fn play_timeline<V: 'static, E: 'static>(timeline: Vec<(Duration, E)>, cx: &mut Context<V>, land: impl Fn(&mut V, E, &mut Context<V>) + 'static) -> Task<()> {
+	cx.spawn(async move |view, cx| {
+		let mut played = Duration::ZERO;
+		for (at, event) in timeline {
+			cx.background_executor().timer(at.saturating_sub(played)).await;
+			played = at;
+			if view.update(cx, |view, cx| land(view, event, cx)).is_err() {
+				return;
+			}
+		}
+	})
+}
+
 /// How many pieces a reply streams in, and how far apart.
 const PIECES: usize = 40;
 const APART: Duration = Duration::from_millis(60);
@@ -69,16 +84,16 @@ pub(crate) fn turn(turn: Turn) -> Timeline {
 	let ms = Duration::from_millis;
 	let step = |at: u64, words: &str, reads: bool| (ms(at), Event::Step { words: words.into(), reads });
 	let (cause, mut events, begin, text) = match turn {
-		Turn::First => (Cause::First, vec![step(500, "Read your topic", false), step(1300, "Opened Week 6 slides.pdf", true)], ms(2100), STEP_ONE),
+		Turn::First => (TurnCause::First, vec![step(500, "Read your topic", false), step(1300, "Opened Week 6 slides.pdf", true)], ms(2100), STEP_ONE),
 		Turn::Answer { second, right } => {
 			let mut steps = vec![step(500, "Read your answer", false), step(1300, "Opened Week 6 slides.pdf", true), step(2100, "Checked it against page 12", false)];
 			if second {
 				steps.insert(1, (ms(1000), Event::Allow));
 			}
-			(Cause::Answer, steps, ms(2900), reply(second, right))
+			(TurnCause::Answer, steps, ms(2900), reply(second, right))
 		}
-		Turn::Ask => (Cause::Ask, vec![step(500, "Read your question", false)], ms(1300), ASK_REPLY),
-		Turn::Next => (Cause::Next, vec![step(500, "Looked at your answers", false)], ms(1300), STEP_FOUR),
+		Turn::Ask => (TurnCause::Ask, vec![step(500, "Read your question", false)], ms(1300), ASK_REPLY),
+		Turn::Next => (TurnCause::Next, vec![step(500, "Looked at your answers", false)], ms(1300), STEP_FOUR),
 	};
 	events.insert(0, (Duration::ZERO, Event::Live(cause)));
 	events.push((begin, Event::Begin));
@@ -143,7 +158,7 @@ mod tests {
 	#[test]
 	fn an_answer_turn_works_writes_its_reply_in_forty_pieces_ends_and_moves_on() {
 		let timeline = turn(Turn::Answer { second: false, right: true });
-		assert_eq!(timeline[0], (Duration::ZERO, Event::Live(Cause::Answer)));
+		assert_eq!(timeline[0], (Duration::ZERO, Event::Live(TurnCause::Answer)));
 		assert!(timeline.windows(2).all(|pair| pair[0].0 <= pair[1].0), "in order");
 		let written: String = timeline.iter().filter_map(|(_, event)| if let Event::Write(piece) = event { Some(*piece) } else { None }).collect();
 		assert_eq!(written, reply(false, true));

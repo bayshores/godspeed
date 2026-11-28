@@ -1,6 +1,7 @@
 //! The look trial: `godspeed-app --trial <root>`. `<root>` holds the three samples and the
 //! `home` and `tmp` folders they share. The trial refuses a root that is, holds or lies inside the
-//! owner's own data, so it can never open the owner's real folders.
+//! owner's own data, under `$HOME` or under the account's own home folder, so a made-up `HOME`
+//! cannot hide the real folders.
 
 pub(crate) mod bar;
 pub(crate) mod recorded;
@@ -35,20 +36,38 @@ pub(crate) fn args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, b
 pub(crate) async fn start(root: &Path) -> Result<[Sample; 3], String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
-	let home = std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME is not set")?;
-	let root = guard(root, &home)?;
+	let mut homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().collect();
+	homes.extend(account_home()?);
+	let root = guard(root, &homes)?;
 	samples::open_all(&root).await
 }
 
+/// The home folder the account itself names, whatever `HOME` says.
+#[cfg(unix)]
+fn account_home() -> Result<Option<PathBuf>, String> {
+	let user = nix::unistd::User::from_uid(nix::unistd::getuid()).map_err(|err| format!("cannot read this account's home folder: {err}"))?;
+	user.map(|user| Some(user.dir)).ok_or_else(|| "this account has no home folder".to_owned())
+}
+
+/// Only `HOME` is guarded where no account names its home folder this way.
+#[cfg(not(unix))]
+fn account_home() -> Result<Option<PathBuf>, String> {
+	Ok(None)
+}
+
 /// The trial root, made whole, when it and each of its folders exist and none is, holds or lies
-/// inside `<home>/Library/Application Support/godspeed` or `<home>/godspeed`. Paths are compared
-/// part by part after following links, so a name that only begins with the same letters passes.
-fn guard(root: &Path, home: &Path) -> Result<PathBuf, String> {
+/// inside `<home>/Library/Application Support/godspeed` or `<home>/godspeed` of any of `homes`.
+/// Paths are compared part by part after following links, so a name that only begins with the
+/// same letters passes.
+fn guard(root: &Path, homes: &[PathBuf]) -> Result<PathBuf, String> {
+	if homes.is_empty() {
+		return Err("there is no home folder to guard: HOME is not set".to_owned());
+	}
 	let whole = |path: &Path| std::fs::canonicalize(path).map_err(|err| format!("the trial needs {}: {err}", path.display()));
 	let root = whole(root)?;
 	let folders = SampleKind::ALL.iter().map(|kind| kind.folder()).chain(SHARED);
 	let checked = std::iter::once(Ok(root.clone())).chain(folders.map(|folder| whole(&root.join(folder)))).collect::<Result<Vec<_>, _>>()?;
-	for real in [home.join("Library/Application Support/godspeed"), home.join("godspeed")] {
+	for real in homes.iter().flat_map(|home| [home.join("Library/Application Support/godspeed"), home.join("godspeed")]) {
 		let real = whole_where_it_exists(&real);
 		if let Some(clash) = checked.iter().find(|path| path.starts_with(&real) || real.starts_with(path)) {
 			return Err(format!("the trial will not use {}: it is or holds the owner's {}", clash.display(), real.display()));
@@ -108,13 +127,13 @@ mod tests {
 	fn a_root_beside_the_real_folder_with_the_same_first_letters_is_let_through() {
 		let home = fake_home();
 		let root = root_at(&home.0.join("Library/Application Support/godspeed-gpui-trial"));
-		assert_eq!(guard(&root, &home.0), Ok(fs::canonicalize(&root).unwrap()));
+		assert_eq!(guard(&root, std::slice::from_ref(&home.0)), Ok(fs::canonicalize(&root).unwrap()));
 	}
 
 	#[test]
 	fn the_real_folders_and_a_folder_inside_or_around_them_are_refused() {
 		let home = fake_home();
-		let refused = |root: &Path| guard(root, &home.0).is_err();
+		let refused = |root: &Path| guard(root, std::slice::from_ref(&home.0)).is_err();
 		assert!(refused(&root_at(&home.0.join("Library/Application Support/godspeed"))), "the data folder itself");
 		assert!(refused(&root_at(&home.0.join("godspeed/trial"))), "a folder inside ~/godspeed");
 		let around = home.0.join("Library");
@@ -129,7 +148,7 @@ mod tests {
 		let link = home.0.join("link");
 		std::os::unix::fs::symlink(home.0.join("godspeed"), &link).unwrap();
 		root_at(&link);
-		assert!(guard(&link, &home.0).is_err());
+		assert!(guard(&link, std::slice::from_ref(&home.0)).is_err());
 	}
 
 	#[cfg(unix)]
@@ -140,7 +159,7 @@ mod tests {
 		let linked = FakeHome(std::env::temp_dir().join(format!("gs-trial-link-{}", ids::uuid())));
 		std::os::unix::fs::symlink(&home.0, &linked.0).unwrap();
 		let around = root_at(&home.0.join("Library"));
-		assert!(guard(&around, &linked.0).is_err(), "a root that holds where the data folder would be");
+		assert!(guard(&around, std::slice::from_ref(&linked.0)).is_err(), "a root that holds where the data folder would be");
 	}
 
 	#[test]
@@ -148,8 +167,23 @@ mod tests {
 		let home = fake_home();
 		let root = root_at(&home.0.join("trial"));
 		fs::remove_dir(root.join("no-deadlines")).unwrap();
-		assert!(guard(&root, &home.0).is_err_and(|why| why.contains("no-deadlines")));
-		assert!(guard(&home.0.join("nowhere"), &home.0).is_err());
+		assert!(guard(&root, std::slice::from_ref(&home.0)).is_err_and(|why| why.contains("no-deadlines")));
+		assert!(guard(&home.0.join("nowhere"), std::slice::from_ref(&home.0)).is_err());
+	}
+
+	#[test]
+	fn a_made_up_home_does_not_hide_the_real_folders_of_the_other() {
+		let (made_up, real) = (fake_home(), fake_home());
+		let root = root_at(&real.0.join("godspeed/trial"));
+		assert!(guard(&root, std::slice::from_ref(&made_up.0)).is_ok(), "the made-up home alone lets it through");
+		assert!(guard(&root, &[made_up.0.clone(), real.0.clone()]).is_err(), "the account's home refuses it");
+		assert!(guard(&root, &[]).is_err(), "no home at all is refused");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_account_names_a_home_folder() {
+		assert!(account_home().is_ok_and(|home| home.is_some_and(|home| home.is_absolute())));
 	}
 
 	#[test]

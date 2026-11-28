@@ -40,12 +40,12 @@ pub(crate) fn answered(question: Question, answer: &Answer, verdict: Option<Verd
 	let tokens = &cx.look().tokens;
 	let line = in_role(Role::Talk, tokens.text.two, cx).w_full().child(math_line(("lesson-asked", at), question.words()));
 	let word = verdict.map(|verdict| {
-		let colour = match verdict {
+		let color = match verdict {
 			Verdict::Right => tokens.status.right,
 			Verdict::Wrong => tokens.status.wrong,
 			Verdict::DidntKnow => tokens.text.two,
 		};
-		Words::new(verdict.word(), Role::Key, colour).named("lesson", &format!("answered-{at}-verdict"))
+		Words::new(verdict.word(), Role::Key, color).named("lesson", &format!("answered-{at}-verdict"))
 	});
 	// Once judged, "I don't know" is said by its verdict, "Didn't know", alone.
 	let shown = (!matches!((answer, verdict), (Answer::DontKnow, Some(_)))).then(|| shown_answer(answer, at, cx));
@@ -70,11 +70,11 @@ fn shown_answer(answer: &Answer, at: usize, cx: &App) -> AnyElement {
 }
 
 /// Math typed as an answer, drawn; source that cannot be drawn shows as it was typed.
-pub(crate) fn drawn(source: &str, colour: Hsla) -> AnyElement {
+pub(crate) fn drawn(source: &str, color: Hsla) -> AnyElement {
 	let bare: String = source.chars().filter(|c| *c != '$').collect();
 	// Drawn as the writing box's band drew it, on a line of its own.
 	match lay_out(bare.trim(), Placement::Display) {
-		Ok(laid) => div().flex_none().child(Formula::new(laid, px(MATH_SIZE), colour)).into_any_element(),
-		Err(_) => div().flex_none().text_color(colour).child(SharedString::from(source.to_owned())).into_any_element(),
+		Ok(laid) => div().flex_none().child(Formula::new(laid, px(MATH_SIZE), color)).into_any_element(),
+		Err(_) => div().flex_none().text_color(color).child(SharedString::from(source.to_owned())).into_any_element(),
 	}
 }

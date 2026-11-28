@@ -123,6 +123,7 @@ async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tri
 			match event {
 				PageEvent::Message(message) => tried.blocked_by = message["selfTest"]["blockedBy"].as_str().map(str::to_owned),
 				PageEvent::Left(url) => tried.left = Some(url.clone()),
+				PageEvent::Closed => {}
 			}
 		})
 	});
@@ -136,7 +137,7 @@ async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tri
 }
 
 fn failed_to_open(bar: &Entity<LessonBar>, cx: &AsyncApp) -> String {
-	cx.update(|cx| bar.read(cx).failed().unwrap_or("the window did not open").to_owned())
+	cx.update(|cx| bar.read(cx).failed().map_or("the window did not open", |failed| failed.why.as_str()).to_owned())
 }
 
 /// Waits until `ready` gives a value, at most `STEP`; `what` names it in the failure.

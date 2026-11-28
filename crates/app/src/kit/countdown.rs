@@ -20,14 +20,14 @@ struct Rolling {
 	before: Option<(SharedString, Moment)>,
 }
 
-/// `text` in `role` and `colour`, named `txt:<page>:<thing>`.
-pub(crate) fn countdown(page: &str, thing: &str, text: SharedString, (role, colour): (Role, Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
+/// `text` in `role` and `color`, named `txt:<page>:<thing>`.
+pub(crate) fn countdown(page: &str, thing: &str, text: SharedString, (role, color): (Role, Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = window.use_keyed_state(ElementId::Name(format!("roll:{page}:{thing}").into()), cx, |_, _| Rolling { shown: text.clone(), before: None });
 	if state.read(cx).shown != text {
 		let began = Moment::now(cx);
 		state.update(cx, |rolling, _| rolling.before = Some((std::mem::replace(&mut rolling.shown, text.clone()), began)));
 	}
-	let still = || Words::new(text.clone(), role, colour).named(page, thing).into_any_element();
+	let still = || Words::new(text.clone(), role, color).named(page, thing).into_any_element();
 	let Some((before, began)) = state.read(cx).before.clone() else { return still() };
 	let roll = cx.look().moves.roll;
 	let (rise, fade) = (began.at(roll.step, Duration::ZERO, Travel::Place, window, cx), began.at(roll.step, Duration::ZERO, Travel::Tone, window, cx));
@@ -37,7 +37,7 @@ pub(crate) fn countdown(page: &str, thing: &str, text: SharedString, (role, colo
 	}
 	let (head, old, new, tail) = split(&before, &text);
 	let line = role.of(&cx.look().tokens).line;
-	let words = |text: &str| Words::new(text.to_owned(), role, colour);
+	let words = |text: &str| Words::new(text.to_owned(), role, color);
 	let rolling = div()
 		.relative()
 		.overflow_hidden()

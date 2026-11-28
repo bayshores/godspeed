@@ -9,7 +9,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | Crate | Holds |
 |---|---|
 | `json` (gs-json) | `Json`: JSON with JS key order, JS number text, lone surrogates |
-| `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, atomic writes, shutdown, the environment of started programs |
+| `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, shutdown, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
 | `shell-rpc` (gs-shell-rpc) | line protocol between server and desktop shell |
 | `store` (gs-store) | every data file, read and written byte for byte as earlier versions did |
@@ -24,7 +24,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `agent` | prompts, lesson tools, file tools, background jobs, extraction |
 | `services` | `App` (all server state) and the services |
 | `server` (gs-server, binary `godspeed-server`) | HTTP layer, /api routes |
-| `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder with the server's data lock. It runs only as the look trial, `godspeed-app --trial <root>`, over the sample data folders in that root. |
+| `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder with the same data lock as the server. It runs only as the look trial, `godspeed-app --trial <root>`, over the sample data folders in that root. |
 
 ## Rules for every module
 
@@ -96,7 +96,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 ## What every module can use
 
 - `gs_json`: `Json`, `Obj`, `json!`, `parse`, `stringify`, `stringify_pretty`, `js_number`, `quote`, `lone`.
-- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `tasks`, `text`, `time`.
+- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `tasks`, `text`, `time`.
 - `gs_core`: `contracts::{chat, space, graph}` (ids, versions, guards, space icons, deadline sort, scope parsing) and the pure logic above them.
 - `gs_store`: `Stores::new` with every store's constructor.
 - `gs_services`: `App::new(paths, shell)`.
@@ -190,7 +190,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 
 ### One server per data folder
 
-On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second server off the same data. A new server waits up to 3 s for one still stopping. Windows cannot lock a directory, so there the desktop app's single-instance check and old-app check do this job (`crates/server/src/data_lock.rs`).
+On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second server off the same data. A new server waits up to 3 s for one still stopping. Windows cannot lock a directory, so there the desktop app's single-instance check and old-app check do this job (`crates/base/src/data_lock.rs`).
 
 ### Stopping
 

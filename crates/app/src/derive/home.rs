@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
-use gs_base::text::capitalised;
+use gs_base::text::capitalized;
 use gs_base::time::{self, parse_date};
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_core::study::deadline_plan::plan_days;
 use gs_core::study::homework::has_problems;
 
+use super::lesson::stop_line;
 use super::time_left::calendar_days;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::progress::DeadlineProgress;
@@ -42,7 +43,7 @@ pub(crate) struct HomeLists<'a> {
 
 pub(crate) fn home_lists(lists: &Deadlines, now_ms: i64) -> HomeLists<'_> {
 	let (today, later) = lists.open.iter().partition(|deadline| due_this_week(deadline, now_ms));
-	HomeLists { today, done: lists.done_today.iter().collect(), later }
+	HomeLists { today, done: lists.done_on(now_ms), later }
 }
 
 /// What Home says in the week's place when no open space has a deadline or an outline: today's
@@ -131,7 +132,7 @@ pub(crate) struct CardWords {
 /// space's own page (`in_space`) the line leaves the space's name out.
 pub(crate) fn next_card(deadline: &Deadline, done: bool, progress: Option<&DeadlineProgress>, now_ms: i64, in_space: bool) -> CardWords {
 	let due = due_words(deadline, now_ms, true);
-	let when = if in_space { capitalised(&due) } else { format!("{}, {due}", deadline.space_name) };
+	let when = if in_space { capitalized(&due) } else { format!("{}, {due}", deadline.space_name) };
 	let title = deadline.name.clone();
 	if done {
 		return CardWords { title, line: when, ready: None, key: None };
@@ -141,7 +142,7 @@ pub(crate) fn next_card(deadline: &Deadline, done: bool, progress: Option<&Deadl
 		return CardWords { title, line: when, ready, key: Some(MainKey::WorkOnIt) };
 	}
 	let session = progress.filter(|p| p.continue_study.is_some());
-	let where_ = session.and_then(|p| p.continue_next.as_ref().map(|next| format!("{next} is next.")).or_else(|| p.continue_in.as_ref().map(|topic| format!("In the middle of {topic}."))));
+	let where_ = session.and_then(|p| p.continue_next.as_ref().map(|next| capitalized(&stop_line(next))).or_else(|| p.continue_in.as_ref().map(|topic| format!("In the middle of {topic}."))));
 	let topics = progress.map_or(0, |p| plan_days(&local_day(now_ms), &p.date, &p.topics).first().map_or(0, |day| day["topics"].items().len()));
 	let left = where_.or_else(|| match topics {
 		0 if nothing_more_today(progress, now_ms) => Some("Nothing more is planned today.".to_owned()),
@@ -234,7 +235,7 @@ mod tests {
 
 	fn at(id: &str, kind: &str, date: &str, time: Option<&str>) -> Deadline {
 		let due = parse_date(&format!("{date}T{}", time.unwrap_or("23:59")));
-		Deadline { id: id.into(), space_id: "c21".into(), space_name: "CSE 21".into(), name: id.into(), kind: kind.into(), date: date.to_owned(), time: time.map(str::to_owned), due_ms: due }
+		Deadline { id: id.into(), space_id: "c21".into(), space_name: "CSE 21".into(), name: id.into(), kind: kind.into(), date: date.to_owned(), time: time.map(str::to_owned), due_ms: due, done_at: None }
 	}
 
 	fn deadline(id: &str, kind: &str, date: &str) -> Deadline {
@@ -345,6 +346,8 @@ mod tests {
 		let mid = deadline("Midterm", "exam", "2026-11-17");
 		let stopped = DeadlineProgress { topics: topics(), continue_study: Some(parse_date("2026-11-10T12:00:00.000Z")), continue_next: Some("Eigenvalues".into()), ..bare("2026-11-17") };
 		assert_eq!(next_card(&mid, false, Some(&stopped), now(), false), CardWords { title: "Midterm".into(), line: "CSE 21, Tuesday. Eigenvalues is next.".to_owned(), ready: None, key: Some(MainKey::Continue) });
+		let lower = DeadlineProgress { continue_next: Some("eigenvalues".into()), ..stopped };
+		assert_eq!(next_card(&mid, false, Some(&lower), now(), false).line, "CSE 21, Tuesday. Eigenvalues is next.", "the line starts with a capital, as today's sentence() writes it");
 		let in_topic = DeadlineProgress { continue_study: Some(None), continue_in: Some("Determinants".into()), ..bare("2026-11-17") };
 		assert_eq!(next_card(&mid, false, Some(&in_topic), now(), false).line, "CSE 21, Tuesday. In the middle of Determinants.");
 		let plain = DeadlineProgress { continue_study: Some(None), ..bare("2026-11-17") };
@@ -385,7 +388,8 @@ mod tests {
 	#[test]
 	fn the_lists_split_the_week_from_later_and_keep_the_ones_done_today() {
 		let open = [json!({ "id": "soon", "date": "2026-11-12" }), json!({ "id": "far", "date": "2026-12-12" }), json!({ "id": "someday" })];
-		let lists = Deadlines::from_lists(&open, &[json!({ "id": "ticked", "date": "2026-11-13" })], &[]);
+		let done = [json!({ "id": "ticked", "date": "2026-11-13", "doneAt": "2026-11-11T09:00" }), json!({ "id": "yesterday", "date": "2026-11-13", "doneAt": "2026-11-10T22:00" })];
+		let lists = Deadlines::from_lists(&open, &done, &[]);
 		let home = home_lists(&lists, now());
 		let ids = |list: &[&Deadline]| list.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
 		assert_eq!((ids(&home.today), ids(&home.done), ids(&home.later)), (vec!["soon".to_owned()], vec!["ticked".to_owned()], vec!["far".to_owned(), "someday".to_owned()]));

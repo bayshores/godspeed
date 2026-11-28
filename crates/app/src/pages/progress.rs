@@ -183,7 +183,7 @@ pub(crate) struct DeadlineNow {
 	pub(crate) next: Option<(SharedString, SharedString)>,
 }
 
-/// How the time left is coloured.
+/// How the time left is colored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
 	Ahead,
@@ -305,8 +305,8 @@ impl ProgressModel {
 
 	pub(crate) fn new(data: &Snapshot, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
 		let found = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
-		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), colour: 0 }, SpaceRef::of);
-		let teacher = data.teacher.ready().cloned().unwrap_or_default();
+		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
+		let teacher = data.teacher_name();
 		let state = page.read(cx);
 		let kept = Kept { picked: state.picked.as_ref(), turned: &state.turned, whole: &state.whole, path_whole: state.path_whole, notes_whole: state.notes_whole, detail: state.detail.as_ref() };
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
@@ -324,7 +324,7 @@ impl ProgressModel {
 /// Every part of the page, from the space's progress and the deadlines.
 fn shown(progress: &SpaceProgress, deadlines: &Deadlines, (id, teacher): (&SharedString, &SharedString), kept: &Kept, now_ms: i64) -> Shown {
 	let open: Vec<&Deadline> = deadlines.open.iter().filter(|deadline| &deadline.space_id == id).collect();
-	let done: Vec<&Deadline> = deadlines.done_today.iter().filter(|deadline| &deadline.space_id == id).collect();
+	let done: Vec<&Deadline> = deadlines.done_on(now_ms).into_iter().filter(|deadline| &deadline.space_id == id).collect();
 	let any_deadline = !open.is_empty() || !done.is_empty() || !progress.deadlines.is_empty();
 	let now = now_of(progress, (&open, &done), any_deadline, kept, now_ms);
 	let blank = progress.files == 0 && !any_deadline && progress.path.is_none() && progress.lessons.is_empty();

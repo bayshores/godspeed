@@ -43,7 +43,7 @@ const TOP: f32 = 48.;
 const BAND_GAP: f32 = 48.;
 /// A space item's side padding.
 const ITEM_SIDE: f32 = 12.;
-/// The colour square before a space's name.
+/// The color square before a space's name.
 const SQUARE: Pixels = px(8.);
 
 pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -102,7 +102,7 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 		StarterKind::Lesson => ("starter-lesson", IconName::CircleDashed),
 		StarterKind::Topic => ("starter-topic", IconName::Target),
 	};
-	let tint = starter.colour.map_or(tokens.text.three, |colour| tokens.spaces[colour].fill);
+	let tint = starter.color_index.map_or(tokens.text.three, |color_index| tokens.spaces[color_index].fill);
 	let label = Words::new(starter.label.clone(), Role::Body, tokens.text.one).named("home", thing).cut();
 	let when = if starter.late { tokens.status.wrong } else { tokens.text.three };
 	let height = tokens.size.starter_row;
@@ -185,7 +185,7 @@ fn space_item(space: &SpaceRow, width: Pixels, frame: &Entity<Frame>, window: &m
 	let (first, under) = if beside { (chip, None) } else { (None, chip) };
 	let line = space_line(space, &thing, under, window, cx);
 	let tokens = &cx.look().tokens;
-	let name = h_flex().w_full().min_w_0().gap(px(8.)).child(square(space.colour, cx)).child(div().flex_1().min_w_0().flex().child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("home", &thing).cut())).children(first);
+	let name = h_flex().w_full().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(div().flex_1().min_w_0().flex().child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("home", &thing).cut())).children(first);
 	Key::new(ctl("home", &thing), KeyKind::Flat)
 		.flex_col()
 		.items_stretch()

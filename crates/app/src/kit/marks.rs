@@ -1,4 +1,4 @@
-//! The small signs: a space's colour square and a status dot, and how far a thing ticked done is
+//! The small signs: a space's color square and a status dot, and how far a thing ticked done is
 //! in its done form.
 
 use std::time::Duration;
@@ -10,15 +10,15 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
-/// The 8 pt square in the space colour `colour`, 0 to 7.
-pub(crate) fn square(colour: usize, cx: &App) -> Div {
+/// The 8 pt square in the space color `color`, 0 to 7.
+pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[colour].fill)
+	div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
 }
 
-/// The 8 pt round dot of a status, in `colour`: the one round thing the look draws.
-pub(crate) fn dot(colour: Hsla) -> Div {
-	div().size(px(8.)).flex_none().rounded_full().bg(colour)
+/// The 8 pt round dot of a status, in `color`: the one round thing the look draws.
+pub(crate) fn dot(color: Hsla) -> Div {
+	div().size(px(8.)).flex_none().rounded_full().bg(color)
 }
 
 /// How far a thing is in its done form, 0 to 1, for its check and for its strike: one marked done

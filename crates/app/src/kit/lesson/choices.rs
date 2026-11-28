@@ -86,8 +86,8 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 	let tile = div().size(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(6.)).bg(tile_fill).child(tile_mark);
 	let label = Words::new(label.to_owned(), Role::Talk, tokens.text.one).named("lesson", &thing).wraps();
 	let word = (picked && mark != Mark::None).then(|| {
-		let (said, colour) = if mark == Mark::Right { (Verdict::Right.word(), tokens.status.right) } else { (Verdict::Wrong.word(), tokens.status.wrong) };
-		div().flex_none().ml(px(4. * (1. - slid))).opacity(shown).child(Words::new(said, Role::Key, colour).named("lesson", &format!("{thing}-verdict")))
+		let (said, color) = if mark == Mark::Right { (Verdict::Right.word(), tokens.status.right) } else { (Verdict::Wrong.word(), tokens.status.wrong) };
+		div().flex_none().ml(px(4. * (1. - slid))).opacity(shown).child(Words::new(said, Role::Key, color).named("lesson", &format!("{thing}-verdict")))
 	});
 	let (words, word) = if beside { (v_flex().flex_1().min_w_0().child(label), word) } else { (v_flex().flex_1().min_w_0().gap(px(2.)).child(label).children(word), None) };
 	let parts: Vec<AnyElement> = [tile.into_any_element(), words.into_any_element()].into_iter().chain(word.map(IntoElement::into_any_element)).collect();

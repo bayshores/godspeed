@@ -3,6 +3,7 @@
 
 use gpui_kit::SharedString;
 use gs_base::time;
+use gs_core::study::Tally;
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
@@ -72,18 +73,18 @@ impl Path {
 	}
 }
 
-/// A fact of the space, with the outcomes of the answers that count for it, oldest first.
+/// A fact of the space, with gs-core's tally of the answers that count for it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Fact {
 	pub(crate) name: SharedString,
 	/// A lesson made it or touched it.
 	pub(crate) in_lessons: bool,
-	pub(crate) outcomes: Vec<Outcome>,
+	pub(crate) tally: Tally,
 }
 
 impl Fact {
 	pub(crate) fn of(fact: &Json) -> Fact {
-		Fact { name: text(&fact["name"]), in_lessons: fact["inLessons"].as_bool() == Some(true), outcomes: fact["answers"].items().iter().map(Outcome::of).collect() }
+		Fact { name: text(&fact["name"]), in_lessons: fact["inLessons"].as_bool() == Some(true), tally: Tally::of(fact["answers"].items()) }
 	}
 }
 
@@ -163,7 +164,7 @@ mod tests {
 		assert_eq!((path.goal.as_ref(), path.next_id.as_deref(), path.topics[0].status, path.topics[1].status), ("backend developer", Some("t2"), TopicStatus::Strong, TopicStatus::Untested));
 		assert_eq!(Path::of(&Json::Null), None);
 		let fact = Fact::of(&json!({ "name": "Bayes", "inLessons": true, "answers": [{ "outcome": "right" }, { "outcome": "hinted" }, { "outcome": "dontKnow" }] }));
-		assert_eq!((fact.in_lessons, fact.outcomes), (true, vec![Outcome::Right, Outcome::Hinted, Outcome::DontKnow]));
+		assert_eq!((fact.in_lessons, fact.tally.answered, fact.tally.right, fact.tally.hinted, fact.tally.dont_know), (true, 3, 1, 1, 1));
 		let level = Level::of(&json!({ "level": 4, "target": 80, "answered": 9, "right": 6, "rate": 0.6667 }));
 		assert_eq!((level.level, level.target, level.answered, level.right), (4, 80., 9, 6));
 		assert_eq!(Note::of(&json!({ "note": { "text": "Solid on induction.", "at": "2026-11-24T12:00:00.000Z" } })).map(|note| note.text), Some("Solid on induction.".into()));

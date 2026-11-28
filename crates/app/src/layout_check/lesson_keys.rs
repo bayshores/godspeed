@@ -2,21 +2,21 @@
 //! the scripted teacher, or leads out of the trial to "Not part of this trial".
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, ScrollDelta, point, px};
 use gs_base::clock;
 
-use super::lesson_views::{SPACE, play_for, type_in};
+use super::lesson_views::{QUIET, SPACE, is_end, play_for, type_in, when};
 use super::reach::click_in_sight;
 use super::{open, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits};
 use crate::pages::lesson_state::TRY_ASKING;
 use crate::pages::{Place, SpacePage};
 use crate::trial::recorded::CHOICE;
-use crate::trial::teacher::{DENIED, search_step};
+use crate::trial::teacher::{DENIED, Turn, search_step};
 
 const WIDE: f32 = 1500.;
 
@@ -236,15 +236,33 @@ fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	assert!(lesson.read(|page| !page.folded));
 }
 
+impl Opened {
+	/// Scrolls the column to its top, as the learner does, and clicks step one's first source mark.
+	/// Step one names its source twice, so the first mark is clicked where it is drawn.
+	fn open_source(&mut self) -> Place {
+		self.cx
+			.update_window(self.window, |_, window, cx| {
+				window.scroll(reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(20_000.))), cx);
+				window.render_frame(cx);
+				window.render_frame(cx);
+			})
+			.unwrap();
+		let at = self.cx.update_window(self.window, |_, window, _| window.find_all(("source-mark", 1_usize)).first().map(|mark| mark.bounds().center())).unwrap();
+		let at = at.expect("step one draws a source mark");
+		self.cx.update_window(self.window, |_, window, cx| window.drag(at, at, cx)).unwrap();
+		self.cx.run_until_parked();
+		self.place()
+	}
+}
+
 #[test]
 fn a_source_mark_leads_to_the_files_page_outside_the_trial() {
+	let source = Place::Outside("Week 6 slides.pdf, p. 12".into());
 	let mut lesson = Opened::at(WIDE);
-	lesson.cx.update(|cx| lesson.page.read(cx).column.set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.))));
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.render_frame(cx)).unwrap();
-	// Step one names its source twice, so the first mark is clicked where it is drawn.
-	let at = lesson.cx.update_window(lesson.window, |_, window, _| window.find_all(("source-mark", 1_usize)).first().map(|mark| mark.bounds().center())).unwrap();
-	let at = at.expect("step one draws a source mark");
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.drag(at, at, cx)).unwrap();
-	lesson.cx.run_until_parked();
-	assert_eq!(lesson.place(), Place::Outside("Week 6 slides.pdf, p. 12".into()), "the mark did not open its file's page");
+	assert_eq!(lesson.open_source(), source, "the mark of the step made whole did not open its file's page");
+	// A typed topic's first step is written piece by piece.
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| lesson.frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
+	lesson.play(when(Turn::First, is_end) + QUIET);
+	assert_eq!(lesson.open_source(), source, "the mark of the streamed step did not open its file's page");
 }

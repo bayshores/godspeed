@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Hsla, SharedString, Window, div, px};
 
 use super::keys;
-use super::meters::{meter, problem_colour, status_colour};
+use super::meters::{meter, problem_color, status_color};
 use super::words::{Role, Words};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
@@ -29,8 +29,8 @@ fn go(frame: &Entity<Frame>, place: Place) -> impl Fn(&mut Window, &mut App) + '
 	move |_, cx| frame.update(cx, |frame, cx| frame.go(place.clone(), cx))
 }
 
-/// The card `shown`, for a block in the space colour `colour`, asking the teacher `teacher`.
-pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePage>), colour: usize, teacher: &SharedString, window: &mut Window, cx: &mut Context<PopoverState>) -> AnyElement {
+/// The card `shown`, for a block in the space color `color`, asking the teacher `teacher`.
+pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePage>), color_index: usize, teacher: &SharedString, window: &mut Window, cx: &mut Context<PopoverState>) -> AnyElement {
 	let popover = cx.entity();
 	let tokens = &cx.look().tokens;
 	let (one, two) = (tokens.text.one, tokens.text.two);
@@ -41,8 +41,8 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 			let deadline_page = Place::Space { id: space_id.clone(), page: SpacePage::Deadlines };
 			let lines = lines.child(Words::new(words.title.clone(), Role::Section, one).named("card", "title").wraps()).child(Words::new(words.line.clone(), Role::Body, two).named("card", "line").wraps());
 			let shares: Vec<(f32, Hsla)> = match parts {
-				Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_colour(*status, colour, cx))).collect(),
-				Meter::Problems(count) => (0..count.total).map(|at| (1., problem_colour(at < count.done, colour, cx))).collect(),
+				Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, color_index, cx))).collect(),
+				Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
 				Meter::None => Vec::new(),
 			};
 			let how_far = (!shares.is_empty() && !done).then(|| {

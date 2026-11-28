@@ -162,7 +162,7 @@ fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mu
 		let place = Place::Space { id: space.id.clone(), page: tab };
 		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
 	});
-	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.colour, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
+	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
 	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).on_click(go_to(frame, Place::Outside("Edit space".into()), window));
 	let tone = tokens.surface.selected;
 	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);

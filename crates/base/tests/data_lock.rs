@@ -6,8 +6,7 @@
 use std::fs::File;
 
 use gs_base::config::Paths;
-use gs_base::{clock, ids};
-use gs_server::data_lock;
+use gs_base::{clock, data_lock, ids};
 
 #[tokio::test]
 async fn waits_for_a_stopping_server_then_gives_up() {

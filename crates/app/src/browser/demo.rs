@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, WindowHandle};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
 use super::page_window::{PageEvent, PageWindow};
 use super::scheme::Page;
@@ -37,7 +37,6 @@ fn with_bridge(html: &str) -> String {
 
 /// An open demo and what its page said.
 pub(crate) struct DemoSession {
-	window: WindowHandle<PageWindow>,
 	page: Entity<PageWindow>,
 	height: Option<f64>,
 	errors: Vec<String>,
@@ -49,8 +48,8 @@ impl DemoSession {
 	/// Opens `html` titled `title` in a browser window, shown or hidden.
 	pub(crate) fn open(title: &str, html: &str, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let page = Page::Demo { title: title.to_owned(), html: Arc::from(with_bridge(html)) };
-		let (window, shown) = PageWindow::open(page, show, cx)?;
-		Ok(cx.new(|cx| Self { window, height: None, errors: Vec::new(), left: None, _page: cx.subscribe(&shown, Self::heard), page: shown }))
+		let shown = PageWindow::open(page, show, cx)?;
+		Ok(cx.new(|cx| Self { height: None, errors: Vec::new(), left: None, _page: cx.subscribe(&shown, Self::heard), page: shown }))
 	}
 
 	fn heard(&mut self, _: Entity<PageWindow>, event: &PageEvent, cx: &mut Context<Self>) {
@@ -61,6 +60,7 @@ impl DemoSession {
 				_ => {}
 			},
 			PageEvent::Left(url) => self.left = Some(url.clone()),
+			PageEvent::Closed => {}
 		}
 		cx.notify();
 	}
@@ -78,11 +78,6 @@ impl DemoSession {
 	/// The page's window.
 	pub(crate) fn page(&self) -> &Entity<PageWindow> {
 		&self.page
-	}
-
-	/// Closes the demo's window.
-	pub(crate) fn close(&self, cx: &mut Context<Self>) {
-		PageWindow::close(self.window, cx);
 	}
 }
 

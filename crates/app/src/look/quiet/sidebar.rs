@@ -71,8 +71,8 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let place_row = |thing: &str, words: &'static str, icon: IconName, place: Place, cx: &App| {
 		let picked = parts.place == place;
-		let colour = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
-		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(colour)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
+		let color = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
+		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(color)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
 	};
 	// While no space exists, the row points at the step Home asks for, a tone brighter.
 	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
@@ -101,7 +101,7 @@ fn space_row(parts: &FrameParts, space: &Space, window: &Window, cx: &App) -> An
 	let picked = matches!(&parts.place, Place::Space { id, .. } if *id == space.id);
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	nav_row(&thing, picked, cx)
-		.child(square(space.colour, cx))
+		.child(square(space.color_index, cx))
 		.child(nav_words(space.name.clone(), &thing, picked, cx).cut())
 		.on_click(go_to(&parts.frame, progress, window))
 		.into_any_element()

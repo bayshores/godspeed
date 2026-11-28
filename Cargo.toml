@@ -23,7 +23,6 @@ gs-runtime = { path = "crates/runtime" }
 gs-engine = { path = "crates/engine" }
 gs-agent = { path = "crates/agent" }
 gs-services = { path = "crates/services" }
-gs-server = { path = "crates/server" }
 gs-shell-rpc = { path = "crates/shell-rpc" }
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "multipart"] }
@@ -51,6 +50,9 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 indexmap = "2.14"
 jiff = "0.2.42"
 markdown = "=1.0.0"
+# The account's own home folder, which the look trial guards besides $HOME; the version os_info
+# and zip already bring.
+nix = { version = "=0.31.3", default-features = false }
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
@@ -60,6 +62,8 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "tracing"] }
 os_info = { version = "3.15.0", default-features = false }
 parking_lot = "0.12.5"
+# The escapes of a plugin file's address; the version url already brings.
+percent-encoding = "=2.3.2"
 pdfium-render = { version = "0.9.5", default-features = false, features = ["image_latest", "thread_safe", "pdfium_latest"] }
 # RaTeX lays LaTeX out the way KaTeX does, in em, and carries the KaTeX fonts (OFL) it measures
 # with, which crates/app draws the glyphs from.

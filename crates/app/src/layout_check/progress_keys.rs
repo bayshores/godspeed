@@ -92,7 +92,7 @@ fn asking_the_teacher_opens_activity() {
 }
 
 /// "Study something new" opens Home's box on this space, ready for the topic: the chip shows the
-/// Spanish space's colour, though the first space is the probability one.
+/// Spanish space's color, though the first space is the probability one.
 #[test]
 fn study_something_new_opens_home_on_this_space() {
 	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), progress(ON_A_PATH));

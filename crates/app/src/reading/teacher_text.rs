@@ -1,4 +1,4 @@
-//! The teacher's text: GPUI Kit's Markdown view with the math drawn, fenced code in colour,
+//! The teacher's text: GPUI Kit's Markdown view with the math drawn, fenced code in color,
 //! numbered source marks, one selection across it, and find. Each passage of a lesson is one,
 //! drawn at its full height in the lesson's scrolling column, which find scrolls through the
 //! reveal handler. A streamed reply grows by pieces, each fading in.
@@ -13,12 +13,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription, Task, Window, div};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::cite::{Source, SourceMarks, number_marks};
+use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::find::places;
 use super::math_nodes::{MathTally, with_math};
 use crate::look::ActiveLook as _;
 
-/// How long a streamed piece takes to reach its full colour.
+/// How long a streamed piece takes to reach its full color.
 const STREAM_FADE: Duration = Duration::from_millis(140);
 
 /// Scrolls the column the text sits in until a found place shows.
@@ -45,6 +45,8 @@ pub(crate) struct SourceOpened(pub(crate) String);
 
 pub(crate) struct TeacherText {
 	state: Entity<TextViewState>,
+	/// The text as the teacher wrote it, so far.
+	written: String,
 	/// The text as handed to the view, with the source marks numbered.
 	shown: String,
 	math: Arc<MathTally>,
@@ -73,7 +75,7 @@ impl TeacherText {
 		});
 		// A parse that lands changes what the counts and find see.
 		let _changes = cx.observe(&state, |_, _, cx| cx.notify());
-		Self { state, shown, math: Arc::default(), sources, marks: opened, found: Vec::new(), reveal, _opening, _changes }
+		Self { state, written: text.to_owned(), shown, math: Arc::default(), sources, marks: opened, found: Vec::new(), reveal, _opening, _changes }
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
@@ -83,10 +85,27 @@ impl TeacherText {
 		}
 	}
 
-	/// A streamed piece of a reply, at the text's end.
+	/// A streamed piece of a reply, at the text's end. The marks are numbered over the whole text
+	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
-		self.shown.push_str(piece);
-		self.state.update(cx, |state, cx| state.push_str(piece, cx));
+		self.written.push_str(piece);
+		let whole = whole_marks(&self.written).to_owned();
+		self.show_marked(&whole, cx);
+	}
+
+	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
+	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+		let written = self.written.clone();
+		self.show_marked(&written, cx);
+	}
+
+	/// Hands `text` to the view with its marks numbered. Text that only adds to what was shown
+	/// streams in; a change further back, as when a later backtick puts a mark inside code, is drawn
+	/// anew.
+	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
+		let (shown, sources) = number_marks(text);
+		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
+		(self.shown, self.sources) = (shown, sources);
 	}
 
 	/// Once the whole text is parsed with its math: how many formulas it holds, or how many of them
@@ -267,15 +286,42 @@ mod tests {
 		headless::picture(&mut cx, window, "find");
 	}
 
+	const MARKED: &str = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]]. Again [[f_0123456789ab/p. 12/Week 6 slides.pdf]].";
+
+	/// Clicks the first mark numbered 1 and says what it opened.
+	fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &Entity<TeacherText>) -> Option<String> {
+		let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+		let seen = opened.clone();
+		cx.update(|cx| cx.subscribe(teacher, move |_, SourceOpened(source), _| *seen.borrow_mut() = Some(source.clone())).detach());
+		let at = cx.update_window(window, |_, window, _| window.find_all(("source-mark", 1_usize)).first().map(|mark| mark.bounds().center())).unwrap()?;
+		cx.update_window(window, |_, window, cx| window.drag(at, at, cx)).unwrap();
+		cx.run_until_parked();
+		opened.borrow().clone()
+	}
+
 	#[test]
 	fn a_clicked_source_mark_opens_its_source() {
 		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]].", 200.);
-		let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
-		let seen = opened.clone();
-		cx.update(|cx| cx.subscribe(&teacher, move |_, SourceOpened(source), _| *seen.borrow_mut() = Some(source.clone())).detach());
-		cx.update_window(window, |_, window, cx| window.click(("source-mark", 1_usize), cx)).unwrap();
-		cx.run_until_parked();
-		assert_eq!(opened.borrow().as_deref(), Some("Week 6 slides.pdf, p. 12"));
+		let (window, teacher, _) = open(&mut cx, MARKED, 200.);
+		assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
+	}
+
+	#[test]
+	fn a_streamed_mark_never_shows_its_brackets_and_is_numbered_once_whole() {
+		let mut cx = headless::context();
+		let (window, teacher, _) = open(&mut cx, "", 200.);
+		for piece in MARKED.as_bytes().chunks(9).map(|bytes| std::str::from_utf8(bytes).unwrap()) {
+			cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
+			settle(&mut cx, window);
+			let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
+			assert!(!shown.contains("[[") && !shown.contains("f_0123"), "a piece showed a mark as written: {shown:?}");
+		}
+		assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
+		// A mark the reply never closed shows as written once the reply ends.
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Then [[f_0123", cx)));
+		cx.update(|cx| teacher.update(cx, TeacherText::finish));
+		settle(&mut cx, window);
+		let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
+		assert!(shown.trim_end().ends_with("Then [[f_0123"), "the unclosed mark was lost: {shown:?}");
 	}
 }

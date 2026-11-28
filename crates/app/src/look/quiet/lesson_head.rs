@@ -1,6 +1,6 @@
 //! The lesson's head: its space's square and name, which lead to the space's Progress, a slash and
 //! the lesson's own title, at most half the head; at the right the words of the plugins that show
-//! in lessons, Find and More. Find puts a field in the title's place, with how many places it found
+//! in lessons, after a line naming the window that last could not be opened, Find and More. Find puts a field in the title's place, with how many places it found
 //! and keys to step through them.
 
 use gpui_kit::assets::IconName;
@@ -29,7 +29,7 @@ pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Opti
 	let place = space.map(|space| {
 		let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 		let name = Words::new(space.name.clone(), Role::Body, tokens.text.two).named("head", "space").cut();
-		let link = Key::new(ctl("head", "space"), KeyKind::Flat).flex_shrink(1.).min_w_0().h(tokens.size.bar_key).px(px(6.)).gap(px(8.)).child(square(space.colour, cx)).child(name).on_click(go_to(frame, progress, window));
+		let link = Key::new(ctl("head", "space"), KeyKind::Flat).flex_shrink(1.).min_w_0().h(tokens.size.bar_key).px(px(6.)).gap(px(8.)).child(square(space.color_index, cx)).child(name).on_click(go_to(frame, progress, window));
 		h_flex().min_w_0().max_w(relative(0.4)).flex_shrink(1.).gap(px(4.)).child(link).child(Words::new("/", Role::Body, tokens.text.four).named("head", "slash"))
 	});
 	let finding = lesson.read(cx).find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at));
@@ -40,7 +40,7 @@ pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Opti
 			div().id("lesson-title").min_w_0().max_w(relative(0.5)).px(px(6.)).child(title).tooltip(|window, cx| Tooltip::new(TITLE).build(window, cx)).into_any_element()
 		}
 	};
-	let plugins = (width != Width::Narrow).then(|| plugin_words(plugins?, cx)).flatten();
+	let plugins = plugins.filter(|_| width != Width::Narrow).map(|plugins| plugin_words(plugins, cx));
 	let find = {
 		let lesson = lesson.clone();
 		keys::icon("head", "find", IconName::Search, "Find", cx).selected(finding.is_some()).on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
@@ -81,13 +81,15 @@ fn find_row(lesson: &Entity<LessonPage>, field: &Entity<gpui_kit::component::inp
 		.into_any_element()
 }
 
-/// A word for each installed plugin that shows in lessons; each opens its plugin's window, and is
-/// picked while that window is open.
-fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> Option<AnyElement> {
+/// "Name didn't load." for the window that last could not be opened, as today's lesson frame says
+/// it, and a word for each installed plugin that shows in lessons; each opens its plugin's window,
+/// and is picked while that window is open. A list that could not be read gives no words.
+fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
 	let bar = plugins.read(cx);
-	let listed = bar.plugins()?.as_ref().ok()?;
+	let listed = bar.plugins().and_then(|listed| listed.as_ref().ok()).map_or(&[][..], Vec::as_slice);
 	let open = bar.open_plugin();
 	let tokens = &cx.look().tokens;
+	let failed = bar.failed().map(|failed| Words::new(format!("{} didn't load.", failed.name), Role::Ui, tokens.text.three).named("head", "plugin-failed"));
 	let words = listed.iter().enumerate().map(|(at, view)| {
 		let thing = format!("plugin-{at}");
 		let label = view["manifest"]["lesson"]["label"].str_or_empty().to_owned();
@@ -101,5 +103,5 @@ fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> Option<AnyElement> {
 				plugins.update(cx, |bar, cx| bar.toggle_plugin(at, true, cx));
 			})
 	});
-	Some(h_flex().flex_none().gap(px(2.)).children(words).into_any_element())
+	h_flex().flex_none().gap(px(2.)).children(failed).children(words).into_any_element()
 }

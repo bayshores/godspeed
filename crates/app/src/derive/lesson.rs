@@ -3,31 +3,21 @@
 //! (`answerWasLine` in answered-card-model.ts) and the line of what comes next (`stopLine` and
 //! the last topic's line in turn-next-model.ts). Pure.
 
-/// Why the teacher works on a turn, as today's `LessonWork.cause` names the four the trial
-/// reaches: the lesson's first step, an answer, a question, and going on to the next step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Cause {
-	First,
-	Answer,
-	Ask,
-	Next,
-}
+use gs_core::session::turn_cause::TurnCause;
 
-impl Cause {
-	/// What the wait's sentence says the teacher does, after its name.
-	fn doing(self) -> &'static str {
-		match self {
-			Cause::First => "is getting your first step ready.",
-			Cause::Answer => "is reading your answer.",
-			Cause::Ask => "is answering your question.",
-			Cause::Next => "is writing the next step.",
-		}
-	}
-}
-
-/// "Quigley is reading your answer.": the wait's one sentence.
-pub(crate) fn wait_sentence(teacher: &str, cause: Cause) -> String {
-	format!("{teacher} {}", cause.doing())
+/// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works. A talk
+/// chat's turn has no lesson wait, and reads as a lesson's default.
+pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause) -> String {
+	let doing = match cause {
+		TurnCause::First => "is getting your first step ready.",
+		TurnCause::Answer => "is reading your answer.",
+		TurnCause::Problem => "is checking your work.",
+		TurnCause::Ask => "is answering your question.",
+		TurnCause::Retry => "is trying again.",
+		TurnCause::OpenProblem => "is getting the problem ready.",
+		TurnCause::Next | TurnCause::Job | TurnCause::Talk => "is writing the next step.",
+	};
+	format!("{teacher} {doing}")
 }
 
 /// How an answer went, in today's words.
@@ -80,10 +70,12 @@ mod tests {
 
 	#[test]
 	fn the_wait_says_what_the_teacher_does_in_its_name() {
-		assert_eq!(wait_sentence("Quigley", Cause::Answer), "Quigley is reading your answer.");
-		assert_eq!(wait_sentence("Ada", Cause::First), "Ada is getting your first step ready.");
-		assert_eq!(wait_sentence("Ada", Cause::Ask), "Ada is answering your question.");
-		assert_eq!(wait_sentence("Ada", Cause::Next), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Quigley", TurnCause::Answer), "Quigley is reading your answer.");
+		assert_eq!(wait_sentence("Ada", TurnCause::First), "Ada is getting your first step ready.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Ask), "Ada is answering your question.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Next), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Job), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Retry), "Ada is trying again.");
 	}
 
 	#[test]

@@ -4150,9 +4150,9 @@ dependencies = [
  "gs-base",
  "gs-core",
  "gs-json",
- "gs-server",
  "gs-services",
  "image",
+ "nix",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-layout",
@@ -4317,6 +4317,7 @@ dependencies = [
  "gs-transcribe",
  "gs-web",
  "parking_lot",
+ "percent-encoding",
  "tokio",
 ]
 

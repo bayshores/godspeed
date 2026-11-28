@@ -1,6 +1,6 @@
 //! Quiet's Now object on a space's Progress: the page's one raised object, holding what to do in
 //! the space next and its one main key. A deadline ahead shows its name, the time left in the
-//! space's colour, its line, its meter and its keys; ticked done here it strikes through and keeps
+//! space's color, its line, its meter and its keys; ticked done here it strikes through and keeps
 //! only "Undo". With no deadline ahead it holds the path's next topic, else the topic to work on,
 //! else a way to start. When it turns to another thing, the new one slides in from the right, and
 //! its height glides.
@@ -17,7 +17,7 @@ use crate::frame::go_to;
 use crate::kit::countdown::countdown;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::done_share;
-use crate::kit::meters::{meter, problem_colour, status_colour};
+use crate::kit::meters::{meter, problem_color, status_color};
 use crate::kit::words::{Role, Words, striking};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -52,7 +52,7 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 		Now::Deadline(deadline) => deadline_body(model, deadline, window, cx),
 		Now::Path(path) => path_body(model, path, window, cx),
 		Now::Topic { name, status, meter: segments } => {
-			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_colour(*status, model.space.colour, cx))).collect();
+			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, model.space.color_index, cx))).collect();
 			let tokens = &cx.look().tokens;
 			let keys = h_flex().gap(px(4.)).child(add_deadline(model, false, window, cx)).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(div().flex_1()).child(study(model, window, cx));
 			v_flex()
@@ -104,7 +104,7 @@ fn starting((title, said): (&'static str, Option<&'static str>), keys: Div, cx: 
 }
 
 fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Window, cx: &mut App) -> AnyElement {
-	let colour = model.space.colour;
+	let color_index = model.space.color_index;
 	let (check, strike) = done_share(deadline.done, model.ticked.get(&deadline.id), window, cx);
 	let tokens = &cx.look().tokens;
 	let ink = tokens.text.one.interpolate(&tokens.text.three, strike);
@@ -114,13 +114,13 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	};
 	let deadline_page = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
 	let title = div().id(ctl(PAGE, &format!("now-open-{}", deadline.id))).cursor_pointer().hover(|style| style.underline()).child(striking(name(true), name(false), strike)).on_click(go_to(&model.frame, deadline_page, window)).test_support();
-	let left_colour = match deadline.tone {
-		Tone::Ahead => tokens.spaces[colour].fill,
+	let left_color = match deadline.tone {
+		Tone::Ahead => tokens.spaces[color_index].fill,
 		Tone::Soon => tokens.status.soon,
 		Tone::Late => tokens.status.wrong,
 	};
-	let fill = tokens.spaces[colour].fill;
-	let left = countdown(PAGE, "now-left", deadline.left.clone().into(), (Role::Display, left_colour), window, cx);
+	let fill = tokens.spaces[color_index].fill;
+	let left = countdown(PAGE, "now-left", deadline.left.clone().into(), (Role::Display, left_color), window, cx);
 	let done_mark = h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(CHECK)).text_color(fill)).child(Words::new("Done", Role::Display, cx.look().tokens.text.two).named(PAGE, "now-done-mark"));
 	// The time left gives way to the check as the deadline is ticked done, and back on "Undo". The
 	// one it turns to holds the place from the start, so the title beside it does not move, and the
@@ -128,8 +128,8 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	let (to, from, share) = if deadline.done { (done_mark.into_any_element(), left, check) } else { (left, done_mark.into_any_element(), 1. - check) };
 	let beside = if share >= 1. { to } else { div().relative().child(div().opacity(share).child(to)).child(div().absolute().top_0().right_0().opacity(1. - share).child(from)).into_any_element() };
 	let shares: Vec<(f32, Hsla)> = match &deadline.meter {
-		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_colour(*status, colour, cx))).collect(),
-		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_colour(at < count.done, colour, cx))).collect(),
+		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, color_index, cx))).collect(),
+		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
 		Meter::None => Vec::new(),
 	};
 	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
@@ -165,9 +165,9 @@ fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 }
 
 fn path_body(model: &ProgressModel, path: &PathNow, window: &mut Window, cx: &mut App) -> AnyElement {
-	let colour = model.space.colour;
+	let color_index = model.space.color_index;
 	let tokens = &cx.look().tokens;
-	let fill = tokens.spaces[colour].fill;
+	let fill = tokens.spaces[color_index].fill;
 	let shares: Vec<(f32, Hsla)> = path
 		.marks
 		.iter()

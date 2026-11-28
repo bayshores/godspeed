@@ -1,16 +1,15 @@
 //! The scripted teacher's turn on the lesson page: its events, each at its time, change the
 //! page's state. An Allow card stops the timeline until the learner answers it, and Stop drops it.
 
-use std::time::Duration;
-
 use gpui_kit::{Context, SharedString};
+use gs_core::session::turn_cause::TurnCause;
 
 use super::activity::Doing;
 use super::lesson::{Asking, Block, LessonPage, NextKey, Question, Waits, Work};
-use crate::derive::lesson::Cause;
 use crate::motion::moment::Moment;
+use crate::reading::TeacherText;
 use crate::trial::recorded::{PLAN, STEP_TWO};
-use crate::trial::teacher::{self, DENIED, Event, Timeline, Turn, search_step};
+use crate::trial::teacher::{self, DENIED, Event, Timeline, Turn, play_timeline, search_step};
 
 /// The number of the step a turn's words begin: the first step, the third with the first answer's
 /// reply and the fourth with Continue. Other replies go on with the step they are in.
@@ -28,27 +27,18 @@ impl LessonPage {
 		self.run(turn, teacher::turn(turn), cx);
 	}
 
-	/// Plays `events` from now, each at its time. At an Allow card the rest waits for the learner.
-	fn run(&mut self, turn: Turn, events: Timeline, cx: &mut Context<Self>) {
+	/// Plays `events` from now, each at its time. The events after an Allow card wait for the
+	/// learner, timed from the card.
+	fn run(&mut self, turn: Turn, mut events: Timeline, cx: &mut Context<Self>) {
 		self.playing = Some(turn);
-		self.task = cx.spawn(async move |page, cx| {
-			let mut played = Duration::ZERO;
-			let mut events = events.into_iter();
-			while let Some((at, event)) = events.next() {
-				cx.background_executor().timer(at.saturating_sub(played)).await;
-				played = at;
-				let stops = event == Event::Allow;
-				let rest: Timeline = if stops { events.by_ref().map(|(when, event)| (when.saturating_sub(at), event)).collect() } else { Vec::new() };
-				let applied = page.update(cx, |page, cx| {
-					page.rest = rest;
-					page.apply(event, cx);
-				});
-				// The page is gone only once its window has closed.
-				if applied.is_err() || stops {
-					return;
-				}
+		self.rest = match events.iter().position(|(_, event)| *event == Event::Allow) {
+			Some(card) => {
+				let at = events[card].0;
+				events.split_off(card + 1).into_iter().map(|(when, event)| (when.saturating_sub(at), event)).collect()
 			}
-		});
+			None => Vec::new(),
+		};
+		self.task = play_timeline(events, cx, Self::apply);
 	}
 
 	fn apply(&mut self, event: Event, cx: &mut Context<Self>) {
@@ -97,7 +87,8 @@ impl LessonPage {
 	/// The reply is finished: the wait goes with its steps, and an answer's verdict shows in Your
 	/// turn and in the record, with its step marked done and lit.
 	fn end(&mut self, turn: Turn, cx: &mut Context<Self>) {
-		(self.work, self.writing_to) = (None, None);
+		self.work = None;
+		self.stop_writing(cx);
 		match turn {
 			Turn::Answer { second, .. } => {
 				let sent = match &mut self.waits {
@@ -119,6 +110,13 @@ impl LessonPage {
 			}
 			Turn::First => {}
 			Turn::Ask => self.playing = None,
+		}
+	}
+
+	/// The passage being written is done: a source mark it left open shows as written.
+	fn stop_writing(&mut self, cx: &mut Context<Self>) {
+		if let Some(Block::Passage { text, .. }) = self.writing_to.take().and_then(|at| self.blocks.get(at)) {
+			text.update(cx, TeacherText::finish);
 		}
 	}
 
@@ -154,7 +152,8 @@ impl LessonPage {
 			return;
 		}
 		let turn = self.playing.take();
-		(self.task, self.rest, self.writing_to) = (gpui_kit::Task::ready(()), Vec::new(), None);
+		(self.task, self.rest) = (gpui_kit::Task::ready(()), Vec::new());
+		self.stop_writing(cx);
 		match turn {
 			Some(Turn::Answer { .. }) => {
 				if let Waits::Asking(asking) = &mut self.waits {
@@ -194,7 +193,7 @@ impl LessonPage {
 
 	/// Activity lists the turn: while the teacher works, why, then its steps.
 	pub(super) fn show_work(&self, cx: &mut Context<Self>) {
-		let (cause, steps): (Option<Cause>, Vec<SharedString>) = (self.work.as_ref().map(|work| work.cause), self.steps.clone());
+		let (cause, steps): (Option<TurnCause>, Vec<SharedString>) = (self.work.as_ref().map(|work| work.cause), self.steps.clone());
 		if let Some(frame) = self.frame.upgrade() {
 			frame.update(cx, |frame, cx| frame.lesson_work(cause, steps, cx));
 		}

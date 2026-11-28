@@ -10,6 +10,7 @@ use std::time::Instant;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::clock;
 use gs_base::events::EventKind;
+use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::today_note::local_day;
 
@@ -39,6 +40,11 @@ impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
 		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since } }
+	}
+
+	/// The teacher's name; the services' usual one while it is read, so no line names nobody.
+	pub(crate) fn teacher_name(&self) -> SharedString {
+		self.teacher.ready().cloned().unwrap_or_else(|| DEFAULT_TEACHER_NAME.into())
 	}
 }
 
@@ -85,7 +91,7 @@ impl Feed {
 
 	/// "Mark done", or with `done` false "Undo": held in memory, as the trial saves nothing.
 	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) {
-		self.ticks.set_done(id, done);
+		self.ticks.set_done(id, done.then(clock::now_ms));
 		self.lay_ticks(cx);
 	}
 
@@ -145,7 +151,7 @@ impl Feed {
 	fn read_spaces(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_spaces = bridge::read(cx, "spaces", move || spaces_with_found(&app), |feed, read, cx| {
-			feed.data.spaces = read.map_or_else(Read::Failed, Read::Ready);
+			feed.data.spaces = read.map_or_else(|why| failed("the spaces", why), Read::Ready);
 			feed.read_progress(cx);
 			cx.notify();
 		});
@@ -164,7 +170,7 @@ impl Feed {
 					feed.read_deadlines = Some(lists);
 					feed.lay_ticks(cx);
 				}
-				Err(err) => feed.data.deadlines = Read::Failed(err),
+				Err(err) => feed.data.deadlines = failed("the deadlines", err),
 			}
 			cx.notify();
 		});
@@ -174,7 +180,7 @@ impl Feed {
 	fn read_teacher(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_teacher = bridge::read(cx, "teacher", move || SharedString::from(gs_services::app::teacher_name(&app)), |feed, read, cx| {
-			feed.data.teacher = read.map_or_else(Read::Failed, Read::Ready);
+			feed.data.teacher = read.map_or_else(|why| failed("the teacher's name", why), Read::Ready);
 			cx.notify();
 		});
 	}
@@ -186,7 +192,7 @@ impl Feed {
 		let no_space = app.clone();
 		let work = move || gs_services::graph::progress::progress_for(&no_space, None, None).map(|payload| payload.map(|payload| SpaceProgress::from_payload(&payload)));
 		self.reading_no_space = bridge::read(cx, "progress", work, |feed, read, cx| {
-			feed.data.no_space = progress_read(read);
+			feed.data.no_space = progress_read("the lessons with no space", read);
 			cx.notify();
 		});
 		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
@@ -200,7 +206,8 @@ impl Feed {
 			let task = bridge::read(cx, "progress", work, {
 				let id = id.clone();
 				move |feed, read, cx| {
-					feed.data.progress.insert(id, progress_read(read));
+					let read = progress_read(&format!("the progress of space {id}"), read);
+					feed.data.progress.insert(id, read);
 					cx.notify();
 				}
 			});
@@ -212,17 +219,27 @@ impl Feed {
 /// A space's progress, with the note on its record and the pages of its notes folder.
 fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
-	// A notes folder that cannot be listed leaves the notes pages out, as today's Progress does.
-	let notes = gs_services::vault::space_vault_notes(app, id).unwrap_or_default();
+	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
+	// out, as today's Progress does.
+	let notes = gs_services::vault::space_vault_notes(app, id).unwrap_or_else(|why| {
+		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
+		None
+	});
 	Ok(Some(SpaceProgress::from_payload(&payload).with_record(app.stores.spaces.get_space(id).as_ref(), notes.as_ref())))
 }
 
-fn progress_read(read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {
+fn progress_read(what: &str, read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {
 	match read.and_then(|answer| answer) {
 		Ok(Some(progress)) => Read::Ready(progress),
-		Ok(None) => Read::Failed("the space is gone".to_owned()),
-		Err(err) => Read::Failed(err),
+		Ok(None) => failed(what, "the space is gone".to_owned()),
+		Err(err) => failed(what, err),
 	}
+}
+
+/// A read that failed, logged with what it read.
+fn failed<T>(what: &str, why: String) -> Read<T> {
+	eprintln!("[feed] couldn't read {what}: {why}");
+	Read::Failed(why)
 }
 
 /// The spaces, each with the files a scan of its linked folder found while its summary says the

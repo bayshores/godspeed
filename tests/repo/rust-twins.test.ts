@@ -159,11 +159,9 @@ describe("attachment limits", () => {
 });
 
 describe("progress thresholds", () => {
-	it("a hinted answer counts the same, on the server and in the gpui app", () => {
-		for (const source of [rust("study/answers"), read("crates/app/src/derive/progress.rs")]) {
-			const weight = Number(/const HINTED_WEIGHT: f64 = ([\d.]+);/.exec(source)?.[1]);
-			assert.equal(tally([{ outcome: "hinted" }]).rate, weight);
-		}
+	it("a hinted answer counts the same", () => {
+		const weight = Number(/const HINTED_WEIGHT: f64 = ([\d.]+);/.exec(rust("study/answers"))?.[1]);
+		assert.equal(tally([{ outcome: "hinted" }]).rate, weight);
 	});
 	it("the status cut-offs are the same", () => {
 		const body = /fn topic_status[\s\S]*?\n\}/.exec(rust("study/progress"))?.[0] ?? "";
@@ -177,7 +175,7 @@ describe("progress thresholds", () => {
 		assert.equal(topicStatus(null), "untested");
 	});
 	it("the colour steps are the same", () => {
-		const limits = /fn ramp_color[\s\S]*?\[([\d., ]+)\]\.iter/.exec(rust("study/progress"))?.[1]?.split(",").map(Number) ?? [];
+		const limits = /fn ramp_step[\s\S]*?\[([\d., ]+)\]\.iter/.exec(rust("study/progress"))?.[1]?.split(",").map(Number) ?? [];
 		assert.equal(limits.length, RAMP_COLORS.length - 1);
 		limits.forEach((limit, i) => {
 			assert.equal(rampColor(limit - 0.001), RAMP_COLORS[i]);
@@ -196,6 +194,49 @@ describe("factory settings", () => {
 		assert.equal(/"graph": \{ "enabled": (true|false)/.exec(source)?.[1], String(FACTORY_SETTINGS.graph.enabled));
 		assert.match(source, /"background": null,\s*"fontFamily": null/);
 		assert.deepEqual(FACTORY_SETTINGS.appearance, { background: null, fontFamily: null });
+	});
+});
+
+/** The same words as each language writes them: `inRust` in the gpui app's file, `inTs` in today's. */
+function bothWrite(rustPath: string, inRust: string, tsPath: string, inTs: string) {
+	assert.ok(read(rustPath).includes(inRust), `${rustPath} no longer writes ${inRust}`);
+	assert.ok(read(tsPath).includes(inTs), `${tsPath} no longer writes ${inTs}`);
+}
+
+describe("Home in the gpui app", () => {
+	const home = "crates/app/src/derive/home.rs";
+	const model = "src/frontend/components/home-page/home-page-model.ts";
+	it("says how the last 7 days went in today's words", () => {
+		const [studied, studiedModel] = ["crates/app/src/derive/studied.rs", "src/frontend/components/home-page/studied-model.ts"];
+		bothWrite(studied, '"No studying in the last 7 days."', studiedModel, '"No studying in the last 7 days."');
+		bothWrite(studied, '"You studied {studied} of the last 7 days and answered {total} {}.", if total == 1 { "question" } else { "questions" }', studiedModel, '`You studied ${');
+		bothWrite(studied, '"You studied {studied}', studiedModel, ' of the last 7 days and answered ${plural(answers, "question")}.`');
+	});
+	it("says each space's line and its new files in today's words", () => {
+		const [spaces, list] = ["crates/app/src/derive/spaces.rs", "src/frontend/components/home-page/space-list-model.ts"];
+		for (const line of ['"Couldn\'t load its progress."', '"No study files yet."', '"since yesterday"']) bothWrite(spaces, line, list, line);
+		bothWrite(spaces, 'format!("Next up: {next}")', list, "`Next up: ${");
+		bothWrite(spaces, 'format!("since {}", weekday(first))', list, '`since ${first.toLocaleDateString("en-US", { weekday: "long" })}`');
+		bothWrite(spaces, '"{} new {} {since}", fresh.len(), if fresh.len() == 1 { "file" } else { "files" }', list, ' new ${fresh.length === 1 ? "file" : "files"} ${since}`');
+	});
+	it("words a deadline's card, its keys and an empty week in today's words", () => {
+		bothWrite(home, 'format!("was due {}"', model, "`was due ${");
+		bothWrite(home, '0 => "today".to_owned(),\n\t\t1 => "tomorrow".to_owned(),', model, 'days === 0 ? "today" : days === 1 ? "tomorrow"');
+		bothWrite(home, 'format!(" at {}", clock_label(time))', model, "` at ${clockLabel(d.time)}`");
+		bothWrite(home, 'format!("due {day}{at}")', model, "`due ${day}${at}`");
+		bothWrite(home, 'format!("the {} is {}{day}{at}", event_word(&deadline.kind), if days > 1 { "on " } else { "" })', model, '`the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`');
+		bothWrite(home, '"quiz" => "quiz",\n\t\t"interview" => "interview",\n\t\t_ => "test",', model, '{ quiz: "quiz", interview: "interview" }');
+		bothWrite(home, 'format!("In the middle of {topic}.")', model, "`in the middle of ${next.inTopic}`");
+		bothWrite(home, '1 => Some("1 topic left today.".to_owned()),\n\t\tn => Some(format!("{n} topics left today.")),', model, '`${topics} ${topics === 1 ? "topic" : "topics"} left today.`');
+		bothWrite(home, '"Nothing more is planned today."', "src/shared/core/continue-study.ts", '"Nothing more is planned today."');
+		bothWrite(home, "{teacher} can add them from your files.", model, "${teacher} can add them from your files.");
+		const overview = "src/frontend/components/overview/overview-model.ts";
+		bothWrite(home, 'format!("{} of {} problems done", problems.done, problems.total)', overview, "`${p.done} of ${p.total} problems done`");
+		bothWrite(home, 'format!("{}% ready", (ready * 100.).round())', overview, "`${percent(d.ready)}% ready`");
+		const keys = arms(read(home), "MainKey");
+		assert.equal(keys.length, 3);
+		assert.deepEqual([...keys].sort(), quoted(/button: ([^;]*);/.exec(read(model))?.[1] ?? "").sort());
+		bothWrite("crates/app/src/look/quiet/home.rs", '"Couldn\'t load your deadlines."', "src/frontend/components/home-page/deadlines-card.tsx", '"Couldn\'t load your deadlines."');
 	});
 });
 
@@ -222,6 +263,25 @@ describe("a space's Progress in the gpui app", () => {
 		const card = read("src/frontend/components/overview/confidence-card.tsx");
 		for (const said of strings(read("crates/app/src/look/quiet/progress_side.rs"), "CONFIDENCE_EXPLAINED")) assert.ok(card.includes(said), said);
 	});
+	it("says where confidence runs ahead, how many were right and when the teacher's note was written in today's words", () => {
+		const [progress, overview] = ["crates/app/src/derive/progress.rs", "src/frontend/components/overview/overview-model.ts"];
+		bothWrite(progress, `format!("At {} you're right less often than you think."`, overview, "`At ${list} you're right less often than you think.`");
+		for (const line of [`"after today's lesson"`, `"after yesterday's lesson"`]) bothWrite(progress, line, overview, line);
+		bothWrite(progress, `format!("after {}'s lesson", weekday(at_ms))`, overview, '`after ${written.toLocaleDateString("en-US", { weekday: "long" })}\'s lesson`');
+		bothWrite(progress, 'format!("after the {} lesson"', overview, "`after the ${");
+		const shared = "src/shared/core/progress.ts";
+		bothWrite(progress, 'format!(", {} solved with hints", tally.hinted)', shared, "`, ${t.hinted} solved with hints`");
+		bothWrite(progress, 'format!("{} of {} right{hinted}", tally.right, tally.answered)', shared, "`${t.right} of ${t.answered} right${hintedWords(t)}`");
+	});
+	it("says a page that could not load, or has no facts or deadlines to show, in today's words", () => {
+		const overview = "src/frontend/components/overview";
+		bothWrite("crates/app/src/look/quiet/progress.rs", `"Couldn't load this space's progress."`, `${overview}/space-overview.tsx`, `"Couldn't load this space's progress."`);
+		const side = "crates/app/src/look/quiet/progress_side.rs";
+		bothWrite(side, '"No study files yet."', `${overview}/space-facts.tsx`, ">No study files yet.<");
+		bothWrite(side, '"No facts yet. They show up once your agent reads the files."', `${overview}/space-facts.tsx`, ">No facts yet. They show up once your agent reads the files.<");
+		bothWrite(side, '"Can you trust your confidence?"', `${overview}/confidence-card.tsx`, ">Can you trust your confidence?<");
+		bothWrite("crates/app/src/look/quiet/progress_now.rs", '"Nothing is coming up."', `${overview}/overview-body.tsx`, '"Nothing is coming up."');
+	});
 });
 
 describe("a lesson in the gpui app", () => {
@@ -230,13 +290,15 @@ describe("a lesson in the gpui app", () => {
 	const said = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].map((m) => m[1]!);
 	it("says what the teacher does while the learner waits in today's sentences", () => {
 		const wait = read("src/frontend/components/lesson/wait-model.ts");
-		const doing = said(words, /Cause::\w+ => "([^"]+)"/g);
-		assert.equal(doing.length, 4);
+		const doing = said(words, /TurnCause::\w+ => "([^"]+)"/g);
+		assert.equal(doing.length, 7);
 		for (const line of doing) assert.ok(wait.includes(`\${name} ${line}`), line);
 	});
 	it("gives a verdict, names the right choice and says what comes next in today's words", () => {
 		const card = read("src/frontend/components/answered-card.tsx");
-		for (const word of said(words, /Verdict::\w+ => "([^"]+)"/g)) assert.ok(card.includes(`"${word}"`), word);
+		const verdicts = said(words, /Verdict::\w+ => "([^"]+)"/g);
+		assert.equal(verdicts.length, 3);
+		for (const word of verdicts) assert.ok(card.includes(`"${word}"`), word);
 		assert.ok(read("src/frontend/components/answered-card-model.ts").includes("`The answer was ${") && words.includes('format!("The answer was {}, {}.",'));
 		const next = read("src/frontend/components/lesson/turn-next-model.ts");
 		assert.ok(next.includes("`${stop.next} is next.`") && words.includes('format!("{next} is next.")'));
@@ -249,6 +311,26 @@ describe("a lesson in the gpui app", () => {
 		for (const name of ["SUBMIT", "SEND", "WRITTEN", "REASONING", "QUESTION"]) assert.ok(model.includes(`"${strings(box, name)[0]}"`), name);
 		assert.ok(model.includes("`Tell ${s.teacher} what to focus on`") && box.includes('format!("Tell {teacher} what to focus on")'));
 		assert.ok(model.includes("`Ask ${s.teacher}`") && box.includes('format!("Ask {teacher}")'));
+	});
+	it("says Activity has nothing yet, and a plugin did not load, in today's words", () => {
+		bothWrite("crates/app/src/kit/activity.rs", 'format!("Nothing yet. What {teacher} reads and builds shows here.")', "src/frontend/components/teacher/teacher-activity.tsx", "Nothing yet. What {name} reads and builds shows here.");
+		bothWrite("crates/app/src/look/quiet/lesson_head.rs", `format!("{} didn't load.", failed.name)`, "src/frontend/components/plugins/plugin-frame.tsx", "`${manifest.name} didn't load.`");
+	});
+});
+
+describe("plugin and demo pages in the gpui app", () => {
+	const [talk, frame] = ["crates/app/src/browser/plugin_talk.rs", "src/frontend/components/plugins/plugin-frame-model.ts"];
+	it("speak the same MCP Apps version to a plugin and refuse it in the same words", () => {
+		assert.deepEqual(strings(read(talk), "PROTOCOL_VERSION"), strings(read(frame), "PROTOCOL_VERSION"));
+		bothWrite(talk, '"Send ui/initialize first."', frame, '"Send ui/initialize first."');
+		bothWrite(talk, 'format!("godspeed has no tool {}', frame, "`godspeed has no tool ${name}");
+		bothWrite(talk, `format!("godspeed doesn't handle {method}.")`, frame, "`godspeed doesn't handle ${method}.`");
+	});
+	it("give a demo the lesson card's bridge, unchanged", () => {
+		const inRust = /const BRIDGE: &str = r#"([\s\S]*?)"#;/.exec(read("crates/app/src/browser/demo.rs"))?.[1];
+		const inTs = /const DEMO_BRIDGE_SCRIPT = `([\s\S]*?)`;/.exec(read("src/frontend/components/artifacts/demo-card.tsx"))?.[1];
+		assert.ok(inRust?.startsWith("<script>"), "no bridge found in demo.rs");
+		assert.equal(inRust, inTs);
 	});
 });
 

@@ -1,4 +1,4 @@
-//! The fact grid: one square per fact, coloured by how often it was answered right on the look's
+//! The fact grid: one square per fact, colored by how often it was answered right on the look's
 //! five-step ramp, a fact studied but not answered yet in the look's fourth text tone and one not
 //! studied on the track, with the ramp's key under it ("Wrong", the five steps, "Right"). On first
 //! show the rows fill in one after another with the meter's move. A square's tooltip names its fact
@@ -33,7 +33,7 @@ pub(crate) fn overflows(cells: usize, width: Pixels) -> bool {
 	cells > per_row(width) * ROWS
 }
 
-fn colour(cell: &Cell, cx: &App) -> Hsla {
+fn color(cell: &Cell, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
 	match cell {
 		Cell::Answered(step) => tokens.status.ramp[(*step).min(4)],
@@ -66,7 +66,7 @@ fn square(page: &str, at: usize, cell: &FactCell, open: &Open, cx: &App) -> AnyE
 		.size(px(SQUARE))
 		.flex_none()
 		.rounded(px(CORNER))
-		.bg(colour(&cell.cell, cx))
+		.bg(color(&cell.cell, cx))
 		.cursor_pointer()
 		.on_click(move |event, window, cx| open(event, window, cx))
 		.tooltip(move |window, cx| {

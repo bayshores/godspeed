@@ -1,5 +1,5 @@
 //! The lesson's plan, under the head. Folded, one short segment per step (done, the current one in
-//! the space's colour, still to come) and the current step's name; a click unfolds every step as a
+//! the space's color, still to come) and the current step's name; a click unfolds every step as a
 //! cell with its number, name and bar. A step marked done lights: its row fills, stays lit for two
 //! seconds, then goes out.
 
@@ -40,15 +40,15 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Opt
 	(share > 0.).then_some((step, share))
 }
 
-/// The plan's row, folded or open, in `colour` for the current step.
-pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, colour: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The plan's row, folded or open, in `color` for the current step.
+pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, color: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = lit_share(at.lit, window, cx);
 	let tokens = &cx.look().tokens;
 	let tone = |step: usize| {
 		if step < at.done {
 			tokens.text.three
 		} else if Some(step) == at.current {
-			colour
+			color
 		} else {
 			tokens.surface.track
 		}

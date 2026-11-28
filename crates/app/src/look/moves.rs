@@ -23,7 +23,7 @@ pub(crate) struct Moves {
 	pub(crate) activity: ActivityMoves,
 	/// A meter's segments on first show, and gliding to a new share later.
 	pub(crate) meter: MeterMoves,
-	/// "Mark done": the check fills in the space's colour, the name strikes through and dims.
+	/// "Mark done": the check fills in the space's color, the name strikes through and dims.
 	pub(crate) done: DoneMoves,
 	/// A box glides to a new height.
 	pub(crate) glide: Move,

@@ -5,11 +5,12 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
+use gs_core::session::turn_cause::TurnCause;
 
 use super::Place;
 use super::home::SpaceRef;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
-use crate::derive::lesson::{Cause, DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
+use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::reading::{SourceOpened, TeacherText, reveal_in};
@@ -108,7 +109,7 @@ impl NextKey {
 /// The teacher working on a turn.
 #[derive(Clone)]
 pub(crate) struct Work {
-	pub(crate) cause: Cause,
+	pub(crate) cause: TurnCause,
 	/// The step that opens the printed page has come.
 	pub(crate) reads: bool,
 	/// When its words began; the wait's sentence goes from then.
@@ -485,7 +486,7 @@ pub(crate) struct LessonModel {
 impl LessonModel {
 	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, page: Entity<LessonPage>, activity_open: bool) -> LessonModel {
 		let found = space.and_then(|id| data.spaces.ready()?.iter().find(|open| &open.id == id));
-		LessonModel { page, space: found.map(SpaceRef::of), teacher: data.teacher.ready().cloned().unwrap_or_default(), activity_open }
+		LessonModel { page, space: found.map(SpaceRef::of), teacher: data.teacher_name(), activity_open }
 	}
 }
 

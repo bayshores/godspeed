@@ -2,7 +2,9 @@
 //! outlines of deadlines that look missing.
 
 use gpui_kit::SharedString;
+use gs_base::time::parse_date;
 use gs_core::contracts::space::due_at;
+use gs_core::spaces::today_note::local_day;
 use gs_core::spaces::space_gaps::Gap;
 use gs_json::Json;
 
@@ -20,6 +22,8 @@ pub(crate) struct Deadline {
 	pub(crate) time: Option<String>,
 	/// The local moment it is due (a day with no time is due at its end).
 	pub(crate) due_ms: Option<i64>,
+	/// When it was ticked done; none while it is open.
+	pub(crate) done_at: Option<i64>,
 }
 
 impl Deadline {
@@ -34,6 +38,7 @@ impl Deadline {
 			date: record["date"].str_or_empty().to_owned(),
 			time: record["time"].as_str().filter(|time| !time.is_empty()).map(str::to_owned),
 			due_ms: due_at(record),
+			done_at: record["doneAt"].as_str().and_then(parse_date),
 		}
 	}
 }
@@ -69,7 +74,7 @@ impl Outline {
 pub(crate) struct Deadlines {
 	/// Every deadline not yet done in an open space, soonest first.
 	pub(crate) open: Vec<Deadline>,
-	/// The ones ticked done today, which stay on Home, done, until the day ends.
+	/// The ones ticked done on the day of the read, which stay on Home, done, until the day ends.
 	pub(crate) done_today: Vec<Deadline>,
 	pub(crate) outlines: Vec<Outline>,
 }
@@ -77,6 +82,13 @@ pub(crate) struct Deadlines {
 impl Deadlines {
 	pub(crate) fn from_lists(open: &[Json], done_today: &[Json], gaps: &[Gap]) -> Deadlines {
 		Deadlines { open: open.iter().map(Deadline::from_record).collect(), done_today: done_today.iter().map(Deadline::from_record).collect(), outlines: gaps.iter().filter_map(Outline::of).collect() }
+	}
+
+	/// The ones ticked done on `now_ms`'s day. Each draw asks, so a done one leaves when the day
+	/// turns, without a new read.
+	pub(crate) fn done_on(&self, now_ms: i64) -> Vec<&Deadline> {
+		let today = local_day(now_ms);
+		self.done_today.iter().filter(|deadline| deadline.done_at.is_some_and(|at| local_day(at) == today)).collect()
 	}
 
 	/// Any deadline or outline at all, open, done today or missing.
@@ -100,7 +112,16 @@ mod tests {
 		assert_eq!(deadline.due_ms, due_at(&record));
 		assert!(deadline.due_ms.is_some());
 		let bare = Deadline::from_record(&json!({ "id": "dl_2", "time": "" }));
-		assert_eq!((bare.due_ms, bare.time, bare.date.as_str()), (None, None, ""));
+		assert_eq!((bare.due_ms, bare.time, bare.date.as_str(), bare.done_at), (None, None, "", None));
+	}
+
+	#[test]
+	fn a_deadline_done_yesterday_leaves_the_ones_done_today_when_the_day_turns() {
+		let done = [json!({ "id": "late", "doneAt": "2026-11-11T23:30:00" }), json!({ "id": "early", "doneAt": "2026-11-12T00:10:00" }), json!({ "id": "never" })];
+		let lists = Deadlines::from_lists(&[], &done, &[]);
+		let ids = |now: &str| lists.done_on(parse_date(now).unwrap()).iter().map(|deadline| deadline.id.to_string()).collect::<Vec<_>>();
+		assert_eq!(ids("2026-11-11T23:59"), ["late"]);
+		assert_eq!(ids("2026-11-12T00:01"), ["early"]);
 	}
 
 	#[test]

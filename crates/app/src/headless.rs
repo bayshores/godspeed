@@ -69,9 +69,9 @@ pub(crate) fn differing(picture: &Picture, bounds: Bounds<Pixels>, tone: image::
 		.count()
 }
 
-/// `colour` as a picture writes it.
-pub(crate) fn pixel_of(colour: Hsla) -> image::Rgba<u8> {
-	let rgba = Rgba::from(colour);
+/// `color` as a picture writes it.
+pub(crate) fn pixel_of(color: Hsla) -> image::Rgba<u8> {
+	let rgba = Rgba::from(color);
 	let level = |share: f32| (share * 255.).round() as u8;
 	image::Rgba([level(rgba.r), level(rgba.g), level(rgba.b), 255])
 }

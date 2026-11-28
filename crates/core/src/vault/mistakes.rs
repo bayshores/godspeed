@@ -2,7 +2,7 @@
 //! back, and at most six kinds. A line is `- Bar count (Nov 20, again Nov 24): what went
 //! wrong and the fix`.
 
-use gs_base::text::capitalised;
+use gs_base::text::capitalized;
 
 /// A mistake the teacher sends. `date` is a label such as "Nov 20".
 #[derive(Debug, Clone, PartialEq)]
@@ -61,7 +61,7 @@ impl Entry {
 			return raw.clone();
 		}
 		let dates: Vec<String> = self.dates.iter().enumerate().map(|(i, d)| if i == 0 { d.clone() } else { format!("again {d}") }).collect();
-		format!("- {} ({}): {}", capitalised(&self.kind), dates.join(", "), self.text)
+		format!("- {} ({}): {}", capitalized(&self.kind), dates.join(", "), self.text)
 	}
 
 	/// The kind came back: its wording and date are the newest.

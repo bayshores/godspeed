@@ -205,7 +205,8 @@ pub(crate) fn answer_ref(a: &Json) -> Json {
 
 /// The counts over graded answers and their right rate ("I don't know" counts as not right, a
 /// problem solved with hints as HINTED_WEIGHT of a right one).
-pub(crate) struct Tally {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tally {
 	pub answered: usize,
 	pub right: usize,
 	pub hinted: usize,

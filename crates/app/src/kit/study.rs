@@ -44,7 +44,7 @@ pub(crate) fn space_chip(model: &HomeModel, cx: &App) -> Option<AnyElement> {
 		.min_w_0()
 		.px(px(8.))
 		.gap(px(8.))
-		.child(square(chosen.colour, cx))
+		.child(square(chosen.color_index, cx))
 		.child(Words::new(chosen.name.clone(), Role::Body, tokens.text.two).named("home", "space").cut())
 		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
 	let page = model.page.clone();

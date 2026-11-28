@@ -56,7 +56,7 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		json!({ "id": "dl_mid", "spaceId": "spc_prob", "spaceName": "Introduction to probability", "name": "Midterm 2 on conditional probability and Bayes' rule", "kind": "exam", "date": day(3) }),
 		json!({ "id": "dl_final", "spaceId": "spc_lin", "spaceName": "Linear algebra", "name": "Final project", "kind": "project", "date": day(12) }),
 	];
-	let done = [json!({ "id": "dl_lab", "spaceId": "spc_span", "spaceName": "Spanish", "name": "Lab 2", "kind": "homework", "date": day(1), "done": true })];
+	let done = [json!({ "id": "dl_lab", "spaceId": "spc_span", "spaceName": "Spanish", "name": "Lab 2", "kind": "homework", "date": day(1), "done": true, "doneAt": iso(now) })];
 	let gap = Gap {
 		space_id: "spc_prob".to_owned(),
 		key: "spc_prob:dl_ps4:5".to_owned(),

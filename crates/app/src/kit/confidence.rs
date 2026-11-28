@@ -1,5 +1,5 @@
 //! The confidence bars: one per level, 1 to 5, filled to how often an answer given at it was right
-//! (the wrong colour for a sure level that falls short), with a tick where the fill would be if
+//! (the wrong color for a sure level that falls short), with a tick where the fill would be if
 //! the confidence held, and the level under each bar as the axis. A bar's tooltip says its word and
 //! how often it was right. On first show each bar fills from empty a little after the one before
 //! it; later it glides to its new share.

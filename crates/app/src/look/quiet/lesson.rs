@@ -82,12 +82,12 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 	}
 	let changed = model.page.read(cx).waits_changed;
 	let tokens = &cx.look().tokens;
-	let colour = model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.colour].fill);
+	let color = model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill);
 	let side = tokens.space.page_side.at(room.width);
 	let gutter = px(if room.width == Width::Narrow { GUTTER_NARROW } else { GUTTER });
 	let id = reg(&format!("lesson:{}", room.width.name()));
-	let plan = plan(&model.page, seen.plan, colour, window, cx);
-	let column = column(model, &seen, gutter, colour, window, cx);
+	let plan = plan(&model.page, seen.plan, color, window, cx);
+	let column = column(model, &seen, gutter, color, window, cx);
 	match room.width {
 		Width::Wide | Width::VeryWide => {
 			let wide = room.width == Width::Wide;
@@ -151,7 +151,7 @@ fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyEle
 }
 
 /// The blocks of the lesson, then the wait while the teacher works.
-fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, colour: Hsla, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let newest = seen.work.as_ref().and_then(|work| work.number).or_else(|| seen.blocks.iter().rev().find_map(|block| if let Block::Passage { number, .. } = block { *number } else { None }));
 	let mut items = Vec::new();
 	for (at, block) in seen.blocks.iter().enumerate() {
@@ -162,22 +162,22 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, colour: Hsla, window
 			Block::Answered { question, answer, verdict } => (None, answered(*question, answer, *verdict, at, cx), BLOCKS_APART),
 		};
 		let apart = if at == 0 { 0. } else { apart };
-		items.push(hanging(number, newest, content, gutter, colour, cx).pt(px(apart)).into_any_element());
+		items.push(hanging(number, newest, content, gutter, color, cx).pt(px(apart)).into_any_element());
 	}
 	// The wait stands where the step it writes will be, so it takes that step's room above it.
 	let wait_number = seen.work.as_ref().and_then(|work| work.number);
 	let wait_apart = if seen.blocks.is_empty() { 0. } else if wait_number.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, !model.activity_open, window, cx);
-	items.push(hanging(wait_number, newest, wait, gutter, colour, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	items.push(hanging(wait_number, newest, wait, gutter, color, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	items
 }
 
 /// `content` beside the gutter, with its step's `number` hanging there: the newest in the space's
-/// colour, the others quieter.
-fn hanging(number: Option<usize>, newest: Option<usize>, content: AnyElement, gutter: Pixels, colour: Hsla, cx: &App) -> gpui_kit::Div {
+/// color, the others quieter.
+fn hanging(number: Option<usize>, newest: Option<usize>, content: AnyElement, gutter: Pixels, color: Hsla, cx: &App) -> gpui_kit::Div {
 	let tokens = &cx.look().tokens;
 	let numeral = number.map(|number| {
-		let tone = if Some(number) == newest { colour } else { tokens.text.three };
+		let tone = if Some(number) == newest { color } else { tokens.text.three };
 		div().pt(px(NUMBER_DROP)).child(Words::new(number.to_string(), Role::Key, tone).named("lesson", &format!("step-number-{number}")))
 	});
 	h_flex().w_full().items_start().child(div().w(gutter).flex_none().children(numeral)).child(div().flex_1().min_w_0().max_w(px(MEASURE)).child(content))

@@ -224,7 +224,7 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 	sparse(column, group, px(0.), cx).into_any_element()
 }
 
-/// A way to start, as Home's starter rows: its icon in the space's colour, its name and its line.
+/// A way to start, as Home's starter rows: its icon in the space's color, its name and its line.
 fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, SharedString, &'static str), width: Pixels, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(PAGE, thing), KeyKind::Flat)
@@ -233,7 +233,7 @@ fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, 
 		.h(tokens.size.starter_row)
 		.px(px(12.))
 		.gap(px(12.))
-		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tokens.spaces[model.space.colour].fill))
+		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tokens.spaces[model.space.color_index].fill))
 		.child(Words::new(name, Role::Body, tokens.text.one).named(PAGE, thing))
 		.child(div().flex_1().min_w_0().flex().justify_end().child(Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).cut()))
 }

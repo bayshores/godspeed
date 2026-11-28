@@ -142,6 +142,15 @@ mod tests {
 		record
 	}
 
+	/// A deadline due on `date`, ticked done this morning.
+	fn ticked(id: &str, date: &str) -> gs_json::Json {
+		let mut record = d(id, date, None);
+		if let Some(fields) = record.as_obj_mut() {
+			fields.insert("doneAt", "2026-11-16T09:00");
+		}
+		record
+	}
+
 	fn gap(key: &str, day: &str) -> Outline {
 		Outline { key: key.into(), space_id: "c21".into(), day: day.to_owned(), label: "HW7?".into(), title: "Homework this week?".into(), line: "It came every week.".into(), answer: "None this week".into() }
 	}
@@ -182,7 +191,7 @@ mod tests {
 	#[test]
 	fn today_holds_late_first_then_what_is_still_due_today_by_time_then_what_was_done_today() {
 		let open = [d("lastweek", "2026-11-12", None), d("thismorning", "2026-11-16", Some("09:00")), d("later", "2026-11-16", Some("17:00")), d("tonight", "2026-11-16", Some("21:00"))];
-		let days = week(&open, &[d("ticked", "2026-11-20", None)], &[]);
+		let days = week(&open, &[ticked("ticked", "2026-11-20")], &[]);
 		assert_eq!(ids(&days[0]), ["lastweek", "thismorning", "later", "tonight", "ticked"]);
 		assert_eq!(days[0].items.iter().map(|i| (i.late, i.done)).collect::<Vec<_>>(), [(true, false), (true, false), (false, false), (false, false), (false, true)]);
 		assert!(ids(&days[4]).is_empty(), "one ticked done shows only in today's column");
@@ -212,7 +221,7 @@ mod tests {
 		assert_eq!(ids(&days[2]), ["morning", "g", "night"]);
 		let outline = &days[2].items[1];
 		assert_eq!((outline.name.as_ref(), outline.detail.as_deref(), outline.late, outline.done), ("HW7?", None, false, false));
-		let today = week(&[d("tonight", "2026-11-16", Some("21:00")), d("lastweek", "2026-11-12", None)], &[d("ticked", "2026-11-20", None)], &[gap("g", "2026-11-16")]);
+		let today = week(&[d("tonight", "2026-11-16", Some("21:00")), d("lastweek", "2026-11-12", None)], &[ticked("ticked", "2026-11-20")], &[gap("g", "2026-11-16")]);
 		assert_eq!(ids(&today[0]), ["lastweek", "tonight", "g", "ticked"]);
 	}
 

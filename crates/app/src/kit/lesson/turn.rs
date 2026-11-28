@@ -99,12 +99,12 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, cx: &App) -> AnyEleme
 		_ => Words::new(DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", "typed-answer").into_any_element(),
 	};
 	let word = verdict.map(|verdict| {
-		let colour = match verdict {
+		let color = match verdict {
 			Verdict::Right => tokens.status.right,
 			Verdict::Wrong => tokens.status.wrong,
 			Verdict::DidntKnow => tokens.text.two,
 		};
-		Words::new(verdict.word(), Role::Key, colour).named("lesson", "typed-verdict")
+		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")
 	});
 	let right = verdict.filter(|verdict| *verdict != Verdict::Right).map(|_| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(TYPED.shown, tokens.text.one)));
 	v_flex()

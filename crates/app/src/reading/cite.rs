@@ -61,6 +61,16 @@ pub(crate) fn number_marks(text: &str) -> (String, Vec<Source>) {
 	(shown, sources)
 }
 
+/// The part of a streamed `text` whose marks are whole: all but a mark still being written at its
+/// end (or a lone `[` that may begin one), which would otherwise flash as brackets.
+pub(crate) fn whole_marks(text: &str) -> &str {
+	let open = text.rfind("[[").filter(|&at| !text[at..].contains("]]") && !text[at..].contains('\n'));
+	match open {
+		Some(at) => &text[..at],
+		None => text.strip_suffix('[').unwrap_or(text),
+	}
+}
+
 /// Draws each numbered tag as a mark that sends its number to `opened` when clicked.
 pub(crate) struct SourceMarks(pub(crate) UnboundedSender<usize>);
 
@@ -108,6 +118,14 @@ mod tests {
 		let (shown, sources) = number_marks(text);
 		assert_eq!(shown, format!("One {TAG}1{TAG_END}. Two {TAG}2{TAG_END}. Again {TAG}1{TAG_END}. Raw ."));
 		assert_eq!(sources.iter().map(Source::label).collect::<Vec<_>>(), ["a.pdf, p. 2", "https://example.com/x"]);
+	}
+
+	#[test]
+	fn a_mark_being_written_waits_and_other_brackets_do_not() {
+		assert_eq!(whole_marks("See [[f_0123456789ab/p. 2"), "See ");
+		assert_eq!(whole_marks("See ["), "See ");
+		assert_eq!(whole_marks("See [[a]] and [[b]]"), "See [[a]] and [[b]]");
+		assert_eq!(whole_marks("A list [[x\nnext line"), "A list [[x\nnext line");
 	}
 
 	#[test]

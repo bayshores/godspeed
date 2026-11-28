@@ -139,12 +139,12 @@ pub(crate) struct HomeModel {
 pub(crate) struct SpaceRef {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
-	pub(crate) colour: usize,
+	pub(crate) color_index: usize,
 }
 
 impl SpaceRef {
 	pub(crate) fn of(space: &Space) -> SpaceRef {
-		SpaceRef { id: space.id.clone(), name: space.name.clone(), colour: space.colour }
+		SpaceRef { id: space.id.clone(), name: space.name.clone(), color_index: space.color_index }
 	}
 }
 
@@ -195,7 +195,7 @@ pub(crate) enum Meter {
 pub(crate) struct SpaceRow {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
-	pub(crate) colour: usize,
+	pub(crate) color_index: usize,
 	/// "18 topics, 9 strong, 3 shaky, 6 not tested", "No study files yet." and the like.
 	pub(crate) line: String,
 	/// Its topics by status, strongest first; empty with none.
@@ -220,7 +220,7 @@ impl HomeModel {
 		};
 		let state = page.read(cx);
 		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
-		let teacher = data.teacher.ready().cloned().unwrap_or_default();
+		let teacher = data.teacher_name();
 		HomeModel {
 			form,
 			field: state.field.clone(),
@@ -275,9 +275,9 @@ pub(super) fn meter_of(found: Option<&DeadlineProgress>) -> Meter {
 	}
 }
 
-/// The colour of the open space `space_id`; the first colour if it is not open.
-pub(crate) fn colour_of(open: &[SpaceRef], space_id: &str) -> usize {
-	open.iter().find(|space| space.id == space_id).map_or(0, |space| space.colour)
+/// The color of the open space `space_id`; the first color if it is not open.
+pub(crate) fn color_index_of(open: &[SpaceRef], space_id: &str) -> usize {
+	open.iter().find(|space| space.id == space_id).map_or(0, |space| space.color_index)
 }
 
 fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[SpaceRef], now_ms: i64) -> Week {
@@ -307,7 +307,7 @@ fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
 			SpaceRow {
 				id: space.id.clone(),
 				name: space.name.clone(),
-				colour: space.colour,
+				color_index: space.color_index,
 				line: space_line(progress, matches!(read, Some(Read::Failed(_)))),
 				segments: progress.map(status_segments).unwrap_or_default(),
 				share: progress.map_or(0., |progress| total(progress) as f32 / most as f32),

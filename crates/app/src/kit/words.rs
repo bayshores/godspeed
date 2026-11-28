@@ -61,7 +61,7 @@ impl Role {
 pub(crate) struct Words {
 	text: SharedString,
 	role: Role,
-	colour: Hsla,
+	color: Hsla,
 	/// `<page>:<thing>` for its test id.
 	name: Option<String>,
 	fit: Fit,
@@ -85,8 +85,8 @@ enum Fit {
 }
 
 impl Words {
-	pub(crate) fn new(text: impl Into<SharedString>, role: Role, colour: Hsla) -> Words {
-		Words { text: text.into(), role, colour, name: None, fit: Fit::Own, struck: false, medium: false }
+	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -136,12 +136,12 @@ pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
 	div().relative().min_w_0().child(rest).children(running)
 }
 
-/// A box whose text is in `role` and `colour`, for text another element draws: the teacher's
+/// A box whose text is in `role` and `color`, for text another element draws: the teacher's
 /// text, a line with math in it, the wait's sweeping sentence.
-pub(crate) fn in_role(role: Role, colour: Hsla, cx: &App) -> Div {
+pub(crate) fn in_role(role: Role, color: Hsla, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
-	div().font_family(role.face(tokens)).text_size(type_role.size).line_height(type_role.line).font_weight(type_role.weight).text_color(colour)
+	div().font_family(role.face(tokens)).text_size(type_role.size).line_height(type_role.line).font_weight(type_role.weight).text_color(color)
 }
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
@@ -159,7 +159,7 @@ impl RenderOnce for Words {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
-		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(weight).text_color(self.colour);
+		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(weight).text_color(self.color);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),

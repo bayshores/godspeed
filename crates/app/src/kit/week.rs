@@ -1,11 +1,11 @@
 //! The week: today, the six days after it and Later, with a block for each deadline on its day and
 //! an outline for one that looks missing. The look places it as a band of columns or, on a narrow
 //! page, as an agenda of the days that have something. Every block's fill is the look's own tone,
-//! and its space's colour is only its small square. In the band's narrow columns a block holds its
+//! and its space's color is only its small square. In the band's narrow columns a block holds its
 //! name, and "Late" and the time sit on a line under it; in the agenda they sit in the block.
 //!
 //! Under the pointer a block shows its "Mark done" key over its square, and a block done today its
-//! "Undo". Marking done fills the check in the space's colour, strikes the name through from the
+//! "Undo". Marking done fills the check in the space's color, strikes the name through from the
 //! left and dims it; Undo plays it back. A click on a block opens its card.
 
 use gpui_kit::assets::IconName;
@@ -23,7 +23,7 @@ use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
-use crate::pages::home::{HomeModel, HomePage, Week, colour_of};
+use crate::pages::home::{HomeModel, HomePage, Week, color_index_of};
 
 /// How the look places the week.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -136,8 +136,8 @@ fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyEl
 fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let id = item.thing.id().clone();
-	let colour = colour_of(&model.open, &item.space_id);
-	let fill = tokens.spaces[colour].fill;
+	let color_index = color_index_of(&model.open, &item.space_id);
+	let fill = tokens.spaces[color_index].fill;
 	let outline = matches!(item.thing, Thing::Outline(_));
 	let (check, strike) = done_share(item.done, model.ticked.get(item.thing.id()), window, cx);
 	let tokens = &cx.look().tokens;
@@ -145,12 +145,12 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let words = tokens.text.one.interpolate(&tokens.text.three, strike);
 	// The square and the key over it sit in a box one block high, so they keep to the name's first line.
 	let slot = |mark: AnyElement| div().h(height).flex_none().flex().items_center().child(mark).into_any_element();
-	let mark = slot(div().relative().size(px(12.)).flex_none().flex().items_center().justify_center().child(square(colour, cx).size(px(6.)).opacity(1. - check)).child(div().absolute().inset_0().opacity(check).child(Icon::new(IconName::Check).size(px(12.)).text_color(fill))).into_any_element());
+	let mark = slot(div().relative().size(px(12.)).flex_none().flex().items_center().justify_center().child(square(color_index, cx).size(px(6.)).opacity(1. - check)).child(div().absolute().inset_0().opacity(check).child(Icon::new(IconName::Check).size(px(12.)).text_color(fill))).into_any_element());
 	let late = item.late.then(|| Words::new("Late", Role::Ui, tokens.status.wrong).named("week", &format!("{id}-late")));
 	// A column's narrow block wraps its name onto a second line before it cuts it; the agenda's has the row's room.
 	let fit = |name: Words| if under { name.clamped(2) } else { name.cut() };
-	let colour_of_name = if outline { tokens.text.two } else { words };
-	let struck = striking(fit(Words::new(item.name.clone(), Role::Key, colour_of_name).named("week", &id)), fit(Words::new(item.name.clone(), Role::Key, colour_of_name)), strike);
+	let color_of_name = if outline { tokens.text.two } else { words };
+	let struck = striking(fit(Words::new(item.name.clone(), Role::Key, color_of_name).named("week", &id)), fit(Words::new(item.name.clone(), Role::Key, color_of_name)), strike);
 	let when = item.detail.clone().filter(|_| detail).map(|when| Words::new(when, Role::Ui, tokens.text.three).named("week", &format!("{id}-when")).cut());
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat).border_1().border_dashed().border_color(fill).child(mark)
@@ -169,7 +169,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 		None => key.into_any_element(),
 		Some(shown) => {
 			let (frame, page, teacher) = (model.frame.clone(), model.page.clone(), model.teacher.clone());
-			Popover::new(SharedString::from(format!("card:{id}"))).trigger(key).w(px(320.)).p(px(16.)).content(move |_, window, cx| card(&shown, (&frame, &page), colour, &teacher, window, cx)).into_any_element()
+			Popover::new(SharedString::from(format!("card:{id}"))).trigger(key).w(px(320.)).p(px(16.)).content(move |_, window, cx| card(&shown, (&frame, &page), color_index, &teacher, window, cx)).into_any_element()
 		}
 	};
 	match line {

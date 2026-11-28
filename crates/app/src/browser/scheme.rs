@@ -7,10 +7,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gs_base::posix::extname;
 use gs_base::tasks;
 use gs_services::App;
-use gs_services::plugins::{FILES_PREFIX, plugin_csp, served_file};
+use gs_services::plugins::{FILES_PREFIX, decoded_path, file_address, file_type, plugin_csp, served_file};
 use wry::http::{Request, Response, StatusCode, header};
 use wry::{RequestAsyncResponder, WebViewId};
 
@@ -47,10 +46,10 @@ impl Page {
 		}
 	}
 
-	/// The address the window opens.
+	/// The address the window opens, escaped as the browser reports it back.
 	pub(crate) fn entry(&self) -> String {
 		match self {
-			Page::Plugin { id, entry, .. } => format!("{}{FILES_PREFIX}/{id}/{entry}", origin()),
+			Page::Plugin { id, entry, .. } => format!("{}{}", origin(), file_address(id, entry)),
 			Page::Demo { .. } => format!("{}{DEMO_PATH}", origin()),
 		}
 	}
@@ -60,7 +59,7 @@ impl Page {
 pub(crate) fn server(page: &Page) -> impl Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static {
 	let page = page.clone();
 	move |_, request, responder| {
-		let path = request.uri().path().to_owned();
+		let Some(path) = decoded_path(request.uri().path()) else { return responder.respond(not_found()) };
 		match &page {
 			Page::Demo { html, .. } if path == DEMO_PATH => responder.respond(answer(html.as_bytes().to_vec(), "text/html; charset=utf-8", DEMO_POLICY)),
 			Page::Demo { .. } => responder.respond(not_found()),
@@ -75,23 +74,15 @@ pub(crate) fn server(page: &Page) -> impl Fn(WebViewId, Request<Vec<u8>>, Reques
 async fn plugin_file(app: &App, id: &str, path: &str) -> Response<Cow<'static, [u8]>> {
 	let Some(file) = path.strip_prefix(&format!("{FILES_PREFIX}/{id}/")) else { return not_found() };
 	let Some((bytes, manifest)) = served_file(app, id, file).await else { return not_found() };
-	answer(bytes, file_type(file), &plugin_policy(id, &manifest["network"].strs()))
+	let mut response = answer(bytes, file_type(file), &plugin_policy(id, &manifest["network"].strs()));
+	// A plugin author reinstalls a folder often; the page must see the new files, as the server says.
+	response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
+	response
 }
 
 /// The server's policy for plugin `id`, with the scheme's address in place of the server's.
 fn plugin_policy(id: &str, network: &[&str]) -> String {
 	plugin_csp(SERVER_PORT, id, network).replace(&format!("http://localhost:{SERVER_PORT}"), &origin())
-}
-
-/// The types a plugin's page needs to run. Anything else goes as bytes, which the page can still
-/// read but not run.
-fn file_type(file: &str) -> &'static str {
-	match extname(file).to_ascii_lowercase().as_str() {
-		".html" => "text/html; charset=utf-8",
-		".js" | ".mjs" => "text/javascript; charset=utf-8",
-		".css" => "text/css; charset=utf-8",
-		_ => "application/octet-stream",
-	}
 }
 
 fn answer(body: Vec<u8>, kind: &str, policy: &str) -> Response<Cow<'static, [u8]>> {
@@ -131,11 +122,5 @@ mod tests {
 		assert!(policy.contains(&format!("script-src {}/plugin-files/probe/ 'unsafe-inline'", origin())), "{policy}");
 		assert!(policy.contains("connect-src 'none'") && policy.ends_with("sandbox allow-scripts"), "{policy}");
 		assert!(!policy.contains("localhost:0/"), "{policy}");
-	}
-
-	#[test]
-	fn only_code_and_pages_are_sent_with_a_type_that_runs() {
-		assert_eq!(file_type("app.MJS"), "text/javascript; charset=utf-8");
-		assert_eq!(file_type("data.bin"), "application/octet-stream");
 	}
 }

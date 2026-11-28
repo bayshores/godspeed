@@ -5,9 +5,11 @@
 //! (`fact-cells.ts`) and the path's next topic and rows (`path-block-model.ts`).
 
 use gpui_kit::SharedString;
+use gs_base::locale;
 use gs_base::time::parse_date;
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::progress::ramp_color;
+use gs_core::study::Tally;
+use gs_core::study::progress::ramp_step;
 use gs_json::Json;
 
 use super::home::{month_day, weekday};
@@ -18,8 +20,6 @@ use crate::records::space_study::{Fact, Level, Outcome, Path, PathTopic};
 
 /// What each confidence level means, in the learner's words, 1 first.
 pub(crate) const CONFIDENCE_WORDS: [&str; 5] = ["Guessing", "Unsure", "Somewhat sure", "Fairly sure", "Certain"];
-/// How much a problem solved with hints counts toward a rate, as gs-core counts it.
-const HINTED_WEIGHT: f64 = 0.6;
 /// Rows of the path shown after its next topic until "Show all".
 const PATH_ROWS_AHEAD: usize = 3;
 /// What the path keys ask the teacher, as today's starter rows ask it.
@@ -38,7 +38,7 @@ fn due_order(deadline: &Deadline) -> i64 {
 /// The deadlines still ahead (open, not past due), soonest first.
 pub(crate) fn upcoming(open: &[&Deadline], now_ms: i64) -> Vec<Deadline> {
 	let mut ahead: Vec<Deadline> = open.iter().filter(|deadline| deadline.due_ms.is_none_or(|due| due > now_ms)).map(|deadline| (*deadline).clone()).collect();
-	ahead.sort_by(|a, b| due_order(a).cmp(&due_order(b)).then_with(|| a.name.cmp(&b.name)));
+	ahead.sort_by(|a, b| due_order(a).cmp(&due_order(b)).then_with(|| locale::compare(&a.name, &b.name)));
 	ahead
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn deadline_after<'a>(upcoming: &'a [Deadline], current: &'a Deadline
 	let mut order: Vec<&Deadline> = upcoming.iter().collect();
 	if !order.iter().any(|deadline| deadline.id == current.id) {
 		order.push(current);
-		order.sort_by(|a, b| due_order(a).cmp(&due_order(b)).then_with(|| a.name.cmp(&b.name)));
+		order.sort_by(|a, b| due_order(a).cmp(&due_order(b)).then_with(|| locale::compare(&a.name, &b.name)));
 	}
 	let at = order.iter().position(|deadline| deadline.id == current.id)?;
 	let next = order[(at + 1) % order.len()];
@@ -90,7 +90,7 @@ pub(crate) fn most_needed(ahead: &[(SharedString, &[Json])]) -> Option<MostNeede
 }
 
 fn needs_more((a, a_rate): &(MostNeeded, f64), (b, b_rate): &(MostNeeded, f64)) -> bool {
-	a_rate < b_rate || (a_rate == b_rate && (a.deadlines.len() > b.deadlines.len() || (a.deadlines.len() == b.deadlines.len() && a.name < b.name)))
+	a_rate < b_rate || (a_rate == b_rate && (a.deadlines.len() > b.deadlines.len() || (a.deadlines.len() == b.deadlines.len() && locale::compare(&a.name, &b.name).is_lt())))
 }
 
 /// "a", "a and b", "a, b and c".
@@ -199,33 +199,10 @@ pub(crate) fn day_word(at: &str, now_ms: i64) -> String {
 	}
 }
 
-/// The counts over graded answers and their right rate: "I don't know" counts as not right, a
-/// problem solved with hints as part of a right one.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Tally {
-	pub(crate) answered: usize,
-	pub(crate) right: usize,
-	pub(crate) hinted: usize,
-	pub(crate) rate: Option<f64>,
-}
-
-pub(crate) fn tally(outcomes: &[Outcome]) -> Tally {
-	let count = |outcome: Outcome| outcomes.iter().filter(|given| **given == outcome).count();
-	let (answered, right, hinted) = (outcomes.len(), count(Outcome::Right), count(Outcome::Hinted));
-	let rate = (answered > 0).then(|| (right as f64 + HINTED_WEIGHT * hinted as f64) / answered as f64);
-	Tally { answered, right, hinted, rate }
-}
-
 /// "3 of 4 right", and the problems solved with hints apart: "2 of 4 right, 1 solved with hints".
 pub(crate) fn right_words(tally: Tally) -> String {
 	let hinted = if tally.hinted > 0 { format!(", {} solved with hints", tally.hinted) } else { String::new() };
 	format!("{} of {} right{hinted}", tally.right, tally.answered)
-}
-
-/// The step of the five-step ramp, red to green, for a right rate; none untested. gs-core holds
-/// the ramp's limits, and names each of its five colours by its step.
-pub(crate) fn ramp_step(rate: Option<f64>) -> Option<usize> {
-	ramp_color(rate).strip_prefix("var(--lh-ramp-")?.strip_suffix(')')?.parse::<usize>().ok()?.checked_sub(1)
 }
 
 /// A fact's square in the grid.
@@ -251,7 +228,7 @@ pub(crate) fn fact_cells(facts: &[Fact]) -> Vec<FactCell> {
 	let mut cells: Vec<FactCell> = facts
 		.iter()
 		.map(|fact| {
-			let counted = tally(&fact.outcomes);
+			let counted = fact.tally;
 			let cell = match (ramp_step(counted.rate), fact.in_lessons) {
 				(Some(step), _) => Cell::Answered(step),
 				(None, true) => Cell::Studied,
@@ -325,6 +302,9 @@ mod tests {
 		let undated = Deadline::from_record(&json!({ "id": "undated", "name": "undated" }));
 		let open = [&late, &tonight, &later, &undated, &soon];
 		assert_eq!(upcoming(&open, at(11, 12)).iter().map(|deadline| deadline.id.as_ref()).collect::<Vec<_>>(), ["tonight", "soon", "later", "undated"]);
+		// Due at one moment, they go by name as today's localeCompare puts them, whatever the case.
+		let (banana, apple) = (due("Banana", 12, 9), due("apple", 12, 9));
+		assert_eq!(upcoming(&[&banana, &apple], at(11, 12)).iter().map(|deadline| deadline.id.as_ref()).collect::<Vec<_>>(), ["apple", "Banana"]);
 	}
 
 	#[test]
@@ -430,15 +410,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_fact_is_coloured_by_its_rate_and_the_grid_puts_answered_then_studied_then_the_rest() {
-		let fact = |name: &str, in_lessons: bool, outcomes: &[Outcome]| Fact { name: name.into(), in_lessons, outcomes: outcomes.to_vec() };
-		let cells = fact_cells(&[fact("unseen", false, &[]), fact("studied", true, &[]), fact("wrong", true, &[Outcome::Wrong]), fact("right", false, &[Outcome::Right, Outcome::Right, Outcome::Right, Outcome::Wrong])]);
+	fn a_fact_is_colored_by_its_rate_and_the_grid_puts_answered_then_studied_then_the_rest() {
+		let tally = |outcomes: &[&str]| Tally::of(&outcomes.iter().map(|outcome| json!({ "outcome": *outcome })).collect::<Vec<_>>());
+		let fact = |name: &str, in_lessons: bool, outcomes: &[&str]| Fact { name: name.into(), in_lessons, tally: tally(outcomes) };
+		let cells = fact_cells(&[fact("unseen", false, &[]), fact("studied", true, &[]), fact("wrong", true, &["wrong"]), fact("right", false, &["right", "right", "right", "wrong"])]);
 		assert_eq!(cells.iter().map(|cell| cell.cell.clone()).collect::<Vec<_>>(), [Cell::Answered(0), Cell::Answered(3), Cell::Studied, Cell::NotStudied]);
 		assert_eq!(cells[1].right.as_deref(), Some("3 of 4 right"));
-		assert_eq!(right_words(tally(&[Outcome::Right, Outcome::Hinted, Outcome::Wrong, Outcome::DontKnow])), "1 of 4 right, 1 solved with hints");
-		assert_eq!(tally(&[Outcome::Hinted]).rate, Some(HINTED_WEIGHT));
-		assert_eq!([0.39, 0.4, 0.55, 0.7, 0.85].map(|rate| ramp_step(Some(rate))), [Some(0), Some(1), Some(2), Some(3), Some(4)]);
-		assert_eq!(ramp_step(None), None);
+		assert_eq!(right_words(tally(&["right", "hinted", "wrong", "dontKnow"])), "1 of 4 right, 1 solved with hints");
 	}
 
 	#[test]

@@ -13,10 +13,15 @@ const RAMP_COLORS: [&str; 5] = ["var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--l
 /// Untested (no answers yet): the quietest ink.
 const UNTESTED_COLOR: &str = "var(--lh-ink-3)";
 
+/// The step of the topic ramp, 0 (red) to 4 (green), for a right rate (0 to 1); none when untested.
+pub fn ramp_step(rate: Option<f64>) -> Option<usize> {
+	let rate = rate.filter(|r| r.is_finite())?;
+	Some([0.4, 0.55, 0.7, 0.85].iter().take_while(|&&limit| rate >= limit).count())
+}
+
 /// The ramp color for a right rate (0 to 1); gray when untested.
 pub fn ramp_color(rate: Option<f64>) -> &'static str {
-	let Some(rate) = rate.filter(|r| r.is_finite()) else { return UNTESTED_COLOR };
-	RAMP_COLORS[[0.4, 0.55, 0.7, 0.85].iter().take_while(|&&limit| rate >= limit).count()]
+	ramp_step(rate).map_or(UNTESTED_COLOR, |step| RAMP_COLORS[step])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +118,8 @@ mod tests {
 		assert_eq!(at(0.39), ("weak", "var(--lh-ramp-1)"));
 		assert_eq!((topic_status(None), ramp_color(None)), (TopicStatus::Untested, "var(--lh-ink-3)"));
 		assert_eq!(ramp_color(Some(f64::NAN)), "var(--lh-ink-3)");
+		assert_eq!([0.39, 0.4, 0.55, 0.7, 0.85].map(|r| ramp_step(Some(r))), [Some(0), Some(1), Some(2), Some(3), Some(4)]);
+		assert_eq!((ramp_step(None), ramp_step(Some(f64::NAN))), (None, None));
 		assert_eq!(TopicStatus::parse("weak"), Some(TopicStatus::Weak));
 	}
 }

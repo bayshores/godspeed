@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task, WindowHandle};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
 use gs_json::Json;
 
 use super::page_window::{PageEvent, PageWindow};
@@ -14,7 +14,8 @@ use super::scheme::Page;
 const READY_WITHIN: Duration = Duration::from_secs(10);
 
 pub(crate) struct PluginSession {
-	window: WindowHandle<PageWindow>,
+	/// The plugin's name, for the log.
+	name: String,
 	page: Entity<PageWindow>,
 	talk: PluginTalk,
 	_page: Subscription,
@@ -26,13 +27,14 @@ impl PluginSession {
 	/// browser window, shown or hidden, with `context` for `get_context`.
 	pub(crate) fn open(app: Arc<gs_services::App>, view: &Json, context: Json, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let manifest = &view["manifest"];
+		let name = manifest["name"].str_or_empty().to_owned();
 		let page = Page::Plugin {
 			app,
 			id: view["id"].str_or_empty().to_owned(),
 			entry: manifest["entry"].str_or_empty().to_owned(),
-			title: manifest["name"].str_or_empty().to_owned(),
+			title: name.clone(),
 		};
-		let (window, shown) = PageWindow::open(page, show, cx)?;
+		let shown = PageWindow::open(page, show, cx)?;
 		let talk = PluginTalk::new(view["values"].clone(), context);
 		Ok(cx.new(|cx| {
 			let _limit = cx.spawn(async move |this, cx| {
@@ -40,12 +42,12 @@ impl PluginSession {
 				// Err only when the session is gone.
 				let _ = this.update(cx, |this: &mut Self, cx| {
 					if this.talk.handshake == Handshake::Waiting {
-						this.talk.handshake = Handshake::Failed(format!("no handshake within {} s", READY_WITHIN.as_secs()));
+						this.fail(format!("no handshake within {} s", READY_WITHIN.as_secs()));
 						cx.notify();
 					}
 				});
 			});
-			Self { window, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit }
+			Self { name, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit }
 		}))
 	}
 
@@ -63,14 +65,15 @@ impl PluginSession {
 		&self.page
 	}
 
-	/// Closes the plugin's window.
-	pub(crate) fn close(&self, cx: &mut Context<Self>) {
-		PageWindow::close(self.window, cx);
+	fn fail(&mut self, why: String) {
+		eprintln!("[plugin] {}: {why}", self.name);
+		self.talk.handshake = Handshake::Failed(why);
 	}
 
 	fn heard(&mut self, page: Entity<PageWindow>, event: &PageEvent, cx: &mut Context<Self>) {
 		match event {
-			PageEvent::Left(url) => self.talk.handshake = Handshake::Failed(format!("the page went to {url}")),
+			PageEvent::Left(url) => self.fail(format!("the page went to {url}")),
+			PageEvent::Closed => {}
 			PageEvent::Message(message) => {
 				if let Some(reply) = self.talk.answer(message) {
 					page.read(cx).post(&reply);

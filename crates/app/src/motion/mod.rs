@@ -1,6 +1,6 @@
 //! The shared moves. The look names a `Move` of its `Moves`; the kit turns it into GPUI Base's value
 //! transitions and springs, or a `Moment`, and keeps the reduced-motion rule in one place: a place,
-//! size or offset is at its end at once, and a tone (an opacity or a colour) still fades, briefly.
+//! size or offset is at its end at once, and a tone (an opacity or a color) still fades, briefly.
 
 pub(crate) mod fill;
 pub(crate) mod glide;
@@ -22,7 +22,7 @@ const REDUCED_FADE: Duration = Duration::from_millis(100);
 pub(crate) enum Travel {
 	/// A place, a size or an offset: at its end at once.
 	Place,
-	/// An opacity or a colour: a short fade.
+	/// An opacity or a color: a short fade.
 	Tone,
 }
 

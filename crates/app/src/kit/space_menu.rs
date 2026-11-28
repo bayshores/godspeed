@@ -29,7 +29,7 @@ pub(crate) fn space_menu(id: &str, trigger: Key, spaces: &[SpaceRef], pick: impl
 				let tokens = &cx.look().tokens;
 				let thing = format!("{menu}-{}", space.id);
 				let (popover, pick, id) = (popover.clone(), pick.clone(), space.id.clone());
-				let words = h_flex().min_w_0().gap(px(8.)).child(square(space.colour, cx)).child(Words::new(space.name.clone(), Role::Ui, tokens.text.one).named("menu", &thing).cut());
+				let words = h_flex().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Ui, tokens.text.one).named("menu", &thing).cut());
 				Key::new(ctl("menu", &thing), KeyKind::Flat).w_full().h(tokens.size.nav_row).px(px(8.)).child(words).on_click(move |_, window, cx| {
 					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
 					pick(id.clone(), window, cx);

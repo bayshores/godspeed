@@ -1,4 +1,4 @@
-//! What the look is made of that is plain data: colours, faces, sizes and corners. Quiet fills one
+//! What the look is made of that is plain data: colors, faces, sizes and corners. Quiet fills one
 //! `Tokens` in its `tokens.rs`, and kit code reads them. A field joins when something draws with
 //! it.
 
@@ -10,9 +10,9 @@ pub(crate) struct Tokens {
 	pub(crate) surface: Surfaces,
 	pub(crate) text: TextTiers,
 	pub(crate) status: Status,
-	/// The eight space colours, in today's stored order (Blue, Plum, Green, Red, Yellow, Teal,
+	/// The eight space colors, in today's stored order (Blue, Plum, Green, Red, Yellow, Teal,
 	/// Olive, Clay).
-	pub(crate) spaces: [SpaceColours; 8],
+	pub(crate) spaces: [SpaceColors; 8],
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
 	pub(crate) space: Spacing,
@@ -79,7 +79,7 @@ pub(crate) struct Status {
 	pub(crate) wrong_wash: Hsla,
 }
 
-pub(crate) struct SpaceColours {
+pub(crate) struct SpaceColors {
 	pub(crate) fill: Hsla,
 }
 
@@ -160,7 +160,7 @@ pub(crate) struct Sizes {
 	pub(crate) bar_key: Pixels,
 	/// A block in the week.
 	pub(crate) block: Pixels,
-	/// The square key over a block's colour square, "Mark done" and "Undo".
+	/// The square key over a block's color square, "Mark done" and "Undo".
 	pub(crate) mark_key: Pixels,
 	/// A chip, such as "2 new files since Monday".
 	pub(crate) chip: Pixels,
@@ -173,7 +173,7 @@ pub(crate) struct Sizes {
 pub(crate) struct Radii {
 	pub(crate) panel: Pixels,
 	pub(crate) key: Pixels,
-	/// A space's colour square.
+	/// A space's color square.
 	pub(crate) square: Pixels,
 	/// Menus and popovers.
 	pub(crate) menu: Pixels,
@@ -181,7 +181,7 @@ pub(crate) struct Radii {
 	pub(crate) field: Pixels,
 	/// A block in the week, a chip.
 	pub(crate) block: Pixels,
-	/// The square key over a block's colour square, a studied day's square.
+	/// The square key over a block's color square, a studied day's square.
 	pub(crate) mark_key: Pixels,
 	/// The one raised object of a page, as Progress's Now.
 	pub(crate) raised: Pixels,
@@ -234,7 +234,7 @@ impl<T: Copy> ByWidth<T> {
 	}
 }
 
-/// A colour written as the design files write it, `0x101010`.
+/// A color written as the design files write it, `0x101010`.
 pub(crate) fn hex(value: u32) -> Hsla {
 	rgb(value).into()
 }
@@ -244,12 +244,12 @@ pub(crate) fn clear(tone: u32) -> Hsla {
 	hex(tone).opacity(0.)
 }
 
-/// A shadow of `colour` (RGBA), `down` below its object, blurred by `blur`.
-pub(crate) fn shadow(colour: u32, down: f32, blur: f32) -> BoxShadow {
-	BoxShadow { color: rgba(colour).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
+/// A shadow of `color` (RGBA), `down` below its object, blurred by `blur`.
+pub(crate) fn shadow(color: u32, down: f32, blur: f32) -> BoxShadow {
+	BoxShadow { color: rgba(color).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
 }
 
-/// The eight space colours from their fills.
-pub(crate) fn space_fills(fills: [u32; 8]) -> [SpaceColours; 8] {
-	fills.map(|fill| SpaceColours { fill: hex(fill) })
+/// The eight space colors from their fills.
+pub(crate) fn space_fills(fills: [u32; 8]) -> [SpaceColors; 8] {
+	fills.map(|fill| SpaceColors { fill: hex(fill) })
 }

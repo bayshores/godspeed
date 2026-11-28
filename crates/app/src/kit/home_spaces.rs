@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
 
 use super::keys::{self, Key, KeyKind};
-use super::meters::{meter, status_colour};
+use super::meters::{meter, status_color};
 use super::words::{Role, Words};
 use super::ctl;
 use crate::frame::{Frame, go_to};
@@ -38,7 +38,7 @@ pub(crate) fn space_meter(space: &SpaceRow, thing: &str, line: Hsla, window: &mu
 		let words = Words::new(space.line.clone(), Role::Ui, line).named("home", &format!("{thing}-line")).cut();
 		return div().flex_1().min_w_0().flex().child(words).into_any_element();
 	}
-	let parts: Vec<(f32, Hsla)> = space.segments.iter().map(|(status, count)| (*count as f32, status_colour(*status, space.colour, cx))).collect();
+	let parts: Vec<(f32, Hsla)> = space.segments.iter().map(|(status, count)| (*count as f32, status_color(*status, space.color_index, cx))).collect();
 	let counts = space.line.clone();
 	let drawn = meter(thing, &parts, space.share, window, cx);
 	div().id(ctl("home", &format!("{thing}-meter"))).flex_1().min_w_0().py(px(4.)).child(drawn).tooltip(move |window, cx| Tooltip::new(counts.clone()).build(window, cx)).test_support().into_any_element()

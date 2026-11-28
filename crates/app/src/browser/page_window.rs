@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, px, size};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size};
 use gs_json::Json;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use wry::dpi::{LogicalPosition, LogicalSize};
@@ -25,11 +25,15 @@ pub(crate) enum PageEvent {
 	Message(Json),
 	/// The page tried to go to another address, which was refused.
 	Left(String),
+	/// The learner closed the window with its own close button.
+	Closed,
 }
 
 pub(crate) struct PageWindow {
 	/// Taken before the window closes: the web view must not outlive the window it draws in.
 	view: Option<WebView>,
+	/// The window it is drawn in.
+	window: AnyWindowHandle,
 	_events: Task<()>,
 	_bounds: Subscription,
 }
@@ -38,7 +42,7 @@ impl EventEmitter<PageEvent> for PageWindow {}
 
 impl PageWindow {
 	/// Opens `page` in a new window, shown or hidden.
-	pub(crate) fn open(page: Page, show: bool, cx: &mut App) -> Result<(WindowHandle<Self>, Entity<Self>), String> {
+	pub(crate) fn open(page: Page, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let options = WindowOptions {
 			titlebar: Some(TitlebarOptions { title: Some(page.title().to_owned().into()), ..Default::default() }),
 			window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(640.)), cx)),
@@ -60,7 +64,7 @@ impl PageWindow {
 			})
 			.map_err(|err| format!("cannot open the window for {}: {err}", page.title()))?;
 		match (built, shown) {
-			(Ok(()), Some(shown)) => Ok((handle, shown)),
+			(Ok(()), Some(shown)) => Ok(shown),
 			(built, _) => {
 				// Err only when the window is already gone.
 				let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -81,13 +85,17 @@ impl PageWindow {
 		});
 		let _bounds = cx.observe_window_bounds(window, |this, window, _| this.fit(window));
 		let this = cx.entity().downgrade();
-		// The learner closed the window: the web view goes first.
+		// The learner closed the window: the web view goes first, and the window's owner hears of it.
 		window.on_window_should_close(cx, move |_, cx| {
-			let _ = this.update(cx, |this, _| this.view.take());
+			// Err only when the page is already gone, and then nobody is left to tell.
+			let _ = this.update(cx, |this, cx| {
+				this.view.take();
+				cx.emit(PageEvent::Closed);
+			});
 			true
 		});
 		let result = built.as_ref().map(|_| ()).map_err(ToString::to_string);
-		(Self { view: built.ok(), _events, _bounds }, result)
+		(Self { view: built.ok(), window: window.window_handle(), _events, _bounds }, result)
 	}
 
 	/// Sends `message` to the page as a message from its parent.
@@ -103,13 +111,11 @@ impl PageWindow {
 		}
 	}
 
-	/// Closes `window` and the page in it.
-	pub(crate) fn close(window: WindowHandle<Self>, cx: &mut App) {
+	/// Closes the window showing `page`, unless the learner already has: the web view goes first.
+	pub(crate) fn close(page: &Entity<Self>, cx: &mut App) {
+		let Some(window) = page.update(cx, |this, _| this.view.take().map(|_| this.window)) else { return };
 		// Err only when the window is already gone.
-		let _ = window.update(cx, |this, window, _| {
-			this.view.take();
-			window.remove_window();
-		});
+		let _ = window.update(cx, |_, window, _| window.remove_window());
 	}
 
 	fn fit(&self, window: &Window) {

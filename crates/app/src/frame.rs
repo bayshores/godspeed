@@ -10,9 +10,10 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Task, Window, container_query, div};
 use gs_base::clock;
+use gs_core::session::turn_cause::TurnCause;
 
 use crate::derive::home::date_words;
-use crate::derive::lesson::{Cause, wait_sentence};
+use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left::next_wake;
 use crate::kit::not_in_trial;
 use crate::lesson_bar::LessonBar;
@@ -32,6 +33,7 @@ use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
 use crate::trial;
 use crate::trial::recorded::TITLE;
+use crate::trial::teacher::{play_timeline, watch};
 use crate::trial::samples::{Sample, SampleKind};
 
 pub(crate) struct Frame {
@@ -221,8 +223,8 @@ impl Frame {
 
 	/// The lesson's teacher turn, as Activity lists it: while the teacher works, why, then each
 	/// step; once it is done, its steps. A stay-and-watch timeline still playing stops.
-	pub(crate) fn lesson_work(&mut self, cause: Option<Cause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
-		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
+	pub(crate) fn lesson_work(&mut self, cause: Option<TurnCause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
+		let teacher = self.feed.read(cx).data().teacher_name();
 		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause).into()));
 		self.watched = working.into_iter().chain(steps.into_iter().map(ActivityRow::Step)).collect();
 		self._watching = Task::ready(());
@@ -244,20 +246,9 @@ impl Frame {
 		}
 		self.activity.watch();
 		self.watched.clear();
-		self._watching = cx.spawn(async move |frame, cx| {
-			let mut played = Duration::ZERO;
-			for (at, row) in trial::teacher::watch(asked) {
-				cx.background_executor().timer(at.saturating_sub(played)).await;
-				played = at;
-				let landed = frame.update(cx, |frame, cx| {
-					frame.watched.push(row);
-					cx.notify();
-				});
-				// The frame is gone only once its window has closed.
-				if landed.is_err() {
-					return;
-				}
-			}
+		self._watching = play_timeline(watch(asked).into(), cx, |frame: &mut Self, row, cx| {
+			frame.watched.push(row);
+			cx.notify();
 		});
 		cx.notify();
 	}
@@ -357,7 +348,7 @@ impl Render for Frame {
 		let head = self.head(&spaces, cx);
 		let page = self.page_area(&frame, window, cx);
 		let open = self.open;
-		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
+		let teacher = self.feed.read(cx).data().teacher_name();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();

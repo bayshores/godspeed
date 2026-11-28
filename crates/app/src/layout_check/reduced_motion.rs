@@ -2,7 +2,7 @@
 //! lesson's scripted turn are driven as a learner would, and after each cause the frame drawn with
 //! no time passed is already at rest: no control, text or region in it moves or changes size
 //! after. A glide or a sliding fill measures on one frame and moves on the next, so the frame read
-//! is the second one drawn. Opacities and colours have no bounds to read; they still fade for
+//! is the second one drawn. Opacities and colors have no bounds to read; they still fade for
 //! 100 ms by the motion rule, which `motion`'s own tests hold, and while one fades its element may
 //! come or go. Once the fades have ended, nothing comes, goes or moves.
 

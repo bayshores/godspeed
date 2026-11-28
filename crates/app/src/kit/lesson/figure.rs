@@ -20,12 +20,12 @@ use crate::trial::recorded::{PAGE, PAGE_FILE, PAGE_NUMBER};
 /// The piece's width over its height.
 const SHAPE: f32 = 1200. / 640.;
 
-/// One colour as 0 to 255 for red, green and blue.
+/// One color as 0 to 255 for red, green and blue.
 type Rgb = [u8; 3];
 
-fn rgb(colour: Hsla) -> Rgb {
-	let colour = colour.to_rgb();
-	[colour.r, colour.g, colour.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8)
+fn rgb(color: Hsla) -> Rgb {
+	let color = color.to_rgb();
+	[color.r, color.g, color.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8)
 }
 
 /// The RGBA pixels `pixels` with each one's lightness taken from `ink` (black) to `paper` (white),
@@ -56,7 +56,7 @@ fn drawn(ink: Option<(Rgb, Rgb)>) -> Result<Arc<RenderImage>, String> {
 	Ok(Arc::new(RenderImage::new([Frame::new(page)])))
 }
 
-/// The page piece's picture, made once for each pair of colours and kept with the window.
+/// The page piece's picture, made once for each pair of colors and kept with the window.
 fn picture(printed: bool, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
 	let tokens = &cx.look().tokens;
 	let ink = (!printed).then(|| (rgb(tokens.text.one), rgb(tokens.surface.page)));

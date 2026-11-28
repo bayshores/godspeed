@@ -83,12 +83,12 @@ pub(super) fn play_for(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ms:
 }
 
 /// When the script sends the first event `is` in `turn`, in milliseconds from its start.
-fn when(turn: Turn, is: fn(&Event) -> bool) -> u64 {
+pub(super) fn when(turn: Turn, is: fn(&Event) -> bool) -> u64 {
 	let at = teacher::turn(turn).into_iter().find(|(_, event)| is(event)).map(|(at, _)| at);
 	at.and_then(|at| u64::try_from(at.as_millis()).ok()).expect("the script sends the event")
 }
 
-fn is_end(event: &Event) -> bool {
+pub(super) fn is_end(event: &Event) -> bool {
 	matches!(event, Event::End)
 }
 
@@ -97,7 +97,7 @@ fn is_next(event: &Event) -> bool {
 }
 
 /// Long enough for a move started by the last event to end, and short of the next event.
-const QUIET: u64 = 700;
+pub(super) const QUIET: u64 = 700;
 
 fn lesson(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<LessonPage> {
 	cx.update(|cx| frame.read(cx).lesson().clone())

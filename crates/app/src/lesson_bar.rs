@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Context, Entity, Task};
+use gpui_kit::{Context, Entity, Subscription, Task};
 use gs_json::{Json, json};
 
-use crate::browser::{DemoSession, PluginSession};
+use crate::browser::{DemoSession, PageEvent, PageWindow, PluginSession};
 use crate::bridge;
 
 /// A demo as the teacher's demo builder makes one: one HTML file with its script.
@@ -20,18 +20,29 @@ pub(crate) struct LessonBar {
 	topic: String,
 	/// The installed plugins that show in lessons, once read.
 	plugins: Option<Result<Vec<Json>, String>>,
-	plugin: Option<(usize, Entity<PluginSession>)>,
-	demo: Option<Entity<DemoSession>>,
-	/// Why the last window could not be opened.
-	failed: Option<String>,
+	/// The open plugin, by its place in the list, and what hears its window closed by its own button.
+	plugin: Option<(usize, Entity<PluginSession>, Subscription)>,
+	demo: Option<(Entity<DemoSession>, Subscription)>,
+	/// The last window that could not be opened.
+	failed: Option<Failed>,
 	_reading: Task<()>,
+}
+
+/// A plugin's or the demo's window that could not be opened: its name, and why.
+pub(crate) struct Failed {
+	pub(crate) name: String,
+	pub(crate) why: String,
 }
 
 impl LessonBar {
 	pub(crate) fn new(app: Arc<gs_services::App>, topic: &str, cx: &mut Context<Self>) -> Self {
 		let listed = app.clone();
 		let _reading = bridge::read(cx, "plugins", move || gs_services::plugins::list_plugins(&listed), |bar, read, cx| {
-			bar.plugins = Some(read.and_then(|listed| listed).map(|listed| in_lessons(&listed)));
+			let read = read.and_then(|listed| listed).map(|listed| in_lessons(&listed));
+			if let Err(why) = &read {
+				eprintln!("[lesson bar] couldn't list the plugins: {why}");
+			}
+			bar.plugins = Some(read);
 			cx.notify();
 		});
 		Self { app, topic: topic.to_owned(), plugins: None, plugin: None, demo: None, failed: None, _reading }
@@ -44,48 +55,57 @@ impl LessonBar {
 
 	/// The plugin whose window is open, by its place in the list.
 	pub(crate) fn open_plugin(&self) -> Option<usize> {
-		self.plugin.as_ref().map(|(at, _)| *at)
+		self.plugin.as_ref().map(|(at, ..)| *at)
 	}
 
-	/// Why the last window could not be opened.
-	pub(crate) fn failed(&self) -> Option<&str> {
-		self.failed.as_deref()
+	/// The last window that could not be opened.
+	pub(crate) fn failed(&self) -> Option<&Failed> {
+		self.failed.as_ref()
 	}
 
 	/// Opens plugin `at` of the list, shown or hidden, closing the one that is open; closes it if
 	/// it is the one open.
 	pub(crate) fn toggle_plugin(&mut self, at: usize, show: bool, cx: &mut Context<Self>) -> Option<Entity<PluginSession>> {
 		let was = self.plugin.take();
-		if let Some((_, session)) = &was {
-			session.update(cx, |session, cx| session.close(cx));
+		if let Some((_, session, _)) = &was {
+			let page = session.read(cx).page().clone();
+			PageWindow::close(&page, cx);
 		}
 		let view = self.plugins.as_ref().and_then(|plugins| plugins.as_ref().ok()).and_then(|plugins| plugins.get(at)).cloned();
-		if was.is_some_and(|(open, _)| open == at) {
+		if was.is_some_and(|(open, ..)| open == at) {
 			cx.notify();
 			return None;
 		}
+		let Some(view) = view else {
+			eprintln!("[lesson bar] there is no plugin {at} to open");
+			cx.notify();
+			return None;
+		};
 		let context = json!({ "space": null, "topic": self.topic, "question": null, "lastAnswered": null, "teacherMessage": null });
-		let opened = view.ok_or_else(|| "no such plugin".to_owned()).and_then(|view| PluginSession::open(self.app.clone(), &view, context, show, cx));
-		let session = self.keep(opened, cx)?;
-		self.plugin = Some((at, session.clone()));
+		let opened = PluginSession::open(self.app.clone(), &view, context, show, cx);
+		let session = self.keep(view["manifest"]["name"].str_or_empty(), opened, cx)?;
+		let page = session.read(cx).page().clone();
+		self.plugin = Some((at, session.clone(), Self::when_closed(&page, |bar| bar.plugin = None, cx)));
 		Some(session)
 	}
 
 	/// Opens the lesson's demo, shown or hidden; closes it if it is open.
 	pub(crate) fn toggle_demo(&mut self, show: bool, cx: &mut Context<Self>) -> Option<Entity<DemoSession>> {
-		if let Some(demo) = self.demo.take() {
-			demo.update(cx, |demo, cx| demo.close(cx));
+		if let Some((demo, _)) = self.demo.take() {
+			let page = demo.read(cx).page().clone();
+			PageWindow::close(&page, cx);
 			cx.notify();
 			return None;
 		}
-		let session = self.keep(DemoSession::open(DEMO_TITLE, DEMO, show, cx), cx)?;
-		self.demo = Some(session.clone());
+		let session = self.keep(DEMO_TITLE, DemoSession::open(DEMO_TITLE, DEMO, show, cx), cx)?;
+		let page = session.read(cx).page().clone();
+		self.demo = Some((session.clone(), Self::when_closed(&page, |bar| bar.demo = None, cx)));
 		Some(session)
 	}
 
 	/// Closes the plugin's and the demo's windows, before another sample's bar takes this one's place.
 	pub(crate) fn close_windows(&mut self, cx: &mut Context<Self>) {
-		if let Some((at, _)) = self.plugin {
+		if let Some(at) = self.open_plugin() {
 			self.toggle_plugin(at, false, cx);
 		}
 		if self.demo.is_some() {
@@ -93,10 +113,30 @@ impl LessonBar {
 		}
 	}
 
-	fn keep<T>(&mut self, opened: Result<T, String>, cx: &mut Context<Self>) -> Option<T> {
-		self.failed = opened.as_ref().err().cloned();
+	/// Hears the window showing `page` closed by its own close button, and then `forget`s it.
+	fn when_closed(page: &Entity<PageWindow>, forget: fn(&mut Self), cx: &mut Context<Self>) -> Subscription {
+		cx.subscribe(page, move |bar, _, event, cx| {
+			if matches!(event, PageEvent::Closed) {
+				forget(bar);
+				cx.notify();
+			}
+		})
+	}
+
+	/// The window `name` opened, or why it did not, logged and kept for the head to say.
+	fn keep<T>(&mut self, name: &str, opened: Result<T, String>, cx: &mut Context<Self>) -> Option<T> {
 		cx.notify();
-		opened.ok()
+		match opened {
+			Ok(opened) => {
+				self.failed = None;
+				Some(opened)
+			}
+			Err(why) => {
+				eprintln!("[lesson bar] couldn't open {name}: {why}");
+				self.failed = Some(Failed { name: name.to_owned(), why });
+				None
+			}
+		}
 	}
 }
 

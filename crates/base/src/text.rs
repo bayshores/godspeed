@@ -9,7 +9,7 @@ use gs_json::lone;
 use crate::re::collapse_spaces;
 
 /// The words with their first letter made a capital: "tomorrow" becomes "Tomorrow".
-pub fn capitalised(words: &str) -> String {
+pub fn capitalized(words: &str) -> String {
 	let mut letters = words.chars();
 	letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
