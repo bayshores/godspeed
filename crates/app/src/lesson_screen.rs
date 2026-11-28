@@ -39,6 +39,11 @@ impl LessonScreen {
 	pub(crate) fn teacher(&self) -> &Entity<TeacherText> {
 		&self.teacher
 	}
+
+	/// The lesson's title, its first heading.
+	pub(crate) fn topic(&self) -> &'static str {
+		LESSON.lines().next().and_then(|line| line.strip_prefix("# ")).unwrap_or_default()
+	}
 }
 
 impl Render for LessonScreen {

@@ -1,11 +1,14 @@
 //! `godspeed-app --self-test`: the app as it starts, with its window opened hidden (no Dock icon
-//! and no menu bar on the Mac). The spaces screen reads the spaces through the services and the
-//! lesson page lays out its text. One line on stderr says how each check went, and the exit code
-//! is 0 when both passed, else 1.
+//! and no menu bar on the Mac). The spaces screen reads the spaces through the services, the
+//! lesson page lays out its text, and the lesson's first plugin and its demo each open in a hidden
+//! browser window. One line on stderr says how each check went, and the exit code is 0 when all
+//! passed, else 1.
+
+mod browser;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Entity};
 
@@ -14,7 +17,7 @@ use crate::reading::TeacherText;
 use crate::spaces_screen::Listing;
 
 /// How long the checks may take, from the window's opening.
-const LIMIT: Duration = Duration::from_secs(15);
+const RUN_LIMIT: Duration = Duration::from_secs(30);
 
 const SPACES: &str = "the hidden window lists the spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
@@ -25,9 +28,10 @@ struct Run {
 	failed: bool,
 }
 
-/// Ends the run once both checks answered, or with a failure for each still waiting after LIMIT.
+/// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(frame: &Entity<Frame>, cx: &mut App) {
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON], failed: false }));
+	let started = Instant::now();
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO], failed: false }));
 	let (spaces, teacher) = {
 		let frame = frame.read(cx);
 		(frame.spaces().clone(), frame.lesson().read(cx).teacher().clone())
@@ -53,11 +57,12 @@ pub(crate) fn watch(frame: &Entity<Frame>, cx: &mut App) {
 	};
 	lesson(teacher.clone(), cx);
 	cx.observe(&teacher, lesson).detach();
+	browser::check(frame.read(cx).bar().clone(), run.clone(), started, cx);
 	cx.spawn(async move |cx| {
-		cx.background_executor().timer(LIMIT).await;
+		cx.background_executor().timer(RUN_LIMIT).await;
 		let waiting = run.borrow().waiting.clone();
 		for check in waiting {
-			report(&run, check, Err(format!("no answer within {} s", LIMIT.as_secs())));
+			report(&run, check, Err(format!("no answer within {} s", RUN_LIMIT.as_secs())));
 		}
 	})
 	.detach();

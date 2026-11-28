@@ -1,0 +1,155 @@
+//! The self-test's browser windows: the lesson's first plugin and its demo, each opened hidden,
+//! talked with, made to try the network and to leave its address, then closed. The run waits
+//! `WATCH` before the first window opens, before each one closes and after it closed, so a watcher
+//! can measure the app without a browser, with one, and whether each one's browser processes end.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::{App, AsyncApp, Entity, Subscription};
+
+use super::{Run, report};
+use crate::browser::{Handshake, PageEvent, PageWindow};
+use crate::lesson_bar::LessonBar;
+
+pub(super) const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
+pub(super) const DEMO: &str = "a hidden browser window shows the lesson's demo";
+
+const WATCH: Duration = Duration::from_secs(3);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// Each step takes well under a second; a step that takes longer fails with its name.
+const STEP: Duration = Duration::from_secs(5);
+
+/// Run in the page by the app: starts a fetch and posts what stopped it, then leaves the page. The
+/// post does not wait for the fetch to end, which on an open network can take any time.
+const TRY_TO_LEAVE: &str = r#"(async () => {
+	const policy = new Promise((done) => addEventListener("securitypolicyviolation", (e) => done(e.effectiveDirective), { once: true }));
+	fetch("https://example.invalid/").catch(() => {});
+	const blockedBy = await Promise.race([policy, new Promise((done) => setTimeout(() => done("nothing"), 300))]);
+	parent.postMessage({ selfTest: { blockedBy } }, "*");
+	location.href = "https://example.invalid/away";
+})();"#;
+const AWAY: &str = "https://example.invalid/away";
+
+/// What the page did when it tried to leave.
+#[derive(Default)]
+struct Tried {
+	blocked_by: Option<String>,
+	left: Option<String>,
+}
+
+/// Opens, checks and closes the plugin, then the demo, reporting one line for each.
+pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Instant, cx: &mut App) {
+	cx.spawn(async move |cx| {
+		cx.background_executor().timer(WATCH).await;
+		let outcome = plugin(&bar, started, cx).await;
+		report(&run, PLUGIN, outcome);
+		let outcome = demo(&bar, started, cx).await;
+		report(&run, DEMO, outcome);
+	})
+	.detach();
+}
+
+async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> Result<String, String> {
+	let listed = until(cx, "list of plugins", |cx| bar.read(cx).plugins().cloned()).await??;
+	let name = listed.first().ok_or("no lesson plugin is installed")?["manifest"]["name"].str_or_empty().to_owned();
+	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_plugin(0, false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
+	let opened = started.elapsed();
+	until(cx, "handshake and probe report", |cx| {
+		let session = session.read(cx);
+		let done = session.logged().iter().any(|log| log["logger"].as_str() == Some("probe-fonts"));
+		match session.handshake() {
+			Handshake::Failed(why) => Some(Err(why.clone())),
+			Handshake::Ready if done => Some(Ok(())),
+			_ => None,
+		}
+	})
+	.await??;
+	let answered = started.elapsed();
+	let probe = cx.update(|cx| session.read(cx).logged().iter().find(|log| log["logger"].as_str() == Some("probe")).map(|log| log["data"].clone())).ok_or("the probe sent no report")?;
+	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
+	cx.background_executor().timer(WATCH).await;
+	cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_plugin(0, false, cx)));
+	let closed = started.elapsed();
+	cx.background_executor().timer(WATCH).await;
+	let reached = |key: &str| probe[key].str_or_empty().to_owned();
+	// WebKit gives a sandboxed page an empty cookie where other engines throw; either way it reads none.
+	let no_cookie = reached("cookie").starts_with("threw") || reached("cookie") == "read 0 characters";
+	let sealed = reached("origin") == "null" && reached("localStorage").starts_with("threw") && no_cookie;
+	let summary = format!(
+		"{name}: opened at {} ms, handshake and get_context by {} ms, closed at {} ms; probe {}; fetch blocked by {}; left for {}",
+		opened.as_millis(),
+		answered.as_millis(),
+		closed.as_millis(),
+		gs_json::stringify(&probe),
+		tried.blocked_by.as_deref().unwrap_or("?"),
+		tried.left.as_deref().unwrap_or("?")
+	);
+	let held = sealed && tried.blocked_by.as_deref() == Some("connect-src") && tried.left.as_deref() == Some(AWAY);
+	if held { Ok(summary) } else { Err(format!("the page reached more than a plugin may: {summary}")) }
+}
+
+async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> Result<String, String> {
+	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_demo(false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
+	let opened = started.elapsed();
+	let height = until(cx, "height from the page", |cx| session.read(cx).height()).await?;
+	let answered = started.elapsed();
+	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
+	cx.background_executor().timer(WATCH).await;
+	let errors = cx.update(|cx| session.read(cx).trouble().0.to_vec());
+	cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_demo(false, cx)));
+	let closed = started.elapsed();
+	cx.background_executor().timer(WATCH).await;
+	let summary = format!(
+		"opened at {} ms, {height} px tall by {} ms, closed at {} ms; fetch blocked by {}, as in the lesson's card; left for {}",
+		opened.as_millis(),
+		answered.as_millis(),
+		closed.as_millis(),
+		tried.blocked_by.as_deref().unwrap_or("?"),
+		tried.left.as_deref().unwrap_or("?")
+	);
+	let held = errors.is_empty() && tried.blocked_by.as_deref() == Some("nothing") && tried.left.as_deref() == Some(AWAY);
+	if held { Ok(summary) } else { Err(format!("{summary}; errors {errors:?}")) }
+}
+
+/// Runs `TRY_TO_LEAVE` in the page and waits until it has posted and tried to leave.
+async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tried, String> {
+	let tried = Rc::new(RefCell::new(Tried::default()));
+	let _heard: Subscription = cx.update(|cx| {
+		let tried = tried.clone();
+		cx.subscribe(&page, move |_, event: &PageEvent, _| {
+			let mut tried = tried.borrow_mut();
+			match event {
+				PageEvent::Message(message) => tried.blocked_by = message["selfTest"]["blockedBy"].as_str().map(str::to_owned),
+				PageEvent::Left(url) => tried.left = Some(url.clone()),
+			}
+		})
+	});
+	cx.update(|cx| page.read(cx).run(TRY_TO_LEAVE));
+	until(cx, "post and leave from the page", |_| {
+		let tried = tried.borrow();
+		(tried.blocked_by.is_some() && tried.left.is_some()).then_some(())
+	})
+	.await?;
+	Ok(tried.take())
+}
+
+fn failed_to_open(bar: &Entity<LessonBar>, cx: &AsyncApp) -> String {
+	cx.update(|cx| bar.read(cx).failed().unwrap_or("the window did not open").to_owned())
+}
+
+/// Waits until `ready` gives a value, at most `STEP`; `what` names it in the failure.
+async fn until<T>(cx: &mut AsyncApp, what: &str, mut ready: impl FnMut(&mut App) -> Option<T>) -> Result<T, String> {
+	let began = Instant::now();
+	loop {
+		if let Some(value) = cx.update(&mut ready) {
+			return Ok(value);
+		}
+		if began.elapsed() > STEP {
+			return Err(format!("no {what} within {} s", STEP.as_secs()));
+		}
+		cx.background_executor().timer(LOOK_AGAIN).await;
+	}
+}
+

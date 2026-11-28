@@ -4,11 +4,15 @@
 //! stderr gives each result.
 
 mod bridge;
+mod browser;
 mod frame;
 #[cfg(all(test, target_os = "macos"))]
 mod headless;
+mod lesson_bar;
 mod lesson_screen;
 mod math;
+#[cfg(all(test, target_os = "macos"))]
+mod pinch;
 mod reading;
 mod records;
 mod self_test;

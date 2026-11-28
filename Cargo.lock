@@ -4160,6 +4160,7 @@ dependencies = [
  "ratex-types",
  "tokio",
  "ttf-parser",
+ "wry",
 ]
 
 [[package]]

@@ -94,6 +94,9 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 webview2-com = "=0.39.1"
 win32job = "2.1.0"
 windows = "=0.62.2"
+# The system's web view (WKWebView, WebView2, WebKitGTK) for plugin and demo pages in crates/app; the
+# version Tauri already brings.
+wry = "=0.57.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

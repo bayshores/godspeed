@@ -1,0 +1,13 @@
+//! Pages that run in a browser window of their own, which exists only while its page is open: an
+//! installed plugin's page and a teacher's demo.
+
+mod demo;
+mod page_window;
+mod plugin_session;
+mod plugin_talk;
+mod scheme;
+
+pub(crate) use demo::DemoSession;
+pub(crate) use page_window::{PageEvent, PageWindow};
+pub(crate) use plugin_session::PluginSession;
+pub(crate) use plugin_talk::Handshake;

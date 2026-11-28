@@ -25,6 +25,7 @@ ratex-parser.workspace = true
 ratex-types.workspace = true
 tokio.workspace = true
 ttf-parser.workspace = true
+wry.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
