@@ -51,11 +51,10 @@ impl WritingBox {
 		self.redraw = cx.spawn(async move |this, cx| {
 			cx.background_executor().timer(REDRAW_AFTER).await;
 			// An error means the box is gone, and there is nothing left to draw.
-			this.update(cx, |this, cx| {
+			let _ = this.update(cx, |this, cx| {
 				let typed = this.input.read(cx).value();
 				this.drawn.update(cx, |drawn, cx| drawn.set_text(&typed, cx));
-			})
-			.ok();
+			});
 		});
 	}
 

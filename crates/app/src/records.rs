@@ -36,7 +36,7 @@ mod tests {
 
 	#[test]
 	fn a_lone_surrogate_in_a_name_shows_as_the_replacement_character() {
-		let name = format!("a{}b", lone::standin(0xD800));
+		let name = lone::from_utf16(&[u16::from(b'a'), 0xD800, u16::from(b'b')]);
 		assert_eq!(Space::from_summary(&json!({ "id": "spc_1", "name": name })).name, "a\u{FFFD}b");
 	}
 }
