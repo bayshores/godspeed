@@ -20,6 +20,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
+use crate::look::tokens::ByWidth;
 use crate::look::{self, ActiveLook as _, LookKind};
 use crate::pages::activity::ActivityRoom;
 use crate::pages::{Place, SpacePage};
@@ -82,13 +83,12 @@ impl Shows {
 	}
 }
 
-/// The page area the frame leaves in a window of `window` with Activity closed: less the sidebar
-/// when it shows, and the inset on each side it is not.
-fn predicted_page(window: Size<Pixels>, cx: &App) -> Pixels {
-	let tokens = &cx.look().tokens;
+/// The page area the frame leaves in a window of `window` with the navigation `nav` wide at each
+/// width: less the navigation when it shows, and the inset on each side it is not.
+fn predicted_page(window: Size<Pixels>, nav: &ByWidth<Option<Pixels>>, cx: &App) -> Pixels {
 	let class = Width::of(window.width);
-	let inset = tokens.space.inset.at(class);
-	match tokens.size.nav.at(class) {
+	let inset = cx.look().tokens.space.inset.at(class);
+	match nav.at(class) {
 		Some(nav) => window.width - nav - inset,
 		None => window.width - inset * 2.,
 	}
@@ -134,9 +134,14 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	}
 }
 
-/// The teacher's key: its row in the sidebar, or its dot in the head where the sidebar is hidden.
-fn teacher_key(width: f32) -> ElementId {
-	if Width::of(px(width)) == Width::Narrow { ctl("head", "teacher") } else { ctl("nav", "teacher") }
+/// The teacher's key: in Quiet its row in the sidebar, or its dot in the head where the sidebar is
+/// hidden; in Tool its item in the status row.
+fn teacher_key(kind: LookKind, width: f32) -> ElementId {
+	match kind {
+		LookKind::Tool => ctl("status", "teacher"),
+		LookKind::Quiet if Width::of(px(width)) == Width::Narrow => ctl("head", "teacher"),
+		LookKind::Quiet => ctl("nav", "teacher"),
+	}
 }
 
 fn check(kind: LookKind, shows: Shows) {
@@ -144,24 +149,25 @@ fn check(kind: LookKind, shows: Shows) {
 		let (mut cx, window, _frame) = open(kind, width, |now| shows.data(now), shows.place());
 		let activity = matches!(shows, Shows::HomeActivity);
 		if activity {
-			click_and_settle(&mut cx, window, teacher_key(width));
+			click_and_settle(&mut cx, window, teacher_key(kind, width));
 		} else {
 			settle(&mut cx, window);
 		}
-		let (found, viewport, without, beside, inset) = cx
+		let (found, viewport, (without, with), beside, inset, closes) = cx
 			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				(Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx), tokens.size.activity, tokens.space.inset.at(class))
+				let (tokens, viewport) = (&cx.look().tokens, window.viewport_size());
+				let pages = (predicted_page(viewport, &tokens.size.nav, cx), predicted_page(viewport, &tokens.size.nav_with_activity, cx));
+				(Found::all(&window.elements()), viewport, pages, tokens.size.activity, tokens.space.inset.at(class), cx.look().compose().activity_closes())
 			})
 			.unwrap();
-		let room = activity.then(|| ActivityRoom::of(without, beside, inset));
+		let room = activity.then(|| ActivityRoom::of(with, beside, inset));
 		// With Activity beside, the page is what it leaves; where it takes the page, no page is drawn.
 		let page = match room {
 			None => Some((without, class)),
 			Some(ActivityRoom::Beside { page }) => Some((page, Width::of(page))),
 			Some(ActivityRoom::TakesPage) => None,
 		};
-		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, beside, without)].concat();
+		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, (beside, with), closes)].concat();
 		if let Some((predicted, class)) = page {
 			breaches.extend(rules::room(&found, predicted, class));
 		}

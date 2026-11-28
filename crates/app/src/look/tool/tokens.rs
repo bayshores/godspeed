@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use gpui_kit::{FontWeight, px};
+use gpui_kit::{BoxShadow, FontWeight, px};
 
 use crate::look::moves::{ActivityMoves, Back, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll};
-use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
+use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
 	Tokens {
@@ -22,9 +22,13 @@ pub(crate) fn tokens() -> Tokens {
 			raised: hex(0x2c2c28),
 			raised_hover: hex(0x353530),
 			track: hex(0x353530),
+			well: hex(0x0b0b0a),
+			// Today's band down the week's well is the page showing through.
+			today: hex(0x151513),
+			data: hex(0x5a5850),
 		},
 		text: TextTiers { one: hex(0xebe9e2), two: hex(0xaeaba1), three: hex(0x97948a), on_main: hex(0x151513), main_mark: hex(0x6f6c64) },
-		status: Status { wrong: hex(0xe3959a) },
+		status: Status { wrong: hex(0xe3959a), right: hex(0xa1c181) },
 		spaces: space_fills([0x7b9fc2, 0xb08aae, 0x84b08f, 0xcf7a6d, 0xd4b765, 0x6fb0ab, 0xa3a86c, 0xc4936f]),
 		fonts: Fonts { ui: "IBM Plex Sans", display: "IBM Plex Sans", reading: "Literata", mono: "Lilex" },
 		type_: TypeScale {
@@ -35,6 +39,9 @@ pub(crate) fn tokens() -> Tokens {
 			section: TypeRole { size: px(20.), line: px(28.), weight: FontWeight::SEMIBOLD },
 			mark: TypeRole { size: px(24.), line: px(32.), weight: FontWeight::SEMIBOLD },
 			mark_narrow: TypeRole { size: px(24.), line: px(32.), weight: FontWeight::SEMIBOLD },
+			strong: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::SEMIBOLD },
+			count: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },
+			count_lead: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::BOLD },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(0.), medium: px(0.), wide: px(0.), very_wide: px(0.) },
@@ -46,28 +53,35 @@ pub(crate) fn tokens() -> Tokens {
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(240.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
+			// At medium the tree folds away while Activity is open, so the page keeps its room.
+			nav_with_activity: ByWidth { narrow: None, medium: None, wide: Some(px(240.)), very_wide: Some(px(240.)) },
 			nav_over: px(280.),
 			activity: px(320.),
-			nav_row: px(32.),
-			head: px(40.),
+			nav_row: px(28.),
+			head: px(44.),
 			starter_row: px(32.),
-			spaces_row: px(52.),
+			spaces_row: px(36.),
 			key: px(28.),
 			bar_key: px(28.),
 			block: px(24.),
 			mark_key: px(16.),
-			chip: px(22.),
+			chip: px(24.),
 			meter: px(4.),
 			day: px(7.),
 		},
-		radius: Radii { panel: px(0.), key: px(4.), square: px(2.), menu: px(6.), field: px(6.), block: px(3.), mark_key: px(2.) },
+		radius: Radii { panel: px(0.), key: px(4.), square: px(2.), menu: px(6.), field: px(4.), block: px(4.), mark_key: px(2.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x353530), hover: hex(0x353530), pressed: hex(0x3d3c36) },
 			plain: KeyTones { rest: hex(0x2e2e2a), hover: hex(0x353530), pressed: hex(0x3d3c36) },
 			on_raised: KeyTones { rest: hex(0x353530), hover: hex(0x3d3c36), pressed: hex(0x45443d) },
 			main: KeyTones { rest: hex(0xebe9e2), hover: hex(0xf7f5ef), pressed: hex(0xd6d3c9) },
 		},
-		shadow: Shadows { lift: Vec::new(), raised: Vec::new() },
+		shadow: Shadows {
+			lift: Vec::new(),
+			// The lead slab: the one raised thing on a page.
+			raised: vec![shadow(0x0000_0059, 1., 2.), shadow(0x0000_004d, 8., 24.)],
+			well: vec![BoxShadow { inset: true, ..shadow(0x0000_0080, 1., 2.) }],
+		},
 	}
 }
 

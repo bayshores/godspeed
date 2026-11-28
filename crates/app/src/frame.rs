@@ -2,6 +2,7 @@
 //! along the window's foot. The frame holds what a look switch must not touch: the route, the open
 //! sample's feed, the lesson page and the time the pages count from.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subsc
 use gs_base::clock;
 
 use crate::derive::home::date_words;
-use crate::derive::studied::{Studied, studied};
+use crate::derive::nearest::nearest;
 use crate::derive::time_left::next_wake;
 use crate::kit::not_in_trial;
 use crate::lesson_bar::LessonBar;
@@ -23,7 +24,7 @@ use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
-use crate::pages::home::{HomeModel, HomePage};
+use crate::pages::home::{HomeModel, HomePage, studied_of};
 use crate::records::Read;
 use crate::records::feed::Feed;
 #[cfg(test)]
@@ -47,6 +48,11 @@ pub(crate) struct Frame {
 	activity_changed: Option<Moment>,
 	/// The navigation is slid in over a narrow page.
 	nav_out: bool,
+	/// The learner put a look's docked navigation away.
+	nav_shut: bool,
+	/// The spaces whose pages a look's navigation lists under them: the one you are in opens by
+	/// itself, and the others stay as the learner left them.
+	expanded: HashSet<SharedString>,
 	/// What the scripted teacher did since the last stay-and-watch key, as Activity lists it.
 	watched: Vec<ActivityRow>,
 	/// The space whose page was open last.
@@ -101,6 +107,8 @@ impl Frame {
 			activity,
 			activity_changed,
 			nav_out,
+			nav_shut: false,
+			expanded: HashSet::new(),
 			watched: Vec::new(),
 			last_space: None,
 			home,
@@ -173,6 +181,9 @@ impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
 	pub(crate) fn open_at(&mut self, place: Place) {
+		if let Place::Space { id, .. } = &place {
+			self.expanded.insert(id.clone());
+		}
 		self.place = Swap::new(place);
 	}
 
@@ -181,7 +192,10 @@ impl Frame {
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.nav_out = false;
 		match &place {
-			Place::Space { id, .. } => self.last_space = Some(id.clone()),
+			Place::Space { id, .. } => {
+				self.last_space = Some(id.clone());
+				self.expanded.insert(id.clone());
+			}
 			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
 			Place::Ask | Place::Lesson | Place::Outside(_) => {}
 		}
@@ -237,6 +251,20 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// The key that puts a look's docked navigation away, or brings it back.
+	pub(crate) fn toggle_nav(&mut self, cx: &mut Context<Self>) {
+		self.nav_shut = !self.nav_shut;
+		cx.notify();
+	}
+
+	/// Lists the pages of the space `id` under it in a look's navigation, or folds them away.
+	pub(crate) fn toggle_space(&mut self, id: SharedString, cx: &mut Context<Self>) {
+		if !self.expanded.remove(&id) {
+			self.expanded.insert(id);
+		}
+		cx.notify();
+	}
+
 	/// Reads another sample's folder in place of the open one. The route stays where it is.
 	pub(crate) fn open_sample(&mut self, kind: SampleKind, cx: &mut Context<Self>) {
 		let Some(app) = self.samples.iter().find(|sample| sample.kind == kind).map(|sample| sample.app.clone()) else { return };
@@ -256,20 +284,12 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// The studied days, once every open space's progress and the lessons' with no space have come
-	/// back. A space whose progress failed is left out of the count, as today.
-	fn studied(&self, spaces: &[Space], cx: &App) -> Option<Studied> {
-		let data = self.feed.read(cx).data();
-		let reads: Vec<_> = spaces.iter().map(|space| data.progress.get(&space.id)).chain([Some(&data.no_space)]).collect::<Option<_>>()?;
-		if reads.iter().any(|read| matches!(read, Read::Waiting { .. })) {
-			return None;
-		}
-		Some(studied(&reads.iter().filter_map(|read| read.ready()).collect::<Vec<_>>(), self.now))
-	}
-
 	fn head(&self, spaces: &[Space], cx: &App) -> Head {
 		match self.place.shown() {
-			Place::Home => Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into(), studied: self.studied(spaces, cx) },
+			Place::Home => {
+				let open: Vec<&Space> = spaces.iter().collect();
+				Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into(), studied: studied_of(self.feed.read(cx).data(), &open, self.now) }
+			}
 			Place::Ask => Head::Named { title: "Ask".into() },
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => Head::Space { space: space.clone(), page: *page },
@@ -323,8 +343,13 @@ impl Render for Frame {
 		let (look, open) = (cx.look().kind, self.open);
 		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
-		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
-		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, activity, activity_changed, watched, nav_out };
+		let data = self.feed.read(cx).data();
+		let new_learner = data.spaces.ready().is_some() && spaces.is_empty();
+		let nearest = data.deadlines.ready().map(|lists| nearest(&lists.open, &spaces, self.now)).unwrap_or_default();
+		let no_space_lessons = data.no_space.ready().is_some_and(|lessons| !lessons.lessons.is_empty());
+		let (nav_shut, expanded) = (self.nav_shut, self.expanded.clone());
+		let place = self.place.shown().clone();
+		let parts = FrameParts { frame: frame.clone(), place, spaces, new_learner, nearest, no_space_lessons, head, page, teacher, activity, activity_changed, watched, nav_out, nav_shut, expanded };
 		let composed = cx.look().compose().frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, look, open, window))
 	}

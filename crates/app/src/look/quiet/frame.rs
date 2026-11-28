@@ -3,8 +3,6 @@
 //! place where the page would keep too little. At a narrow window the sidebar is hidden, and the
 //! head's sidebar key slides it in over the page, which dims.
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
@@ -21,7 +19,6 @@ use crate::kit::{activity, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::derive::studied::Studied;
 use crate::look::compose::{FrameParts, Head, Width};
-use crate::motion::moment::Moment;
 use crate::motion::{self, Travel, fill};
 use crate::pages::{Place, SpacePage};
 use crate::pages::activity::ActivityRoom;
@@ -32,7 +29,7 @@ use crate::records::spaces::Space;
 const BUTTONS_ROOM: f32 = 78.;
 
 #[cfg(target_os = "macos")]
-pub(in crate::look) fn traffic_lights() -> gpui_kit::Point<Pixels> {
+pub(super) fn traffic_lights() -> gpui_kit::Point<Pixels> {
 	gpui_kit::point(px(16.), px(16.))
 }
 
@@ -45,7 +42,7 @@ fn page_without_activity(window: Pixels, nav: Option<Pixels>, inset: Pixels) -> 
 	}
 }
 
-pub(in crate::look) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	let width = Width::of(viewport);
 	let (nav, inset, beside, over, dim) = {
@@ -71,7 +68,7 @@ pub(in crate::look) fn frame(parts: FrameParts, window: &mut Window, cx: &mut Ap
 	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, room.hides(), window, cx);
 	let page = div().id(reg("page")).size_full().child(parts.page).test_support().into_any_element();
 	let (area, column) = match room {
-		ActivityRoom::TakesPage => (swap(page, content, open, parts.activity_changed, window, cx), None),
+		ActivityRoom::TakesPage => (activity::takes_page(page, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
 			// The contents fade in as it opens; closing, they go with its width.
 			let contents = match parts.activity_changed {
@@ -102,20 +99,6 @@ fn docked_activity(content: AnyElement, shown: f32, inset: Pixels, contents: f32
 	let full = tokens.size.activity;
 	let panel = div().id(reg("activity")).size_full().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(div().w(full).h_full().opacity(contents).child(content)).test_support();
 	div().flex_none().w((full + inset) * shown).h_full().pt(inset).pr(inset * shown).pb(inset).child(panel).into_any_element()
-}
-
-/// Activity in the page's area: the page fades out, then Activity fades in, and back on close.
-fn swap(page: AnyElement, content: AnyElement, open: bool, changed: Option<Moment>, window: &mut Window, cx: &App) -> AnyElement {
-	let moves = cx.look().moves.activity;
-	let activity = div().id(reg("activity")).size_full().child(content).test_support().into_any_element();
-	let (going, coming) = if open { (page, activity) } else { (activity, page) };
-	let Some(changed) = changed else { return coming };
-	let out = changed.at(moves.out, Duration::ZERO, Travel::Tone, window, cx);
-	if out < 1. {
-		return div().size_full().opacity(1. - out).child(going).into_any_element();
-	}
-	let into = changed.at(moves.into, moves.out.length, Travel::Tone, window, cx);
-	div().size_full().opacity(into).child(coming).into_any_element()
 }
 
 /// Where you are, along the panel's top. With the sidebar hidden it starts after the window

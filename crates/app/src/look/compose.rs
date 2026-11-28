@@ -1,8 +1,11 @@
 //! What cannot be tokens: where a look puts things. Each look implements `Compose`, and the frame
 //! hands it the parts it arranges.
 
+use std::collections::HashSet;
+
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
 
+use crate::derive::nearest::Nearest;
 use crate::derive::studied::Studied;
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
@@ -78,6 +81,10 @@ pub(crate) struct FrameParts {
 	pub(crate) spaces: Vec<Space>,
 	/// The spaces were read, and none is open.
 	pub(crate) new_learner: bool,
+	/// Each open space's nearest open deadline, the soonest first.
+	pub(crate) nearest: Vec<Nearest>,
+	/// Some lesson has no space.
+	pub(crate) no_space_lessons: bool,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
@@ -90,11 +97,17 @@ pub(crate) struct FrameParts {
 	pub(crate) watched: Vec<ActivityRow>,
 	/// The navigation is slid in over a narrow page.
 	pub(crate) nav_out: bool,
+	/// The learner put the docked navigation away.
+	pub(crate) nav_shut: bool,
+	/// The spaces whose pages the navigation lists under them.
+	pub(crate) expanded: HashSet<SharedString>,
 }
 
 pub(crate) trait Compose: Sync {
 	fn frame(&self, parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement;
 	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement;
+	/// Activity's head has a close key where no "Hide" shows; else only the teacher's key closes it.
+	fn activity_closes(&self) -> bool;
 	/// Where the Mac's window buttons sit, from the window's top left.
 	#[cfg(target_os = "macos")]
 	fn traffic_lights(&self) -> gpui_kit::Point<Pixels>;

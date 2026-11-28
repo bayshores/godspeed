@@ -1,8 +1,8 @@
 //! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
 //! tone, no lines anywhere.
 
-pub(in crate::look) mod frame;
-pub(in crate::look) mod home;
+mod frame;
+mod home;
 mod home_box;
 mod home_sparse;
 mod sidebar;
@@ -23,6 +23,10 @@ impl Compose for Quiet {
 
 	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 		home::home(home, room, window, cx)
+	}
+
+	fn activity_closes(&self) -> bool {
+		true
 	}
 
 	#[cfg(target_os = "macos")]

@@ -2,6 +2,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod home;
+pub(crate) mod home_next;
 
 use gpui_kit::SharedString;
 

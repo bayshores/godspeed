@@ -1,6 +1,7 @@
 //! Home's keys, pressed as a learner would: "Study" with and without a topic, a week block's
-//! "Mark done" and "Undo" with the tick held in memory, a block's card and its keys, and the
-//! stay-and-watch key that opens Activity while the scripted teacher works.
+//! "Mark done" and "Undo" with the tick held in memory, a block's card and its keys, Tool's lead
+//! turned to a block and ticked there, and the stay-and-watch key that opens Activity while the
+//! scripted teacher works.
 
 use std::time::Duration;
 
@@ -35,16 +36,18 @@ fn is_done_today(deadlines: &Deadlines, id: &str) -> (bool, bool) {
 
 #[test]
 fn study_with_nothing_typed_stays_and_with_a_topic_opens_the_lesson() {
-	let (mut cx, window, frame) = open(LookKind::Quiet, 1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	click_and_settle(&mut cx, window, ctl("home", "study"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Study with nothing typed left Home");
-	cx.update_window(window, |_, window, cx| {
-		window.input("Bayes' rule", cx);
-		window.press("enter", cx);
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson, "Enter with a topic typed did not open the lesson");
+	for kind in LookKind::ALL {
+		let (mut cx, window, frame) = open(kind, 1100., |_| views::with_data(clock::now_ms()), Place::Home);
+		click_and_settle(&mut cx, window, ctl("home", "study"));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Study with nothing typed left Home in {}", kind.name());
+		cx.update_window(window, |_, window, cx| {
+			window.input("Bayes' rule", cx);
+			window.press("enter", cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson, "Enter with a topic typed did not open the lesson in {}", kind.name());
+	}
 }
 
 #[test]
@@ -102,14 +105,43 @@ fn an_outlines_answer_takes_it_off_the_week() {
 /// one, and "Read" goes to the reply.
 #[test]
 fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
-	let (mut cx, window, frame) = open(LookKind::Quiet, 1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
-	click_and_settle(&mut cx, window, ctl("home", "ask"));
-	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
-	cx.background_executor.advance_clock(Duration::from_millis(2500));
-	settle(&mut cx, window);
-	headless::picture(&mut cx, window, "home-watching-quiet");
-	click_and_settle(&mut cx, window, ctl("activity", "read"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask, "Read did not open the reply");
-	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself");
+	for kind in LookKind::ALL {
+		let (mut cx, window, frame) = open(kind, 1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
+		click_and_settle(&mut cx, window, ctl("home", "ask"));
+		assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity in {}", kind.name());
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
+		cx.background_executor.advance_clock(Duration::from_millis(2500));
+		settle(&mut cx, window);
+		headless::picture(&mut cx, window, &format!("home-watching-{}", kind.name().to_lowercase()));
+		click_and_settle(&mut cx, window, ctl("activity", "read"));
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask, "Read did not open the reply in {}", kind.name());
+		assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself in {}", kind.name());
+	}
+}
+
+/// A click on a block turns Tool's lead to it, where it is marked done and undone; a second click
+/// turns the lead back to the deadline Home picks.
+#[test]
+fn a_block_turns_tools_lead_to_it_and_back() {
+	let (mut cx, window, frame) = open(LookKind::Tool, 1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	click_and_settle(&mut cx, window, ctl("week", "dl_quiz"));
+	click_and_settle(&mut cx, window, ctl("home", "lead-done"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_quiz"), (true, false), "the lead's Mark done did not tick Quiz 3");
+	headless::picture(&mut cx, window, "home-lead-done-tool");
+	click_and_settle(&mut cx, window, ctl("home", "lead-undo"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_quiz"), (false, true), "the lead's Undo did not put Quiz 3 back");
+	click_and_settle(&mut cx, window, ctl("week", "dl_quiz"));
+	click_and_settle(&mut cx, window, ctl("home", "lead-done"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_mid"), (true, false), "a second click did not turn the lead back to the midterm");
+}
+
+/// A click on an outline turns Tool's lead to its question, whose answer takes it off the week.
+#[test]
+fn an_outline_turns_tools_lead_to_its_question() {
+	let (mut cx, window, frame) = open(LookKind::Tool, 1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let outline = deadlines(&mut cx, &frame).outlines[0].key.clone();
+	click_and_settle(&mut cx, window, ctl("week", &outline));
+	headless::picture(&mut cx, window, "home-lead-outline-tool");
+	click_and_settle(&mut cx, window, ctl("home", "lead-answer"));
+	assert!(deadlines(&mut cx, &frame).outlines.is_empty(), "the outline's answer on the lead left it on the week");
 }

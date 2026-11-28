@@ -1,6 +1,6 @@
 //! Home's page state and its model, with no look in it. `HomePage` keeps what lasts between frames
-//! (the study field, the space it studies in, a nudge of the box); `HomeModel` is what the page
-//! shows, worked out from the feed on each frame.
+//! (the study field, the space it studies in, a nudge of the box, the deadline the lead was turned
+//! to); `HomeModel` is what the page shows, worked out from the feed on each frame.
 
 use std::collections::HashMap;
 
@@ -9,16 +9,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
 use gs_core::study::progress::TopicStatus;
 
-use crate::derive::home::{CardWords, due_this_week, home_lists, main_key, main_row_id, next_card, no_deadlines_line, starter_label};
-use crate::derive::next::{Source, topics_to_work_on, unfinished_across};
+use super::home_next::{Next, next};
+use crate::derive::home::{CardWords, date_words, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
-use crate::derive::time_left;
+use crate::derive::studied::{Studied, studied};
 use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::records::Read;
-use crate::records::deadlines::Deadline;
 use crate::records::feed::Snapshot;
 use crate::records::progress::{Count, DeadlineProgress, SpaceProgress};
 use crate::records::spaces::Space;
@@ -37,6 +36,10 @@ pub(crate) struct HomePage {
 	ticked: HashMap<SharedString, Moment>,
 	/// The week shows every block, not only the first few of a full day.
 	unfolded: bool,
+	/// The week's thing the learner turned the lead to, in a look with a lead.
+	lead: Option<SharedString>,
+	/// When Home was first drawn, for its arrival.
+	opened: Moment,
 	_field: Subscription,
 }
 
@@ -48,7 +51,13 @@ impl HomePage {
 				page.study(window, cx);
 			}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, wants_focus: true, ticked: HashMap::new(), unfolded: false, _field }
+		HomePage { frame, field, chosen: None, nudged: None, wants_focus: true, ticked: HashMap::new(), unfolded: false, lead: None, opened: Moment::now(cx), _field }
+	}
+
+	/// Turns the lead to the week's thing `id`, or with none back to the one Home picks.
+	pub(crate) fn pick(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
+		self.lead = id;
+		cx.notify();
 	}
 
 	/// "Mark done", or with `done` false "Undo", held in memory by the feed.
@@ -131,14 +140,19 @@ pub(crate) struct HomeModel {
 	pub(crate) chip: Option<SpaceRef>,
 	/// The open spaces, for the box's chip and "Add a deadline".
 	pub(crate) open: Vec<SpaceRef>,
-	/// The starter rows, read once everything they depend on is, so they never change under the
+	/// What to do next, read once everything it depends on is, so it never changes under the
 	/// reader.
-	pub(crate) starters: Read<Vec<Starter>>,
+	pub(crate) next: Read<Next>,
 	pub(crate) week: Read<Week>,
 	pub(crate) spaces: Read<Vec<SpaceRow>>,
 	/// "No deadlines yet. Quigley can add them from your files."
 	pub(crate) no_deadlines: String,
 	pub(crate) teacher: SharedString,
+	/// "Friday, November 27".
+	pub(crate) date: SharedString,
+	/// The days studied, once every read they count is in.
+	pub(crate) studied: Option<Studied>,
+	pub(crate) opened: Moment,
 }
 
 #[derive(Clone)]
@@ -146,28 +160,6 @@ pub(crate) struct SpaceRef {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
 	pub(crate) colour: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StarterKind {
-	/// The deadline Home picks.
-	Deadline,
-	/// The newest unfinished lesson.
-	Lesson,
-	/// The first topic to work on next.
-	Topic,
-}
-
-#[derive(Clone)]
-pub(crate) struct Starter {
-	pub(crate) kind: StarterKind,
-	/// "Continue Midterm 2", "Continue Recursion trees", "Study Graph coloring".
-	pub(crate) label: String,
-	/// "in 2 days", "2 of 5", "weak".
-	pub(crate) detail: String,
-	pub(crate) late: bool,
-	/// Its space's colour; none for a lesson with no space.
-	pub(crate) colour: Option<usize>,
 }
 
 pub(crate) struct Week {
@@ -228,6 +220,8 @@ pub(crate) struct SpaceRow {
 	/// "2 new files since Monday".
 	pub(crate) new_files: Option<String>,
 	pub(crate) no_files: bool,
+	/// Its progress could not be read, which its line says.
+	pub(crate) failed: bool,
 }
 
 impl HomeModel {
@@ -244,6 +238,7 @@ impl HomeModel {
 		let pick = state.chosen.clone().or_else(|| last.cloned()).filter(|id| refs.iter().any(|space| &space.id == id));
 		let chip = (refs.len() > 1).then(|| pick.and_then(|id| refs.iter().find(|space| space.id == id)).unwrap_or(&refs[0]).clone());
 		let teacher = data.teacher.ready().cloned().unwrap_or_default();
+		let week = data.deadlines.map(|lists| week(data, lists, &refs, now_ms));
 		HomeModel {
 			form,
 			field: state.field.clone(),
@@ -251,11 +246,14 @@ impl HomeModel {
 			ticked: state.ticked.clone(),
 			unfolded: state.unfolded,
 			chip,
-			starters: starters(data, &refs, now_ms),
-			week: data.deadlines.map(|lists| week(data, lists, &refs, now_ms)),
+			next: next(data, &refs, week.ready(), state.lead.as_ref(), now_ms),
+			week,
 			spaces: data.spaces.map(|_| space_rows(data, &open, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
+			date: date_words(now_ms, false).into(),
+			studied: studied_of(data, &open, now_ms),
+			opened: state.opened,
 			open: refs,
 			frame,
 			page,
@@ -263,51 +261,24 @@ impl HomeModel {
 	}
 }
 
+/// The studied days, once every open space's progress and the lessons' with no space have come
+/// back. A space whose progress failed is left out of the count, as today.
+pub(crate) fn studied_of(data: &Snapshot, open: &[&Space], now_ms: i64) -> Option<Studied> {
+	let reads: Vec<_> = open.iter().map(|space| data.progress.get(&space.id)).chain([Some(&data.no_space)]).collect::<Option<_>>()?;
+	if reads.iter().any(|read| matches!(read, Read::Waiting { .. })) {
+		return None;
+	}
+	Some(studied(&reads.iter().filter_map(|read| read.ready()).collect::<Vec<_>>(), now_ms))
+}
+
 /// Every open space's deadline progress, by deadline id.
-fn deadline_progress(data: &Snapshot) -> HashMap<&str, &DeadlineProgress> {
+pub(super) fn deadline_progress(data: &Snapshot) -> HashMap<&str, &DeadlineProgress> {
 	data.progress.values().filter_map(Read::ready).flat_map(|space| &space.deadlines).map(|d| (&*d.id, d)).collect()
 }
 
 /// The colour of the open space `space_id`; the first colour if it is not open.
 pub(crate) fn colour_of(open: &[SpaceRef], space_id: &str) -> usize {
 	open.iter().find(|space| space.id == space_id).map_or(0, |space| space.colour)
-}
-
-/// The starter rows wait for the spaces, the deadlines and every open space's progress, so they
-/// never change under the reader. In this order, and never two that lead to the same lesson: the
-/// deadline Home picks, the newest unfinished lesson, the first topic to work on.
-fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<Vec<Starter>> {
-	let progress_since = open.iter().find_map(|space| match data.progress.get(&space.id) {
-		Some(Read::Waiting { since }) => Some(*since),
-		_ => None,
-	});
-	let lists = match (&data.spaces, &data.deadlines, progress_since) {
-		(_, Read::Failed(why), _) => return Read::Failed(why.clone()),
-		(Read::Waiting { since }, _, _) | (_, Read::Waiting { since }, _) => return Read::Waiting { since: *since },
-		(_, _, Some(since)) => return Read::Waiting { since },
-		(_, Read::Ready(lists), None) => lists,
-	};
-	let progress = deadline_progress(data);
-	let week: Vec<&Deadline> = lists.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
-	let picked = main_row_id(&week, &progress, now_ms).and_then(|picked| week.into_iter().find(|deadline| deadline.id == picked));
-	let mut rows = Vec::new();
-	if let Some((deadline, due)) = picked.and_then(|deadline| Some((deadline, deadline.due_ms?))) {
-		let key = main_key(deadline, progress.get(&*deadline.id).copied());
-		rows.push(Starter { kind: StarterKind::Deadline, label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, colour: Some(colour_of(open, &deadline.space_id)) });
-	}
-	let sources: Vec<Source> = open
-		.iter()
-		.filter_map(|space| data.progress.get(&space.id).and_then(Read::ready).map(|progress| Source { colour: Some(space.colour), progress }))
-		.chain(data.no_space.ready().map(|progress| Source { colour: None, progress }))
-		.collect();
-	let picked_id = picked.map(|deadline| &deadline.id);
-	if let Some(lesson) = unfinished_across(&sources).into_iter().find(|row| picked_id.is_none() || row.lesson.deadline_id.as_ref() != picked_id) {
-		rows.push(Starter { kind: StarterKind::Lesson, label: lesson.label(), detail: lesson.detail(), late: false, colour: lesson.colour });
-	}
-	if let Some(topic) = topics_to_work_on(&sources).first() {
-		rows.push(Starter { kind: StarterKind::Topic, label: topic.label(), detail: topic.detail().to_owned(), late: false, colour: Some(topic.colour) });
-	}
-	Read::Ready(rows)
 }
 
 fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[SpaceRef], now_ms: i64) -> Week {
@@ -349,6 +320,7 @@ fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
 				next_up: progress.and_then(|progress| progress.next_up.clone()),
 				new_files: new_files_line(&space.found, now_ms),
 				no_files: progress.is_some_and(|progress| progress.files == 0),
+				failed: matches!(read, Some(Read::Failed(_))),
 			}
 		})
 		.collect()

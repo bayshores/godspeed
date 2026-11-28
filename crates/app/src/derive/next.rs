@@ -4,6 +4,7 @@
 
 use gs_core::study::progress::TopicStatus;
 
+use super::home::MainKey;
 use super::spaces::status_word;
 use crate::records::progress::{Count, LessonRow, SpaceProgress, WorkItem};
 
@@ -30,8 +31,13 @@ pub(crate) struct Unfinished<'a> {
 impl Unfinished<'_> {
 	/// "Continue Recursion trees", or "Work on PS4" for homework.
 	pub(crate) fn label(&self) -> String {
-		let verb = if self.lesson.kind == "homework" { "Work on" } else { "Continue" };
+		let verb = if self.key() == MainKey::WorkOnIt { "Work on" } else { "Continue" };
 		format!("{verb} {}", self.lesson.title)
+	}
+
+	/// Its key: "Work on it" for homework, else "Continue".
+	pub(crate) fn key(&self) -> MainKey {
+		if self.lesson.kind == "homework" { MainKey::WorkOnIt } else { MainKey::Continue }
 	}
 
 	/// "2 of 5"; nothing with no steps or problems.

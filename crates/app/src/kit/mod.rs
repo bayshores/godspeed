@@ -7,7 +7,9 @@
 
 pub(crate) mod activity;
 pub(crate) mod countdown;
+pub(crate) mod deadline_keys;
 pub(crate) mod error_line;
+pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keys;
 pub(crate) mod marks;
@@ -15,6 +17,7 @@ pub(crate) mod meters;
 pub(crate) mod not_in_trial;
 pub(crate) mod placeholder;
 pub(crate) mod space_menu;
+pub(crate) mod study;
 pub(crate) mod week;
 pub(crate) mod week_card;
 pub(crate) mod words;

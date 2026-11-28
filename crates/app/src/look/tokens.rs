@@ -2,7 +2,7 @@
 //! one `Tokens` in its own `tokens.rs`, and kit code reads them without asking which look is on.
 //! A field joins when something draws with it.
 
-use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, rgb};
+use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, point, px, rgb, rgba};
 
 use super::compose::Width;
 
@@ -45,6 +45,12 @@ pub(crate) struct Surfaces {
 	pub(crate) raised_hover: Hsla,
 	/// The empty part of a meter, an unlit day square. A fill, never a line.
 	pub(crate) track: Hsla,
+	/// Sunken things that hold data or what is typed, such as the week and the study field.
+	pub(crate) well: Hsla,
+	/// Today's column in the week.
+	pub(crate) today: Hsla,
+	/// A line that is data, such as a day's tick in the week.
+	pub(crate) data: Hsla,
 }
 
 pub(crate) struct TextTiers {
@@ -63,6 +69,8 @@ pub(crate) struct TextTiers {
 pub(crate) struct Status {
 	/// A wrong answer, an error, and in these looks a late deadline.
 	pub(crate) wrong: Hsla,
+	/// A right answer, and a deadline done.
+	pub(crate) right: Hsla,
 }
 
 pub(crate) struct SpaceColours {
@@ -96,9 +104,16 @@ pub(crate) struct TypeScale {
 	pub(crate) field: TypeRole,
 	/// Titles of things: a pop-up's deadline name.
 	pub(crate) section: TypeRole,
-	/// Home's wordmark, in the display face, and on a narrow page.
+	/// Home's largest words in the display face (Quiet's wordmark, Tool's date), and on a narrow
+	/// page.
 	pub(crate) mark: TypeRole,
 	pub(crate) mark_narrow: TypeRole,
+	/// Words that say where you are or name the teacher, a step heavier than `ui`.
+	pub(crate) strong: TypeRole,
+	/// Counts and times in rows, in the mono face.
+	pub(crate) count: TypeRole,
+	/// The large number of a time left, in the mono face.
+	pub(crate) count_lead: TypeRole,
 }
 
 pub(crate) struct Spacing {
@@ -119,6 +134,8 @@ pub(crate) struct Spacing {
 pub(crate) struct Sizes {
 	/// The navigation column's width; nothing at a width where it is hidden.
 	pub(crate) nav: ByWidth<Option<Pixels>>,
+	/// The same while Activity is open, where a look folds the navigation away to make room.
+	pub(crate) nav_with_activity: ByWidth<Option<Pixels>>,
 	/// The navigation's width when it slides in over a narrow page.
 	pub(crate) nav_over: Pixels,
 	/// Activity docked beside the page.
@@ -183,6 +200,8 @@ pub(crate) struct Shadows {
 	pub(crate) lift: Vec<BoxShadow>,
 	/// Under the page's one raised object.
 	pub(crate) raised: Vec<BoxShadow>,
+	/// Inside a well; none in a look with no wells.
+	pub(crate) well: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.
@@ -212,6 +231,11 @@ pub(crate) fn hex(value: u32) -> Hsla {
 /// No fill, in the tone a fill fades in from, so a fade does not pass through black.
 pub(crate) fn clear(tone: u32) -> Hsla {
 	hex(tone).opacity(0.)
+}
+
+/// A shadow of `colour` (RGBA), `down` below its object, blurred by `blur`.
+pub(crate) fn shadow(colour: u32, down: f32, blur: f32) -> BoxShadow {
+	BoxShadow { color: rgba(colour).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
 }
 
 /// The eight space colours from their fills.

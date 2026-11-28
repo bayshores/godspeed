@@ -140,9 +140,9 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 }
 
 /// Rule 6: an open Activity is beside the page, `beside` wide, or in the page's place, `taken`
-/// wide, as `room` says; and "Hide" stands in the close key's place exactly where the room says
-/// the page is squeezed or gone.
-pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixels, taken: Pixels) -> Vec<String> {
+/// wide, as `room` says; "Hide" shows exactly where the room says the page is squeezed or gone,
+/// and elsewhere the close key shows in a look whose Activity `closes`.
+pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, (beside, taken): (Pixels, Pixels), closes: bool) -> Vec<String> {
 	let named = |name: &str| found.iter().find(|element| element.name == name);
 	let (activity, page) = (named("reg:activity"), named("reg:page"));
 	let wide = |element: &Found, width: Pixels| (f32::from(element.bounds.size.width) - f32::from(width)).abs() <= 1.;
@@ -163,7 +163,7 @@ pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixe
 		}
 	}
 	let hides = room.is_some_and(ActivityRoom::hides);
-	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", room.is_some() && !hides)] {
+	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", closes && room.is_some() && !hides)] {
 		if named(key).is_some() != wanted {
 			breaches.push(format!("rule 6, {key} is {}", if wanted { "missing" } else { "drawn where it should not be" }));
 		}

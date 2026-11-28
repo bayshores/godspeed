@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use gpui_kit::{BoxShadow, FontWeight, point, px, rgba};
+use gpui_kit::{FontWeight, px};
 
 use crate::look::moves::{ActivityMoves, Back, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
-use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
+use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
 	Tokens {
@@ -22,9 +22,13 @@ pub(crate) fn tokens() -> Tokens {
 			raised: hex(0x1e1e1e),
 			raised_hover: hex(0x252525),
 			track: hex(0x303030),
+			// Quiet draws no wells; its page tone stands in.
+			well: hex(0x101010),
+			today: hex(0x171717),
+			data: hex(0x303030),
 		},
 		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393), on_main: hex(0x050505), main_mark: hex(0x6b6b6b) },
-		status: Status { wrong: hex(0xec7b74) },
+		status: Status { wrong: hex(0xec7b74), right: hex(0x76cf8a) },
 		spaces: space_fills([0x7db1dd, 0xcd97c0, 0x84ba8f, 0xdb968e, 0xbeaa6b, 0x64bcbb, 0xa6b274, 0xd59d77]),
 		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon" },
 		type_: TypeScale {
@@ -35,6 +39,9 @@ pub(crate) fn tokens() -> Tokens {
 			section: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::MEDIUM },
 			mark: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::SEMIBOLD },
 			mark_narrow: TypeRole { size: px(36.), line: px(40.), weight: FontWeight::SEMIBOLD },
+			strong: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::MEDIUM },
+			count: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },
+			count_lead: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::MEDIUM },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(6.), medium: px(8.), wide: px(8.), very_wide: px(8.) },
@@ -46,6 +53,7 @@ pub(crate) fn tokens() -> Tokens {
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
+			nav_with_activity: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
 			nav_over: px(240.),
 			activity: px(360.),
 			nav_row: px(32.),
@@ -70,13 +78,9 @@ pub(crate) fn tokens() -> Tokens {
 		shadow: Shadows {
 			lift: vec![shadow(0x0000_0066, 1., 2.)],
 			raised: vec![shadow(0x0000_0073, 10., 30.), shadow(0x0000_0059, 1., 3.)],
+			well: Vec::new(),
 		},
 	}
-}
-
-/// A shadow of `colour` (RGBA), `down` below its object, blurred by `blur`.
-fn shadow(colour: u32, down: f32, blur: f32) -> BoxShadow {
-	BoxShadow { color: rgba(colour).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
 }
 
 pub(crate) fn moves() -> Moves {

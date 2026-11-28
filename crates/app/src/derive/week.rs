@@ -22,6 +22,15 @@ pub(crate) enum Thing {
 	Outline(SharedString),
 }
 
+impl Thing {
+	/// Its id in the test ids and the cards' map.
+	pub(crate) fn id(&self) -> &SharedString {
+		match self {
+			Thing::Deadline(id) | Thing::Outline(id) => id,
+		}
+	}
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WeekItem {
 	pub(crate) thing: Thing,
@@ -33,8 +42,15 @@ pub(crate) struct WeekItem {
 	pub(crate) done: bool,
 	/// In a day, its time ("5:00 PM"), and none without one; in Later, its date ("Nov 29").
 	pub(crate) detail: Option<String>,
-	/// When it is due, which orders a column.
+	/// When it is due, which orders a column; `i64::MAX` with no due moment.
 	due: i64,
+}
+
+impl WeekItem {
+	/// When it is due, if it has a due moment.
+	pub(crate) fn due_ms(&self) -> Option<i64> {
+		(self.due != i64::MAX).then_some(self.due)
+	}
 }
 
 #[derive(Debug, PartialEq)]

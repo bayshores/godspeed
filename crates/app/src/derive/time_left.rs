@@ -32,6 +32,23 @@ pub(crate) fn long(due_ms: i64, now_ms: i64) -> String {
 	if due_ms <= now_ms { format!("{count} {unit}") } else { format!("in {count} {unit}") }
 }
 
+/// `long` cut around its number, "in 2 days" into "in ", "2" and " days", for a look that sets the
+/// number apart.
+pub(crate) fn around_number(long: &str) -> (&str, &str, &str) {
+	let start = long.find(|letter: char| letter.is_ascii_digit()).unwrap_or(long.len());
+	let end = long[start..].find(|letter: char| !letter.is_ascii_digit()).map_or(long.len(), |at| start + at);
+	(&long[..start], &long[start..end], &long[end..])
+}
+
+/// "2d", "5h" or "12m", the short form a narrow row writes; "late" once it is due.
+pub(crate) fn short(due_ms: i64, now_ms: i64) -> String {
+	if due_ms <= now_ms {
+		return "late".to_owned();
+	}
+	let (count, unit) = count_left(due_ms, now_ms);
+	format!("{count}{}", &unit[..1])
+}
+
 /// The next local midnight after `now_ms`. Noon plus a day is always the next day, however a
 /// daylight-saving change moves the clock.
 fn next_midnight(now_ms: i64) -> i64 {
@@ -104,6 +121,19 @@ mod tests {
 	fn the_long_form_says_in_before_a_count_still_to_come() {
 		assert_eq!(long(at(13, 23, 59), now()), "in 2 days");
 		assert_eq!(long(at(9, 23, 59), now()), "2 days late");
+	}
+
+	#[test]
+	fn the_number_is_cut_out_of_the_long_form() {
+		assert_eq!(around_number("in 12 days"), ("in ", "12", " days"));
+		assert_eq!(around_number("2 days late"), ("", "2", " days late"));
+		assert_eq!(around_number("soon"), ("soon", "", ""));
+	}
+
+	#[test]
+	fn the_short_form_keeps_the_count_and_the_units_first_letter() {
+		assert_eq!([short(at(13, 23, 59), now()), short(at(11, 19, 40), now()), short(at(11, 14, 44), now())], ["2d", "5h", "12m"]);
+		assert_eq!(short(at(9, 23, 59), now()), "late");
 	}
 
 	#[test]
