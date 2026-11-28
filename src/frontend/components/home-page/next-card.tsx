@@ -196,7 +196,7 @@ function CardFrame({
 			{row}
 		</section>
 	) : (
-		// The sheet stands on a lip of the color its tile is in.
+		// On a dark page the sheet stands on a lip of the color its tile is in.
 		<Pane data-testid={testid} data-teacher-target={target} style={color === undefined ? undefined : ({ "--lh-space": spaceColorVar(color) } as CSSProperties)} className={cn("@container overflow-hidden", color !== undefined && "lh-space-lip")}>
 			{row}
 		</Pane>

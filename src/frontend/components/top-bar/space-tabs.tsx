@@ -94,8 +94,8 @@ export function SpaceTabs({ selected }: { selected: string }) {
 									{c.name}
 								</span>
 								{tag && (
-									// On the lit tab's color the tag is the block's ink with the color for its words.
-									<span data-testid={`space-work-${c.id}`} title="Files the teacher still has to read" className={cn(chip("lit", "tag"), lit && "bg-on-space")} style={lit ? { color: spaceColorVar(c.color) } : undefined}>
+									// On the lit tab's color the tag is the block's ink with the color for its words, and waits for the block as the name does.
+									<span data-testid={`space-work-${c.id}`} title="Files the teacher still has to read" className={cn(chip("lit", "tag"), lit && "bg-on-space motion-safe:delay-(--lh-dur-fast)")} style={lit ? { color: spaceColorVar(c.color) } : undefined}>
 										{tag}
 									</span>
 								)}

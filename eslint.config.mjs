@@ -43,7 +43,7 @@ const ownValues = [
 		message: "The counting face (font-count) takes no size of the type ladder: it is 16 points by itself, or a display size of 32, 48 or 64 (text-[32px]).",
 	})),
 	...CLASS_NODES.map((node) => ({
-		selector: `${node}/^(?=[^]*(^|\\s)font-count(\\s|$))[^]*(^|[\\s:])text-\\[(?!(32|48|64)px\\])/]`,
+		selector: `${node}/^(?=[^]*(^|\\s)font-count(\\s|$))[^]*(^|[\\s:])text-\\[(?!(32|48|64)px\\])\\d/]`,
 		message: "The counting face (font-count) is sharp only at 16 points and its multiples: a display size is text-[32px], text-[48px] or text-[64px].",
 	})),
 ];

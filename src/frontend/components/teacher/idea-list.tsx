@@ -8,7 +8,7 @@ const ROW = cn(ACTIVITY_ROW, "flex w-full flex-col py-2 text-left text-ui");
 /** The groups side by side, as many as fit. */
 export const IDEA_GROUPS = "grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4";
 /** A line that is sent when pressed: an idea, and a new chat's "Try asking" row. */
-export const IDEA_KEY = cn(ROW, "lh-press text-ink hover:bg-(--lh-key-hover)");
+export const IDEA_KEY = cn(ROW, "lh-press lh-row text-ink hover:bg-(--lh-key-hover)");
 
 /**
  * Everything the teacher can be asked, over the foot of the Ask page's chat, just above its writing

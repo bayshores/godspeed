@@ -223,7 +223,6 @@
 	--lh-ink-body: var(--lh-bar-ink);
 	--lh-ink-strong: var(--lh-bar-ink);
 	--lh-ink-italic: var(--lh-bar-ink);
-	--lh-ink-max: #e8e4dd;
 	--lh-edge: color-mix(in srgb, var(--lh-bar-ink) 50%, var(--lh-bar));
 	--lh-line: color-mix(in srgb, var(--lh-bar-ink) 22%, var(--lh-bar));
 	--lh-tint: var(--lh-bar-ink);
@@ -269,9 +268,11 @@
 	--lh-br: 0px;
 	--lh-bl: 0px;
 }
-/* On Paper the page's status colors and highlighter are made for a light
-   sheet; a pop-up takes the status colors made readable on the bar. */
+/* On Paper the page's status colors, highlighter, strongest ink and second ink are made for a
+   light sheet; a pop-up takes the ones made readable on the bar. */
 :root:not(.dark) .lh-popup {
+	--lh-ink-max: #e8e4db;
+	--lh-spot: var(--foreground);
 	--lh-highlight: #5a5332;
 	--lh-ans-right: #7db290;
 	--lh-ans-wrong: #da958b;
@@ -385,12 +386,12 @@ body {
 }
 /* Quiet words are set as a book sets its notes, in italic. What presses (a key, a link, a tab, a
    row that is a button) never is, nor a count or code. */
-:is(p, span, div, li, time):is(.text-ink-2, .text-ink-3):not(.font-count, .font-mono, kbd, button *, a *, [role="tab"] *),
+:is(p, span, div, li, time):is(.text-ink-2, .text-ink-3):not(.font-count, .font-mono, button *, a *, summary *, [role="tab"] *),
 ::placeholder {
 	font-style: italic;
 }
 /* The slant is inherited, so what stands inside a quiet line and is not one stands upright again. */
-:is(.text-ink-2, .text-ink-3) :is(.text-ink, .text-foreground, .font-count, .font-mono, code, pre, kbd, button, a, [role="tab"]),
+:is(.text-ink-2, .text-ink-3) :is(.text-ink, .text-foreground, .font-count, .font-mono, code, pre, kbd, button, a, summary, [role="tab"]),
 :is(.font-count, .font-mono)::placeholder {
 	font-style: normal;
 }
@@ -894,8 +895,8 @@ body {
 /* THE SECOND INK. The space the window is in is named on <html> (useSpaceInk, space-color.ts).
    --lh-space is its color and --lh-spot its second ink, which marks small things only: the line
    under the lit tab, a quiet count or date, the main key's edge and shadow, a source mark, a
-   link's underline, the caret, a typing box's frame, and as a wash selected text and the sweep
-   under a word key. Never a tint over the page or a sheet. */
+   link's underline, the caret, a typing box's frame, the bar on a row under the pointer, and as
+   a wash selected text and the sweep under a word key. Never a tint over the page or a sheet. */
 :root[data-space="1"] {
 	--lh-space: var(--lh-space-1);
 	--lh-spot: var(--lh-spot-1);
@@ -931,9 +932,9 @@ body {
 :root[data-space] .lh-tab-line {
 	border-bottom: 4px solid var(--lh-spot);
 }
-/* A count that takes the text's ink while its row is under the pointer still does. */
-:root[data-space] .font-count.text-ink-2:not(.group:hover [class~="group-hover:text-ink"]) {
-	color: var(--lh-spot);
+/* Through the ink the quiet class reads, so a count that takes another ink in a state still does. */
+:root[data-space] .font-count.text-ink-2 {
+	--muted-foreground: var(--lh-spot);
 }
 :root[data-space] .lh-btn-main {
 	--lh-key-edge: var(--lh-spot);
@@ -951,10 +952,10 @@ body {
 .dark .lh-space-lip {
 	--lh-sheet-lip: color-mix(in oklab, var(--lh-space) 70%, var(--background));
 }
-/* The second ink is made for the page. A pop-up on Paper is the bar's dark and a slip of paper is
-   light on any page, so each takes its own ink for it. */
-:root:not(.dark) .lh-popup {
-	--lh-spot: var(--foreground);
+/* The second ink is made for the page. On Paper the bar and a pop-up are dark, and a slip of
+   paper is light on any page, so each takes its own ink for it. */
+:root:not(.dark) .lh-bar-actions {
+	--lh-spot: var(--lh-bar-ink);
 }
 .lh-paper {
 	--lh-spot: var(--lh-paper-ink);
@@ -962,13 +963,10 @@ body {
 ::selection {
 	background: color-mix(in oklab, var(--lh-spot) 38%, transparent);
 }
-/* The lit space tab is a block of the space's color (space-tabs.tsx). Every ink on it, the
-   page's crumb's too, is the one that reads on a space color, as a pop-up takes the bar's. */
+/* The lit space tab is a block of the space's color (space-tabs.tsx). The ink on it, the page's
+   crumb's too, is the one that reads on a space color, as a pop-up takes the bar's. */
 .lh-tab-strip > [data-lit] {
 	--foreground: var(--lh-on-space);
-	--muted-foreground: var(--lh-on-space);
-	--lh-ink-3: var(--lh-on-space);
-	--lh-tint: var(--lh-on-space);
 }
 
 /* The page under everything: paper with a faint dot grid. */
