@@ -228,7 +228,7 @@ describe("AppearanceSection (SSR)", () => {
 	});
 
 	it("Graphite saved as a color lights the Graphite tile, and Paper its own", () => {
-		const saved = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#161616" }} onSectionChange={() => {}} />);
+		const saved = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#0c0c0c" }} onSectionChange={() => {}} />);
 		assert.ok(tagOf(saved, "theme-graphite").includes('aria-pressed="true"'));
 		assert.doesNotMatch(tagOf(saved, "theme-custom"), /border-2/);
 		const paper = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#c9c7bd" }} onSectionChange={() => {}} />);

@@ -96,35 +96,35 @@
 	--lh-z-peek: 45;
 	--lh-z-dialog: 50;
 	--lh-z-welcome: 60;
-	--background: #161616;
+	--background: #0c0c0c;
 	--foreground: #e6e6e6;
-	--card: #1e1e1e;
+	--card: #141414;
 	--card-foreground: #e6e6e6;
 	--primary: #e6e6e6;
-	--primary-foreground: #161616;
-	--muted: #1e1e1e;
-	--muted-foreground: #a9a9a9;
-	--accent: #2c2c2c;
-	--destructive: #c4847a;
-	--border: #454545;
-	--ring: #a9a9a9;
+	--primary-foreground: #0c0c0c;
+	--muted: #141414;
+	--muted-foreground: #9c9c9c;
+	--accent: #222222;
+	--destructive: #be796f;
+	--border: #3b3b3b;
+	--ring: #9c9c9c;
 	/* Field borders and empty bars: the quietest line that still shows (3:1). */
-	--lh-edge: #6b6b6b;
+	--lh-edge: #626262;
 	/* The top bar and the text on it. */
-	--lh-bar: #0a0a0a;
+	--lh-bar: #000000;
 	--lh-bar-ink: #e6e6e6;
 	/* The highlighter: a picked option, today's date. */
 	--lh-highlight: #5a5332;
 	/* Status colors: right / wrong, the confidence ramp (levels 1 to 5) and
 	   the topic ramp (wrong to right). Each reads as text and carries
 	   text-background as a fill. */
-	--lh-ans-right: #739d81;
-	--lh-ans-wrong: #c4847a;
-	--lh-ramp-1: #c4847a;
+	--lh-ans-right: #6f9a7e;
+	--lh-ans-wrong: #be796f;
+	--lh-ramp-1: #be796f;
 	--lh-ramp-2: #c0875a;
 	--lh-ramp-3: #c2aa5c;
-	--lh-ramp-4: #91976b;
-	--lh-ramp-5: #739d81;
+	--lh-ramp-4: #8e9467;
+	--lh-ramp-5: #6f9a7e;
 	/* The eight space colors, the same on every background, and the ink
 	   that sits on them. */
 	--lh-space-1: #6f8da6;
@@ -146,11 +146,11 @@
 	/* The Done stamp. */
 	--lh-stamp: #b3665c;
 	/* The work frame's line: ink on Paper, a grey on a dark background. */
-	--lh-line: #959595;
+	--lh-line: #898989;
 	/* A sheet's fill and the lip under it. A well is a field's fill: the
 	   sheet color on the page, the page color on a sheet. */
-	--lh-sheet: #262626;
-	--lh-sheet-lip: #444444;
+	--lh-sheet: #1c1c1c;
+	--lh-sheet-lip: #3a3a3a;
 	--lh-well: var(--lh-sheet);
 	/* The code editor's syntax colors (Shiki's github-dark; Paper below
 	   swaps in github-light, as the code blocks do). */
@@ -175,7 +175,7 @@
 	/* Markdown heading weight (appearance settings). */
 	--lh-heading-weight: 600;
 	/* The quietest text (labels, finished lessons, hints). */
-	--lh-ink-3: #959595;
+	--lh-ink-3: #898989;
 	/* The strongest ink: hover darkening, focus edges, graph strokes. */
 	--lh-ink-max: #ffffff;
 	/* The one accent (selected row, main button): ink on Paper, a pale

@@ -21,7 +21,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined): Effect
 }
 
 /** Graphite, the stylesheet's background when none is chosen. */
-export const GRAPHITE = "#161616";
+export const GRAPHITE = "#0c0c0c";
 
 /** Paper, the one light background. */
 export const PAPER = "#c9c7bd";

@@ -13,7 +13,7 @@ import { RAMP_COLORS, rampColor, tally, topicStatus } from "../../src/shared/cor
 import { DONT_KNOW } from "../../src/shared/core/question-grading.ts";
 import { FACTORY_SETTINGS } from "../../src/shared/core/settings.ts";
 import { TOOL_SWITCH_LABELS } from "../../src/shared/core/tool-switches.ts";
-import { APP_ICONS } from "../../src/frontend/components/settings/appearance-model.ts";
+import { APP_ICONS, GRAPHITE } from "../../src/frontend/components/settings/appearance-model.ts";
 import { FIGURE_COLORS } from "../../src/frontend/components/artifacts/figure-model.ts";
 import { PIECE_WIDTHS } from "../../src/frontend/components/citations/page-piece-model.ts";
 import { MAX_LESSON_FILES } from "../../src/frontend/components/files/files-pick-model.ts";
@@ -203,6 +203,14 @@ describe("app icons", () => {
 		assert.deepEqual([...shell.matchAll(/icons\/choices\/(\w+)\.png/g)].map((m) => m[1]), offered);
 		assert.deepEqual([...shell.matchAll(/\("(\w+)", include_bytes/g)].map((m) => m[1]), offered);
 		for (const picture of ["graphite", ...offered]) assert.ok(read(`public/app-icons/${picture}.svg`).startsWith("<svg"), picture);
+	});
+});
+
+describe("Graphite", () => {
+	it("is one color for the page and for the window before the page paints", () => {
+		const window = /^const GRAPHITE: Color = Color\(((?:0x[0-9a-f]{2}, ){3})0xff\);$/m.exec(read("crates/shell/src/window.rs"))?.[1];
+		assert.ok(window, "no const GRAPHITE in the shell's window.rs");
+		assert.equal(`#${window.replaceAll(/0x|, /g, "")}`, GRAPHITE);
 	});
 });
 

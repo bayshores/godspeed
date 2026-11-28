@@ -28,7 +28,7 @@ use crate::{log, zoom};
 pub const MAIN: &str = "main";
 
 /// Graphite, the window's color when no background is picked.
-const GRAPHITE: Color = Color(0x16, 0x16, 0x16, 0xff);
+const GRAPHITE: Color = Color(0x0c, 0x0c, 0x0c, 0xff);
 
 /// A page that never asks to be shown still gets its window this long after it loaded.
 const SHOW_FALLBACK: Duration = Duration::from_secs(5);
