@@ -87,12 +87,12 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	.detach();
 }
 
-/// Switches to Tool and back to Quiet, drawing the window's frame after each. A hidden window gets
+/// Switches to Tool, then Command, then back to Quiet, drawing the window's frame after each. A hidden window gets
 /// no frames from the screen, so the frame is drawn here. Passes when each frame was drawn with
 /// its look on and the Kit's theme in that look's page colour.
 fn looks(frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Result<String, String> {
 	let mut drawn = Vec::new();
-	for kind in [LookKind::Tool, LookKind::Quiet] {
+	for kind in [LookKind::Tool, LookKind::Command, LookKind::Quiet] {
 		frame.update(cx, |frame, cx| frame.switch_look(kind, window, cx));
 		let began = Instant::now();
 		window.draw(cx).clear(cx);

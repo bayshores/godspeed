@@ -48,13 +48,29 @@ pub(crate) enum Lead {
 		left: Option<String>,
 		late: bool,
 	},
-	/// With no deadline this week: the newest unfinished lesson, else the first topic to work on.
-	Next { colour: Option<usize>, title: SharedString, detail: String, key: MainKey },
+	/// With no deadline this week, the newest unfinished lesson, else the first topic to work on;
+	/// or a topic the learner picked. `from` says which row of Home's lists it is.
+	Next { colour: Option<usize>, title: SharedString, detail: String, key: MainKey, from: Listed },
 	/// Nothing due, and no lesson or topic.
 	Nothing,
 }
 
+/// A row of Home's lists, by its place in its list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+	Lesson(usize),
+	Topic(usize),
+}
+
 impl Lead {
+	/// The row of Home's lists it stands for, if it is one.
+	pub(crate) fn listed(&self) -> Option<Listed> {
+		match self {
+			Lead::Next { from, .. } => Some(*from),
+			Lead::Week { .. } | Lead::Nothing => None,
+		}
+	}
+
 	/// What it stands for, which a look's swap compares: a week thing's id, or a lesson's or
 	/// topic's title.
 	pub(crate) fn names(&self) -> Option<&SharedString> {
@@ -80,6 +96,7 @@ pub(crate) struct LessonItem {
 /// A topic to work on, for a look's list of them.
 #[derive(Clone)]
 pub(crate) struct TopicRow {
+	pub(crate) id: SharedString,
 	pub(crate) colour: usize,
 	pub(crate) name: SharedString,
 	pub(crate) status: TopicStatus,
@@ -88,13 +105,13 @@ pub(crate) struct TopicRow {
 pub(crate) struct Next {
 	pub(crate) starters: Vec<Starter>,
 	pub(crate) lead: Lead,
-	/// The unfinished lessons and the topics, less the one the lead holds.
+	/// The unfinished lessons and the topics; the lead's `listed` says which one it holds.
 	pub(crate) unfinished: Vec<LessonItem>,
 	pub(crate) topics: Vec<TopicRow>,
 }
 
-/// What Home offers next. `picked` is a week thing the learner turned the lead to, and `week` the
-/// week, which is read whenever these are.
+/// What Home offers next. `picked` is a week thing or a topic the learner turned the lead to, and
+/// `week` the week, which is read whenever these are.
 pub(crate) fn next(data: &Snapshot, open: &[SpaceRef], week: Option<&Week>, picked: Option<&SharedString>, now_ms: i64) -> Read<Next> {
 	let progress_since = open.iter().find_map(|space| match data.progress.get(&space.id) {
 		Some(Read::Waiting { since }) => Some(*since),
@@ -128,19 +145,15 @@ pub(crate) fn next(data: &Snapshot, open: &[SpaceRef], week: Option<&Week>, pick
 	if let Some(topic) = topics.first() {
 		starters.push(Starter { kind: StarterKind::Topic, label: topic.label(), detail: topic.detail().to_owned(), late: false, colour: Some(topic.colour) });
 	}
-	let mut lessons: Vec<LessonItem> = unfinished.iter().map(|row| LessonItem { colour: row.colour, title: row.lesson.title.clone(), steps: row.blocks, detail: row.detail() }).collect();
-	let mut topic_rows: Vec<TopicRow> = topics.iter().map(|item| TopicRow { colour: item.colour, name: item.topic.name.clone(), status: item.topic.status }).collect();
+	let lessons: Vec<LessonItem> = unfinished.iter().map(|row| LessonItem { colour: row.colour, title: row.lesson.title.clone(), steps: row.blocks, detail: row.detail() }).collect();
+	let topic_rows: Vec<TopicRow> = topics.iter().map(|item| TopicRow { id: item.topic.topic_id.clone(), colour: item.colour, name: item.topic.name.clone(), status: item.topic.status }).collect();
+	let topic_lead = |at: usize| Lead::Next { colour: Some(topics[at].colour), title: topics[at].topic.name.clone(), detail: topics[at].detail().to_owned(), key: MainKey::Study, from: Listed::Topic(at) };
+	let picked_topic = picked.and_then(|id| topic_rows.iter().position(|topic| &topic.id == id)).map(topic_lead);
 	let from_week = week.and_then(|week| picked.and_then(|id| week_lead(week, id, open, now_ms)).or_else(|| picked_id.and_then(|id| week_lead(week, id, open, now_ms))));
-	let lead = match from_week {
+	let lead = match picked_topic.or(from_week) {
 		Some(lead) => lead,
-		None if !unfinished.is_empty() => {
-			let (row, item) = (&unfinished[0], lessons.remove(0));
-			Lead::Next { colour: item.colour, title: item.title, detail: item.detail, key: row.key() }
-		}
-		None if !topic_rows.is_empty() => {
-			let topic = topic_rows.remove(0);
-			Lead::Next { colour: Some(topic.colour), detail: topics[0].detail().to_owned(), title: topic.name, key: MainKey::Study }
-		}
+		None if !unfinished.is_empty() => Lead::Next { colour: lessons[0].colour, title: lessons[0].title.clone(), detail: lessons[0].detail.clone(), key: unfinished[0].key(), from: Listed::Lesson(0) },
+		None if !topic_rows.is_empty() => topic_lead(0),
 		None => Lead::Nothing,
 	};
 	Read::Ready(Next { starters, lead, unfinished: lessons, topics: topic_rows })

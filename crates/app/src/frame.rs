@@ -160,6 +160,10 @@ impl Frame {
 		&self.feed
 	}
 
+	pub(crate) fn home_page(&self) -> &Entity<HomePage> {
+		&self.home
+	}
+
 	pub(crate) fn lesson(&self) -> &Entity<LessonScreen> {
 		&self.lesson
 	}
@@ -301,12 +305,17 @@ impl Frame {
 		}
 	}
 
-	/// The page of `place`, composed for its room.
-	fn page(&self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	/// What Home shows now.
+	fn home_model(&self, frame: &Entity<Frame>, cx: &App) -> Rc<HomeModel> {
+		Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, (frame.clone(), self.home.clone()), self.last_space.as_ref(), cx))
+	}
+
+	/// The page of `place`, composed for its room. `home` is Home's model where it was worked out
+	/// for this frame already.
+	fn page(&self, place: &Place, frame: &Entity<Frame>, home: Option<&Rc<HomeModel>>, cx: &App) -> AnyElement {
 		match place {
 			Place::Home => {
-				let entities = (frame.clone(), self.home.clone());
-				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, entities, self.last_space.as_ref(), cx));
+				let model = home.cloned().unwrap_or_else(|| self.home_model(frame, cx));
 				container_query(move |size, window, cx| cx.look().compose().home(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Lesson => {
@@ -318,9 +327,9 @@ impl Frame {
 	}
 
 	/// The page area: the page left fading out, then the new one fading in as it rises.
-	fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+	fn page_area(&mut self, frame: &Entity<Frame>, home: Option<&Rc<HomeModel>>, window: &mut Window, cx: &App) -> AnyElement {
 		let drawn = self.place.drawn(cx.look().moves.page, window, cx);
-		div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element()
+		div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, home, cx)).into_any_element()
 	}
 }
 
@@ -339,7 +348,8 @@ impl Render for Frame {
 		let frame = cx.entity();
 		let spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| !space.closed).cloned().collect();
 		let head = self.head(&spaces, cx);
-		let page = self.page_area(&frame, window, cx);
+		let home = (matches!(self.place.shown(), Place::Home) || cx.look().compose().home_everywhere()).then(|| self.home_model(&frame, cx));
+		let page = self.page_area(&frame, home.as_ref(), window, cx);
 		let (look, open) = (cx.look().kind, self.open);
 		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
@@ -349,7 +359,7 @@ impl Render for Frame {
 		let no_space_lessons = data.no_space.ready().is_some_and(|lessons| !lessons.lessons.is_empty());
 		let (nav_shut, expanded) = (self.nav_shut, self.expanded.clone());
 		let place = self.place.shown().clone();
-		let parts = FrameParts { frame: frame.clone(), place, spaces, new_learner, nearest, no_space_lessons, head, page, teacher, activity, activity_changed, watched, nav_out, nav_shut, expanded };
+		let parts = FrameParts { frame: frame.clone(), place, spaces, new_learner, nearest, no_space_lessons, head, page, home, teacher, activity, activity_changed, watched, nav_out, nav_shut, expanded };
 		let composed = cx.look().compose().frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, look, open, window))
 	}

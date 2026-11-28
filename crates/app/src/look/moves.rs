@@ -73,6 +73,8 @@ pub(crate) enum Curve {
 	/// Zed's ease_out_quint, 1 − (1 − t)^5.
 	Quint,
 	Linear,
+	/// A spring played over the move's length, its settle time.
+	Spring(SpringSpec),
 }
 
 #[derive(Clone, Copy)]
@@ -96,7 +98,7 @@ pub(crate) enum Back {
 }
 
 /// A spring as the design files give it: stiffness, damping and mass.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SpringSpec {
 	pub(crate) stiffness: f32,
 	pub(crate) damping: f32,

@@ -2,6 +2,7 @@
 //! the soonest of all may stay in view on every page. A late one is the nearest.
 
 use gpui_kit::SharedString;
+use gs_base::time::DAY_MS;
 
 use super::home::due_this_week;
 use super::time_left;
@@ -20,6 +21,8 @@ pub(crate) struct Nearest {
 	pub(crate) late: bool,
 	/// Due within the week, or late.
 	pub(crate) this_week: bool,
+	/// Due within the next day, and not late yet.
+	pub(crate) last_day: bool,
 }
 
 /// One for each of `spaces` with an open deadline that has a due moment, the soonest first.
@@ -37,6 +40,7 @@ pub(crate) fn nearest(open: &[Deadline], spaces: &[Space], now_ms: i64) -> Vec<N
 				short: time_left::short(due, now_ms),
 				late: due <= now_ms,
 				this_week: due_this_week(deadline, now_ms),
+				last_day: due > now_ms && due - now_ms <= DAY_MS,
 			};
 			Some((due, near))
 		})
@@ -78,5 +82,13 @@ mod tests {
 	fn a_deadline_after_the_week_is_named_but_not_this_week() {
 		let found = nearest(&[due("exam", "a", Some("2026-11-25T09:00"))], &[space("a", 0)], now());
 		assert_eq!((found[0].short.as_str(), found[0].this_week), ("14d", false));
+	}
+
+	#[test]
+	fn only_a_deadline_due_within_the_next_day_is_in_its_last_day() {
+		let open = [due("tonight", "a", Some("2026-11-11T23:59")), due("friday", "b", Some("2026-11-13T23:59")), due("late", "c", Some("2026-11-10T23:59"))];
+		let found = nearest(&open, &[space("a", 0), space("b", 1), space("c", 2)], now());
+		let last: Vec<(&str, bool)> = found.iter().map(|near| (&*near.name, near.last_day)).collect();
+		assert_eq!(last, [("late", false), ("tonight", true), ("friday", false)]);
 	}
 }

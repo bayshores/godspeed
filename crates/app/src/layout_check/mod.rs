@@ -135,10 +135,11 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 }
 
 /// The teacher's key: in Quiet its row in the sidebar, or its dot in the head where the sidebar is
-/// hidden; in Tool its item in the status row.
+/// hidden; in Tool its item in the status row; in Command its key in the foot bar.
 fn teacher_key(kind: LookKind, width: f32) -> ElementId {
 	match kind {
 		LookKind::Tool => ctl("status", "teacher"),
+		LookKind::Command => ctl("foot", "teacher"),
 		LookKind::Quiet if Width::of(px(width)) == Width::Narrow => ctl("head", "teacher"),
 		LookKind::Quiet => ctl("nav", "teacher"),
 	}
@@ -256,6 +257,46 @@ fn tool_ask() {
 #[test]
 fn tool_home_with_activity() {
 	check(LookKind::Tool, Shows::HomeActivity);
+}
+
+#[test]
+fn command_home() {
+	check(LookKind::Command, Shows::HomeWithData);
+}
+
+#[test]
+fn command_home_waiting() {
+	check(LookKind::Command, Shows::HomeWaiting);
+}
+
+#[test]
+fn command_home_failed() {
+	check(LookKind::Command, Shows::HomeFailed);
+}
+
+#[test]
+fn command_space_files() {
+	check(LookKind::Command, Shows::SpaceFiles);
+}
+
+#[test]
+fn command_ask() {
+	check(LookKind::Command, Shows::Ask);
+}
+
+#[test]
+fn command_home_with_activity() {
+	check(LookKind::Command, Shows::HomeActivity);
+}
+
+#[test]
+fn command_home_new_learner() {
+	check(LookKind::Command, Shows::HomeNewLearner);
+}
+
+#[test]
+fn command_home_no_deadlines() {
+	check(LookKind::Command, Shows::HomeNoDeadlines);
 }
 
 #[test]

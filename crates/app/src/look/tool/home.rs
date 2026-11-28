@@ -93,7 +93,7 @@ fn regions(model: &HomeModel, width: Width, content: Pixels, window: &mut Window
 	let week = week.map(|week| arrive(model, week_at, week, window, cx));
 	let unfinished = unfinished.map(|list| arrive(model, lists_at, list, window, cx));
 	let work_on = work_on.map(|list| arrive(model, lists_at + 1, list, window, cx));
-	let spaces = spaces(model, narrow, window, cx).map(|well| arrive(model, 5, well, window, cx));
+	let spaces = spaces(model, narrow, content, window, cx).map(|well| arrive(model, 5, well, window, cx));
 	let stack = v_flex().w(content).gap(section).child(head);
 	match width {
 		Width::Wide | Width::VeryWide => {

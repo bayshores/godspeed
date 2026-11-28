@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, MouseButt
 use super::ctl;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::KeyTones;
 use crate::motion::{self, Travel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,8 @@ pub(crate) struct Key {
 	fill_share: f32,
 	/// Its corner, where it is not the look's key corner.
 	corner: Option<Pixels>,
+	/// Its fills, where they are not its kind's: a key in a space's colour.
+	tones: Option<KeyTones>,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
 }
@@ -65,12 +68,18 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), trail: None, fill_share: 1., corner: None, on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), trail: None, fill_share: 1., corner: None, tones: None, on_click: None, tip: None }
 	}
 
 	/// Rounds it by `corner` in place of the look's key corner.
 	pub(crate) fn corner(mut self, corner: Pixels) -> Key {
 		self.corner = Some(corner);
+		self
+	}
+
+	/// Fills it with `tones` in place of its kind's: a key in a space's colour.
+	pub(crate) fn tones(mut self, tones: KeyTones) -> Key {
+		self.tones = Some(tones);
 		self
 	}
 
@@ -152,12 +161,12 @@ impl RenderOnce for Key {
 		let (tokens, hover, press) = (&look.tokens, look.moves.hover, look.moves.press);
 		// Each look's fill travels on its own, so a look switch draws the new look's fill at once.
 		let fill_id = ElementId::Name(format!("fill:{}", look.kind.name()).into());
-		let tones = match self.kind {
+		let tones = self.tones.unwrap_or(match self.kind {
 			KeyKind::Plain => tokens.keys.plain,
 			KeyKind::OnRaised => tokens.keys.on_raised,
 			KeyKind::Main => tokens.keys.main,
 			KeyKind::Flat | KeyKind::Nav => tokens.keys.flat,
-		};
+		});
 		let picked = if self.kind == KeyKind::Nav { tokens.surface.nav_selected } else { tokens.surface.selected };
 		let share = self.fill_share;
 		let lift = if self.kind == KeyKind::Plain { tokens.shadow.lift.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(share), ..shadow.clone() }).collect() } else { Vec::new() };

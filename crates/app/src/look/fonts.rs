@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use gpui_kit::App;
 
-const FILES: [&[u8]; 21] = [
+const FILES: [&[u8]; 29] = [
 	include_bytes!("../../fonts/mona-sans/MonaSans-Regular.ttf"),
 	include_bytes!("../../fonts/mona-sans/MonaSans-Italic.ttf"),
 	include_bytes!("../../fonts/mona-sans/MonaSans-Medium.ttf"),
@@ -28,6 +28,14 @@ const FILES: [&[u8]; 21] = [
 	include_bytes!("../../fonts/literata/Literata-Medium.ttf"),
 	include_bytes!("../../fonts/literata/Literata-SemiBold.ttf"),
 	include_bytes!("../../fonts/literata/Literata-SemiBoldItalic.ttf"),
+	include_bytes!("../../fonts/instrument-sans/InstrumentSans-Regular.ttf"),
+	include_bytes!("../../fonts/instrument-sans/InstrumentSans-Medium.ttf"),
+	include_bytes!("../../fonts/instrument-sans/InstrumentSans-SemiBold.ttf"),
+	include_bytes!("../../fonts/source-serif-4/SourceSerif4-Regular.ttf"),
+	include_bytes!("../../fonts/source-serif-4/SourceSerif4-It.ttf"),
+	include_bytes!("../../fonts/source-serif-4/SourceSerif4-Semibold.ttf"),
+	include_bytes!("../../fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf"),
+	include_bytes!("../../fonts/ibm-plex-mono/IBMPlexMono-Medium.ttf"),
 ];
 
 pub(super) fn register(cx: &App) -> Result<(), String> {
@@ -42,7 +50,7 @@ mod tests {
 	fn every_family_the_looks_name_is_bundled() {
 		let mut cx = headless::context();
 		let names = cx.update(|cx| cx.text_system().all_font_names());
-		for family in ["Mona Sans", "Mona Sans Display", "Monaspace Neon", "IBM Plex Sans", "Lilex", "Literata"] {
+		for family in ["Mona Sans", "Mona Sans Display", "Monaspace Neon", "IBM Plex Sans", "Lilex", "Literata", "Instrument Sans", "Source Serif 4", "IBM Plex Mono"] {
 			assert!(names.iter().any(|name| name == family), "{family} is not registered: {names:?}");
 		}
 	}

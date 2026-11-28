@@ -12,6 +12,8 @@ use crate::motion::{self, Travel};
 
 /// The space between two segments.
 const APART: f32 = 2.;
+/// The most a lesson's steps meter takes in a row.
+pub(crate) const STEPS_MOST: f32 = 96.;
 
 /// A topic's status on a meter: strong in its space's colour, shaky in it at 60 %, weak in the
 /// wrong colour at 70 %, not tested on the track.

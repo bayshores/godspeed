@@ -16,9 +16,10 @@ pub(crate) enum Role {
 	/// Home's largest words, in the display face; `narrow` on a narrow page.
 	Mark { narrow: bool },
 	Strong,
-	/// Counts and times, in the mono face.
+	Sub,
+	/// Counts and times, in the numbers' face.
 	Count,
-	/// The large number of a time left, in the mono face.
+	/// The large number of a time left, in the numbers' face.
 	CountLead,
 }
 
@@ -32,6 +33,7 @@ impl Role {
 			Role::Mark { narrow: false } => tokens.type_.mark,
 			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
 			Role::Strong => tokens.type_.strong,
+			Role::Sub => tokens.type_.sub,
 			Role::Count => tokens.type_.count,
 			Role::CountLead => tokens.type_.count_lead,
 		}
@@ -40,8 +42,8 @@ impl Role {
 	fn face(self, tokens: &Tokens) -> &'static str {
 		match self {
 			Role::Mark { .. } => tokens.fonts.display,
-			Role::Count | Role::CountLead => tokens.fonts.mono,
-			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Strong => tokens.fonts.ui,
+			Role::Count | Role::CountLead => tokens.fonts.numbers,
+			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Strong | Role::Sub => tokens.fonts.ui,
 		}
 	}
 }

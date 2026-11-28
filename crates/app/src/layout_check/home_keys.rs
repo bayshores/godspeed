@@ -1,12 +1,12 @@
-//! Home's keys, pressed as a learner would: "Study" with and without a topic, a week block's
-//! "Mark done" and "Undo" with the tick held in memory, a block's card and its keys, Tool's lead
-//! turned to a block and ticked there, and the stay-and-watch key that opens Activity while the
-//! scripted teacher works.
+//! Home's keys, pressed as a learner would: "Study" with and without a topic, and Command's palette
+//! with its Study row; a week block's "Mark done" and "Undo" with the tick held in memory, a block's
+//! card and its keys, Tool's lead and Command's detail turned to a thing and ticked there, and the
+//! stay-and-watch key that opens Activity while the scripted teacher works.
 
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext};
 use gs_base::clock;
 
 use super::{click_and_settle, open, settle, views};
@@ -36,7 +36,7 @@ fn is_done_today(deadlines: &Deadlines, id: &str) -> (bool, bool) {
 
 #[test]
 fn study_with_nothing_typed_stays_and_with_a_topic_opens_the_lesson() {
-	for kind in LookKind::ALL {
+	for kind in [LookKind::Quiet, LookKind::Tool] {
 		let (mut cx, window, frame) = open(kind, 1100., |_| views::with_data(clock::now_ms()), Place::Home);
 		click_and_settle(&mut cx, window, ctl("home", "study"));
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Study with nothing typed left Home in {}", kind.name());
@@ -106,8 +106,15 @@ fn an_outlines_answer_takes_it_off_the_week() {
 #[test]
 fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	for kind in LookKind::ALL {
-		let (mut cx, window, frame) = open(kind, 1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
-		click_and_settle(&mut cx, window, ctl("home", "ask"));
+		// Command asks from a missing deadline's detail, where the foot bar holds "Ask Quigley".
+		let (mut cx, window, frame) = if kind == LookKind::Command { open(kind, 1500., |_| views::with_data(clock::now_ms()), Place::Home) } else { open(kind, 1500., |_| views::no_deadlines(clock::now_ms()), Place::Home) };
+		if kind == LookKind::Command {
+			let outline = deadlines(&mut cx, &frame).outlines[0].key.clone();
+			click_and_settle(&mut cx, window, ctl("home", &format!("due-{outline}")));
+			click_and_settle(&mut cx, window, ctl("home", "lead-ask"));
+		} else {
+			click_and_settle(&mut cx, window, ctl("home", "ask"));
+		}
 		assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity in {}", kind.name());
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
 		cx.background_executor.advance_clock(Duration::from_millis(2500));
@@ -144,4 +151,49 @@ fn an_outline_turns_tools_lead_to_its_question() {
 	headless::picture(&mut cx, window, "home-lead-outline-tool");
 	click_and_settle(&mut cx, window, ctl("home", "lead-answer"));
 	assert!(deadlines(&mut cx, &frame).outlines.is_empty(), "the outline's answer on the lead left it on the week");
+}
+
+fn palette_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(crate::kit::reg("palette")).is_some()).unwrap()
+}
+
+/// Command's command bar opens the palette, Esc closes it where it stands, and a topic typed and
+/// Enter run its Study row, which opens the lesson.
+#[test]
+fn commands_study_row_opens_the_lesson_and_esc_closes_the_palette() {
+	let (mut cx, window, frame) = open(LookKind::Command, 1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	click_and_settle(&mut cx, window, ctl("bar", "command"));
+	assert!(palette_open(&mut cx, window), "the command bar did not open the palette");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!palette_open(&mut cx, window), "Esc did not close the palette");
+	click_and_settle(&mut cx, window, ctl("bar", "command"));
+	cx.update_window(window, |_, window, cx| window.input("Bayes' rule", cx)).unwrap();
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "palette-typed-command");
+	let first = cx.update_window(window, |_, window, _| window.try_find(ctl("palette", "study")).map(|row| row.bounds().top())).unwrap();
+	let next = cx.update_window(window, |_, window, _| window.try_find(ctl("palette", "topic-t_bayes")).map(|row| row.bounds().top())).unwrap();
+	assert!(first.zip(next).is_some_and(|(first, next)| first < next), "the Study row is not first: {first:?}, then {next:?}");
+	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson, "Enter on the Study row did not open the lesson");
+	assert!(!palette_open(&mut cx, window), "the palette stayed open after its row ran");
+}
+
+/// A deadline's row turns Command's detail to it, the foot bar's "Mark done" ticks it and its main
+/// key turns to "Undo", which puts it back; a topic's row turns the detail to the topic.
+#[test]
+fn a_row_turns_commands_detail_and_the_foot_bar_ticks_it() {
+	let (mut cx, window, frame) = open(LookKind::Command, 1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	click_and_settle(&mut cx, window, ctl("home", "due-dl_quiz"));
+	click_and_settle(&mut cx, window, ctl("home", "lead-done"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_quiz"), (true, false), "the foot bar's Mark done did not tick Quiz 3");
+	headless::picture(&mut cx, window, "home-detail-done-command");
+	click_and_settle(&mut cx, window, ctl("home", "lead-undo"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_quiz"), (false, true), "the foot bar's Undo did not put Quiz 3 back");
+	super::reach::scroll_to(&mut cx, window, &ctl("home", "work-on-0"));
+	click_and_settle(&mut cx, window, ctl("home", "work-on-0"));
+	let shown = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:home:lead-strength".into())).is_some()).unwrap();
+	assert!(shown, "the topic's row did not turn the detail to its strength");
+	headless::picture(&mut cx, window, "home-detail-topic-command");
 }

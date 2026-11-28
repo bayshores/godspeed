@@ -2,6 +2,7 @@
 //! hands it the parts it arranges.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
 
@@ -88,6 +89,9 @@ pub(crate) struct FrameParts {
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
+	/// Home's model while Home is the place, or on every page where the look's frame draws Home's
+	/// things there.
+	pub(crate) home: Option<Rc<HomeModel>>,
 	/// The teacher's name, for its key and Activity.
 	pub(crate) teacher: SharedString,
 	pub(crate) activity: ActivityState,
@@ -108,6 +112,11 @@ pub(crate) trait Compose: Sync {
 	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement;
 	/// Activity's head has a close key where no "Hide" shows; else only the teacher's key closes it.
 	fn activity_closes(&self) -> bool;
+	/// The look's frame draws Home's lessons, deadlines and topics on every page, so the frame works
+	/// out Home's model on every page and not only on Home.
+	fn home_everywhere(&self) -> bool {
+		false
+	}
 	/// Where the Mac's window buttons sit, from the window's top left.
 	#[cfg(target_os = "macos")]
 	fn traffic_lights(&self) -> gpui_kit::Point<Pixels>;

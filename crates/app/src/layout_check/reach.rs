@@ -1,7 +1,8 @@
 //! Getting around, clicked as a learner would: rule 7, every place of the trial reached from a
 //! control on screen, in each look with its navigation docked and with it slid in over a narrow
-//! page; the narrow navigation and its dim; Tool's tree, which opens and folds a space and is put
-//! away by its key; and Activity, which only the learner's keys open and close.
+//! page, and in Command through its place tiles and through its palette; the narrow navigation and
+//! its dim; Tool's tree, which opens and folds a space and is put away by its key; and Activity,
+//! which only the learner's keys open and close.
 
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ fn steps(kind: LookKind) -> Vec<(Vec<ElementId>, Place)> {
 	match kind {
 		LookKind::Quiet => quiet_steps(),
 		LookKind::Tool => tool_steps(),
+		LookKind::Command => command_steps(),
 	}
 }
 
@@ -72,6 +74,53 @@ fn tool_steps() -> Vec<(Vec<ElementId>, Place)> {
 	]
 }
 
+/// Command's places through its tiles, the page head, the foot bar and Home's own controls.
+fn command_steps() -> Vec<(Vec<ElementId>, Place)> {
+	let space = |id: &str, page| Place::Space { id: id.into(), page };
+	let home = |control: &str| vec![ctl("bar", "home"), ctl("home", control)];
+	vec![
+		(vec![ctl("bar", "ask")], Place::Ask),
+		(home("lead-main"), Place::Lesson),
+		(home("lead-title"), space("spc_prob", SpacePage::Deadlines)),
+		(home("unfinished-0"), Place::Lesson),
+		// Linear algebra's tile holds "Try again" at its middle, where a click lands.
+		(home("space-spc_span"), space("spc_span", SpacePage::Progress)),
+		(home("space-spc_prob-files"), space("spc_prob", SpacePage::Files)),
+		(vec![ctl("bar", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
+		(vec![ctl("bar", "space-spc_span")], space("spc_span", SpacePage::Progress)),
+		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
+		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
+		(vec![ctl("head", "tab-graph")], space("spc_span", SpacePage::Graph)),
+		(vec![ctl("head", "tab-progress")], space("spc_span", SpacePage::Progress)),
+		(vec![ctl("head", "edit-space")], Place::Outside("Edit space")),
+		(vec![ctl("bar", "plus"), ctl("menu", "plus-no-space")], Place::Outside("Lessons with no space")),
+		(vec![ctl("bar", "plus"), ctl("menu", "plus-add-space")], Place::Outside("New space")),
+		(vec![ctl("bar", "settings")], Place::Outside("Settings")),
+		(vec![ctl("bar", "home"), ctl("foot", "deadline")], space("spc_span", SpacePage::Deadlines)),
+		(vec![ctl("bar", "home"), ctl("foot", "actions")], Place::Outside("Actions")),
+		(vec![ctl("bar", "home"), ctl("home", "lead-main"), ctl("head", "back")], Place::Home),
+	]
+}
+
+/// Command's places through its palette, each opened from the command bar.
+fn palette_steps() -> Vec<(Vec<ElementId>, Place)> {
+	let row = |thing: &str| vec![ctl("bar", "command"), ctl("palette", thing)];
+	vec![
+		(row("place-ask"), Place::Ask),
+		(row("place-home"), Place::Home),
+		(row("suggested-main"), Place::Lesson),
+		(row("space-spc_span"), Place::Space { id: "spc_span".into(), page: SpacePage::Progress }),
+		(row("lesson-0"), Place::Lesson),
+		(row("action-add-deadline"), Place::Space { id: "spc_prob".into(), page: SpacePage::Deadlines }),
+		(row("action-add-space"), Place::Outside("New space")),
+		(row("action-add-files"), Place::Space { id: "spc_prob".into(), page: SpacePage::Files }),
+		(row("action-open-ask"), Place::Ask),
+		(row("action-keyboard-shortcuts"), Place::Outside("Keyboard shortcuts")),
+		(row("action-settings"), Place::Outside("Settings")),
+		(row("actions"), Place::Outside("Actions")),
+	]
+}
+
 fn is_navigations(control: &ElementId) -> bool {
 	matches!(control, ElementId::Name(name) if name.starts_with("ctl:nav:"))
 }
@@ -79,7 +128,7 @@ fn is_navigations(control: &ElementId) -> bool {
 /// Scrolls the region `control` is in to its end where the control is not wholly in sight, as a
 /// learner scrolls a long page. A click lands on a control's middle, which a half-shown control may
 /// not show.
-fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
+pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	cx.update_window(window, |_, window, cx| {
 		let Some(found) = window.try_find(control.clone()) else { return };
 		let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return };
@@ -91,22 +140,32 @@ fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &Ele
 	.unwrap();
 }
 
-/// The key that slides the navigation in over a narrow page.
-fn slide_key(kind: LookKind) -> ElementId {
+/// The key that slides the navigation in over a narrow page; Command has no navigation to slide.
+fn slide_key(kind: LookKind) -> Option<ElementId> {
 	match kind {
-		LookKind::Quiet => ctl("head", "sidebar"),
-		LookKind::Tool => ctl("title", "spaces"),
+		LookKind::Quiet => Some(ctl("head", "sidebar")),
+		LookKind::Tool => Some(ctl("title", "spaces")),
+		LookKind::Command => None,
 	}
+}
+
+/// The control that goes to Ask.
+fn ask_key(kind: LookKind) -> ElementId {
+	if kind == LookKind::Command { ctl("bar", "ask") } else { ctl("nav", "ask") }
 }
 
 /// Walks every step of `kind` in a window `width` wide. Where the navigation is hidden, its key
 /// slides it in before each of its rows is clicked.
 fn walk(kind: LookKind, width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
+	walk_steps(kind, width, narrow, steps(kind))
+}
+
+fn walk_steps(kind: LookKind, width: f32, narrow: bool, steps: Vec<(Vec<ElementId>, Place)>) -> (HeadlessAppContext, AnyWindowHandle) {
 	let (mut cx, window, frame) = open(kind, width, |_| views::with_data(clock::now_ms()), Place::Home);
-	for (clicks, place) in steps(kind) {
+	for (clicks, place) in steps {
 		for control in &clicks {
-			if narrow && is_navigations(control) {
-				click_and_settle(&mut cx, window, slide_key(kind));
+			if let Some(slide) = slide_key(kind).filter(|_| narrow && is_navigations(control)) {
+				click_and_settle(&mut cx, window, slide);
 			}
 			scroll_to(&mut cx, window, control);
 			click_and_settle(&mut cx, window, control.clone());
@@ -138,6 +197,28 @@ fn every_place_is_reachable_through_tools_narrow_tree() {
 	walk(LookKind::Tool, 720., true);
 }
 
+#[test]
+fn every_place_is_reachable_through_commands_tiles() {
+	walk(LookKind::Command, 1100., false);
+}
+
+#[test]
+fn every_place_is_reachable_through_commands_narrow_bar() {
+	walk(LookKind::Command, 720., true);
+}
+
+#[test]
+fn every_place_is_reachable_through_commands_palette() {
+	let (mut cx, window) = walk_steps(LookKind::Command, 1500., false, palette_steps());
+	click_and_settle(&mut cx, window, ctl("bar", "command"));
+	headless::picture(&mut cx, window, "palette-command");
+}
+
+#[test]
+fn every_place_is_reachable_through_commands_palette_at_a_narrow_window() {
+	walk_steps(LookKind::Command, 720., true, palette_steps());
+}
+
 fn nav_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
 	cx.update_window(window, |_, window, _| window.elements().iter().any(|element| element.path().last() == Some(&ElementId::Name("reg:nav".into())))).unwrap()
 }
@@ -145,8 +226,9 @@ fn nav_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
 #[test]
 fn the_narrow_navigation_slides_in_over_a_dim_that_slides_it_away() {
 	for kind in LookKind::ALL {
+		let Some(slide) = slide_key(kind) else { continue };
 		let (mut cx, window, _frame) = open(kind, 720., |_| views::with_data(clock::now_ms()), Place::Home);
-		click_and_settle(&mut cx, window, slide_key(kind));
+		click_and_settle(&mut cx, window, slide);
 		let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
 		let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
 		// The navigation covers the page on purpose, so only the rules that hold over it are read.
@@ -183,7 +265,18 @@ fn tools_tree_opens_and_folds_a_space_and_its_key_puts_it_away() {
 #[test]
 fn activity_stays_open_until_the_learner_closes_it() {
 	let tool_teacher = teacher_key(LookKind::Tool, 1500.);
-	let ways = [(LookKind::Quiet, 1500., ctl("activity", "close")), (LookKind::Quiet, 1100., ctl("activity", "hide")), (LookKind::Quiet, 720., ctl("activity", "hide")), (LookKind::Tool, 1500., tool_teacher), (LookKind::Tool, 1100., ctl("activity", "hide")), (LookKind::Tool, 720., ctl("activity", "hide"))];
+	let (hide, close) = (ctl("activity", "hide"), ctl("activity", "close"));
+	let ways = [
+		(LookKind::Quiet, 1500., close.clone()),
+		(LookKind::Quiet, 1100., hide.clone()),
+		(LookKind::Quiet, 720., hide.clone()),
+		(LookKind::Tool, 1500., tool_teacher),
+		(LookKind::Tool, 1100., hide.clone()),
+		(LookKind::Tool, 720., hide.clone()),
+		(LookKind::Command, 1500., close),
+		(LookKind::Command, 1100., hide.clone()),
+		(LookKind::Command, 720., hide),
+	];
 	for (kind, width, close) in ways {
 		let (mut cx, window, frame) = open(kind, width, |_| views::with_data(clock::now_ms()), Place::Home);
 		let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
@@ -191,8 +284,8 @@ fn activity_stays_open_until_the_learner_closes_it() {
 		assert!(open(&mut cx), "the teacher's key did not open Activity in {} at {width}", kind.name());
 		// Where the navigation is not docked beside an open Activity, its key slides it in.
 		let docked = width >= if kind == LookKind::Tool { 1180. } else { 800. };
-		let mut others = if docked { Vec::new() } else { vec![slide_key(kind)] };
-		others.extend([ctl("nav", "ask"), ctl("trial", "look:Tool"), ctl("trial", "look:Quiet"), ctl("trial", &format!("look:{}", kind.name()))]);
+		let mut others: Vec<ElementId> = slide_key(kind).filter(|_| !docked).into_iter().collect();
+		others.extend([ask_key(kind), ctl("trial", "look:Tool"), ctl("trial", "look:Quiet"), ctl("trial", &format!("look:{}", kind.name()))]);
 		for control in others {
 			click_and_settle(&mut cx, window, control);
 		}

@@ -57,6 +57,8 @@ impl WeekItem {
 pub(crate) struct WeekColumn {
 	/// "Mon", or "Later".
 	pub(crate) short: String,
+	/// "Monday", or "Later".
+	pub(crate) long: &'static str,
 	/// The day of the month beside the short name ("Mon 23"); none for Later.
 	pub(crate) date: Option<u32>,
 	pub(crate) today: bool,
@@ -85,10 +87,11 @@ fn by_time(mut items: Vec<WeekItem>) -> Vec<WeekItem> {
 	items
 }
 
-/// The day of `day`, YYYY-MM-DD, as a column names it: "Mon" and 16.
-fn short_day(day: &str) -> (String, u32) {
+/// The day of `day`, YYYY-MM-DD, as a column names it: "Monday", "Mon" and 16.
+fn day_names(day: &str) -> (&'static str, String, u32) {
 	let noon = gs_base::time::parse_date(&format!("{day}T12:00")).unwrap_or_default();
-	(weekday(noon)[..3].to_owned(), gs_base::time::local(noon).day().unsigned_abs().into())
+	let long = weekday(noon);
+	(long, long[..3].to_owned(), gs_base::time::local(noon).day().unsigned_abs().into())
 }
 
 /// Today and the six days after it, then Later when anything is due after the week. Today's column
@@ -104,23 +107,39 @@ pub(crate) fn week_columns(lists: &HomeLists, outlines: &[Outline], now_ms: i64)
 	let mut columns: Vec<WeekColumn> = (0..7)
 		.map(|ahead| {
 			let day = add_days(&today, ahead);
-			let (short, date) = short_day(&day);
+			let (long, short, date) = day_names(&day);
 			let expected = soon.iter().filter(|o| o.day == day).map(|o| outline(o, false));
 			if ahead > 0 {
 				let items = by_time(expected.chain(due_on(&day).into_iter().map(|d| item(d, now_ms, false, false, false))).collect());
-				return WeekColumn { short, date: Some(date), today: false, items };
+				return WeekColumn { short, long, date: Some(date), today: false, items };
 			}
 			let late = by_due.iter().filter(|d| d.due_ms.is_some_and(|due| due <= now_ms)).map(|d| item(d, now_ms, true, false, false));
 			let still = by_time(expected.chain(due_on(&day).into_iter().filter(|d| d.due_ms.is_some_and(|due| due > now_ms)).map(|d| item(d, now_ms, false, false, false))).collect());
 			let done = lists.done.iter().map(|d| item(d, now_ms, false, true, false));
-			WeekColumn { short, date: Some(date), today: true, items: late.chain(still).chain(done).collect() }
+			WeekColumn { short, long, date: Some(date), today: true, items: late.chain(still).chain(done).collect() }
 		})
 		.collect();
 	let later = by_time(after.iter().map(|o| outline(o, true)).chain(lists.later.iter().map(|d| item(d, now_ms, false, false, true))).collect());
 	if !later.is_empty() {
-		columns.push(WeekColumn { short: "Later".to_owned(), date: None, today: false, items: later });
+		columns.push(WeekColumn { short: "Later".to_owned(), long: "Later", date: None, today: false, items: later });
 	}
 	columns
+}
+
+/// The week's things in groups by day, each under the words that head it: "Late" for what is past
+/// due, "Today", "Tomorrow", the day's name after that, and "Later". A group with nothing is left out.
+pub(crate) fn day_groups(columns: &[WeekColumn]) -> Vec<(&'static str, Vec<&WeekItem>)> {
+	let mut groups = Vec::new();
+	for (ahead, column) in columns.iter().enumerate() {
+		if column.today {
+			let (late, today): (Vec<&WeekItem>, Vec<&WeekItem>) = column.items.iter().partition(|item| item.late);
+			groups.extend([("Late", late), ("Today", today)]);
+		} else {
+			groups.push((if ahead == 1 && column.date.is_some() { "Tomorrow" } else { column.long }, column.items.iter().collect()));
+		}
+	}
+	groups.retain(|(_, items)| !items.is_empty());
+	groups
 }
 
 /// A column's things as shown folded, and the rest its "+N" key unfolds.
@@ -230,6 +249,15 @@ mod tests {
 		let day = |n: u32| d(&format!("hw{n}"), "2026-11-19", Some(&format!("0{n}:00")));
 		let items = &week(&[day(1), day(2), day(3), day(4)], &[], &[gap("g", "2026-11-19")])[3].items;
 		assert_eq!(cut_column(items).1.iter().map(|i| i.name.to_string()).collect::<Vec<_>>(), ["hw4", "HW7?"]);
+	}
+
+	#[test]
+	fn the_days_are_grouped_late_today_tomorrow_by_name_and_later() {
+		let open = [d("lastweek", "2026-11-12", None), d("tonight", "2026-11-16", Some("21:00")), d("tue", "2026-11-17", None), d("thu", "2026-11-19", None), d("final", "2026-12-08", None)];
+		let columns = week(&open, &[d("ticked", "2026-11-20", None)], &[]);
+		let groups: Vec<(&str, Vec<String>)> = day_groups(&columns).into_iter().map(|(head, items)| (head, items.iter().map(|item| item.name.to_string()).collect())).collect();
+		let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+		assert_eq!(groups, [("Late", names(&["lastweek"])), ("Today", names(&["tonight", "ticked"])), ("Tomorrow", names(&["tue"])), ("Thursday", names(&["thu"])), ("Later", names(&["final"]))]);
 	}
 
 	#[test]

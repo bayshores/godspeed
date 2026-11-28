@@ -12,6 +12,7 @@ pub(crate) mod error_line;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keys;
+pub(crate) mod lead_keys;
 pub(crate) mod marks;
 pub(crate) mod meters;
 pub(crate) mod not_in_trial;

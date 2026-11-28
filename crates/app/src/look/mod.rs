@@ -1,6 +1,7 @@
 //! What a look is, in code: its tokens and its `Compose`. One look is on at a time, kept in a
 //! global that every view reads while it renders, so switching it redraws the window in place.
 
+mod command;
 pub(crate) mod compose;
 mod fonts;
 pub(crate) mod moves;
@@ -19,15 +20,17 @@ use self::tokens::Tokens;
 pub(crate) enum LookKind {
 	Quiet,
 	Tool,
+	Command,
 }
 
 impl LookKind {
-	pub(crate) const ALL: [LookKind; 2] = [LookKind::Quiet, LookKind::Tool];
+	pub(crate) const ALL: [LookKind; 3] = [LookKind::Quiet, LookKind::Tool, LookKind::Command];
 
 	pub(crate) fn name(self) -> &'static str {
 		match self {
 			LookKind::Quiet => "Quiet",
 			LookKind::Tool => "Tool",
+			LookKind::Command => "Command",
 		}
 	}
 
@@ -35,6 +38,7 @@ impl LookKind {
 		match self {
 			LookKind::Quiet => &quiet::Quiet,
 			LookKind::Tool => &tool::Tool,
+			LookKind::Command => &command::Command,
 		}
 	}
 
@@ -42,6 +46,7 @@ impl LookKind {
 		match self {
 			LookKind::Quiet => quiet::tokens(),
 			LookKind::Tool => tool::tokens(),
+			LookKind::Command => command::tokens(),
 		}
 	}
 
@@ -49,6 +54,7 @@ impl LookKind {
 		match self {
 			LookKind::Quiet => quiet::moves(),
 			LookKind::Tool => tool::moves(),
+			LookKind::Command => command::moves(),
 		}
 	}
 }

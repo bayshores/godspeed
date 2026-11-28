@@ -93,9 +93,9 @@ pub(crate) struct DeadlineProgress {
 }
 
 impl DeadlineProgress {
-	/// Its topics' statuses, weakest first.
-	pub(crate) fn statuses(&self) -> Vec<TopicStatus> {
-		self.topics.iter().map(|topic| topic_status(topic["rate"].as_f64())).collect()
+	/// Its topics' statuses and names, weakest first.
+	pub(crate) fn named_topics(&self) -> Vec<(TopicStatus, SharedString)> {
+		self.topics.iter().map(|topic| (topic_status(topic["rate"].as_f64()), topic["name"].as_str().unwrap_or_default().to_owned().into())).collect()
 	}
 }
 

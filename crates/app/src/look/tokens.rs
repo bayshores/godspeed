@@ -67,8 +67,10 @@ pub(crate) struct TextTiers {
 }
 
 pub(crate) struct Status {
-	/// A wrong answer, an error, and in these looks a late deadline.
+	/// A wrong answer and an error.
 	pub(crate) wrong: Hsla,
+	/// A late deadline: the wrong colour in some looks, a colour of its own in others.
+	pub(crate) late: Hsla,
 	/// A right answer, and a deadline done.
 	pub(crate) right: Hsla,
 }
@@ -84,6 +86,8 @@ pub(crate) struct Fonts {
 	pub(crate) display: &'static str,
 	pub(crate) reading: &'static str,
 	pub(crate) mono: &'static str,
+	/// The face of counts, times and the large number of a time left.
+	pub(crate) numbers: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -110,9 +114,11 @@ pub(crate) struct TypeScale {
 	pub(crate) mark_narrow: TypeRole,
 	/// Words that say where you are or name the teacher, a step heavier than `ui`.
 	pub(crate) strong: TypeRole,
-	/// Counts and times in rows, in the mono face.
+	/// A sub-head between `section` and `ui`: the words around a large number, a tile's name.
+	pub(crate) sub: TypeRole,
+	/// Counts and times in rows, in the numbers' face.
 	pub(crate) count: TypeRole,
-	/// The large number of a time left, in the mono face.
+	/// The large number of a time left, in the numbers' face.
 	pub(crate) count_lead: TypeRole,
 }
 

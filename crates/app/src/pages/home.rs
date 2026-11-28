@@ -11,6 +11,7 @@ use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Next, next};
 use crate::derive::home::{CardWords, date_words, home_lists, next_card, no_deadlines_line};
+use crate::derive::nearest::nearest;
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::{Studied, studied};
 use crate::derive::week::{WeekColumn, week_columns};
@@ -153,6 +154,8 @@ pub(crate) struct HomeModel {
 	/// The days studied, once every read they count is in.
 	pub(crate) studied: Option<Studied>,
 	pub(crate) opened: Moment,
+	/// The time the page counts from.
+	pub(crate) now_ms: i64,
 }
 
 #[derive(Clone)]
@@ -181,7 +184,11 @@ pub(crate) enum Card {
 	Deadline {
 		id: SharedString,
 		space_id: SharedString,
+		/// "exam", "homework", "quiz", "project", "interview".
+		kind: SharedString,
 		words: CardWords,
+		/// How ready the learner is for it, 0 to 1, where the record says.
+		ready: Option<f32>,
 		/// Its topics' statuses, weakest first, or its problems.
 		meter: Meter,
 		done: bool,
@@ -201,7 +208,8 @@ pub(crate) enum Card {
 
 #[derive(Clone)]
 pub(crate) enum Meter {
-	Topics(Vec<TopicStatus>),
+	/// Its topics' statuses and names, weakest first.
+	Topics(Vec<(TopicStatus, SharedString)>),
 	Problems(Count),
 	None,
 }
@@ -217,6 +225,8 @@ pub(crate) struct SpaceRow {
 	/// Its topics as a share of the most any open space has, 0 to 1.
 	pub(crate) share: f32,
 	pub(crate) next_up: Option<SharedString>,
+	/// Its nearest open deadline and its time left, "Midterm 2, in 2 days".
+	pub(crate) next_deadline: Option<String>,
 	/// "2 new files since Monday".
 	pub(crate) new_files: Option<String>,
 	pub(crate) no_files: bool,
@@ -254,6 +264,7 @@ impl HomeModel {
 			date: date_words(now_ms, false).into(),
 			studied: studied_of(data, &open, now_ms),
 			opened: state.opened,
+			now_ms,
 			open: refs,
 			frame,
 			page,
@@ -290,10 +301,11 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 		let found = progress.get(&*deadline.id).copied();
 		let meter = match found {
 			Some(p) if p.problems.is_some() => p.problems.map_or(Meter::None, Meter::Problems),
-			Some(p) if !p.topics.is_empty() => Meter::Topics(p.statuses()),
+			Some(p) if !p.topics.is_empty() => Meter::Topics(p.named_topics()),
 			_ => Meter::None,
 		};
-		let card = Card::Deadline { id: deadline.id.clone(), space_id: deadline.space_id.clone(), words: next_card(deadline, done, found, now_ms), meter, done };
+		let ready = found.and_then(|p| p.ready).map(|ready| ready as f32);
+		let card = Card::Deadline { id: deadline.id.clone(), space_id: deadline.space_id.clone(), kind: deadline.kind.clone(), words: next_card(deadline, done, found, now_ms), ready, meter, done };
 		cards.insert(deadline.id.clone(), card);
 	}
 	for outline in &lists.outlines {
@@ -304,6 +316,8 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 }
 
 fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
+	let spaces: Vec<Space> = open.iter().map(|space| (*space).clone()).collect();
+	let soonest = data.deadlines.ready().map(|lists| nearest(&lists.open, &spaces, now_ms)).unwrap_or_default();
 	let total = |progress: &SpaceProgress| status_segments(progress).iter().map(|(_, count)| *count).sum::<u32>();
 	let most = open.iter().filter_map(|space| data.progress.get(&space.id).and_then(Read::ready)).map(total).max().unwrap_or(0).max(1);
 	open.iter()
@@ -318,6 +332,7 @@ fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
 				segments: progress.map(status_segments).unwrap_or_default(),
 				share: progress.map_or(0., |progress| total(progress) as f32 / most as f32),
 				next_up: progress.and_then(|progress| progress.next_up.clone()),
+				next_deadline: soonest.iter().find(|near| near.space_id == space.id).map(|near| format!("{}, {}", near.name, near.long)),
 				new_files: new_files_line(&space.found, now_ms),
 				no_files: progress.is_some_and(|progress| progress.files == 0),
 				failed: matches!(read, Some(Read::Failed(_))),

@@ -97,7 +97,7 @@ fn space_row(parts: &FrameParts, space: &Space, open: f32, here: bool, window: &
 	let chevron = Key::new(ctl("nav", &format!("chevron-{}", space.id)), KeyKind::Flat).size(px(20.)).justify_center().child(chevron).on_click(toggle);
 	let (role, tone) = if here { (Role::Strong, tokens.text.one) } else { (Role::Ui, tokens.text.two) };
 	let near = parts.nearest.iter().find(|near| near.space_id == space.id && near.this_week);
-	let when = near.map(|near| Words::new(near.short.clone(), Role::Count, if near.late { tokens.status.wrong } else { tokens.text.three }).named("nav", &format!("{thing}-when")));
+	let when = near.map(|near| Words::new(near.short.clone(), Role::Count, if near.late { tokens.status.late } else { tokens.text.three }).named("nav", &format!("{thing}-when")));
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	row(&thing, false, cx)
 		.pl(px(2.))

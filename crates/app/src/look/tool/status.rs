@@ -70,7 +70,7 @@ fn teacher_item(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
 fn deadline_item(parts: &FrameParts, near: &Nearest, narrow: bool, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let time = if narrow { near.short.clone() } else { near.long.clone() };
-	let tone = if near.late { tokens.status.wrong } else { tokens.text.three };
+	let tone = if near.late { tokens.status.late } else { tokens.text.three };
 	let page = Place::Space { id: near.space_id.clone(), page: SpacePage::Deadlines };
 	Key::new(ctl("status", "deadline"), KeyKind::Flat)
 		.h(px(ITEM))

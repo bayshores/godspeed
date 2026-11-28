@@ -111,7 +111,7 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 	};
 	let tint = starter.colour.map_or(tokens.text.three, |colour| tokens.spaces[colour].fill);
 	let label = Words::new(starter.label.clone(), Role::Body, tokens.text.one).named("home", thing).cut();
-	let when = if starter.late { tokens.status.wrong } else { tokens.text.three };
+	let when = if starter.late { tokens.status.late } else { tokens.text.three };
 	let height = tokens.size.starter_row;
 	let detail = countdown("home", &format!("{thing}-when"), starter.detail.clone().into(), (Role::Body, when), window, cx);
 	Key::new(ctl("home", thing), KeyKind::Flat)

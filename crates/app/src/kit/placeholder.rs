@@ -78,7 +78,7 @@ fn landed<E: Styled + IntoElement>(part: &str, content: E, window: &mut Window, 
 }
 
 /// Reads again every read that failed.
-fn retry(frame: &Entity<Frame>) -> impl Fn(&mut Window, &mut App) + 'static {
+pub(crate) fn retry(frame: &Entity<Frame>) -> impl Fn(&mut Window, &mut App) + 'static {
 	let frame = frame.clone();
 	move |_, cx| {
 		let feed = frame.read(cx).feed().clone();

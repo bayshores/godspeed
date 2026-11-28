@@ -186,7 +186,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, pick: &Pick, (detail, 
 	// The square and the key over it sit in a box one block high, so they keep to the name's first line.
 	let slot = |mark: AnyElement| div().h(height).flex_none().flex().items_center().child(mark).into_any_element();
 	let mark = slot(div().relative().size(px(12.)).flex_none().flex().items_center().justify_center().child(square(colour, cx).size(px(6.)).opacity(1. - check)).child(div().absolute().inset_0().opacity(check).child(Icon::new(IconName::Check).size(px(12.)).text_color(fill))).into_any_element());
-	let late = item.late.then(|| Words::new("Late", Role::Ui, tokens.status.wrong).named("week", &format!("{id}-late")));
+	let late = item.late.then(|| Words::new("Late", Role::Ui, tokens.status.late).named("week", &format!("{id}-late")));
 	// A column's narrow block wraps its name onto a second line before it cuts it; the agenda's has the row's room.
 	let fit = |name: Words| if under { name.clamped(2) } else { name.cut() };
 	let colour_of_name = if outline { tokens.text.two } else { words };

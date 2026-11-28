@@ -27,14 +27,36 @@ pub(crate) enum Travel {
 	Tone,
 }
 
-/// The curve as GPUI Base samples it. Every look's curves are checked to build in a test, so the
-/// straight line here is never what a look gets.
-pub(crate) fn easing(curve: Curve) -> Easing {
-	match curve {
+/// `mv`'s curve as GPUI Base samples it. Every look's curves are checked to build in a test, so
+/// the straight line here is never what a look gets.
+pub(crate) fn easing(mv: Move) -> Easing {
+	match mv.curve {
 		Curve::Bezier(x1, y1, x2, y2) => Easing::cubic_bezier(x1, y1, x2, y2).unwrap_or(Easing::Linear),
 		Curve::Quint => Easing::Custom(Rc::new(ease_out_quint())),
 		Curve::Linear => Easing::Linear,
+		Curve::Spring(spec) => Easing::Custom(Rc::new(spring_curve(spec, mv.length))),
 	}
+}
+
+/// A spring as an easing over `settle`, as the design files write it: with ω = √(k/m),
+/// ζ = c / (2√(km)) and ω_d = ω√(1 − ζ²), 1 − e^(−ζωTt)·(cos(ω_d·T·t) + (ζω/ω_d)·sin(ω_d·T·t)).
+fn spring_raw(spec: SpringSpec, settle: Duration) -> impl Fn(f32) -> f32 {
+	let omega = (spec.stiffness / spec.mass).sqrt();
+	let ratio = spec.damping / (2. * (spec.stiffness * spec.mass).sqrt());
+	let damped = omega * (1. - ratio * ratio).sqrt();
+	let length = settle.as_secs_f32();
+	move |t| {
+		let at = length * t;
+		1. - (-ratio * omega * at).exp() * ((damped * at).cos() + ratio * omega / damped * (damped * at).sin())
+	}
+}
+
+/// The spring with what it still lacks or overshoots at its end spread over its length, so it ends
+/// exactly where it is going: a value at rest is then its target, not a hair past it.
+fn spring_curve(spec: SpringSpec, settle: Duration) -> impl Fn(f32) -> f32 {
+	let raw = spring_raw(spec, settle);
+	let left = 1. - raw(1.);
+	move |t| raw(t) + left * t
 }
 
 /// `mv` as it plays for a value of kind `travel`, with the system's Reduce motion taken into account.
@@ -56,7 +78,7 @@ where
 {
 	let mv = under_reduced_motion(mv, travel, cx);
 	// The reduced form is already chosen, so GPUI Base plays it as given.
-	let policy = Transition::new(mv.length).easing(easing(mv.curve)).reduced_motion(ReducedMotion::Continue);
+	let policy = Transition::new(mv.length).easing(easing(mv)).reduced_motion(ReducedMotion::Continue);
 	transition(id, target, policy, window, cx)
 }
 
@@ -149,10 +171,17 @@ mod tests {
 		for kind in LookKind::ALL {
 			let moves = kind.moves();
 			let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.done.strike, moves.glide, moves.focus, moves.arrive, moves.next.enter];
-			let curves = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.roll.step, moves.fill, moves.slide].into_iter().chain(home).map(|mv| mv.curve);
-			for curve in curves {
-				if let Curve::Bezier(x1, y1, x2, y2) = curve {
-					assert!(Easing::cubic_bezier(x1, y1, x2, y2).is_ok(), "{kind:?} has a curve that does not build: {curve:?}");
+			let frame = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.roll.step, moves.fill, moves.slide, moves.activity.width];
+			for mv in frame.into_iter().chain(home) {
+				match mv.curve {
+					Curve::Bezier(x1, y1, x2, y2) => assert!(Easing::cubic_bezier(x1, y1, x2, y2).is_ok(), "{kind:?} has a curve that does not build: {mv:?}"),
+					// A spring cut off long before it settles would be bent out of its shape to end in place.
+					Curve::Spring(spec) => {
+						let end = spring_raw(spec, mv.length)(1.);
+						assert!((end - 1.).abs() < 0.005, "{kind:?} has a spring that is {end} of its way at its end: {mv:?}");
+						assert!((spring_curve(spec, mv.length)(1.) - 1.).abs() < 1e-6, "{kind:?}'s spring does not end where it goes: {mv:?}");
+					}
+					Curve::Quint | Curve::Linear => {}
 				}
 			}
 		}
