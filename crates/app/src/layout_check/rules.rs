@@ -124,9 +124,10 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 	if Width::of(drawn) != class {
 		breaches.push(format!("rule 5, the page area of {:.1} is {:?}, not {class:?}", f32::from(drawn), Width::of(drawn)));
 	}
-	let composed = format!("reg:scroll:home:{}", class.name());
-	if !found.iter().any(|element| element.name == composed && element.inside(page)) {
-		breaches.push(format!("rule 5, the page was not composed as {composed}"));
+	// A page names the width it was composed for at the end of its region's id.
+	let composed = format!(":{}", class.name());
+	if !found.iter().any(|element| element.is(REGIONS) && element.name.ends_with(&composed) && element.inside(page)) {
+		breaches.push(format!("rule 5, the page was not composed as {}", class.name()));
 	}
 	breaches
 }

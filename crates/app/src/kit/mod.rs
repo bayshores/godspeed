@@ -5,8 +5,13 @@
 //! `txt:<page>:<thing>` (`cut:` for a line the design cuts with an ellipsis) and `reg:<name>`
 //! (`reg:scroll:` for a region that scrolls). `test_support()` adds no layout node.
 
+pub(crate) mod countdown;
+pub(crate) mod error_line;
 pub(crate) mod icons;
 pub(crate) mod keys;
+pub(crate) mod marks;
+pub(crate) mod not_in_trial;
+pub(crate) mod placeholder;
 pub(crate) mod words;
 
 use gpui_kit::ElementId;

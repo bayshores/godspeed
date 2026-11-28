@@ -3,6 +3,7 @@
 
 pub(crate) mod compose;
 mod fonts;
+pub(crate) mod moves;
 mod quiet;
 mod theme;
 pub(crate) mod tokens;
@@ -11,6 +12,7 @@ mod tool;
 use gpui_kit::{App, Global, Window};
 
 use self::compose::Compose;
+use self::moves::Moves;
 use self::tokens::Tokens;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,12 +44,20 @@ impl LookKind {
 			LookKind::Tool => tool::tokens(),
 		}
 	}
+
+	pub(crate) fn moves(self) -> Moves {
+		match self {
+			LookKind::Quiet => quiet::moves(),
+			LookKind::Tool => tool::moves(),
+		}
+	}
 }
 
 /// The look that is on.
 pub(crate) struct Look {
 	pub(crate) kind: LookKind,
 	pub(crate) tokens: Tokens,
+	pub(crate) moves: Moves,
 }
 
 impl Global for Look {}
@@ -76,22 +86,25 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	Ok(())
 }
 
-/// The first look's window buttons, for the window's options.
+/// The first look's window buttons, for the window's options. Only the Mac's windows have them.
+#[cfg(target_os = "macos")]
 pub(crate) fn first_traffic_lights() -> gpui_kit::Point<gpui_kit::Pixels> {
 	LookKind::Quiet.compose().traffic_lights()
 }
 
 /// Puts on `kind`. Every window redraws in it on its next frame; the pages, their text and the
 /// route are not touched.
+#[cfg_attr(not(target_os = "macos"), expect(unused_variables, reason = "the window is moved only on the Mac, where it has window buttons"))]
 pub(crate) fn switch(kind: LookKind, window: &mut Window, cx: &mut App) {
 	put_on(kind, cx);
+	#[cfg(target_os = "macos")]
 	window.set_traffic_light_position(kind.compose().traffic_lights());
 }
 
 fn put_on(kind: LookKind, cx: &mut App) {
 	let tokens = kind.tokens();
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { kind, tokens });
+	cx.set_global(Look { kind, tokens, moves: kind.moves() });
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -110,7 +123,7 @@ mod tests {
 	#[test]
 	fn a_switch_keeps_the_place_and_the_page_and_draws_the_next_frame_in_the_new_look() {
 		let mut cx = headless::context();
-		let (window, frame) = headless::open(&mut cx, size(px(1100.), px(700.)), |window, cx| cx.new(|cx| Frame::fixed(Snapshot::default(), window, cx)));
+		let (window, frame) = headless::open(&mut cx, size(px(1100.), px(700.)), |window, cx| cx.new(|cx| Frame::fixed(Snapshot::waiting(std::time::Instant::now()), window, cx)));
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Lesson, cx)));
 		let lesson = cx.update(|cx| frame.read(cx).lesson().entity_id());
 		let head = cx

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Pixels, Render, Size, Window, WindowBounds, WindowOptions, point, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Hsla, Pixels, Render, Rgba, Size, Window, WindowBounds, WindowOptions, point, px};
 use image::RgbaImage;
 
 use crate::kit::icons::AppAssets;
@@ -51,7 +51,11 @@ pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
 
 /// How many pixels inside `bounds` differ from the picture's top left corner, its background.
 pub(crate) fn ink_in(picture: &Picture, bounds: Bounds<Pixels>) -> usize {
-	let background = picture.image.get_pixel(0, 0);
+	differing(picture, bounds, *picture.image.get_pixel(0, 0), 48)
+}
+
+/// How many pixels inside `bounds` differ from `tone` by more than `by` levels in some channel.
+pub(crate) fn differing(picture: &Picture, bounds: Bounds<Pixels>, tone: image::Rgba<u8>, by: u8) -> usize {
 	let to_pixel = |at: Pixels| (f32::from(at) * picture.scale).round() as u32;
 	let (left, top) = (to_pixel(bounds.left()), to_pixel(bounds.top()));
 	let right = to_pixel(bounds.right()).min(picture.image.width());
@@ -60,7 +64,14 @@ pub(crate) fn ink_in(picture: &Picture, bounds: Bounds<Pixels>) -> usize {
 		.flat_map(|y| (left..right).map(move |x| (x, y)))
 		.filter(|&(x, y)| {
 			let pixel = picture.image.get_pixel(x, y);
-			pixel.0.iter().zip(background.0).any(|(a, b)| a.abs_diff(b) > 48)
+			pixel.0.iter().zip(tone.0).any(|(a, b)| a.abs_diff(b) > by)
 		})
 		.count()
+}
+
+/// `colour` as a picture writes it.
+pub(crate) fn pixel_of(colour: Hsla) -> image::Rgba<u8> {
+	let rgba = Rgba::from(colour);
+	let level = |share: f32| (share * 255.).round() as u8;
+	image::Rgba([level(rgba.r), level(rgba.g), level(rgba.b), 255])
 }

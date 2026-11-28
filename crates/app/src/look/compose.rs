@@ -1,11 +1,11 @@
 //! What cannot be tokens: where a look puts things. Each look implements `Compose`, and the frame
 //! hands it the parts it arranges.
 
-use gpui_kit::{AnyElement, App, Entity, Pixels, Point, SharedString, Size, Window, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
 
 use crate::records::spaces::Space;
 use crate::frame::Frame;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::home::HomeModel;
 
 /// The four widths every look uses, read from the window for the frame and from the page's own
@@ -59,7 +59,11 @@ impl Room {
 pub(crate) enum Head {
 	/// Home's date, in full and short for a narrow page.
 	Home { long: SharedString, short: SharedString },
+	/// A space's pages: its square and name, and a tab for each page.
+	Space { space: Space, page: SpacePage },
 	Lesson { title: SharedString },
+	/// Any other place, by its name.
+	Named { title: SharedString },
 }
 
 /// Everything the frame hands a look to arrange.
@@ -78,7 +82,8 @@ pub(crate) trait Compose: Sync {
 	fn frame(&self, parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement;
 	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement;
 	/// Where the Mac's window buttons sit, from the window's top left.
-	fn traffic_lights(&self) -> Point<Pixels>;
+	#[cfg(target_os = "macos")]
+	fn traffic_lights(&self) -> gpui_kit::Point<Pixels>;
 }
 
 #[cfg(test)]

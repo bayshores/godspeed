@@ -48,6 +48,12 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 	}
 }
 
+/// The spaces and the deadlines could not be read.
+pub(crate) fn failed() -> Snapshot {
+	let why = || "the folder could not be read".to_owned();
+	Snapshot { spaces: Read::Failed(why()), deadlines: Read::Failed(why()), progress: Default::default() }
+}
+
 /// Every record above is one the services could send.
 #[test]
 fn the_records_read_as_home_needs_them() {

@@ -4,12 +4,24 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div};
 
 use crate::look::ActiveLook as _;
+use crate::look::tokens::{Tokens, TypeRole};
 
 /// Which of the look's type roles a line takes.
 #[derive(Clone, Copy)]
 pub(crate) enum Role {
 	Ui,
 	Body,
+	Key,
+}
+
+impl Role {
+	pub(crate) fn of(self, tokens: &Tokens) -> TypeRole {
+		match self {
+			Role::Ui => tokens.type_.ui,
+			Role::Body => tokens.type_.body,
+			Role::Key => tokens.type_.key,
+		}
+	}
 }
 
 #[derive(IntoElement)]
@@ -42,10 +54,7 @@ impl Words {
 impl RenderOnce for Words {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
-		let role = match self.role {
-			Role::Ui => tokens.type_.ui,
-			Role::Body => tokens.type_.body,
-		};
+		let role = self.role.of(tokens);
 		let line = div().font_family(tokens.fonts.ui).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour).whitespace_nowrap();
 		// One line takes its text's own width, so a line too long for its row shows past the row's
 		// edge in the layout check instead of hiding.

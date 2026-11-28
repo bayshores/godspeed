@@ -1,24 +1,32 @@
 //! The window's root: the look's frame around the page of the place you are at, and the trial bar
 //! along the window's foot. The frame holds what a look switch must not touch: the route, the open
-//! sample's feed and the lesson page.
+//! sample's feed, the lesson page and the time the pages count from.
 
 use std::rc::Rc;
+use std::time::Duration;
 
+use gpui_kit::base::apply_system_reduce_motion;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Subscription, Window, container_query, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Subscription, Task, Window, container_query, div, px};
 use gs_base::clock;
 
 use crate::derive::home::date_words;
+use crate::derive::time_left::next_wake;
+use crate::kit::not_in_trial;
 use crate::lesson_bar::LessonBar;
 use crate::lesson_screen::LessonScreen;
 use crate::look::compose::{FrameParts, Head, Room};
 use crate::look::{self, ActiveLook as _, LookKind};
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::home::HomeModel;
+use crate::records::Read;
 use crate::records::feed::Feed;
 #[cfg(test)]
 use crate::records::feed::Snapshot;
+use crate::records::spaces::Space;
 use crate::trial;
 use crate::trial::samples::{Sample, SampleKind};
 
@@ -28,10 +36,17 @@ pub(crate) struct Frame {
 	open: SampleKind,
 	feed: Entity<Feed>,
 	place: Place,
+	/// The place being left and when the change began, while its page fades out and the new one
+	/// comes in.
+	left: Option<(Place, Moment)>,
+	/// The time the pages count from, moved on by the clock whenever some words on screen change.
+	now: i64,
 	lesson: Entity<LessonScreen>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
+	_clock: Task<()>,
+	_activation: Subscription,
 }
 
 impl Frame {
@@ -43,7 +58,7 @@ impl Frame {
 		let topic = lesson.read(cx).topic();
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app, topic, cx));
-		Frame::holding(samples.into(), open, feed, lesson, Some(bar), cx)
+		Frame::holding(samples.into(), open, feed, (lesson, Some(bar)), window, cx)
 	}
 
 	/// A frame that draws `data` and reads nothing.
@@ -51,12 +66,53 @@ impl Frame {
 	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let lesson = cx.new(|cx| LessonScreen::new(window, cx));
 		let feed = cx.new(|_| Feed::fixed(data));
-		Frame::holding(Vec::new(), SampleKind::YourData, feed, lesson, None, cx)
+		Frame::holding(Vec::new(), SampleKind::YourData, feed, (lesson, None), window, cx)
 	}
 
-	fn holding(samples: Vec<Sample>, open: SampleKind, feed: Entity<Feed>, lesson: Entity<LessonScreen>, bar: Option<Entity<LessonBar>>, cx: &mut Context<Self>) -> Self {
-		let _feed = cx.observe(&feed, |_, _, cx| cx.notify());
-		Frame { samples, open, feed, place: Place::Home, lesson, bar, _feed }
+	fn holding(samples: Vec<Sample>, open: SampleKind, feed: Entity<Feed>, (lesson, bar): (Entity<LessonScreen>, Option<Entity<LessonBar>>), window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let _feed = Frame::watch(&feed, cx);
+		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
+		// turning it on in System Settings counts on return.
+		let _activation = cx.observe_window_activation(window, |_, _, cx| {
+			apply_system_reduce_motion(cx);
+			cx.notify();
+		});
+		let mut frame = Frame { samples, open, feed, place: Place::Home, left: None, now: clock::now_ms(), lesson, bar, _feed, _clock: Task::ready(()), _activation };
+		frame.tick(cx);
+		frame
+	}
+
+	/// Draws again when the feed changes. A space's page whose space is no longer open goes Home.
+	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
+		cx.observe(feed, |frame, feed, cx| {
+			let gone = match (&frame.place, &feed.read(cx).data().spaces) {
+				(Place::Space { id, .. }, Read::Ready(spaces)) => !spaces.iter().any(|space| &space.id == id && !space.closed),
+				_ => false,
+			};
+			if gone {
+				frame.go(Place::Home, cx);
+			}
+			frame.tick(cx);
+			cx.notify();
+		})
+	}
+
+	/// Moves the time on, and sets the clock for the next change of any words the pages count.
+	fn tick(&mut self, cx: &mut Context<Self>) {
+		self.now = clock::now_ms();
+		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
+		// The next change is always after now, so the wait is at least 1 ms.
+		let wait = Duration::from_millis(u64::try_from(next_wake(&dues, self.now) - self.now).unwrap_or(1));
+		self._clock = cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(wait).await;
+			// The frame is gone only once its window has closed, and then nothing is left to draw.
+			frame
+				.update(cx, |frame, cx| {
+					frame.tick(cx);
+					cx.notify();
+				})
+				.unwrap_or_default();
+		});
 	}
 
 	pub(crate) fn feed(&self) -> &Entity<Feed> {
@@ -73,12 +129,22 @@ impl Frame {
 
 	#[cfg(test)]
 	pub(crate) fn place(&self) -> Place {
-		self.place
+		self.place.clone()
 	}
 
-	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
+	/// in: the self-test's and the tests'.
+	pub(crate) fn open_at(&mut self, place: Place) {
 		self.place = place;
-		cx.notify();
+		self.left = None;
+	}
+
+	/// Goes to `place`: the page there comes in with the look's page change.
+	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		if place != self.place {
+			self.left = Some((std::mem::replace(&mut self.place, place), Moment::now(cx)));
+			cx.notify();
+		}
 	}
 
 	/// Reads another sample's folder in place of the open one. The route stays where it is.
@@ -89,7 +155,7 @@ impl Frame {
 		}
 		let topic = self.lesson.read(cx).topic();
 		self.feed = cx.new(|cx| Feed::new(app.clone(), cx));
-		self._feed = cx.observe(&self.feed, |_, _, cx| cx.notify());
+		self._feed = Frame::watch(&self.feed, cx);
 		self.bar = Some(cx.new(|cx| LessonBar::new(app, topic, cx)));
 		self.open = kind;
 		cx.notify();
@@ -99,30 +165,66 @@ impl Frame {
 		look::switch(kind, window, cx);
 		cx.notify();
 	}
+
+	fn head(&self, spaces: &[Space], cx: &App) -> Head {
+		match &self.place {
+			Place::Home => Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into() },
+			Place::Ask => Head::Named { title: "Ask".into() },
+			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
+				Some(space) => Head::Space { space: space.clone(), page: *page },
+				// The spaces are being read again, after a sample switch.
+				None => Head::Named { title: page.name().into() },
+			},
+			Place::Lesson => Head::Lesson { title: self.lesson.read(cx).topic().into() },
+			Place::Outside(name) => Head::Named { title: (*name).into() },
+		}
+	}
+
+	/// The page of `place`, composed for its room.
+	fn page(&self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		match place {
+			Place::Home => {
+				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, frame.clone()));
+				container_query(move |size, window, cx| cx.look().compose().home(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::Lesson => {
+				let bar = self.bar.clone().map(|bar| div().px(px(16.)).pt(px(8.)).child(bar));
+				v_flex().size_full().font_family(cx.look().tokens.fonts.reading).children(bar).child(div().flex_1().min_h_0().child(self.lesson.clone())).into_any_element()
+			}
+			Place::Ask | Place::Space { .. } | Place::Outside(_) => not_in_trial::page(),
+		}
+	}
+
+	/// The page area: the page left fading out, then the new one fading in as it rises.
+	fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+		let change = cx.look().moves.page;
+		let area = div().size_full();
+		let Some((left, began)) = self.left.clone() else { return area.child(self.page(&self.place, frame, cx)).into_any_element() };
+		let out = began.at(change.leave, Duration::ZERO, Travel::Tone, window, cx);
+		if out < 1. {
+			return area.opacity(1. - out).child(self.page(&left, frame, cx)).into_any_element();
+		}
+		let (fade, rise) = (began.at(change.enter, change.leave.length, Travel::Tone, window, cx), began.at(change.enter, change.leave.length, Travel::Place, window, cx));
+		if fade >= 1. && rise >= 1. {
+			self.left = None;
+		}
+		area.relative().top(change.rise * (1. - rise)).opacity(fade).child(self.page(&self.place, frame, cx)).into_any_element()
+	}
+}
+
+/// A click handler that takes the window to `place`.
+pub(crate) fn go_to(frame: &Entity<Frame>, place: Place, window: &Window) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+	window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.go(place.clone(), cx))
 }
 
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let frame = cx.entity();
-		let data = self.feed.read(cx).data();
-		let spaces = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).cloned().collect();
-		let (head, page) = match self.place {
-			Place::Home => {
-				let now = clock::now_ms();
-				let model = Rc::new(HomeModel::new(data, now, frame.clone()));
-				let head = Head::Home { long: date_words(now, false).into(), short: date_words(now, true).into() };
-				let page = container_query(move |size, window, cx| cx.look().compose().home(&model, Room::of(size), window, cx)).into_any_element();
-				(head, page)
-			}
-			Place::Lesson => {
-				let head = Head::Lesson { title: self.lesson.read(cx).topic().into() };
-				let bar = self.bar.clone().map(|bar| div().px(px(16.)).pt(px(8.)).child(bar));
-				let page = v_flex().size_full().font_family(cx.look().tokens.fonts.reading).children(bar).child(div().flex_1().min_h_0().child(self.lesson.clone()));
-				(head, page.into_any_element())
-			}
-		};
+		let spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| !space.closed).cloned().collect();
+		let head = self.head(&spaces, cx);
+		let page = self.page_area(&frame, window, cx);
 		let (look, open) = (cx.look().kind, self.open);
-		let parts = FrameParts { frame: frame.clone(), place: self.place, spaces, head, page };
+		let parts = FrameParts { frame: frame.clone(), place: self.place.clone(), spaces, head, page };
 		let composed = cx.look().compose().frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, look, open, window))
 	}

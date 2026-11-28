@@ -16,6 +16,7 @@ mod lesson_bar;
 mod lesson_screen;
 mod look;
 mod math;
+mod motion;
 mod pages;
 #[cfg(all(test, target_os = "macos"))]
 mod pinch;
@@ -63,9 +64,14 @@ fn main() -> ExitCode {
 	application.run(move |cx| {
 		gpui_kit::init(cx);
 		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| {
+			// Only the Mac's windows have buttons a look places.
+			#[cfg(target_os = "macos")]
+			let buttons = Some(look::first_traffic_lights());
+			#[cfg(not(target_os = "macos"))]
+			let buttons = None;
 			let options = WindowOptions {
 				// Each look draws its own top band, with the window buttons where it puts them.
-				titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: Some(look::first_traffic_lights()) }),
+				titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
 				window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))),
 				window_min_size: Some(size(px(640.), px(480.))),
 				show: !self_test,

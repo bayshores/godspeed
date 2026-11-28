@@ -2,7 +2,7 @@
 //! one `Tokens` in its own `tokens.rs`, and kit code reads them without asking which look is on.
 //! A field joins when something draws with it.
 
-use gpui_kit::{FontWeight, Hsla, Pixels, rgb};
+use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, rgb};
 
 use super::compose::Width;
 
@@ -18,6 +18,8 @@ pub(crate) struct Tokens {
 	pub(crate) space: Spacing,
 	pub(crate) size: Sizes,
 	pub(crate) radius: Radii,
+	pub(crate) keys: Keys,
+	pub(crate) shadow: Shadows,
 }
 
 pub(crate) struct Surfaces {
@@ -29,8 +31,12 @@ pub(crate) struct Surfaces {
 	pub(crate) side: Hsla,
 	/// The selected row of the navigation: Quiet's `raised`, Tool's `bg.active`.
 	pub(crate) nav_selected: Hsla,
-	pub(crate) hover: Hsla,
+	/// A selected tab or picked row.
 	pub(crate) selected: Hsla,
+	/// Menus, popovers and tooltips.
+	pub(crate) overlay: Hsla,
+	/// The blocks that stand where a part of a page will be while its read is out.
+	pub(crate) placeholder: Hsla,
 }
 
 pub(crate) struct TextTiers {
@@ -70,6 +76,8 @@ pub(crate) struct TypeScale {
 	pub(crate) ui: TypeRole,
 	/// Row titles, list text, supporting lines.
 	pub(crate) body: TypeRole,
+	/// The words on a key.
+	pub(crate) key: TypeRole,
 }
 
 pub(crate) struct Spacing {
@@ -77,6 +85,10 @@ pub(crate) struct Spacing {
 	pub(crate) inset: ByWidth<Pixels>,
 	/// The page's empty sides, by the page's own width.
 	pub(crate) page_side: ByWidth<Pixels>,
+	/// A key's empty sides around its words.
+	pub(crate) key_side: Pixels,
+	/// Where a sparse page's one group starts, as a share of the page's height.
+	pub(crate) sparse_top: f32,
 }
 
 pub(crate) struct Sizes {
@@ -87,6 +99,10 @@ pub(crate) struct Sizes {
 	pub(crate) head: Pixels,
 	pub(crate) starter_row: Pixels,
 	pub(crate) spaces_row: Pixels,
+	/// A key with words, outside bars.
+	pub(crate) key: Pixels,
+	/// A key in a bar, and an icon key's side.
+	pub(crate) bar_key: Pixels,
 }
 
 pub(crate) struct Radii {
@@ -94,6 +110,28 @@ pub(crate) struct Radii {
 	pub(crate) key: Pixels,
 	/// A space's colour square.
 	pub(crate) square: Pixels,
+	/// Menus and popovers.
+	pub(crate) menu: Pixels,
+}
+
+/// A key's fill at rest, under the pointer and held down.
+#[derive(Clone, Copy)]
+pub(crate) struct KeyTones {
+	pub(crate) rest: Hsla,
+	pub(crate) hover: Hsla,
+	pub(crate) pressed: Hsla,
+}
+
+pub(crate) struct Keys {
+	/// Rows, tabs and icon keys: no fill at rest.
+	pub(crate) flat: KeyTones,
+	/// The ordinary key with words, such as "Try again".
+	pub(crate) plain: KeyTones,
+}
+
+pub(crate) struct Shadows {
+	/// Under an ordinary key; none in a look whose keys are flat.
+	pub(crate) lift: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.
@@ -118,6 +156,11 @@ impl<T: Copy> ByWidth<T> {
 /// A colour written as the design files write it, `0x101010`.
 pub(crate) fn hex(value: u32) -> Hsla {
 	rgb(value).into()
+}
+
+/// No fill, in the tone a fill fades in from, so a fade does not pass through black.
+pub(crate) fn clear(tone: u32) -> Hsla {
+	hex(tone).opacity(0.)
 }
 
 /// The eight space colours from their fills.

@@ -5,9 +5,9 @@ pub(in crate::look) mod frame;
 pub(in crate::look) mod home;
 mod tokens;
 
-use gpui_kit::{AnyElement, App, Pixels, Point, Window};
+use gpui_kit::{AnyElement, App, Window};
 
-pub(super) use self::tokens::tokens;
+pub(super) use self::tokens::{moves, tokens};
 use crate::look::compose::{Compose, FrameParts, Room};
 use crate::pages::home::HomeModel;
 
@@ -22,7 +22,8 @@ impl Compose for Quiet {
 		home::home(home, room, window, cx)
 	}
 
-	fn traffic_lights(&self) -> Point<Pixels> {
+	#[cfg(target_os = "macos")]
+	fn traffic_lights(&self) -> gpui_kit::Point<gpui_kit::Pixels> {
 		frame::traffic_lights()
 	}
 }

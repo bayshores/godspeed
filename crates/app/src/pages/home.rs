@@ -10,13 +10,16 @@ use crate::derive::time_left;
 use crate::frame::Frame;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::records::spaces::Space;
 
 pub(crate) struct HomeModel {
 	/// For the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
-	/// The row that leads to the deadline Home picks, once everything it depends on is read.
-	pub(crate) starter: Option<Starter>,
-	pub(crate) spaces: Vec<SpaceRow>,
+	/// The row that leads to the deadline Home picks, read once everything it depends on is; none
+	/// when no deadline is due this week.
+	pub(crate) starter: Read<Option<Starter>>,
+	/// The open spaces.
+	pub(crate) spaces: Read<Vec<SpaceRow>>,
 }
 
 pub(crate) struct Starter {
@@ -39,27 +42,38 @@ pub(crate) struct SpaceRow {
 
 impl HomeModel {
 	pub(crate) fn new(data: &Snapshot, now_ms: i64, frame: Entity<Frame>) -> HomeModel {
-		let open: Vec<_> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
-		let spaces = open
-			.iter()
-			.map(|space| {
-				let read = data.progress.get(&space.id);
-				let line = space_line(read.and_then(Read::ready), matches!(read, Some(Read::Failed(_))));
-				SpaceRow { id: space.id.clone(), name: space.name.clone(), colour: space.colour, line }
-			})
-			.collect();
-		// The row waits for every space's progress, so it never changes under the reader.
-		let settled = open.iter().all(|space| matches!(data.progress.get(&space.id), Some(Read::Ready(_) | Read::Failed(_))));
-		let starter = data.deadlines.ready().filter(|_| settled).and_then(|deadlines| {
-			let progress: HashMap<&str, _> = data.progress.values().filter_map(Read::ready).flat_map(|space| &space.deadlines).map(|d| (&*d.id, d)).collect();
-			let week: Vec<_> = deadlines.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
-			let picked = main_row_id(&week, &progress, now_ms)?;
-			let deadline = week.into_iter().find(|deadline| deadline.id == picked)?;
-			let due = deadline.due_ms?;
-			let colour = open.iter().find(|space| space.id == deadline.space_id).map_or(0, |space| space.colour);
-			let key = main_key(deadline, progress.get(&*deadline.id).copied());
-			Some(Starter { label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, colour })
-		});
-		HomeModel { frame, starter, spaces }
+		let open: Vec<&Space> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
+		let row = |space: &&Space| {
+			let read = data.progress.get(&space.id);
+			let line = space_line(read.and_then(Read::ready), matches!(read, Some(Read::Failed(_))));
+			SpaceRow { id: space.id.clone(), name: space.name.clone(), colour: space.colour, line }
+		};
+		// The rows are the open ones of the spaces read, so they wait or fail with that read.
+		let spaces = data.spaces.map(|_| open.iter().map(row).collect());
+		HomeModel { frame, starter: starter(data, &open, now_ms), spaces }
 	}
+}
+
+/// The starter row waits for the spaces, the deadlines and every open space's progress, so it never
+/// changes under the reader. Without spaces it goes by the deadlines alone.
+fn starter(data: &Snapshot, open: &[&Space], now_ms: i64) -> Read<Option<Starter>> {
+	let progress_since = open.iter().find_map(|space| match data.progress.get(&space.id) {
+		Some(Read::Waiting { since }) => Some(*since),
+		_ => None,
+	});
+	let deadlines = match (&data.spaces, &data.deadlines, progress_since) {
+		(_, Read::Failed(why), _) => return Read::Failed(why.clone()),
+		(Read::Waiting { since }, _, _) | (_, Read::Waiting { since }, _) => return Read::Waiting { since: *since },
+		(_, _, Some(since)) => return Read::Waiting { since },
+		(_, Read::Ready(deadlines), None) => deadlines,
+	};
+	let progress: HashMap<&str, _> = data.progress.values().filter_map(Read::ready).flat_map(|space| &space.deadlines).map(|d| (&*d.id, d)).collect();
+	let week: Vec<_> = deadlines.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
+	let picked = main_row_id(&week, &progress, now_ms).and_then(|picked| week.into_iter().find(|deadline| deadline.id == picked));
+	Read::Ready(picked.and_then(|deadline| {
+		let due = deadline.due_ms?;
+		let colour = open.iter().find(|space| space.id == deadline.space_id).map_or(0, |space| space.colour);
+		let key = main_key(deadline, progress.get(&*deadline.id).copied());
+		Some(Starter { label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, colour })
+	}))
 }

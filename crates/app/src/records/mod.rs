@@ -7,11 +7,12 @@ pub(crate) mod feed;
 pub(crate) mod progress;
 pub(crate) mod spaces;
 
-/// A read from the services: still waiting, its answer, or why it failed.
-#[derive(Clone, Debug, Default)]
+use std::time::Instant;
+
+/// A read from the services: still waiting since it began, its answer, or why it failed.
+#[derive(Clone, Debug)]
 pub(crate) enum Read<T> {
-	#[default]
-	Waiting,
+	Waiting { since: Instant },
 	Ready(T),
 	Failed(String),
 }
@@ -20,7 +21,16 @@ impl<T> Read<T> {
 	pub(crate) fn ready(&self) -> Option<&T> {
 		match self {
 			Read::Ready(value) => Some(value),
-			Read::Waiting | Read::Failed(_) => None,
+			Read::Waiting { .. } | Read::Failed(_) => None,
+		}
+	}
+
+	/// The same state with `change` made to an answer.
+	pub(crate) fn map<U>(&self, change: impl FnOnce(&T) -> U) -> Read<U> {
+		match self {
+			Read::Waiting { since } => Read::Waiting { since: *since },
+			Read::Ready(value) => Read::Ready(change(value)),
+			Read::Failed(why) => Read::Failed(why.clone()),
 		}
 	}
 }

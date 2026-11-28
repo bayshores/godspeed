@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
@@ -19,12 +20,18 @@ use crate::bridge;
 const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved];
 
 /// What the feed holds, as the pages read it.
-#[derive(Default)]
 pub(crate) struct Snapshot {
 	pub(crate) spaces: Read<Vec<Space>>,
 	pub(crate) deadlines: Read<Deadlines>,
 	/// Each open space's progress, by space id.
 	pub(crate) progress: HashMap<SharedString, Read<SpaceProgress>>,
+}
+
+impl Snapshot {
+	/// Nothing read yet, every read begun at `since`.
+	pub(crate) fn waiting(since: Instant) -> Snapshot {
+		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new() }
+	}
 }
 
 pub(crate) struct Feed {
@@ -40,7 +47,7 @@ pub(crate) struct Feed {
 impl Feed {
 	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
 		let _changes = bridge::on_event(&app.events, CHANGES, cx, Feed::changed);
-		let mut feed = Feed::holding(Some(app), Snapshot::default(), _changes);
+		let mut feed = Feed::holding(Some(app), Snapshot::waiting(cx.background_executor().now()), _changes);
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
 		feed
@@ -58,6 +65,29 @@ impl Feed {
 
 	pub(crate) fn data(&self) -> &Snapshot {
 		&self.data
+	}
+
+	/// Reads again every read that failed, which waits meanwhile. A read that has its answer keeps
+	/// showing it until the new one lands.
+	pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+		let since = cx.background_executor().now();
+		if matches!(self.data.spaces, Read::Failed(_)) {
+			self.data.spaces = Read::Waiting { since };
+			self.read_spaces(cx);
+		}
+		if matches!(self.data.deadlines, Read::Failed(_)) {
+			self.data.deadlines = Read::Waiting { since };
+			self.read_deadlines(cx);
+		}
+		let mut progress_failed = false;
+		for read in self.data.progress.values_mut().filter(|read| matches!(read, Read::Failed(_))) {
+			*read = Read::Waiting { since };
+			progress_failed = true;
+		}
+		if progress_failed {
+			self.read_progress(cx);
+		}
+		cx.notify();
 	}
 
 	fn changed(&mut self, kind: EventKind, cx: &mut Context<Self>) {
@@ -97,7 +127,9 @@ impl Feed {
 		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
 		self.data.progress.retain(|id, _| open.contains(id));
 		self.reading_progress.retain(|id, _| open.contains(id));
+		let since = cx.background_executor().now();
 		for id in open {
+			self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
 			let (app, key) = (app.clone(), id.clone());
 			let work = move || gs_services::graph::progress::progress_for(&app, Some(key.as_ref()), None);
 			let task = bridge::read(cx, "progress", work, {

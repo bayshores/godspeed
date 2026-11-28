@@ -38,8 +38,9 @@ struct Run {
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
 	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, LOOKS, SAMPLES, browser::PLUGIN, browser::DEMO], failed: false }));
-	// The lesson's text is laid out when the page is drawn.
-	frame.update(cx, |frame, cx| frame.go(Place::Lesson, cx));
+	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
+	// this run draws it, so the lesson opens with no change of page in motion.
+	frame.update(cx, |frame, _| frame.open_at(Place::Lesson));
 	let (feed, teacher, bar) = {
 		let frame = frame.read(cx);
 		(frame.feed().clone(), frame.lesson().read(cx).teacher().clone(), frame.bar().cloned())
@@ -47,7 +48,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	cx.observe(&feed, {
 		let run = run.clone();
 		move |feed, cx| match &feed.read(cx).data().spaces {
-			Read::Waiting => {}
+			Read::Waiting { .. } => {}
 			Read::Ready(spaces) => report(&run, SPACES, Ok(format!("{} read", spaces.len()))),
 			Read::Failed(why) => report(&run, SPACES, Err(why.clone())),
 		}

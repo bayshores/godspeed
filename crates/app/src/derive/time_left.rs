@@ -1,7 +1,7 @@
 //! Time left to a deadline in words, ported from today's Home (`countLeft` in
 //! `home-page-model.ts`), with its tests.
 
-use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS};
+use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, parse_date};
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::progress::days_between;
 
@@ -32,10 +32,33 @@ pub(crate) fn long(due_ms: i64, now_ms: i64) -> String {
 	if due_ms <= now_ms { format!("{count} {unit}") } else { format!("in {count} {unit}") }
 }
 
+/// The next local midnight after `now_ms`. Noon plus a day is always the next day, however a
+/// daylight-saving change moves the clock.
+fn next_midnight(now_ms: i64) -> i64 {
+	let tomorrow = parse_date(&format!("{}T12:00", local_day(now_ms))).map(|noon| local_day(noon + DAY_MS));
+	// A day `local_day` wrote always parses; one day on is the nearest guess if it did not.
+	tomorrow.and_then(|day| parse_date(&format!("{day}T00:00"))).unwrap_or(now_ms + DAY_MS)
+}
+
+/// When the words `long` gives for any of `dues`, or the date, next change: the next local
+/// midnight, when the last day before a deadline starts, and within a day either side of one, its
+/// next whole minute counted from the due moment, a millisecond past it, since every count in hours
+/// and minutes changes just after such a minute.
+pub(crate) fn next_wake(dues: &[i64], now_ms: i64) -> i64 {
+	let changes = dues.iter().filter_map(|&due| {
+		if due - now_ms > DAY_MS {
+			Some(due - DAY_MS + 1)
+		} else if now_ms - due < DAY_MS {
+			Some(now_ms + MINUTE_MS - (now_ms - due - 1).rem_euclid(MINUTE_MS))
+		} else {
+			None
+		}
+	});
+	changes.fold(next_midnight(now_ms), i64::min)
+}
+
 #[cfg(test)]
 mod tests {
-	use gs_base::time::parse_date;
-
 	use super::*;
 
 	/// A local moment in November 2026.
@@ -81,5 +104,32 @@ mod tests {
 	fn the_long_form_says_in_before_a_count_still_to_come() {
 		assert_eq!(long(at(13, 23, 59), now()), "in 2 days");
 		assert_eq!(long(at(9, 23, 59), now()), "2 days late");
+	}
+
+	#[test]
+	fn the_clock_wakes_at_midnight_with_nothing_near() {
+		assert_eq!(next_wake(&[], now()), at(12, 0, 0));
+		assert_eq!(next_wake(&[at(20, 9, 0)], now()), at(12, 0, 0));
+		assert_eq!(next_wake(&[at(1, 9, 0)], now()), at(12, 0, 0), "ten days late counts whole days");
+	}
+
+	#[test]
+	fn the_clock_wakes_when_the_last_day_starts() {
+		let due = at(12, 15, 0);
+		assert_eq!(next_wake(&[due], now()), due - DAY_MS + 1);
+		assert_eq!(count_left(due, due - DAY_MS), pair("1", "day"));
+		assert_eq!(count_left(due, due - DAY_MS + 1), pair("23", "hours"));
+	}
+
+	#[test]
+	fn within_a_day_the_clock_wakes_on_each_minute_counted_from_the_due_moment() {
+		let due = at(11, 14, 44) + 20 * 1000;
+		let wake = next_wake(&[due], now());
+		assert_eq!(wake, at(11, 14, 32) + 20 * 1000 + 1);
+		assert_eq!((count_left(due, now()), count_left(due, wake)), (pair("13", "min"), pair("12", "min")));
+		let late = at(11, 13, 0) + 5 * 1000;
+		let late_wake = next_wake(&[late], now());
+		assert_eq!(late_wake, at(11, 14, 32) + 5 * 1000 + 1);
+		assert_eq!(next_wake(&[due, late], now()), late_wake, "the nearer change");
 	}
 }
