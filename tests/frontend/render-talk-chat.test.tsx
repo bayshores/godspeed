@@ -166,7 +166,7 @@ const typed = async (words: string) => {
 const empty = (box: Awaited<ReturnType<typeof mathBoxView>>) => act(async () => box.dispatch({ changes: { from: 0, to: box.state.doc.length, insert: "" } }));
 
 describe("a new chat", () => {
-	it("offers Try asking with lines for the page, the model key, and a Send that waits for words", async () => {
+	it("offers Try asking with lines for the open space, the model key, and a Send that waits for words", async () => {
 		await show(chat());
 		assert.equal(q("talk-try")?.querySelector("h2")?.textContent, "Try asking");
 		assert.deepEqual(
@@ -214,7 +214,7 @@ describe("a new chat", () => {
 		assert.equal(store.get("teacher-panel-next-model"), undefined, "the chat took the pick");
 	});
 
-	it("keeps the pick while the panel shows an older chat after a reload, and New chat shows it again", async () => {
+	it("keeps the pick while the Ask page shows an older chat after a reload, and New chat shows it again", async () => {
 		store.set("teacher-panel-next-model", JSON.stringify({ agent: "claude", model: "opus" }));
 		await show(chat({ chatId: "chat_1" }));
 		assert.notEqual(q("talk-model")?.textContent, "Opus", "the older chat keeps its own model");
@@ -286,11 +286,11 @@ describe("while the agent can't run", () => {
 	it("the box's place says why, with the key that fixes it and the other agent; Try asking waits", async () => {
 		health = SIGNED_OUT;
 		await show(chat(), "/", events);
-		assert.match(q("panel-setup")?.textContent ?? "", /^Claude Code isn't logged in\.Log in/);
-		assert.match(q("panel-setup")!.querySelector('[data-testid="agent-key"]')!.className, /lh-btn-main/, "Log in is the one main key");
-		assert.equal(q("panel-setup-other")?.textContent, "Use Codex");
+		assert.match(q("talk-setup")?.textContent ?? "", /^Claude Code isn't logged in\.Log in/);
+		assert.match(q("talk-setup")!.querySelector('[data-testid="agent-key"]')!.className, /lh-btn-main/, "Log in is the one main key");
+		assert.equal(q("talk-setup-other")?.textContent, "Use Codex");
 		assert.ok(off("talk-try") && off("talk-writing"), "nothing to ask yet");
-		await click(q("panel-setup-other"));
+		await click(q("talk-setup-other"));
 		assert.ok(sent.some((s) => s.method === "PATCH" && s.url === "/api/agent-folder" && s.body?.agent === "codex"), "the pick goes to the server");
 	});
 
@@ -300,14 +300,14 @@ describe("while the agent can't run", () => {
 		health = READY;
 		await fire("agent-health");
 		await act(() => new Promise((r) => setTimeout(r, 200)));
-		assert.equal(q("panel-setup"), null);
+		assert.equal(q("talk-setup"), null);
 		assert.ok(!off("talk-try") && !off("talk-writing"));
 	});
 
 	it("before the first check answers, neither the line nor the box shows", async () => {
 		health = { ...READY, checking: true, checks: READY.checks.map((c) => ({ ...c, state: "unchecked", fact: null })) };
 		await show(chat(), "/", events);
-		assert.equal(q("panel-setup"), null);
+		assert.equal(q("talk-setup"), null);
 		assert.ok(off("talk-writing"));
 	});
 });

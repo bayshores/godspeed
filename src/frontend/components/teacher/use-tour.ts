@@ -111,7 +111,7 @@ export function useTour({
 			}
 			return true;
 		},
-		[holds, lessonRef, setHeld],
+		[here, lessonRef, setHeld],
 	);
 
 	// The learner clicked to go to a change: it goes at once, whatever Follow waits for.

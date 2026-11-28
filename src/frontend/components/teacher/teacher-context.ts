@@ -20,9 +20,9 @@ export interface Asked {
 	rows: readonly AskedRow[];
 	/** The round of work under way and the chat it is for, oldest step first; null with none. */
 	round: { chatId: string; rows: readonly TimelineRow[] } | null;
-	/** A page key's line that could not be sent, and the key that sends it again. */
-	unsent: string | null;
-	retry: () => void;
+	/** The page keys' lines that could not be sent, oldest first, and the key that sends one again. */
+	unsent: readonly string[];
+	retry: (line: string) => void;
 }
 
 export interface TeacherApi {
@@ -34,8 +34,8 @@ export interface TeacherApi {
 	/** The Ask page's chats, newest first; null before the first read. */
 	chats: readonly TalkChat[] | null;
 	/** The chats whose teacher waits for the learner to allow something, oldest first: the
-	 *  lessons', and the first of the Ask page's. */
-	waiting: { lessons: readonly string[]; talk: string | null };
+	 *  lessons', and the Ask page's. */
+	waiting: { lessons: readonly string[]; talk: readonly string[] };
 	/** The teacher can be handed a line by a page key (ask): its agent can run. */
 	canAsk: boolean;
 	/** A page key hands the teacher one line: a new chat is made for it and sent, and the panel

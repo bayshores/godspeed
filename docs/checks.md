@@ -34,7 +34,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A function, constant or type written in two files, also with its names changed | `tests/repo/copies.test.ts` | the test |
 | A name or file in a comment that does not exist, or history in a comment ("for now", "phase 2", "Wave D") | `tests/repo/comment-names.test.ts` | the test |
 | A path in a doc that leads nowhere | `tests/repo/doc-paths.test.ts` | the test |
-| A removed thing still named in a comment, a doc, a test or a text | `tests/repo/gone-things.test.ts` | the test's `GONE` list: removing a feature adds its words |
+| A removed thing still named by one of its listed words in a comment, a doc, a test or a text | `tests/repo/gone-things.test.ts` | the test's `GONE` list: removing a feature adds its words |
 | A class or custom property of the stylesheet that nothing uses | `tests/repo/css-used.test.ts` | the test |
 | An import across the layers, an import cycle | `npm run lint` | `eslint.config.mjs` |
 | A request outside `lib/api.ts`, browser storage outside `lib/storage.ts` | `npm run lint` | `eslint.config.mjs` |

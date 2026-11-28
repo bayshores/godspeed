@@ -87,6 +87,7 @@ function Keys() {
 			<button type="button" data-testid="close-panel" onClick={() => teacher.setPanelOpen(false)} />
 			<button type="button" data-testid="go-ask" onClick={() => void navigate("/ask")} />
 			<button type="button" data-testid="ask-find" onClick={() => teacher.ask("Find sums in my files")} />
+			<button type="button" data-testid="ask-due" onClick={() => teacher.ask("What's due?")} />
 		</>
 	);
 }
@@ -156,7 +157,7 @@ describe("the panel", () => {
 			assert.ok(q("teacher-panel") !== null);
 			assert.ok(q("activity-list") !== null, "Activity is its body");
 			assert.ok(q("follow-stop") !== null || q("follow-start") !== null, "Follow is in the head");
-			for (const gone of ["talk-chat", "talk-writing", "talk-send", "talk-no-box", "teacher-panel-chats", "teacher-panel-activity", "teacher-panel-pop-out", "teacher-panel-put-back"]) absent(gone, gone);
+			for (const gone of ["talk-chat", "talk-writing", "talk-send"]) absent(gone, gone);
 			await click("close-panel");
 			await leave();
 			absent("teacher-panel");
@@ -215,6 +216,16 @@ describe("a line a page key hands the teacher", () => {
 		});
 	});
 
+	it("a second key pressed while the first line is on its way is sent too, and the same key pressed twice sends once", async () => {
+		await mounted(async () => {
+			await act(async () => {
+				for (const key of ["ask-find", "ask-due", "ask-find"]) q(key)!.click();
+			});
+			assert.deepEqual(calls.filter((c) => c.url === "/api/chats").map((c) => c.body.text), ["Find sums in my files", "What's due?"]);
+			assert.equal(calls.filter((c) => c.url === "/api/chat").length, 2);
+		});
+	});
+
 	it("a message that did not go through is unsent too", async () => {
 		sendFails = true;
 		await mounted(async () => {
@@ -223,6 +234,7 @@ describe("a line a page key hands the teacher", () => {
 			sendFails = false;
 			await click("asked-retry");
 			absent("asked-unsent");
+			assert.deepEqual(calls.map((c) => c.url), ["/api/chats", "/api/chat", "/api/chat"], "Try again sends into the chat already made");
 		});
 	});
 });

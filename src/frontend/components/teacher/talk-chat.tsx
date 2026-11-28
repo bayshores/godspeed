@@ -161,7 +161,7 @@ function ModelKeyFor({ models: { agent, models }, model, onModel }: ModelProps &
 	return <ModelKey models={models} current={model ?? start ?? null} onPick={onModel} />;
 }
 
-/** What a chat's read holds that the panel draws from. */
+/** What a chat's read holds that the Ask page's chat draws from. */
 type Read = Pick<ChatRead, "messages" | "turnInFlight"> & Partial<Pick<ChatRead, "turnError" | "turns" | "pricing" | "summarizeAt">> & { earlier?: unknown };
 
 /** A chat just made here has nothing to read yet. */

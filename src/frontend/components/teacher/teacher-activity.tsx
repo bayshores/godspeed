@@ -22,7 +22,7 @@ import { agoLabel, recentRows } from "./activity-model";
  * which pads it.
  */
 
-const NONE_ASKED: Asked = { rows: [], round: null, unsent: null, retry: () => {} };
+const NONE_ASKED: Asked = { rows: [], round: null, unsent: [], retry: () => {} };
 
 export function TeacherActivity() {
 	const teacher = useTeacher();
@@ -64,7 +64,7 @@ export function ActivityList({
 	// A space's own row doesn't repeat its name.
 	const rows = recentRows(recent.map((a) => ({ id: a.id, label: pastLabel(a.label), space: a.target?.kind === "space" ? null : spaceNameOf(a.spaceId), at: a.at })));
 	const jobs = feed.jobs.length > 0 || feed.extractions.length > 0 || (feed.failed?.length ?? 0) > 0;
-	const asks = asked.rows.length > 0 || asked.unsent !== null;
+	const asks = asked.rows.length > 0 || asked.unsent.length > 0;
 
 	return (
 		<div data-testid="activity-list" className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto">

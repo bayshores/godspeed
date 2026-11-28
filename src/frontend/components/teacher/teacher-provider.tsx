@@ -28,8 +28,8 @@
  *
  * Each job has its own hook: Follow (use-follow.ts), the recent changes and
  * what the strip's peek offers from them (use-recent-actions.ts), the tour
- * (use-tour.ts), the round and its slip, and the panel. This provider joins
- * them into one context.
+ * (use-tour.ts), the round and its slip, the panel, and the lines a page key
+ * hands the teacher (use-ask.ts). This provider joins them into one context.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -42,7 +42,6 @@ import { useActivity } from "@/frontend/components/activity-dock";
 import { useSpaces } from "@/frontend/components/space-context";
 import { usePresence } from "@/frontend/components/presence";
 import { useSettings } from "@/frontend/components/settings-context";
-import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { useWindowPage } from "@/frontend/components/teacher/use-window-page";
 import { useAskingLessons } from "@/frontend/components/strip/use-asking-lessons";
 import { TeacherPanel } from "./teacher-panel";
@@ -53,8 +52,8 @@ import { askChat } from "./ask-place";
 import { askedRows } from "./asked-model";
 import { hasOwnBox } from "./dock-model";
 import { agentDoing } from "./follow-status";
-import { askInNewChat } from "./new-chat";
 import { useAskable } from "./setup-foot";
+import { useAsk } from "./use-ask";
 import { useRepliedChats } from "./use-replied-chats";
 import { useFollow } from "./use-follow";
 import { useRecentActions } from "./use-recent-actions";
@@ -103,7 +102,7 @@ export function TeacherProvider({ children }: { children: ReactNode }) {
 	const asking = useAskingLessons();
 	const waiting = useMemo(() => {
 		const talk = new Set((chats ?? []).map((c) => c.id));
-		return { lessons: asking.filter((id) => !talk.has(id)), talk: asking.find((id) => talk.has(id)) ?? null };
+		return { lessons: asking.filter((id) => !talk.has(id)), talk: asking.filter((id) => talk.has(id)) };
 	}, [chats, asking]);
 	const ownBox = hasOwnBox(pathname);
 	const { open: panelOpen, setOpen: setPanelOpen } = useTeacherPanel(lesson?.working ?? null, ownBox);
@@ -146,30 +145,18 @@ export function TeacherProvider({ children }: { children: ReactNode }) {
 
 	const shown = usePresence(panelOpen);
 
-	// One line a page key handed over: a new chat with the line as its first message.
 	const canAsk = useAskable() === true;
-	const { run: runAsk } = useGuardedAction();
-	const [unsent, setUnsent] = useState<string | null>(null);
-	const ask = useCallback(
-		(line: string) => {
-			setPanelOpen(true);
-			void runAsk(async () => {
-				const failed = await askInNewChat(line);
-				setUnsent(failed === null ? null : line);
-				return failed;
-			});
-		},
-		[runAsk, setPanelOpen],
-	);
+	const openPanel = useCallback(() => setPanelOpen(true), [setPanelOpen]);
+	const { ask, unsent, retry } = useAsk(openPanel);
 	const roundChat = work?.live ? work.chatId : null;
 	const asked = useMemo<Asked>(
 		() => ({
 			rows: askedRows(chats ?? [], waiting.talk, replied, shownChat),
 			round: roundChat === null ? null : { chatId: roundChat, rows: timeline },
 			unsent,
-			retry: () => unsent !== null && ask(unsent),
+			retry,
 		}),
-		[chats, waiting.talk, replied, shownChat, roundChat, timeline, unsent, ask],
+		[chats, waiting.talk, replied, shownChat, roundChat, timeline, unsent, retry],
 	);
 
 	const spaceList = spaces.spaces;

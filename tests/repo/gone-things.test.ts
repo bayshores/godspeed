@@ -17,7 +17,9 @@ const SELF = "tests/repo/gone-things.test.ts";
 
 /** The words for each removed thing, and what a line that reaches for them says now. */
 const GONE: { words: RegExp; say: string }[] = [
-	{ words: /\bpanel's chats?\b/i, say: "the Ask page's chat (the teacher's panel is Activity only)" },
+	{ words: /(?<![a-z])panel(?:'s |[ _])chats?(?![a-z])/i, say: "the Ask page's chat (the teacher's panel is Activity only)" },
+	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the Ask page's writing row or the chats' list (the teacher's panel is Activity only)" },
+	{ words: /\beither window\b/i, say: "the window (the app has one window)" },
 	{ words: /\bchat(?:'s own)? window\b|\bpop(?:ped)? out\b/i, say: "nothing (a chat has no window of its own)" },
 ];
 
@@ -36,7 +38,21 @@ describe("a removed thing", () => {
 	});
 
 	it("is found in made-up lines, and a line that names none is not", () => {
-		const lines = ["// The teacher panel's chat keeps its box.", "const chats = panel.chats;", "Pop out puts it in the chat window.", "The pop-out key's id."];
-		assert.deepEqual(goneIn(lines.join("\n")), [`1: say ${GONE[0]!.say}`, `3: say ${GONE[1]!.say}`]);
+		const lines = [
+			"// The teacher panel's chat keeps its box.",
+			"const chats = panel.chats;",
+			"Pop out puts it in the chat window.",
+			"The pop-out key's id.",
+			"async fn a_panel_chat_keeps_its_mark() {}",
+			"The model key sits in the panel's writing row.",
+			"Close does nothing in either window.",
+		];
+		assert.deepEqual(goneIn(lines.join("\n")), [
+			`1: say ${GONE[0]!.say}`,
+			`3: say ${GONE[3]!.say}`,
+			`5: say ${GONE[0]!.say}`,
+			`6: say ${GONE[1]!.say}`,
+			`7: say ${GONE[2]!.say}`,
+		]);
 	});
 });

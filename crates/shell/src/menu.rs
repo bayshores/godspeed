@@ -168,10 +168,9 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
 				let _ = main.minimize();
 			}
 		}
-		// Whichever window the learner is in.
 		"close-window" => {
-			if let Some(window) = window::focused(app).or(main) {
-				let _ = window.close();
+			if let Some(main) = main {
+				let _ = main.close();
 			}
 		}
 		"report-bug" => bug_report::open(app),

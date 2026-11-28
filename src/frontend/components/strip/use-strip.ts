@@ -41,7 +41,7 @@ export function useStrip() {
 	const work = useMemo(() => workProgress({ spaces, extractions: feed.extractions, jobs: feed.jobs, requests }), [spaces, feed.extractions, feed.jobs, requests]);
 	const waiting = teacher?.waiting ?? null;
 	const view = useMemo(
-		() => stripView({ talkWaits: waiting?.talk ?? null, working: !!teacher?.working, work, ready, asking: waiting?.lessons ?? [] }),
+		() => stripView({ talkWaits: waiting?.talk[0] ?? null, working: !!teacher?.working, work, ready, asking: waiting?.lessons ?? [] }),
 		[waiting, teacher?.working, work, ready],
 	);
 	// While the agent can't run the peek says why, quietly: a skipped setup is not nagged about.
@@ -70,15 +70,15 @@ export function useStrip() {
 	);
 
 	const setPanelOpen = teacher?.setPanelOpen;
-	const ask = view.ask;
+	const waitsAt = view.waitsAt;
 	const click = useCallback(() => {
 		setNoticesOpen(false);
-		const does = stripClick(ask, panelOpen);
+		const does = stripClick(waitsAt, panelOpen);
 		if (does === "open" || does === "close") setPanelOpen?.(does === "open");
 		// On its page, the card is brought into view; elsewhere the page opens, where its desk shows it.
 		else if (pathname === does.go) document.querySelector("[data-testid=approval-card]")?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "instant" : "smooth" });
 		else void navigate(does.go);
-	}, [ask, panelOpen, setPanelOpen, pathname, navigate]);
+	}, [waitsAt, panelOpen, setPanelOpen, pathname, navigate]);
 	const leave = useCallback(() => {
 		tuckPeek();
 		setNoticesOpen(false);

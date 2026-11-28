@@ -6,7 +6,7 @@ import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
 import { cn } from "@/frontend/lib/utils";
 
 /**
- * The chat's model key in the panel's writing row: the model the chat's next reply runs on, by the
+ * The chat's model key in the Ask page's writing row: the model the chat's next reply runs on, by the
  * name the agent gives it, or the agent's own default before any pick. A press opens a menu of the
  * agent's models, the current one ticked; a pick changes only this chat. With no list from the
  * agent there is nothing to pick from, so the key is not drawn.

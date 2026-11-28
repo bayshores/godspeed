@@ -14,12 +14,12 @@ export interface AskedRow {
 }
 
 /**
- * The rows, newest first as the chats are. `waiting`: the chat whose card
+ * The rows, newest first as the chats are. `waiting`: the chats whose card
  * waits to be allowed. `replied`: the chats answered while their page was
  * shut (keepReplied). `shown`: the chat on screen, whose own thread says all
  * of this.
  */
-export function askedRows(chats: readonly TalkChat[], waiting: string | null, replied: readonly string[], shown: string | null): AskedRow[] {
+export function askedRows(chats: readonly TalkChat[], waiting: readonly string[], replied: readonly string[], shown: string | null): AskedRow[] {
 	return chats.flatMap((c): AskedRow[] => {
 		if (c.id === shown) return [];
 		const state = chatState(c, waiting) ?? (replied.includes(c.id) ? "replied" : null);
@@ -28,8 +28,8 @@ export function askedRows(chats: readonly TalkChat[], waiting: string | null, re
 }
 
 /** What a chat's teacher does now: it waits for the learner (`waiting` names that chat), works, or neither. */
-export function chatState(chat: TalkChat, waiting: string | null): Exclude<AskedState, "replied"> | null {
-	return chat.id === waiting ? "needs you" : chat.running ? "working" : null;
+export function chatState(chat: TalkChat, waiting: readonly string[]): Exclude<AskedState, "replied"> | null {
+	return waiting.includes(chat.id) ? "needs you" : chat.running ? "working" : null;
 }
 
 /**

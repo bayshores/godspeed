@@ -11,44 +11,48 @@ const c = chat("c");
 
 describe("the rows of You asked", () => {
 	it("a chat the teacher works in is working", () => {
-		assert.deepEqual(askedRows([chat("a", true)], null, [], null), [{ id: "a", title: "Title a", state: "working" }]);
+		assert.deepEqual(askedRows([chat("a", true)], [], [], null), [{ id: "a", title: "Title a", state: "working" }]);
 	});
 
 	it("the chat whose card waits needs you, running or not", () => {
-		assert.deepEqual(askedRows([a, chat("b", true)], "a", [], null)[0], { id: "a", title: "Title a", state: "needs you" });
-		assert.equal(askedRows([chat("a", true)], "a", [], null)[0]?.state, "needs you", "waiting beats working");
+		assert.deepEqual(askedRows([a, chat("b", true)], ["a"], [], null)[0], { id: "a", title: "Title a", state: "needs you" });
+		assert.equal(askedRows([chat("a", true)], ["a"], [], null)[0]?.state, "needs you", "waiting beats working");
 	});
 
 	it("a chat answered while its page was shut is replied", () => {
-		assert.deepEqual(askedRows([a], null, ["a"], null), [{ id: "a", title: "Title a", state: "replied" }]);
+		assert.deepEqual(askedRows([a], [], ["a"], null), [{ id: "a", title: "Title a", state: "replied" }]);
 	});
 
 	it("a chat at rest that nobody waits on has no row", () => {
-		assert.deepEqual(askedRows([a, b], null, [], null), []);
+		assert.deepEqual(askedRows([a, b], [], [], null), []);
 	});
 
 	it("leaves out the chat on screen, whose own thread says it all", () => {
-		assert.deepEqual(askedRows([chat("a", true), chat("b", true)], "a", [], "a").map((r) => r.id), ["b"]);
-		assert.deepEqual(askedRows([a], null, ["a"], "a"), []);
+		assert.deepEqual(askedRows([chat("a", true), chat("b", true)], ["a"], [], "a").map((r) => r.id), ["b"]);
+		assert.deepEqual(askedRows([a], [], ["a"], "a"), []);
 	});
 
 	it("keeps the order of the chats", () => {
-		const rows = askedRows([chat("c", true), a, chat("b", true)], null, ["a"], null);
+		const rows = askedRows([chat("c", true), a, chat("b", true)], [], ["a"], null);
 		assert.deepEqual(rows.map((r) => [r.id, r.state]), [["c", "working"], ["a", "replied"], ["b", "working"]]);
 	});
 
 	it("a replied id with no chat left has no row", () => {
-		assert.deepEqual(askedRows([a], null, ["gone"], null), []);
+		assert.deepEqual(askedRows([a], [], ["gone"], null), []);
 	});
 });
 
 describe("what a chat's teacher does now", () => {
 	it("waits for the learner, works, or neither", () => {
-		assert.equal(chatState(chat("a", true), "a"), "needs you", "waiting beats working");
-		assert.equal(chatState(a, "a"), "needs you");
-		assert.equal(chatState(chat("a", true), null), "working");
-		assert.equal(chatState(chat("a", true), "b"), "working");
-		assert.equal(chatState(a, null), null);
+		assert.equal(chatState(chat("a", true), ["a"]), "needs you", "waiting beats working");
+		assert.equal(chatState(a, ["a"]), "needs you");
+		assert.equal(chatState(chat("a", true), []), "working");
+		assert.equal(chatState(chat("a", true), ["b"]), "working");
+		assert.equal(chatState(a, []), null);
+	});
+
+	it("says needs you for every chat that waits, not only the first", () => {
+		assert.deepEqual(askedRows([chat("a", true), chat("b", true)], ["a", "b"], [], null).map((r) => r.state), ["needs you", "needs you"]);
 	});
 });
 

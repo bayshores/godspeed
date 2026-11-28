@@ -70,7 +70,7 @@ const post = (page, url, body) => page.fetch(url, { method: "POST", headers: JSO
 /** The stand-in agent: each tool call is a message in one Ask page chat, which the stand-in
  *  helper plays (layout-helper.mjs) by calling the tool and replying with its answer. Each call is
  *  logged when sent and answered. `chat` is that chat's id, whose file layout.mjs removes before
- *  the walk, so the panel's list is the screens' own. */
+ *  the walk, so the chats' list is the screens' own. */
 function standIn(page, log) {
 	let chatId = null;
 	/** The answers the chat holds so far, oldest first. */

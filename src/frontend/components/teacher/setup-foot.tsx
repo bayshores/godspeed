@@ -34,7 +34,7 @@ export function SetupFoot({ children, ref }: { children: ReactNode; ref?: Ref<HT
 	return (
 		<div ref={ref} className="grid shrink-0">
 			{line.mounted && (
-				<div data-testid="panel-setup" data-state={line.state} className="lh-collapse self-end [grid-area:1/1]">
+				<div data-testid="talk-setup" data-state={line.state} className="lh-collapse self-end [grid-area:1/1]">
 					<div>
 						<div data-state={line.state} className={cn("flex flex-col gap-1 pt-2.5", line.state === "closed" && "lh-fade")}>
 							{/* Its words stay while it folds away, and while the other agent's first check runs. */}
@@ -70,7 +70,7 @@ function OtherAgent() {
 		<div className="flex min-h-9 flex-col items-end justify-center gap-1">
 			<button
 				type="button"
-				data-testid="panel-setup-other"
+				data-testid="talk-setup-other"
 				disabled={action.busy}
 				onClick={() => void action.run(() => pick(other))}
 				className="lh-btn lh-btn-quiet shrink-0"

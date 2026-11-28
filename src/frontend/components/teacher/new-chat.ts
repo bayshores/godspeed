@@ -1,5 +1,5 @@
 import type { ChatInput } from "@/shared/core";
-import { jsonInit, send, type WriteResult } from "@/frontend/lib/api";
+import { jsonInit, send } from "@/frontend/lib/api";
 
 export const NOT_SENT = "Your message didn't go through.";
 
@@ -10,11 +10,12 @@ export async function makeChat(text: string, model: string | null): Promise<stri
 	return made.error || typeof id !== "string" ? null : id;
 }
 
-/** A line a page key hands the teacher: a new chat, and the line as its first message. */
-export async function askInNewChat(line: string): Promise<WriteResult> {
-	const chatId = await makeChat(line, null);
-	if (chatId === null) return NOT_SENT;
+/** A line a page key hands the teacher: a new chat, unless an earlier try `made` one, and the line
+ *  as its first message. Says the chat it has, if any, and whether the line went. */
+export async function askInNewChat(line: string, made: string | null): Promise<{ chatId: string | null; sent: boolean }> {
+	const chatId = made ?? (await makeChat(line, null));
+	if (chatId === null) return { chatId, sent: false };
 	const input: ChatInput = { type: "text", text: line };
 	const { error } = await send("/api/chat", jsonInit("POST", { chatId, input }));
-	return error ? NOT_SENT : null;
+	return { chatId, sent: !error };
 }

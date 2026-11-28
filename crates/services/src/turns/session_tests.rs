@@ -311,7 +311,7 @@ async fn a_source_mark_that_points_at_nothing_is_taken_out_and_noted_for_the_nex
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_panel_chat_loses_the_same_mark_and_keeps_no_note_of_it() {
+async fn an_ask_page_chat_loses_the_same_mark_and_keeps_no_note_of_it() {
 	let fx = lesson("session-talk-cites", Some("talk"), vec![vec![text("Sets are collections [[f_000000000000:9]].")]]);
 	fx.say("What is a set?").await;
 	fx.settled().await;

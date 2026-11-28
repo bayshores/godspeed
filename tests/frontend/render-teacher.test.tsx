@@ -78,13 +78,13 @@ describe("the panel", () => {
 	it("its body is the Activity list alone: no chat, no box to type in, no tabs", () => {
 		const el = mount(panel());
 		assert.ok(el.querySelector("[data-testid='teacher-panel-body'] [data-testid='activity-list'] [data-testid='activity-empty']"), "outside the app shell the list says what will show there");
-		for (const gone of ["talk-chat", "talk-writing", "talk-send", "talk-no-box"]) assert.equal(el.querySelector(`[data-testid='${gone}']`), null, gone);
+		for (const gone of ["talk-chat", "talk-writing", "talk-send"]) assert.equal(el.querySelector(`[data-testid='${gone}']`), null, gone);
 		assert.ok(el.querySelector("[role='tablist'], [role='tab']") === null, "no tabs");
 	});
 	it("head: the teacher's name beside its square; the strip names the panel and closes it", () => {
 		const html = renderToStaticMarkup(panel());
 		assert.match(html, /data-testid="teacher-panel-agent"[^>]*>(<[^>]*>)*<span[^>]*data-state="open"[^>]*>Ada</);
-		assert.doesNotMatch(html, /teacher-panel-name|teacher-panel-close|role="switch"|teacher-panel-pop-out|teacher-panel-put-back|teacher-panel-chats|teacher-panel-activity/);
+		assert.doesNotMatch(html, /role="switch"/);
 	});
 	it("runs from the top bar to the window's bottom, sliding out of the strip, made of the bar's sheet, with no blur", () => {
 		const html = renderToStaticMarkup(panel());

@@ -22,26 +22,26 @@ const STEP = "flex min-h-7 w-full items-center gap-2.5 py-1 text-left";
  */
 export function AskedRows({ name, asked }: { name: string; asked: Asked }) {
 	const cite = useStepCite();
-	if (asked.rows.length === 0 && asked.unsent === null) return null;
+	if (asked.rows.length === 0 && asked.unsent.length === 0) return null;
 	return (
 		<section data-testid="activity-asked" className="flex flex-col gap-3">
 			<h3 className="lh-inner-title">You asked</h3>
 			<div className={ACTIVITY_ROWS}>
-				{asked.unsent !== null && (
-					<div data-testid="asked-unsent" className={cn(ACTIVITY_ROW, "lh-rise flex items-center gap-3 py-2.5")}>
+				{asked.unsent.map((line) => (
+					<div key={line} data-testid="asked-unsent" className={cn(ACTIVITY_ROW, "lh-rise flex items-center gap-3 py-2.5")}>
 						<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-							<span className="truncate text-item text-ink" title={asked.unsent}>
-								{asked.unsent}
+							<span className="truncate text-item text-ink" title={line}>
+								{line}
 							</span>
 							<span role="alert" className="text-ui text-ans-wrong">
 								It didn't go through.
 							</span>
 						</span>
-						<button type="button" data-testid="asked-retry" onClick={asked.retry} className="lh-btn lh-btn-small lh-btn-main shrink-0">
+						<button type="button" data-testid="asked-retry" onClick={() => asked.retry(line)} className="lh-btn lh-btn-small lh-btn-main shrink-0">
 							Try again
 						</button>
 					</div>
-				)}
+				))}
 				{asked.rows.map((row) => (
 					<Row key={row.id} row={row} name={name} asked={asked} onLink={cite.open} />
 				))}

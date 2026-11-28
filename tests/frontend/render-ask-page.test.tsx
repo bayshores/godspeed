@@ -209,7 +209,7 @@ describe("a chat", () => {
 describe("the chats card", () => {
 	it("says which chat the teacher works in and which waits for the learner", async () => {
 		const chats = [row("chat_1", "Limits proof", { running: true }), row("chat_2", "Counting", { running: true }), row("chat_3", "Sorting")];
-		await ask("/ask", { chats, waiting: { lessons: [], talk: "chat_2" } });
+		await ask("/ask", { chats, waiting: { lessons: [], talk: ["chat_2"] } });
 		const [working, waits, rests] = all("ask-chat").map((el) => el.textContent ?? "");
 		assert.match(working!, /working$/);
 		assert.match(waits!, /needs you$/, "waiting beats working");

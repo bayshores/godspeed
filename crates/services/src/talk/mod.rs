@@ -40,7 +40,7 @@ pub fn talk_chats(app: &App) -> Vec<Json> {
 	for chat in &mut chats {
 		let id = chat["id"].str_or_empty();
 		let running = is_turn_running(app, id);
-		// A reply whose save failed left the record as it was.
+		// The turn ended in a failure: its reply, saved or not, is not an answer.
 		let unsaved = turn_failure(app, id).is_some();
 		let model = chat_model(chat, agent, start.clone());
 		if let Some(fields) = chat.as_obj_mut() {

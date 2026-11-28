@@ -59,7 +59,7 @@ The magnifier is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon
 | File | Mac only: Study (⌘N), Search Lessons (⌘⇧F), separator, Open godspeed Folder (asks the server for the folder off the menu's thread, then opens it in Finder). |
 | Edit | Mac and Windows: Undo, Redo, separator, Cut, Copy, Paste, Select All. Linux: Cut, Copy, Paste, Select All. GTK 3 has no Undo or Redo item, and a custom one would take Ctrl+Z from the page's editors. |
 | View | Reload (CmdOrCtrl+R), Toggle Developer Tools (⌥⌘I or Ctrl+Shift+I; works in debug builds or with cargo feature `devtools`), separator, Actual Size, Zoom In, Zoom Out, separator, Toggle Full Screen (Mac predefined; Windows and Linux a custom F11). |
-| Go | Mac only: Back (⌘[), Forward (⌘]), separator, Home, Graph (⌘G), Progress, Files, Deadlines. |
+| Go | Mac only: Back (⌘[), Forward (⌘]), separator, Home, Ask, Graph (⌘G), Progress, Files, Deadlines. |
 | Window | Mac: Minimize, Zoom, separator, Bring All to Front, set as the windows menu. Windows: Minimize, Close Window. Linux: custom Minimize and Close Window. |
 | Help | Report a Bug…; on the Mac set as the help menu. |
 
@@ -67,7 +67,7 @@ The bar's order on the Mac is godspeed, File, Edit, View, Go, Window, Help. Wind
 
 Settings…, Check for Updates… and every File and Go item except Open godspeed Folder reopen the window if gone, unminimize and focus it. Check for Updates… then pushes `open-settings` with `general` and starts a manual check. Settings… and a File or Go item push `menu` with the item's id: a keyboard action id (`open-settings`, `new-session`, `sessions-search`, `jump-graph`), `go:<path>`, `back` or `forward`. The page runs it (`keyboard-shortcuts.tsx`). Menu keys never reach the page, so each runs once.
 
-Every item acts on the main window, except Close Window (Windows and Linux), which closes the window that has the focus. The Mac has no Close Window item, so ⌘W does nothing in either window.
+Every item acts on the main window. Close Window (Windows and Linux) closes it. The Mac has no Close Window item, so ⌘W does nothing.
 
 A push sent before the page has loaded waits in one slot (`window::push_when_loaded`) and goes out when it loads; a later one replaces it.
 

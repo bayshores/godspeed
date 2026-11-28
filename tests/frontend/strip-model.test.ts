@@ -13,7 +13,7 @@ const counting = { id: "l1", title: "Counting" };
 
 describe("the strip at rest", () => {
 	it("marks nothing while nothing is live: a still square", () => {
-		assert.deepEqual(stripView(nothing), { square: "still", ask: null, flag: null, rows: [] });
+		assert.deepEqual(stripView(nothing), { square: "still", waitsAt: null, flag: null, rows: [] });
 	});
 
 	it("its square breathes while the teacher works", () => {
@@ -23,21 +23,21 @@ describe("the strip at rest", () => {
 
 	it("puts what waits for the learner on the highlighter: a card in an Ask chat first, then a reply in another lesson", () => {
 		const card = stripView({ ...nothing, talkWaits: "chat_a" });
-		assert.deepEqual([card.flag, card.ask], ["needs you", "/ask/chat_a"], "a card in an Ask chat");
-		assert.deepEqual([stripView({ ...nothing, ready: [counting] }).flag, stripView({ ...nothing, ready: [counting] }).ask], ["your turn", null]);
+		assert.deepEqual([card.flag, card.waitsAt], ["needs you", "/ask/chat_a"], "a card in an Ask chat");
+		assert.deepEqual([stripView({ ...nothing, ready: [counting] }).flag, stripView({ ...nothing, ready: [counting] }).waitsAt], ["your turn", null]);
 		assert.equal(stripView({ ...nothing, ready: [counting], talkWaits: "chat_a" }).flag, "needs you");
 		assert.equal(stripView({ ...nothing, work: reading, working: true }).flag, null, "work under way waits for nobody");
 	});
 
 	it("says needs you while a lesson's teacher waits for the learner to allow something", () => {
 		const asks = stripView({ ...nothing, working: true, asking: ["l1", "l2"], ready: [counting] });
-		assert.deepEqual([asks.flag, asks.ask, asks.square], ["needs you", "/chat/l1", "still"], "the oldest, and the teacher waits");
+		assert.deepEqual([asks.flag, asks.waitsAt, asks.square], ["needs you", "/chat/l1", "still"], "the oldest, and the teacher waits");
 	});
 
 	it("an Ask chat comes before a lesson, and an id that needs encoding is encoded", () => {
-		assert.equal(stripView({ ...nothing, talkWaits: "chat_a", asking: ["l1"] }).ask, "/ask/chat_a");
-		assert.equal(stripView({ ...nothing, talkWaits: "a b/c" }).ask, "/ask/a%20b%2Fc");
-		assert.equal(stripView({ ...nothing, asking: ["a b"] }).ask, "/chat/a%20b");
+		assert.equal(stripView({ ...nothing, talkWaits: "chat_a", asking: ["l1"] }).waitsAt, "/ask/chat_a");
+		assert.equal(stripView({ ...nothing, talkWaits: "a b/c" }).waitsAt, "/ask/a%20b%2Fc");
+		assert.equal(stripView({ ...nothing, asking: ["a b"] }).waitsAt, "/chat/a%20b");
 	});
 });
 

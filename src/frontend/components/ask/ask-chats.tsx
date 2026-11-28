@@ -19,7 +19,7 @@ export function AskChats({ shown }: { shown: string | null }) {
 	const teacher = useTeacher();
 	const now = useNow(true, 60_000);
 	const list = teacher?.chats ?? [];
-	const waits = teacher?.waiting.talk ?? null;
+	const waits = teacher?.waiting.talk ?? [];
 	const mixed = new Set(list.flatMap((c) => (c.agent ? [c.agent] : []))).size > 1;
 	return (
 		<Pane data-testid="ask-chats" className="lh-card min-h-0 flex-1">

@@ -535,20 +535,20 @@ describe("The strip", () => {
 
 	it("says needs you while an Ask chat's card waits, and a click opens that chat, the panel open or not", async () => {
 		const opened: boolean[] = [];
-		await mountStrip(api({ waiting: { lessons: [], talk: "chat_a" }, setPanelOpen: (open) => void opened.push(open) }));
+		await mountStrip(api({ waiting: { lessons: [], talk: ["chat_a"] }, setPanelOpen: (open) => void opened.push(open) }));
 		assert.equal(q("strip-flag")!.textContent, "needs you");
 		await act(async () => q("strip")!.click());
 		assert.equal(router.state.location.pathname, "/ask/chat_a");
 		assert.deepEqual(opened, [], "the click goes to the chat, the panel stays as it is");
 		await act(async () => root!.unmount());
-		await mountStrip(api({ panelOpen: true, waiting: { lessons: [], talk: "chat_a" } }));
+		await mountStrip(api({ panelOpen: true, waiting: { lessons: [], talk: ["chat_a"] } }));
 		assert.equal(q("strip-flag")!.textContent, "needs you", "the open panel does not say it");
 		await act(async () => q("strip")!.click());
 		assert.equal(router.state.location.pathname, "/ask/chat_a");
 	});
 
 	it("a card in an Ask chat comes before a lesson that waits", async () => {
-		await mountStrip(api({ waiting: { lessons: ["c1"], talk: "chat_a" } }));
+		await mountStrip(api({ waiting: { lessons: ["c1"], talk: ["chat_a"] } }));
 		await act(async () => q("strip")!.click());
 		assert.equal(router.state.location.pathname, "/ask/chat_a");
 	});

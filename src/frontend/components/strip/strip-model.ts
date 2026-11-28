@@ -3,6 +3,7 @@
  * its peek lists, and what a click on it does. Pure.
  */
 import { DAY, dueAtMs } from "@/frontend/components/countdown-model";
+import { lessonHref } from "@/frontend/components/overview/overview-model";
 import { askHref } from "@/frontend/components/teacher/ask-place";
 import { plural } from "@/frontend/lib/plural";
 import type { WorkProgress } from "@/frontend/components/work/work-model";
@@ -69,7 +70,7 @@ interface StripView {
 	square: Square;
 	/** The page of the chat whose teacher waits for the learner to allow something: a chat of
 	 *  the Ask page first, then a lesson. */
-	ask: string | null;
+	waitsAt: string | null;
 	/** What waits for the learner first, on the highlighter. */
 	flag: Flag | null;
 	/** First what waits for the learner, then what works. */
@@ -88,26 +89,26 @@ export function stripView(i: {
 	asking: readonly string[];
 }): StripView {
 	const lesson = i.asking[0];
-	const ask = i.talkWaits !== null ? askHref(i.talkWaits) : lesson !== undefined ? `/chat/${encodeURIComponent(lesson)}` : null;
+	const waitsAt = i.talkWaits !== null ? askHref(i.talkWaits) : lesson !== undefined ? lessonHref(lesson) : null;
 	const rows: PeekRow[] = [
 		...i.ready.map((lesson) => ({ kind: "ready", lesson }) as const),
 		...(i.work ? [{ kind: "work", work: i.work } as const] : []),
 	];
 	return {
-		square: i.working && !ask ? "working" : "still",
-		ask,
-		flag: ask ? "needs you" : i.ready.length > 0 ? "your turn" : null,
+		square: i.working && !waitsAt ? "working" : "still",
+		waitsAt,
+		flag: waitsAt ? "needs you" : i.ready.length > 0 ? "your turn" : null,
 		rows,
 	};
 }
 
 /**
  * What a click on the strip does: the page of the chat whose teacher waits
- * for the learner to allow something opens (`ask`); else the open panel
+ * for the learner to allow something opens (`waitsAt`); else the open panel
  * closes; else it opens.
  */
-export function stripClick(ask: string | null, panelOpen: boolean): { go: string } | "open" | "close" {
-	if (ask) return { go: ask };
+export function stripClick(waitsAt: string | null, panelOpen: boolean): { go: string } | "open" | "close" {
+	if (waitsAt) return { go: waitsAt };
 	return panelOpen ? "close" : "open";
 }
 
