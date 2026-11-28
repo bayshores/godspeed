@@ -25,7 +25,7 @@ export function pointedLabel(region: SheetRegion, pages: number): string {
 
 /**
  * THE SHEET'S CHAT: the sheet's rules (each with a remove ✕), then the
- * conversation as the teacher panel's chat draws it (TeacherThread): the
+ * conversation as the Ask page's chat draws it (TeacherThread): the
  * learner's messages on plates with the part they pointed at and their
  * pictures, the agent's answers (markdown and math) with a "Made version N"
  * note that shows that version on the canvas and the rules it saved. The learner writes in the box at its foot (the lesson's box, with

@@ -14,7 +14,7 @@
 | Windows browser arguments | `--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required`. WebView2 refuses a second webview with other arguments in the same profile, which is why the demo window has its own. |
 | Debug builds | Mac: `data_store_identifier(*b"godspeed-dev-web")`. Windows and Linux: `data_directory(<userData>/webview)`. A debug build never shares localStorage or cookies with the installed app. |
 
-Every app window, the chat window too, is built from `window::base_builder`: the shim, the navigation and new-window rules, downloads, the window color, the page's own drops, the Windows browser arguments and the debug profile above, and `allow_link_preview(false)` on the Mac.
+The window is built by `window::create`: the shim, the navigation and new-window rules, downloads, the window color, the page's own drops, the Windows browser arguments and the debug profile above, and `allow_link_preview(false)` on the Mac.
 
 ### Mac traffic lights
 
@@ -26,7 +26,7 @@ WebKit has no `-webkit-app-region`, so the shim copies Chromium's rule.
 
 1. On a plain primary `mousedown` while `html.lh-desktop[data-lh-platform="darwin"]` matches, the shim walks `.lh-drag, .lh-no-drag, .lh-drag :is(button, input, textarea, select, a, summary, [contenteditable])` in document order.
 2. The last element under the point decides: drag unless it matches the no-drag part.
-3. On a drag, the shim calls `preventDefault()` and invokes `start_drag`. It drags the window the page is in (main, or the chat window, whose head is a drag area too).
+3. On a drag, the shim calls `preventDefault()` and invokes `start_drag`. It drags the window the page is in.
 4. The second press of a double click starts no drag, because the drag would swallow the mouse-up and WebKit would never send `dblclick`. That press remembers its point instead.
 5. A `mouseup` with `detail === 2` at the same point invokes `title_bar_double_click`. It reads `AppleActionOnDoubleClick`: `Minimize` minimizes, `None` does nothing, anything else toggles zoom.
 
@@ -34,7 +34,7 @@ Windows and Linux have no drag areas.
 
 ### Zoom
 
-Ladder: `[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]`. Applying a factor sets the webview zoom of every open app window, stores it and pushes `zoom` to each. A chat window made later starts at the stored factor.
+Ladder: `[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]`. Applying a factor sets the webview zoom of the window, stores it and pushes `zoom` to it.
 
 - The menu owns `CmdOrCtrl+0`, `CmdOrCtrl+=` and `CmdOrCtrl+-`. muda has no Plus key.
 - The shim's `keydown` listener catches the keys the menu does not claim (⌘ or Ctrl with `=`, `+`, `-` or `0`) and calls `zoom_step` or `zoom_reset`. Menu keys never reach the page, so exactly one applies.
@@ -84,36 +84,15 @@ The Mac menu bar countdown is in [magnifier-menu-bar-and-icon.md](magnifier-menu
 
 ### Single instance
 
-Release builds register `tauri_plugin_single_instance` first. Debug builds skip it, so `tauri dev` runs beside the installed app. A second launch unminimizes and focuses the main window if visible, otherwise does nothing; the chat window is never brought forward by it. The plugin does not see a running Electron godspeed; see [The old app still open](data.md#the-old-app-still-open).
+Release builds register `tauri_plugin_single_instance` first. Debug builds skip it, so `tauri dev` runs beside the installed app. A second launch unminimizes and focuses the main window if visible, otherwise does nothing. The plugin does not see a running Electron godspeed; see [The old app still open](data.md#the-old-app-still-open).
 
 ### Window lifecycle
 
 - Mac: closing the window keeps the app running. `RunEvent::ExitRequested` with no code is the only prevented exit.
 - Mac: `RunEvent::Reopen` creates the window again and logs it in when no `main` window exists. It does nothing while the server is not managed yet (the old-app dialog, a failed port choice).
-- Destroying the main window destroys the chat window too (`RunEvent::WindowEvent`, `chat_window::close`). On the Mac the last window is then gone, so the app keeps running as above.
 - Windows and Linux: when the main window is destroyed, the shell calls `app.exit(0)`. A `demo` window would otherwise keep the process alive.
-- A server restart reloads every open app window.
+- A server restart reloads the window.
 - Every way out ends in `RunEvent::Exit`, where `quit.rs` runs. See [Shutdown](the-server-child.md#shutdown).
-
-### The chat window
-
-The teacher panel's chat popped out beside the main window. The page is `/chat-window` (`routes/chat-window.tsx`: the providers the main window has, from `routes/app-providers.tsx`, and no app frame, top bar or teacher provider); the shell only makes the window. The page is the teacher panel's head with only "Put back", and the chat the panel showed (`teacher/chat-window.tsx`). On the Mac the head is the title bar: it has the shim's drag class and the traffic lights' gutter.
-
-| Item | Value |
-|---|---|
-| Label | `chat` (`window::CHAT`), one at a time, never open at launch. |
-| Made by | `chat_window_open(title)` from the main window only. When the window exists, the call brings it forward instead (unminimize, show, focus). |
-| Place | Its left edge on the main window's right edge, its top on the main window's top, on the screen the main window is on, inside that screen's work area. With no room at the right, it moves left until it fits and covers the main window's right part. Not remembered. |
-| Size | 720 × 900 logical, never taller than the main window's frame or the screen; minimum 400 × 300. The title bar's height is taken off the inner height after the build, so the frame is as tall as placed. Not remembered. |
-| Title | The name the page passes: control characters dropped, cut at 60 characters, `godspeed` when nothing is left. The page's own title is not followed. Windows and Linux show it in the system title bar. On the Mac the title bar is the page's, as main's is (overlay style, title hidden, the traffic lights centered on the page's head row at `{16, 28}`), and the name shows in Mission Control and the Window menu. |
-| Not always on top | It is an ordinary window. |
-| Built like main | `base_builder`, so the shim, the navigation rules, the color, the Windows browser arguments and the debug profile are main's; the menu bar is hidden after the build on Windows and Linux. |
-| Shown | Hidden until its first app page has loaded (then focused), or 5 s after it was made. In the screens lab it goes through `screens::appear` like main: unseen, never focused. |
-| Zoom | Shares main's factor (see Zoom). |
-| Focus | The app counts as focused when either window is: `notify.rs` shows no notification then. |
-| Closing | Its close button, `chat_window_close` from either window ("Put back"), or the main window being destroyed. Nothing is remembered and nothing asks. |
-
-The shell owns whether it is open. It pushes `chat-window` `{open}` to the main window when the window is made, when it is destroyed and after every load of the main page, so a reloaded main page knows. `chat_window_close` also pushes `{open: false, back: true}`: a page asked to put the chat back, so the main page opens its panel on the chat, which the close button does not ask.
 
 ### Links and navigation
 

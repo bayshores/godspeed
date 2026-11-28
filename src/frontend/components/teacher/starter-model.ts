@@ -1,7 +1,7 @@
 /**
- * What the teacher can be asked, as lines one click sends in the teacher panel's chat: the few for
- * the page on screen (the "Try asking" rows) and the whole list, grouped, where a job that cannot
- * work yet says what it needs. Pure.
+ * What the teacher can be asked, as lines one click sends on the Ask page: the few for the open
+ * space (the "Try asking" rows) and the whole list, grouped, where a job that cannot work yet says
+ * what it needs. Pure.
  */
 import { byDue } from "@/frontend/components/deadlines-model";
 import type { DeadlineKind } from "@/shared/core";
@@ -19,18 +19,8 @@ const UPDATE_ALL = "Update my spaces";
 const ADD_DEADLINE = "Add a deadline";
 const NOTE = "Note this";
 
-/** A space's own pages. */
-const SPACE_PAGE = /^\/space(\/|$)/;
-/** The Deadlines tab, which has its own key for asking the teacher to update. */
-const DEADLINES_PAGE = /^\/space\/deadlines(\/|$)/;
-/** The Files page, where a search that finds no name has its own key for asking the teacher to look inside. */
-const FILES_PAGE = /^\/space\/files(\/|$)/;
-/** The Graph, which shows what the learner knows in the active space. */
-const GRAPH_PAGE = /^\/graph(\/|$)/;
-
 /** What the lists are made from, all of it already loaded by the window. */
 export interface IdeaFacts {
-	path: string;
 	/** The active space; null for none. */
 	space: { id: string; name: string; files: number } | null;
 	/** How many spaces are open. */
@@ -62,35 +52,21 @@ function near(f: IdeaFacts): IdeaFacts["deadlines"] {
 /** The line that asks the teacher to update a space. */
 export const updateLine = (name: string) => `Update ${name}`;
 
-/** The active space when the page on screen is one of its own. */
-function ownSpace(f: IdeaFacts): IdeaFacts["space"] {
-	return SPACE_PAGE.test(f.path) ? f.space : null;
-}
-
-/** First in the row when something looks missing: on a space's own page that space's line, except
- *  on its Deadlines tab, which has a key for it; elsewhere the one space with a gap, or all. */
+/** First in the row when a space looks to be missing a deadline: that space's line, or one for all of them. */
 function updateStarter(f: IdeaFacts): string[] {
-	const own = ownSpace(f);
-	if (own) return f.gaps.some((g) => g.id === own.id) && !DEADLINES_PAGE.test(f.path) ? [updateLine(own.name)] : [];
 	if (f.gaps.length === 0) return [];
 	return [f.gaps.length === 1 ? updateLine(f.gaps[0]!.name) : UPDATE_ALL];
 }
 
-/** The lines for the page at `f.path`, at most four, each one that works now. What the page shows
- *  or has a key for gets no line. */
+/** The "Try asking" lines, at most four, each one that works now: about the open space when there is one. */
 export function startersFor(f: IdeaFacts): string[] {
-	return [...updateStarter(f), ...pageStarters(f)].slice(0, 4);
+	return [...updateStarter(f), ...spaceStarters(f)].slice(0, 4);
 }
 
-function pageStarters(f: IdeaFacts): string[] {
-	const open = /^\/space\/deadline\/([^/]+)$/.exec(f.path)?.[1];
-	const deadline = open === undefined ? undefined : f.deadlines.find((d) => d.id === decodeURIComponent(open));
-	if (deadline) return [`Get me ready for ${deadline.name}`, `What am I weakest at for ${deadline.name}?`, DUE];
-	const find = f.space && f.space.files > 0 && !FILES_PAGE.test(f.path) ? [FIND] : [];
-	if (f.space && GRAPH_PAGE.test(f.path)) return [`What should I study in ${f.space.name}?`, ...find, TEACH];
-	if (f.space && SPACE_PAGE.test(f.path)) return [`What should I study in ${f.space.name}?`, knows(f.space.name), ...find, TEACH];
+function spaceStarters(f: IdeaFacts): string[] {
 	if (f.spaces === 0) return [SET_UP, TEACH, PATH_LINE];
-	return [STUDY, TEACH, ADD_DEADLINE, ...find];
+	if (!f.space) return [STUDY, TEACH, ADD_DEADLINE];
+	return [`What should I study in ${f.space.name}?`, knows(f.space.name), ...(f.space.files > 0 ? [FIND] : []), TEACH];
 }
 
 const knows = (space: string) => `What do I know in ${space}?`;
@@ -106,7 +82,6 @@ export function everything(f: IdeaFacts): IdeaGroup[] {
 	const sheet = deadlines.find((d) => d.kind !== "interview");
 	const mock = deadlines.find((d) => d.kind === "exam" || d.kind === "quiz" || d.kind === "interview");
 	const space = f.space ?? undefined;
-	const own = ownSpace(f);
 	return [
 		{
 			name: "Learn",
@@ -133,7 +108,7 @@ export function everything(f: IdeaFacts): IdeaGroup[] {
 		{
 			name: "Spaces and files",
 			ideas: [
-				...(f.spaces > 0 ? [can(own ? updateLine(own.name) : UPDATE_ALL)] : []),
+				...(f.spaces > 0 ? [can(space ? updateLine(space.name) : UPDATE_ALL)] : []),
 				can(SET_UP),
 				space && space.files > 0 ? can(FIND) : { line: FIND, needs: "needs files in a space" },
 			],

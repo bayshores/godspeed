@@ -60,7 +60,7 @@ export function AppShell({
 									<main
 										id="lh-page"
 										tabIndex={-1}
-										className="lh-dots min-h-0 min-w-0 flex-1 pr-[calc(var(--lh-dock-push,0px)+var(--lh-strip))] pb-[var(--lh-follow-push,0px)] motion-safe:transition-[padding] motion-safe:duration-(--lh-dur) motion-safe:ease-(--lh-ease-out)"
+										className="lh-dots min-h-0 min-w-0 flex-1 pr-[calc(var(--lh-dock-push,0px)+var(--lh-strip))] pb-[var(--lh-follow-push,0px)] transition-[padding] duration-(--lh-dur) ease-(--lh-ease-out)"
 									>
 										<MagnifiedPage>
 											<PageTravel>{children}</PageTravel>

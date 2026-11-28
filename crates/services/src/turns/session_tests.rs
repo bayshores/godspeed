@@ -316,7 +316,7 @@ async fn a_panel_chat_loses_the_same_mark_and_keeps_no_note_of_it() {
 	fx.say("What is a set?").await;
 	fx.settled().await;
 	assert!(!fx.replies()[0].contains("[["), "{}", fx.replies()[0]);
-	assert!(fx.app.turns.notes.lock().is_empty(), "a panel chat is sent no notes, so none wait");
+	assert!(fx.app.turns.notes.lock().is_empty(), "an Ask page chat is sent no notes, so none wait");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -475,7 +475,7 @@ async fn an_attached_pdf_is_read_without_asking_and_keeps_its_name_in_a_space() 
 	fx.settled().await;
 	let parts: Vec<Json> = fx.messages().iter().flat_map(|m| m["content"].items().to_vec()).collect();
 	let (_, path) = parts.iter().find_map(|part| pdf_note_of(part["text"].as_str()?)).expect("the PDF's note");
-	assert!(parts.iter().any(|part| part["text"].str_or_empty().ends_with("\nRead it when you need its content.")), "the panel's chat has no pdf tool");
+	assert!(parts.iter().any(|part| part["text"].str_or_empty().ends_with("\nRead it when you need its content.")), "the Ask page's chat has no pdf tool");
 	let read_dirs = fx.sent("open")[0]["readDirs"].clone();
 	assert_eq!(read_dirs.items().len(), 1);
 	assert!(std::path::Path::new(&path).starts_with(read_dirs[0].str_or_empty()), "{path} is in a folder the agent reads without asking");

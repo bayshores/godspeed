@@ -25,8 +25,6 @@ const { AgentFolderProvider } = await import("../../src/frontend/components/agen
 const { AgentSetupProvider } = await import("../../src/frontend/components/agent-setup/agent-setup-context.tsx");
 const { JobFailure } = await import("../../src/frontend/components/agent-setup/agent-card.tsx");
 const { DoneStep } = await import("../../src/frontend/components/onboarding/done-step.tsx");
-const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
-type TeacherApi = NonNullable<React.ContextType<typeof TeacherContext>>;
 
 const FOLDER = {
 	folder: "/home/ada/godspeed",
@@ -198,31 +196,15 @@ describe("the compact card", () => {
 			</JobFailure>
 		);
 	}
-	const teacher = (panelOpen: boolean) => ({ panelOpen }) as TeacherApi;
-
-	it("stands in a job's failure line while the agent can't run and the panel is shut, naming the agent", async () => {
+	it("stands in a job's failure line while the agent can't run, naming the agent", async () => {
 		await mounted(
-			<TeacherContext.Provider value={teacher(false)}>
-				<Failed />
-			</TeacherContext.Provider>,
+			<Failed />,
 			async () => {
 				assert.match(text("agent-compact")!, /^Claude Code isn't logged in\.Log in/);
 				health = READY;
 				await act(async () => fire("agent-health", {}));
 				await settle();
 				assert.ok(q("agent-compact") === null && q("plain-error") !== null, "the send's own line, with its Try again, once it can run");
-			},
-		);
-	});
-
-	it("is not drawn while the panel is open, whose foot says it", async () => {
-		await mounted(
-			<TeacherContext.Provider value={teacher(true)}>
-				<Failed />
-			</TeacherContext.Provider>,
-			async () => {
-				assert.ok(q("agent-compact") === null);
-				assert.ok(q("plain-error") !== null);
 			},
 		);
 	});

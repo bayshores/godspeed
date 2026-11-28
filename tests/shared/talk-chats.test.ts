@@ -3,19 +3,19 @@ import { describe, it } from "node:test";
 import { readAgentModels } from "../../src/shared/core/contracts/agent-models.ts";
 import { readTalkChats } from "../../src/shared/core/contracts/talk-chats.ts";
 
-const chat = { id: "chat_1", title: "Limits proof", updatedAt: "2026-11-24T10:00:00.000Z", agent: "claude", model: "sonnet", running: true };
+const chat = { id: "chat_1", title: "Limits proof", updatedAt: "2026-11-24T10:00:00.000Z", agent: "claude", model: "sonnet", running: true, answered: true };
 
-describe("the teacher panel's chats in a read of GET /api/chats?kind=talk", () => {
+describe("the Ask page's chats in a read of GET /api/chats?kind=talk", () => {
 	it("keeps whole chats in the order sent", () => {
 		const second = { ...chat, id: "chat_2", title: "Counting", agent: "codex" };
 		assert.deepEqual(readTalkChats({ chats: [chat, second] }), [chat, second]);
 	});
 
-	it("gives a chat with no agent, model or running flag its quiet values", () => {
+	it("gives a chat with no agent, model, running or answered flag its quiet values", () => {
 		assert.deepEqual(readTalkChats({ chats: [{ id: "chat_3", title: "New", updatedAt: "2026-11-24T10:00:00.000Z" }] }), [
-			{ id: "chat_3", title: "New", updatedAt: "2026-11-24T10:00:00.000Z", agent: null, model: null, running: false },
+			{ id: "chat_3", title: "New", updatedAt: "2026-11-24T10:00:00.000Z", agent: null, model: null, running: false, answered: false },
 		]);
-		assert.deepEqual(readTalkChats({ chats: [{ ...chat, agent: "gemini", model: "", running: "yes" }] }), [{ ...chat, agent: null, model: null, running: false }], "an agent that is not one of the two, an empty model and a non-true flag are not kept");
+		assert.deepEqual(readTalkChats({ chats: [{ ...chat, agent: "gemini", model: "", running: "yes", answered: 1 }] }), [{ ...chat, agent: null, model: null, running: false, answered: false }], "an agent that is not one of the two, an empty model and a non-true flag are not kept");
 	});
 
 	it("leaves out what is not a chat", () => {

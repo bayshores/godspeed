@@ -1,4 +1,4 @@
-//! The teacher panel chat's data tools refuse bad arguments with zod's texts, byte for byte
+//! The Ask page chat's data tools refuse bad arguments with zod's texts, byte for byte
 //! (tests/golden/talk_tool_arguments.json, first recorded from the Node server's MCP handler).
 //! Arguments that pass the schema run, and the tool's own refusal is the answer.
 

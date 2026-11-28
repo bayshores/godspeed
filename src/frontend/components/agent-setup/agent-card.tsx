@@ -1,8 +1,8 @@
 /**
  * THE SETUP CARD: whether the picked agent can teach, and the key that fixes what stops it. Full
  * (Settings › Teacher, onboarding's first step): the agent pick, the Version and Account rows, then
- * the model new chats and lessons start on once both pass. Compact (the teacher panel's foot, and
- * where a job failed while the panel is shut): one sentence that names the agent and the failing
+ * the model new chats and lessons start on once both pass. Compact (the foot of the Ask page's chat, and
+ * where a job failed): one sentence that names the agent and the failing
  * row's key. The words come from agent-card-model.ts; the state from the server.
  */
 
@@ -15,7 +15,6 @@ import { BrailleSpinner } from "@/frontend/components/braille-spinner";
 import { CopyButton } from "@/frontend/components/copy-button";
 import { useReplayOnChange } from "@/frontend/components/motion";
 import { useSound } from "@/frontend/components/sounds";
-import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { FIELD, SELECT, SELECT_ARROW } from "@/frontend/components/ui/field";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { Segmented } from "@/frontend/components/ui/segmented";
@@ -59,12 +58,9 @@ export function AgentCard({ foot }: { foot?: ReactNode }) {
 	);
 }
 
-/** The compact card stands in a job's failure line while the agent can't run and the teacher's
- *  panel, whose foot then shows it, is shut: one card per screen. */
+/** The compact card stands in a job's failure line while the agent can't run. */
 export function useCompactShown(): boolean {
-	const { health } = useAgentSetup();
-	const panelOpen = useTeacher()?.panelOpen ?? false;
-	return cantRun(health) && !panelOpen;
+	return cantRun(useAgentSetup().health);
 }
 
 /** A failure line of a job the learner started (a send, a request, a dispatched job), or the
@@ -73,7 +69,7 @@ export function JobFailure({ children }: { children: ReactNode }) {
 	return useCompactShown() ? <AgentCompact /> : children;
 }
 
-/** The compact card where a job failed (see useCompactShown), and the teacher panel's foot. */
+/** The compact card where a job failed (see useCompactShown), and the foot of the Ask page's chat. */
 export function AgentCompact({ className }: { className?: string }) {
 	const { health, update } = useAgentSetup();
 	useReadySound();

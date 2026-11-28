@@ -1,6 +1,6 @@
 /**
  * The teacher's round of work (GET /api/teacher-work), for Follow's slip: the reads and notes
- * it made since a teacher panel chat's turn began. Changes are not steps; the activity log has
+ * it made since an Ask page chat's turn began. Changes are not steps; the activity log has
  * them.
  */
 import { isRecord, isText } from "../is-record.ts";
@@ -21,7 +21,7 @@ export interface TeacherWork {
 	live: boolean;
 	/** ISO time the round began; null with no round. */
 	since: string | null;
-	/** The teacher panel chat whose turn the round is; null with no round. */
+	/** The Ask page chat whose turn the round is; null with no round. */
 	chatId: string | null;
 	/** Oldest first. */
 	steps: TeacherStep[];

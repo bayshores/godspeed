@@ -41,8 +41,8 @@ export function useStrip() {
 	const work = useMemo(() => workProgress({ spaces, extractions: feed.extractions, jobs: feed.jobs, requests }), [spaces, feed.extractions, feed.jobs, requests]);
 	const waiting = teacher?.waiting ?? null;
 	const view = useMemo(
-		() => stripView({ talkWaits: !!waiting?.talk, working: !!teacher?.working, work, ready, asking: waiting?.lessons ?? [], panelOpen }),
-		[waiting, teacher?.working, work, ready, panelOpen],
+		() => stripView({ talkWaits: waiting?.talk ?? null, working: !!teacher?.working, work, ready, asking: waiting?.lessons ?? [] }),
+		[waiting, teacher?.working, work, ready],
 	);
 	// While the agent can't run the peek says why, quietly: a skipped setup is not nagged about.
 	const { health, update } = useAgentSetup();
@@ -70,22 +70,15 @@ export function useStrip() {
 	);
 
 	const setPanelOpen = teacher?.setPanelOpen;
-	const showChat = teacher?.showChat;
-	const talkWaits = waiting?.talk ?? null;
-	const need = view.need;
 	const ask = view.ask;
 	const click = useCallback(() => {
 		setNoticesOpen(false);
-		const does = stripClick(need, ask, panelOpen);
+		const does = stripClick(ask, panelOpen);
 		if (does === "open" || does === "close") setPanelOpen?.(does === "open");
-		else if (does === "show") showChat?.(talkWaits ?? undefined);
-		else {
-			const href = `/chat/${encodeURIComponent(does.lesson)}`;
-			// On its lesson, the card is brought into view; elsewhere the lesson opens, where its desk shows it.
-			if (pathname === href) document.querySelector("[data-testid=approval-card]")?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "instant" : "smooth" });
-			else void navigate(href);
-		}
-	}, [need, ask, panelOpen, setPanelOpen, showChat, talkWaits, pathname, navigate]);
+		// On its page, the card is brought into view; elsewhere the page opens, where its desk shows it.
+		else if (pathname === does.go) document.querySelector("[data-testid=approval-card]")?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "instant" : "smooth" });
+		else void navigate(does.go);
+	}, [ask, panelOpen, setPanelOpen, pathname, navigate]);
 	const leave = useCallback(() => {
 		tuckPeek();
 		setNoticesOpen(false);

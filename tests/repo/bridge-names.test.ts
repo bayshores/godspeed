@@ -1,6 +1,6 @@
 /**
  * The page's idea of window.lh (desktop-env.tsx) and the shell's shim.js
- * must name the same members, in window.lh and window.lh.chatWindow.
+ * must name the same members of window.lh.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,10 +33,4 @@ test("window.lh has the same members in desktop-env.tsx and in shim.js", () => {
 	const shimmed = block(shim, "window.lh = {\n", "\n\t};");
 	const macOnly = [...shim.matchAll(/window\.lh\.(\w+) =/g)].map((m) => m[1]!);
 	same(names(typed, 3), [...names(shimmed, 2), ...macOnly].sort(), "window.lh members");
-});
-
-test("window.lh.chatWindow has the same members in desktop-env.tsx and in shim.js", () => {
-	const typed = block(declared, "chatWindow?: {\n", "\n\t\t\t};");
-	const shimmed = block(shim, "chatWindow: {\n", "\n\t\t},");
-	same(names(typed, 4), names(shimmed, 3), "window.lh.chatWindow members");
 });

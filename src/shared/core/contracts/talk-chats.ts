@@ -1,5 +1,5 @@
 /**
- * The teacher panel's chats (GET /api/chats?kind=talk), newest first: each chat's name (its first
+ * The Ask page's chats (GET /api/chats?kind=talk), newest first: each chat's name (its first
  * line), when it was last used, the agent whose session it holds and the model it runs on.
  */
 import { isFolderAgent, type FolderAgent } from "../agent-folder.ts";
@@ -16,6 +16,8 @@ export interface TalkChat {
 	model: string | null;
 	/** A reply is being written. */
 	running: boolean;
+	/** Its newest reply ended whole: neither stopped nor failed. */
+	answered: boolean;
 }
 
 /** The answer made safe to use: rows that are not chats are left out. */
@@ -23,7 +25,7 @@ export function readTalkChats(raw: unknown): TalkChat[] {
 	const chats = isRecord(raw) && Array.isArray(raw.chats) ? raw.chats : [];
 	return chats.flatMap((c): TalkChat[] =>
 		isRecord(c) && isText(c.id) && isText(c.title) && isText(c.updatedAt)
-			? [{ id: c.id, title: c.title, updatedAt: c.updatedAt, agent: isFolderAgent(c.agent) ? c.agent : null, model: isText(c.model) ? c.model : null, running: c.running === true }]
+			? [{ id: c.id, title: c.title, updatedAt: c.updatedAt, agent: isFolderAgent(c.agent) ? c.agent : null, model: isText(c.model) ? c.model : null, running: c.running === true, answered: c.answered === true }]
 			: [],
 	);
 }

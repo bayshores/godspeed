@@ -274,12 +274,13 @@ describe("the screens", () => {
 		const pages = [...router.matchAll(/\bpath: "([^"*]+)"/g)].map((m) => m[1]!);
 		assert.ok(pages.length >= 9, "the router's pages were read");
 		const opened = SCREENS.map((s: { url: string }) => s.url.split("?")[0]!);
-		const shape = (page: string) => new RegExp(`^/${page.replace(/:[A-Za-z]+/g, "[^/]+")}$`);
+		// A part ending in "?" may be left out, as the Ask page's chat id is.
+		const shape = (page: string) => new RegExp(`^/${page.replace(/\/:[A-Za-z]+\?/g, "(?:/[^/]+)?").replace(/:[A-Za-z]+/g, "[^/]+")}$`);
 		for (const page of pages) assert.ok(opened.some((url) => shape(page).test(url)), `no screen opens /${page}`);
 		assert.ok(opened.includes("/"), "no screen opens Home");
 		assert.ok(opened.some((url) => url !== "/" && !pages.some((page) => shape(page).test(url))), "no screen opens an address that is no page");
 	});
-	it("calls the tool a seed message in a panel chat names, and replies with the tool's answer word for word", async () => {
+	it("calls the tool a seed message in an Ask page chat names, and replies with the tool's answer word for word", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
 		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
 		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
@@ -292,7 +293,7 @@ describe("the screens", () => {
 			return message;
 		};
 		try {
-			say({ type: "open", session: "s1", systemPrompt: "You are the teacher in godspeed's teacher panel." });
+			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Ask page." });
 			assert.equal((await next()).type, "opened");
 			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
 			const call = await past((message) => message.type === "tool_call");
@@ -408,7 +409,7 @@ describe("the stand-in helper", () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
-	it("calls the tool a seed message in a panel chat names, and replies with the tool's answer word for word", async () => {
+	it("calls the tool a seed message in an Ask page chat names, and replies with the tool's answer word for word", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
 		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
 		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
@@ -421,7 +422,7 @@ describe("the stand-in helper", () => {
 			return message;
 		};
 		try {
-			say({ type: "open", session: "s1", systemPrompt: "You are the teacher in godspeed's teacher panel." });
+			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Ask page." });
 			assert.equal((await next()).type, "opened");
 			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
 			const call = await past((message) => message.type === "tool_call");

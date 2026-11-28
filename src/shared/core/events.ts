@@ -67,7 +67,7 @@ export interface ServerEvents {
 	/** The agent changed something (the payload is the action). */
 	"agent-action": AgentAction;
 	/** A teaching rule was saved, undone or edited. `saved` when the
-	 *  teacher saved one from the panel's chat (the window shows a notice). */
+	 *  teacher saved one from an Ask page chat (the window shows a notice). */
 	"rules-changed": { saved?: { text: string; where: { area: string } | { spaceId: string }; label: string; agent: string } };
 	/** A space's linked folder brought new files (the window shows a notice). */
 	"files-added": { spaceId: string; files: { id: string; name: string; kind: "study" | "info" }[] };

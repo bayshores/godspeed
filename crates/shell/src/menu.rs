@@ -107,6 +107,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 			&item("page:forward", "Forward", Some("CmdOrCtrl+]"))?,
 			&separator()?,
 			&item("page:go:/", "Home", None)?,
+			&item("page:go:/ask", "Ask", None)?,
 			&item("page:jump-graph", "Graph", Some("CmdOrCtrl+G"))?,
 			&item("page:go:/space", "Progress", None)?,
 			&item("page:go:/space/files", "Files", None)?,

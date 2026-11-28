@@ -1,7 +1,6 @@
 //! The main window: built hidden on the boot page while the server starts, then sent to the app.
-//! Every app window (`base_builder`, the chat window too) keeps to the app origin, sends web
-//! links to the browser and saves downloads where the learner picks. The main window also
-//! follows the page's title and shows itself once the page has drawn.
+//! It keeps to the app origin, sends web links to the browser and saves downloads where the
+//! learner picks. It also follows the page's title and shows itself once the page has drawn.
 //!
 //! WebKit asks about every frame's navigations without saying which frame, so a navigation
 //! never opens the browser: a demo iframe sending itself to a web address would open it with
@@ -16,20 +15,17 @@ use std::time::Duration;
 use serde_json::Value;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, State, Url, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Manager, State, Url, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use crate::commands::{AppOrigin, trusted, trusted_any};
+use crate::commands::{AppOrigin, trusted};
 use gs_base::locks::lock;
 use crate::paths::Paths;
 use crate::push::push;
 use crate::server::Server;
-use crate::{chat_window, log, zoom};
+use crate::{log, zoom};
 
-/// The labels of the app's windows. The chat window shows only the teacher panel's chat.
+/// The label of the app's window.
 pub const MAIN: &str = "main";
-pub const CHAT: &str = "chat";
-/// Every window with an app page.
-pub const WINDOWS: [&str; 2] = [MAIN, CHAT];
 
 /// Graphite, the window's color when no background is picked.
 const GRAPHITE: Color = Color(0x16, 0x16, 0x16, 0xff);
@@ -37,7 +33,7 @@ const GRAPHITE: Color = Color(0x16, 0x16, 0x16, 0xff);
 /// A page that never asks to be shown still gets its window this long after it loaded.
 const SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
-/// WebView2 refuses a second web view with other arguments in the same profile, so every app
+/// WebView2 refuses a second web view with other arguments in the same profile, so the main
 /// window has these and the demo window keeps a profile of its own.
 #[cfg(windows)]
 const MAIN_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
@@ -57,9 +53,8 @@ pub struct Page {
 	waiting: Mutex<Option<(String, Value)>>,
 }
 
-/// A builder with what every app window shares: the shim, the navigation rules, downloads, the
-/// window's color, the page's own drops, and the web view's profile. Hidden until shown.
-pub fn base_builder<'a>(app: &'a AppHandle, label: &str, url: WebviewUrl) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+/// Builds the main window on the boot page; `server::open_window` sends it to the app.
+pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 	let origin = app.state::<AppOrigin>().0.clone();
 	let platform = match std::env::consts::OS {
 		"macos" => "darwin",
@@ -67,8 +62,13 @@ pub fn base_builder<'a>(app: &'a AppHandle, label: &str, url: WebviewUrl) -> Web
 		other => other,
 	};
 	let shim = SHIM.replace("__APP_ORIGIN__", &Value::from(origin.as_str()).to_string()).replace("__PLATFORM__", &Value::from(platform).to_string());
-	let (nav_origin, new_window_origin) = (origin.clone(), origin);
-	let builder = WebviewWindowBuilder::new(app, label, url)
+	let (nav_origin, new_window_origin, load_origin) = (origin.clone(), origin.clone(), origin);
+	// A closed window's page is gone: a menu's push now waits for the new one.
+	app.state::<Page>().loaded.store(false, Ordering::SeqCst);
+	#[cfg(target_os = "macos")]
+	crate::mac::window::register_text_defaults();
+	let show_armed = Arc::new(AtomicBool::new(true));
+	let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
 		.visible(false)
 		.background_color(background(&app.state::<Paths>().data.join("settings.json")))
 		.initialization_script(shim)
@@ -83,28 +83,7 @@ pub fn base_builder<'a>(app: &'a AppHandle, label: &str, url: WebviewUrl) -> Web
 			}
 			NewWindowResponse::Deny
 		})
-		.on_download(save_download);
-	#[cfg(target_os = "macos")]
-	let builder = builder.allow_link_preview(false);
-	#[cfg(windows)]
-	let builder = builder.additional_browser_args(MAIN_BROWSER_ARGS);
-	// A debug build never shares localStorage or cookies with the installed app.
-	#[cfg(target_os = "macos")]
-	let builder = if cfg!(debug_assertions) { builder.data_store_identifier(*b"godspeed-dev-web") } else { builder };
-	#[cfg(not(target_os = "macos"))]
-	let builder = if cfg!(debug_assertions) { builder.data_directory(app.state::<crate::paths::Paths>().user_data.join("webview")) } else { builder };
-	builder
-}
-
-/// Builds the main window on the boot page; `server::open_window` sends it to the app.
-pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-	let load_origin = app.state::<AppOrigin>().0.clone();
-	// A closed window's page is gone: a menu's push now waits for the new one.
-	app.state::<Page>().loaded.store(false, Ordering::SeqCst);
-	#[cfg(target_os = "macos")]
-	crate::mac::window::register_text_defaults();
-	let show_armed = Arc::new(AtomicBool::new(true));
-	let builder = base_builder(app, MAIN, WebviewUrl::App("index.html".into()))
+		.on_download(save_download)
 		.title("godspeed")
 		.inner_size(1440.0, 900.0)
 		.min_inner_size(640.0, 600.0)
@@ -129,7 +108,6 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 					page.loaded.store(true, Ordering::SeqCst);
 					let app = window.app_handle();
 					zoom::push_current(app);
-					chat_window::push_current(app);
 					flush_waiting(app);
 					if show_armed.swap(false, Ordering::SeqCst) {
 						show_later(window);
@@ -138,6 +116,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 				PageLoadEvent::Finished => {}
 			}
 		});
+	#[cfg(target_os = "macos")]
+	let builder = builder.allow_link_preview(false);
+	#[cfg(windows)]
+	let builder = builder.additional_browser_args(MAIN_BROWSER_ARGS);
+	// A debug build never shares localStorage or cookies with the installed app.
+	#[cfg(target_os = "macos")]
+	let builder = if cfg!(debug_assertions) { builder.data_store_identifier(*b"godspeed-dev-web") } else { builder };
+	#[cfg(not(target_os = "macos"))]
+	let builder = if cfg!(debug_assertions) { builder.data_directory(app.state::<crate::paths::Paths>().user_data.join("webview")) } else { builder };
 	#[cfg(all(feature = "screens", target_os = "macos"))]
 	let builder = match crate::screens::init_script() {
 		Some(script) => builder.initialization_script(script),
@@ -265,7 +252,7 @@ pub fn focus(window: &WebviewWindow) -> tauri::Result<()> {
 
 /// The app window that has the focus, if any.
 pub fn focused(app: &AppHandle) -> Option<WebviewWindow> {
-	WINDOWS.iter().filter_map(|label| app.get_webview_window(label)).find(|window| window.is_focused().unwrap_or(false))
+	app.get_webview_window(MAIN).filter(|window| window.is_focused().unwrap_or(false))
 }
 
 /// Pushes to the page now if it has loaded, else once it has.
@@ -335,7 +322,7 @@ pub fn bring_forward(app: &AppHandle, page: Option<&str>) {
 /// A web or mail link the learner clicked in the page (shim.js).
 #[tauri::command]
 pub fn open_link(webview: Webview, origin: State<AppOrigin>, url: String) -> Result<(), String> {
-	trusted_any(&webview, &origin)?;
+	trusted(&webview, &origin)?;
 	let url: Url = url.parse().map_err(|_| "Not a link.".to_owned())?;
 	if route(&url, &origin.0) != Route::Browser {
 		return Err("Not a web link.".to_owned());
@@ -360,17 +347,11 @@ pub fn show_window(webview: Webview, origin: State<AppOrigin>) -> Result<(), Str
 	Ok(())
 }
 
-/// The window the calling page is in.
-pub fn own_window(webview: &Webview) -> Result<WebviewWindow, String> {
-	webview.app_handle().get_webview_window(webview.label()).ok_or_else(|| "no window".to_owned())
-}
-
-/// A press on a drag area of the Mac title bar, which each window's page draws: it drags the
-/// page's own window.
+/// A press on a drag area of the Mac title bar, which the page draws: it drags the window.
 #[tauri::command]
 pub fn start_drag(webview: Webview, origin: State<AppOrigin>) -> Result<(), String> {
-	trusted_any(&webview, &origin)?;
-	own_window(&webview)?.start_dragging().map_err(|e| e.to_string())
+	trusted(&webview, &origin)?;
+	main_window(&webview)?.start_dragging().map_err(|e| e.to_string())
 }
 
 /// A lone Alt shows or hides the menu bar (Windows, Linux).

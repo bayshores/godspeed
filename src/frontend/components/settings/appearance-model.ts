@@ -144,7 +144,6 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--muted": s.card,
 		"--accent": s.accent,
 		"--border": s.border,
-		"--input": s.border,
 		"--lh-edge": s.edge,
 		"--lh-bar": s.bar,
 		"--lh-bar-ink": s.barInk,

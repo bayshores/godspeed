@@ -93,8 +93,8 @@ async fn chat(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhan
 	Ok(chat_reply(handle_chat_input(&app, chat_id, TurnInput::Chat(input)).await))
 }
 
-/// GET /api/chats[?space=<id|none>]: the lessons, all or one space's. `?kind=talk`: the teacher
-/// panel's chats instead.
+/// GET /api/chats[?space=<id|none>]: the lessons, all or one space's. `?kind=talk`: the Ask
+/// page's chats instead.
 async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandled> {
 	let params = query(&uri);
 	if param(&params, "kind") == Some(ChatKind::Talk.name()) {
@@ -116,7 +116,7 @@ async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandl
 /// question, a deadline or a path topic), or with `homework: true` a homework session on the
 /// deadline. With `fileIds` a lesson on files, which answers `continued: true` when an earlier
 /// lesson goes on, so the window sends no first message; refused with 400 and the reason. With
-/// `kind: "talk"` a teacher panel chat for its first message, `text`, which names it, on
+/// `kind: "talk"` an Ask page chat for its first message, `text`, which names it, on
 /// `model` when one was picked first.
 async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	let body = fields(body).await?;

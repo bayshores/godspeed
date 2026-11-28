@@ -5,6 +5,7 @@ import { useSpaces } from "@/frontend/components/space-context";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { SpaceDialog, type SpaceDialogMode } from "@/frontend/components/space-dialog";
 import { STRIP, useTabStrip } from "@/frontend/components/tab-strip";
+import { ASK_PAGE } from "@/frontend/components/teacher/ask-place";
 import { chip } from "@/frontend/components/ui/chip";
 import { tabWorkTag } from "@/frontend/components/work/work-model";
 import { cn } from "@/frontend/lib/utils";
@@ -20,8 +21,9 @@ const TAB_NAME_LETTERS = 8;
 const CREATE = { kind: "create" } as const;
 
 /**
- * Home, then one tab per open space, then the + (add a space, reopen a
- * closed one, the lessons with no space). A space's tab switches the window to it and opens its
+ * Home, Ask (the page where the learner talks to the teacher), then one tab
+ * per open space, then the + (add a space, reopen a closed one, the lessons
+ * with no space). A space's tab switches the window to it and opens its
  * Progress page. It carries a tag while the
  * teacher still has files of it to read. The lit tab, or the lit +, is
  * followed by the page's crumb (bar-slots.tsx) on the same paper: one
@@ -46,7 +48,10 @@ export function SpaceTabs({ selected }: { selected: string }) {
 			<Link to="/" data-testid="nav-home" aria-current={selected === "today" ? "page" : undefined} data-lit={selected === "today" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "today"))}>
 				Home
 			</Link>
-			{/* Too many tabs to fit even squeezed: they scroll, fading out at a cut edge; Home and the + stay put. */}
+			<Link to={ASK_PAGE} data-testid="nav-ask" aria-current={selected === "ask" ? "page" : undefined} data-lit={selected === "ask" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "ask"))}>
+				Ask
+			</Link>
+			{/* Too many tabs to fit even squeezed: they scroll, fading out at a cut edge; Home, Ask and the + stay put. */}
 			<div
 				{...strip}
 				data-testid="space-tabs-strip"

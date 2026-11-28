@@ -1,5 +1,5 @@
 /**
- * When the teacher's sound plays: a reply (a lesson's, a cheat sheet's or the teacher panel's chat's)
+ * When the teacher's sound plays: a reply (a lesson's, a cheat sheet's or the Ask page's chat's)
  * plays it only while godspeed isn't the front window, once for replies close together. Pure.
  */
 

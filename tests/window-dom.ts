@@ -1,7 +1,4 @@
-/**
- * A linkedom page for the teacher's panel and the setup card, and a stand-in for the shell's
- * window.lh.chatWindow that records what the page asks of it. Import this before any component.
- */
+/** A linkedom page for the teacher's panel and the setup card. Import this before any component. */
 import { parseHTML } from "linkedom";
 
 export const dom = parseHTML("<!doctype html><html><body></body></html>");
@@ -29,38 +26,3 @@ Object.assign(globalThis, {
 	getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === "--lh-bar" ? "#24231f" : name.startsWith("--lh") || name === "--border" ? "#d7d5cb" : "") }),
 	fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({ folder: "/home/ada/godspeed", short: "~/godspeed" }) }),
 });
-
-/** What the page asked the shell's chat window for, in order ("window open <title>", "window close", "window focus"). */
-interface FakeShell {
-	calls: string[];
-	/** The shell telling the main page whether the chat's window is open. */
-	windowOpen: (open: boolean, back?: boolean) => void;
-	remove: () => void;
-}
-
-/** Installs window.lh with the chat window's calls. */
-export function fakeShell(): FakeShell {
-	const calls: string[] = [];
-	const call = (what: string) => {
-		calls.push(what);
-		return Promise.resolve();
-	};
-	const changes = new Set<(state: { open: boolean; back?: boolean }) => void>();
-	const chatWindow = {
-		open: (title: string) => call(`window open ${title}`),
-		close: () => call("window close"),
-		focus: () => call("window focus"),
-		onChange: (cb: (state: { open: boolean; back?: boolean }) => void) => {
-			changes.add(cb);
-			return () => changes.delete(cb);
-		},
-	};
-	Object.assign(dom.window, { lh: { platform: "linux", chatWindow } });
-	return {
-		calls,
-		windowOpen: (open, back) => {
-			for (const cb of changes) cb({ open, ...(back && { back }) });
-		},
-		remove: () => delete (dom.window as { lh?: unknown }).lh,
-	};
-}

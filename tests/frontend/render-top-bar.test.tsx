@@ -143,14 +143,15 @@ const click = (el: HTMLElement) => act(async () => el.click());
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 10)));
 
 describe("the top bar's tabs", () => {
-	it("Home, then one tab per open space, then the +", async () => {
+	it("Home, then Ask, then one tab per open space, then the +", async () => {
 		await mount(<SpaceTabs selected="c29" />);
-		assert.deepEqual(texts("[data-testid='space-tabs'] a"), ["Home", "CSE 29", "CSE 212 left"]);
+		assert.deepEqual(texts("[data-testid='space-tabs'] a"), ["Home", "Ask", "CSE 29", "CSE 212 left"]);
 		assert.equal(q("nav-home")!.getAttribute("href"), "/");
+		assert.equal(q("nav-ask")!.getAttribute("href"), "/ask");
 		assert.ok(q("space-option-old") === null, "a closed space has no tab");
 		const strip = q("space-tabs-strip")!;
 		assert.ok(strip.lastElementChild!.firstElementChild === q("space-option-c21") && strip.nextElementSibling!.firstElementChild === q("spaces-plus"), "the + comes right after the last tab, outside the tabs' scroller");
-		assert.ok(strip.previousElementSibling === q("nav-home"), "Home sits before the scroller, so it never scrolls away");
+		assert.ok(strip.previousElementSibling === q("nav-ask") && q("nav-ask")!.previousElementSibling === q("nav-home"), "Home and Ask sit before the scroller, so they never scroll away");
 		assert.match(q("spaces-plus")!.className, /shrink-0/, "the + never squeezes; the tabs do");
 		assert.doesNotMatch(q("space-option-c21")!.className, /shrink-0/);
 		assert.match(q("space-option-c21")!.className, /grid-cols-\[auto_minmax\(auto,max-content\)_auto\]/, "a tab with a tag lets its name give way first");
@@ -171,7 +172,15 @@ describe("the top bar's tabs", () => {
 		assert.equal(q("space-option-c29")!.getAttribute("aria-current"), "page");
 		assert.equal(q("space-option-c21")!.hasAttribute("aria-current"), false);
 		assert.equal(q("nav-home")!.hasAttribute("aria-current"), false);
+		assert.equal(q("nav-ask")!.hasAttribute("aria-current"), false);
 		assert.equal(q("space-option-c29")!.getAttribute("data-teacher-target"), "space:c29");
+	});
+	it("Ask is lit on the Ask page and only there", async () => {
+		await mount(<SpaceTabs selected="ask" />);
+		assert.equal(q("nav-ask")!.getAttribute("aria-current"), "page");
+		assert.equal(q("nav-ask")!.hasAttribute("data-lit"), true);
+		assert.equal(q("nav-home")!.hasAttribute("aria-current"), false);
+		assert.equal(q("space-option-c29")!.hasAttribute("aria-current"), false);
 	});
 	it("a space's tab opens its Progress page and switches the window to it", async () => {
 		await mount(<SpaceTabs selected="today" />);

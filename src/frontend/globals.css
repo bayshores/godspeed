@@ -107,7 +107,6 @@
 	--accent: #2c2c2c;
 	--destructive: #c4847a;
 	--border: #454545;
-	--input: #454545;
 	--ring: #a9a9a9;
 	/* Field borders and empty bars: the quietest line that still shows (3:1). */
 	--lh-edge: #6b6b6b;
@@ -200,39 +199,12 @@
    its ink, round corners, no outline, no blur, no shadow. What sits inside
    reads the surface and text colors, so they are set again here for the
    bar. */
-/* The page's colors, kept under their own names: a custom property is computed where it is set,
-   so these keep the page's values inside a pop-up, which sets the plain names to the bar's. */
-:root {
-	--lh-page-background: var(--background);
-	--lh-page-foreground: var(--foreground);
-	--lh-page-card: var(--card);
-	--lh-page-accent: var(--accent);
-	--lh-page-border: var(--border);
-	--lh-page-input: var(--input);
-	--lh-page-muted-foreground: var(--muted-foreground);
-	--lh-page-ring: var(--ring);
-	--lh-page-lh-ink-3: var(--lh-ink-3);
-	--lh-page-lh-ink-body: var(--lh-ink-body);
-	--lh-page-lh-ink-strong: var(--lh-ink-strong);
-	--lh-page-lh-ink-italic: var(--lh-ink-italic);
-	--lh-page-lh-ink-max: var(--lh-ink-max);
-	--lh-page-lh-edge: var(--lh-edge);
-	--lh-page-lh-line: var(--lh-line);
-	--lh-page-lh-tint: var(--lh-tint);
-	--lh-page-lh-mark-bg: var(--lh-mark-bg);
-	--lh-page-lh-well: var(--lh-well);
-	--lh-page-lh-highlight: var(--lh-highlight);
-	--lh-page-lh-ans-right: var(--lh-ans-right);
-	--lh-page-lh-ans-wrong: var(--lh-ans-wrong);
-	--lh-page-destructive: var(--destructive);
-}
 .lh-popup {
 	--background: var(--lh-bar);
 	--foreground: var(--lh-bar-ink);
 	--card: color-mix(in srgb, var(--lh-bar-ink) 8%, var(--lh-bar));
 	--accent: color-mix(in srgb, var(--lh-bar-ink) 14%, var(--lh-bar));
 	--border: color-mix(in srgb, var(--lh-bar-ink) 22%, var(--lh-bar));
-	--input: color-mix(in srgb, var(--lh-bar-ink) 22%, var(--lh-bar));
 	--muted-foreground: color-mix(in srgb, var(--lh-bar-ink) 76%, var(--lh-bar));
 	--ring: color-mix(in srgb, var(--lh-bar-ink) 76%, var(--lh-bar));
 	--lh-ink-3: color-mix(in srgb, var(--lh-bar-ink) 76%, var(--lh-bar));
@@ -285,13 +257,6 @@
 	--lh-br: 0px;
 	--lh-bl: 0px;
 }
-/* A pop-up that is the whole window has no corner to cut. */
-.lh-popup-window {
-	--lh-tl: 0px;
-	--lh-tr: 0px;
-	--lh-br: 0px;
-	--lh-bl: 0px;
-}
 /* On Paper the page's status colors and highlighter are made for a light
    sheet; a pop-up takes the ones that read on the bar. */
 :root:not(.dark) .lh-popup {
@@ -306,38 +271,9 @@
 	--lh-ramp-5: #8fb09a;
 }
 /* A dark page is close to the bar's color: a floating pop-up's rim is lighter, so its edge shows. */
-.dark .lh-popup:not(.lh-hang-body, .lh-follow-slip, .lh-popup-window) {
+.dark .lh-popup:not(.lh-hang-body, .lh-follow-slip) {
 	--lh-pop-rim: var(--border);
 }
-/* The teacher panel's chat reads like the page: its body takes the page's colors back from the
-   pop-up look around it, under the panel's dark head. */
-.lh-page-colors {
-	--background: var(--lh-page-background);
-	--foreground: var(--lh-page-foreground);
-	--card: var(--lh-page-card);
-	--accent: var(--lh-page-accent);
-	--border: var(--lh-page-border);
-	--input: var(--lh-page-input);
-	--muted-foreground: var(--lh-page-muted-foreground);
-	--ring: var(--lh-page-ring);
-	--lh-ink-3: var(--lh-page-lh-ink-3);
-	--lh-ink-body: var(--lh-page-lh-ink-body);
-	--lh-ink-strong: var(--lh-page-lh-ink-strong);
-	--lh-ink-italic: var(--lh-page-lh-ink-italic);
-	--lh-ink-max: var(--lh-page-lh-ink-max);
-	--lh-edge: var(--lh-page-lh-edge);
-	--lh-line: var(--lh-page-lh-line);
-	--lh-tint: var(--lh-page-lh-tint);
-	--lh-mark-bg: var(--lh-page-lh-mark-bg);
-	--lh-well: var(--lh-page-lh-well);
-	--lh-highlight: var(--lh-page-lh-highlight);
-	--lh-ans-right: var(--lh-page-lh-ans-right);
-	--lh-ans-wrong: var(--lh-page-lh-ans-wrong);
-	--destructive: var(--lh-page-destructive);
-	background-color: var(--background);
-	color: var(--foreground);
-}
-
 @theme inline {
 	/* Fonts: interface and reading text are Literata, set apart by size,
 	   weight and color; the Appearance reading font overrides only
@@ -1640,7 +1576,7 @@ body:has(.lh-own-bar) .lh-app-bar {
    it grows, so the two steps sit on .lh-hang, around it. */
 .lh-hang {
 	--lh-hang-step: var(--lh-step);
-	/* What it hangs from: the top bar, or the teacher panel's head. */
+	/* What it hangs from: the top bar. */
 	--lh-hang-fill: var(--lh-bar);
 }
 /* The inside of a corner where two dark edges meet, stepped: the edge above and the edge on the
@@ -1784,18 +1720,16 @@ body:has(.lh-own-bar) .lh-app-bar {
 }
 
 /* Follow's slip (teacher/follow-slip.tsx): the teacher's dark along the
-   page's foot, from the window's left edge to the strip or the docked
-   panel, which steps into it at that corner as the bar steps into the
-   strip. Over the page, under the panel, the peek, the chain table and
-   dialogs. Its right end is the open panel's left edge, whether the panel
-   pushes the page or lies over it. */
+   page's foot, from the window's left edge to the strip, which steps into
+   it at that corner as the bar steps into the strip. Over the page, under
+   the panel, the peek, the chain table and dialogs. */
 .lh-follow-slip {
 	position: fixed;
 	left: 0;
-	right: calc(var(--lh-dock-width, 0px) + var(--lh-strip));
+	right: var(--lh-strip);
 	bottom: 0;
 	z-index: var(--lh-z-slip);
-	/* Square, and not cut: its step into the panel sits above its own box. */
+	/* Square, and not cut: its step into the strip sits above its own box. */
 	clip-path: none;
 }
 .lh-follow-slip::before {
@@ -1808,9 +1742,6 @@ body:has(.lh-own-bar) .lh-app-bar {
 	pointer-events: none;
 	background: var(--lh-bar);
 	clip-path: var(--lh-nook-foot);
-}
-.lh-follow-slip {
-	transition: right var(--lh-dur) var(--lh-ease-out);
 }
 
 /* The strip's peek (strip/peek-sheet.tsx): a sheet that slides out of the

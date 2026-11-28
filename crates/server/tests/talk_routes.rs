@@ -1,4 +1,4 @@
-//! The teacher panel's chats over HTTP: the list of talk chats apart from the lessons, a new chat
+//! The Ask page's chats over HTTP: the list of talk chats apart from the lessons, a new chat
 //! named by its first message, the turns running, a chat's model, and the earlier words of a chat
 //! carried over from an older build's terminal.
 
@@ -50,7 +50,7 @@ async fn talk_chats_are_listed_made_given_a_model_and_read_with_their_earlier_wo
 
 	assert_eq!(call(port, "GET", "/api/turns", "").await, (200, json!({ "running": 0 })));
 	assert!(begin_turn(&app, &lesson) && begin_turn(&app, &talk));
-	assert_eq!(call(port, "GET", "/api/turns", "").await, (200, json!({ "running": 2 })), "a lesson's turn and a panel chat's");
+	assert_eq!(call(port, "GET", "/api/turns", "").await, (200, json!({ "running": 2 })), "a lesson's turn and an Ask page chat's");
 	end_turn(&app, &lesson);
 	end_turn(&app, &talk);
 

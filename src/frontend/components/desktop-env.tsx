@@ -16,17 +16,6 @@ declare global {
 			openPath?: (path: string) => Promise<void>;
 			/** Opens this note in Obsidian; the shell builds the obsidian:// link itself. */
 			openInObsidian?: (path: string) => Promise<void>;
-			/** The teacher panel's chat in a window of its own, beside the main window. */
-			chatWindow?: {
-				/** Opens the window, or brings it forward when it is open; the main window only. `title` is the teacher's name. */
-				open: (title: string) => Promise<void>;
-				/** Closes the window; either window may. Closing one that isn't there does nothing. */
-				close: () => Promise<void>;
-				/** Brings the window to the front, out of the Dock if minimized; rejects when it isn't open. */
-				focus: () => Promise<void>;
-				/** The main page hears whether the window is open when it opens or closes, and after every load of the main page. `back`: a page asked to put the chat back, so the main page shows it. */
-				onChange: (cb: (state: { open: boolean; back?: boolean }) => void) => () => void;
-			};
 			/** Opens an http, https or mailto link in the browser. */
 			openLink?: (url: string) => Promise<void>;
 			/** A dropped file's or folder's absolute path, or "" where the OS gives none (onboarding drop zone). */

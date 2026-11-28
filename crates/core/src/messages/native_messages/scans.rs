@@ -157,9 +157,13 @@ pub fn has_probe_done(messages: &[Json]) -> bool {
 
 /// The record a continue runs from: everything before a trailing failed or stopped reply.
 pub fn retry_context(messages: &[Json]) -> &[Json] {
-	let failed = |m: &Json| Role::Assistant.is(m) && matches!(m["stopReason"].as_str(), Some("error" | "aborted"));
-	let end = messages.iter().rposition(|m| !failed(m)).map_or(0, |i| i + 1);
+	let end = messages.iter().rposition(|m| !is_cut_reply(m)).map_or(0, |i| i + 1);
 	&messages[..end]
+}
+
+/// A reply that failed or was stopped, which its message says.
+pub fn is_cut_reply(message: &Json) -> bool {
+	Role::Assistant.is(message) && matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
 }
 
 #[cfg(test)]

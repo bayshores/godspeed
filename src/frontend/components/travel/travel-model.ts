@@ -33,17 +33,18 @@ function pageDepth(pathname: string): number {
 }
 
 /**
- * The window's page. The pages lie in the order of the top bar: Home, the
- * open spaces, what the + reaches, Settings. A space's tabs are one page
+ * The window's page. The pages lie in the order of the top bar: Home, Ask,
+ * the open spaces, what the + reaches, Settings. A space's tabs are one page
  * here (the space's layout moves between them), and another space's are
- * another.
+ * another; the Ask page's chats are one page too.
  */
 export function pagePlace(pathname: string, active: string | null, spaces: readonly Pick<SpaceSummary, "id" | "closed">[]): Place {
 	const depth = pageDepth(pathname);
 	const open = spaces.filter((s) => !s.closed);
 	const tab = selectedTab(pathname, active, spaces);
 	const at = open.findIndex((s) => s.id === tab);
-	const column = tab === "today" ? 0 : at >= 0 ? at + 1 : open.length + (tab === "menu" ? 2 : 1);
+	const column = tab === "today" ? 0 : tab === "ask" ? 1 : at >= 0 ? at + 2 : open.length + (tab === "menu" ? 3 : 2);
+	if (tab === "ask") return { key: "ask", depth, column };
 	const ofSpace = depth === 0 && pathname !== "/" && pathname !== "/settings";
 	return { key: ofSpace ? `space ${active ?? ""}` : pathname, depth, column };
 }

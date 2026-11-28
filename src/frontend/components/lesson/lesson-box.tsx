@@ -73,7 +73,8 @@ export function LessonBox({
 					)}
 					{box}
 				</div>
-				<div data-testid="composer-keys" className="flex min-h-10 shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+				{/* The Ask page's box has no key beside it: an empty box here would hold the row's gap open. */}
+				<div data-testid="composer-keys" className="flex min-h-10 shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 empty:hidden">
 					{view.keys.map((b) => (
 						<button key={b.action} type="button" data-testid={BUTTON_ID[b.action]} disabled={b.disabled} onClick={() => onAct(b.action)} className={cn("lh-btn shrink-0", b.filled ? "lh-btn-main" : "lh-btn-quiet")}>
 							{b.label}

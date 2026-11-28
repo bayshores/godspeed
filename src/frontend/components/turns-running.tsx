@@ -1,5 +1,5 @@
 /**
- * How many turns run now, in lessons and the teacher panel's chats alike: one read of GET
+ * How many turns run now, in lessons and the Ask page's chats alike: one read of GET
  * /api/turns for the window, again as a turn starts and settles and after a reconnect. Restart
  * asks first while one runs, and Follow says "Working" for a lesson's turn on another page.
  */

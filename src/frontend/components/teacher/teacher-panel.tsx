@@ -1,88 +1,49 @@
 /**
- * The teacher's panel, opened and closed from the strip only: it stays
- * while the learner works on the page, a lesson too. It runs from the
- * top bar to the window's bottom, left of the strip, pushing the page
- * left to make room and covering it where there is none; the learner
- * drags its left edge. One head row (panel-head.tsx), then its chat
- * (talk-chat.tsx), or Activity (teacher-activity.tsx) while the chat is in
- * a window of its own. On a page with its own box for the teacher (a lesson,
- * a cheat sheet) it is Activity alone under the teacher's name, and the chat
- * shows only for a card of its own that waits. While the agent can't run,
- * the head keeps only Activity and the chat's foot says what stops the agent
- * (setup-foot.tsx).
+ * The teacher's panel, opened and closed from the strip, and opened by a page
+ * key that hands the teacher a line: it stays while the learner works on the
+ * page, a lesson too. It runs from the top bar to the window's bottom, left
+ * of the strip, pushing the page left to make room and covering it where
+ * there is none; the learner drags its left edge. One head row
+ * (panel-head.tsx), then Activity (teacher-activity.tsx): what the teacher
+ * does and did. The learner types to the teacher on the Ask page, never here.
  */
 import { useEffect, useLayoutEffect, useState } from "react";
-import { cn } from "@/frontend/lib/utils";
-import type { TalkChat } from "@/shared/core";
 import { BarWindow, observeBar } from "@/frontend/components/ui/bar-window";
 import { ResizeHandle, usePaneWidth } from "@/frontend/components/ui/resize-handle";
 import { stripWidth } from "@/frontend/components/strip/strip-dom";
-import { useTeacher } from "./teacher-context";
 import { TeacherActivity } from "./teacher-activity";
 import { PanelHead } from "./panel-head";
-import { useAskable } from "./setup-foot";
-import { TalkChatView } from "./talk-chat";
-import { PANEL_WIDTH, panelLayout, type PanelView } from "./dock-model";
+import { PANEL_WIDTH, panelLayout } from "./dock-model";
 
 /** The page's push while the panel is open (main's padding reads it). */
 const PUSH_VAR = "--lh-dock-push";
-/** The open panel's width, whether it pushes the page or lies over it (Follow's slip ends at its edge). */
-const WIDTH_VAR = "--lh-dock-width";
 
 export function TeacherPanel({
 	name,
-	view,
-	ownBox,
-	chat,
-	asking,
-	popOut,
-	putBack,
-	list,
-	onList,
-	focus,
 	state,
-	onBeside,
+	onWhole,
 }: {
 	name: string;
-	view: PanelView;
-	/** The page has its own box for the teacher: a chat shown beside it has none. */
-	ownBox: boolean;
-	/** The chat shown (null: a new chat), its row in the list, and the pick of another. */
-	chat: { id: string | null; row: TalkChat | null; show: (id: string | null) => void };
-	/** A line a page key handed the teacher. */
-	asking: { line: string; clear: () => void } | null;
-	/** Moves the chat to a window of its own; null where there is none (a browser). Resolves to why
-	 *  the shell refused, or null. */
-	popOut: (() => Promise<string | null>) | null;
-	/** Brings the popped chat back. */
-	putBack: (() => void) | null;
-	list: boolean;
-	onList: (open: boolean) => void;
-	/** The learner opened the panel: its box takes the keyboard. */
-	focus: boolean;
 	/** "closed" while it goes back into the strip. */
 	state: "open" | "closed";
-	/** How much of the page is in view beside the open panel (0 when it takes the whole window), null once it closes. */
-	onBeside: (width: number | null) => void;
+	/** Whether the open panel takes the whole window. */
+	onWhole: (whole: boolean) => void;
 }) {
-	const teacher = useTeacher();
-	const blocked = useAskable() !== true;
 	const [wanted, setWanted] = usePaneWidth("teacher", PANEL_WIDTH);
 	const [{ width, whole }, setLayout] = useState({ width: wanted, whole: false });
-	const [popError, setPopError] = useState<string | null>(null);
-	// Before paint, so the chat is never sized to another box first.
+	// Before paint, so the list is never sized to another box first.
 	useLayoutEffect(() => {
 		const measure = () => {
 			// The strip keeps the window's right edge: the panel and the page share what is left of it.
 			const room = window.innerWidth - stripWidth();
 			const page = (document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth) - stripWidth();
 			const layout = panelLayout(room, page, wanted);
-			setLayout({ width: layout.width, whole: layout.width >= room });
+			const whole = layout.width >= room;
+			setLayout({ width: layout.width, whole });
 			// On its way out it lets the page back at once.
 			const open = state === "open";
 			document.documentElement.style.setProperty(PUSH_VAR, `${open ? layout.push : 0}px`);
-			document.documentElement.style.setProperty(WIDTH_VAR, `${open ? layout.width : 0}px`);
-			onBeside(open ? Math.max(0, room - layout.width) : null);
+			onWhole(open && whole);
 		};
 		measure();
 		// After layout, with the window's new size: a one-shot resize (zoom, a snap) can fire the
@@ -91,57 +52,16 @@ export function TeacherPanel({
 		observer.observe(document.documentElement);
 		observeBar(observer);
 		return () => observer.disconnect();
-	}, [wanted, state, onBeside]);
-	useEffect(
-		() => () => {
-			document.documentElement.style.removeProperty(PUSH_VAR);
-			document.documentElement.style.removeProperty(WIDTH_VAR);
-		},
-		[],
-	);
-	useEffect(() => () => onBeside(null), [onBeside]);
-	// The body fades only as the chat and Activity swap, never as the panel opens. On its way out
-	// the panel keeps what it showed: the page that closes it would swap it first.
-	const [shown, setShown] = useState({ view, noBox: ownBox, swapped: false });
-	if (state === "open" && (shown.view !== view || shown.noBox !== ownBox)) setShown({ view, noBox: ownBox, swapped: shown.swapped || shown.view !== view });
-	const popped = shown.view === "popped";
-	const chatShown = shown.view === "chat";
+	}, [wanted, state, onWhole]);
+	useEffect(() => () => void document.documentElement.style.removeProperty(PUSH_VAR), []);
+	useEffect(() => () => onWhole(false), [onWhole]);
 	return (
 		<BarWindow right={stripWidth()} width={width} height={null} state={state} data-teacher-panel="" data-whole={whole || undefined} data-testid="teacher-panel" aria-label={name}>
 			{/* Nothing to drag while it takes the whole window. */}
 			{!whole && <ResizeHandle paneKey="teacher" width={width} bounds={PANEL_WIDTH} onWidth={setWanted} label={`Resize ${name}'s panel`} />}
-			<PanelHead
-				name={name}
-				working={!!teacher?.working}
-				elsewhere={!!teacher?.elsewhere}
-				list={chatShown ? { open: list, onOpen: onList } : null}
-				popOut={chatShown && popOut ? () => void popOut().then(setPopError) : null}
-				putBack={popped ? putBack : null}
-				blocked={blocked}
-			/>
-			{popError && (
-				<p role="alert" className="shrink-0 px-[18px] pb-2 text-ui text-ans-wrong">
-					{popError}
-				</p>
-			)}
-			<div
-				key={chatShown ? "chat" : "activity"}
-				data-testid="teacher-panel-body"
-				className={cn(
-					"flex min-h-0 flex-1 flex-col motion-safe:transition-opacity motion-safe:duration-(--lh-dur) motion-safe:ease-(--lh-ease-out) peer-data-[hang]:opacity-40",
-					shown.swapped && "lh-fade",
-					// The chat reads like the page; Activity alone keeps the panel's own colors.
-					chatShown && "lh-page-colors",
-				)}
-			>
-				{chatShown ? (
-					<TalkChatView chatId={chat.id} chat={chat.row} onChat={chat.show} name={name} noBox={shown.noBox} ask={asking} focus={focus} />
-				) : (
-					<div className="flex min-h-0 flex-1 flex-col gap-[18px] px-[18px] pt-1.5 pb-[18px]">
-						{/* Popped, the chat's own window shows its reply; on a page with its own box nothing else does. */}
-						<TeacherActivity chats={!popped} />
-					</div>
-				)}
+			<PanelHead name={name} />
+			<div data-testid="teacher-panel-body" className="flex min-h-0 flex-1 flex-col gap-[18px] px-[18px] pt-1.5 pb-[18px]">
+				<TeacherActivity />
 			</div>
 		</BarWindow>
 	);

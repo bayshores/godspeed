@@ -110,7 +110,7 @@ const PDF_NOTE_PATH: &str = "Path: ";
 const PDF_NOTE_TAILS: [&str; 2] = ["Read it with the pdf tool when you need its content.", "Read it when you need its content."];
 
 /// Who reads a PDF's note, which says how to open the file: a lesson's teacher (or a cheat
-/// sheet's writer) has godspeed's pdf tool; the teacher panel's chat opens it with the agent's
+/// sheet's writer) has godspeed's pdf tool; the Ask page's chat opens it with the agent's
 /// own tools.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PdfReader {

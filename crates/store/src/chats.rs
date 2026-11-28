@@ -5,7 +5,7 @@
 //! list's shape. The content writers stay silent, because every list-visible change they cause
 //! is already announced by turn-started and turn-settled.
 //!
-//! A record of kind "talk" is a free-talk chat from the teacher panel, not a lesson: the lesson
+//! A record of kind "talk" is a free-talk chat from the Ask page, not a lesson: the lesson
 //! list leaves it out. The Talk chat an older build kept (`chat_talk.json` and its folder) is the
 //! learner's: it is only read here, never written, made or deleted.
 
@@ -19,8 +19,9 @@ use gs_base::{fsx, ids, text, time};
 use gs_core::contracts::chat::{CURRENT_CHAT_VERSION, ChatKind, TALK_CHAT_ID};
 use gs_core::graph::ports::ChatListing;
 use gs_core::records::newer_first;
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, summary_folds_throw};
+use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, summary_folds_throw};
 use gs_core::messages::phases::{first_phase, phase_at3_lh};
+use gs_core::messages::role::Role;
 use gs_json::{Json, Obj, js_number, json, parse};
 use parking_lot::Mutex;
 
@@ -155,7 +156,7 @@ impl ChatStore {
 		self.summaries_where(|summary| ChatKind::of(summary) != ChatKind::Talk && summary["spaceId"].as_str() == Some(space_id))
 	}
 
-	/// Every talk chat's summary (`{id, title, createdAt, updatedAt, kind, agent, model}`), newest
+	/// Every talk chat's summary (`{id, title, createdAt, updatedAt, kind, agent, model, answered}`), newest
 	/// activity first. The old Talk chat is not one.
 	pub fn list_talk_chats(&self) -> Vec<Json> {
 		self.summaries_where(|summary| ChatKind::of(summary) == ChatKind::Talk && !is_old_talk(summary["id"].str_or_empty()))
@@ -347,13 +348,16 @@ fn summarize(id: &str, record: &Json) -> Option<Json> {
 	Some(Json::Obj(summary))
 }
 
-/// A talk chat's list summary: its name, times, model, and the agent whose session holds it.
+/// A talk chat's list summary: its name, times, model, the agent whose session holds it, and
+/// whether its newest reply ended whole, neither stopped nor failed (`answered`).
 fn talk_summary(record: &Json) -> Json {
 	let mut summary = Obj::new();
 	for key in ["id", "title", "createdAt", "updatedAt", "kind", "model"] {
 		summary.insert_present(key, record.get(key));
 	}
 	summary.insert("agent", record["agentSession"]["agent"].clone());
+	let reply = record["messages"].items().iter().rev().find(|message| Role::Assistant.is(message));
+	summary.insert("answered", reply.is_some_and(|reply| !is_cut_reply(reply)));
 	Json::Obj(summary)
 }
 
@@ -561,6 +565,21 @@ mod tests {
 		assert_eq!(fx.store.get_chat(id).unwrap()["messages"].as_arr().map(Vec::len), Some(1));
 		assert!(fx.store.list_chats().is_empty(), "not a lesson");
 		assert!(fx.store.delete_chat(id));
+	}
+
+	#[test]
+	fn a_talk_chat_is_answered_when_its_newest_reply_ended_whole() {
+		let fx = Fixture::new();
+		let talk = fx.store.create_talk_chat("What is due?", None).unwrap();
+		let id = talk["id"].as_str().unwrap();
+		let answered = || fx.store.list_talk_chats()[0]["answered"].clone();
+		let asked = json!({ "role": "user", "content": "What is due?" });
+		fx.store.save_messages(id, std::slice::from_ref(&asked)).unwrap();
+		assert_eq!(answered(), json!(false), "nothing is answered yet");
+		for (stop, whole) in [("stop", true), ("aborted", false), ("error", false), ("toolUse", true)] {
+			fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop })]).unwrap();
+			assert_eq!(answered(), json!(whole), "{stop}");
+		}
 	}
 
 	#[test]

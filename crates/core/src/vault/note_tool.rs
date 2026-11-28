@@ -1,4 +1,4 @@
-//! The limits of the two vault tools, shared by the teacher panel chat's schema, the lesson tool
+//! The limits of the two vault tools, shared by the Ask page chat's schema, the lesson tool
 //! and the server's checks.
 
 pub const TITLE_MAX: usize = 80;

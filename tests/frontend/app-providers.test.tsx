@@ -1,6 +1,6 @@
 /**
- * What every window stands on (routes/app-providers.tsx): the chat window gets the notes folder and
- * the open deadlines too, so the teacher's ideas there are made from the same facts as in the panel.
+ * What the app stands on (routes/app-providers.tsx): the notes folder and the open deadlines are
+ * read on every page, so the Ask page's ideas are made from the same facts as the panel's.
  */
 import "../window-dom.ts";
 import React, { act } from "react";
@@ -30,7 +30,7 @@ function Facts() {
 }
 
 describe("the providers every window has", () => {
-	it("give the chat window the notes folder and the open deadlines", async () => {
+	it("give the Ask page the notes folder and the open deadlines", async () => {
 		(globalThis as Record<string, unknown>).EventSource = class {
 			addEventListener() {}
 			close() {}
@@ -42,7 +42,7 @@ describe("the providers every window has", () => {
 		try {
 			await act(async () =>
 				root.render(
-					<MemoryRouter initialEntries={["/chat-window"]}>
+					<MemoryRouter initialEntries={["/ask"]}>
 						<AppProviders boot={{ onboarding: false, firstLoad: null, whatsNewSince: null, folderNotice: null, activeSpace: null, spaces: [], startupSound: false, sounds: false }}>
 							<Facts />
 						</AppProviders>

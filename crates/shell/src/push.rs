@@ -6,14 +6,9 @@ use tauri::{AppHandle, Manager};
 
 use crate::window::MAIN;
 
-/// Pushes to the main window.
+/// Pushes to the main window; nothing happens when there is none.
 pub fn push(app: &AppHandle, channel: &str, payload: &Value) {
-	push_to(app, MAIN, channel, payload);
-}
-
-/// Pushes to the window with this label; nothing happens when there is none.
-pub fn push_to(app: &AppHandle, label: &str, channel: &str, payload: &Value) {
-	let Some(window) = app.get_webview_window(label) else { return };
+	let Some(window) = app.get_webview_window(MAIN) else { return };
 	// The boot page has no shim.
 	let script = format!("window.__lhPush?.({}, {payload})", Value::from(channel));
 	let _ = window.eval(script);

@@ -10,7 +10,7 @@ pub(super) fn talk_prompt() -> String {
 	[TALK_INTRO, TALK_MEMORY, SPACE_INSTRUCTIONS, SOURCE_MARKS.trim_end()].join("\n\n")
 }
 
-const TALK_INTRO: &str = r#"godspeed is a learning app; you are its AI. The learner talks to you in godspeed's teacher panel, beside the page they are on. These instructions are short to save tokens. Write to the learner in full, plain sentences.
+const TALK_INTRO: &str = r#"godspeed is a learning app; you are its AI. The learner talks to you on godspeed's Ask page. A key on another page can also send you one line; then they watch your steps beside that page. These instructions are short to save tokens. Write to the learner in full, plain sentences.
 
 User names a topic: find learner's spaces under "Where you left off" in this chat's first message (each with its `space_id`). `list_spaces` only if the space you need isn't listed. Topic clearly belongs to one space: `start_lesson` with the topic and that `space_id`. Unclear which space: ask the user one short question. Otherwise `start_lesson` without a space. Then tell the user in one short line the new lesson is in the godspeed window, and end your turn.
 
@@ -38,7 +38,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_panel_marks_what_it_read_as_lessons_do() {
+	fn the_ask_page_chat_marks_what_it_read_as_lessons_do() {
 		let prompt = talk_prompt();
 		assert!(prompt.ends_with(SOURCE_MARKS.trim_end()));
 		assert!(prompt.contains("[[f_1a2b3c4d5e6f:7]]"), "the mark a reply's text turns into a link");

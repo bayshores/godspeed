@@ -1,4 +1,4 @@
-//! The activity log: what changed lately, and who did it. Every teacher panel tool that changes
+//! The activity log: what changed lately, and who did it. Every Ask page chat tool that changes
 //! something records one action here, as do the app (a linked folder's new files) and the learner
 //! (answers, deadlines saved in the app). The newest `ACTIONS_MAX` are saved to disk and served by
 //! GET /api/agent-actions; each new one goes out as the "agent-action" event so Follow can open

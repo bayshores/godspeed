@@ -3,6 +3,7 @@ import { HomePage } from "@/frontend/components/home-page/home-page";
 import { NewLesson } from "@/frontend/components/study-page";
 import { GraphScreen } from "@/frontend/components/graph/graph-screen";
 import { SpaceOverview } from "@/frontend/components/overview/space-overview";
+import { AskPage } from "@/frontend/components/ask/ask-page";
 import { FilesPage } from "@/frontend/components/files/files-page";
 import { DeadlinesTab } from "@/frontend/components/space-page/deadlines-tab";
 import { Root } from "./root";
@@ -14,14 +15,11 @@ import { LessonPage, lessonLoader } from "./lesson";
 import { CheatSheetRoute, DeadlineRoute, deadlineLoader, deadlinePageLoader } from "./deadline";
 import { MockRoute, mockLoader } from "./mock";
 import { PluginTab } from "./plugin-tab";
-import { ChatWindowRoute } from "./chat-window";
 
 /** Every screen. A page that needs data first (a lesson, a deadline, a
  *  mock) has a loader: a navigation keeps the old page until it is read,
  *  and one that is gone shows NotFound inside the app frame. */
 export const routes: RouteObject[] = [
-	// The teacher panel's chat in a window of its own: no app frame around it.
-	{ path: "chat-window", element: <ChatWindowRoute /> },
 	{
 		element: <Root />,
 		children: [
@@ -32,6 +30,8 @@ export const routes: RouteObject[] = [
 					{ index: true, element: <><PageTitle /><HomePage /></> },
 					// The start page: every new lesson is a study session.
 					{ path: "new", element: <><PageTitle page="Study" /><NewLesson /></> },
+					// One route for a new chat and for each chat, so a chat made here stays drawn as its address comes.
+					{ path: "ask/:id?", element: <><PageTitle page="Ask" /><AskPage /></> },
 					{ path: "settings", element: <SettingsRoute /> },
 					{
 						element: <SpaceLayout />,

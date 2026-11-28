@@ -13,7 +13,7 @@ interface OpenDesk {
 }
 
 /**
- * The desk of a chat's running turn, for the lesson text and the teacher panel's chat alike. It is
+ * The desk of a chat's running turn, for the lesson text and the Ask page's chat alike. It is
  * up for the whole turn: its sentence and steps stay while the teacher's words come, a step after
  * the words adds its row, and once the reply is finished the desk fades out (Activity keeps the
  * steps).

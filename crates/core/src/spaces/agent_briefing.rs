@@ -1,4 +1,4 @@
-//! "Where you left off": the first message of each new teacher panel chat session, so the teacher
+//! "Where you left off": the first message of each new Ask page chat session, so the teacher
 //! knows the learner's spaces, their unfinished setup, last lessons, next deadlines and saved notes.
 //! It is trimmed to fit a length budget, least important lines first.
 

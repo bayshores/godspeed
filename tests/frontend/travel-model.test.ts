@@ -14,13 +14,27 @@ const place = (pathname: string, active: string | null = "a") => pagePlace(pathn
 const way = (from: ReturnType<typeof place>, to: ReturnType<typeof place>) => wayBetween(from, to);
 
 describe("the way from one page to the next", () => {
-	it("follows the top bar: Home, the open spaces, the +, Settings", () => {
+	it("follows the top bar: Home, Ask, the open spaces, the +, Settings", () => {
 		assert.equal(way(place("/"), place("/space")), "right");
 		assert.equal(way(place("/space", "a"), place("/space", "b")), "right");
 		assert.equal(way(place("/space", "b"), place("/space", "a")), "left");
 		assert.equal(way(place("/space", "b"), place("/space", "old")), "right", "a closed space is behind the +");
 		assert.equal(way(place("/space", "old"), place("/settings")), "right");
 		assert.equal(way(place("/settings"), place("/")), "left");
+	});
+	it("puts Ask between Home and the open spaces", () => {
+		assert.equal(way(place("/"), place("/ask")), "right");
+		assert.equal(way(place("/ask"), place("/space", "a")), "right");
+		assert.equal(way(place("/space", "a"), place("/ask")), "left");
+		assert.equal(way(place("/ask"), place("/")), "left");
+		assert.equal(way(place("/ask"), place("/settings")), "right");
+	});
+	it("takes the Ask page's chats as one page, whichever space is in the window", () => {
+		assert.deepEqual(place("/ask", "a"), place("/ask/c1", "b"));
+		assert.equal(place("/ask/c1").key, "ask");
+		assert.equal(place("/ask").column, 1);
+		assert.equal(way(place("/ask"), place("/ask/c1")), null);
+		assert.equal(way(place("/ask/c1"), place("/ask/c2")), null);
 	});
 	it("lays a deeper page on top, and takes it off again", () => {
 		assert.equal(way(place("/space"), place("/chat/c1")), "up");

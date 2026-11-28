@@ -4,8 +4,8 @@
  *
  * Chromium and WebKit lay some CSS out differently, and the Mac app draws with WebKit. This
  * builds the debug shell with its `screens` control channel (crates/shell/src/screens.rs), starts
- * it on a throwaway home and data folder, and has a stand-in agent write made-up data in a teacher
- * panel chat (layout-seed.mjs). Lessons, chats and jobs play on a stand-in for the Claude helper
+ * it on a throwaway home and data folder, and has a stand-in agent write made-up data in an
+ * Ask page chat (layout-seed.mjs). Lessons, chats and jobs play on a stand-in for the Claude helper
  * (layout-helper.mjs, named by LH_CLAUDE_HELPER), so no agent runs. It then starts the app again and walks the screens
  * in layout-screens.mjs, two passes for each. The widths are dealt into parts (widthParts) that
  * run side by side, each this script again with its own app, home and data in
@@ -570,7 +570,7 @@ async function walkPart(mine) {
 		} finally {
 			await app.quit();
 		}
-		// The seed's own chat goes while the app is shut; the server has no way to delete a panel chat.
+		// The seed's own chat goes while the app is shut; the server has no way to delete an Ask page chat.
 		fs.rmSync(path.join(DATA, "chats", `${ids.seedChat}.json`));
 
 		const states = process.env.LAYOUT_STATES;
@@ -600,8 +600,7 @@ async function walkPart(mine) {
 					}
 					if (screen.before) await app.run(fill(screen.before, ids));
 					const url = fill(screen.url, ids);
-					// The chat's page opens only in a window of its own, by a full load.
-					if (!opened.has(url) && url !== "/chat-window") {
+					if (!opened.has(url)) {
 						opened.add(url);
 						// The opening pass leaves the window at the screen's narrowest width.
 						left = `${Math.min(...all)} ${screen.height ?? HEIGHT}`;

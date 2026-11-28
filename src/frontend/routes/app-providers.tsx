@@ -11,10 +11,9 @@ import { AgentFolderProvider } from "@/frontend/components/agent-folder/agent-fo
 import { AgentSetupProvider } from "@/frontend/components/agent-setup/agent-setup-context";
 import { OpenDeadlinesProvider } from "@/frontend/components/use-open-deadlines";
 
-/** What every window of the app stands on: the desktop marks, the server's events (the top bar,
- *  dock and pages all subscribe), settings, the turns running, the agent's folder and setup, spaces,
- *  the look, the notes folder and the open deadlines. The main window (root.tsx) and the chat window
- *  (chat-window.tsx) share it, so the teacher's ideas are made from the same facts in both. */
+/** What the app stands on: the desktop marks, the server's events (the top bar, dock and pages all
+ *  subscribe), settings, the turns running, the agent's folder and setup, spaces, the look, the
+ *  notes folder and the open deadlines. */
 export function AppProviders({ boot, children }: { boot: BootInfo; children: ReactNode }) {
 	return (
 		<>

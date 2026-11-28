@@ -2,7 +2,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bug_report;
-mod chat_window;
 mod commands;
 mod demo;
 #[cfg(not(target_os = "macos"))]
@@ -70,9 +69,6 @@ fn main() {
 			window::start_drag,
 			window::toggle_menu,
 			window::open_link,
-			chat_window::chat_window_open,
-			chat_window::chat_window_close,
-			chat_window::chat_window_focus,
 			zoom::get_zoom,
 			zoom::set_zoom,
 			zoom::zoom_step,
@@ -116,11 +112,7 @@ fn main() {
 		RunEvent::Exit => quit::run(app),
 		#[cfg(target_os = "macos")]
 		RunEvent::Reopen { .. } => window::reopen(app),
-		RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == window::CHAT => chat_window::closed(app),
 		RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == window::MAIN => {
-			// The chat window has no use without the main window, and on the Mac would stay open
-			// with nothing behind it.
-			chat_window::close(app);
 			// A demo window left at that moment would keep the process alive.
 			#[cfg(not(target_os = "macos"))]
 			app.exit(0);

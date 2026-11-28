@@ -7,8 +7,8 @@ import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type DeskReading, type LessonWor
  */
 
 /** The desk's one sentence: what the teacher does, by why the turn runs. Null for the moment
- *  between the learner's send and the server's first word on the turn. The teacher panel's head
- *  names the teacher, so a talk chat's sentence does not. */
+ *  between the learner's send and the server's first word on the turn. An Ask page chat's
+ *  sentence leaves the name out: the page holds nothing but the teacher's chat. */
 export function deskHead(name: string, work: LessonWork): string | null {
 	if (!work.live) return null;
 	switch (work.cause) {

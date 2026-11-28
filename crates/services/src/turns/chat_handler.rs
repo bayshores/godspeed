@@ -113,7 +113,7 @@ impl ChatReply {
 }
 
 /// What a message to the old Talk chat answers.
-const TALK_REPLACED: &str = "Talk was replaced by the teacher panel's chats";
+const TALK_REPLACED: &str = "Talk was replaced by the Ask page's chats";
 /// What a talk chat answers an input that is not a message or Try again.
 const TALK_TAKES_TEXT: &str = "A talk chat takes a message or Try again";
 
@@ -163,7 +163,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	let mut attachments = Vec::new();
 	if let Some(files) = input_files(&input) {
 		let mut save = |name: &str, bytes: &[u8]| app.stores.chats.save_attachment(chat_id, name, bytes).map(|p| p.to_string_lossy().into_owned());
-		// The panel's chat has no pdf tool of godspeed's.
+		// The Ask page's chat has no pdf tool of godspeed's.
 		let reader = if ChatKind::of(&record) == ChatKind::Talk { PdfReader::OwnTools } else { PdfReader::PdfTool };
 		match store_attachments(files, reader, &mut save) {
 			Ok(parts) => attachments = parts,
@@ -319,7 +319,7 @@ fn study_call_check(app: &Arc<App>, chat_id: &str) -> BeforeToolCallFn {
 }
 
 /// Each finished text has its source marks checked. A lesson notes what the text lost for its
-/// next reply; a panel chat (`noted` false) is sent no notes, so it keeps none.
+/// next reply; an Ask page chat (`noted` false) is sent no notes, so it keeps none.
 fn cites_check(app: &Arc<App>, chat_id: &str, noted: bool) -> TextCheck {
 	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
 	Box::new(move |text: &str| {

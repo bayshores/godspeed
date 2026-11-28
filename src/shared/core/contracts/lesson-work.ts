@@ -1,6 +1,6 @@
 /**
  * What the teacher does in a chat's running turn (GET /api/chats/{id}/work), for the desk of the
- * lesson or of the teacher panel's chat: why the turn runs, whether an agent took it, its plan, its steps in the server's words,
+ * lesson or of the Ask page's chat: why the turn runs, whether an agent took it, its plan, its steps in the server's words,
  * what it waits for the learner to allow, and the files on the desk.
  */
 import { isRecord, isText, oneOf } from "../is-record.ts";

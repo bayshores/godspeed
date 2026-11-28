@@ -235,6 +235,13 @@ describe("the Claude helper's tool server", () => {
 	});
 });
 
+describe("the layout check's stand-in teacher", () => {
+	it("tells an Ask page chat by words the chat's prompt holds", () => {
+		const [key] = strings(read("scripts/layout-helper.mjs"), "TALK_KEY");
+		assert.ok(read("crates/services/src/talk/prompt.rs").includes(key!), `the prompt no longer says "${key}"`);
+	});
+});
+
 /** The text each `Type::Variant => "text"` arm gives, in order: a variant may hold data, and the
  *  text may lead a tuple (`=> ("text", …)`). */
 const arms = (source: string, type: string) => [...source.matchAll(new RegExp(`${type}::\\w+(?:\\([^)]*\\))? => \\(?"([^"]+)"`, "g"))].map((m) => m[1]!);
