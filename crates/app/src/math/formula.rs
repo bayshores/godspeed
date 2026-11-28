@@ -1,0 +1,112 @@
+//! A formula as an element: a box of the formula's own size, painted in the size and color of the
+//! text around it.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Hsla, Pixels, Window, canvas, div, size};
+
+use super::Laid;
+use super::paint::paint;
+
+/// KaTeX sets math 1.21 times the size of its text, so that its letters stand as tall as the text's.
+const MATH_SCALE: f32 = 1.21;
+
+#[derive(IntoElement)]
+pub(crate) struct Formula {
+	laid: Laid,
+	em: Pixels,
+	color: Hsla,
+}
+
+impl Formula {
+	/// `laid`, drawn beside text of `text_size` in `color`. The caller passes the text's color, since
+	/// a view such as the Markdown one colors its text runs without setting the window's text style.
+	pub(crate) fn new(laid: Laid, text_size: Pixels, color: Hsla) -> Self {
+		Self { laid, em: text_size * MATH_SCALE, color }
+	}
+
+	/// From the top of the formula's box to its baseline.
+	pub(crate) fn baseline(&self) -> Pixels {
+		self.em * self.laid.ascent()
+	}
+}
+
+impl RenderOnce for Formula {
+	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+		let Self { laid, em, color } = self;
+		let area = size(em * laid.width(), em * (laid.ascent() + laid.descent()));
+		div().flex_none().w(area.width).h(area.height).child(
+			canvas(
+				|_, _, _| {},
+				move |bounds, (), window, _| paint(&laid, bounds.origin, em, color, window),
+			)
+			.size_full(),
+		)
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gpui_kit::component::ActiveTheme as _;
+	use gpui_kit::component::v_flex;
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, TestSupportExt as _, px};
+
+	use super::*;
+	use crate::headless;
+	use crate::math::{Placement, lay_out};
+
+	/// About twenty formulas that between them use each kind of thing KaTeX draws.
+	const SHEET: [(&str, Placement); 22] = [
+		(r"\frac{a+b}{c-d} = \frac{1}{2}", Placement::Display),
+		(r"\sum_{i=1}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}", Placement::Display),
+		(r"\int_0^1 x^2\,dx = \frac{1}{3} \qquad \oint_C \mathbf{F}\cdot d\mathbf{r}", Placement::Display),
+		(r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \begin{bmatrix} a & b & c \\ d & e & f \\ g & h & i \end{bmatrix}", Placement::Display),
+		(r"f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{otherwise} \end{cases}", Placement::Display),
+		(r"\begin{aligned} a &= b + c \\ d + e &= f - g \end{aligned}", Placement::Display),
+		(r"\sqrt{x^2 + y^2} \quad \sqrt[3]{8} = 2 \quad \sqrt{\frac{1}{1+\sqrt{x}}}", Placement::Display),
+		(r"\alpha\,\beta\,\gamma\,\delta\,\epsilon\,\theta\,\lambda\,\pi\,\sigma\,\omega\;\Gamma\,\Delta\,\Theta\,\Sigma\,\Omega", Placement::Display),
+		(r"\text{if } n \text{ is even, then } n^2 \text{ is even}", Placement::Display),
+		(r"\left( \frac{\partial f}{\partial x} \right) \left[ \int_a^b f(t)\,dt \right] \left\{ \frac{p}{q} \right\} \left| \frac{x}{y} \right|", Placement::Display),
+		(r"\binom{n}{k} = \frac{n!}{k!\,(n-k)!}", Placement::Display),
+		(r"\mathbb{R}^n \quad \mathcal{L} \quad \mathfrak{g} \quad \mathbf{v} \quad \mathrm{d}x \quad \mathtt{code}", Placement::Display),
+		(r"x_{i,j}^{2} + a_1^{b_2^{c_3}} + e^{-x^2/2}", Placement::Display),
+		(r"\overline{AB} \quad \hat{x} \quad \vec{v} \quad \tilde{n} \quad \underbrace{a + \cdots + a}_{n \text{ times}}", Placement::Display),
+		(r"A \xrightarrow{f} B \Rightarrow C \iff D \quad \overrightarrow{PQ}", Placement::Display),
+		(r"P(A \mid B) = \frac{P(A \cap B)}{P(B)}", Placement::Display),
+		(r"\lfloor x \rfloor + \lceil y \rceil + |x| + \|v\| \le \langle u, v \rangle", Placement::Display),
+		(r"\lim_{n \to \infty} \left(1 + \frac{1}{n}\right)^n = e \quad e^{i\pi} + 1 = 0", Placement::Display),
+		(r"\nabla f(\mathbf{x}) = \frac{1}{N}\sum_{i=1}^{N} \nabla \ell_i(\mathbf{x}) \quad \forall \epsilon > 0\ \exists \delta > 0", Placement::Display),
+		(r"\text{中文 日本語 한국어 } x^2", Placement::Display),
+		(r"\sum_{i=1}^{n} \frac{1}{i} \approx \ln n", Placement::Inline),
+		(r"\int_0^1 x\,dx = \tfrac{1}{2}", Placement::Inline),
+	];
+
+	struct Sheet(Vec<Laid>);
+
+	impl Render for Sheet {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			v_flex().size_full().p_4().gap_3().bg(cx.theme().background).text_color(cx.theme().foreground).children(
+				self.0.iter().enumerate().map(|(row, laid)| {
+					div().id(("formula", row)).test_support().child(Formula::new(laid.clone(), px(16.), cx.theme().foreground))
+				}),
+			)
+		}
+	}
+
+	#[test]
+	fn every_formula_on_the_sheet_paints_ink_inside_its_own_box() {
+		let mut cx = headless::context();
+		let sheet: Vec<Laid> = SHEET.iter().map(|(latex, placement)| lay_out(latex, *placement).unwrap()).collect();
+		let (window, _) = headless::open(&mut cx, size(px(900.), px(1500.)), |_, cx| cx.new(|_| Sheet(sheet)));
+		let boxes: Vec<_> = cx
+			.update_window(window, |_, window, cx| {
+				window.render_frame(cx);
+				(0..SHEET.len()).map(|row| window.find(("formula", row)).bounds()).collect()
+			})
+			.unwrap();
+		let picture = headless::picture(&mut cx, window, "formulas");
+		for (row, bounds) in boxes.iter().enumerate() {
+			assert!(headless::ink_in(&picture, *bounds) > 0, "formula {row} ({}) drew nothing", SHEET[row].0);
+		}
+	}
+}

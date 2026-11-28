@@ -6,13 +6,13 @@ use gs_json::{Json, lone};
 
 /// A space as the spaces screen shows it, from one summary of `list_spaces`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Space {
-	pub id: SharedString,
-	pub name: SharedString,
+pub(crate) struct Space {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
 }
 
 impl Space {
-	pub fn from_summary(summary: &Json) -> Space {
+	pub(crate) fn from_summary(summary: &Json) -> Space {
 		Space {
 			id: summary["id"].str_or_empty().to_owned().into(),
 			// A lone UTF-16 half is drawn as U+FFFD, as every UTF-8 output writes it.

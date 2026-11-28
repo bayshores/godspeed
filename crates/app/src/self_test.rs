@@ -1,38 +1,88 @@
 //! `godspeed-app --self-test`: the app as it starts, with its window opened hidden (no Dock icon
-//! and no menu bar on the Mac). The spaces screen reads the spaces through the services, one line
-//! on stderr says what came back, and the exit code is 0 when the spaces were listed, else 1.
+//! and no menu bar on the Mac). The spaces screen reads the spaces through the services and the
+//! lesson page lays out its text. One line on stderr says how each check went, and the exit code
+//! is 0 when both passed, else 1.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{App, Entity};
 
-use crate::spaces_screen::{Listing, SpacesScreen};
+use crate::frame::Frame;
+use crate::reading::TeacherText;
+use crate::spaces_screen::Listing;
 
-/// How long the first read may take, from the window's opening.
+/// How long the checks may take, from the window's opening.
 const LIMIT: Duration = Duration::from_secs(15);
 
-const CHECK: &str = "the hidden window lists the spaces";
+const SPACES: &str = "the hidden window lists the spaces";
+const LESSON: &str = "the hidden window lays out the lesson text";
 
-/// Ends the run with the screen's first answer, or with a failure after LIMIT.
-pub fn watch(screen: &Entity<SpacesScreen>, cx: &mut App) {
-	cx.observe(screen, |screen, cx| match screen.read(cx).listing() {
-		Listing::Reading => {}
-		Listing::Listed(spaces) => finish(Ok(spaces.len())),
-		Listing::Failed(why) => finish(Err(why.clone())),
+/// The checks without a result yet, and whether one has failed.
+struct Run {
+	waiting: Vec<&'static str>,
+	failed: bool,
+}
+
+/// Ends the run once both checks answered, or with a failure for each still waiting after LIMIT.
+pub(crate) fn watch(frame: &Entity<Frame>, cx: &mut App) {
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON], failed: false }));
+	let (spaces, teacher) = {
+		let frame = frame.read(cx);
+		(frame.spaces().clone(), frame.lesson().read(cx).teacher().clone())
+	};
+	cx.observe(&spaces, {
+		let run = run.clone();
+		move |spaces, cx| match spaces.read(cx).listing() {
+			Listing::Reading => {}
+			Listing::Listed(spaces) => report(&run, SPACES, Ok(format!("{} listed", spaces.len()))),
+			Listing::Failed(why) => report(&run, SPACES, Err(why.clone())),
+		}
 	})
 	.detach();
-	cx.spawn(async |cx| {
+	// A short text is parsed while the window first draws, before this watch starts, so the
+	// lesson is checked now as well as on each change.
+	let lesson = {
+		let run = run.clone();
+		move |teacher: Entity<TeacherText>, cx: &mut App| match teacher.read(cx).readout(cx) {
+			None => {}
+			Some(Ok(formulas)) => report(&run, LESSON, Ok(format!("{formulas} formulas, 0 errors"))),
+			Some(Err(why)) => report(&run, LESSON, Err(why)),
+		}
+	};
+	lesson(teacher.clone(), cx);
+	cx.observe(&teacher, lesson).detach();
+	cx.spawn(async move |cx| {
 		cx.background_executor().timer(LIMIT).await;
-		finish(Err(format!("no answer within {} s", LIMIT.as_secs())));
+		let waiting = run.borrow().waiting.clone();
+		for check in waiting {
+			report(&run, check, Err(format!("no answer within {} s", LIMIT.as_secs())));
+		}
 	})
 	.detach();
 }
 
-/// Writes the result line and exits: AppKit's quit always exits with 0, so the code is set here.
-pub fn finish(outcome: Result<usize, String>) -> ! {
-	match &outcome {
-		Ok(count) => eprintln!("self-test: pass: {CHECK} ({count} listed)"),
-		Err(why) => eprintln!("self-test: FAIL: {CHECK}: {why}"),
+/// Writes a check's line once, and exits when no check is waiting. AppKit's quit always exits
+/// with 0, so the code is set here.
+fn report(run: &Rc<RefCell<Run>>, check: &'static str, outcome: Result<String, String>) {
+	let mut run = run.borrow_mut();
+	let Some(at) = run.waiting.iter().position(|waiting| *waiting == check) else { return };
+	run.waiting.remove(at);
+	match outcome {
+		Ok(found) => eprintln!("self-test: pass: {check} ({found})"),
+		Err(why) => {
+			run.failed = true;
+			eprintln!("self-test: FAIL: {check}: {why}");
+		}
 	}
-	std::process::exit(i32::from(outcome.is_err()))
+	if run.waiting.is_empty() {
+		std::process::exit(i32::from(run.failed))
+	}
+}
+
+/// Ends a run whose window could not be made.
+pub(crate) fn fail(why: &str) -> ! {
+	eprintln!("self-test: FAIL: the hidden window opens: {why}");
+	std::process::exit(1)
 }

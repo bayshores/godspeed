@@ -1,11 +1,19 @@
 //! godspeed-app: godspeed's screens drawn by gpui, over the services running in this process on a
 //! tokio runtime of their own. No HTTP server starts and no port opens. With `--self-test` the
-//! window opens hidden, the spaces are read once, and one line on stderr gives the result.
+//! window opens hidden, the spaces are read once and the lesson text is laid out, and a line on
+//! stderr gives each result.
 
 mod bridge;
+mod frame;
+#[cfg(all(test, target_os = "macos"))]
+mod headless;
+mod lesson_screen;
+mod math;
+mod reading;
 mod records;
 mod self_test;
 mod spaces_screen;
+mod writing;
 
 use std::fs::File;
 use std::process::ExitCode;
@@ -16,7 +24,7 @@ use gs_base::config::Paths;
 use gs_base::{clock, tasks};
 use gs_server::data_lock;
 
-use crate::spaces_screen::SpacesScreen;
+use crate::frame::Frame;
 
 fn main() -> ExitCode {
 	let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
@@ -48,14 +56,17 @@ fn main() -> ExitCode {
 			focus: !self_test,
 			..Default::default()
 		};
-		match gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| SpacesScreen::new(app, cx))) {
+		let opened = math::register(cx).and_then(|()| {
+			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::new(app, window, cx)))
+				.map_err(|err| format!("cannot open the window: {err}"))
+		});
+		match opened {
 			// The first read lands on this thread after this callback returns, so the watch sees it.
-			Ok((_, screen)) if self_test => self_test::watch(&screen, cx),
+			Ok((_, frame)) if self_test => self_test::watch(&frame, cx),
 			Ok(_) => {}
-			Err(err) => {
-				let why = format!("cannot open the window: {err}");
+			Err(why) => {
 				if self_test {
-					self_test::finish(Err(why));
+					self_test::fail(&why);
 				}
 				eprintln!("{why}");
 				// AppKit's quit always exits with 0, and a window that never opened is a failure.

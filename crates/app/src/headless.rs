@@ -1,0 +1,67 @@
+//! Test windows drawn for real and off screen: the Mac's text system shapes the glyphs and Metal
+//! paints the frame into an image. No window shows on screen.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Pixels, Render, Size, Window, WindowBounds, WindowOptions, point, px};
+use image::RgbaImage;
+
+/// An app with GPUI Kit and the KaTeX fonts in place.
+pub(crate) fn context() -> HeadlessAppContext {
+	let mut cx = HeadlessAppContext::with_platform(
+		Arc::new(gpui_apple::AppleTextSystem::new()),
+		Arc::new(gpui_kit::assets::Assets),
+		gpui_kit::platform::current_headless_renderer,
+	);
+	cx.update(|cx| {
+		gpui_kit::init(cx);
+		crate::math::register(cx).unwrap();
+	});
+	cx
+}
+
+pub(crate) fn open<V: Render>(
+	cx: &mut HeadlessAppContext,
+	size: Size<Pixels>,
+	build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> (AnyWindowHandle, Entity<V>) {
+	let bounds = WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size));
+	let options = WindowOptions { window_bounds: Some(bounds), focus: false, show: false, ..Default::default() };
+	cx.update(|cx| gpui_kit::open_window(options, cx, build)).unwrap()
+}
+
+/// A drawn frame and how many of its pixels make one point.
+pub(crate) struct Picture {
+	pub(crate) image: RgbaImage,
+	scale: f32,
+}
+
+/// Draws `window` and keeps the picture as `<name>.png` in the test's temporary folder, so a person
+/// can look at it.
+pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Picture {
+	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
+	let image = cx.capture_screenshot(window).unwrap();
+	let folder = std::env::temp_dir().join("gs-app-pictures");
+	std::fs::create_dir_all(&folder).unwrap();
+	let file: PathBuf = folder.join(format!("{name}.png"));
+	image.save(&file).unwrap();
+	let scale = image.width() as f32 / f32::from(width);
+	Picture { image, scale }
+}
+
+/// How many pixels inside `bounds` differ from the picture's top left corner, its background.
+pub(crate) fn ink_in(picture: &Picture, bounds: Bounds<Pixels>) -> usize {
+	let background = picture.image.get_pixel(0, 0);
+	let to_pixel = |at: Pixels| (f32::from(at) * picture.scale).round() as u32;
+	let (left, top) = (to_pixel(bounds.left()), to_pixel(bounds.top()));
+	let right = to_pixel(bounds.right()).min(picture.image.width());
+	let bottom = to_pixel(bounds.bottom()).min(picture.image.height());
+	(top..bottom)
+		.flat_map(|y| (left..right).map(move |x| (x, y)))
+		.filter(|&(x, y)| {
+			let pixel = picture.image.get_pixel(x, y);
+			pixel.0.iter().zip(background.0).any(|(a, b)| a.abs_diff(b) > 48)
+		})
+		.count()
+}

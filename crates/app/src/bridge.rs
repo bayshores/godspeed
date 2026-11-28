@@ -11,7 +11,7 @@ use gs_base::tasks;
 /// Runs `work` on a tokio blocking thread and hands its result to `show` on the view's thread.
 /// Dropping the returned task drops a result that has not landed yet, so a view that keeps only
 /// its newest read never shows an older one. A panic in `work` arrives as `Err`.
-pub fn read<V, T>(
+pub(crate) fn read<V, T>(
 	cx: &mut Context<V>,
 	label: &'static str,
 	work: impl FnOnce() -> T + Send + 'static,
@@ -31,7 +31,7 @@ where
 
 /// Calls `react` on the view's thread for each event of `kind`, for as long as the view and the
 /// returned task live. Subscribe before the first read, so a change during that read is not missed.
-pub fn on_event<V: 'static>(events: &Events, kind: EventKind, cx: &mut Context<V>, mut react: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Task<()> {
+pub(crate) fn on_event<V: 'static>(events: &Events, kind: EventKind, cx: &mut Context<V>, mut react: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Task<()> {
 	let mut events = events.subscribe();
 	cx.spawn(async move |view, cx| {
 		while let Some(event) = events.recv().await {

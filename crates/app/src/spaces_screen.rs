@@ -12,13 +12,13 @@ use gs_base::events::EventKind;
 use crate::bridge;
 use crate::records::Space;
 
-pub enum Listing {
+pub(crate) enum Listing {
 	Reading,
 	Listed(Vec<Space>),
 	Failed(String),
 }
 
-pub struct SpacesScreen {
+pub(crate) struct SpacesScreen {
 	app: Arc<gs_services::App>,
 	listing: Listing,
 	reading: Task<()>,
@@ -26,13 +26,13 @@ pub struct SpacesScreen {
 }
 
 impl SpacesScreen {
-	pub fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Self {
 		let changes = bridge::on_event(&app.events, EventKind::SpacesChanged, cx, |screen, cx| screen.reading = read_spaces(&screen.app, cx));
 		let reading = read_spaces(&app, cx);
 		SpacesScreen { app, listing: Listing::Reading, reading, _changes: changes }
 	}
 
-	pub fn listing(&self) -> &Listing {
+	pub(crate) fn listing(&self) -> &Listing {
 		&self.listing
 	}
 }

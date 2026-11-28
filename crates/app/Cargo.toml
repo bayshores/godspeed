@@ -13,13 +13,25 @@ path = "src/main.rs"
 [dependencies]
 gs-json.workspace = true
 gs-base.workspace = true
+gs-core.workspace = true
 gs-services.workspace = true
 gs-server.workspace = true
-gpui-kit.workspace = true
+# The grammars give fenced code its colors in the teacher's text.
+gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
+ratex-font.workspace = true
+ratex-katex-fonts.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-types.workspace = true
 tokio.workspace = true
+ttf-parser.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { workspace = true, features = ["font-kit"] }
+image.workspace = true
 
 [lints]
 workspace = true
