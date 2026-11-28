@@ -1,0 +1,132 @@
+//! The layout rules, read from the ids every control, text and region carries (`kit`'s id
+//! scheme) on one drawn frame. Each rule returns one line per breach, naming the element and the
+//! box it found.
+
+use gpui_kit::test::ElementSnapshot;
+use gpui_kit::{Bounds, ElementId, Pixels, Size, px};
+
+use crate::look::compose::Width;
+
+/// Less than this is taken as touching, not as a breach.
+const SLACK: f32 = 0.5;
+
+/// One element the rules read: its own id and the ids of the elements around it, outermost first.
+pub(super) struct Found {
+	name: String,
+	around: Vec<String>,
+	path: Vec<ElementId>,
+	bounds: Bounds<Pixels>,
+}
+
+impl Found {
+	/// The elements of a frame that carry an id of the kit's scheme.
+	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
+		elements
+			.iter()
+			.filter_map(|element| {
+				let (own, around) = element.path().split_last()?;
+				let name = kit_name(own)?;
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path: element.path().to_vec(), bounds: element.bounds() })
+			})
+			.collect()
+	}
+
+	fn is(&self, kinds: &[&str]) -> bool {
+		kinds.iter().any(|kind| self.name.starts_with(kind))
+	}
+
+	fn inside(&self, other: &Found) -> bool {
+		self.path.len() > other.path.len() && self.path.starts_with(&other.path)
+	}
+
+	fn scrolls(&self) -> bool {
+		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
+	}
+
+	fn shows(&self) -> String {
+		let b = self.bounds;
+		format!("{} at x {:.1} to {:.1}, y {:.1} to {:.1}", self.name, f32::from(b.left()), f32::from(b.right()), f32::from(b.top()), f32::from(b.bottom()))
+	}
+}
+
+fn kit_name(id: &ElementId) -> Option<String> {
+	let ElementId::Name(name) = id else { return None };
+	["ctl:", "txt:", "cut:", "reg:"].iter().any(|kind| name.starts_with(kind)).then(|| name.to_string())
+}
+
+const CONTROLS_AND_TEXTS: &[&str] = &["ctl:", "txt:", "cut:"];
+const TEXTS: &[&str] = &["txt:"];
+const REGIONS: &[&str] = &["reg:"];
+
+/// Rule 1: every control and text lies inside the window across, and down unless it scrolls.
+pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<String> {
+	let (width, height) = (f32::from(window.width) + SLACK, f32::from(window.height) + SLACK);
+	found
+		.iter()
+		.filter(|element| element.is(CONTROLS_AND_TEXTS))
+		.filter(|element| {
+			let b = element.bounds;
+			let across = f32::from(b.left()) >= -SLACK && f32::from(b.right()) <= width;
+			let down = element.scrolls() || (f32::from(b.top()) >= -SLACK && f32::from(b.bottom()) <= height);
+			!(across && down)
+		})
+		.map(|element| format!("rule 1, outside the window: {}", element.shows()))
+		.collect()
+}
+
+/// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other.
+pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for kinds in [REGIONS, CONTROLS_AND_TEXTS] {
+		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
+		for (at, one) in group.iter().enumerate() {
+			for other in &group[at + 1..] {
+				if !one.inside(other) && !other.inside(one) && overlap(one.bounds, other.bounds) {
+					breaches.push(format!("rule 2, covered: {} and {}", one.shows(), other.shows()));
+				}
+			}
+		}
+	}
+	breaches
+}
+
+fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+	let across = f32::from(a.right().min(b.right())) - f32::from(a.left().max(b.left()));
+	let down = f32::from(a.bottom().min(b.bottom())) - f32::from(a.top().max(b.top()));
+	across > SLACK && down > SLACK
+}
+
+/// Rule 3: a text not marked cut lies inside its nearest control or region; inside a scrolling
+/// region only across, since the rest is reached by scrolling.
+pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
+	found
+		.iter()
+		.filter(|element| element.is(TEXTS))
+		.filter_map(|text| {
+			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
+			let (t, h) = (text.bounds, holder.bounds);
+			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
+			let down = holder.name.starts_with("reg:scroll:") || (t.top() >= h.top() - px(SLACK) && t.bottom() <= h.bottom() + px(SLACK));
+			(!(across && down)).then(|| format!("rule 3, cut off: {} in {}", text.shows(), holder.shows()))
+		})
+		.collect()
+}
+
+/// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
+/// width class of that room, which is `class`.
+pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
+	let Some(page) = found.iter().find(|element| element.name == "reg:page") else { return vec!["rule 5: no page area".to_owned()] };
+	let mut breaches = Vec::new();
+	let drawn = page.bounds.size.width;
+	if (f32::from(drawn) - f32::from(predicted)).abs() > 1. {
+		breaches.push(format!("rule 5, the page area is {:.1} wide, not {:.1}: {}", f32::from(drawn), f32::from(predicted), page.shows()));
+	}
+	if Width::of(drawn) != class {
+		breaches.push(format!("rule 5, the page area of {:.1} is {:?}, not {class:?}", f32::from(drawn), Width::of(drawn)));
+	}
+	let composed = format!("reg:scroll:home:{}", class.name());
+	if !found.iter().any(|element| element.name == composed && element.inside(page)) {
+		breaches.push(format!("rule 5, the page was not composed as {composed}"));
+	}
+	breaches
+}

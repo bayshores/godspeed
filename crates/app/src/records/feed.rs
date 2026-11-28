@@ -1,0 +1,185 @@
+//! `Feed`: the open sample's server data, held once for the whole window. Pages read it from here
+//! and never call the services themselves. Each read runs off the main thread and again on the
+//! events that change it, and a newer read replaces an older one, so an older answer never lands
+//! after it.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui_kit::{Context, SharedString, Task};
+use gs_base::events::EventKind;
+
+use super::Read;
+use super::deadlines::Deadlines;
+use super::progress::SpaceProgress;
+use super::spaces::Space;
+use crate::bridge;
+
+/// The events after which some read is out of date.
+const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved];
+
+/// What the feed holds, as the pages read it.
+#[derive(Default)]
+pub(crate) struct Snapshot {
+	pub(crate) spaces: Read<Vec<Space>>,
+	pub(crate) deadlines: Read<Deadlines>,
+	/// Each open space's progress, by space id.
+	pub(crate) progress: HashMap<SharedString, Read<SpaceProgress>>,
+}
+
+pub(crate) struct Feed {
+	/// None for a fixed feed in a test.
+	app: Option<Arc<gs_services::App>>,
+	data: Snapshot,
+	reading_spaces: Task<()>,
+	reading_deadlines: Task<()>,
+	reading_progress: HashMap<SharedString, Task<()>>,
+	_changes: Task<()>,
+}
+
+impl Feed {
+	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
+		let _changes = bridge::on_event(&app.events, CHANGES, cx, Feed::changed);
+		let mut feed = Feed::holding(Some(app), Snapshot::default(), _changes);
+		feed.read_spaces(cx);
+		feed.read_deadlines(cx);
+		feed
+	}
+
+	/// A feed that holds `data` and reads nothing.
+	#[cfg(test)]
+	pub(crate) fn fixed(data: Snapshot) -> Feed {
+		Feed::holding(None, data, Task::ready(()))
+	}
+
+	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
+		Feed { app, data, reading_spaces: Task::ready(()), reading_deadlines: Task::ready(()), reading_progress: HashMap::new(), _changes: changes }
+	}
+
+	pub(crate) fn data(&self) -> &Snapshot {
+		&self.data
+	}
+
+	fn changed(&mut self, kind: EventKind, cx: &mut Context<Self>) {
+		match kind {
+			// A new list of spaces reads their progress again when it lands.
+			EventKind::SpacesChanged | EventKind::RecordChanged => {
+				self.read_spaces(cx);
+				self.read_deadlines(cx);
+			}
+			_ => self.read_progress(cx),
+		}
+	}
+
+	fn read_spaces(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.reading_spaces = bridge::read(cx, "spaces", move || app.stores.spaces.list_spaces(), |feed, read, cx| {
+			feed.data.spaces = match read {
+				Ok(summaries) => Read::Ready(summaries.iter().map(Space::from_summary).collect()),
+				Err(err) => Read::Failed(err),
+			};
+			feed.read_progress(cx);
+			cx.notify();
+		});
+	}
+
+	fn read_deadlines(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.reading_deadlines = bridge::read(cx, "deadlines", move || Deadlines::from_open(&gs_services::spaces::list_open_deadlines(&app)), |feed, read, cx| {
+			feed.data.deadlines = read.map_or_else(Read::Failed, Read::Ready);
+			cx.notify();
+		});
+	}
+
+	/// Reads each open space's progress, and forgets the spaces no longer open.
+	fn read_progress(&mut self, cx: &mut Context<Self>) {
+		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
+		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
+		self.data.progress.retain(|id, _| open.contains(id));
+		self.reading_progress.retain(|id, _| open.contains(id));
+		for id in open {
+			let (app, key) = (app.clone(), id.clone());
+			let work = move || gs_services::graph::progress::progress_for(&app, Some(key.as_ref()), None);
+			let task = bridge::read(cx, "progress", work, {
+				let id = id.clone();
+				move |feed, read, cx| {
+					let read = match read.and_then(|answer| answer) {
+						Ok(Some(payload)) => Read::Ready(SpaceProgress::from_payload(&payload)),
+						Ok(None) => Read::Failed("the space is gone".to_owned()),
+						Err(err) => Read::Failed(err),
+					};
+					feed.data.progress.insert(id, read);
+					cx.notify();
+				}
+			});
+			self.reading_progress.insert(id, task);
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+	use std::sync::LazyLock;
+
+	use gpui_kit::{AppContext as _, TestAppContext};
+	use gs_base::config::Paths;
+	use gs_base::ids;
+	use gs_json::json;
+
+	use super::*;
+
+	/// One runtime for every test here, since `gs_base::tasks` keeps the first runtime it is given.
+	static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+		runtime.block_on(async { gs_base::tasks::set_runtime() });
+		runtime
+	});
+
+	/// A data folder of its own under the temp folder, removed when the test ends.
+	struct Scratch(PathBuf);
+
+	impl Drop for Scratch {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	fn app_with_spaces(names: &[&str]) -> (Scratch, Arc<gs_services::App>) {
+		LazyLock::force(&RUNTIME);
+		let root = Scratch(std::env::temp_dir().join(format!("gs-app-{}", ids::uuid())));
+		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
+		for dir in [&data, &home, &tmp, &res] {
+			std::fs::create_dir_all(dir).unwrap();
+		}
+		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+		for name in names {
+			app.stores.spaces.create_space(&json!({ "name": *name })).unwrap();
+		}
+		(root, app)
+	}
+
+	fn listed(feed: &Feed) -> Option<usize> {
+		feed.data().spaces.ready().map(Vec::len)
+	}
+
+	#[gpui_kit::test]
+	async fn a_space_made_elsewhere_shows_without_asking(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus"]);
+		// The services answer from tokio's threads, which wake this test's executor from outside it.
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		cx.condition(&feed, |feed, _| listed(feed) == Some(1)).await;
+		app.stores.spaces.create_space(&json!({ "name": "Spanish" })).unwrap();
+		cx.condition(&feed, |feed, _| listed(feed) == Some(2)).await;
+	}
+
+	#[gpui_kit::test]
+	async fn each_open_space_has_its_progress_read(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus", "Spanish"]);
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app, cx));
+		cx.condition(&feed, |feed, _| feed.data().progress.len() == 2 && feed.data().progress.values().all(|read| read.ready().is_some())).await;
+		cx.condition(&feed, |feed, _| feed.data().deadlines.ready().is_some_and(|deadlines| deadlines.open.is_empty())).await;
+	}
+}

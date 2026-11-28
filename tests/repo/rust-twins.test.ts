@@ -20,6 +20,7 @@ import { MAX_LESSON_FILES } from "../../src/frontend/components/files/files-pick
 import { VAULT_WORDS } from "../../src/frontend/components/vault/vault-model.ts";
 import { TITLE_CUT } from "../../src/frontend/components/lesson/wait-model.ts";
 import { HELP_LINES } from "../../src/frontend/components/lesson/lesson-box-model.ts";
+import { STATUS_LEGEND } from "../../src/frontend/components/overview/overview-model.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
 const ts = (name: string) => read(`src/shared/core/${name}.ts`);
@@ -192,6 +193,12 @@ describe("factory settings", () => {
 		assert.equal(/"graph": \{ "enabled": (true|false)/.exec(source)?.[1], String(FACTORY_SETTINGS.graph.enabled));
 		assert.match(source, /"background": null,\s*"fontFamily": null/);
 		assert.deepEqual(FACTORY_SETTINGS.appearance, { background: null, fontFamily: null });
+	});
+});
+
+describe("a space's line on Home", () => {
+	it("names the topic statuses in the same words and order in the gpui app", () => {
+		assert.deepEqual(strings(read("crates/app/src/derive/spaces.rs"), "STATUS_WORDS"), STATUS_LEGEND.map((status) => status.label));
 	});
 });
 

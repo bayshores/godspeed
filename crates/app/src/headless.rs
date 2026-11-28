@@ -7,15 +7,14 @@ use std::sync::Arc;
 use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Pixels, Render, Size, Window, WindowBounds, WindowOptions, point, px};
 use image::RgbaImage;
 
-/// An app with GPUI Kit and the KaTeX fonts in place.
+use crate::kit::icons::AppAssets;
+
+/// An app with GPUI Kit, the app's icons, the first look and the KaTeX fonts in place.
 pub(crate) fn context() -> HeadlessAppContext {
-	let mut cx = HeadlessAppContext::with_platform(
-		Arc::new(gpui_apple::AppleTextSystem::new()),
-		Arc::new(gpui_kit::assets::Assets),
-		gpui_kit::platform::current_headless_renderer,
-	);
+	let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_apple::AppleTextSystem::new()), Arc::new(AppAssets), gpui_kit::platform::current_headless_renderer);
 	cx.update(|cx| {
 		gpui_kit::init(cx);
+		crate::look::start(cx).unwrap();
 		crate::math::register(cx).unwrap();
 	});
 	cx

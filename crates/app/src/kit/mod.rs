@@ -1,0 +1,20 @@
+//! Widgets every look uses. Behaviour, words and state live here once; a look gives tokens and
+//! placement.
+//!
+//! Every control, text and region the layout check reads has a test id: `ctl:<page>:<thing>`,
+//! `txt:<page>:<thing>` (`cut:` for a line the design cuts with an ellipsis) and `reg:<name>`
+//! (`reg:scroll:` for a region that scrolls). `test_support()` adds no layout node.
+
+pub(crate) mod icons;
+pub(crate) mod keys;
+pub(crate) mod words;
+
+use gpui_kit::ElementId;
+
+pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
+	ElementId::Name(format!("ctl:{page}:{thing}").into())
+}
+
+pub(crate) fn reg(name: &str) -> ElementId {
+	ElementId::Name(format!("reg:{name}").into())
+}

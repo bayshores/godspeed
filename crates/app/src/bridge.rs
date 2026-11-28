@@ -29,13 +29,14 @@ where
 	})
 }
 
-/// Calls `react` on the view's thread for each event of `kind`, for as long as the view and the
-/// returned task live. Subscribe before the first read, so a change during that read is not missed.
-pub(crate) fn on_event<V: 'static>(events: &Events, kind: EventKind, cx: &mut Context<V>, mut react: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Task<()> {
+/// Calls `react` on the view's thread with each event of one of `kinds`, for as long as the view
+/// and the returned task live. Subscribe before the first read, so a change during that read is
+/// not missed.
+pub(crate) fn on_event<V: 'static>(events: &Events, kinds: &'static [EventKind], cx: &mut Context<V>, mut react: impl FnMut(&mut V, EventKind, &mut Context<V>) + 'static) -> Task<()> {
 	let mut events = events.subscribe();
 	cx.spawn(async move |view, cx| {
 		while let Some(event) = events.recv().await {
-			if event.kind == kind && view.update(cx, |view, cx| react(view, cx)).is_err() {
+			if kinds.contains(&event.kind) && view.update(cx, |view, cx| react(view, event.kind, cx)).is_err() {
 				return;
 			}
 		}

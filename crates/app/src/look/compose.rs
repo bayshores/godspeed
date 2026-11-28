@@ -1,0 +1,101 @@
+//! What cannot be tokens: where a look puts things. Each look implements `Compose`, and the frame
+//! hands it the parts it arranges.
+
+use gpui_kit::{AnyElement, App, Entity, Pixels, Point, SharedString, Size, Window, px};
+
+use crate::records::spaces::Space;
+use crate::frame::Frame;
+use crate::pages::Place;
+use crate::pages::home::HomeModel;
+
+/// The four widths every look uses, read from the window for the frame and from the page's own
+/// room for a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Width {
+	Narrow,
+	Medium,
+	Wide,
+	VeryWide,
+}
+
+impl Width {
+	pub(crate) fn of(width: Pixels) -> Width {
+		if width < px(800.) {
+			Width::Narrow
+		} else if width < px(1180.) {
+			Width::Medium
+		} else if width < px(1800.) {
+			Width::Wide
+		} else {
+			Width::VeryWide
+		}
+	}
+
+	/// Its name in a region's test id, which the layout check reads back.
+	pub(crate) fn name(self) -> &'static str {
+		match self {
+			Width::Narrow => "narrow",
+			Width::Medium => "medium",
+			Width::Wide => "wide",
+			Width::VeryWide => "very-wide",
+		}
+	}
+}
+
+/// The room a page's composition is given: the size its area was laid out at.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+	pub(crate) size: Size<Pixels>,
+	pub(crate) width: Width,
+}
+
+impl Room {
+	pub(crate) fn of(size: Size<Pixels>) -> Room {
+		Room { size, width: Width::of(size.width) }
+	}
+}
+
+/// What the head along the page says about where you are.
+pub(crate) enum Head {
+	/// Home's date, in full and short for a narrow page.
+	Home { long: SharedString, short: SharedString },
+	Lesson { title: SharedString },
+}
+
+/// Everything the frame hands a look to arrange.
+pub(crate) struct FrameParts {
+	/// The frame itself, for the keys that go somewhere.
+	pub(crate) frame: Entity<Frame>,
+	pub(crate) place: Place,
+	/// The open spaces, for the navigation.
+	pub(crate) spaces: Vec<Space>,
+	pub(crate) head: Head,
+	/// The page, already composed for its room.
+	pub(crate) page: AnyElement,
+}
+
+pub(crate) trait Compose: Sync {
+	fn frame(&self, parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement;
+	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement;
+	/// Where the Mac's window buttons sit, from the window's top left.
+	fn traffic_lights(&self) -> Point<Pixels>;
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn each_width_starts_where_the_kit_says() {
+		let at = |width: f32| Width::of(px(width));
+		assert_eq!([at(640.), at(799.), at(800.), at(1179.), at(1180.), at(1799.), at(1800.)], [
+			Width::Narrow,
+			Width::Narrow,
+			Width::Medium,
+			Width::Medium,
+			Width::Wide,
+			Width::Wide,
+			Width::VeryWide
+		]);
+	}
+}

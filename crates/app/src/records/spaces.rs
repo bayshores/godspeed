@@ -1,0 +1,50 @@
+//! A space as the pages show it.
+
+use gpui_kit::SharedString;
+use gs_core::contracts::space::is_space_color;
+use gs_json::{Json, lone};
+
+/// A space as the pages show it, from one summary of `list_spaces`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Space {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	/// Which of the eight space colours, 0 to 7 (stored 1 to 8; anything else is the first).
+	pub(crate) colour: usize,
+	pub(crate) closed: bool,
+}
+
+impl Space {
+	pub(crate) fn from_summary(summary: &Json) -> Space {
+		let stored = is_space_color(&summary["color"]).then(|| summary["color"].as_f64()).flatten();
+		Space {
+			id: summary["id"].str_or_empty().to_owned().into(),
+			// A lone UTF-16 half is drawn as U+FFFD, as every UTF-8 output writes it.
+			name: lone::to_well_formed(summary["name"].str_or_empty()).into_owned().into(),
+			colour: stored.map_or(0, |n| n as usize - 1),
+			closed: summary["closed"].as_bool() == Some(true),
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+
+	#[test]
+	fn a_summary_keeps_its_id_name_colour_and_closed_and_missing_fields_are_empty() {
+		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "closed": true, "color": 3, "fileCount": 3 }));
+		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), colour: 2, closed: true });
+		let bare = Space::from_summary(&json!({ "id": "spc_2" }));
+		assert_eq!((bare.name.as_ref(), bare.colour, bare.closed), ("", 0, false));
+		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9 })).colour, 0, "a colour outside 1 to 8 is the first");
+	}
+
+	#[test]
+	fn a_lone_surrogate_in_a_name_shows_as_the_replacement_character() {
+		let name = lone::from_utf16(&[u16::from(b'a'), 0xD800, u16::from(b'b')]);
+		assert_eq!(Space::from_summary(&json!({ "id": "spc_1", "name": name })).name, "a\u{FFFD}b");
+	}
+}

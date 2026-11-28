@@ -81,6 +81,16 @@ impl LessonBar {
 		Some(session)
 	}
 
+	/// Closes the plugin's and the demo's windows, before another sample's bar takes this one's place.
+	pub(crate) fn close_windows(&mut self, cx: &mut Context<Self>) {
+		if let Some((at, _)) = self.plugin {
+			self.toggle_plugin(at, false, cx);
+		}
+		if self.demo.is_some() {
+			self.toggle_demo(false, cx);
+		}
+	}
+
 	fn keep<T>(&mut self, opened: Result<T, String>, cx: &mut Context<Self>) -> Option<T> {
 		self.failed = opened.as_ref().err().cloned();
 		cx.notify();

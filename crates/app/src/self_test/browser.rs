@@ -140,7 +140,7 @@ fn failed_to_open(bar: &Entity<LessonBar>, cx: &AsyncApp) -> String {
 }
 
 /// Waits until `ready` gives a value, at most `STEP`; `what` names it in the failure.
-async fn until<T>(cx: &mut AsyncApp, what: &str, mut ready: impl FnMut(&mut App) -> Option<T>) -> Result<T, String> {
+pub(super) async fn until<T>(cx: &mut AsyncApp, what: &str, mut ready: impl FnMut(&mut App) -> Option<T>) -> Result<T, String> {
 	let began = Instant::now();
 	loop {
 		if let Some(value) = cx.update(&mut ready) {
