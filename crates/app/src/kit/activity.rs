@@ -1,7 +1,7 @@
-//! Activity's content, the same in every look: its head with the teacher's name, Follow and, in a
-//! look whose Activity has one, the key that closes it, and under the head what the teacher reads
-//! and builds. Until the teacher does something, that is today's line for an empty list. Each row
-//! fades in as it lands. Where a look's Activity takes the page's place, the two swap there.
+//! Activity's content: its head with the teacher's name, Follow and the key that closes it, and
+//! under the head what the teacher reads and builds. Until the teacher does something, that is
+//! today's line for an empty list. Each row fades in as it lands. Where Activity takes the page's
+//! place, the two swap there.
 
 use std::time::Duration;
 
@@ -23,13 +23,13 @@ use crate::pages::Place;
 use crate::pages::activity::ActivityRow;
 
 /// Activity's head and list, filling the room the look gives them. With `hides`, the page beside
-/// is squeezed or gone, and "Hide" stands in the close key's place, or where the look has none.
+/// is squeezed or gone, and "Hide" stands in the close key's place.
 pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[ActivityRow], hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let close = if hides {
-		Some(Key::new(ctl("activity", "hide"), KeyKind::Flat).h(tokens.size.bar_key).px(tokens.space.key_side).child(Words::new("Hide", Role::Key, tokens.text.two).named("activity", "hide")))
+		Key::new(ctl("activity", "hide"), KeyKind::Flat).h(tokens.size.bar_key).px(tokens.space.key_side).child(Words::new("Hide", Role::Key, tokens.text.two).named("activity", "hide"))
 	} else {
-		cx.look().compose().activity_closes().then(|| keys::icon("activity", "close", IconName::Close, "Close", cx))
+		keys::icon("activity", "close", IconName::Close, "Close", cx)
 	};
 	// The trial's teacher never works on another page, so Follow leads outside the trial.
 	let follow = Switch::new(ctl("activity", "follow")).small().checked(false).accessibility_label("Follow").on_click(window.listener_for(frame, |frame, _: &bool, _, cx| frame.go(Place::Outside("Follow"), cx)));
@@ -44,7 +44,7 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[
 		.child(div().flex_1())
 		.child(Words::new("Follow", Role::Ui, tokens.text.two).named("activity", "follow"))
 		.child(follow)
-		.children(close.map(|key| key.on_click(act(frame, window, Frame::close_activity))))
+		.child(close.on_click(act(frame, window, Frame::close_activity)))
 		.test_support();
 	let list = v_flex().id(reg("activity:list")).flex_1().min_h_0().px(px(16.)).pt(px(8.)).gap(px(12.));
 	let list = if watched.is_empty() {

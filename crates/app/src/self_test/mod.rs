@@ -1,7 +1,8 @@
 //! `godspeed-app --trial <root> --self-test`: the app as it starts, with its window opened hidden
 //! (no Dock icon and no menu bar on the Mac). Home reads the open sample's spaces through the
-//! services, the lesson page lays out its text, each look draws a frame after a switch, and the
-//! lesson's first plugin and its demo each open in a hidden browser window. One line on stderr
+//! services, the lesson page lays out its text, the Sample switch reads each sample's folder and
+//! the window draws a frame after each switch, and the lesson's first plugin and its demo each open
+//! in a hidden browser window. One line on stderr
 //! says how each check went, and the exit code is 0 when all passed, else 1.
 
 mod browser;
@@ -10,11 +11,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AnyWindowHandle, App, Entity, Window};
+use gpui_kit::{AnyWindowHandle, App, Entity};
 
 use crate::frame::Frame;
-use crate::look::{ActiveLook as _, LookKind};
 use crate::pages::Place;
 use crate::reading::TeacherText;
 use crate::records::Read;
@@ -25,7 +24,7 @@ const RUN_LIMIT: Duration = Duration::from_secs(30);
 
 const SPACES: &str = "Home reads the open sample's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
-const LOOKS: &str = "each look draws a frame after a switch";
+const DRAWN: &str = "the window draws a frame after each Sample switch";
 const SAMPLES: &str = "the Sample switch reads each sample's own folder";
 
 /// The checks without a result yet, and whether one has failed.
@@ -37,7 +36,7 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, LOOKS, SAMPLES, browser::PLUGIN, browser::DEMO], failed: false }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, SAMPLES, DRAWN, browser::PLUGIN, browser::DEMO], failed: false }));
 	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
 	// this run draws it, so the lesson opens with no change of page in motion.
 	frame.update(cx, |frame, _| frame.open_at(Place::Lesson));
@@ -66,9 +65,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	};
 	lesson(teacher.clone(), cx);
 	cx.observe(&teacher, lesson).detach();
-	let drawn = window.update(cx, |_, window, cx| looks(frame, window, cx));
-	report(&run, LOOKS, drawn.map_err(|why| format!("the window is gone: {why}")).and_then(|drawn| drawn));
-	samples(frame.clone(), run.clone(), cx);
+	samples(window, frame.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),
 		None => {
@@ -87,30 +84,12 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	.detach();
 }
 
-/// Switches to Tool, then Command, then back to Quiet, drawing the window's frame after each. A hidden window gets
-/// no frames from the screen, so the frame is drawn here. Passes when each frame was drawn with
-/// its look on and the Kit's theme in that look's page colour.
-fn looks(frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Result<String, String> {
-	let mut drawn = Vec::new();
-	for kind in [LookKind::Tool, LookKind::Command, LookKind::Quiet] {
-		frame.update(cx, |frame, cx| frame.switch_look(kind, window, cx));
-		let began = Instant::now();
-		window.draw(cx).clear(cx);
-		let took = began.elapsed();
-		let look = cx.look();
-		if look.kind != kind || cx.theme().background != look.tokens.surface.page {
-			return Err(format!("after the switch to {} the frame was drawn in {}", kind.name(), look.kind.name()));
-		}
-		drawn.push(format!("{} in {:.1} ms", kind.name(), took.as_secs_f64() * 1000.));
-	}
-	Ok(drawn.join(", "))
-}
-
 /// Once the first sample is read, opens New learner, No deadlines and Your data in turn and
 /// passes when each one's read lands with what its folder holds: no space in New learner and no
-/// deadline in No deadlines. The browser checks keep the first lesson bar, which opens nothing
-/// before these reads have landed.
-fn samples(frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
+/// deadline in No deadlines. A hidden window gets no frames from the screen, so the window's frame
+/// is drawn here just after each switch, and timed. The browser checks keep the first lesson bar,
+/// which opens nothing before these reads have landed.
+fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
 		let read = |frame: &Entity<Frame>, cx: &mut App| {
 			let data = frame.read(cx).feed().read(cx).data();
@@ -120,13 +99,24 @@ fn samples(frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 				_ => None,
 			}
 		};
-		let mut found = Vec::new();
+		let (mut found, mut drawn) = (Vec::new(), Vec::new());
 		let mut outcome = browser::until(cx, "first read", |cx| read(&frame, cx)).await.and_then(|first| first);
 		for kind in [SampleKind::NewLearner, SampleKind::NoDeadlines, SampleKind::YourData] {
 			if outcome.is_err() {
 				break;
 			}
-			cx.update(|cx| frame.update(cx, |frame, cx| frame.open_sample(kind, cx)));
+			let took = cx.update(|cx| {
+				frame.update(cx, |frame, cx| frame.open_sample(kind, cx));
+				window.update(cx, |_, window, cx| {
+					let began = Instant::now();
+					window.draw(cx).clear(cx);
+					began.elapsed()
+				})
+			});
+			match took {
+				Ok(took) => drawn.push(format!("{} in {:.1} ms", kind.name(), took.as_secs_f64() * 1000.)),
+				Err(why) => report(&run, DRAWN, Err(format!("the window is gone: {why}"))),
+			}
 			outcome = browser::until(cx, kind.name(), |cx| read(&frame, cx)).await.and_then(|read| read);
 			if let Ok((spaces, deadlines)) = outcome {
 				let count = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
@@ -141,6 +131,8 @@ fn samples(frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 				}
 			}
 		}
+		let all = drawn.len() == SampleKind::ALL.len();
+		report(&run, DRAWN, if all { Ok(drawn.join(", ")) } else { Err(format!("drawn only after {} of {} switches ({})", drawn.len(), SampleKind::ALL.len(), drawn.join(", "))) });
 		report(&run, SAMPLES, outcome.map(|_| found.join("; ")).map_err(|why| format!("{why} (read {})", found.join("; "))));
 	})
 	.detach();

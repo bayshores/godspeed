@@ -1,6 +1,6 @@
-//! The trial bar: one strip along the window's foot, the same in every look and using none of a
-//! look's tokens, so it is never taken for a look's own control. "Trial", then the Look switch and
-//! the Sample switch, each a row of segments with the picked one filled.
+//! The trial bar: one strip along the window's foot, using none of the look's tokens, so it is
+//! never taken for the app's own control. "Trial", then the Sample switch, a row of segments with
+//! the picked one filled.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClickEvent, Div, Entity, Hsla, Stateful, TestSupportExt as _, Window, black, div, px, rgb, white};
@@ -8,19 +8,14 @@ use gpui_kit::{AnyElement, ClickEvent, Div, Entity, Hsla, Stateful, TestSupportE
 use super::samples::SampleKind;
 use crate::frame::Frame;
 use crate::kit::{ctl, reg};
-use crate::look::LookKind;
 
 const HEIGHT: f32 = 32.;
 const FACE: &str = ".SystemUIFont";
 /// The track behind a switch's segments.
 const TRACK: u32 = 0x262626;
 
-/// The bar, with `look` and `sample` picked.
-pub(crate) fn bar(frame: &Entity<Frame>, look: LookKind, sample: SampleKind, window: &Window) -> impl IntoElement {
-	let looks = LookKind::ALL.map(|kind| {
-		let pick = window.listener_for(frame, move |frame, _: &ClickEvent, window, cx| frame.switch_look(kind, window, cx));
-		segment(("look", kind.name()), kind.name(), kind == look).on_click(pick).test_support().into_any_element()
-	});
+/// The bar, with `sample` picked.
+pub(crate) fn bar(frame: &Entity<Frame>, sample: SampleKind, window: &Window) -> impl IntoElement {
 	let samples = SampleKind::ALL.map(|kind| {
 		let pick = window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.open_sample(kind, cx));
 		segment(("sample", kind.folder()), kind.name(), kind == sample).on_click(pick).test_support().into_any_element()
@@ -38,7 +33,6 @@ pub(crate) fn bar(frame: &Entity<Frame>, look: LookKind, sample: SampleKind, win
 		.text_size(px(15.))
 		.text_color(white())
 		.child("Trial")
-		.child(switch(looks))
 		.child(switch(samples))
 		.test_support()
 }

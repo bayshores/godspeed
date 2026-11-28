@@ -29,7 +29,7 @@ use crate::records::spaces::Space;
 const BUTTONS_ROOM: f32 = 78.;
 
 #[cfg(target_os = "macos")]
-pub(super) fn traffic_lights() -> gpui_kit::Point<Pixels> {
+pub(crate) fn traffic_lights() -> gpui_kit::Point<Pixels> {
 	gpui_kit::point(px(16.), px(16.))
 }
 
@@ -42,7 +42,7 @@ fn page_without_activity(window: Pixels, nav: Option<Pixels>, inset: Pixels) -> 
 	}
 }
 
-pub(super) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	let width = Width::of(viewport);
 	let (nav, inset, beside, over, dim) = {

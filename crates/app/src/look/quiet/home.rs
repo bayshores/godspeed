@@ -17,14 +17,14 @@ use crate::kit::home_spaces::{CHIP_SIDE, chip_words, files_chip, space_meter};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
-use crate::kit::week::{Pick, WeekForm, WeekPlace, week};
+use crate::kit::week::{WeekForm, week};
 use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::motion::swap::Swap;
 use crate::pages::home::{HomeForm, HomeModel, SpaceRow};
-use crate::pages::home_next::{Next, Starter, StarterKind};
+use crate::pages::home_next::{Starter, StarterKind};
 use crate::pages::{Place, SpacePage};
 
 /// The box's column on a medium page, and on a wider one, which the starter rows share.
@@ -44,7 +44,7 @@ const ITEM_SIDE: f32 = 12.;
 /// The colour square before a space's name.
 const SQUARE: Pixels = px(8.);
 
-pub(super) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |page, cx| page.take_focus(window, cx));
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
@@ -86,8 +86,7 @@ fn grow(share: f32) -> Div {
 /// deadline is marked done) they swap; a new detail on the same rows rolls in place.
 fn starters(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let height = cx.look().tokens.size.starter_row;
-	let content = |next: &Next, window: &mut Window, cx: &mut App| {
-		let rows = &next.starters;
+	let content = |rows: &Vec<Starter>, window: &mut Window, cx: &mut App| {
 		let swap = window.use_keyed_state("home:starters-swap", cx, |_, _| Swap::new(rows.clone()));
 		let moves = cx.look().moves.next;
 		let drawn = swap.update(cx, |swap, cx| {
@@ -98,7 +97,7 @@ fn starters(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App
 		let shown = drawn.content.iter().map(|starter| starter_row(starter, &model.frame, column, window, cx)).collect::<Vec<_>>();
 		(!shown.is_empty()).then(|| v_flex().w(column).relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).children(shown).into_any_element())
 	};
-	let part = part("starters", &model.next, |cx| block(column, height, cx), content, ("Couldn't load your deadlines.", &model.frame), window, cx)?;
+	let part = part("starters", &model.starters, |cx| block(column, height, cx), content, ("Couldn't load your deadlines.", &model.frame), window, cx)?;
 	Some(div().id(reg("home:starters")).w(column).child(part).test_support().into_any_element())
 }
 
@@ -111,7 +110,7 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 	};
 	let tint = starter.colour.map_or(tokens.text.three, |colour| tokens.spaces[colour].fill);
 	let label = Words::new(starter.label.clone(), Role::Body, tokens.text.one).named("home", thing).cut();
-	let when = if starter.late { tokens.status.late } else { tokens.text.three };
+	let when = if starter.late { tokens.status.wrong } else { tokens.text.three };
 	let height = tokens.size.starter_row;
 	let detail = countdown("home", &format!("{thing}-when"), starter.detail.clone().into(), (Role::Body, when), window, cx);
 	Key::new(ctl("home", thing), KeyKind::Flat)
@@ -147,8 +146,7 @@ fn band(model: &HomeModel, width: Width, band: Pixels, window: &mut Window, cx: 
 	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band };
 	let label = h_flex().w_full().child(Words::new("This week", Role::Body, two).named("home", "this-week")).child(div().flex_1()).child(add_deadline(model, window, cx));
 	let blocks = |cx: &App| v_flex().w_full().gap(px(8.)).child(block(px(96.), px(20.), cx)).child(block(px(240.), cx.look().tokens.size.block, cx));
-	let place = WeekPlace { form, pick: Pick::Card, ticks: false, end: None };
-	let shown = part("week", &model.week, blocks, |shown, window, cx| Some(week(model, shown, place, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
+	let shown = part("week", &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
 	let week_part = v_flex().flex_1().min_w_0().gap(inside).child(label).children(shown);
 	let layout = if beside { h_flex().items_start().gap(px(BAND_GAP)) } else { v_flex().gap(section) };
 	band_box.child(layout.w_full().child(week_part).children(spaces)).test_support().into_any_element()

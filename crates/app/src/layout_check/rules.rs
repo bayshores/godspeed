@@ -119,39 +119,6 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
-/// The week lane's picked name belongs to its own mark: 4 pt from its key, and of the marks on its
-/// level (those level with its line), nearer to its own than to any other and at least 12 pt from
-/// any other's square, which sits 2 pt inside its key. Marks stacked on other levels sit above or
-/// below its line.
-pub(super) fn lane_name(found: &[Found]) -> Vec<String> {
-	let marks: Vec<&Found> = found.iter().filter(|element| element.name.starts_with("ctl:lane:")).collect();
-	let mut breaches = Vec::new();
-	for (name, id) in found.iter().filter_map(|element| Some((element, element.name.strip_prefix("cut:lane:name-")?))) {
-		let own_id = format!("ctl:lane:{id}");
-		let Some(own) = marks.iter().find(|mark| mark.name == own_id) else {
-			breaches.push(format!("lane name, no mark of its own: {}", name.shows()));
-			continue;
-		};
-		let near = across(name.bounds, own.bounds);
-		if near > 4. + SLACK {
-			breaches.push(format!("lane name, {near:.1} pt from its own mark: {} beside {}", name.shows(), own.shows()));
-		}
-		let level = |mark: &&&Found| f32::from(name.bounds.bottom().min(mark.bounds.bottom()) - name.bounds.top().max(mark.bounds.top())) > SLACK;
-		for other in marks.iter().filter(|mark| mark.name != own_id).filter(level) {
-			let far = across(name.bounds, other.bounds);
-			if far <= near || far < 10. - SLACK {
-				breaches.push(format!("lane name, {far:.1} pt from another mark: {} beside {}, its own {}", name.shows(), other.shows(), own.shows()));
-			}
-		}
-	}
-	breaches
-}
-
-/// How far apart two boxes are across; 0 where they meet or overlap.
-fn across(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
-	f32::from((a.left() - b.right()).max(b.left() - a.right())).max(0.)
-}
-
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
@@ -173,9 +140,9 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 }
 
 /// Rule 6: an open Activity is beside the page, `beside` wide, or in the page's place, `taken`
-/// wide, as `room` says; "Hide" shows exactly where the room says the page is squeezed or gone,
-/// and elsewhere the close key shows in a look whose Activity `closes`.
-pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, (beside, taken): (Pixels, Pixels), closes: bool) -> Vec<String> {
+/// wide, as `room` says; and "Hide" stands in the close key's place exactly where the room says
+/// the page is squeezed or gone.
+pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixels, taken: Pixels) -> Vec<String> {
 	let named = |name: &str| found.iter().find(|element| element.name == name);
 	let (activity, page) = (named("reg:activity"), named("reg:page"));
 	let wide = |element: &Found, width: Pixels| (f32::from(element.bounds.size.width) - f32::from(width)).abs() <= 1.;
@@ -196,7 +163,7 @@ pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, (beside, tak
 		}
 	}
 	let hides = room.is_some_and(ActivityRoom::hides);
-	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", closes && room.is_some() && !hides)] {
+	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", room.is_some() && !hides)] {
 		if named(key).is_some() != wanted {
 			breaches.push(format!("rule 6, {key} is {}", if wanted { "missing" } else { "drawn where it should not be" }));
 		}

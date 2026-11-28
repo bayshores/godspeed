@@ -1,22 +1,16 @@
-//! What cannot be tokens: where a look puts things. Each look implements `Compose`, and the frame
-//! hands it the parts it arranges.
+//! What the frame hands Quiet's composition: the widths it composes for, the room a page is given
+//! and the parts of the frame it arranges.
 
-use std::collections::HashSet;
-use std::rc::Rc;
+use gpui_kit::{AnyElement, Entity, Pixels, SharedString, Size, px};
 
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
-
-use crate::derive::nearest::Nearest;
 use crate::derive::studied::Studied;
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityRow, ActivityState};
-use crate::pages::home::HomeModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
-/// The four widths every look uses, read from the window for the frame and from the page's own
-/// room for a page.
+/// The four widths, read from the window for the frame and from the page's own room for a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Width {
 	Narrow,
@@ -73,7 +67,7 @@ pub(crate) enum Head {
 	Named { title: SharedString },
 }
 
-/// Everything the frame hands a look to arrange.
+/// Everything the frame hands the look to arrange.
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
@@ -82,16 +76,9 @@ pub(crate) struct FrameParts {
 	pub(crate) spaces: Vec<Space>,
 	/// The spaces were read, and none is open.
 	pub(crate) new_learner: bool,
-	/// Each open space's nearest open deadline, the soonest first.
-	pub(crate) nearest: Vec<Nearest>,
-	/// Some lesson has no space.
-	pub(crate) no_space_lessons: bool,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
-	/// Home's model while Home is the place, or on every page where the look's frame draws Home's
-	/// things there.
-	pub(crate) home: Option<Rc<HomeModel>>,
 	/// The teacher's name, for its key and Activity.
 	pub(crate) teacher: SharedString,
 	pub(crate) activity: ActivityState,
@@ -101,25 +88,6 @@ pub(crate) struct FrameParts {
 	pub(crate) watched: Vec<ActivityRow>,
 	/// The navigation is slid in over a narrow page.
 	pub(crate) nav_out: bool,
-	/// The learner put the docked navigation away.
-	pub(crate) nav_shut: bool,
-	/// The spaces whose pages the navigation lists under them.
-	pub(crate) expanded: HashSet<SharedString>,
-}
-
-pub(crate) trait Compose: Sync {
-	fn frame(&self, parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement;
-	fn home(&self, home: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement;
-	/// Activity's head has a close key where no "Hide" shows; else only the teacher's key closes it.
-	fn activity_closes(&self) -> bool;
-	/// The look's frame draws Home's lessons, deadlines and topics on every page, so the frame works
-	/// out Home's model on every page and not only on Home.
-	fn home_everywhere(&self) -> bool {
-		false
-	}
-	/// Where the Mac's window buttons sit, from the window's top left.
-	#[cfg(target_os = "macos")]
-	fn traffic_lights(&self) -> gpui_kit::Point<Pixels>;
 }
 
 #[cfg(test)]

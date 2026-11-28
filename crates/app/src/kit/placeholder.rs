@@ -16,7 +16,7 @@ use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::feed::Feed;
 
-/// How long a read may take before placeholders show, the same in every look.
+/// How long a read may take before placeholders show.
 const DELAY: Duration = Duration::from_millis(150);
 
 /// What a part of a page remembers between frames: whether placeholders stood for it, and when
@@ -78,7 +78,7 @@ fn landed<E: Styled + IntoElement>(part: &str, content: E, window: &mut Window, 
 }
 
 /// Reads again every read that failed.
-pub(crate) fn retry(frame: &Entity<Frame>) -> impl Fn(&mut Window, &mut App) + 'static {
+fn retry(frame: &Entity<Frame>) -> impl Fn(&mut Window, &mut App) + 'static {
 	let frame = frame.clone();
 	move |_, cx| {
 		let feed = frame.read(cx).feed().clone();

@@ -1,4 +1,4 @@
-//! Widgets every look uses. Behaviour, words and state live here once; a look gives tokens and
+//! The look's widgets. Behaviour, words and state live here once; the look gives tokens and
 //! placement.
 //!
 //! Every control, text and region the layout check reads has a test id: `ctl:<page>:<thing>`,
@@ -12,7 +12,6 @@ pub(crate) mod error_line;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keys;
-pub(crate) mod lead_keys;
 pub(crate) mod marks;
 pub(crate) mod meters;
 pub(crate) mod not_in_trial;

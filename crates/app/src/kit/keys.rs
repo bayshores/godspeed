@@ -16,7 +16,6 @@ use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, MouseButt
 use super::ctl;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::look::tokens::KeyTones;
 use crate::motion::{self, Travel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,14 +52,10 @@ pub(crate) struct Key {
 	/// Its first child, at rest and while the pointer is over the key.
 	lead: Option<(AnyElement, AnyElement)>,
 	children: Vec<AnyElement>,
-	/// Its last child, at rest and while the pointer is over the key.
-	trail: Option<(AnyElement, AnyElement)>,
 	/// How much of its own fill and lift it shows, 0 to 1: a key whose fill fades away.
 	fill_share: f32,
 	/// Its corner, where it is not the look's key corner.
 	corner: Option<Pixels>,
-	/// Its fills, where they are not its kind's: a key in a space's colour.
-	tones: Option<KeyTones>,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
 }
@@ -68,18 +63,12 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), trail: None, fill_share: 1., corner: None, tones: None, on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
 	}
 
 	/// Rounds it by `corner` in place of the look's key corner.
 	pub(crate) fn corner(mut self, corner: Pixels) -> Key {
 		self.corner = Some(corner);
-		self
-	}
-
-	/// Fills it with `tones` in place of its kind's: a key in a space's colour.
-	pub(crate) fn tones(mut self, tones: KeyTones) -> Key {
-		self.tones = Some(tones);
 		self
 	}
 
@@ -93,13 +82,6 @@ impl Key {
 	/// that shows only under the pointer.
 	pub(crate) fn lead(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
 		self.lead = Some((rest.into_any_element(), over.into_any_element()));
-		self
-	}
-
-	/// Its last child is `rest`, and `over` while the pointer is over the key: a row's own action
-	/// that shows only under the pointer.
-	pub(crate) fn trail(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
-		self.trail = Some((rest.into_any_element(), over.into_any_element()));
 		self
 	}
 
@@ -121,9 +103,8 @@ impl Key {
 		self
 	}
 
-	/// Drops the tooltip while the key is covered, or while what it slid in lies where its tip would
-	/// show: gpui keeps a tip it began to show, or shows one it was waiting on, as long as the pointer
-	/// is inside the key's bounds, covered or not.
+	/// Drops the tooltip while the key is covered: gpui keeps a tip it began to show, or shows one
+	/// it was waiting on, as long as the pointer is inside the key's bounds, covered or not.
 	pub(crate) fn covered(mut self, covered: bool) -> Key {
 		if covered {
 			self.tip = None;
@@ -159,14 +140,12 @@ impl RenderOnce for Key {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let look = cx.look();
 		let (tokens, hover, press) = (&look.tokens, look.moves.hover, look.moves.press);
-		// Each look's fill travels on its own, so a look switch draws the new look's fill at once.
-		let fill_id = ElementId::Name(format!("fill:{}", look.kind.name()).into());
-		let tones = self.tones.unwrap_or(match self.kind {
+		let tones = match self.kind {
 			KeyKind::Plain => tokens.keys.plain,
 			KeyKind::OnRaised => tokens.keys.on_raised,
 			KeyKind::Main => tokens.keys.main,
 			KeyKind::Flat | KeyKind::Nav => tokens.keys.flat,
-		});
+		};
 		let picked = if self.kind == KeyKind::Nav { tokens.surface.nav_selected } else { tokens.surface.selected };
 		let share = self.fill_share;
 		let lift = if self.kind == KeyKind::Plain { tokens.shadow.lift.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(share), ..shadow.clone() }).collect() } else { Vec::new() };
@@ -182,7 +161,7 @@ impl RenderOnce for Key {
 				(false, true) => (tones.hover, hover.enter),
 				(false, false) => (tones.rest, hover.leave),
 			};
-			let fill = motion::to(fill_id, target, mv, Travel::Tone, window, cx);
+			let fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
 			(fill.interpolate(&tones.pressed, sink).opacity(share), sink)
 		});
 		let set = move |change: fn(&mut Pointer)| {
@@ -197,12 +176,10 @@ impl RenderOnce for Key {
 		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
 		// The content sinks by half its extra top room, since the key centres it in a fixed height.
 		let lead = self.lead.map(|(rest, under)| if over { under } else { rest });
-		let trail = self.trail.map(|(rest, under)| if over { under } else { rest });
 		let mut key = self
 			.base
 			.children(lead)
 			.children(self.children)
-			.children(trail)
 			.id(self.id)
 			.bg(fill)
 			.rounded(radius)

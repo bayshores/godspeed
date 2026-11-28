@@ -1,6 +1,5 @@
-//! Home's study field, the same in every look: the field where a new lesson's topic is typed, the
-//! space the lesson goes in (with two or more open spaces), and "Study", which opens it. A look
-//! puts them in its own box or well.
+//! Home's study field: the field where a new lesson's topic is typed, the space the lesson goes in
+//! (with two or more open spaces), and "Study", which opens it. The look puts them in its box.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;

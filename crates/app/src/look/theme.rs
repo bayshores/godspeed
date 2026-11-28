@@ -1,5 +1,5 @@
 //! GPUI Kit's theme, kept in step with the look, so the Kit's ready widgets (the text view, the
-//! inputs, the scrollbars) match it. The looks' own widgets read the tokens, not this theme.
+//! inputs, the scrollbars) match it. The look's own widgets read the tokens, not this theme.
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, transparent_black};

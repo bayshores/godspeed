@@ -1,4 +1,4 @@
-//! The keys Home offers when deadlines are missing, the same in every look: "Add a deadline", and
+//! The keys Home offers when deadlines are missing: "Add a deadline", and
 //! the line for a learner with no deadline in any space, with "Add a deadline" and "Ask Quigley",
 //! which asks while the page stays and Activity opens to watch.
 

@@ -1,11 +1,11 @@
-//! The app's assets: GPUI Kit's own, and the few Lucide icons the looks use beyond them.
+//! The app's assets: GPUI Kit's own, and the few Lucide icons the look uses beyond them.
 
 use std::borrow::Cow;
 
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(Extra, [House, CalendarClock, CircleDashed, CornerDownLeft, GraduationCap, Keyboard, LayoutGrid, ListChecks, MessageCircle, NotebookPen, Pencil, Share2, Target, WavesHorizontal]);
+icon_assets!(Extra, [House, CalendarClock, CircleDashed, CornerDownLeft, MessageCircle, Pencil, Target]);
 
 pub(crate) struct AppAssets;
 

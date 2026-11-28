@@ -44,11 +44,11 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 	let lines = v_flex().gap(px(4.));
 	let keys = h_flex().gap(px(4.)).pt(px(12.));
 	match shown {
-		Card::Deadline { id, space_id, words, meter: parts, done, .. } => {
+		Card::Deadline { id, space_id, words, meter: parts, done } => {
 			let deadline_page = Place::Space { id: space_id.clone(), page: SpacePage::Deadlines };
 			let lines = lines.child(Words::new(words.title.clone(), Role::Section, one).named("card", "title").wraps()).child(Words::new(words.line.clone(), Role::Body, two).named("card", "line").wraps());
 			let shares: Vec<(f32, Hsla)> = match parts {
-				Meter::Topics(topics) => topics.iter().map(|(status, _)| (1., status_colour(*status, colour, cx))).collect(),
+				Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_colour(*status, colour, cx))).collect(),
 				Meter::Problems(count) => (0..count.total).map(|at| (1., problem_colour(at < count.done, colour, cx))).collect(),
 				Meter::None => Vec::new(),
 			};

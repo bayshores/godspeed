@@ -1,4 +1,4 @@
-//! A space's parts on Home, the same in every look: its chip, which leads to its Files ("2 new
+//! A space's parts on Home: its chip, which leads to its Files ("2 new
 //! files since Monday", or "Add files" while it has none), and its meter of topics by status with
 //! the counts in its tooltip, or its line where it has no topics to show.
 

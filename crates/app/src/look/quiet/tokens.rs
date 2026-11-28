@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{FontWeight, px};
 
-use crate::look::moves::{ActivityMoves, Back, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
+use crate::look::moves::{ActivityMoves, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -22,15 +22,12 @@ pub(crate) fn tokens() -> Tokens {
 			raised: hex(0x1e1e1e),
 			raised_hover: hex(0x252525),
 			track: hex(0x303030),
-			// Quiet draws no wells; its page tone stands in.
-			well: hex(0x101010),
 			today: hex(0x171717),
-			data: hex(0x303030),
 		},
 		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393), on_main: hex(0x050505), main_mark: hex(0x6b6b6b) },
-		status: Status { wrong: hex(0xec7b74), late: hex(0xec7b74), right: hex(0x76cf8a) },
+		status: Status { wrong: hex(0xec7b74) },
 		spaces: space_fills([0x7db1dd, 0xcd97c0, 0x84ba8f, 0xdb968e, 0xbeaa6b, 0x64bcbb, 0xa6b274, 0xd59d77]),
-		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon", numbers: "Monaspace Neon" },
+		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon" },
 		type_: TypeScale {
 			ui: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },
 			body: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },
@@ -39,10 +36,6 @@ pub(crate) fn tokens() -> Tokens {
 			section: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::MEDIUM },
 			mark: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::SEMIBOLD },
 			mark_narrow: TypeRole { size: px(36.), line: px(40.), weight: FontWeight::SEMIBOLD },
-			strong: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::MEDIUM },
-			sub: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::MEDIUM },
-			count: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },
-			count_lead: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::MEDIUM },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(6.), medium: px(8.), wide: px(8.), very_wide: px(8.) },
@@ -54,7 +47,6 @@ pub(crate) fn tokens() -> Tokens {
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
-			nav_with_activity: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
 			nav_over: px(240.),
 			activity: px(360.),
 			nav_row: px(32.),
@@ -79,7 +71,6 @@ pub(crate) fn tokens() -> Tokens {
 		shadow: Shadows {
 			lift: vec![shadow(0x0000_0066, 1., 2.)],
 			raised: vec![shadow(0x0000_0073, 10., 30.), shadow(0x0000_0059, 1., 3.)],
-			well: Vec::new(),
 		},
 	}
 }
@@ -91,7 +82,7 @@ pub(crate) fn moves() -> Moves {
 	let across = Curve::Bezier(0.65, 0., 0.35, 1.);
 	Moves {
 		hover: Hover { enter: Move::ms(80, out), leave: Move::ms(120, leave) },
-		press: Press { down: Move::ms(60, out), back: Back::Spring(SpringSpec { stiffness: 700., damping: 38., mass: 1. }) },
+		press: Press { down: Move::ms(60, out), back: SpringSpec { stiffness: 700., damping: 38., mass: 1. } },
 		page: SwapMoves { leave: Move::ms(80, leave), enter: Move::ms(140, out), from: (px(0.), px(6.)) },
 		// As a detail column opening beside a list: the new one slides in from the right.
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(200, out), from: (px(16.), px(0.)) },

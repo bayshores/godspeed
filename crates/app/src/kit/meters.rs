@@ -1,6 +1,6 @@
 //! The segment meter: shares laid end to end over a track. On first show each segment fills from
 //! empty with the look's meter move, a little after the one before it; later it glides to a new
-//! share. A status or a problem gets its colour here, the same in every look.
+//! share. A status or a problem gets its colour here.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Window, div, px, relative};
@@ -12,8 +12,6 @@ use crate::motion::{self, Travel};
 
 /// The space between two segments.
 const APART: f32 = 2.;
-/// The most a lesson's steps meter takes in a row.
-pub(crate) const STEPS_MOST: f32 = 96.;
 
 /// A topic's status on a meter: strong in its space's colour, shaky in it at 60 %, weak in the
 /// wrong colour at 70 %, not tested on the track.
@@ -61,11 +59,11 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, window: &mut W
 mod tests {
 	use std::time::Duration;
 
-	use crate::look::LookKind;
+	use crate::look::quiet;
 
 	#[test]
 	fn quiets_meter_fills_its_segments_20_ms_apart_in_480_ms_and_glides_after() {
-		let moves = LookKind::Quiet.moves().meter;
+		let moves = quiet::moves().meter;
 		assert_eq!((moves.first.length, moves.apart, moves.glide.length), (Duration::from_millis(480), Duration::from_millis(20), Duration::from_millis(240)));
 	}
 }

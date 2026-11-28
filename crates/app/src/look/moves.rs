@@ -1,6 +1,5 @@
-//! What a look's motion is made of: a length and a curve for each event the kit moves. Each look
-//! fills one `Moves` beside its `Tokens`, and kit code reads it without asking which look is on.
-//! A field joins when something moves with it.
+//! What the look's motion is made of: a length and a curve for each event the kit moves, filled
+//! beside its `Tokens`. A field joins when something moves with it.
 
 use std::time::Duration;
 
@@ -70,11 +69,7 @@ impl Move {
 pub(crate) enum Curve {
 	/// cubic-bezier(x1, y1, x2, y2), as the design files write it.
 	Bezier(f32, f32, f32, f32),
-	/// Zed's ease_out_quint, 1 − (1 − t)^5.
-	Quint,
 	Linear,
-	/// A spring played over the move's length, its settle time.
-	Spring(SpringSpec),
 }
 
 #[derive(Clone, Copy)]
@@ -88,17 +83,11 @@ pub(crate) struct Press {
 	/// To the pressed tone and one point down.
 	pub(crate) down: Move,
 	/// Back on release.
-	pub(crate) back: Back,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Back {
-	Spring(SpringSpec),
-	Move(Move),
+	pub(crate) back: SpringSpec,
 }
 
 /// A spring as the design files give it: stiffness, damping and mass.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct SpringSpec {
 	pub(crate) stiffness: f32,
 	pub(crate) damping: f32,

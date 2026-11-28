@@ -39,7 +39,7 @@ fn progress(mv: Move, delay: Duration, elapsed: Duration) -> (f32, bool) {
 	if mv.length.is_zero() || active >= mv.length {
 		return (1., false);
 	}
-	(easing(mv).sample(active.as_secs_f32() / mv.length.as_secs_f32()), true)
+	(easing(mv.curve).sample(active.as_secs_f32() / mv.length.as_secs_f32()), true)
 }
 
 #[cfg(test)]
