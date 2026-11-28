@@ -122,15 +122,11 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	let fill = tokens.spaces[colour].fill;
 	let left = countdown(PAGE, "now-left", deadline.left.clone().into(), (Role::Display, left_colour), window, cx);
 	let done_mark = h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(CHECK)).text_color(fill)).child(Words::new("Done", Role::Display, cx.look().tokens.text.two).named(PAGE, "now-done-mark"));
-	// The time left gives way to the check as the deadline is ticked done, and back on "Undo";
-	// at rest only one of them is there.
-	let beside = if check <= 0. {
-		left
-	} else if check >= 1. {
-		done_mark.into_any_element()
-	} else {
-		div().relative().child(div().opacity(1. - check).child(left)).child(div().absolute().top_0().right_0().opacity(check).child(done_mark)).into_any_element()
-	};
+	// The time left gives way to the check as the deadline is ticked done, and back on "Undo". The
+	// one it turns to holds the place from the start, so the title beside it does not move, and the
+	// other fades out over it; at rest only one of them is there.
+	let (to, from, share) = if deadline.done { (done_mark.into_any_element(), left, check) } else { (left, done_mark.into_any_element(), 1. - check) };
+	let beside = if share >= 1. { to } else { div().relative().child(div().opacity(share).child(to)).child(div().absolute().top_0().right_0().opacity(1. - share).child(from)).into_any_element() };
 	let shares: Vec<(f32, Hsla)> = match &deadline.meter {
 		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_colour(*status, colour, cx))).collect(),
 		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_colour(at < count.done, colour, cx))).collect(),

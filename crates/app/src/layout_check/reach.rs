@@ -55,6 +55,12 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 	.unwrap();
 }
 
+/// Clicks `control` once its region has scrolled it into sight.
+pub(super) fn click_in_sight(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
+	scroll_to(cx, window, &control);
+	cx.update_window(window, |_, window, cx| window.click(control, cx)).unwrap();
+}
+
 /// The key that slides the sidebar in over a narrow page.
 fn slide_key() -> ElementId {
 	ctl("head", "sidebar")

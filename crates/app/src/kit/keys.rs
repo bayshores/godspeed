@@ -11,7 +11,7 @@ use gpui_kit::base::{Interpolate as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::words::{Role, Words};
@@ -145,7 +145,7 @@ impl Selectable for Key {
 }
 
 impl RenderOnce for Key {
-	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let look = cx.look();
 		let (tokens, hover, press) = (&look.tokens, look.moves.hover, look.moves.press);
 		let tones = match self.kind {
@@ -183,6 +183,12 @@ impl RenderOnce for Key {
 		};
 		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
 		// The content sinks by half its extra top room, since the key centres it in a fixed height.
+		// The extra room goes on top of the padding the key was given, so a key with room above its
+		// content keeps it centred at rest.
+		let given = match self.base.style().padding.top {
+			Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(top))) => top,
+			_ => px(0.),
+		};
 		let lead = self.lead.map(|(rest, under)| if over { under } else { rest });
 		let end = self.end.map(|(rest, under)| if over { under } else { rest });
 		let mut key = self
@@ -194,7 +200,7 @@ impl RenderOnce for Key {
 			.bg(fill)
 			.rounded(radius)
 			.shadow(lift)
-			.pt(px(2. * sink))
+			.pt(given + px(2. * sink))
 			.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) })
 			.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
 			.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))

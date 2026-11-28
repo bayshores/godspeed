@@ -59,7 +59,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		})
 		.collect();
 	let mut rows = rows.into_iter();
-	let lines = (0..CHOICE.choices.len().div_ceil(per_row)).map(|_| h_flex().w_full().gap(px(APART)).children(rows.by_ref().take(per_row).map(|row| div().flex_1().min_w_0().child(row))));
+	// The tiles of a line stretch to its tallest, each with its content centred.
+	let lines = (0..CHOICE.choices.len().div_ceil(per_row)).map(|_| h_flex().w_full().items_stretch().gap(px(APART)).children(rows.by_ref().take(per_row).map(|row| div().flex_1().min_w_0().flex().flex_col().child(row))));
 	let sure = how_sure(page, asking, width, window, cx);
 	let after = judged.and_then(|((answer, verdict), _)| after_line(answer, *verdict, cx));
 	v_flex().id(reg("lesson:choices")).w_full().gap(px(APART)).children(lines).child(sure).children(after).test_support().into_any_element()
@@ -76,7 +77,7 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 	let (tile_fill, tile_ink) = if picked && mark == Mark::None { (tokens.text.one, tokens.text.on_main) } else { (tokens.surface.track, tokens.text.two) };
 	let (tile_fill, tile_ink) = window.with_element_namespace(ctl("lesson", &thing), |window| (motion::to("tile", tile_fill, moves.verdict, Travel::Tone, window, cx), motion::to("ink", tile_ink, moves.verdict, Travel::Tone, window, cx)));
 	let tokens = &cx.look().tokens;
-	let shown = judged.map_or(1., |judged| judged.at(moves.verdict, std::time::Duration::ZERO, Travel::Tone, window, cx));
+	let (shown, slid) = judged.map_or((1., 1.), |judged| (judged.at(moves.verdict, std::time::Duration::ZERO, Travel::Tone, window, cx), judged.at(moves.verdict, std::time::Duration::ZERO, Travel::Place, window, cx)));
 	let tile_mark = match mark {
 		Mark::None => Words::new(letter(at).to_string(), Role::Key, tile_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
 		Mark::Right => div().opacity(shown).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).into_any_element(),
@@ -86,7 +87,7 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 	let label = Words::new(label.to_owned(), Role::Talk, tokens.text.one).named("lesson", &thing).wraps();
 	let word = (picked && mark != Mark::None).then(|| {
 		let (said, colour) = if mark == Mark::Right { (Verdict::Right.word(), tokens.status.right) } else { (Verdict::Wrong.word(), tokens.status.wrong) };
-		div().flex_none().ml(px(4. * (1. - shown))).opacity(shown).child(Words::new(said, Role::Key, colour).named("lesson", &format!("{thing}-verdict")))
+		div().flex_none().ml(px(4. * (1. - slid))).opacity(shown).child(Words::new(said, Role::Key, colour).named("lesson", &format!("{thing}-verdict")))
 	});
 	let (words, word) = if beside { (v_flex().flex_1().min_w_0().child(label), word) } else { (v_flex().flex_1().min_w_0().gap(px(2.)).child(label).children(word), None) };
 	let parts: Vec<AnyElement> = [tile.into_any_element(), words.into_any_element()].into_iter().chain(word.map(IntoElement::into_any_element)).collect();
@@ -94,7 +95,7 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 		let page = page.clone();
 		let key = Key::new(ctl("lesson", &thing), KeyKind::Flat).selected(picked).w_full().min_h(px(48.)).px(px(14.)).py(px(12.)).gap(px(10.)).corner(tokens.radius.row).children(parts);
 		let key = key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(at, cx)));
-		return div().w_full().rounded(tokens.radius.row).bg(tokens.surface.page).child(key).into_any_element();
+		return div().w_full().flex_1().flex().flex_col().rounded(tokens.radius.row).bg(tokens.surface.page).child(key.flex_1()).into_any_element();
 	}
 	let wash = match mark {
 		Mark::Right => tokens.status.right_wash,
@@ -106,6 +107,7 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 	h_flex()
 		.id(ctl("lesson", &thing))
 		.w_full()
+		.flex_1()
 		.min_h(px(48.))
 		.px(px(14.))
 		.py(px(12.))
@@ -127,7 +129,9 @@ const SURE_WORD: f32 = 116.;
 
 fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let shown = asking.picked.is_some();
-	let share = motion::to("lesson:how-sure", if shown { 1. } else { 0. }, cx.look().moves.lesson.turn, Travel::Tone, window, cx);
+	let target = if shown { 1. } else { 0. };
+	let share = motion::to("lesson:how-sure", target, cx.look().moves.lesson.turn, Travel::Tone, window, cx);
+	let risen = motion::to("lesson:how-sure-rise", target, cx.look().moves.lesson.turn, Travel::Place, window, cx);
 	let tokens = &cx.look().tokens;
 	let content = shown.then(|| {
 		let open = asking.sent.is_none();
@@ -148,7 +152,7 @@ fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &
 		let label = Words::new("How sure?", Role::Body, tokens.text.two).named("lesson", "how-sure");
 		let rating = h_flex().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(blocks)).child(div().w(px(SURE_WORD)).flex_none().children(word));
 		let rows = if width >= px(SURE_ONE_ROW) { h_flex().gap(px(12.)).child(label).child(rating) } else { v_flex().gap(px(8.)).child(label).child(rating) };
-		rows.pt(px(4. + 4. * (1. - share))).opacity(share)
+		rows.pt(px(4. + 4. * (1. - risen))).opacity(share)
 	});
 	glide("lesson:how-sure", div().w_full().children(content), window, cx)
 }

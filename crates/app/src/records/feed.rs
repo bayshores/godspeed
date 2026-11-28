@@ -89,7 +89,7 @@ impl Feed {
 		self.lay_ticks(cx);
 	}
 
-	/// An outline's answer, which waves it off.
+	/// An outline's answer, which waves it off: it goes, and is not asked again in this run.
 	pub(crate) fn wave(&mut self, key: &SharedString, cx: &mut Context<Self>) {
 		self.ticks.wave(key);
 		self.lay_ticks(cx);

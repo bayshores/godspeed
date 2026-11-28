@@ -15,6 +15,7 @@ use super::home::COLUMN;
 use super::progress_lessons::{detail_view, lessons};
 use super::progress_now::{ask_words, now_object};
 use super::progress_side::{SECTIONS, sections};
+use super::sparse;
 use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -218,11 +219,9 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), width, cx).on_click(ask))
 		.child(start_row(model, ("start-study", IconName::Pencil, "Study something new".into(), START_LINES[3]), width, cx).on_click(study));
 	let group = v_flex().id(reg("progress:start")).w(width).child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps()).children(description).child(add_files).child(rows).test_support();
-	// The free height splits around the group, so its top sits at the look's share of it.
-	let rows_height = tokens.size.starter_row * 3.;
-	let group_height = tokens.type_.display.line + px(24.) + tokens.size.key + px(16.) + rows_height;
-	let free = (room.size.height - group_height - px(TOP)).max(px(0.));
-	v_flex().w_full().items_center().pt(free * tokens.space.sparse_top).child(group).into_any_element()
+	// The column fills the page's room inside its padding, so the group is placed in that height.
+	let column = v_flex().w_full().min_h(room.size.height - px(TOP) - tokens.space.section).items_center();
+	sparse(column, group, px(0.), cx).into_any_element()
 }
 
 /// A way to start, as Home's starter rows: its icon in the space's colour, its name and its line.

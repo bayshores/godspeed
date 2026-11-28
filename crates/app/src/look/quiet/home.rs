@@ -6,10 +6,11 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::home_box::{study_box, wordmark};
 use super::home_sparse::new_learner_row;
+use super::sparse;
 use crate::frame::{Frame, go_to};
 use crate::kit::countdown::countdown;
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
@@ -55,7 +56,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		Width::Medium => inner.min(px(COLUMN_MEDIUM)),
 		Width::Wide | Width::VeryWide => inner.min(px(COLUMN)),
 	};
-	let (section, inside, top_share) = (tokens.space.section, tokens.space.inside, tokens.space.sparse_top);
+	let (section, inside) = (tokens.space.section, tokens.space.inside);
 	let mut stack = v_flex().w_full().items_center().child(wordmark(room.width == Width::Narrow, cx)).child(div().h(inside).flex_none()).child(study_box(model, column, window, cx));
 	stack = match model.form {
 		HomeForm::NewLearner => stack.child(div().h(inside).flex_none()).child(new_learner_row(model, column, window, cx)),
@@ -66,21 +67,13 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		}
 	};
 	let id = ElementId::Name(format!("reg:scroll:home:{}", room.width.name()).into());
-	// The free height splits around the group, so its top sits at the look's share of it.
 	v_flex()
 		.id(id)
 		.size_full()
 		.overflow_y_scroll()
-		.child(v_flex().w_full().min_h_full().px(side).child(grow(top_share)).child(stack).child(grow(1. - top_share)))
+		.child(sparse(v_flex().w_full().min_h_full().px(side), stack, px(TOP), cx))
 		.test_support()
 		.into_any_element()
-}
-
-/// A spacer taking `share` of the free height, never under `TOP`.
-fn grow(share: f32) -> Div {
-	let mut spacer = div().w_full().min_h(px(TOP));
-	spacer.style().flex_grow = Some(share);
-	spacer
 }
 
 /// The starter rows. When the next thing becomes another one (a label changes, as after the picked

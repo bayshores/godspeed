@@ -62,8 +62,8 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 		}
 		Card::Outline { key, space_id, title, line, answer, asks } => {
 			let lines = lines.child(Words::new(title.clone(), Role::Section, one).named("card", "title").wraps()).child(Words::new(line.clone(), Role::Body, two).named("card", "line").wraps());
-			let (page, key) = (page.clone(), key.clone());
-			let wave = keys::quiet("card", "answer", answer.clone(), cx).on_click(closing(&popover, move |_, cx| page.update(cx, |page, cx| page.wave(&key, cx))));
+			let (feed, key) = (frame.read(cx).feed().clone(), key.clone());
+			let wave = keys::quiet("card", "answer", answer.clone(), cx).on_click(closing(&popover, move |_, cx| feed.update(cx, |feed, cx| feed.wave(&key, cx))));
 			let add = keys::quiet("card", "add", "Add it myself", cx).on_click(closing(&popover, go(frame, Place::Space { id: space_id.clone(), page: SpacePage::Deadlines })));
 			let (frame, asks) = (frame.clone(), asks.clone());
 			let ask = keys::main("card", "ask", format!("Ask {teacher}"), cx).on_click(closing(&popover, move |_, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asks.clone(), cx))));

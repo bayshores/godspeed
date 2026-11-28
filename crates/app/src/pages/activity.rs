@@ -1,8 +1,8 @@
 //! Activity's open state, its rows and its room, with no look in it. Activity starts closed; the
 //! learner opens or closes it, and a key that asks the teacher to do something while the learner
-//! stays and watches opens it by itself. Nothing closes it but the learner: a change of page, look
-//! or sample leaves it as it is. It docks beside the page while the page keeps `PAGE_LEAST`, and
-//! takes the page's whole area where it would not.
+//! stays and watches opens it by itself. Nothing closes it but the learner: a change of page or of
+//! sample leaves it as it is. It docks beside the page while the page keeps `PAGE_LEAST`, and takes
+//! the page's whole area where it would not.
 
 use gpui_kit::{Pixels, SharedString, px};
 

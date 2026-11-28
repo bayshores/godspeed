@@ -1,0 +1,107 @@
+//! Reduce motion, walked: with the system's Reduce motion on, Home, a space's Progress and the
+//! lesson's scripted turn are driven as a learner would, and after each cause the frame drawn with
+//! no time passed is already at rest: no control, text or region in it moves or changes size
+//! after. A glide or a sliding fill measures on one frame and moves on the next, so the frame read
+//! is the second one drawn. Opacities and colours have no bounds to read; they still fade for
+//! 100 ms by the motion rule, which `motion`'s own tests hold, and while one fades its element may
+//! come or go. Once the fades have ended, nothing comes, goes or moves.
+
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels};
+use gs_base::clock;
+
+use super::progress_views::{FULL, progress_full};
+use super::reach::click_in_sight;
+use super::{open, settle};
+use crate::kit::ctl;
+use crate::pages::Place;
+use crate::trial::recorded::CHOICE;
+use crate::trial::teacher::{self, Turn};
+
+/// How long after a cause the frame is read again: longer than a frame, and shorter than any two
+/// of the script's events are apart.
+const LATER: Duration = Duration::from_millis(30);
+/// Past the reduced fade, when a swap's new content has come in.
+const FADED: Duration = Duration::from_millis(150);
+
+/// Every element with a test id on a frame, and where it is.
+type Drawn = Vec<(Vec<ElementId>, Bounds<Pixels>)>;
+
+fn drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Drawn {
+	cx.update_window(window, |_, window, cx| {
+		window.render_frame(cx);
+		window.render_frame(cx);
+		window.elements().iter().map(|element| (element.path().to_vec(), element.bounds())).collect()
+	})
+	.unwrap()
+}
+
+/// The elements of the frame now are where they are `LATER`, and with `faded`, no element comes or
+/// goes in that time either.
+fn still(cx: &mut HeadlessAppContext, window: AnyWindowHandle, faded: bool, after: &str) {
+	let now = drawn(cx, window);
+	cx.background_executor.advance_clock(LATER);
+	cx.run_until_parked();
+	let later = drawn(cx, window);
+	let moved: Vec<String> = later.iter().filter(|(path, bounds)| now.iter().any(|(was, at)| was == path && at != bounds)).map(|(path, bounds)| format!("{:?} to {bounds:?}", path.last())).collect();
+	assert!(moved.is_empty(), "after {after}, {} elements moved: {}", moved.len(), moved.join("; "));
+	if faded {
+		let changed: Vec<String> = later.iter().filter(|seen| !now.contains(seen)).chain(now.iter().filter(|seen| !later.contains(seen))).map(|(path, _)| format!("{:?}", path.last())).collect();
+		assert!(changed.is_empty(), "after {after}, {} elements came or went: {}", changed.len(), changed.join("; "));
+	}
+}
+
+/// The frame after a cause is at rest, and so is the frame once the reduced fades have ended.
+fn at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, after: &str) {
+	still(cx, window, false, after);
+	cx.background_executor.advance_clock(FADED);
+	cx.run_until_parked();
+	still(cx, window, true, &format!("{after}, once its fades ended"));
+}
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &str, thing: &str) {
+	click_in_sight(cx, window, ctl(page, thing));
+	cx.run_until_parked();
+}
+
+#[test]
+fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
+	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Home);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	settle(&mut cx, window);
+	let walk = [
+		("week", "dl_quiz4".into()),
+		("nav", format!("space-{FULL}")),
+		("progress", "now-next".into()),
+		("progress", "now-done".into()),
+		("progress", "now-undo".into()),
+		("progress", "group-today".into()),
+		("progress", "lesson-chat_c".into()),
+		("progress", "detail-close".into()),
+		("progress", "now-main".into()),
+		("lesson", "plan".into()),
+		("lesson", format!("choice-{}", (CHOICE.right + 2) % CHOICE.choices.len())),
+		("lesson", "sure-3".into()),
+	];
+	for (page, thing) in &walk {
+		press(&mut cx, window, page, thing);
+		at_rest(&mut cx, window, &format!("{page}'s {thing}"));
+	}
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Lesson(_)), "the walk did not reach the lesson");
+	// The answer is sent, and each event of the teacher's turn is a cause of its own.
+	press(&mut cx, window, "lesson", "submit");
+	still(&mut cx, window, false, "Submit answer");
+	let mut played = LATER;
+	// Events sent at one time are one cause, read once.
+	for (at, event) in teacher::turn(Turn::Answer { second: false, right: false }) {
+		let Some(wait) = at.checked_sub(played) else { continue };
+		cx.background_executor.advance_clock(wait);
+		cx.run_until_parked();
+		still(&mut cx, window, false, &format!("the teacher's {event:?} at {at:?}"));
+		played = at + LATER;
+	}
+	press(&mut cx, window, "nav", "home");
+	at_rest(&mut cx, window, "Home in the sidebar");
+}

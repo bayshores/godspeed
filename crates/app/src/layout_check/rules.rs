@@ -119,6 +119,21 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
+/// Rule 8: the choice tiles of one line are all as tall as its tallest.
+pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
+	let tiles: Vec<&Found> = found.iter().filter(|tile| tile.name.strip_prefix("ctl:lesson:choice-").is_some_and(|at| at.parse::<usize>().is_ok())).collect();
+	let mut breaches = Vec::new();
+	for (at, tile) in tiles.iter().enumerate() {
+		for other in &tiles[at + 1..] {
+			let one_line = (f32::from(tile.bounds.top()) - f32::from(other.bounds.top())).abs() < SLACK;
+			if one_line && (f32::from(tile.bounds.size.height) - f32::from(other.bounds.size.height)).abs() >= SLACK {
+				breaches.push(format!("rule 8, tiles of one line differ in height: {} and {}", tile.shows(), other.shows()));
+			}
+		}
+	}
+	breaches
+}
+
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {

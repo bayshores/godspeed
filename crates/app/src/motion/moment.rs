@@ -20,8 +20,10 @@ impl Moment {
 	}
 
 	/// How far `mv` is along, eased, from 0 to 1, when it starts `delay` after the moment. While it
-	/// runs the window is asked for the next frame, and no longer once it has ended.
+	/// runs the window is asked for the next frame, and no longer once it has ended. Under reduced
+	/// motion nothing waits for its delay, so a place is at its end at once.
 	pub(crate) fn at(&self, mv: Move, delay: Duration, travel: Travel, window: &mut Window, cx: &App) -> f32 {
+		let delay = if cx.reduce_motion() { Duration::ZERO } else { delay };
 		let mv = under_reduced_motion(mv, travel, cx);
 		let (share, running) = progress(mv, delay, cx.background_executor().now().saturating_duration_since(self.began));
 		if running {
@@ -65,20 +67,23 @@ mod tests {
 	struct Watched {
 		moment: Moment,
 		travel: Travel,
+		delay: Duration,
 		share: f32,
 	}
 
 	impl Render for Watched {
 		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-			self.share = self.moment.at(MOVE, Duration::ZERO, self.travel, window, cx);
+			self.share = self.moment.at(MOVE, self.delay, self.travel, window, cx);
 			div()
 		}
 	}
 
-	/// The share after `ms` of the test clock, and how many frames were then asked for.
-	fn after(cx: &mut TestAppContext, travel: Travel, reduced: bool, ms: u64) -> (f32, usize) {
+	/// The share after `ms` of the test clock of a move that waits `delay`, and how many frames
+	/// were then asked for.
+	fn after(cx: &mut TestAppContext, (travel, delay): (Travel, u64), reduced: bool, ms: u64) -> (f32, usize) {
 		cx.update(|cx| cx.set_reduce_motion(reduced));
-		let (view, cx) = cx.add_window_view(|_, cx| Watched { moment: Moment::now(cx), travel, share: -1. });
+		let delay = Duration::from_millis(delay);
+		let (view, cx) = cx.add_window_view(|_, cx| Watched { moment: Moment::now(cx), travel, delay, share: -1. });
 		cx.executor().advance_clock(Duration::from_millis(ms));
 		// The frames asked for before now are not this draw's.
 		cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -92,17 +97,19 @@ mod tests {
 
 	#[gpui_kit::test]
 	fn a_moment_asks_for_frames_only_while_it_runs(cx: &mut TestAppContext) {
-		let (share, asked) = after(cx, Travel::Tone, false, 80);
+		let (share, asked) = after(cx, (Travel::Tone, 0), false, 80);
 		assert!((share - 0.4).abs() < 1e-3 && asked > 0, "at 80 ms the share is {share} and {asked} frames were asked for");
-		let (share, asked) = after(cx, Travel::Tone, false, 240);
+		let (share, asked) = after(cx, (Travel::Tone, 0), false, 240);
 		assert!(share == 1. && asked == 0, "after its end the share is {share} and {asked} frames were asked for");
 	}
 
 	#[gpui_kit::test]
 	fn under_reduced_motion_an_offset_is_at_its_end_and_a_tone_takes_100_ms(cx: &mut TestAppContext) {
-		let (offset, asked) = after(cx, Travel::Place, true, 0);
+		let (offset, asked) = after(cx, (Travel::Place, 0), true, 0);
 		assert!(offset == 1. && asked == 0, "an offset is at {offset} at once, with {asked} frames asked for");
-		let (tone, _) = after(cx, Travel::Tone, true, 50);
+		let (tone, _) = after(cx, (Travel::Tone, 0), true, 50);
 		assert!((tone - 0.5).abs() < 1e-3, "a tone is at {tone} after 50 of its 100 ms");
+		let (waited, asked) = after(cx, (Travel::Place, 300), true, 0);
+		assert!(waited == 1. && asked == 0, "an offset that waits 300 ms is at {waited} at once under reduced motion");
 	}
 }

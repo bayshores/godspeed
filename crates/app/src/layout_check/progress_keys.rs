@@ -8,8 +8,8 @@ use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext};
 use gs_base::clock;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full};
-use super::reach::scroll_to;
-use super::{click_and_settle, open, settle, views};
+use super::reach::click_in_sight;
+use super::{open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -35,9 +35,8 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) ->
 }
 
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) {
-	let control = ctl("progress", thing);
-	scroll_to(cx, window, &control);
-	click_and_settle(cx, window, control);
+	click_in_sight(cx, window, ctl("progress", thing));
+	settle(cx, window);
 }
 
 /// Each key of `data`'s page at `space` lands at its place, from a fresh page every time.

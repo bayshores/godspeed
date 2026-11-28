@@ -6,8 +6,8 @@ use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
 use gs_base::clock;
 
 use super::lesson_views::{SPACE, play_for, type_in};
-use super::reach::scroll_to;
-use super::{click_and_settle, open, views};
+use super::reach::click_in_sight;
+use super::{open, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
@@ -36,9 +36,8 @@ impl Opened {
 	}
 
 	fn press_on(&mut self, page: &str, thing: &str) {
-		let control = ctl(page, thing);
-		scroll_to(&mut self.cx, self.window, &control);
-		click_and_settle(&mut self.cx, self.window, control);
+		click_in_sight(&mut self.cx, self.window, ctl(page, thing));
+		settle(&mut self.cx, self.window);
 		self.cx.run_until_parked();
 	}
 

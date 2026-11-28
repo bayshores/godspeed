@@ -14,6 +14,11 @@ mod progress_side;
 mod sidebar;
 mod tokens;
 
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Div, IntoElement, Pixels, div};
+
+use crate::look::ActiveLook as _;
+
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::frame::frame;
@@ -21,3 +26,15 @@ pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;
 pub(crate) use self::progress::progress;
 pub(crate) use self::tokens::{moves, tokens};
+
+/// A sparse page's `group` in `column`: the column's free height splits around the group, so its
+/// top sits at the look's share of it, and neither part is under `least`.
+fn sparse(column: Div, group: impl IntoElement, least: Pixels, cx: &App) -> Div {
+	let share = cx.look().tokens.space.sparse_top;
+	let grow = |share: f32| {
+		let mut spacer = div().w_full().min_h(least);
+		spacer.style().flex_grow = Some(share);
+		spacer
+	};
+	column.child(grow(share)).child(group).child(grow(1. - share))
+}

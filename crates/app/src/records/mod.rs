@@ -1,6 +1,6 @@
 //! Typed views of the services' records. The services hand out `gs_json::Json`; each page gets
-//! structs holding only the fields some look shows, made here and nowhere else. A missing field
-//! reads as empty or `None`, never as a panic.
+//! structs holding only the fields it shows, made here and nowhere else. A missing field reads as
+//! empty or `None`, never as a panic.
 
 pub(crate) mod deadlines;
 pub(crate) mod feed;

@@ -12,7 +12,7 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 		theme.background = tokens.surface.page;
 		theme.foreground = tokens.text.one;
 		theme.muted_foreground = tokens.text.two;
-		// No look draws lines between things.
+		// The look draws no lines between things.
 		theme.border = transparent_black();
 		theme.accent = tokens.keys.flat.hover;
 		theme.list_hover = tokens.keys.flat.hover;

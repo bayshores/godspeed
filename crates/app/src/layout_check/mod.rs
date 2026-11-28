@@ -3,6 +3,7 @@
 //! rules of `rules` checked on each frame. Every frame is kept as a picture in the tests' temporary
 //! folder. Rule 7, every place reached from a control, is walked in `reach`; Home's keys are
 //! pressed in `home_keys`, Progress's in `progress_keys` and the lesson's in `lesson_keys`.
+//! `reduced_motion` walks the pages with Reduce motion on.
 
 mod home_keys;
 mod lesson_keys;
@@ -10,6 +11,7 @@ mod lesson_views;
 mod progress_keys;
 mod progress_views;
 mod reach;
+mod reduced_motion;
 mod rules;
 mod views;
 
@@ -213,7 +215,7 @@ fn check_at(shows: Shows, activity: bool, height: f32) {
 			Some(ActivityRoom::Beside { page }) => Some((page, Width::of(page))),
 			Some(ActivityRoom::TakesPage) => None,
 		};
-		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, beside, without)].concat();
+		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, beside, without), rules::choice_tiles_level(&found)].concat();
 		if let Some((predicted, class)) = page {
 			breaches.extend(rules::room(&found, predicted, class));
 		}

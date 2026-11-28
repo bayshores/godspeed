@@ -57,12 +57,6 @@ impl HomePage {
 		cx.notify();
 	}
 
-	/// An outline's answer: it goes, and is not asked again in this run.
-	pub(crate) fn wave(&mut self, key: &SharedString, cx: &mut Context<Self>) {
-		let Some(feed) = self.frame.upgrade().map(|frame| frame.read(cx).feed().clone()) else { return };
-		feed.update(cx, |feed, cx| feed.wave(key, cx));
-	}
-
 	/// The "+2" under a full day: every block shows, or only the first few again.
 	pub(crate) fn unfold(&mut self, cx: &mut Context<Self>) {
 		self.unfolded = !self.unfolded;
