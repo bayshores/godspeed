@@ -11,7 +11,7 @@ use gpui_kit::base::{Interpolate as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, MouseButton, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::words::{Role, Words};
@@ -26,6 +26,10 @@ pub(crate) enum KeyKind {
 	Nav,
 	/// An ordinary key with words, on its own fill and the look's lift.
 	Plain,
+	/// An ordinary key on a raised object, a step lighter than the object.
+	OnRaised,
+	/// The view's one main key.
+	Main,
 }
 
 /// Where the pointer is, kept for each key between frames.
@@ -45,6 +49,13 @@ pub(crate) struct Key {
 	/// Its picked fill is the sliding one behind its list, so its own stays clear while picked.
 	slid: bool,
 	base: Div,
+	/// Its first child, at rest and while the pointer is over the key.
+	lead: Option<(AnyElement, AnyElement)>,
+	children: Vec<AnyElement>,
+	/// How much of its own fill and lift it shows, 0 to 1: a key whose fill fades away.
+	fill_share: f32,
+	/// Its corner, where it is not the look's key corner.
+	corner: Option<Pixels>,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
 }
@@ -52,7 +63,26 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
+	}
+
+	/// Rounds it by `corner` in place of the look's key corner.
+	pub(crate) fn corner(mut self, corner: Pixels) -> Key {
+		self.corner = Some(corner);
+		self
+	}
+
+	/// Shows `share` of its own fill and lift.
+	pub(crate) fn fill_share(mut self, share: f32) -> Key {
+		self.fill_share = share;
+		self
+	}
+
+	/// Its first child is `rest`, and `over` while the pointer is over the key: a per-row key
+	/// that shows only under the pointer.
+	pub(crate) fn lead(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
+		self.lead = Some((rest.into_any_element(), over.into_any_element()));
+		self
 	}
 
 	/// Picked as `picked`, with its picked fill drawn by the sliding fill behind its list.
@@ -72,6 +102,15 @@ impl Key {
 		self.tip = Some(tip.into());
 		self
 	}
+
+	/// Drops the tooltip while the key is covered: gpui keeps a tip it began to show, or shows one
+	/// it was waiting on, as long as the pointer is inside the key's bounds, covered or not.
+	pub(crate) fn covered(mut self, covered: bool) -> Key {
+		if covered {
+			self.tip = None;
+		}
+		self
+	}
 }
 
 impl Styled for Key {
@@ -82,7 +121,7 @@ impl Styled for Key {
 
 impl ParentElement for Key {
 	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-		self.base.extend(elements);
+		self.children.extend(elements);
 	}
 }
 
@@ -103,9 +142,16 @@ impl RenderOnce for Key {
 		let (tokens, hover, press) = (&look.tokens, look.moves.hover, look.moves.press);
 		// Each look's fill travels on its own, so a look switch draws the new look's fill at once.
 		let fill_id = ElementId::Name(format!("fill:{}", look.kind.name()).into());
-		let tones = if self.kind == KeyKind::Plain { tokens.keys.plain } else { tokens.keys.flat };
+		let tones = match self.kind {
+			KeyKind::Plain => tokens.keys.plain,
+			KeyKind::OnRaised => tokens.keys.on_raised,
+			KeyKind::Main => tokens.keys.main,
+			KeyKind::Flat | KeyKind::Nav => tokens.keys.flat,
+		};
 		let picked = if self.kind == KeyKind::Nav { tokens.surface.nav_selected } else { tokens.surface.selected };
-		let (radius, lift) = (tokens.radius.key, if self.kind == KeyKind::Plain { tokens.shadow.lift.clone() } else { Vec::new() });
+		let share = self.fill_share;
+		let lift = if self.kind == KeyKind::Plain { tokens.shadow.lift.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(share), ..shadow.clone() }).collect() } else { Vec::new() };
+		let radius = self.corner.unwrap_or(tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = *pointer.read(cx);
 		let (fill, sink) = window.with_element_namespace(self.id.clone(), |window| {
@@ -118,7 +164,7 @@ impl RenderOnce for Key {
 				(false, false) => (tones.rest, hover.leave),
 			};
 			let fill = motion::to(fill_id, target, mv, Travel::Tone, window, cx);
-			(fill.interpolate(&tones.pressed, sink), sink)
+			(fill.interpolate(&tones.pressed, sink).opacity(share), sink)
 		});
 		let set = move |change: fn(&mut Pointer)| {
 			let pointer = pointer.clone();
@@ -131,8 +177,11 @@ impl RenderOnce for Key {
 		};
 		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
 		// The content sinks by half its extra top room, since the key centres it in a fixed height.
+		let lead = self.lead.map(|(rest, under)| if over { under } else { rest });
 		let mut key = self
 			.base
+			.children(lead)
+			.children(self.children)
 			.id(self.id)
 			.bg(fill)
 			.rounded(radius)
@@ -153,9 +202,20 @@ impl RenderOnce for Key {
 }
 
 /// An ordinary key with `words`, named `ctl:<page>:<thing>`.
-pub(crate) fn plain(page: &str, thing: &str, words: &'static str, cx: &App) -> Key {
+pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Plain).h(tokens.size.key).px(tokens.space.key_side).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+}
+
+/// A key inside another key: a press on it is its own, so the outer key does not take it too.
+pub(crate) fn own_press(key: Key) -> Div {
+	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key)
+}
+
+/// The view's one main key, with `words` in the main key's tone.
+pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(tokens.space.key_side).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
 }
 
 /// A square key with only an icon, which its tooltip names.

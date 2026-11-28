@@ -3,6 +3,8 @@
 
 pub(in crate::look) mod frame;
 pub(in crate::look) mod home;
+mod home_box;
+mod home_sparse;
 mod sidebar;
 mod tokens;
 

@@ -11,7 +11,9 @@ pub(crate) struct Moves {
 	pub(crate) hover: Hover,
 	pub(crate) press: Press,
 	/// The page area when the place changes.
-	pub(crate) page: PageChange,
+	pub(crate) page: SwapMoves,
+	/// The next thing, as Home's starter rows, when it becomes another one.
+	pub(crate) next: SwapMoves,
 	pub(crate) placeholder: Pulse,
 	/// A countdown's changed digits.
 	pub(crate) roll: Roll,
@@ -20,6 +22,33 @@ pub(crate) struct Moves {
 	/// The navigation sliding in over a narrow page, and the dim behind it.
 	pub(crate) slide: Move,
 	pub(crate) activity: ActivityMoves,
+	/// A meter's segments on first show, and gliding to a new share later.
+	pub(crate) meter: MeterMoves,
+	/// "Mark done": the check fills in the space's colour, the name strikes through and dims.
+	pub(crate) done: DoneMoves,
+	/// A box glides to a new height.
+	pub(crate) glide: Move,
+	/// A field's box steps up as it takes the keys.
+	pub(crate) focus: Move,
+	/// How long a box stays stepped up when "Study" is pressed with nothing typed.
+	pub(crate) nudge: Duration,
+	/// A row arriving in a list fades in.
+	pub(crate) arrive: Move,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MeterMoves {
+	/// Each segment from empty, `apart` after the one before it.
+	pub(crate) first: Move,
+	pub(crate) apart: Duration,
+	pub(crate) glide: Move,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DoneMoves {
+	pub(crate) check: Move,
+	/// The strike through the name, left to right, while the words dim.
+	pub(crate) strike: Move,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,13 +103,13 @@ pub(crate) struct SpringSpec {
 	pub(crate) mass: f32,
 }
 
+/// A swap: the old content fading out, then the new one fading in as it travels into place.
 #[derive(Clone, Copy)]
-pub(crate) struct PageChange {
-	/// The old page fading out.
+pub(crate) struct SwapMoves {
 	pub(crate) leave: Move,
-	/// The new page fading in while it rises.
 	pub(crate) enter: Move,
-	pub(crate) rise: Pixels,
+	/// Where the new content starts from its place, across and down.
+	pub(crate) from: (Pixels, Pixels),
 }
 
 /// The placeholders' loop between two opacities, and the content's fade in after them.

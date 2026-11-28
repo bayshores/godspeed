@@ -17,17 +17,22 @@ pub(super) struct Found {
 	around: Vec<String>,
 	path: Vec<ElementId>,
 	bounds: Bounds<Pixels>,
+	/// The part of it the scrolling regions around it show: all of it outside one.
+	shown: Bounds<Pixels>,
 }
 
 impl Found {
 	/// The elements of a frame that carry an id of the kit's scheme.
 	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
+		let scrolling: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().and_then(kit_name).is_some_and(|name| name.starts_with("reg:scroll:"))).collect();
 		elements
 			.iter()
 			.filter_map(|element| {
 				let (own, around) = element.path().split_last()?;
 				let name = kit_name(own)?;
-				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path: element.path().to_vec(), bounds: element.bounds() })
+				let path = element.path().to_vec();
+				let shown = scrolling.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown })
 			})
 			.collect()
 	}
@@ -75,14 +80,15 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 		.collect()
 }
 
-/// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other.
+/// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
+/// scrolling region only the part it shows is compared.
 pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	for kinds in [REGIONS, CONTROLS_AND_TEXTS] {
 		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
 		for (at, one) in group.iter().enumerate() {
 			for other in &group[at + 1..] {
-				if !one.inside(other) && !other.inside(one) && overlap(one.bounds, other.bounds) {
+				if !one.inside(other) && !other.inside(one) && overlap(one.shown, other.shown) {
 					breaches.push(format!("rule 2, covered: {} and {}", one.shows(), other.shows()));
 				}
 			}

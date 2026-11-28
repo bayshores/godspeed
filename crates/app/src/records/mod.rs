@@ -6,6 +6,7 @@ pub(crate) mod deadlines;
 pub(crate) mod feed;
 pub(crate) mod progress;
 pub(crate) mod spaces;
+pub(crate) mod ticks;
 
 use std::time::Instant;
 

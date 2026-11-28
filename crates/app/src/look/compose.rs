@@ -3,9 +3,10 @@
 
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, Size, Window, px};
 
+use crate::derive::studied::Studied;
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
-use crate::pages::activity::ActivityState;
+use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::home::HomeModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
@@ -59,8 +60,8 @@ impl Room {
 
 /// What the head along the page says about where you are.
 pub(crate) enum Head {
-	/// Home's date, in full and short for a narrow page.
-	Home { long: SharedString, short: SharedString },
+	/// Home's date, in full and short for a narrow page, and the days studied once they are read.
+	Home { long: SharedString, short: SharedString, studied: Option<Studied> },
 	/// A space's pages: its square and name, and a tab for each page.
 	Space { space: Space, page: SpacePage },
 	Lesson { title: SharedString },
@@ -75,6 +76,8 @@ pub(crate) struct FrameParts {
 	pub(crate) place: Place,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Vec<Space>,
+	/// The spaces were read, and none is open.
+	pub(crate) new_learner: bool,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
@@ -83,6 +86,8 @@ pub(crate) struct FrameParts {
 	pub(crate) activity: ActivityState,
 	/// When Activity last opened or closed; none if it never has.
 	pub(crate) activity_changed: Option<Moment>,
+	/// What the teacher did, for Activity's list.
+	pub(crate) watched: Vec<ActivityRow>,
 	/// The navigation is slid in over a narrow page.
 	pub(crate) nav_out: bool,
 }

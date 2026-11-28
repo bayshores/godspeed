@@ -12,6 +12,9 @@ pub(crate) enum Role {
 	Ui,
 	Body,
 	Key,
+	Section,
+	/// Home's wordmark, in the display face; `narrow` on a narrow page.
+	Mark { narrow: bool },
 }
 
 impl Role {
@@ -20,7 +23,14 @@ impl Role {
 			Role::Ui => tokens.type_.ui,
 			Role::Body => tokens.type_.body,
 			Role::Key => tokens.type_.key,
+			Role::Section => tokens.type_.section,
+			Role::Mark { narrow: false } => tokens.type_.mark,
+			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
 		}
+	}
+
+	fn face(self, tokens: &Tokens) -> &'static str {
+		if matches!(self, Role::Mark { .. }) { tokens.fonts.display } else { tokens.fonts.ui }
 	}
 }
 
@@ -73,7 +83,7 @@ impl RenderOnce for Words {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
-		let line = div().font_family(tokens.fonts.ui).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour);
+		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),

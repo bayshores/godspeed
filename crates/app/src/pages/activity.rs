@@ -1,8 +1,10 @@
-//! Activity's open state and its room, with no look in it. Activity starts closed and only the
-//! learner opens or closes it: a change of page, look or sample leaves it as it is. It docks beside
-//! the page while the page keeps `PAGE_LEAST`, and takes the page's whole area where it would not.
+//! Activity's open state, its rows and its room, with no look in it. Activity starts closed; the
+//! learner opens or closes it, and a key that asks the teacher to do something while the learner
+//! stays and watches opens it by itself. Nothing closes it but the learner: a change of page, look
+//! or sample leaves it as it is. It docks beside the page while the page keeps `PAGE_LEAST`, and
+//! takes the page's whole area where it would not.
 
-use gpui_kit::{Pixels, px};
+use gpui_kit::{Pixels, SharedString, px};
 
 /// The least the page keeps beside Activity.
 const PAGE_LEAST: f32 = 480.;
@@ -28,6 +30,22 @@ impl ActivityState {
 	pub(crate) fn close(&mut self) {
 		self.open = false;
 	}
+
+	/// A "stay and watch" key asked the teacher something: it opens by itself, and stays open.
+	pub(crate) fn watch(&mut self) {
+		self.open = true;
+	}
+}
+
+/// A row of what the teacher did, in Activity's list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ActivityRow {
+	/// "You asked", with what the key asked.
+	Asked(SharedString),
+	/// One step of the teacher's work.
+	Step(&'static str),
+	/// The teacher's reply is ready, with "Read".
+	Replied,
 }
 
 /// Where an open Activity goes.
@@ -69,6 +87,17 @@ mod tests {
 		assert!(!state.is_open());
 		state.toggle();
 		state.close();
+		state.close();
+		assert!(!state.is_open());
+	}
+
+	#[test]
+	fn stay_and_watch_opens_it_and_never_closes_it() {
+		let mut state = ActivityState::default();
+		state.watch();
+		assert!(state.is_open());
+		state.watch();
+		assert!(state.is_open(), "a second ask leaves it open");
 		state.close();
 		assert!(!state.is_open());
 	}

@@ -20,7 +20,7 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
 		(vec![ctl("nav", "ask")], Place::Ask),
-		(vec![ctl("nav", "home"), ctl("home", "starter")], Place::Lesson),
+		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::Lesson),
 		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
 		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
 		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),

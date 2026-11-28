@@ -2,6 +2,7 @@
 
 use gpui_kit::SharedString;
 use gs_base::time;
+use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -12,6 +13,10 @@ pub(crate) struct SpaceProgress {
 	pub(crate) files: usize,
 	/// The path's next topic, when the space is on a path.
 	pub(crate) next_up: Option<SharedString>,
+	/// Newest first.
+	pub(crate) lessons: Vec<LessonRow>,
+	/// The topics the space's Study page offers to work on next, over the whole space.
+	pub(crate) work_on_next: Vec<WorkItem>,
 }
 
 /// How many of a space's topics are in each status.
@@ -23,17 +28,92 @@ pub(crate) struct StatusCounts {
 	pub(crate) untested: u32,
 }
 
+/// So many of so many: a lesson's steps or problems, a deadline's problems.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Count {
+	pub(crate) done: u32,
+	pub(crate) total: u32,
+}
+
+impl Count {
+	fn from(value: &Json) -> Option<Count> {
+		let number = |key: &str| value[key].as_f64().map(|n| n as u32);
+		Some(Count { done: number("done")?, total: number("total")? })
+	}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LessonRow {
+	pub(crate) chat_id: SharedString,
+	pub(crate) title: SharedString,
+	/// "study", "homework", "teach" and the like.
+	pub(crate) kind: SharedString,
+	/// When it was last worked in, as the record writes it, so rows sort as today's do.
+	pub(crate) updated_at: String,
+	pub(crate) unfinished: bool,
+	pub(crate) step: Option<Count>,
+	pub(crate) problems: Option<Count>,
+	/// When each of its answers was given.
+	pub(crate) answered_at: Vec<i64>,
+	pub(crate) deadline_id: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WorkItem {
+	pub(crate) topic_id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) status: TopicStatus,
+	/// Its right rate, 0 to 1; none before its first answer.
+	pub(crate) rate: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DeadlineProgress {
 	pub(crate) id: SharedString,
 	/// Its due day, YYYY-MM-DD.
 	pub(crate) date: String,
-	/// Its topics as gs-core's day plan reads them.
+	/// Whole days from today to its day; below 0 once the day has passed.
+	pub(crate) days_until: i64,
+	pub(crate) done: bool,
+	/// It names study files.
+	pub(crate) has_files: bool,
+	/// Its topics, weakest first, as gs-core's day plan reads them.
 	pub(crate) topics: Vec<Json>,
+	/// The mean right rate of its topics; none with no topics.
+	pub(crate) ready: Option<f64>,
+	pub(crate) problems: Option<Count>,
 	/// An unfinished Study session, and when it stopped if it did.
 	pub(crate) continue_study: Option<Option<i64>>,
+	/// Where that session is: the topic it goes on with, or the one it is in the middle of.
+	pub(crate) continue_next: Option<SharedString>,
+	pub(crate) continue_in: Option<SharedString>,
 	/// Its Study session reached its end today.
 	pub(crate) study_ended_today: bool,
+	pub(crate) work_on_next: Vec<WorkItem>,
+}
+
+impl DeadlineProgress {
+	/// Its topics' statuses, weakest first.
+	pub(crate) fn statuses(&self) -> Vec<TopicStatus> {
+		self.topics.iter().map(|topic| topic_status(topic["rate"].as_f64())).collect()
+	}
+}
+
+/// Each "Work on next" item, with its rate from the space's `topics`.
+fn work_items(items: &Json, topics: &Json) -> Vec<WorkItem> {
+	let rate_of = |id: &str| topics.items().iter().find(|topic| topic["id"].as_str() == Some(id)).and_then(|topic| topic["rate"].as_f64());
+	items
+		.items()
+		.iter()
+		.map(|item| {
+			let id = item["topicId"].str_or_empty();
+			WorkItem { topic_id: id.to_owned().into(), name: item["name"].str_or_empty().to_owned().into(), status: item["status"].as_str().and_then(TopicStatus::parse).unwrap_or(TopicStatus::Untested), rate: rate_of(id) }
+		})
+		.collect()
+}
+
+fn text(value: &Json) -> SharedString {
+	value.str_or_empty().to_owned().into()
 }
 
 impl SpaceProgress {
@@ -42,25 +122,53 @@ impl SpaceProgress {
 		let count = |key: &str| counts[key].as_f64().map_or(0, |n| n as u32);
 		let path = &payload["path"];
 		let next_id = path["nextId"].as_str();
-		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| SharedString::from(topic["name"].str_or_empty().to_owned()));
+		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| text(&topic["name"]));
+		let topics = &payload["topics"];
 		SpaceProgress {
-			deadlines: payload["deadlines"].items().iter().map(DeadlineProgress::from_payload).collect(),
+			deadlines: payload["deadlines"].items().iter().map(|deadline| DeadlineProgress::from_payload(deadline, topics)).collect(),
 			counts: StatusCounts { strong: count("strong"), shaky: count("shaky"), weak: count("weak"), untested: count("untested") },
 			files: payload["files"].items().len(),
 			next_up,
+			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
+			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
+		}
+	}
+}
+
+impl LessonRow {
+	fn from_payload(lesson: &Json) -> LessonRow {
+		LessonRow {
+			chat_id: text(&lesson["chatId"]),
+			title: text(&lesson["title"]),
+			kind: text(&lesson["kind"]),
+			updated_at: lesson["updatedAt"].str_or_empty().to_owned(),
+			unfinished: lesson["unfinished"].as_bool() == Some(true),
+			step: Count::from(&lesson["step"]),
+			problems: Count::from(&lesson["problems"]),
+			answered_at: lesson["answers"].items().iter().filter_map(|answer| answer["answeredAt"].as_str().and_then(time::parse_date)).collect(),
+			deadline_id: lesson["deadlineId"].as_str().map(|id| id.to_owned().into()),
 		}
 	}
 }
 
 impl DeadlineProgress {
-	fn from_payload(deadline: &Json) -> DeadlineProgress {
+	fn from_payload(deadline: &Json, topics: &Json) -> DeadlineProgress {
 		let study = &deadline["continueStudy"];
+		let words = |value: &Json| value.as_str().filter(|text| !text.is_empty()).map(|text| SharedString::from(text.to_owned()));
 		DeadlineProgress {
-			id: deadline["id"].str_or_empty().to_owned().into(),
+			id: text(&deadline["id"]),
 			date: deadline["date"].str_or_empty().to_owned(),
+			days_until: deadline["daysUntil"].as_f64().map_or(0, |n| n as i64),
+			done: deadline["done"].as_bool() == Some(true),
+			has_files: !deadline["files"].items().is_empty(),
 			topics: deadline["topics"].items().to_vec(),
+			ready: deadline["ready"].as_f64(),
+			problems: Count::from(&deadline["problems"]),
 			continue_study: study.as_obj().map(|_| study["stop"]["at"].as_str().and_then(time::parse_date)),
+			continue_next: words(&study["stop"]["next"]),
+			continue_in: words(&study["inTopic"]),
 			study_ended_today: deadline["studyEndedToday"].as_bool() == Some(true),
+			work_on_next: work_items(&deadline["workOnNext"], topics),
 		}
 	}
 }
@@ -74,19 +182,26 @@ mod tests {
 	#[test]
 	fn a_payload_keeps_its_counts_files_next_topic_and_each_deadlines_session() {
 		let payload = json!({
-			"overall": { "counts": { "strong": 9, "shaky": 3, "weak": 0, "untested": 6 } },
+			"overall": { "counts": { "strong": 9, "shaky": 3, "weak": 0, "untested": 6 }, "workOnNext": [{ "topicId": "t1", "name": "Sets", "status": "weak", "reason": "weak" }] },
+			"topics": [{ "id": "t1", "rate": 0.25 }],
 			"files": [{ "id": "f1" }, { "id": "f2" }],
 			"path": { "goal": "Vectors first", "nextId": "t2", "topics": [{ "id": "t1", "name": "Sets" }, { "id": "t2", "name": "Vectors" }] },
 			"deadlines": [
-				{ "id": "dl_1", "date": "2026-12-01", "topics": [{ "id": "a", "rate": 0.2 }], "continueStudy": { "chatId": "c", "stop": { "at": "2026-11-26T12:00:00.000Z", "next": "Bayes" } } },
-				{ "id": "dl_2", "date": "2026-12-03", "studyEndedToday": true }
-			]
+				{ "id": "dl_1", "date": "2026-12-01", "daysUntil": 3, "files": [{ "id": "f1" }], "ready": 0.4, "topics": [{ "id": "a", "rate": 0.2 }], "continueStudy": { "chatId": "c", "stop": { "at": "2026-11-26T12:00:00.000Z", "next": "Bayes" } } },
+				{ "id": "dl_2", "date": "2026-12-03", "studyEndedToday": true, "problems": { "done": 2, "total": 7 }, "continueStudy": { "chatId": "d", "inTopic": "Trees" } }
+			],
+			"lessons": [{ "chatId": "c", "title": "Recursion", "kind": "study", "updatedAt": "2026-11-26T12:00:00.000Z", "unfinished": true, "step": { "done": 2, "total": 5 }, "answers": [{ "answeredAt": "2026-11-26T11:00:00.000Z" }], "deadlineId": "dl_1" }]
 		});
 		let progress = SpaceProgress::from_payload(&payload);
 		assert_eq!(progress.counts, StatusCounts { strong: 9, shaky: 3, weak: 0, untested: 6 });
 		assert_eq!((progress.files, progress.next_up.as_deref()), (2, Some("Vectors")));
-		assert_eq!(progress.deadlines[0].continue_study, Some(time::parse_date("2026-11-26T12:00:00.000Z")));
-		assert_eq!((progress.deadlines[0].topics.len(), progress.deadlines[1].continue_study, progress.deadlines[1].study_ended_today), (1, None, true));
+		let [first, second] = progress.deadlines.as_slice() else { panic!("two deadlines") };
+		assert_eq!((first.continue_study, first.continue_next.as_deref(), first.days_until, first.has_files, first.ready), (Some(time::parse_date("2026-11-26T12:00:00.000Z")), Some("Bayes"), 3, true, Some(0.4)));
+		assert_eq!((first.topics.len(), second.continue_study, second.continue_in.as_deref(), second.study_ended_today), (1, Some(None), Some("Trees"), true));
+		assert_eq!(second.problems, Some(Count { done: 2, total: 7 }));
+		assert_eq!(progress.work_on_next, vec![WorkItem { topic_id: "t1".into(), name: "Sets".into(), status: TopicStatus::Weak, rate: Some(0.25) }]);
+		let lesson = &progress.lessons[0];
+		assert_eq!((lesson.unfinished, lesson.step, lesson.answered_at.len(), lesson.deadline_id.as_deref()), (true, Some(Count { done: 2, total: 5 }), 1, Some("dl_1")));
 	}
 
 	#[test]

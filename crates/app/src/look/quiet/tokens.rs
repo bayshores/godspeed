@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{BoxShadow, FontWeight, point, px, rgba};
 
-use crate::look::moves::{ActivityMoves, Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll, SpringSpec};
+use crate::look::moves::{ActivityMoves, Back, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -19,21 +19,30 @@ pub(crate) fn tokens() -> Tokens {
 			overlay: hex(0x222222),
 			placeholder: hex(0x1e1e1e),
 			dim: hex(0x050505).opacity(0.6),
+			raised: hex(0x1e1e1e),
+			raised_hover: hex(0x252525),
+			track: hex(0x303030),
 		},
-		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393) },
+		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393), on_main: hex(0x050505), main_mark: hex(0x6b6b6b) },
 		status: Status { wrong: hex(0xec7b74) },
 		spaces: space_fills([0x7db1dd, 0xcd97c0, 0x84ba8f, 0xdb968e, 0xbeaa6b, 0x64bcbb, 0xa6b274, 0xd59d77]),
-		fonts: Fonts { ui: "Mona Sans", reading: "Mona Sans", mono: "Monaspace Neon" },
+		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon" },
 		type_: TypeScale {
 			ui: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },
 			body: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },
 			key: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::MEDIUM },
+			field: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::NORMAL },
+			section: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::MEDIUM },
+			mark: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::SEMIBOLD },
+			mark_narrow: TypeRole { size: px(36.), line: px(40.), weight: FontWeight::SEMIBOLD },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(6.), medium: px(8.), wide: px(8.), very_wide: px(8.) },
 			page_side: ByWidth { narrow: px(16.), medium: px(32.), wide: px(40.), very_wide: px(56.) },
 			key_side: px(14.),
 			sparse_top: 0.38,
+			section: px(40.),
+			inside: px(16.),
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(200.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
@@ -45,16 +54,29 @@ pub(crate) fn tokens() -> Tokens {
 			spaces_row: px(52.),
 			key: px(32.),
 			bar_key: px(28.),
+			block: px(28.),
+			mark_key: px(16.),
+			chip: px(22.),
+			meter: px(6.),
+			day: px(7.),
 		},
-		radius: Radii { panel: px(10.), key: px(7.), square: px(2.5), menu: px(10.) },
+		radius: Radii { panel: px(10.), key: px(7.), square: px(2.5), menu: px(10.), field: px(14.), block: px(6.), mark_key: px(4.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x171717), hover: hex(0x171717), pressed: hex(0x252525) },
 			plain: KeyTones { rest: hex(0x1e1e1e), hover: hex(0x252525), pressed: hex(0x292929) },
+			on_raised: KeyTones { rest: hex(0x252525), hover: hex(0x292929), pressed: hex(0x303030) },
+			main: KeyTones { rest: hex(0xfdfdfd), hover: hex(0xffffff), pressed: hex(0xe0e0e0) },
 		},
 		shadow: Shadows {
-			lift: vec![BoxShadow { color: rgba(0x0000_0066).into(), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }],
+			lift: vec![shadow(0x0000_0066, 1., 2.)],
+			raised: vec![shadow(0x0000_0073, 10., 30.), shadow(0x0000_0059, 1., 3.)],
 		},
 	}
+}
+
+/// A shadow of `colour` (RGBA), `down` below its object, blurred by `blur`.
+fn shadow(colour: u32, down: f32, blur: f32) -> BoxShadow {
+	BoxShadow { color: rgba(colour).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
 }
 
 pub(crate) fn moves() -> Moves {
@@ -65,7 +87,9 @@ pub(crate) fn moves() -> Moves {
 	Moves {
 		hover: Hover { enter: Move::ms(80, out), leave: Move::ms(120, leave) },
 		press: Press { down: Move::ms(60, out), back: Back::Spring(SpringSpec { stiffness: 700., damping: 38., mass: 1. }) },
-		page: PageChange { leave: Move::ms(80, leave), enter: Move::ms(140, out), rise: px(6.) },
+		page: SwapMoves { leave: Move::ms(80, leave), enter: Move::ms(140, out), from: (px(0.), px(6.)) },
+		// As a detail column opening beside a list: the new one slides in from the right.
+		next: SwapMoves { leave: Move::NONE, enter: Move::ms(200, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(120, out) },
 		roll: Roll { step: Move::ms(220, out), travel: px(8.) },
 		fill: Move::ms(180, across),
@@ -78,5 +102,11 @@ pub(crate) fn moves() -> Moves {
 			out: Move::ms(100, leave),
 			into: Move::ms(160, out),
 		},
+		meter: MeterMoves { first: Move::ms(480, out), apart: Duration::from_millis(20), glide: Move::ms(240, across) },
+		done: DoneMoves { check: Move::ms(160, out), strike: Move::ms(200, across) },
+		glide: Move::ms(200, across),
+		focus: Move::ms(120, out),
+		nudge: Duration::from_millis(400),
+		arrive: Move::ms(120, out),
 	}
 }

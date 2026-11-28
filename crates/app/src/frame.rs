@@ -8,21 +8,22 @@ use std::time::Duration;
 use gpui_kit::base::apply_system_reduce_motion;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Subscription, Task, Window, container_query, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Task, Window, container_query, div, px};
 use gs_base::clock;
 
 use crate::derive::home::date_words;
+use crate::derive::studied::{Studied, studied};
 use crate::derive::time_left::next_wake;
 use crate::kit::not_in_trial;
 use crate::lesson_bar::LessonBar;
 use crate::lesson_screen::LessonScreen;
 use crate::look::compose::{FrameParts, Head, Room};
 use crate::look::{self, ActiveLook as _, LookKind};
-use crate::motion::Travel;
 use crate::motion::moment::Moment;
+use crate::motion::swap::Swap;
 use crate::pages::Place;
-use crate::pages::activity::ActivityState;
-use crate::pages::home::HomeModel;
+use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::home::{HomeModel, HomePage};
 use crate::records::Read;
 use crate::records::feed::Feed;
 #[cfg(test)]
@@ -36,10 +37,9 @@ pub(crate) struct Frame {
 	samples: Vec<Sample>,
 	open: SampleKind,
 	feed: Entity<Feed>,
-	place: Place,
-	/// The place being left and when the change began, while its page fades out and the new one
+	/// Where the learner is, with the page change while the page left fades out and the new one
 	/// comes in.
-	left: Option<(Place, Moment)>,
+	place: Swap<Place>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
 	now: i64,
 	activity: ActivityState,
@@ -47,11 +47,17 @@ pub(crate) struct Frame {
 	activity_changed: Option<Moment>,
 	/// The navigation is slid in over a narrow page.
 	nav_out: bool,
+	/// What the scripted teacher did since the last stay-and-watch key, as Activity lists it.
+	watched: Vec<ActivityRow>,
+	/// The space whose page was open last.
+	last_space: Option<SharedString>,
+	home: Entity<HomePage>,
 	lesson: Entity<LessonScreen>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
 	_clock: Task<()>,
+	_watching: Task<()>,
 	_activation: Subscription,
 }
 
@@ -84,7 +90,27 @@ impl Frame {
 			cx.notify();
 		});
 		let (activity, activity_changed, nav_out) = (ActivityState::default(), None, false);
-		let mut frame = Frame { samples, open, feed, place: Place::Home, left: None, now: clock::now_ms(), activity, activity_changed, nav_out, lesson, bar, _feed, _clock: Task::ready(()), _activation };
+		let this = cx.weak_entity();
+		let home = cx.new(|cx| HomePage::new(this, window, cx));
+		let mut frame = Frame {
+			samples,
+			open,
+			feed,
+			place: Swap::new(Place::Home),
+			now: clock::now_ms(),
+			activity,
+			activity_changed,
+			nav_out,
+			watched: Vec::new(),
+			last_space: None,
+			home,
+			lesson,
+			bar,
+			_feed,
+			_clock: Task::ready(()),
+			_watching: Task::ready(()),
+			_activation,
+		};
 		frame.tick(cx);
 		frame
 	}
@@ -92,7 +118,7 @@ impl Frame {
 	/// Draws again when the feed changes. A space's page whose space is no longer open goes Home.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
-			let gone = match (&frame.place, &feed.read(cx).data().spaces) {
+			let gone = match (frame.place.shown(), &feed.read(cx).data().spaces) {
 				(Place::Space { id, .. }, Read::Ready(spaces)) => !spaces.iter().any(|space| &space.id == id && !space.closed),
 				_ => false,
 			};
@@ -136,7 +162,7 @@ impl Frame {
 
 	#[cfg(test)]
 	pub(crate) fn place(&self) -> Place {
-		self.place.clone()
+		self.place.shown().clone()
 	}
 
 	#[cfg(test)]
@@ -147,17 +173,47 @@ impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
 	pub(crate) fn open_at(&mut self, place: Place) {
-		self.place = place;
-		self.left = None;
+		self.place = Swap::new(place);
 	}
 
 	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
 	/// slid in over a narrow page slides away.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.nav_out = false;
-		if place != self.place {
-			self.left = Some((std::mem::replace(&mut self.place, place), Moment::now(cx)));
+		match &place {
+			Place::Space { id, .. } => self.last_space = Some(id.clone()),
+			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
+			Place::Ask | Place::Lesson | Place::Outside(_) => {}
 		}
+		if place != *self.place.shown() {
+			self.place.swap_to(place, cx);
+		}
+		cx.notify();
+	}
+
+	/// A "stay and watch" key asked the teacher `asked`: Activity opens by itself, and the scripted
+	/// teacher's rows land in it one by one.
+	pub(crate) fn stay_and_watch(&mut self, asked: SharedString, cx: &mut Context<Self>) {
+		if !self.activity.is_open() {
+			self.activity_changed = Some(Moment::now(cx));
+		}
+		self.activity.watch();
+		self.watched.clear();
+		self._watching = cx.spawn(async move |frame, cx| {
+			let mut played = Duration::ZERO;
+			for (at, row) in trial::teacher::watch(asked) {
+				cx.background_executor().timer(at.saturating_sub(played)).await;
+				played = at;
+				let landed = frame.update(cx, |frame, cx| {
+					frame.watched.push(row);
+					cx.notify();
+				});
+				// The frame is gone only once its window has closed.
+				if landed.is_err() {
+					return;
+				}
+			}
+		});
 		cx.notify();
 	}
 
@@ -200,9 +256,20 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// The studied days, once every open space's progress and the lessons' with no space have come
+	/// back. A space whose progress failed is left out of the count, as today.
+	fn studied(&self, spaces: &[Space], cx: &App) -> Option<Studied> {
+		let data = self.feed.read(cx).data();
+		let reads: Vec<_> = spaces.iter().map(|space| data.progress.get(&space.id)).chain([Some(&data.no_space)]).collect::<Option<_>>()?;
+		if reads.iter().any(|read| matches!(read, Read::Waiting { .. })) {
+			return None;
+		}
+		Some(studied(&reads.iter().filter_map(|read| read.ready()).collect::<Vec<_>>(), self.now))
+	}
+
 	fn head(&self, spaces: &[Space], cx: &App) -> Head {
-		match &self.place {
-			Place::Home => Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into() },
+		match self.place.shown() {
+			Place::Home => Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into(), studied: self.studied(spaces, cx) },
 			Place::Ask => Head::Named { title: "Ask".into() },
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => Head::Space { space: space.clone(), page: *page },
@@ -218,7 +285,8 @@ impl Frame {
 	fn page(&self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
 		match place {
 			Place::Home => {
-				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, frame.clone()));
+				let entities = (frame.clone(), self.home.clone());
+				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, entities, self.last_space.as_ref(), cx));
 				container_query(move |size, window, cx| cx.look().compose().home(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Lesson => {
@@ -231,18 +299,8 @@ impl Frame {
 
 	/// The page area: the page left fading out, then the new one fading in as it rises.
 	fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
-		let change = cx.look().moves.page;
-		let area = div().size_full();
-		let Some((left, began)) = self.left.clone() else { return area.child(self.page(&self.place, frame, cx)).into_any_element() };
-		let out = began.at(change.leave, Duration::ZERO, Travel::Tone, window, cx);
-		if out < 1. {
-			return area.opacity(1. - out).child(self.page(&left, frame, cx)).into_any_element();
-		}
-		let (fade, rise) = (began.at(change.enter, change.leave.length, Travel::Tone, window, cx), began.at(change.enter, change.leave.length, Travel::Place, window, cx));
-		if fade >= 1. && rise >= 1. {
-			self.left = None;
-		}
-		area.relative().top(change.rise * (1. - rise)).opacity(fade).child(self.page(&self.place, frame, cx)).into_any_element()
+		let drawn = self.place.drawn(cx.look().moves.page, window, cx);
+		div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element()
 	}
 }
 
@@ -264,8 +322,9 @@ impl Render for Frame {
 		let page = self.page_area(&frame, window, cx);
 		let (look, open) = (cx.look().kind, self.open);
 		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
-		let (activity, activity_changed, nav_out) = (self.activity, self.activity_changed, self.nav_out);
-		let parts = FrameParts { frame: frame.clone(), place: self.place.clone(), spaces, head, page, teacher, activity, activity_changed, nav_out };
+		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
+		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
+		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, activity, activity_changed, watched, nav_out };
 		let composed = cx.look().compose().frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, look, open, window))
 	}

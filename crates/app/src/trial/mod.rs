@@ -4,6 +4,7 @@
 
 pub(crate) mod bar;
 pub(crate) mod samples;
+pub(crate) mod teacher;
 
 use std::path::{Path, PathBuf};
 

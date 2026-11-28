@@ -8,12 +8,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::{Context, SharedString, Task};
+use gs_base::clock;
 use gs_base::events::EventKind;
+use gs_core::spaces::new_files::is_recent;
+use gs_core::spaces::today_note::local_day;
 
 use super::Read;
 use super::deadlines::Deadlines;
 use super::progress::SpaceProgress;
 use super::spaces::Space;
+use super::ticks::Ticks;
 use crate::bridge;
 
 /// The events after which some read is out of date.
@@ -25,6 +29,8 @@ pub(crate) struct Snapshot {
 	pub(crate) deadlines: Read<Deadlines>,
 	/// Each open space's progress, by space id.
 	pub(crate) progress: HashMap<SharedString, Read<SpaceProgress>>,
+	/// The lessons with no space, whose answers count on Home too.
+	pub(crate) no_space: Read<SpaceProgress>,
 	/// The teacher's name, as the learner set it.
 	pub(crate) teacher: Read<SharedString>,
 }
@@ -32,7 +38,7 @@ pub(crate) struct Snapshot {
 impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
-		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), teacher: Read::Waiting { since } }
+		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since } }
 	}
 }
 
@@ -40,10 +46,14 @@ pub(crate) struct Feed {
 	/// None for a fixed feed in a test.
 	app: Option<Arc<gs_services::App>>,
 	data: Snapshot,
+	/// The deadlines as last read, before the ticks are laid over them.
+	read_deadlines: Option<Deadlines>,
+	ticks: Ticks,
 	reading_spaces: Task<()>,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
 	reading_progress: HashMap<SharedString, Task<()>>,
+	reading_no_space: Task<()>,
 	_changes: Task<()>,
 }
 
@@ -64,11 +74,32 @@ impl Feed {
 	}
 
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
-		Feed { app, data, reading_spaces: Task::ready(()), reading_deadlines: Task::ready(()), reading_teacher: Task::ready(()), reading_progress: HashMap::new(), _changes: changes }
+		let read_deadlines = data.deadlines.ready().cloned();
+		let idle = || Task::ready(());
+		Feed { app, data, read_deadlines, ticks: Ticks::default(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
 		&self.data
+	}
+
+	/// "Mark done", or with `done` false "Undo": held in memory, as the trial saves nothing.
+	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) {
+		self.ticks.set_done(id, done);
+		self.lay_ticks(cx);
+	}
+
+	/// An outline's answer, which waves it off.
+	pub(crate) fn wave(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+		self.ticks.wave(key);
+		self.lay_ticks(cx);
+	}
+
+	fn lay_ticks(&mut self, cx: &mut Context<Self>) {
+		if let Some(read) = &self.read_deadlines {
+			self.data.deadlines = Read::Ready(self.ticks.over(read));
+			cx.notify();
+		}
 	}
 
 	/// Reads again every read that failed, which waits meanwhile. A read that has its answer keeps
@@ -84,7 +115,7 @@ impl Feed {
 			self.read_deadlines(cx);
 		}
 		let mut progress_failed = false;
-		for read in self.data.progress.values_mut().filter(|read| matches!(read, Read::Failed(_))) {
+		for read in self.data.progress.values_mut().chain([&mut self.data.no_space]).filter(|read| matches!(read, Read::Failed(_))) {
 			*read = Read::Waiting { since };
 			progress_failed = true;
 		}
@@ -113,11 +144,8 @@ impl Feed {
 
 	fn read_spaces(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.reading_spaces = bridge::read(cx, "spaces", move || app.stores.spaces.list_spaces(), |feed, read, cx| {
-			feed.data.spaces = match read {
-				Ok(summaries) => Read::Ready(summaries.iter().map(Space::from_summary).collect()),
-				Err(err) => Read::Failed(err),
-			};
+		self.reading_spaces = bridge::read(cx, "spaces", move || spaces_with_found(&app), |feed, read, cx| {
+			feed.data.spaces = read.map_or_else(Read::Failed, Read::Ready);
 			feed.read_progress(cx);
 			cx.notify();
 		});
@@ -125,8 +153,19 @@ impl Feed {
 
 	fn read_deadlines(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.reading_deadlines = bridge::read(cx, "deadlines", move || Deadlines::from_open(&gs_services::spaces::list_open_deadlines(&app)), |feed, read, cx| {
-			feed.data.deadlines = read.map_or_else(Read::Failed, Read::Ready);
+		let work = move || {
+			let now = clock::now_ms();
+			let done = gs_services::spaces::list_deadlines_done_on(&app, &local_day(now));
+			Deadlines::from_lists(&gs_services::spaces::list_open_deadlines(&app), &done, &gs_services::spaces::gaps::open_gaps(&app, now))
+		};
+		self.reading_deadlines = bridge::read(cx, "deadlines", work, |feed, read, cx| {
+			match read {
+				Ok(lists) => {
+					feed.read_deadlines = Some(lists);
+					feed.lay_ticks(cx);
+				}
+				Err(err) => feed.data.deadlines = Read::Failed(err),
+			}
 			cx.notify();
 		});
 	}
@@ -140,9 +179,15 @@ impl Feed {
 		});
 	}
 
-	/// Reads each open space's progress, and forgets the spaces no longer open.
+	/// Reads each open space's progress and the lessons' with no space, and forgets the spaces no
+	/// longer open.
 	fn read_progress(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
+		let no_space = app.clone();
+		self.reading_no_space = bridge::read(cx, "progress", move || gs_services::graph::progress::progress_for(&no_space, None, None), |feed, read, cx| {
+			feed.data.no_space = progress_read(read);
+			cx.notify();
+		});
 		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
 		self.data.progress.retain(|id, _| open.contains(id));
 		self.reading_progress.retain(|id, _| open.contains(id));
@@ -154,18 +199,38 @@ impl Feed {
 			let task = bridge::read(cx, "progress", work, {
 				let id = id.clone();
 				move |feed, read, cx| {
-					let read = match read.and_then(|answer| answer) {
-						Ok(Some(payload)) => Read::Ready(SpaceProgress::from_payload(&payload)),
-						Ok(None) => Read::Failed("the space is gone".to_owned()),
-						Err(err) => Read::Failed(err),
-					};
-					feed.data.progress.insert(id, read);
+					feed.data.progress.insert(id, progress_read(read));
 					cx.notify();
 				}
 			});
 			self.reading_progress.insert(id, task);
 		}
 	}
+}
+
+fn progress_read(read: Result<Result<Option<gs_json::Json>, String>, String>) -> Read<SpaceProgress> {
+	match read.and_then(|answer| answer) {
+		Ok(Some(payload)) => Read::Ready(SpaceProgress::from_payload(&payload)),
+		Ok(None) => Read::Failed("the space is gone".to_owned()),
+		Err(err) => Read::Failed(err),
+	}
+}
+
+/// The spaces, each with the files a scan of its linked folder found while its summary says the
+/// last scan was lately: only those records are read.
+fn spaces_with_found(app: &gs_services::App) -> Vec<Space> {
+	let now = clock::now_ms();
+	let summaries = app.stores.spaces.list_spaces();
+	summaries
+		.iter()
+		.map(|summary| {
+			let mut space = Space::from_summary(summary);
+			if is_recent(summary["lastFoundAt"].as_str(), now) {
+				space.found = app.stores.spaces.get_space(&space.id).map(|record| Space::found_in(&record)).unwrap_or_default();
+			}
+			space
+		})
+		.collect()
 }
 
 #[cfg(test)]

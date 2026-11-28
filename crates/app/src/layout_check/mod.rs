@@ -1,8 +1,10 @@
 //! The trial's layout check: each look's frames, drawn off screen by the Mac's text system in four
 //! windows whose pages land in the four width classes, with the rules of `rules` checked on each
-//! frame. The 1500 wide frames are kept as pictures in the tests' temporary folder, and with
-//! Activity open every width's. Rule 7, every place reached from a control, is walked in `reach`.
+//! frame. The 720 and 1500 wide frames are kept as pictures in the tests' temporary folder, and
+//! with Activity open every width's. Rule 7, every place reached from a control, is walked in `reach`,
+//! and Home's keys are pressed in `home_keys`.
 
+mod home_keys;
 mod reach;
 mod rules;
 mod views;
@@ -40,6 +42,10 @@ enum Shows {
 	Ask,
 	/// Home with data, and Activity opened by the teacher's key.
 	HomeActivity,
+	/// No space yet.
+	HomeNewLearner,
+	/// Spaces with no deadline in any of them.
+	HomeNoDeadlines,
 }
 
 impl Shows {
@@ -49,12 +55,14 @@ impl Shows {
 			Shows::HomeWaiting => Snapshot::waiting(now - Duration::from_secs(1)),
 			Shows::HomeFailed => views::failed(),
 			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::HomeActivity => views::with_data(clock::now_ms()),
+			Shows::HomeNewLearner => views::new_learner(),
+			Shows::HomeNoDeadlines => views::no_deadlines(clock::now_ms()),
 		}
 	}
 
 	fn place(self) -> Place {
 		match self {
-			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed | Shows::HomeActivity => Place::Home,
+			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed | Shows::HomeActivity | Shows::HomeNewLearner | Shows::HomeNoDeadlines => Place::Home,
 			Shows::SpaceFiles => Place::Space { id: "spc_prob".into(), page: SpacePage::Files },
 			Shows::Ask => Place::Ask,
 		}
@@ -68,6 +76,8 @@ impl Shows {
 			Shows::SpaceFiles => "space-files",
 			Shows::Ask => "ask",
 			Shows::HomeActivity => "home-activity",
+			Shows::HomeNewLearner => "home-new-learner",
+			Shows::HomeNoDeadlines => "home-no-deadlines",
 		}
 	}
 }
@@ -104,20 +114,24 @@ fn open(kind: LookKind, width: f32, data: impl FnOnce(Instant) -> Snapshot, plac
 	(cx, window, frame)
 }
 
-/// Clicks `control` and lets every move it starts end: the test clock moves past the longest, and
-/// the frame is drawn twice, since a sliding fill is measured on one frame and drawn on the next.
+/// Clicks `control` and lets every move it starts end.
 fn click_and_settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
 	cx.update_window(window, |_, window, cx| window.click(control, cx)).unwrap();
 	settle(cx, window);
 }
 
+/// Lets every move end: the test clock moves past the longest, and the frame is drawn twice, since
+/// a sliding fill is measured on one frame and drawn on the next. That is done twice, since a
+/// height glide starts only once its content has been laid out at its new height.
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.background_executor.advance_clock(Duration::from_millis(500));
-	cx.update_window(window, |_, window, cx| {
-		window.render_frame(cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
+	for _ in 0..2 {
+		cx.background_executor.advance_clock(Duration::from_millis(500));
+		cx.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+	}
 }
 
 /// The teacher's key: its row in the sidebar, or its dot in the head where the sidebar is hidden.
@@ -152,7 +166,7 @@ fn check(kind: LookKind, shows: Shows) {
 			breaches.extend(rules::room(&found, predicted, class));
 		}
 		assert!(breaches.is_empty(), "{} {shows:?} in a window {width} by {HEIGHT}:\n{}", kind.name(), breaches.join("\n"));
-		if width == 1500. || activity {
+		if width == 1500. || width == 720. || activity {
 			headless::picture(&mut cx, window, &format!("{}-{width}-{}", shows.picture(), kind.name().to_lowercase()));
 		}
 	}
@@ -189,6 +203,26 @@ fn quiet_home_with_activity() {
 }
 
 #[test]
+fn quiet_home_new_learner() {
+	check(LookKind::Quiet, Shows::HomeNewLearner);
+}
+
+#[test]
+fn quiet_home_no_deadlines() {
+	check(LookKind::Quiet, Shows::HomeNoDeadlines);
+}
+
+#[test]
+fn tool_home_new_learner() {
+	check(LookKind::Tool, Shows::HomeNewLearner);
+}
+
+#[test]
+fn tool_home_no_deadlines() {
+	check(LookKind::Tool, Shows::HomeNoDeadlines);
+}
+
+#[test]
 fn tool_home() {
 	check(LookKind::Tool, Shows::HomeWithData);
 }
@@ -221,7 +255,7 @@ fn tool_home_with_activity() {
 #[test]
 fn try_again_reads_again() {
 	let (mut cx, window, frame) = open(LookKind::Quiet, 1100., |_| views::failed(), Place::Home);
-	cx.update_window(window, |_, window, cx| window.click(ctl("home", "starter-failed-retry"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.click(ctl("home", "starters-failed-retry"), cx)).unwrap();
 	let waiting = cx.update(|cx| {
 		let data = frame.read(cx).feed().read(cx).data();
 		(matches!(data.spaces, Read::Waiting { .. }), matches!(data.deadlines, Read::Waiting { .. }))
@@ -234,7 +268,7 @@ fn try_again_reads_again() {
 fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	for (waited, shown) in [(Duration::from_millis(100), false), (Duration::from_millis(200), true)] {
 		let (mut cx, window, _frame) = open(LookKind::Quiet, 1500., |now| Snapshot::waiting(now - waited), Place::Home);
-		let (part, page) = cx.update_window(window, |_, window, cx| (window.find(reg("home:starter")).bounds(), cx.look().tokens.surface.page)).unwrap();
+		let (part, page) = cx.update_window(window, |_, window, cx| (window.find(reg("home:starters")).bounds(), cx.look().tokens.surface.page)).unwrap();
 		let picture = headless::picture(&mut cx, window, if shown { "placeholders-shown" } else { "placeholders-unseen" });
 		let marked = headless::differing(&picture, part, headless::pixel_of(page), 4);
 		assert_eq!(marked > 0, shown, "{marked} pixels of the starter's part differ from the page");

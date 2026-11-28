@@ -73,10 +73,11 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 		let colour = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
 		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(colour)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
 	};
-	let three = cx.look().tokens.text.three;
+	// While no space exists, the row points at the step Home asks for, a tone brighter.
+	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
 	let add = nav_row("add-space", false, cx)
-		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(three))
-		.child(Words::new("Add a space", Role::Ui, three).named("nav", "add-space"))
+		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
+		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
 		.on_click(go_to(&parts.frame, Place::Outside("New space"), window));
 	let list = v_flex()
 		.child(place_row("home", "Home", IconName::House, Place::Home, cx))

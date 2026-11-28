@@ -1,11 +1,49 @@
-//! A space's line on Home, ported from today's browser (`spaceRow` in `space-list-model.ts`) with
-//! its tests.
+//! A space's lines on Home, ported from today's browser (`spaceRow` and `newFilesLine` in
+//! `space-list-model.ts`) with their tests.
 
+use gs_base::time::parse_date;
+use gs_core::spaces::new_files::is_recent;
+use gs_core::spaces::today_note::local_day;
+use gs_core::study::deadline_plan::add_days;
+use gs_core::study::progress::TopicStatus;
+
+use super::home::weekday;
 use crate::records::progress::SpaceProgress;
 
 /// The topic statuses in the words the learner sees, strongest first (`STATUS_LEGEND` in
 /// `overview-model.ts`).
 const STATUS_WORDS: [&str; 4] = ["strong", "shaky", "weak", "not tested"];
+/// The statuses in `STATUS_WORDS`' order.
+const STATUSES: [TopicStatus; 4] = [TopicStatus::Strong, TopicStatus::Shaky, TopicStatus::Weak, TopicStatus::Untested];
+
+/// A status in the learner's words: "weak", "not tested".
+pub(crate) fn status_word(status: TopicStatus) -> &'static str {
+	STATUSES.iter().position(|each| *each == status).map_or("not tested", |at| STATUS_WORDS[at])
+}
+
+/// A space's topics by status, strongest first, the statuses with none left out: the segments of
+/// its meter.
+pub(crate) fn status_segments(progress: &SpaceProgress) -> Vec<(TopicStatus, u32)> {
+	let c = progress.counts;
+	STATUSES.into_iter().zip([c.strong, c.shaky, c.weak, c.untested]).filter(|(_, count)| *count > 0).collect()
+}
+
+/// "2 new files since Monday": the files a scan of the linked folder found lately (`found`, when
+/// each was added), counted from the day the first of them came; none when there are none. The
+/// trial keeps no record of the Files page being seen, so each counts until it is old.
+pub(crate) fn new_files_line(found: &[String], now_ms: i64) -> Option<String> {
+	let fresh: Vec<&String> = found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms)).collect();
+	let first = parse_date(fresh.iter().min()?)?;
+	let (day, today) = (local_day(first), local_day(now_ms));
+	let since = if day == today {
+		"today".to_owned()
+	} else if day == add_days(&today, -1) {
+		"since yesterday".to_owned()
+	} else {
+		format!("since {}", weekday(first))
+	};
+	Some(format!("{} new {} {since}", fresh.len(), if fresh.len() == 1 { "file" } else { "files" }))
+}
 
 /// "18 topics, 9 strong, 3 shaky, 6 not tested" (zeros left out), a path's next topic or "No study
 /// files yet." with no files, else nothing (its files are still being read, or it is loading). With
@@ -33,7 +71,27 @@ mod tests {
 
 	fn progress(counts: [u32; 4], files: usize, next_up: Option<&str>) -> SpaceProgress {
 		let [strong, shaky, weak, untested] = counts;
-		SpaceProgress { deadlines: vec![], counts: StatusCounts { strong, shaky, weak, untested }, files, next_up: next_up.map(Into::into) }
+		SpaceProgress { counts: StatusCounts { strong, shaky, weak, untested }, files, next_up: next_up.map(Into::into), ..SpaceProgress::default() }
+	}
+
+	#[test]
+	fn the_meters_segments_are_the_statuses_with_topics_strongest_first() {
+		assert_eq!(status_segments(&progress([9, 3, 0, 6], 4, None)), [(TopicStatus::Strong, 9), (TopicStatus::Shaky, 3), (TopicStatus::Untested, 6)]);
+		assert_eq!([status_word(TopicStatus::Weak), status_word(TopicStatus::Untested)], ["weak", "not tested"]);
+	}
+
+	/// Fri Nov 13 2026, 10:00 local, and a file found on day `day` at `hour`.
+	fn found(day: u32, hour: u32) -> String {
+		gs_base::time::iso(parse_date(&format!("2026-11-{day:02}T{hour:02}:00")).unwrap())
+	}
+
+	#[test]
+	fn new_files_count_from_the_day_the_first_came_and_old_ones_are_left_out() {
+		let now = parse_date("2026-11-13T10:00").unwrap();
+		assert_eq!(new_files_line(&[found(11, 9), found(12, 9)], now).as_deref(), Some("2 new files since Wednesday"));
+		assert_eq!(new_files_line(&[found(12, 9)], now).as_deref(), Some("1 new file since yesterday"));
+		assert_eq!(new_files_line(&[found(13, 8), found(13, 9)], now).as_deref(), Some("2 new files today"));
+		assert_eq!(new_files_line(&[found(1, 9)], now), None);
 	}
 
 	#[test]

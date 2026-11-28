@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px};
@@ -18,6 +19,7 @@ use crate::kit::marks::{dot, square};
 use crate::kit::words::{Role, Words};
 use crate::kit::{activity, ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::derive::studied::Studied;
 use crate::look::compose::{FrameParts, Head, Width};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel, fill};
@@ -66,7 +68,7 @@ pub(in crate::look) fn frame(parts: FrameParts, window: &mut Window, cx: &mut Ap
 		[shade.into_any_element(), side.into_any_element()]
 	});
 	let head = head(&parts, width, nav.is_none(), window, cx);
-	let content = activity::content(&parts.frame, &parts.teacher, room.hides(), window, cx);
+	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, room.hides(), window, cx);
 	let page = div().id(reg("page")).size_full().child(parts.page).test_support().into_any_element();
 	let (area, column) = match room {
 		ActivityRoom::TakesPage => (swap(page, content, open, parts.activity_changed, window, cx), None),
@@ -122,13 +124,17 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 	let content = {
 		let tokens = &cx.look().tokens;
 		match &parts.head {
-			Head::Home { long, short } => Words::new(if width == Width::Narrow { short.clone() } else { long.clone() }, Role::Body, tokens.text.two).named("head", "where").into_any_element(),
+			Head::Home { long, short, studied } => {
+				let narrow = width == Width::Narrow;
+				let date = Words::new(if narrow { short.clone() } else { long.clone() }, Role::Body, tokens.text.two).named("head", "where");
+				h_flex().flex_1().min_w_0().child(date).child(div().flex_1()).children(studied.as_ref().map(|studied| studied_days(studied, narrow, cx))).into_any_element()
+			}
 			Head::Lesson { title } | Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};
 	let tokens = &cx.look().tokens;
-	let sidebar_key = narrow.then(|| keys::icon("head", "sidebar", IconName::PanelLeft, "Sidebar", cx).selected(parts.nav_out).on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(true, cx))));
+	let sidebar_key = narrow.then(|| keys::icon("head", "sidebar", IconName::PanelLeft, "Sidebar", cx).selected(parts.nav_out).covered(parts.nav_out).on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(true, cx))));
 	let teacher = narrow.then(|| {
 		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
 		key.child(dot(tokens.text.three)).on_click(act(&parts.frame, window, Frame::toggle_activity))
@@ -146,6 +152,18 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 		.children(teacher)
 		.test_support()
 		.into_any_element()
+}
+
+/// The last seven days as squares, oldest at the left, lit on a day with an answer, and "4 of 7
+/// days" beside them where there is room. Their tooltip says it in a sentence.
+fn studied_days(studied: &Studied, narrow: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let (size, corner) = (tokens.size.day, tokens.radius.mark_key / 2.);
+	let squares = studied.days.map(|lit| div().size(size).flex_none().rounded(corner).bg(if lit { tokens.text.two } else { tokens.surface.track }));
+	let line = studied.line.clone();
+	let days = h_flex().id(ctl("head", "studied")).h(tokens.size.bar_key).gap(px(3.)).children(squares).tooltip(move |window, cx| Tooltip::new(line.clone()).build(window, cx)).test_support();
+	let count = (!narrow).then(|| Words::new(studied.count.clone(), Role::Ui, tokens.text.three).named("head", "studied-count"));
+	h_flex().flex_none().gap(px(8.)).pr(px(8.)).child(days).children(count).into_any_element()
 }
 
 /// A space's square and name, its four tabs under one sliding fill, and at the right the Edit

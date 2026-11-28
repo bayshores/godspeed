@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{FontWeight, px};
 
-use crate::look::moves::{ActivityMoves, Back, Curve, Hover, Move, Moves, PageChange, Press, Pulse, Roll};
+use crate::look::moves::{ActivityMoves, Back, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -19,21 +19,30 @@ pub(crate) fn tokens() -> Tokens {
 			overlay: hex(0x2c2c28),
 			placeholder: hex(0x353530),
 			dim: hex(0x000000).opacity(0.45),
+			raised: hex(0x2c2c28),
+			raised_hover: hex(0x353530),
+			track: hex(0x353530),
 		},
-		text: TextTiers { one: hex(0xebe9e2), two: hex(0xaeaba1), three: hex(0x97948a) },
+		text: TextTiers { one: hex(0xebe9e2), two: hex(0xaeaba1), three: hex(0x97948a), on_main: hex(0x151513), main_mark: hex(0x6f6c64) },
 		status: Status { wrong: hex(0xe3959a) },
 		spaces: space_fills([0x7b9fc2, 0xb08aae, 0x84b08f, 0xcf7a6d, 0xd4b765, 0x6fb0ab, 0xa3a86c, 0xc4936f]),
-		fonts: Fonts { ui: "IBM Plex Sans", reading: "Literata", mono: "Lilex" },
+		fonts: Fonts { ui: "IBM Plex Sans", display: "IBM Plex Sans", reading: "Literata", mono: "Lilex" },
 		type_: TypeScale {
 			ui: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },
 			body: TypeRole { size: px(16.), line: px(24.), weight: FontWeight::NORMAL },
 			key: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },
+			field: TypeRole { size: px(16.), line: px(24.), weight: FontWeight::NORMAL },
+			section: TypeRole { size: px(20.), line: px(28.), weight: FontWeight::SEMIBOLD },
+			mark: TypeRole { size: px(24.), line: px(32.), weight: FontWeight::SEMIBOLD },
+			mark_narrow: TypeRole { size: px(24.), line: px(32.), weight: FontWeight::SEMIBOLD },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(0.), medium: px(0.), wide: px(0.), very_wide: px(0.) },
 			page_side: ByWidth { narrow: px(16.), medium: px(24.), wide: px(24.), very_wide: px(24.) },
 			key_side: px(10.),
 			sparse_top: 0.22,
+			section: px(32.),
+			inside: px(12.),
 		},
 		size: Sizes {
 			nav: ByWidth { narrow: None, medium: Some(px(240.)), wide: Some(px(240.)), very_wide: Some(px(240.)) },
@@ -45,13 +54,20 @@ pub(crate) fn tokens() -> Tokens {
 			spaces_row: px(52.),
 			key: px(28.),
 			bar_key: px(28.),
+			block: px(24.),
+			mark_key: px(16.),
+			chip: px(22.),
+			meter: px(4.),
+			day: px(7.),
 		},
-		radius: Radii { panel: px(0.), key: px(4.), square: px(2.), menu: px(6.) },
+		radius: Radii { panel: px(0.), key: px(4.), square: px(2.), menu: px(6.), field: px(6.), block: px(3.), mark_key: px(2.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x353530), hover: hex(0x353530), pressed: hex(0x3d3c36) },
 			plain: KeyTones { rest: hex(0x2e2e2a), hover: hex(0x353530), pressed: hex(0x3d3c36) },
+			on_raised: KeyTones { rest: hex(0x353530), hover: hex(0x3d3c36), pressed: hex(0x45443d) },
+			main: KeyTones { rest: hex(0xebe9e2), hover: hex(0xf7f5ef), pressed: hex(0xd6d3c9) },
 		},
-		shadow: Shadows { lift: Vec::new() },
+		shadow: Shadows { lift: Vec::new(), raised: Vec::new() },
 	}
 }
 
@@ -59,7 +75,9 @@ pub(crate) fn moves() -> Moves {
 	Moves {
 		hover: Hover { enter: Move::ms(50, Curve::Linear), leave: Move::ms(50, Curve::Linear) },
 		press: Press { down: Move::NONE, back: Back::Move(Move::ms(150, Curve::Quint)) },
-		page: PageChange { leave: Move::ms(80, Curve::Quint), enter: Move::ms(150, Curve::Quint), rise: px(6.) },
+		page: SwapMoves { leave: Move::ms(80, Curve::Quint), enter: Move::ms(150, Curve::Quint), from: (px(0.), px(6.)) },
+		// Tool's cross-fade, as the new one fading in where the old one was.
+		next: SwapMoves { leave: Move::NONE, enter: Move::ms(150, Curve::Quint), from: (px(0.), px(0.)) },
 		// The Kit skeleton's pulse: full to half and back every 2 s.
 		placeholder: Pulse { period: Duration::from_secs(2), low: 0.5, high: 1., reveal: Move::ms(150, Curve::Quint) },
 		roll: Roll { step: Move::ms(300, Curve::Quint), travel: px(10.) },
@@ -74,5 +92,12 @@ pub(crate) fn moves() -> Moves {
 			out: Move::ms(80, Curve::Quint),
 			into: Move::ms(150, Curve::Quint),
 		},
+		// Tool names no first fill for its meters, and no timing for Mark done: its quick move.
+		meter: MeterMoves { first: Move::NONE, apart: Duration::ZERO, glide: Move::ms(240, Curve::Quint) },
+		done: DoneMoves { check: Move::ms(150, Curve::Quint), strike: Move::ms(150, Curve::Quint) },
+		glide: Move::ms(240, Curve::Quint),
+		focus: Move::ms(150, Curve::Quint),
+		nudge: Duration::from_millis(400),
+		arrive: Move::ms(150, Curve::Quint),
 	}
 }

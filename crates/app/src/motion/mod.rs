@@ -3,7 +3,9 @@
 //! size or offset is at its end at once, and a tone (an opacity or a colour) still fades, briefly.
 
 pub(crate) mod fill;
+pub(crate) mod glide;
 pub(crate) mod moment;
+pub(crate) mod swap;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -146,7 +148,8 @@ mod tests {
 	fn every_looks_curves_build() {
 		for kind in LookKind::ALL {
 			let moves = kind.moves();
-			let curves = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.roll.step].map(|mv| mv.curve);
+			let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.done.strike, moves.glide, moves.focus, moves.arrive, moves.next.enter];
+			let curves = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.roll.step, moves.fill, moves.slide].into_iter().chain(home).map(|mv| mv.curve);
 			for curve in curves {
 				if let Curve::Bezier(x1, y1, x2, y2) = curve {
 					assert!(Easing::cubic_bezier(x1, y1, x2, y2).is_ok(), "{kind:?} has a curve that does not build: {curve:?}");

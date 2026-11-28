@@ -39,6 +39,12 @@ pub(crate) struct Surfaces {
 	pub(crate) placeholder: Hsla,
 	/// Behind the navigation sliding in over a narrow page.
 	pub(crate) dim: Hsla,
+	/// The page's one raised object, such as Home's box.
+	pub(crate) raised: Hsla,
+	/// A raised object while its field has the keys, or stepped up for a moment.
+	pub(crate) raised_hover: Hsla,
+	/// The empty part of a meter, an unlit day square. A fill, never a line.
+	pub(crate) track: Hsla,
 }
 
 pub(crate) struct TextTiers {
@@ -48,6 +54,10 @@ pub(crate) struct TextTiers {
 	pub(crate) two: Hsla,
 	/// Times, counts, placeholders.
 	pub(crate) three: Hsla,
+	/// Words on the main key.
+	pub(crate) on_main: Hsla,
+	/// A mark beside the main key's words, such as its return mark.
+	pub(crate) main_mark: Hsla,
 }
 
 pub(crate) struct Status {
@@ -62,6 +72,8 @@ pub(crate) struct SpaceColours {
 /// Family names as the bundled files give them.
 pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
+	/// The face of the largest words, such as Home's wordmark.
+	pub(crate) display: &'static str,
 	pub(crate) reading: &'static str,
 	pub(crate) mono: &'static str,
 }
@@ -80,6 +92,13 @@ pub(crate) struct TypeScale {
 	pub(crate) body: TypeRole,
 	/// The words on a key.
 	pub(crate) key: TypeRole,
+	/// What is typed in Home's box.
+	pub(crate) field: TypeRole,
+	/// Titles of things: a pop-up's deadline name.
+	pub(crate) section: TypeRole,
+	/// Home's wordmark, in the display face, and on a narrow page.
+	pub(crate) mark: TypeRole,
+	pub(crate) mark_narrow: TypeRole,
 }
 
 pub(crate) struct Spacing {
@@ -91,6 +110,10 @@ pub(crate) struct Spacing {
 	pub(crate) key_side: Pixels,
 	/// Where a sparse page's one group starts, as a share of the page's height.
 	pub(crate) sparse_top: f32,
+	/// Between the sections of a page.
+	pub(crate) section: Pixels,
+	/// Inside a section, from its label to its content, and between its items.
+	pub(crate) inside: Pixels,
 }
 
 pub(crate) struct Sizes {
@@ -109,6 +132,16 @@ pub(crate) struct Sizes {
 	pub(crate) key: Pixels,
 	/// A key in a bar, and an icon key's side.
 	pub(crate) bar_key: Pixels,
+	/// A block in the week.
+	pub(crate) block: Pixels,
+	/// The square key over a block's colour square, "Mark done" and "Undo".
+	pub(crate) mark_key: Pixels,
+	/// A chip, such as "2 new files since Monday".
+	pub(crate) chip: Pixels,
+	/// A meter's height.
+	pub(crate) meter: Pixels,
+	/// One studied day's square.
+	pub(crate) day: Pixels,
 }
 
 pub(crate) struct Radii {
@@ -118,6 +151,12 @@ pub(crate) struct Radii {
 	pub(crate) square: Pixels,
 	/// Menus and popovers.
 	pub(crate) menu: Pixels,
+	/// Home's box, the writing box.
+	pub(crate) field: Pixels,
+	/// A block in the week, a chip.
+	pub(crate) block: Pixels,
+	/// The square key over a block's colour square, a studied day's square.
+	pub(crate) mark_key: Pixels,
 }
 
 /// A key's fill at rest, under the pointer and held down.
@@ -133,11 +172,17 @@ pub(crate) struct Keys {
 	pub(crate) flat: KeyTones,
 	/// The ordinary key with words, such as "Try again".
 	pub(crate) plain: KeyTones,
+	/// An ordinary key on a raised object.
+	pub(crate) on_raised: KeyTones,
+	/// The view's one main key.
+	pub(crate) main: KeyTones,
 }
 
 pub(crate) struct Shadows {
-	/// Under an ordinary key; none in a look whose keys are flat.
+	/// Under an ordinary key and a block in the week; none in a look whose keys are flat.
 	pub(crate) lift: Vec<BoxShadow>,
+	/// Under the page's one raised object.
+	pub(crate) raised: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.

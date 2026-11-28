@@ -1,23 +1,29 @@
 //! Activity's content, the same in every look: its head with the teacher's name, Follow and the
-//! key that closes it, and under the head what the teacher reads and builds. Until a lesson's
-//! teacher works, that is today's line for an empty list.
+//! key that closes it, and under the head what the teacher reads and builds. Until the teacher
+//! does something, that is today's line for an empty list. Each row fades in as it lands.
+
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{self, Key, KeyKind};
 use super::words::{Role, Words};
 use super::{ctl, reg};
-use crate::frame::{Frame, act};
+use crate::frame::{Frame, act, go_to};
 use crate::look::ActiveLook as _;
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 use crate::pages::Place;
+use crate::pages::activity::ActivityRow;
 
 /// Activity's head and list, filling the room the look gives them. With `hides`, the page beside
 /// is squeezed or gone, and "Hide" stands in the close key's place.
-pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, hides: bool, window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[ActivityRow], hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let close = if hides {
 		Key::new(ctl("activity", "hide"), KeyKind::Flat).h(tokens.size.bar_key).px(tokens.space.key_side).child(Words::new("Hide", Role::Key, tokens.text.two).named("activity", "hide"))
@@ -39,7 +45,40 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, hides: bool
 		.child(follow)
 		.child(close.on_click(act(frame, window, Frame::close_activity)))
 		.test_support();
-	let idle = Words::new(format!("Nothing yet. What {teacher} reads and builds shows here."), Role::Ui, tokens.text.two).named("activity", "idle").wraps();
-	let list = v_flex().id(reg("activity:list")).flex_1().min_h_0().px(px(16.)).pt(px(8.)).child(idle).test_support();
-	v_flex().size_full().child(head).child(list).into_any_element()
+	let list = v_flex().id(reg("activity:list")).flex_1().min_h_0().px(px(16.)).pt(px(8.)).gap(px(12.));
+	let list = if watched.is_empty() {
+		list.child(Words::new(format!("Nothing yet. What {teacher} reads and builds shows here."), Role::Ui, tokens.text.two).named("activity", "idle").wraps())
+	} else {
+		let replied = watched.contains(&ActivityRow::Replied);
+		let newest_step = watched.iter().rposition(|row| matches!(row, ActivityRow::Step(_)));
+		list.children(watched.iter().enumerate().map(|(at, row)| self::row(frame, teacher, row, at, !replied && Some(at) == newest_step, window, cx)))
+	};
+	v_flex().size_full().child(head).child(list.test_support()).into_any_element()
+}
+
+/// One row of what the teacher did, fading in from the moment it is first drawn. A step turns while
+/// it is the newest and the reply has not come.
+fn row(frame: &Entity<Frame>, teacher: &SharedString, row: &ActivityRow, at: usize, working: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let landed = *window.use_keyed_state(ElementId::Name(format!("activity:row-{at}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
+	let shown = landed.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx);
+	let tokens = &cx.look().tokens;
+	let thing = format!("row-{at}");
+	let line = match row {
+		ActivityRow::Asked(asked) => v_flex()
+			.gap(px(2.))
+			.child(Words::new("You asked", Role::Ui, tokens.text.three).named("activity", &format!("{thing}-head")))
+			.child(Words::new(asked.clone(), Role::Body, tokens.text.one).named("activity", &thing).wraps())
+			.into_any_element(),
+		ActivityRow::Step(step) => {
+			let mark = if working { Spinner::new().color(tokens.text.three).with_size(px(12.)).into_any_element() } else { Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three).into_any_element() };
+			h_flex().gap(px(8.)).child(div().size(px(12.)).flex_none().child(mark)).child(Words::new(*step, Role::Ui, tokens.text.two).named("activity", &thing).wraps()).into_any_element()
+		}
+		ActivityRow::Replied => h_flex()
+			.gap(px(8.))
+			.child(Words::new(format!("{teacher} replied"), Role::Ui, tokens.text.one).named("activity", &thing))
+			.child(div().flex_1())
+			.child(keys::plain("activity", "read", "Read", cx).on_click(go_to(frame, Place::Ask, window)))
+			.into_any_element(),
+	};
+	div().w_full().opacity(shown).child(line).into_any_element()
 }
