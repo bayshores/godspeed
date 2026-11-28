@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, Hsla, Pixels, Rad
 use super::progress::PAGE;
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
@@ -24,6 +24,7 @@ use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::progress::{Detail, Group, Lessons, Marks, ProgressModel, ProgressPage, Row};
 use crate::records::progress::Count;
+use crate::reading::math_line;
 use crate::records::space_study::Outcome;
 
 const HEAD: f32 = 32.;
@@ -94,7 +95,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -
 	let tokens = &cx.look().tokens;
 	let thing = format!("lesson-{}", row.chat_id);
 	let title = Words::new(row.title.clone(), Role::Body, tokens.text.one).named(PAGE, &thing).cut();
-	let more = keys::own_press(keys::icon(PAGE, &format!("more-{}", row.chat_id), IconName::Ellipsis, "More", cx).size(px(ICON_KEY)).on_click(go_to(&model.frame, Place::Outside("More"), window)));
+	let more = keys::own_press(keys::icon(PAGE, &format!("more-{}", row.chat_id), IconName::Ellipsis, "More", cx).size(px(ICON_KEY)).on_click(go_to(&model.frame, Place::Outside("More".into()), window)));
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
 		.w_full()
 		.h(px(ROW))
@@ -111,7 +112,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -
 		None => key,
 	};
 	if row.unfinished {
-		return key.on_click(go_to(&model.frame, Place::Lesson, window)).into_any_element();
+		return key.on_click(go_to(&model.frame, model.lesson(), window)).into_any_element();
 	}
 	let (page, id) = (model.page.clone(), row.chat_id.clone());
 	key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_lesson(id.clone(), cx))).into_any_element()
@@ -176,8 +177,8 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 	let questions = detail.questions.iter().enumerate().map(|(at, (outcome, question))| question_row(at, *outcome, question, cx));
 	let keys = h_flex()
 		.gap(px(4.))
-		.child(keys::plain(PAGE, "detail-open", "Open lesson", cx).on_click(go_to(&model.frame, Place::Lesson, window)))
-		.child(keys::icon(PAGE, "detail-more", IconName::Ellipsis, "More", cx).size(tokens.size.key).on_click(go_to(&model.frame, Place::Outside("More"), window)));
+		.child(keys::plain(PAGE, "detail-open", "Open lesson", cx).on_click(go_to(&model.frame, model.lesson(), window)))
+		.child(keys::icon(PAGE, "detail-more", IconName::Ellipsis, "More", cx).size(tokens.size.key).on_click(go_to(&model.frame, Place::Outside("More".into()), window)));
 	let body = v_flex()
 		.w_full()
 		.gap(px(12.))
@@ -207,6 +208,6 @@ fn question_row(at: usize, outcome: Outcome, question: &SharedString, cx: &App) 
 		.items_start()
 		.gap(px(10.))
 		.child(div().pt(px(3.)).flex_none().child(Icon::new(icon).size(px(16.)).text_color(colour)))
-		.child(div().flex_1().min_w_0().child(Words::new(question.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("detail-q-{at}")).clamped(2)))
+		.child(in_role(Role::Body, tokens.text.one, cx).flex_1().min_w_0().child(math_line(SharedString::from(format!("detail-q-{at}")), question.clone()).max_lines(2)))
 		.into_any_element()
 }

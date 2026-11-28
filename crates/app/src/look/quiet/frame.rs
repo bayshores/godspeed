@@ -10,7 +10,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::sidebar::sidebar;
+use super::lesson_head::lesson_head;
+use super::sidebar::{doing_dot, sidebar};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
@@ -112,7 +113,8 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 				let date = Words::new(if narrow { short.clone() } else { long.clone() }, Role::Body, tokens.text.two).named("head", "where");
 				h_flex().flex_1().min_w_0().child(date).child(div().flex_1()).children(studied.as_ref().map(|studied| studied_days(studied, narrow, cx))).into_any_element()
 			}
-			Head::Lesson { title } | Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
+			Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
+			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};
@@ -120,7 +122,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 	let sidebar_key = narrow.then(|| keys::icon("head", "sidebar", IconName::PanelLeft, "Sidebar", cx).selected(parts.nav_out).covered(parts.nav_out).on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(true, cx))));
 	let teacher = narrow.then(|| {
 		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
-		key.child(dot(tokens.text.three)).on_click(act(&parts.frame, window, Frame::toggle_activity))
+		key.child(dot(doing_dot(&parts.doing, cx))).on_click(act(&parts.frame, window, Frame::toggle_activity))
 	});
 	h_flex()
 		.id(reg("head"))
@@ -161,7 +163,7 @@ fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mu
 		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
 	});
 	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.colour, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
-	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).on_click(go_to(frame, Place::Outside("Edit space"), window));
+	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).on_click(go_to(frame, Place::Outside("Edit space".into()), window));
 	let tone = tokens.surface.selected;
 	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
 	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);

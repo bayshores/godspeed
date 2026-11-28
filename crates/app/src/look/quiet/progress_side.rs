@@ -15,11 +15,12 @@ use crate::frame::go_to;
 use crate::kit::confidence::confidence_bars;
 use crate::kit::fact_grid::{fact_grid, overflows};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::progress::{Confidence, Facts, Needed, PathSide, ProgressModel, ProgressPage, Shown, TeacherNote};
 use crate::pages::{Place, SpacePage};
+use crate::reading::math_line;
 
 /// The space between the side column's sections.
 pub(super) const SECTIONS: f32 = 32.;
@@ -86,7 +87,7 @@ fn most_needed(model: &ProgressModel, needed: &Needed, window: &mut Window, cx: 
 	let tokens = &cx.look().tokens;
 	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Body, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.three).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
-	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat).w_full().py(px(8.)).px(px(8.)).gap(px(12.)).child(words).end(div(), div().flex_none().child(study)).on_click(go_to(&model.frame, Place::Lesson, window));
+	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat).w_full().py(px(8.)).px(px(8.)).gap(px(12.)).child(words).end(div(), div().flex_none().child(study)).on_click(go_to(&model.frame, model.lesson(), window));
 	div().id(reg("progress:needed")).w_full().child(key).test_support().into_any_element()
 }
 
@@ -99,7 +100,7 @@ fn path_section(model: &ProgressModel, path: &PathSide, window: &mut Window, cx:
 			.w_full()
 			.gap(px(8.))
 			.child(div().flex_1().min_w_0().child(Words::new(next.clone(), Role::Body, tokens.text.one).named(PAGE, "path-next").cut()))
-			.child(keys::quiet(PAGE, "path-study", "Study", cx).h(tokens.size.bar_key).on_click(go_to(&model.frame, Place::Lesson, window)))
+			.child(keys::quiet(PAGE, "path-study", "Study", cx).h(tokens.size.bar_key).on_click(go_to(&model.frame, model.lesson(), window)))
 			.into_any_element(),
 		None => Words::new(ALL_STRONG, Role::Body, tokens.text.two).named(PAGE, "path-strong").wraps().into_any_element(),
 	};
@@ -142,7 +143,8 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 		.enumerate()
 		.map(|(at, question)| {
 			let thing = format!("sure-wrong-{at}");
-			Key::new(ctl(PAGE, &thing), KeyKind::Flat).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(Words::new(question.clone(), Role::Body, cx.look().tokens.text.two).named(PAGE, &thing).cut()).on_click(go_to(&model.frame, Place::Lesson, window)).into_any_element()
+			let line = in_role(Role::Body, cx.look().tokens.text.two, cx).flex_1().min_w_0().child(math_line(SharedString::from(thing.clone()), question.clone()).max_lines(1));
+			Key::new(ctl(PAGE, &thing), KeyKind::Flat).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, model.lesson(), window)).into_any_element()
 		})
 		.collect();
 	let bars = confidence_bars(PAGE, &confidence.bars, window, cx);
@@ -163,7 +165,7 @@ fn notes(model: &ProgressModel, pages: &[SharedString], whole: bool, width: Pixe
 			.items_start()
 			.corner(tokens.radius.block)
 			.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5))
-			.on_click(go_to(&model.frame, Place::Outside("Notes"), window))
+			.on_click(go_to(&model.frame, Place::Outside("Notes".into()), window))
 			.into_any_element()
 	};
 	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, name)| page_of(at, name)).collect();

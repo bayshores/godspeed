@@ -13,7 +13,8 @@ const ROWS: usize = 3;
 /// A space whose progress was read, or the lessons with no space.
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a> {
-	/// The space's colour; none for the lessons with no space.
+	/// The space's id and colour; none for the lessons with no space.
+	pub(crate) id: Option<&'a str>,
 	pub(crate) colour: Option<usize>,
 	pub(crate) progress: &'a SpaceProgress,
 }
@@ -21,7 +22,8 @@ pub(crate) struct Source<'a> {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Unfinished<'a> {
 	pub(crate) lesson: &'a LessonRow,
-	/// Its space's colour; none with no space.
+	/// Its space's id and colour; none with no space.
+	pub(crate) space: Option<&'a str>,
 	pub(crate) colour: Option<usize>,
 	/// The lesson's problems, or its steps.
 	pub(crate) blocks: Option<Count>,
@@ -44,7 +46,7 @@ impl Unfinished<'_> {
 pub(crate) fn unfinished_across<'a>(sources: &[Source<'a>]) -> Vec<Unfinished<'a>> {
 	let mut rows: Vec<Unfinished<'a>> = sources
 		.iter()
-		.flat_map(|source| source.progress.lessons.iter().filter(|lesson| lesson.unfinished).map(|lesson| Unfinished { lesson, colour: source.colour, blocks: lesson.blocks() }))
+		.flat_map(|source| source.progress.lessons.iter().filter(|lesson| lesson.unfinished).map(|lesson| Unfinished { lesson, space: source.id, colour: source.colour, blocks: lesson.blocks() }))
 		.collect();
 	rows.sort_by(|a, b| b.lesson.updated_at.cmp(&a.lesson.updated_at));
 	rows.truncate(ROWS);
@@ -53,7 +55,8 @@ pub(crate) fn unfinished_across<'a>(sources: &[Source<'a>]) -> Vec<Unfinished<'a
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct TopicItem<'a> {
-	/// Its space's colour.
+	/// Its space's id and colour.
+	pub(crate) space: Option<&'a str>,
 	pub(crate) colour: usize,
 	pub(crate) topic: &'a WorkItem,
 }
@@ -90,7 +93,7 @@ fn status_order(status: TopicStatus) -> u8 {
 /// rest, the lowest rate first (untested counts as 0). A tie keeps the space order.
 pub(crate) fn topics_to_work_on<'a>(sources: &[Source<'a>]) -> Vec<TopicItem<'a>> {
 	let mut items: Vec<TopicItem<'a>> =
-		sources.iter().filter_map(|source| source.colour.map(|colour| (colour, source.progress))).flat_map(|(colour, progress)| work_on_next(progress).iter().map(move |topic| TopicItem { colour, topic })).collect();
+		sources.iter().filter_map(|source| source.colour.map(|colour| (source.id, colour, source.progress))).flat_map(|(space, colour, progress)| work_on_next(progress).iter().map(move |topic| TopicItem { space, colour, topic })).collect();
 	items.sort_by(|a, b| status_order(a.topic.status).cmp(&status_order(b.topic.status)).then(a.topic.rate.unwrap_or(0.).total_cmp(&b.topic.rate.unwrap_or(0.))));
 	items.truncate(ROWS);
 	items
@@ -119,7 +122,7 @@ mod tests {
 		let a = space(vec![lesson("a1", "2026-11-01", true), lesson("a2", "2026-11-05", true)], vec![]);
 		let b = space(vec![lesson("b1", "2026-11-03", true), lesson("b2", "2026-11-02", true)], vec![]);
 		let none = space(vec![lesson("n1", "2026-11-04", true)], vec![]);
-		let sources = [Source { colour: Some(1), progress: &a }, Source { colour: Some(4), progress: &b }, Source { colour: None, progress: &none }];
+		let sources = [Source { id: None, colour: Some(1), progress: &a }, Source { id: None, colour: Some(4), progress: &b }, Source { id: None, colour: None, progress: &none }];
 		let out = unfinished_across(&sources);
 		assert_eq!(out.iter().map(|row| row.lesson.chat_id.as_ref()).collect::<Vec<_>>(), ["a2", "n1", "b1"]);
 		assert_eq!(out.iter().map(|row| row.colour).collect::<Vec<_>>(), [Some(1), None, Some(4)]);
@@ -129,10 +132,10 @@ mod tests {
 	#[test]
 	fn it_skips_finished_lessons_and_gives_homework_its_problems_as_blocks() {
 		let done = space(vec![lesson("done", "2026-11-05", false)], vec![]);
-		assert!(unfinished_across(&[Source { colour: Some(1), progress: &done }]).is_empty());
+		assert!(unfinished_across(&[Source { id: None, colour: Some(1), progress: &done }]).is_empty());
 		let homework = LessonRow { kind: "homework".into(), problems: Some(Count { done: 3, total: 4 }), title: "PS4".into(), ..lesson("hw", "2026-11-05", true) };
 		let with = space(vec![homework, lesson("st", "2026-11-04", true)], vec![]);
-		let out = unfinished_across(&[Source { colour: Some(1), progress: &with }]);
+		let out = unfinished_across(&[Source { id: None, colour: Some(1), progress: &with }]);
 		assert_eq!(out.iter().map(|row| row.blocks).collect::<Vec<_>>(), [Some(Count { done: 3, total: 4 }), Some(Count { done: 1, total: 3 })]);
 		assert_eq!(out[0].label(), "Work on PS4");
 	}
@@ -141,7 +144,7 @@ mod tests {
 	fn it_puts_weak_before_shaky_before_the_rest_the_lowest_rate_first_across_spaces() {
 		let a = space(vec![], vec![item("a-shaky", TopicStatus::Shaky, Some(0.6)), item("a-weak", TopicStatus::Weak, Some(0.4)), item("a-new", TopicStatus::Untested, None)]);
 		let b = space(vec![], vec![item("b-shaky", TopicStatus::Shaky, Some(0.56)), item("b-weak", TopicStatus::Weak, Some(0.1))]);
-		let out = topics_to_work_on(&[Source { colour: Some(1), progress: &a }, Source { colour: Some(4), progress: &b }]);
+		let out = topics_to_work_on(&[Source { id: None, colour: Some(1), progress: &a }, Source { id: None, colour: Some(4), progress: &b }]);
 		assert_eq!(out.iter().map(|t| t.topic.topic_id.as_ref()).collect::<Vec<_>>(), ["b-weak", "a-weak", "b-shaky"]);
 		assert_eq!(out.iter().map(|t| t.colour).collect::<Vec<_>>(), [4, 1, 4]);
 		assert_eq!((out[0].label(), out[0].detail()), ("Study b-weak".to_owned(), "weak"));
@@ -151,7 +154,7 @@ mod tests {
 	fn an_untested_topic_counts_as_0_and_a_tie_keeps_the_space_order() {
 		let a = space(vec![], vec![item("a-new", TopicStatus::Untested, None)]);
 		let b = space(vec![], vec![item("b-new", TopicStatus::Untested, None)]);
-		let out = topics_to_work_on(&[Source { colour: Some(1), progress: &a }, Source { colour: Some(4), progress: &b }]);
+		let out = topics_to_work_on(&[Source { id: None, colour: Some(1), progress: &a }, Source { id: None, colour: Some(4), progress: &b }]);
 		assert_eq!(out.iter().map(|t| t.topic.topic_id.as_ref()).collect::<Vec<_>>(), ["a-new", "b-new"]);
 		assert_eq!(out[0].detail(), "not tested");
 	}
@@ -161,6 +164,6 @@ mod tests {
 		let mut progress = space(vec![], vec![item("whole", TopicStatus::Weak, None)]);
 		let deadline = DeadlineProgress { id: "d".into(), date: String::new(), days_until: 2, done: false, has_files: true, topics: vec![], ready: None, problems: None, continue_study: None, continue_next: None, continue_in: None, study_ended_today: false, work_on_next: vec![item("ahead", TopicStatus::Shaky, None)] };
 		progress.deadlines.push(deadline);
-		assert_eq!(topics_to_work_on(&[Source { colour: Some(1), progress: &progress }])[0].topic.topic_id.as_ref(), "ahead");
+		assert_eq!(topics_to_work_on(&[Source { id: None, colour: Some(1), progress: &progress }])[0].topic.topic_id.as_ref(), "ahead");
 	}
 }

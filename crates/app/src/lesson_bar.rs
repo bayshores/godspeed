@@ -1,13 +1,10 @@
-//! The lesson's bar: a word for each installed plugin that shows in lessons, and a key for the
-//! lesson's demo. Each opens its page in a browser window of its own; a second click closes it.
+//! The lesson's plugins and its demo, from the open sample's services: the installed plugins that
+//! show in lessons, whose words the lesson's head draws, and the lesson's demo, which the
+//! self-test opens. Each opens its page in a browser window of its own; a second open closes it.
 
 use std::sync::Arc;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::{Selectable as _, h_flex};
-use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Task, Window};
+use gpui_kit::{Context, Entity, Task};
 use gs_json::{Json, json};
 
 use crate::browser::{DemoSession, PluginSession};
@@ -43,6 +40,11 @@ impl LessonBar {
 	/// The installed lesson plugins, once read.
 	pub(crate) fn plugins(&self) -> Option<&Result<Vec<Json>, String>> {
 		self.plugins.as_ref()
+	}
+
+	/// The plugin whose window is open, by its place in the list.
+	pub(crate) fn open_plugin(&self) -> Option<usize> {
+		self.plugin.as_ref().map(|(at, _)| *at)
 	}
 
 	/// Why the last window could not be opened.
@@ -102,21 +104,3 @@ impl LessonBar {
 fn in_lessons(listed: &Json) -> Vec<Json> {
 	listed.items().iter().filter(|view| view["enabled"].as_bool() == Some(true) && view["manifest"]["lesson"].as_obj().is_some()).cloned().collect()
 }
-
-impl Render for LessonBar {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let open = self.plugin.as_ref().map(|(at, _)| *at);
-		let words = self.plugins.as_ref().and_then(|plugins| plugins.as_ref().ok()).into_iter().flatten().enumerate().map(|(at, view)| {
-			let label = view["manifest"]["lesson"]["label"].str_or_empty().to_owned();
-			Button::new(("plugin", at)).label(label).ghost().selected(open == Some(at)).on_click(cx.listener(move |bar, _, _, cx| {
-				bar.toggle_plugin(at, true, cx);
-			}))
-		});
-		let demo = Button::new("demo").label(DEMO_TITLE).ghost().selected(self.demo.is_some()).on_click(cx.listener(|bar, _, _, cx| {
-			bar.toggle_demo(true, cx);
-		}));
-		let unread = self.plugins.as_ref().and_then(|plugins| plugins.as_ref().err()).map(|why| format!("The plugins could not be read: {why}"));
-		h_flex().gap_1().children(words).child(demo).children(unread.or_else(|| self.failed.clone()).map(Label::new))
-	}
-}
-

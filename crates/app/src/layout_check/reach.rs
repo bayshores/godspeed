@@ -19,19 +19,19 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
 		(vec![ctl("nav", "ask")], Place::Ask),
-		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::Lesson),
+		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::Lesson(Some("spc_prob".into()))),
 		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
 		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
 		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
 		(vec![ctl("head", "tab-graph")], space("spc_span", SpacePage::Graph)),
 		(vec![ctl("head", "tab-progress")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "edit-space")], Place::Outside("Edit space")),
-		(vec![ctl("nav", "add-space")], Place::Outside("New space")),
-		(vec![ctl("nav", "search")], Place::Outside("Search")),
+		(vec![ctl("head", "edit-space")], Place::Outside("Edit space".into())),
+		(vec![ctl("nav", "add-space")], Place::Outside("New space".into())),
+		(vec![ctl("nav", "search")], Place::Outside("Search".into())),
 		(vec![ctl("nav", "home"), ctl("home", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
 	];
 	for (thing, name) in [("settings", "Settings"), ("search-lessons", "Search lessons"), ("keyboard-shortcuts", "Keyboard shortcuts"), ("release-notes", "Release notes"), ("report-a-bug", "Report a bug")] {
-		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], Place::Outside(name)));
+		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], Place::Outside(name.into())));
 	}
 	steps
 }

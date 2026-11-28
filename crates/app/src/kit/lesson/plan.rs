@@ -1,0 +1,89 @@
+//! The lesson's plan, under the head. Folded, one short segment per step (done, the current one in
+//! the space's colour, still to come) and the current step's name; a click unfolds every step as a
+//! cell with its number, name and bar. A step marked done lights: its row fills, stays lit for two
+//! seconds, then goes out.
+
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, Window, div, px};
+
+use crate::kit::ctl;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::motion::Travel;
+use crate::motion::glide::glide;
+use crate::motion::moment::Moment;
+use crate::pages::lesson::LessonPage;
+use crate::trial::recorded::PLAN;
+
+/// Where the plan is: steps done, the current one, the one lit and since when.
+#[derive(Clone, Copy)]
+pub(crate) struct PlanAt {
+	pub(crate) done: usize,
+	pub(crate) current: Option<usize>,
+	pub(crate) lit: Option<(usize, Moment)>,
+	pub(crate) open: bool,
+}
+
+/// How lit the step marked done last is, 0 to 1: in, held, then out.
+fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Option<(usize, f32)> {
+	let (step, moment) = lit?;
+	let moves = cx.look().moves.lesson;
+	let into = moment.at(moves.lit_in, Duration::ZERO, Travel::Tone, window, cx);
+	let out = moment.at(moves.lit_out, moves.lit_in.length + moves.lit_held, Travel::Tone, window, cx);
+	let share = into * (1. - out);
+	(share > 0.).then_some((step, share))
+}
+
+/// The plan's row, folded or open, in `colour` for the current step.
+pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, colour: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+	let lit = lit_share(at.lit, window, cx);
+	let tokens = &cx.look().tokens;
+	let tone = |step: usize| {
+		if step < at.done {
+			tokens.text.three
+		} else if Some(step) == at.current {
+			colour
+		} else {
+			tokens.surface.track
+		}
+	};
+	let content = if at.open {
+		let cells = PLAN.iter().enumerate().map(|(step, name)| {
+			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
+			let check = (step < at.done).then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three));
+			let head = h_flex().gap(px(6.)).child(Words::new((step + 1).to_string(), Role::Ui, tokens.text.three).named("lesson", &format!("plan-{step}-number"))).children(check);
+			v_flex()
+				.min_w(px(150.))
+				.max_w(px(260.))
+				.flex_1()
+				.p(px(8.))
+				.gap(px(6.))
+				.rounded(tokens.radius.row)
+				.bg(fill)
+				.child(head)
+				.child(Words::new(*name, Role::Body, tokens.text.one).named("lesson", &format!("plan-{step}")).wraps())
+				.child(div().h(px(4.)).w_full().rounded(px(2.)).bg(tone(step)))
+		});
+		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
+	} else {
+		let segments = PLAN.iter().enumerate().map(|(step, name)| {
+			let tip = (*name).to_owned();
+			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(4.)).rounded(px(2.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		});
+		// With every step done, the last one keeps its name in the row.
+		let name = at.current.or(at.done.checked_sub(1)).and_then(|step| PLAN.get(step)).map(|name| Words::new(*name, Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
+		h_flex().min_w_0().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(segments)).children(name).into_any_element()
+	};
+	// Folded, the whole row lights, since its one name is the current step's.
+	let fill = lit.filter(|_| !at.open).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
+	let page = page.clone();
+	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content);
+	let key = Key::new(ctl("lesson", "plan"), KeyKind::Flat).w_full().min_w_0().child(lit_row).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_plan));
+	glide("lesson:plan", key, window, cx)
+}

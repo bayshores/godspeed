@@ -164,7 +164,7 @@ fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.turn_to(id.clone(), cx)))
 	});
 	let done = keys::quiet(PAGE, "now-done", "Mark done", cx).on_click(tick(&model.page, &deadline.id, true));
-	let main = deadline.words.key.map(|key| keys::main(PAGE, "now-main", key.words(), cx).on_click(go_to(&model.frame, Place::Lesson, window)));
+	let main = deadline.words.key.map(|key| keys::main(PAGE, "now-main", key.words(), cx).on_click(go_to(&model.frame, model.lesson(), window)));
 	h_flex().w_full().gap(px(4.)).children(next).child(div().flex_1()).child(done).children(main)
 }
 
@@ -208,5 +208,5 @@ pub(super) fn ask_path(model: &ProgressModel, asked: &'static str, thing: &str, 
 
 /// "Study", the main key: the trial's one recorded lesson.
 fn study(model: &ProgressModel, window: &Window, cx: &App) -> Key {
-	keys::main(PAGE, "now-main", "Study", cx).on_click(go_to(&model.frame, Place::Lesson, window))
+	keys::main(PAGE, "now-main", "Study", cx).on_click(go_to(&model.frame, model.lesson(), window))
 }

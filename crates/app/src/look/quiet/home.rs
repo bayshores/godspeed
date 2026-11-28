@@ -123,7 +123,7 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
 		.child(div().flex_1().min_w_0().flex().child(label))
 		.child(detail)
-		.on_click(go_to(frame, Place::Lesson, window))
+		.on_click(go_to(frame, Place::Lesson(starter.space.clone()), window))
 		.into_any_element()
 }
 

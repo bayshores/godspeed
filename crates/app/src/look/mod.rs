@@ -64,7 +64,7 @@ mod tests {
 	fn probe(face: &'static str) -> Picture {
 		const PARAGRAPH: &str = "A test for a disease is right most of the time, and few people have the disease. Bayes' rule turns what we know into what we want, and the answer is often far smaller than it feels.";
 		let mut cx = headless::context();
-		let (window, _) = headless::open(&mut cx, size(px(640.), px(200.)), |_, cx| cx.new(|cx| Probe { face, text: cx.new(|cx| TeacherText::new(PARAGRAPH, cx)) }));
+		let (window, _) = headless::open(&mut cx, size(px(640.), px(200.)), |_, cx| cx.new(|cx| Probe { face, text: cx.new(|cx| TeacherText::new(PARAGRAPH, None, cx)) }));
 		for _ in 0..2 {
 			cx.run_until_parked();
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();

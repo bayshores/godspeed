@@ -5,8 +5,10 @@ use gpui_kit::{AnyElement, Entity, Pixels, SharedString, Size, px};
 
 use crate::derive::studied::Studied;
 use crate::frame::Frame;
+use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::activity::{ActivityRow, ActivityState, Doing};
+use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
@@ -62,7 +64,9 @@ pub(crate) enum Head {
 	Home { long: SharedString, short: SharedString, studied: Option<Studied> },
 	/// A space's pages: its square and name, and a tab for each page.
 	Space { space: Space, page: SpacePage },
-	Lesson { title: SharedString },
+	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
+	/// that show in lessons where the open sample's services list them.
+	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }
@@ -79,8 +83,9 @@ pub(crate) struct FrameParts {
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
-	/// The teacher's name, for its key and Activity.
+	/// The teacher's name, for its key and Activity, and what it is doing.
 	pub(crate) teacher: SharedString,
+	pub(crate) doing: Doing,
 	pub(crate) activity: ActivityState,
 	/// When Activity last opened or closed; none if it never has.
 	pub(crate) activity_changed: Option<Moment>,

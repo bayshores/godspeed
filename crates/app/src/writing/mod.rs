@@ -2,4 +2,4 @@
 
 mod writing_box;
 
-pub(crate) use writing_box::WritingBox;
+pub(crate) use writing_box::{BoxEvent, WritingBox};

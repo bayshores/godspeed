@@ -9,7 +9,7 @@ use gpui_kit::component::text::{
 	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div};
 
 use crate::math::{Formula, Laid, Placement, lay_out};
 
@@ -33,6 +33,12 @@ impl MathTally {
 /// `view` with its math drawn, and what became of each formula noted in `tally`.
 pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>) -> TextView {
 	view.plugin(InlineMath(tally.clone())).plugin(DisplayMath(tally.clone()))
+}
+
+/// A short text with its math drawn, parsed where it is drawn: a question, an answer in the
+/// record, a question on Progress.
+pub(crate) fn math_line(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
+	with_math(TextView::markdown(id, text), &Arc::default())
 }
 
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its

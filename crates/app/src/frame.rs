@@ -8,14 +8,14 @@ use std::time::Duration;
 use gpui_kit::base::apply_system_reduce_motion;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Task, Window, container_query, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Task, Window, container_query, div};
 use gs_base::clock;
 
 use crate::derive::home::date_words;
+use crate::derive::lesson::{Cause, wait_sentence};
 use crate::derive::time_left::next_wake;
 use crate::kit::not_in_trial;
 use crate::lesson_bar::LessonBar;
-use crate::lesson_screen::LessonScreen;
 use crate::look::compose::{FrameParts, Head, Room};
 use crate::look::{ActiveLook as _, quiet};
 use crate::motion::moment::Moment;
@@ -23,6 +23,7 @@ use crate::motion::swap::Swap;
 use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::home::{HomeModel, HomePage, studied_of};
+use crate::pages::lesson::{LessonModel, LessonPage};
 use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::records::Read;
 use crate::records::feed::Feed;
@@ -30,6 +31,7 @@ use crate::records::feed::Feed;
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
 use crate::trial;
+use crate::trial::recorded::TITLE;
 use crate::trial::samples::{Sample, SampleKind};
 
 pub(crate) struct Frame {
@@ -47,13 +49,14 @@ pub(crate) struct Frame {
 	activity_changed: Option<Moment>,
 	/// The navigation is slid in over a narrow page.
 	nav_out: bool,
-	/// What the scripted teacher did since the last stay-and-watch key, as Activity lists it.
+	/// What the scripted teacher did since the last stay-and-watch key or lesson turn, as Activity
+	/// lists it.
 	watched: Vec<ActivityRow>,
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
-	lesson: Entity<LessonScreen>,
+	lesson: Entity<LessonPage>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
@@ -67,22 +70,19 @@ impl Frame {
 	pub(crate) fn new(samples: [Sample; 3], window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let [first, ..] = &samples;
 		let (open, app) = (first.kind, first.app.clone());
-		let lesson = cx.new(|cx| LessonScreen::new(window, cx));
-		let topic = lesson.read(cx).topic();
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
-		let bar = cx.new(|cx| LessonBar::new(app, topic, cx));
-		Frame::holding(samples.into(), open, feed, (lesson, Some(bar)), window, cx)
+		let bar = cx.new(|cx| LessonBar::new(app, TITLE, cx));
+		Frame::holding(samples.into(), open, feed, Some(bar), window, cx)
 	}
 
 	/// A frame that draws `data` and reads nothing.
 	#[cfg(test)]
 	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let lesson = cx.new(|cx| LessonScreen::new(window, cx));
 		let feed = cx.new(|_| Feed::fixed(data));
-		Frame::holding(Vec::new(), SampleKind::YourData, feed, (lesson, None), window, cx)
+		Frame::holding(Vec::new(), SampleKind::YourData, feed, None, window, cx)
 	}
 
-	fn holding(samples: Vec<Sample>, open: SampleKind, feed: Entity<Feed>, (lesson, bar): (Entity<LessonScreen>, Option<Entity<LessonBar>>), window: &mut Window, cx: &mut Context<Self>) -> Self {
+	fn holding(samples: Vec<Sample>, open: SampleKind, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let _feed = Frame::watch(&feed, cx);
 		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
 		// turning it on in System Settings counts on return.
@@ -93,7 +93,8 @@ impl Frame {
 		let (activity, activity_changed, nav_out) = (ActivityState::default(), None, false);
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
-		let progress = cx.new(|_| ProgressPage::new(this));
+		let progress = cx.new(|_| ProgressPage::new(this.clone()));
+		let lesson = cx.new(|cx| LessonPage::new(this, window, cx));
 		let mut frame = Frame {
 			samples,
 			open,
@@ -155,12 +156,16 @@ impl Frame {
 		&self.feed
 	}
 
-	pub(crate) fn lesson(&self) -> &Entity<LessonScreen> {
+	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
 	}
 
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
 		self.bar.as_ref()
+	}
+
+	pub(crate) fn last_space(&self) -> Option<&SharedString> {
+		self.last_space.as_ref()
 	}
 
 	#[cfg(test)]
@@ -175,25 +180,52 @@ impl Frame {
 
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
 	/// in: the self-test's and the tests'.
-	pub(crate) fn open_at(&mut self, place: Place) {
+	pub(crate) fn open_at(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.arrive(&place, cx);
 		self.place = Swap::new(place);
+	}
+
+	/// What a page needs as it is reached: a space's page its space, Home its field's keys, and
+	/// the lesson its start, which Activity then lists.
+	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
+		match place {
+			Place::Space { id, .. } => {
+				self.last_space = Some(id.clone());
+				self.progress.update(cx, |progress, _| progress.open(id));
+			}
+			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
+			Place::Lesson(space) => {
+				self.lesson.update(cx, |lesson, cx| lesson.open(space.clone(), cx));
+				self.lesson_work(None, Vec::new(), cx);
+			}
+			Place::Ask | Place::Outside(_) => {}
+		}
 	}
 
 	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
 	/// slid in over a narrow page slides away.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.nav_out = false;
-		match &place {
-			Place::Space { id, .. } => {
-				self.last_space = Some(id.clone());
-				self.progress.update(cx, |progress, _| progress.open(id));
-			}
-			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
-			Place::Ask | Place::Lesson | Place::Outside(_) => {}
-		}
+		self.arrive(&place, cx);
 		if place != *self.place.shown() {
 			self.place.swap_to(place, cx);
 		}
+		cx.notify();
+	}
+
+	/// A topic typed on Home: the recorded lesson opens in `space` at its first moment.
+	pub(crate) fn study_topic(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+		self.go(Place::Lesson(space), cx);
+		self.lesson.update(cx, LessonPage::begin);
+	}
+
+	/// The lesson's teacher turn, as Activity lists it: while the teacher works, why, then each
+	/// step; once it is done, its steps. A stay-and-watch timeline still playing stops.
+	pub(crate) fn lesson_work(&mut self, cause: Option<Cause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
+		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
+		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause).into()));
+		self.watched = working.into_iter().chain(steps.into_iter().map(ActivityRow::Step)).collect();
+		self._watching = Task::ready(());
 		cx.notify();
 	}
 
@@ -256,10 +288,9 @@ impl Frame {
 		if let Some(bar) = &self.bar {
 			bar.update(cx, LessonBar::close_windows);
 		}
-		let topic = self.lesson.read(cx).topic();
 		self.feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		self._feed = Frame::watch(&self.feed, cx);
-		self.bar = Some(cx.new(|cx| LessonBar::new(app, topic, cx)));
+		self.bar = Some(cx.new(|cx| LessonBar::new(app, TITLE, cx)));
 		self.open = kind;
 		cx.notify();
 	}
@@ -276,8 +307,8 @@ impl Frame {
 				// The spaces are being read again, after a sample switch.
 				None => Head::Named { title: page.name().into() },
 			},
-			Place::Lesson => Head::Lesson { title: self.lesson.read(cx).topic().into() },
-			Place::Outside(name) => Head::Named { title: (*name).into() },
+			Place::Lesson(space) => Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space.as_ref()).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() },
+			Place::Outside(name) => Head::Named { title: name.clone() },
 		}
 	}
 
@@ -289,9 +320,9 @@ impl Frame {
 				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, entities, self.last_space.as_ref(), cx));
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
 			}
-			Place::Lesson => {
-				let bar = self.bar.clone().map(|bar| div().px(px(16.)).pt(px(8.)).child(bar));
-				v_flex().size_full().font_family(cx.look().tokens.fonts.reading).children(bar).child(div().flex_1().min_h_0().child(self.lesson.clone())).into_any_element()
+			Place::Lesson(space) => {
+				let model = Rc::new(LessonModel::new(self.feed.read(cx).data(), space.as_ref(), self.lesson.clone(), self.activity.is_open()));
+				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
@@ -329,7 +360,8 @@ impl Render for Frame {
 		let teacher = self.feed.read(cx).data().teacher.ready().cloned().unwrap_or_default();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
-		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, activity, activity_changed, watched, nav_out };
+		let doing = self.lesson.read(cx).doing();
+		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
 		let composed = quiet::frame(parts, window, cx);
 		v_flex().size_full().child(div().flex_1().min_h_0().child(composed)).child(trial::bar::bar(&frame, open, window))
 	}

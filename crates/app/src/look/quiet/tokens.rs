@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::{FontWeight, px};
 
-use crate::look::moves::{ActivityMoves, Curve, DoneMoves, Hover, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
+use crate::look::moves::{ActivityMoves, Curve, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
 use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
@@ -25,7 +25,7 @@ pub(crate) fn tokens() -> Tokens {
 			hover: hex(0x171717),
 		},
 		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393), four: hex(0x606060), on_main: hex(0x050505), main_mark: hex(0x6b6b6b) },
-		status: Status { right: hex(0x76cf8a), wrong: hex(0xec7b74), soon: hex(0xf2b966), ramp: [hex(0xec7b74), hex(0xee9a6c), hex(0xf2b966), hex(0xb9c97a), hex(0x76cf8a)] },
+		status: Status { right: hex(0x76cf8a), wrong: hex(0xec7b74), soon: hex(0xf2b966), ramp: [hex(0xec7b74), hex(0xee9a6c), hex(0xf2b966), hex(0xb9c97a), hex(0x76cf8a)], right_wash: hex(0x17321e), wrong_wash: hex(0x3e1e1c) },
 		spaces: space_fills([0x7db1dd, 0xcd97c0, 0x84ba8f, 0xdb968e, 0xbeaa6b, 0x64bcbb, 0xa6b274, 0xd59d77]),
 		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon" },
 		type_: TypeScale {
@@ -39,6 +39,9 @@ pub(crate) fn tokens() -> Tokens {
 			note: TypeRole { size: px(16.), line: px(24.), weight: FontWeight::NORMAL },
 			mark: TypeRole { size: px(44.), line: px(48.), weight: FontWeight::SEMIBOLD },
 			mark_narrow: TypeRole { size: px(36.), line: px(40.), weight: FontWeight::SEMIBOLD },
+			reading: TypeRole { size: px(17.), line: px(28.), weight: FontWeight::NORMAL },
+			question: TypeRole { size: px(19.), line: px(28.), weight: FontWeight::MEDIUM },
+			talk: TypeRole { size: px(16.), line: px(24.), weight: FontWeight::NORMAL },
 		},
 		space: Spacing {
 			inset: ByWidth { narrow: px(6.), medium: px(8.), wide: px(8.), very_wide: px(8.) },
@@ -108,5 +111,15 @@ pub(crate) fn moves() -> Moves {
 		nudge: Duration::from_millis(400),
 		arrive: Move::ms(120, out),
 		turn: Move::ms(160, across),
+		lesson: LessonMoves {
+			wait: Move::ms(180, out),
+			rise: px(8.),
+			sentence: Move::ms(120, leave),
+			verdict: Move::ms(160, out),
+			lit_in: Move::ms(160, out),
+			lit_held: Duration::from_secs(2),
+			lit_out: Move::ms(1000, leave),
+			turn: Move::ms(160, out),
+		},
 	}
 }

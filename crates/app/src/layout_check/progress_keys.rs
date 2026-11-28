@@ -53,19 +53,20 @@ fn lands(data: Data, space: &str, keys: &[(&str, Place)]) {
 #[test]
 fn every_key_of_the_full_page_goes_where_it_says() {
 	let space = |page| Place::Space { id: FULL.into(), page };
+	let lesson = Place::Lesson(Some(FULL.into()));
 	lands(
 		progress_full,
 		FULL,
 		&[
 			("now-open-dl_mid", space(SpacePage::Deadlines)),
-			("now-main", Place::Lesson),
+			("now-main", lesson.clone()),
 			("study-new", Place::Home),
 			("fact-0", space(SpacePage::Graph)),
-			("needed", Place::Lesson),
-			("path-study", Place::Lesson),
-			("sure-wrong-0", Place::Lesson),
-			("note-page-0", Place::Outside("Notes")),
-			("lesson-chat_trees", Place::Lesson),
+			("needed", lesson.clone()),
+			("path-study", lesson.clone()),
+			("sure-wrong-0", lesson.clone()),
+			("note-page-0", Place::Outside("Notes".into())),
+			("lesson-chat_trees", lesson.clone()),
 		],
 	);
 }
@@ -73,10 +74,10 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 #[test]
 fn the_sparse_pages_keys_go_where_they_say() {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
-	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", Place::Lesson), ("fact-0", space(SPARSE, SpacePage::Graph))]);
+	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", Place::Lesson(Some(SPARSE.into()))), ("fact-0", space(SPARSE, SpacePage::Graph))]);
 	lands(no_topics, SPARSE, &[("now-main", space(SPARSE, SpacePage::Deadlines))]);
 	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Home)]);
-	lands(views::no_deadlines, ON_A_PATH, &[("now-main", Place::Lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
+	lands(views::no_deadlines, ON_A_PATH, &[("now-main", Place::Lesson(Some(ON_A_PATH.into()))), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
 }
 
 /// The keys that ask the teacher open Activity, where the scripted teacher's rows land.
@@ -145,7 +146,7 @@ fn groups_fold_show_all_and_a_finished_lesson_opens_its_detail() {
 	assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
 	press(&mut cx, window, "lesson-chat_c");
 	press(&mut cx, window, "detail-open");
-	assert_eq!(place(&mut cx, &frame), Place::Lesson, "Open lesson did not open the lesson");
+	assert!(matches!(place(&mut cx, &frame), Place::Lesson(Some(_))), "Open lesson did not open the lesson in its space");
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn a_rows_more_key_shows_under_the_pointer() {
 	})
 	.unwrap();
 	press(&mut cx, window, "more-chat_a");
-	assert_eq!(place(&mut cx, &frame), Place::Outside("More"));
+	assert_eq!(place(&mut cx, &frame), Place::Outside("More".into()));
 }
 
 /// The notes' "All" grows the row into a grid; the path's "Show all" shows every topic.

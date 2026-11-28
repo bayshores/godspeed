@@ -1,17 +1,47 @@
-//! The teacher's text: GPUI Kit's Markdown view with the math drawn, fenced code in color,
-//! numbered source marks that open their source, one selection across all of it, and find.
+//! The teacher's text: GPUI Kit's Markdown view with the math drawn, fenced code in colour,
+//! numbered source marks, one selection across it, and find. Each passage of a lesson is one,
+//! drawn at its full height in the lesson's scrolling column, which find scrolls through the
+//! reveal handler. A streamed reply grows by pieces, each fading in.
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
+use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Subscription, Task, Window, div, yellow};
+use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, Subscription, Task, Window, div};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::cite::{Source, SourceMarks, number_marks};
 use super::find::places;
 use super::math_nodes::{MathTally, with_math};
+use crate::look::ActiveLook as _;
+
+/// How long a streamed piece takes to reach its full colour.
+const STREAM_FADE: Duration = Duration::from_millis(140);
+
+/// Scrolls the column the text sits in until a found place shows.
+pub(crate) type Reveal = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// Scrolls `column` until a line shows, with a line's room beside it.
+pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
+	Rc::new(move |line, window, _| {
+		let (view, mut offset) = (column.bounds(), column.offset());
+		let room = line.size.height;
+		if line.top() < view.top() {
+			offset.y += view.top() - line.top() + room;
+		} else if line.bottom() > view.bottom() {
+			offset.y -= line.bottom() - view.bottom() + room;
+		}
+		offset.y = offset.y.clamp(-column.max_offset().y, Pixels::ZERO);
+		column.set_offset(offset);
+		window.refresh();
+	})
+}
+
+/// A source mark was clicked: its source as it reads in a line.
+pub(crate) struct SourceOpened(pub(crate) String);
 
 pub(crate) struct TeacherText {
 	state: Entity<TextViewState>,
@@ -21,16 +51,16 @@ pub(crate) struct TeacherText {
 	sources: Vec<Source>,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
-	opened: Option<usize>,
 	found: Vec<Range<usize>>,
-	/// Which of `found` the view was last scrolled to.
-	current: usize,
+	reveal: Option<Reveal>,
 	_opening: Task<()>,
 	_changes: Subscription,
 }
 
+impl EventEmitter<SourceOpened> for TeacherText {}
+
 impl TeacherText {
-	pub(crate) fn new(text: &str, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
 		let (shown, sources) = number_marks(text);
 		let state = cx.new(|cx| TextViewState::markdown(&shown, cx));
 		let (opened, mut clicks) = unbounded_channel();
@@ -43,30 +73,20 @@ impl TeacherText {
 		});
 		// A parse that lands changes what the counts and find see.
 		let _changes = cx.observe(&state, |_, _, cx| cx.notify());
-		Self {
-			state,
-			shown,
-			math: Arc::default(),
-			sources,
-			marks: opened,
-			opened: None,
-			found: Vec::new(),
-			current: 0,
-			_opening,
-			_changes,
-		}
+		Self { state, shown, math: Arc::default(), sources, marks: opened, found: Vec::new(), reveal, _opening, _changes }
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
-		self.opened = Some(number);
-		cx.notify();
+		// The teacher's text can hold a tag written by hand, with any number in it.
+		if let Some(source) = number.checked_sub(1).and_then(|at| self.sources.get(at)) {
+			cx.emit(SourceOpened(source.label()));
+		}
 	}
 
-	/// The source whose mark was clicked last, with its number.
-	pub(crate) fn opened_source(&self) -> Option<(usize, &Source)> {
-		let number = self.opened?;
-		// The teacher's text can hold a tag written by hand, with any number in it.
-		Some((number, self.sources.get(number.checked_sub(1)?)?))
+	/// A streamed piece of a reply, at the text's end.
+	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
+		self.shown.push_str(piece);
+		self.state.update(cx, |state, cx| state.push_str(piece, cx));
 	}
 
 	/// Once the whole text is parsed with its math: how many formulas it holds, or how many of them
@@ -81,36 +101,22 @@ impl TeacherText {
 		Some(if failed == 0 { Ok(formulas) } else { Err(format!("{failed} of {formulas} formulas could not be laid out")) })
 	}
 
-	/// Marks every place `word` shows and scrolls to the first.
-	pub(crate) fn find(&mut self, word: &str, cx: &mut Context<Self>) {
+	/// Marks every place `word` shows, faintly, and says how many there are.
+	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) -> usize {
 		let text = self.state.read(cx).rendered_text();
 		self.found = places(text.as_str(), word);
-		self.current = 0;
-		self.show_found(cx);
+		self.show(None, cx);
+		self.found.len()
 	}
 
-	/// Scrolls to the next place found, after the last one back to the first.
-	pub(crate) fn find_next(&mut self, cx: &mut Context<Self>) {
-		if !self.found.is_empty() {
-			self.current = (self.current + 1) % self.found.len();
-			self.show_found(cx);
-		}
-	}
-
-	/// Which place found the view shows, counting from 1, and how many there are.
-	pub(crate) fn found(&self) -> (usize, usize) {
-		(if self.found.is_empty() { 0 } else { self.current + 1 }, self.found.len())
-	}
-
-	fn show_found(&mut self, cx: &mut Context<Self>) {
-		let (found, current) = (self.found.clone(), self.current);
+	/// Marks the place `at` of those found strongly and scrolls to it; none marks them all faintly.
+	pub(crate) fn show(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+		let found = self.found.clone();
+		let tone = cx.look().tokens.status.soon;
 		let shown = self.state.update(cx, |state, cx| {
-			let highlights = found.iter().enumerate().map(|(at, range)| {
-				let strength = if at == current { 0.7 } else { 0.3 };
-				RangeHighlight::new(range.clone(), yellow().opacity(strength))
-			});
+			let highlights = found.iter().enumerate().map(|(place, range)| RangeHighlight::new(range.clone(), tone.opacity(if Some(place) == at { 0.6 } else { 0.25 })));
 			state.set_range_highlights(highlights, cx)?;
-			match found.get(current) {
+			match at.and_then(|at| found.get(at)) {
 				Some(range) => state.reveal_range(range.clone(), cx),
 				None => Ok(()),
 			}
@@ -124,9 +130,13 @@ impl TeacherText {
 
 impl Render for TeacherText {
 	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-		let view = with_math(TextView::new(&self.state).selectable(true).scrollable(true), &self.math);
-		// A view that scrolls itself needs a box of fixed height to scroll in.
-		div().size_full().child(view.plugin(SourceMarks(self.marks.clone())))
+		let view = with_math(TextView::new(&self.state).selectable(true).motion(TextViewMotion::default().with_stream_fade(STREAM_FADE)), &self.math);
+		let view = view.plugin(SourceMarks(self.marks.clone()));
+		let view = match self.reveal.clone() {
+			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
+			None => view,
+		};
+		div().w_full().child(view)
 	}
 }
 
@@ -140,11 +150,29 @@ mod tests {
 	use super::*;
 	use crate::headless;
 
-	fn open(cx: &mut HeadlessAppContext, text: &str, height: f32) -> (AnyWindowHandle, Entity<TeacherText>) {
+	/// The text in a scrolling column, as the lesson draws a passage.
+	struct Column {
+		scroll: ScrollHandle,
+		text: Entity<TeacherText>,
+	}
+
+	impl Render for Column {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			div().id("column").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(self.text.clone())
+		}
+	}
+
+	fn open(cx: &mut HeadlessAppContext, text: &str, height: f32) -> (AnyWindowHandle, Entity<TeacherText>, ScrollHandle) {
 		let text = text.to_owned();
-		let (window, teacher) = headless::open(cx, size(px(720.), px(height)), move |_, cx| cx.new(|cx| TeacherText::new(&text, cx)));
+		let scroll = ScrollHandle::new();
+		let column = scroll.clone();
+		let (window, view) = headless::open(cx, size(px(720.), px(height)), move |_, cx| {
+			let text = cx.new(|cx| TeacherText::new(&text, Some(reveal_in(column.clone())), cx));
+			cx.new(|_| Column { scroll: column, text })
+		});
 		settle(cx, window);
-		(window, teacher)
+		let text = cx.update(|cx| view.read(cx).text.clone());
+		(window, text, scroll)
 	}
 
 	/// Runs the parses and draws, twice: the first frame is where the view hands the math to the
@@ -156,10 +184,10 @@ mod tests {
 		}
 	}
 
-	/// About 4,000 words: fifty paragraphs with a formula each, and a code block after every tenth.
-	fn long_reply() -> String {
+	/// `paragraphs` paragraphs of seven sentences, a formula each, and a code block after every tenth.
+	fn reply(paragraphs: usize) -> String {
 		let mut reply = String::new();
-		for paragraph in 0..50 {
+		for paragraph in 0..paragraphs {
 			for sentence in 0..7 {
 				reply.push_str(&format!("Sentence {sentence} of paragraph {paragraph} adds some more words about the sum. "));
 			}
@@ -176,21 +204,19 @@ mod tests {
 		times[times.len() / 2]
 	}
 
+	/// A reply as long as a long lesson step, about 900 words, streamed in the script's 40 pieces.
 	#[test]
-	fn a_long_reply_streamed_in_chunks_keeps_what_it_showed_and_each_frame_stays_short() {
+	fn a_reply_streamed_in_pieces_keeps_what_it_showed_and_each_frame_stays_short() {
 		let mut cx = headless::context();
-		let (window, teacher) = open(&mut cx, "", 900.);
-		let reply = long_reply();
-		let words = reply.split_whitespace().count();
-		let chunks: Vec<&str> = reply.as_bytes().chunks(reply.len().div_ceil(250)).map(|bytes| std::str::from_utf8(bytes).unwrap()).collect();
+		let (window, teacher, _) = open(&mut cx, "", 900.);
+		let reply = reply(12);
+		let pieces: Vec<&str> = reply.as_bytes().chunks(reply.len().div_ceil(40)).map(|bytes| std::str::from_utf8(bytes).unwrap()).collect();
 		let state = cx.update(|cx| teacher.read(cx).state.clone());
-		let (mut parses, mut frames) = (Vec::new(), Vec::new());
+		let mut frames = Vec::new();
 		let mut shown = String::new();
-		for chunk in &chunks {
-			let start = Instant::now();
-			cx.update(|cx| state.update(cx, |state, cx| state.push_str(chunk, cx)));
+		for piece in &pieces {
+			cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
 			cx.run_until_parked();
-			parses.push(start.elapsed());
 			let start = Instant::now();
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 			frames.push(start.elapsed());
@@ -201,27 +227,22 @@ mod tests {
 			assert!(now.starts_with(settled), "the text above the last line changed after {} bytes", settled.len());
 			shown = now;
 		}
-		let near = |at: usize| (median(&mut frames[at - 5..at + 5].to_vec()), median(&mut parses[at - 5..at + 5].to_vec()));
-		for at in [10, 50, 100, 200, 240] {
-			let (frame, parse) = near(at);
-			eprintln!("chunk {at} of {}: frame {frame:?}, parse {parse:?} ({words} words)", chunks.len());
-		}
-		let (frame, _) = near(200);
-		assert!(frame < Duration::from_millis(16), "a frame at the 200th chunk took {frame:?}");
+		let last = median(&mut frames[30..].to_vec());
+		eprintln!("the last ten frames took {last:?} at the median ({} words)", reply.split_whitespace().count());
+		assert!(last < Duration::from_millis(16), "a frame near the end took {last:?}");
 	}
 
 	#[test]
 	fn one_selection_runs_across_paragraphs_math_and_code_and_copies_the_math_as_latex() {
 		let mut cx = headless::context();
 		let text = "First paragraph with $x^2$ in it.\n\n$$\\frac{a}{b}$$\n\nSecond paragraph.\n\n```python\ndef f():\n    return 1\n```\n\nLast line.";
-		let (window, teacher) = open(&mut cx, text, 600.);
+		let (window, teacher, _) = open(&mut cx, text, 600.);
 		cx.update_window(window, |_, window, cx| {
 			window.drag(point(px(1.), px(6.)), point(px(400.), px(560.)), cx);
 			window.render_frame(cx);
 		})
 		.unwrap();
 		let selected = cx.update(|cx| teacher.read(cx).state.read(cx).selected_text());
-		eprintln!("selected text: {selected:?}");
 		for part in ["paragraph with", "$x^2$", "Second paragraph", "def f():"] {
 			assert!(selected.contains(part), "{part:?} is not in {selected:?}");
 		}
@@ -233,27 +254,28 @@ mod tests {
 	}
 
 	#[test]
-	fn find_marks_every_place_and_scrolls_to_one_below_the_fold() {
+	fn find_marks_every_place_and_scrolls_the_column_to_one_below_the_fold() {
 		let mut cx = headless::context();
-		let (window, teacher) = open(&mut cx, &long_reply(), 400.);
-		let top = |cx: &mut HeadlessAppContext| cx.update(|cx| teacher.read(cx).state.read(cx).list_state().logical_scroll_top().item_ix);
-		assert_eq!(top(&mut cx), 0);
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.find("paragraph 49", cx)));
+		let (window, teacher, scroll) = open(&mut cx, &reply(50), 400.);
+		assert_eq!(scroll.offset().y, px(0.));
+		let count = cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("paragraph 49", cx)));
+		assert_eq!(count, 7);
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.show(Some(3), cx)));
 		settle(&mut cx, window);
-		assert_eq!(cx.update(|cx| teacher.read(cx).found()), (1, 7));
-		assert!(top(&mut cx) > 40, "the view stayed near the top, at block {}", top(&mut cx));
-		cx.update(|cx| teacher.update(cx, TeacherText::find_next));
-		assert_eq!(cx.update(|cx| teacher.read(cx).found()), (2, 7));
+		settle(&mut cx, window);
+		assert!(scroll.offset().y < px(-4000.), "the column stayed near the top, at {:?}", scroll.offset().y);
 		headless::picture(&mut cx, window, "find");
 	}
 
 	#[test]
 	fn a_clicked_source_mark_opens_its_source() {
 		let mut cx = headless::context();
-		let (window, teacher) = open(&mut cx, "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]].", 200.);
+		let (window, teacher, _) = open(&mut cx, "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]].", 200.);
+		let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+		let seen = opened.clone();
+		cx.update(|cx| cx.subscribe(&teacher, move |_, SourceOpened(source), _| *seen.borrow_mut() = Some(source.clone())).detach());
 		cx.update_window(window, |_, window, cx| window.click(("source-mark", 1_usize), cx)).unwrap();
 		cx.run_until_parked();
-		let opened = cx.update(|cx| teacher.read(cx).opened_source().map(|(number, source)| (number, source.label())));
-		assert_eq!(opened, Some((1, "Week 6 slides.pdf, p. 12".to_owned())));
+		assert_eq!(opened.borrow().as_deref(), Some("Week 6 slides.pdf, p. 12"));
 	}
 }

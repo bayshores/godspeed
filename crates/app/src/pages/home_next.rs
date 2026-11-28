@@ -3,6 +3,8 @@
 //! and never two that lead to the same lesson: the deadline Home picks, the newest unfinished
 //! lesson, the first topic to work on.
 
+use gpui_kit::SharedString;
+
 use super::home::{SpaceRef, colour_of, deadline_progress};
 use crate::derive::home::{due_this_week, main_key, main_row_id, starter_label};
 use crate::derive::next::{Source, topics_to_work_on, unfinished_across};
@@ -31,6 +33,8 @@ pub(crate) struct Starter {
 	pub(crate) late: bool,
 	/// Its space's colour; none for a lesson with no space.
 	pub(crate) colour: Option<usize>,
+	/// The space its lesson opens in.
+	pub(crate) space: Option<SharedString>,
 }
 
 /// The starter rows.
@@ -51,19 +55,19 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 	let mut starters = Vec::new();
 	if let Some((deadline, due)) = picked_deadline.and_then(|deadline| Some((deadline, deadline.due_ms?))) {
 		let key = main_key(deadline, progress.get(&*deadline.id).copied());
-		starters.push(Starter { kind: StarterKind::Deadline, label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, colour: Some(colour_of(open, &deadline.space_id)) });
+		starters.push(Starter { kind: StarterKind::Deadline, label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, colour: Some(colour_of(open, &deadline.space_id)), space: Some(deadline.space_id.clone()) });
 	}
 	let sources: Vec<Source> = open
 		.iter()
-		.filter_map(|space| data.progress.get(&space.id).and_then(Read::ready).map(|progress| Source { colour: Some(space.colour), progress }))
-		.chain(data.no_space.ready().map(|progress| Source { colour: None, progress }))
+		.filter_map(|space| data.progress.get(&space.id).and_then(Read::ready).map(|progress| Source { id: Some(&space.id), colour: Some(space.colour), progress }))
+		.chain(data.no_space.ready().map(|progress| Source { id: None, colour: None, progress }))
 		.collect();
 	let picked_id = picked_deadline.map(|deadline| &deadline.id);
 	if let Some(lesson) = unfinished_across(&sources).into_iter().find(|row| picked_id.is_none() || row.lesson.deadline_id.as_ref() != picked_id) {
-		starters.push(Starter { kind: StarterKind::Lesson, label: lesson.label(), detail: lesson.detail(), late: false, colour: lesson.colour });
+		starters.push(Starter { kind: StarterKind::Lesson, label: lesson.label(), detail: lesson.detail(), late: false, colour: lesson.colour, space: lesson.space.map(SharedString::from) });
 	}
 	if let Some(topic) = topics_to_work_on(&sources).first() {
-		starters.push(Starter { kind: StarterKind::Topic, label: topic.label(), detail: topic.detail().to_owned(), late: false, colour: Some(topic.colour) });
+		starters.push(Starter { kind: StarterKind::Topic, label: topic.label(), detail: topic.detail().to_owned(), late: false, colour: Some(topic.colour), space: topic.space.map(SharedString::from) });
 	}
 	Read::Ready(starters)
 }

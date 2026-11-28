@@ -16,7 +16,7 @@ use crate::pages::home::HomeModel;
 /// The new learner's row: "Spaces", today's line, and "Add a space".
 pub(super) fn new_learner_row(model: &HomeModel, width: Pixels, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let add = keys::main("home", "add-space", "Add a space", cx).on_click(go_to(&model.frame, Place::Outside("New space"), window));
+	let add = keys::main("home", "add-space", "Add a space", cx).on_click(go_to(&model.frame, Place::Outside("New space".into()), window));
 	let words = h_flex()
 		.flex_1()
 		.min_w_0()

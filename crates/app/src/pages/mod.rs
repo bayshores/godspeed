@@ -3,6 +3,9 @@
 pub(crate) mod activity;
 pub(crate) mod home;
 pub(crate) mod home_next;
+pub(crate) mod lesson;
+mod lesson_play;
+pub(crate) mod lesson_state;
 pub(crate) mod progress;
 mod progress_parts;
 
@@ -16,10 +19,11 @@ pub(crate) enum Place {
 	Ask,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
-	/// The lesson page: the lesson fixture with its writing box, and the plugins and demo above it.
-	Lesson,
-	/// A place the trial leaves out, by the name of the control that leads there.
-	Outside(&'static str),
+	/// The recorded lesson, opened from a space or from none.
+	Lesson(Option<SharedString>),
+	/// A place the trial leaves out, by the name of the control that leads there, or of the file a
+	/// source mark opens.
+	Outside(SharedString),
 }
 
 /// A space's pages, in the order of their tabs.

@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::{Frame, act, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -16,6 +16,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::motion::fill;
+use crate::pages::activity::Doing;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
@@ -45,7 +46,7 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 		.flex_none()
 		.justify_between()
 		.child(app_menu(&parts.frame, cx))
-		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).on_click(go_to(&parts.frame, Place::Outside("Search"), window)));
+		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).on_click(go_to(&parts.frame, Place::Outside("Search".into()), window)));
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
@@ -78,7 +79,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let add = nav_row("add-space", false, cx)
 		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
 		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
-		.on_click(go_to(&parts.frame, Place::Outside("New space"), window));
+		.on_click(go_to(&parts.frame, Place::Outside("New space".into()), window));
 	let list = v_flex()
 		.child(place_row("home", "Home", IconName::House, Place::Home, cx))
 		.child(place_row("ask", "Ask", IconName::MessageCircle, Place::Ask, cx))
@@ -89,7 +90,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 		Place::Home => Some(0),
 		Place::Ask => Some(1),
 		Place::Space { id, .. } => parts.spaces.iter().position(|space| &space.id == id).map(|at| ROWS_BEFORE_SPACES + at),
-		Place::Lesson | Place::Outside(_) => None,
+		Place::Lesson(_) | Place::Outside(_) => None,
 	};
 	let tone = cx.look().tokens.surface.nav_selected;
 	fill::sliding("nav", list, picked, tone, window, cx)
@@ -106,17 +107,34 @@ fn space_row(parts: &FrameParts, space: &Space, window: &Window, cx: &App) -> An
 		.into_any_element()
 }
 
-/// The teacher's status dot and name, and the panel icon: one key that opens and closes Activity.
-/// While the teacher does nothing, its dot is still and no words follow its name.
+/// The teacher's status dot: still and quiet while it does nothing, bright while it works, amber
+/// while it needs the learner.
+pub(super) fn doing_dot(doing: &Doing, cx: &App) -> Hsla {
+	let tokens = &cx.look().tokens;
+	match doing {
+		Doing::Idle => tokens.text.three,
+		Doing::Working(_) => tokens.text.one,
+		Doing::NeedsYou => tokens.status.soon,
+	}
+}
+
+/// The teacher's status dot and name, then what it is doing in a few words, and the panel icon:
+/// one key that opens and closes Activity. While the teacher does nothing, no words follow its name.
 fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let doing = match &parts.doing {
+		Doing::Idle | Doing::Working(None) => None,
+		Doing::Working(Some(step)) => Some(Words::new(step.clone(), Role::Ui, tokens.text.three).named("nav", "teacher-doing").cut()),
+		Doing::NeedsYou => Some(Words::new("needs you", Role::Ui, tokens.status.soon).named("nav", "teacher-doing").cut()),
+	};
 	Key::new(ctl("nav", "teacher"), KeyKind::Nav)
 		.h(px(TEACHER_ROW))
 		.min_w_0()
 		.px(px(8.))
 		.gap(px(8.))
-		.child(dot(tokens.text.three))
-		.child(Words::new(parts.teacher.clone(), Role::Ui, tokens.text.two).named("nav", "teacher").cut())
+		.child(dot(doing_dot(&parts.doing, cx)))
+		.child(div().flex_none().child(Words::new(parts.teacher.clone(), Role::Ui, tokens.text.two).named("nav", "teacher")))
+		.children(doing.map(|doing| div().flex_shrink(1.).min_w_0().child(doing)))
 		.child(div().flex_1())
 		.child(Icon::new(IconName::PanelRight).size(px(16.)).text_color(tokens.text.three))
 		.on_click(act(&parts.frame, window, Frame::toggle_activity))
@@ -145,7 +163,7 @@ fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
 				let tokens = &cx.look().tokens;
 				Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing)).on_click(move |_, window, cx| {
 					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
-					frame.update(cx, |frame, cx| frame.go(Place::Outside(name), cx));
+					frame.update(cx, |frame, cx| frame.go(Place::Outside(name.into()), cx));
 				})
 			});
 			v_flex().children(rows)

@@ -37,13 +37,25 @@ impl ActivityState {
 	}
 }
 
+/// What the teacher is doing, as its row in the sidebar says it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Doing {
+	Idle,
+	/// Working, on its newest step once it has one.
+	Working(Option<SharedString>),
+	/// An Allow card waits for the learner.
+	NeedsYou,
+}
+
 /// A row of what the teacher did, in Activity's list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ActivityRow {
 	/// "You asked", with what the key asked.
 	Asked(SharedString),
+	/// The lesson's wait sentence, while the teacher works on a turn.
+	Working(SharedString),
 	/// One step of the teacher's work.
-	Step(&'static str),
+	Step(SharedString),
 	/// The teacher's reply is ready, with "Read".
 	Replied,
 }

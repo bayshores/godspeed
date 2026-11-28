@@ -3,6 +3,7 @@
 //! owner's own data, so it can never open the owner's real folders.
 
 pub(crate) mod bar;
+pub(crate) mod recorded;
 pub(crate) mod samples;
 pub(crate) mod teacher;
 

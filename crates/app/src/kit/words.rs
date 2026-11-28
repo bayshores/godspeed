@@ -20,6 +20,12 @@ pub(crate) enum Role {
 	Note,
 	/// Home's wordmark, in the display face; `narrow` on a narrow page.
 	Mark { narrow: bool },
+	/// The teacher's text in a lesson.
+	Reading,
+	Question,
+	Talk,
+	/// What a command or search is about, in the code face at the size of `Ui`.
+	Code,
 }
 
 impl Role {
@@ -34,14 +40,19 @@ impl Role {
 			Role::Note => tokens.type_.note,
 			Role::Mark { narrow: false } => tokens.type_.mark,
 			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
+			Role::Reading => tokens.type_.reading,
+			Role::Question => tokens.type_.question,
+			Role::Talk => tokens.type_.talk,
+			Role::Code => tokens.type_.ui,
 		}
 	}
 
 	fn face(self, tokens: &Tokens) -> &'static str {
 		match self {
 			Role::Mark { .. } | Role::Display => tokens.fonts.display,
-			Role::Note => tokens.fonts.reading,
-			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title => tokens.fonts.ui,
+			Role::Note | Role::Reading => tokens.fonts.reading,
+			Role::Code => tokens.fonts.mono,
+			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title | Role::Question | Role::Talk => tokens.fonts.ui,
 		}
 	}
 }
@@ -55,6 +66,8 @@ pub(crate) struct Words {
 	name: Option<String>,
 	fit: Fit,
 	struck: bool,
+	/// In the role's face at medium weight.
+	medium: bool,
 }
 
 /// How a line meets the end of its room.
@@ -73,7 +86,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, colour: Hsla) -> Words {
-		Words { text: text.into(), role, colour, name: None, fit: Fit::Own, struck: false }
+		Words { text: text.into(), role, colour, name: None, fit: Fit::Own, struck: false, medium: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -104,6 +117,12 @@ impl Words {
 		self.struck = true;
 		self
 	}
+
+	/// At medium weight, as a lesson's title in the head.
+	pub(crate) fn medium(mut self) -> Words {
+		self.medium = true;
+		self
+	}
 }
 
 /// A name striking through, left to right: `rest` is drawn struck once `strike` is 1, and while
@@ -115,6 +134,14 @@ pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
 		div().absolute().top_0().left_0().bottom_0().w(relative(strike)).overflow_hidden().child(copy)
 	});
 	div().relative().min_w_0().child(rest).children(running)
+}
+
+/// A box whose text is in `role` and `colour`, for text another element draws: the teacher's
+/// text, a line with math in it, the wait's sweeping sentence.
+pub(crate) fn in_role(role: Role, colour: Hsla, cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	let type_role = role.of(tokens);
+	div().font_family(role.face(tokens)).text_size(type_role.size).line_height(type_role.line).font_weight(type_role.weight).text_color(colour)
 }
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
@@ -131,7 +158,8 @@ impl RenderOnce for Words {
 	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
-		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(role.weight).text_color(self.colour);
+		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
+		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(weight).text_color(self.colour);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),

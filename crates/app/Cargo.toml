@@ -18,6 +18,8 @@ gs-services.workspace = true
 gs-server.workspace = true
 # The grammars give fenced code its colors in the teacher's text.
 gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
+# Decodes the lesson's printed page, to draw it in the look's ink.
+image.workspace = true
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
@@ -32,7 +34,6 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { workspace = true, features = ["font-kit"] }
-image.workspace = true
 
 [lints]
 workspace = true

@@ -39,10 +39,10 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, SAMPLES, DRAWN, browser::PLUGIN, browser::DEMO], failed: false }));
 	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
 	// this run draws it, so the lesson opens with no change of page in motion.
-	frame.update(cx, |frame, _| frame.open_at(Place::Lesson));
+	frame.update(cx, |frame, cx| frame.open_at(Place::Lesson(None), cx));
 	let (feed, teacher, bar) = {
 		let frame = frame.read(cx);
-		(frame.feed().clone(), frame.lesson().read(cx).teacher().clone(), frame.bar().cloned())
+		(frame.feed().clone(), frame.lesson().read(cx).first_passage().cloned(), frame.bar().cloned())
 	};
 	cx.observe(&feed, {
 		let run = run.clone();
@@ -63,8 +63,13 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 			Some(Err(why)) => report(&run, LESSON, Err(why)),
 		}
 	};
-	lesson(teacher.clone(), cx);
-	cx.observe(&teacher, lesson).detach();
+	match teacher {
+		Some(teacher) => {
+			lesson(teacher.clone(), cx);
+			cx.observe(&teacher, lesson).detach();
+		}
+		None => report(&run, LESSON, Err("the lesson opened with no text".to_owned())),
+	}
 	samples(window, frame.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),

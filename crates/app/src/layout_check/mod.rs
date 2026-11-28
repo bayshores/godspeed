@@ -2,9 +2,11 @@
 //! windows whose pages land in the four width classes, with and without Activity open, with the
 //! rules of `rules` checked on each frame. Every frame is kept as a picture in the tests' temporary
 //! folder. Rule 7, every place reached from a control, is walked in `reach`; Home's keys are
-//! pressed in `home_keys` and Progress's in `progress_keys`.
+//! pressed in `home_keys`, Progress's in `progress_keys` and the lesson's in `lesson_keys`.
 
 mod home_keys;
+mod lesson_keys;
+mod lesson_views;
 mod progress_keys;
 mod progress_views;
 mod reach;
@@ -17,6 +19,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, HeadlessAppContext, Pixels, Size, px, size};
 use gs_base::clock;
 
+use self::lesson_views::LessonShows;
 use self::rules::Found;
 use crate::frame::Frame;
 use crate::headless;
@@ -59,6 +62,8 @@ enum Shows {
 	ProgressFailed,
 	/// Every read out for a second.
 	ProgressWaiting,
+	/// The recorded lesson, played to a state.
+	Lesson(LessonShows),
 }
 
 impl Shows {
@@ -68,7 +73,7 @@ impl Shows {
 		match self {
 			Shows::HomeWaiting | Shows::ProgressWaiting => Snapshot::waiting(now - Duration::from_secs(1)),
 			Shows::HomeFailed => views::failed(),
-			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::ProgressFailed => views::with_data(ms),
+			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::ProgressFailed | Shows::Lesson(_) => views::with_data(ms),
 			Shows::HomeNewLearner => views::new_learner(),
 			Shows::HomeNoDeadlines | Shows::ProgressPath => views::no_deadlines(ms),
 			Shows::ProgressFull => progress_views::progress_full(ms),
@@ -87,6 +92,7 @@ impl Shows {
 			Shows::ProgressFull | Shows::ProgressWaiting => progress(progress_views::FULL),
 			Shows::ProgressPath => progress(progress_views::ON_A_PATH),
 			Shows::ProgressNoFactsStudied | Shows::ProgressNoTopics | Shows::ProgressNewSpace | Shows::ProgressFailed => progress(progress_views::SPARSE),
+			Shows::Lesson(_) => Place::Lesson(Some(lesson_views::SPACE.into())),
 		}
 	}
 
@@ -106,6 +112,7 @@ impl Shows {
 			Shows::ProgressNewSpace => "progress-new-space",
 			Shows::ProgressFailed => "progress-failed",
 			Shows::ProgressWaiting => "progress-waiting",
+			Shows::Lesson(state) => state.picture(),
 		}
 	}
 }
@@ -125,12 +132,17 @@ fn predicted_page(window: Size<Pixels>, cx: &App) -> Pixels {
 /// A frame `width` wide drawing `data` at `place`, with no change of page in motion. The records are
 /// made with the time on the test's clock, which moves only when the test moves it.
 fn open(width: f32, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	open_in(size(px(width), px(HEIGHT)), data, place)
+}
+
+/// As `open`, in a window of `window`.
+fn open_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let mut cx = headless::context();
 	let data = data(cx.background_executor.now());
-	let (window, frame) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| {
+	let (window, frame) = headless::open(&mut cx, window, |window, cx| {
 		cx.new(|cx| {
 			let mut frame = Frame::fixed(data, window, cx);
-			frame.open_at(place);
+			frame.open_at(place, cx);
 			frame
 		})
 	});
@@ -165,12 +177,28 @@ fn teacher_key(width: f32) -> ElementId {
 
 /// `shows` at the four widths, with Activity opened by the teacher's key when `activity`.
 fn check(shows: Shows, activity: bool) {
+	check_at(shows, activity, HEIGHT);
+}
+
+/// As `check`, in windows `height` tall.
+fn check_at(shows: Shows, activity: bool, height: f32) {
 	for (width, class) in WIDTHS {
-		let (mut cx, window, _frame) = open(width, |now| shows.data(now), shows.place());
-		if activity {
+		let (mut cx, window, frame) = open_in(size(px(width), px(height)), |now| shows.data(now), shows.place());
+		// A lesson plays its turn with Activity already open beside it, as a learner watching it
+		// would. Where Activity takes the page, the lesson cannot be answered under it, so Activity
+		// opens once the lesson has got there.
+		let takes_page = cx.update_window(window, |_, window, cx| ActivityRoom::of(predicted_page(window.viewport_size(), cx), cx.look().tokens.size.activity, cx.look().tokens.space.inset.at(class)) == ActivityRoom::TakesPage).unwrap();
+		let open_first = activity && !(matches!(shows, Shows::Lesson(_)) && takes_page);
+		if open_first {
 			click_and_settle(&mut cx, window, teacher_key(width));
-		} else {
-			settle(&mut cx, window);
+		}
+		match shows {
+			Shows::Lesson(state) => lesson_views::prepare(state, &mut cx, window, &frame),
+			_ if !activity => settle(&mut cx, window),
+			_ => {}
+		}
+		if activity && !open_first {
+			click_and_settle(&mut cx, window, teacher_key(width));
 		}
 		let (found, viewport, without, beside, inset) = cx
 			.update_window(window, |_, window, cx| {
@@ -189,8 +217,9 @@ fn check(shows: Shows, activity: bool) {
 		if let Some((predicted, class)) = page {
 			breaches.extend(rules::room(&found, predicted, class));
 		}
-		assert!(breaches.is_empty(), "{shows:?} in a window {width} by {HEIGHT}:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, &format!("{}{}-{width}", shows.picture(), if activity { "-activity" } else { "" }));
+		assert!(breaches.is_empty(), "{shows:?} in a window {width} by {height}:\n{}", breaches.join("\n"));
+		let short = if height < HEIGHT { "-short" } else { "" };
+		headless::picture(&mut cx, window, &format!("{}{}{short}-{width}", shows.picture(), if activity { "-activity" } else { "" }));
 	}
 }
 
@@ -295,5 +324,84 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 		let picture = headless::picture(&mut cx, window, if shown { "placeholders-shown" } else { "placeholders-unseen" });
 		let marked = headless::differing(&picture, part, headless::pixel_of(page), 4);
 		assert_eq!(marked > 0, shown, "{marked} pixels of the starter's part differ from the page");
+	}
+}
+
+/// A state of the lesson without and with Activity beside it.
+fn lesson_both(state: LessonShows) {
+	check(Shows::Lesson(state), false);
+	check(Shows::Lesson(state), true);
+}
+
+#[test]
+fn lesson_first_moment() {
+	lesson_both(LessonShows::First);
+}
+
+#[test]
+fn lesson_arrival() {
+	lesson_both(LessonShows::Arrival);
+}
+
+#[test]
+fn lesson_picked() {
+	lesson_both(LessonShows::Picked);
+}
+
+#[test]
+fn lesson_wait() {
+	lesson_both(LessonShows::Wait);
+}
+
+#[test]
+fn lesson_writing() {
+	lesson_both(LessonShows::Writing);
+}
+
+#[test]
+fn lesson_right() {
+	lesson_both(LessonShows::Right);
+}
+
+#[test]
+fn lesson_wrong() {
+	lesson_both(LessonShows::Wrong);
+}
+
+#[test]
+fn lesson_didnt_know() {
+	lesson_both(LessonShows::DidntKnow);
+}
+
+#[test]
+fn lesson_typed_band() {
+	lesson_both(LessonShows::TypedBand);
+}
+
+#[test]
+fn lesson_allow() {
+	lesson_both(LessonShows::Allow);
+}
+
+#[test]
+fn lesson_typed_wrong() {
+	lesson_both(LessonShows::TypedWrong);
+}
+
+#[test]
+fn lesson_continue() {
+	lesson_both(LessonShows::Continue);
+}
+
+#[test]
+fn lesson_end() {
+	lesson_both(LessonShows::End);
+}
+
+/// A window 560 tall: Your turn keeps its well in sight, and what waits scrolls above it.
+#[test]
+fn lesson_in_a_short_window() {
+	for state in [LessonShows::Arrival, LessonShows::Wrong] {
+		check_at(Shows::Lesson(state), false, 560.);
 	}
 }

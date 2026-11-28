@@ -32,7 +32,7 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[
 		keys::icon("activity", "close", IconName::Close, "Close", cx)
 	};
 	// The trial's teacher never works on another page, so Follow leads outside the trial.
-	let follow = Switch::new(ctl("activity", "follow")).small().checked(false).accessibility_label("Follow").on_click(window.listener_for(frame, |frame, _: &bool, _, cx| frame.go(Place::Outside("Follow"), cx)));
+	let follow = Switch::new(ctl("activity", "follow")).small().checked(false).accessibility_label("Follow").on_click(window.listener_for(frame, |frame, _: &bool, _, cx| frame.go(Place::Outside("Follow".into()), cx)));
 	let head = h_flex()
 		.id(reg("activity:head"))
 		.h(tokens.size.head)
@@ -50,9 +50,10 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[
 	let list = if watched.is_empty() {
 		list.child(Words::new(format!("Nothing yet. What {teacher} reads and builds shows here."), Role::Ui, tokens.text.two).named("activity", "idle").wraps())
 	} else {
-		let replied = watched.contains(&ActivityRow::Replied);
+		// The teacher works from the ask or the lesson turn until its reply.
+		let working = !watched.contains(&ActivityRow::Replied) && watched.iter().any(|row| matches!(row, ActivityRow::Asked(_) | ActivityRow::Working(_)));
 		let newest_step = watched.iter().rposition(|row| matches!(row, ActivityRow::Step(_)));
-		list.children(watched.iter().enumerate().map(|(at, row)| self::row(frame, teacher, row, at, !replied && Some(at) == newest_step, window, cx)))
+		list.children(watched.iter().enumerate().map(|(at, row)| self::row(frame, teacher, row, at, working && Some(at) == newest_step, window, cx)))
 	};
 	v_flex().size_full().child(head).child(list.test_support()).into_any_element()
 }
@@ -70,9 +71,10 @@ fn row(frame: &Entity<Frame>, teacher: &SharedString, row: &ActivityRow, at: usi
 			.child(Words::new("You asked", Role::Ui, tokens.text.three).named("activity", &format!("{thing}-head")))
 			.child(Words::new(asked.clone(), Role::Body, tokens.text.one).named("activity", &thing).wraps())
 			.into_any_element(),
+		ActivityRow::Working(sentence) => Words::new(sentence.clone(), Role::Body, tokens.text.one).named("activity", &thing).wraps().into_any_element(),
 		ActivityRow::Step(step) => {
 			let mark = if working { Spinner::new().color(tokens.text.three).with_size(px(12.)).into_any_element() } else { Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three).into_any_element() };
-			h_flex().gap(px(8.)).child(div().size(px(12.)).flex_none().child(mark)).child(Words::new(*step, Role::Ui, tokens.text.two).named("activity", &thing).wraps()).into_any_element()
+			h_flex().gap(px(8.)).child(div().size(px(12.)).flex_none().child(mark)).child(Words::new(step.clone(), Role::Ui, tokens.text.two).named("activity", &thing).wraps()).into_any_element()
 		}
 		ActivityRow::Replied => h_flex()
 			.gap(px(8.))

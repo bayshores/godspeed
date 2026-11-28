@@ -74,6 +74,9 @@ pub(crate) struct Status {
 	pub(crate) soon: Hsla,
 	/// The five steps from a fact answered wrong to one answered right.
 	pub(crate) ramp: [Hsla; 5],
+	/// The dark fills of a choice found right, and of one found wrong.
+	pub(crate) right_wash: Hsla,
+	pub(crate) wrong_wash: Hsla,
 }
 
 pub(crate) struct SpaceColours {
@@ -116,6 +119,12 @@ pub(crate) struct TypeScale {
 	/// Home's wordmark, in the display face, and on a narrow page.
 	pub(crate) mark: TypeRole,
 	pub(crate) mark_narrow: TypeRole,
+	/// The teacher's text in a lesson, in the reading face.
+	pub(crate) reading: TypeRole,
+	/// The question that waits in Your turn.
+	pub(crate) question: TypeRole,
+	/// A lesson's spoken lines: a choice, the learner's own words, the wait's sentence.
+	pub(crate) talk: TypeRole,
 }
 
 pub(crate) struct Spacing {

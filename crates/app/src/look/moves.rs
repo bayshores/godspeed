@@ -35,6 +35,24 @@ pub(crate) struct Moves {
 	pub(crate) arrive: Move,
 	/// A group's chevron turning as the group folds or opens.
 	pub(crate) turn: Move,
+	pub(crate) lesson: LessonMoves,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LessonMoves {
+	/// The wait block rising in, `rise` below its place, as something is sent.
+	pub(crate) wait: Move,
+	pub(crate) rise: Pixels,
+	/// The wait's sentence going as the reply begins.
+	pub(crate) sentence: Move,
+	/// A verdict's wash on its row, and its word.
+	pub(crate) verdict: Move,
+	/// A step marked done: its row lights, stays lit for `lit_held`, then goes out.
+	pub(crate) lit_in: Move,
+	pub(crate) lit_held: Duration,
+	pub(crate) lit_out: Move,
+	/// Your turn's content when what waits changes, rising `rise`; "How sure?" rising under a pick.
+	pub(crate) turn: Move,
 }
 
 #[derive(Clone, Copy)]

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{App, Context, Entity, SharedString, WeakEntity};
 use gs_core::study::progress::TopicStatus;
 
+use super::Place;
 use super::home::{Meter, SpaceRef};
 use super::progress_parts::{confidence, detail, facts, lessons, needed, note, now_of, path_side};
 use crate::records::deadlines::{Deadline, Deadlines};
@@ -297,9 +298,14 @@ pub(crate) struct Detail {
 }
 
 impl ProgressModel {
+	/// Where every way into a lesson on this page leads: the recorded lesson, in this space.
+	pub(crate) fn lesson(&self) -> Place {
+		Place::Lesson(Some(self.space.id.clone()))
+	}
+
 	pub(crate) fn new(data: &Snapshot, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
 		let found = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
-		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), colour: 0 }, |space| SpaceRef { id: space.id.clone(), name: space.name.clone(), colour: space.colour });
+		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), colour: 0 }, SpaceRef::of);
 		let teacher = data.teacher.ready().cloned().unwrap_or_default();
 		let state = page.read(cx);
 		let kept = Kept { picked: state.picked.as_ref(), turned: &state.turned, whole: &state.whole, path_whole: state.path_whole, notes_whole: state.notes_whole, detail: state.detail.as_ref() };

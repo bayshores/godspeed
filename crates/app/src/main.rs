@@ -13,7 +13,6 @@ mod kit;
 #[cfg(all(test, target_os = "macos"))]
 mod layout_check;
 mod lesson_bar;
-mod lesson_screen;
 mod look;
 mod math;
 mod motion;

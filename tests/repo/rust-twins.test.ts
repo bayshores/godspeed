@@ -224,6 +224,34 @@ describe("a space's Progress in the gpui app", () => {
 	});
 });
 
+describe("a lesson in the gpui app", () => {
+	const words = read("crates/app/src/derive/lesson.rs");
+	const box = read("crates/app/src/pages/lesson_state.rs");
+	const said = (source: string, pattern: RegExp) => [...source.matchAll(pattern)].map((m) => m[1]!);
+	it("says what the teacher does while the learner waits in today's sentences", () => {
+		const wait = read("src/frontend/components/lesson/wait-model.ts");
+		const doing = said(words, /Cause::\w+ => "([^"]+)"/g);
+		assert.equal(doing.length, 4);
+		for (const line of doing) assert.ok(wait.includes(`\${name} ${line}`), line);
+	});
+	it("gives a verdict, names the right choice and says what comes next in today's words", () => {
+		const card = read("src/frontend/components/answered-card.tsx");
+		for (const word of said(words, /Verdict::\w+ => "([^"]+)"/g)) assert.ok(card.includes(`"${word}"`), word);
+		assert.ok(read("src/frontend/components/answered-card-model.ts").includes("`The answer was ${") && words.includes('format!("The answer was {}, {}.",'));
+		const next = read("src/frontend/components/lesson/turn-next-model.ts");
+		assert.ok(next.includes("`${stop.next} is next.`") && words.includes('format!("{next} is next.")'));
+		for (const name of ["LAST_TOPIC", "DONE_FOR_TODAY"]) assert.ok(next.includes(`"${strings(words, name)[0]}"`), name);
+		assert.ok(next.includes('"Start again"') && read("crates/app/src/pages/lesson.rs").includes('NextKey::StartAgain => "Start again"'));
+	});
+	it("offers the same lines to try asking and words its box the same way", () => {
+		const model = read("src/frontend/components/lesson/lesson-box-model.ts");
+		assert.deepEqual(strings(box, "TRY_ASKING"), said(model, /\{ line: "([^"]+)"/g));
+		for (const name of ["SUBMIT", "SEND", "WRITTEN", "REASONING", "QUESTION"]) assert.ok(model.includes(`"${strings(box, name)[0]}"`), name);
+		assert.ok(model.includes("`Tell ${s.teacher} what to focus on`") && box.includes('format!("Tell {teacher} what to focus on")'));
+		assert.ok(model.includes("`Ask ${s.teacher}`") && box.includes('format!("Ask {teacher}")'));
+	});
+});
+
 describe("app icons", () => {
 	it("have the same names in Settings, on the server, in the Mac shell and as picture files", () => {
 		const offered = APP_ICONS.flatMap(({ icon }) => (icon === null ? [] : [icon]));

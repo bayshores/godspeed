@@ -16,7 +16,6 @@ use crate::derive::studied::{Studied, studied};
 use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
-use crate::pages::Place;
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::progress::{Count, DeadlineProgress, SpaceProgress};
@@ -70,8 +69,9 @@ impl HomePage {
 		cx.notify();
 	}
 
-	/// "Study": with words typed, the lesson opens, whatever they are (the trial's one recorded
-	/// lesson); with none, the field takes the keys and the box steps up for a moment.
+	/// "Study": with words typed, the lesson opens at its first moment in the chip's space,
+	/// whatever the words are (the trial's one recorded lesson); with none, the field takes the
+	/// keys and the box steps up for a moment.
 	pub(crate) fn study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.field.read(cx).value().trim().is_empty() {
 			self.nudged = Some(Moment::now(cx));
@@ -80,7 +80,13 @@ impl HomePage {
 			return;
 		}
 		self.field.update(cx, |field, cx| field.set_value("", window, cx));
-		self.go(Place::Lesson, cx);
+		let Some(frame) = self.frame.upgrade() else { return };
+		let space = {
+			let frame = frame.read(cx);
+			let refs = open_refs(frame.feed().read(cx).data());
+			studied_in(self.chosen.as_ref(), frame.last_space(), &refs).map(|space| space.id.clone())
+		};
+		frame.update(cx, |frame, cx| frame.study_topic(space, cx));
 	}
 
 	pub(crate) fn choose(&mut self, space: SharedString, cx: &mut Context<Self>) {
@@ -99,11 +105,6 @@ impl HomePage {
 			let field = self.field.clone();
 			window.defer(cx, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
 		}
-	}
-
-	fn go(&self, place: Place, cx: &mut App) {
-		// The frame outlives its pages: it is gone only once the window has closed.
-		let _ = self.frame.update(cx, |frame, cx| frame.go(place, cx));
 	}
 }
 
@@ -145,6 +146,12 @@ pub(crate) struct SpaceRef {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
 	pub(crate) colour: usize,
+}
+
+impl SpaceRef {
+	pub(crate) fn of(space: &Space) -> SpaceRef {
+		SpaceRef { id: space.id.clone(), name: space.name.clone(), colour: space.colour }
+	}
 }
 
 pub(crate) struct Week {
@@ -211,15 +218,14 @@ impl HomeModel {
 	/// `last` is the space whose page was open last, which the box's chip starts on.
 	pub(crate) fn new(data: &Snapshot, now_ms: i64, (frame, page): (Entity<Frame>, Entity<HomePage>), last: Option<&SharedString>, cx: &App) -> HomeModel {
 		let open: Vec<&Space> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
-		let refs: Vec<SpaceRef> = open.iter().map(|space| SpaceRef { id: space.id.clone(), name: space.name.clone(), colour: space.colour }).collect();
+		let refs = open_refs(data);
 		let form = match (&data.spaces, &data.deadlines) {
 			(Read::Ready(_), _) if open.is_empty() => HomeForm::NewLearner,
 			(Read::Ready(_), Read::Ready(lists)) if !lists.any() => HomeForm::NoDeadlines,
 			_ => HomeForm::WithData,
 		};
 		let state = page.read(cx);
-		let pick = state.chosen.clone().or_else(|| last.cloned()).filter(|id| refs.iter().any(|space| &space.id == id));
-		let chip = (refs.len() > 1).then(|| pick.and_then(|id| refs.iter().find(|space| space.id == id)).unwrap_or(&refs[0]).clone());
+		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher.ready().cloned().unwrap_or_default();
 		HomeModel {
 			form,
@@ -238,6 +244,17 @@ impl HomeModel {
 			page,
 		}
 	}
+}
+
+fn open_refs(data: &Snapshot) -> Vec<SpaceRef> {
+	data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).map(SpaceRef::of).collect()
+}
+
+/// The space a topic typed in Home's box is studied in: the one its chip names, picked by the
+/// learner or the one whose page was open last, and otherwise the first open space.
+fn studied_in<'a>(chosen: Option<&SharedString>, last: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
+	let named = |id: &SharedString| open.iter().find(|space| &space.id == id);
+	chosen.and_then(named).or_else(|| last.and_then(named)).or(open.first())
 }
 
 /// The studied days, once every open space's progress and the lessons' with no space have come

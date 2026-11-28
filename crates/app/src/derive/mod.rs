@@ -2,6 +2,7 @@
 //! function it ports and carrying its TypeScript tests.
 
 pub(crate) mod home;
+pub(crate) mod lesson;
 pub(crate) mod next;
 pub(crate) mod progress;
 pub(crate) mod spaces;

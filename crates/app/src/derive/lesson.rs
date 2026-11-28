@@ -1,0 +1,102 @@
+//! The lesson's words, ports of today's lesson models: the wait's sentence (`deskHead` in
+//! wait-model.ts), the verdict's word (answered-card.tsx), the line naming the right choice
+//! (`answerWasLine` in answered-card-model.ts) and the line of what comes next (`stopLine` and
+//! the last topic's line in turn-next-model.ts). Pure.
+
+/// Why the teacher works on a turn, as today's `LessonWork.cause` names the four the trial
+/// reaches: the lesson's first step, an answer, a question, and going on to the next step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
+	First,
+	Answer,
+	Ask,
+	Next,
+}
+
+impl Cause {
+	/// What the wait's sentence says the teacher does, after its name.
+	fn doing(self) -> &'static str {
+		match self {
+			Cause::First => "is getting your first step ready.",
+			Cause::Answer => "is reading your answer.",
+			Cause::Ask => "is answering your question.",
+			Cause::Next => "is writing the next step.",
+		}
+	}
+}
+
+/// "Quigley is reading your answer.": the wait's one sentence.
+pub(crate) fn wait_sentence(teacher: &str, cause: Cause) -> String {
+	format!("{teacher} {}", cause.doing())
+}
+
+/// How an answer went, in today's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+	Right,
+	Wrong,
+	/// "I don't know" answered it.
+	DidntKnow,
+}
+
+impl Verdict {
+	pub(crate) fn word(self) -> &'static str {
+		match self {
+			Verdict::Right => "Right",
+			Verdict::Wrong => "Wrong",
+			Verdict::DidntKnow => "Didn't know",
+		}
+	}
+}
+
+/// A choice's letter, from its place in the order the learner saw.
+pub(crate) fn letter(at: usize) -> char {
+	u8::try_from(at).ok().and_then(|at| b'A'.checked_add(at)).map_or('?', char::from)
+}
+
+/// "The answer was C, About 9%.": the right choices by their place and words. None when no choice
+/// is right.
+pub(crate) fn answer_was(right: &[(usize, &str)]) -> Option<String> {
+	if right.is_empty() {
+		return None;
+	}
+	let letters: Vec<String> = right.iter().map(|(at, _)| letter(*at).to_string()).collect();
+	let labels: Vec<&str> = right.iter().map(|(_, label)| *label).collect();
+	Some(format!("The answer was {}, {}.", letters.join(" and "), labels.join(" and ")))
+}
+
+/// What a topic stop says is next: "Base rates is next."
+pub(crate) fn stop_line(next: &str) -> String {
+	format!("{next} is next.")
+}
+
+/// The line at the last topic's stop, with "Done for today" as its key.
+pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
+pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_wait_says_what_the_teacher_does_in_its_name() {
+		assert_eq!(wait_sentence("Quigley", Cause::Answer), "Quigley is reading your answer.");
+		assert_eq!(wait_sentence("Ada", Cause::First), "Ada is getting your first step ready.");
+		assert_eq!(wait_sentence("Ada", Cause::Ask), "Ada is answering your question.");
+		assert_eq!(wait_sentence("Ada", Cause::Next), "Ada is writing the next step.");
+	}
+
+	#[test]
+	fn the_answer_line_names_each_right_choice_by_letter_and_words() {
+		assert_eq!(answer_was(&[(2, "About 9%")]).as_deref(), Some("The answer was C, About 9%."));
+		assert_eq!(answer_was(&[(0, "x"), (3, "y")]).as_deref(), Some("The answer was A and D, x and y."));
+		assert_eq!(answer_was(&[]), None);
+		assert_eq!([letter(0), letter(25)], ['A', 'Z']);
+	}
+
+	#[test]
+	fn verdicts_and_stops_use_todays_words() {
+		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word()], ["Right", "Wrong", "Didn't know"]);
+		assert_eq!(stop_line("Base rates"), "Base rates is next.");
+	}
+}

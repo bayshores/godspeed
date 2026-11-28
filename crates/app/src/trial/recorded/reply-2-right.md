@@ -1,0 +1,1 @@
+Right: $\frac{99}{198} = \frac{1}{2}$. With a rarer disease the same test does worse. At 1 in 1,000 people, a positive test means only about 9%, which is why a positive result is usually checked with a second test.

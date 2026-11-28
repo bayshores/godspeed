@@ -56,7 +56,7 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 			};
 			let tick_key = keys::quiet("card", if *done { "undo" } else { "done" }, if *done { "Undo" } else { "Mark done" }, cx).on_click(closing(&popover, toggle));
 			let open = keys::quiet("card", "open", "Open", cx).on_click(closing(&popover, go(frame, deadline_page)));
-			let main = words.key.map(|key| keys::main("card", "main", key.words(), cx).on_click(closing(&popover, go(frame, Place::Lesson))));
+			let main = words.key.map(|key| keys::main("card", "main", key.words(), cx).on_click(closing(&popover, go(frame, Place::Lesson(Some(space_id.clone()))))));
 			let keys = if *done { keys.child(tick_key).child(open) } else { keys.child(open).child(tick_key).child(div().flex_1()).children(main) };
 			v_flex().child(lines).children(how_far).child(keys).into_any_element()
 		}
