@@ -29,8 +29,8 @@ pub(crate) fn studied(payloads: &[&SpaceProgress], now_ms: i64) -> Studied {
 	for payload in payloads {
 		let mut seen = HashSet::new();
 		for lesson in payload.lessons.iter().filter(|lesson| seen.insert(&lesson.chat_id)) {
-			for at in &lesson.answered_at {
-				if let Some(day) = days.iter().position(|day| *day == local_day(*at)) {
+			for at in lesson.answers.iter().filter_map(|answer| answer.at) {
+				if let Some(day) = days.iter().position(|day| *day == local_day(at)) {
 					answers[day] += 1;
 				}
 			}
@@ -48,10 +48,12 @@ pub(crate) fn studied(payloads: &[&SpaceProgress], now_ms: i64) -> Studied {
 
 #[cfg(test)]
 mod tests {
+	use gpui_kit::SharedString;
 	use gs_base::time::parse_date;
 
 	use super::*;
 	use crate::records::progress::LessonRow;
+	use crate::records::space_study::{Answered, Outcome};
 
 	/// A local moment in Nov 2026.
 	fn at(day: u32, hour: u32, minute: u32) -> i64 {
@@ -59,7 +61,7 @@ mod tests {
 	}
 
 	fn lesson(chat_id: &str, times: &[i64]) -> LessonRow {
-		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: String::new(), unfinished: false, step: None, problems: None, answered_at: times.to_vec(), deadline_id: None }
+		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: String::new(), unfinished: false, step: None, problems: None, answers: times.iter().map(|at| Answered { at: Some(*at), outcome: Outcome::Right, question: SharedString::default() }).collect(), deadline_id: None }
 	}
 
 	fn space(lessons: Vec<LessonRow>) -> SpaceProgress {

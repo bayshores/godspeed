@@ -21,6 +21,7 @@ import { VAULT_WORDS } from "../../src/frontend/components/vault/vault-model.ts"
 import { TITLE_CUT } from "../../src/frontend/components/lesson/wait-model.ts";
 import { HELP_LINES } from "../../src/frontend/components/lesson/lesson-box-model.ts";
 import { STATUS_LEGEND } from "../../src/frontend/components/overview/overview-model.ts";
+import { CHANGE_PATH_LINE, PATH_LINE } from "../../src/frontend/components/teacher/starter-model.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
 const ts = (name: string) => read(`src/shared/core/${name}.ts`);
@@ -158,9 +159,11 @@ describe("attachment limits", () => {
 });
 
 describe("progress thresholds", () => {
-	it("a hinted answer counts the same", () => {
-		const weight = Number(/const HINTED_WEIGHT: f64 = ([\d.]+);/.exec(rust("study/answers"))?.[1]);
-		assert.equal(tally([{ outcome: "hinted" }]).rate, weight);
+	it("a hinted answer counts the same, on the server and in the gpui app", () => {
+		for (const source of [rust("study/answers"), read("crates/app/src/derive/progress.rs")]) {
+			const weight = Number(/const HINTED_WEIGHT: f64 = ([\d.]+);/.exec(source)?.[1]);
+			assert.equal(tally([{ outcome: "hinted" }]).rate, weight);
+		}
 	});
 	it("the status cut-offs are the same", () => {
 		const body = /fn topic_status[\s\S]*?\n\}/.exec(rust("study/progress"))?.[0] ?? "";
@@ -199,6 +202,25 @@ describe("factory settings", () => {
 describe("a space's line on Home", () => {
 	it("names the topic statuses in the same words and order in the gpui app", () => {
 		assert.deepEqual(strings(read("crates/app/src/derive/spaces.rs"), "STATUS_WORDS"), STATUS_LEGEND.map((status) => status.label));
+	});
+});
+
+describe("a space's Progress in the gpui app", () => {
+	const inApp = read("crates/app/src/derive/progress.rs");
+	it("names the confidence levels in the same words", () => {
+		assert.deepEqual(strings(inApp, "CONFIDENCE_WORDS"), strings(read("src/frontend/components/confidence-line.tsx"), "CONFIDENCE_WORDS"));
+	});
+	it("asks the teacher for a path, or to change it, in the same words", () => {
+		assert.deepEqual(strings(inApp, "PATH_LINE"), [PATH_LINE]);
+		assert.deepEqual(strings(inApp, "CHANGE_PATH_LINE"), [CHANGE_PATH_LINE]);
+	});
+	it("offers a new space's ways to start with the same lines", () => {
+		assert.deepEqual(strings(inApp, "START_LINES"), [...read("src/frontend/components/overview/start-tiles.tsx").matchAll(/line: "([^"]+)"/g)].map((m) => m[1]));
+	});
+	it("says every topic is strong, and explains the confidence bars, in the same words", () => {
+		assert.ok(read("src/frontend/components/overview/path-block.tsx").includes(strings(inApp, "ALL_STRONG")[0]!));
+		const card = read("src/frontend/components/overview/confidence-card.tsx");
+		for (const said of strings(read("crates/app/src/look/quiet/progress_side.rs"), "CONFIDENCE_EXPLAINED")) assert.ok(card.includes(said), said);
 	});
 });
 

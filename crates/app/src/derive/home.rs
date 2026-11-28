@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::SharedString;
+use gs_base::text::capitalised;
 use gs_base::time::{self, parse_date};
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
 use gs_core::study::deadline_plan::plan_days;
@@ -126,9 +127,11 @@ pub(crate) struct CardWords {
 
 /// The card's words. Homework and projects say how far they are; a test or quiz says where its
 /// Study session stopped, the topic it is in the middle of, how many topics are left today, or
-/// that nothing more is planned today. One ticked done says only its space and when.
-pub(crate) fn next_card(deadline: &Deadline, done: bool, progress: Option<&DeadlineProgress>, now_ms: i64) -> CardWords {
-	let when = format!("{}, {}", deadline.space_name, due_words(deadline, now_ms, true));
+/// that nothing more is planned today. One ticked done says only its space and when. On the
+/// space's own page (`in_space`) the line leaves the space's name out.
+pub(crate) fn next_card(deadline: &Deadline, done: bool, progress: Option<&DeadlineProgress>, now_ms: i64, in_space: bool) -> CardWords {
+	let due = due_words(deadline, now_ms, true);
+	let when = if in_space { capitalised(&due) } else { format!("{}, {due}", deadline.space_name) };
 	let title = deadline.name.clone();
 	if done {
 		return CardWords { title, line: when, ready: None, key: None };
@@ -320,32 +323,32 @@ mod tests {
 		let mut quiz = deadline("Quiz 2", "quiz", "2026-11-13");
 		quiz.space_name = "Linear Algebra".into();
 		let ready = DeadlineProgress { date: "2026-11-13".to_owned(), topics: topics(), ready: Some(0.4), ..bare("") };
-		assert_eq!(next_card(&quiz, false, Some(&ready), now()), CardWords { title: "Quiz 2".into(), line: "Linear Algebra, Friday. 2 topics left today.".to_owned(), ready: Some("40% ready".to_owned()), key: Some(MainKey::Study) });
+		assert_eq!(next_card(&quiz, false, Some(&ready), now(), false), CardWords { title: "Quiz 2".into(), line: "Linear Algebra, Friday. 2 topics left today.".to_owned(), ready: Some("40% ready".to_owned()), key: Some(MainKey::Study) });
 		let one = DeadlineProgress { date: "2026-11-11".to_owned(), topics: topics()[..1].to_vec(), ..bare("") };
-		assert_eq!(next_card(&quiz, false, Some(&one), now()).line, "Linear Algebra, Friday. 1 topic left today.");
+		assert_eq!(next_card(&quiz, false, Some(&one), now(), false).line, "Linear Algebra, Friday. 1 topic left today.");
 	}
 
 	#[test]
 	fn with_nothing_to_plan_or_no_progress_yet_only_the_space_and_when() {
 		let quiz = at("Quiz 2", "quiz", "2026-11-12", Some("09:00"));
-		assert_eq!(next_card(&quiz, false, None, now()), CardWords { title: "Quiz 2".into(), line: "CSE 21, tomorrow at 9:00 AM".to_owned(), ready: None, key: Some(MainKey::Study) });
+		assert_eq!(next_card(&quiz, false, None, now(), false), CardWords { title: "Quiz 2".into(), line: "CSE 21, tomorrow at 9:00 AM".to_owned(), ready: None, key: Some(MainKey::Study) });
 		let strong = DeadlineProgress { topics: topics()[3..].to_vec(), ..bare("2026-11-17") };
-		assert_eq!(next_card(&quiz, false, Some(&strong), now()).line, "CSE 21, tomorrow at 9:00 AM");
+		assert_eq!(next_card(&quiz, false, Some(&strong), now(), false).line, "CSE 21, tomorrow at 9:00 AM");
 		let mut onsite = at("Onsite interview", "interview", "2026-11-17", Some("14:00"));
 		onsite.space_name = "Larkspur".into();
-		assert_eq!(next_card(&onsite, false, None, now()).line, "Larkspur, Tuesday at 2:00 PM");
-		assert_eq!(next_card(&deadline("Final", "exam", "2026-12-08"), false, None, now()).line, "CSE 21, Tuesday Dec 8", "after the week, the date");
+		assert_eq!(next_card(&onsite, false, None, now(), false).line, "Larkspur, Tuesday at 2:00 PM");
+		assert_eq!(next_card(&deadline("Final", "exam", "2026-12-08"), false, None, now(), false).line, "CSE 21, Tuesday Dec 8", "after the week, the date");
 	}
 
 	#[test]
 	fn an_unfinished_session_continues_and_says_where_it_is() {
 		let mid = deadline("Midterm", "exam", "2026-11-17");
 		let stopped = DeadlineProgress { topics: topics(), continue_study: Some(parse_date("2026-11-10T12:00:00.000Z")), continue_next: Some("Eigenvalues".into()), ..bare("2026-11-17") };
-		assert_eq!(next_card(&mid, false, Some(&stopped), now()), CardWords { title: "Midterm".into(), line: "CSE 21, Tuesday. Eigenvalues is next.".to_owned(), ready: None, key: Some(MainKey::Continue) });
+		assert_eq!(next_card(&mid, false, Some(&stopped), now(), false), CardWords { title: "Midterm".into(), line: "CSE 21, Tuesday. Eigenvalues is next.".to_owned(), ready: None, key: Some(MainKey::Continue) });
 		let in_topic = DeadlineProgress { continue_study: Some(None), continue_in: Some("Determinants".into()), ..bare("2026-11-17") };
-		assert_eq!(next_card(&mid, false, Some(&in_topic), now()).line, "CSE 21, Tuesday. In the middle of Determinants.");
+		assert_eq!(next_card(&mid, false, Some(&in_topic), now(), false).line, "CSE 21, Tuesday. In the middle of Determinants.");
 		let plain = DeadlineProgress { continue_study: Some(None), ..bare("2026-11-17") };
-		let card = next_card(&mid, false, Some(&plain), now());
+		let card = next_card(&mid, false, Some(&plain), now(), false);
 		assert_eq!((card.line.as_str(), card.key), ("CSE 21, Tuesday", Some(MainKey::Continue)));
 	}
 
@@ -353,20 +356,21 @@ mod tests {
 	fn a_session_that_ended_today_with_nothing_more_says_so_and_a_topic_moved_onto_today_counts() {
 		let mid = deadline("Midterm", "exam", "2026-11-17");
 		let ended = DeadlineProgress { study_ended_today: true, ..bare("2026-11-17") };
-		assert_eq!(next_card(&mid, false, Some(&ended), now()).line, "CSE 21, Tuesday. Nothing more is planned today.");
+		assert_eq!(next_card(&mid, false, Some(&ended), now(), false).line, "CSE 21, Tuesday. Nothing more is planned today.");
+		assert_eq!(next_card(&mid, false, Some(&ended), now(), true).line, "Tuesday. Nothing more is planned today.", "on the space's page, without its name");
 		let moved = DeadlineProgress { study_ended_today: true, topics: topics(), ..bare("2026-11-17") };
-		assert_eq!(next_card(&mid, false, Some(&moved), now()).line, "CSE 21, Tuesday. 1 topic left today.");
+		assert_eq!(next_card(&mid, false, Some(&moved), now(), false).line, "CSE 21, Tuesday. 1 topic left today.");
 	}
 
 	#[test]
 	fn homework_and_projects_work_on_it_with_when_and_how_far_and_one_done_has_no_key() {
 		let hw = deadline("PS4", "homework", "2026-11-13");
 		let two = DeadlineProgress { problems: Some(crate::records::progress::Count { done: 2, total: 7 }), ..bare("2026-11-13") };
-		assert_eq!(next_card(&hw, false, Some(&two), now()), CardWords { title: "PS4".into(), line: "CSE 21, due Friday".to_owned(), ready: Some("2 of 7 problems done".to_owned()), key: Some(MainKey::WorkOnIt) });
+		assert_eq!(next_card(&hw, false, Some(&two), now(), false), CardWords { title: "PS4".into(), line: "CSE 21, due Friday".to_owned(), ready: Some("2 of 7 problems done".to_owned()), key: Some(MainKey::WorkOnIt) });
 		let lab = DeadlineProgress { ready: Some(0.58), ..bare("2026-11-13") };
-		assert_eq!(next_card(&deadline("Lab", "project", "2026-11-13"), false, Some(&lab), now()).ready.as_deref(), Some("58% ready"));
-		assert_eq!(next_card(&deadline("PS3", "homework", "2026-11-09"), false, None, now()).line, "CSE 21, was due Mon Nov 9");
-		assert_eq!(next_card(&hw, true, Some(&two), now()), CardWords { title: "PS4".into(), line: "CSE 21, due Friday".to_owned(), ready: None, key: None });
+		assert_eq!(next_card(&deadline("Lab", "project", "2026-11-13"), false, Some(&lab), now(), false).ready.as_deref(), Some("58% ready"));
+		assert_eq!(next_card(&deadline("PS3", "homework", "2026-11-09"), false, None, now(), false).line, "CSE 21, was due Mon Nov 9");
+		assert_eq!(next_card(&hw, true, Some(&two), now(), false), CardWords { title: "PS4".into(), line: "CSE 21, due Friday".to_owned(), ready: None, key: None });
 	}
 
 	#[test]

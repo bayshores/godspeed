@@ -21,7 +21,7 @@ use super::ticks::Ticks;
 use crate::bridge;
 
 /// The events after which some read is out of date.
-const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved];
+const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
 
 /// What the feed holds, as the pages read it.
 pub(crate) struct Snapshot {
@@ -184,7 +184,8 @@ impl Feed {
 	fn read_progress(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
 		let no_space = app.clone();
-		self.reading_no_space = bridge::read(cx, "progress", move || gs_services::graph::progress::progress_for(&no_space, None, None), |feed, read, cx| {
+		let work = move || gs_services::graph::progress::progress_for(&no_space, None, None).map(|payload| payload.map(|payload| SpaceProgress::from_payload(&payload)));
+		self.reading_no_space = bridge::read(cx, "progress", work, |feed, read, cx| {
 			feed.data.no_space = progress_read(read);
 			cx.notify();
 		});
@@ -195,7 +196,7 @@ impl Feed {
 		for id in open {
 			self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
 			let (app, key) = (app.clone(), id.clone());
-			let work = move || gs_services::graph::progress::progress_for(&app, Some(key.as_ref()), None);
+			let work = move || space_progress(&app, &key);
 			let task = bridge::read(cx, "progress", work, {
 				let id = id.clone();
 				move |feed, read, cx| {
@@ -208,9 +209,17 @@ impl Feed {
 	}
 }
 
-fn progress_read(read: Result<Result<Option<gs_json::Json>, String>, String>) -> Read<SpaceProgress> {
+/// A space's progress, with the note on its record and the pages of its notes folder.
+fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgress>, String> {
+	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
+	// A notes folder that cannot be listed leaves the notes pages out, as today's Progress does.
+	let notes = gs_services::vault::space_vault_notes(app, id).unwrap_or_default();
+	Ok(Some(SpaceProgress::from_payload(&payload).with_record(app.stores.spaces.get_space(id).as_ref(), notes.as_ref())))
+}
+
+fn progress_read(read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {
 	match read.and_then(|answer| answer) {
-		Ok(Some(payload)) => Read::Ready(SpaceProgress::from_payload(&payload)),
+		Ok(Some(progress)) => Read::Ready(progress),
 		Ok(None) => Read::Failed("the space is gone".to_owned()),
 		Err(err) => Read::Failed(err),
 	}

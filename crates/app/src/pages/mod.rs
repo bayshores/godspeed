@@ -3,6 +3,8 @@
 pub(crate) mod activity;
 pub(crate) mod home;
 pub(crate) mod home_next;
+pub(crate) mod progress;
+mod progress_parts;
 
 use gpui_kit::SharedString;
 

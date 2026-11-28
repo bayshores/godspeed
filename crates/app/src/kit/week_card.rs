@@ -7,20 +7,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Hsla, SharedString, Window, div, px};
 
-use super::keys::{self, Key, KeyKind};
+use super::keys;
 use super::meters::{meter, problem_colour, status_colour};
 use super::words::{Role, Words};
-use super::ctl;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::pages::home::{Card, HomePage, Meter};
 use crate::pages::{Place, SpacePage};
-
-/// A quiet key on the card: no fill at rest, its words in the supporting tone.
-fn quiet(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("card", thing), KeyKind::Flat).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.two).named("card", thing))
-}
 
 /// A click that closes the card and then does `act`.
 fn closing(popover: &Entity<PopoverState>, act: impl Fn(&mut Window, &mut App) + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -61,8 +54,8 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 				let page = page.clone();
 				move |_: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.set_done(id.clone(), tick, cx))
 			};
-			let tick_key = quiet(if *done { "undo" } else { "done" }, if *done { "Undo" } else { "Mark done" }, cx).on_click(closing(&popover, toggle));
-			let open = quiet("open", "Open", cx).on_click(closing(&popover, go(frame, deadline_page)));
+			let tick_key = keys::quiet("card", if *done { "undo" } else { "done" }, if *done { "Undo" } else { "Mark done" }, cx).on_click(closing(&popover, toggle));
+			let open = keys::quiet("card", "open", "Open", cx).on_click(closing(&popover, go(frame, deadline_page)));
 			let main = words.key.map(|key| keys::main("card", "main", key.words(), cx).on_click(closing(&popover, go(frame, Place::Lesson))));
 			let keys = if *done { keys.child(tick_key).child(open) } else { keys.child(open).child(tick_key).child(div().flex_1()).children(main) };
 			v_flex().child(lines).children(how_far).child(keys).into_any_element()
@@ -70,8 +63,8 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 		Card::Outline { key, space_id, title, line, answer, asks } => {
 			let lines = lines.child(Words::new(title.clone(), Role::Section, one).named("card", "title").wraps()).child(Words::new(line.clone(), Role::Body, two).named("card", "line").wraps());
 			let (page, key) = (page.clone(), key.clone());
-			let wave = quiet("answer", answer.clone(), cx).on_click(closing(&popover, move |_, cx| page.update(cx, |page, cx| page.wave(&key, cx))));
-			let add = quiet("add", "Add it myself", cx).on_click(closing(&popover, go(frame, Place::Space { id: space_id.clone(), page: SpacePage::Deadlines })));
+			let wave = keys::quiet("card", "answer", answer.clone(), cx).on_click(closing(&popover, move |_, cx| page.update(cx, |page, cx| page.wave(&key, cx))));
+			let add = keys::quiet("card", "add", "Add it myself", cx).on_click(closing(&popover, go(frame, Place::Space { id: space_id.clone(), page: SpacePage::Deadlines })));
 			let (frame, asks) = (frame.clone(), asks.clone());
 			let ask = keys::main("card", "ask", format!("Ask {teacher}"), cx).on_click(closing(&popover, move |_, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asks.clone(), cx))));
 			v_flex().child(lines).child(keys.child(wave).child(add).child(div().flex_1()).child(ask)).into_any_element()

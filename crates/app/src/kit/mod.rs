@@ -6,9 +6,11 @@
 //! (`reg:scroll:` for a region that scrolls). `test_support()` adds no layout node.
 
 pub(crate) mod activity;
+pub(crate) mod confidence;
 pub(crate) mod countdown;
 pub(crate) mod deadline_keys;
 pub(crate) mod error_line;
+pub(crate) mod fact_grid;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keys;

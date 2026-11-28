@@ -8,9 +8,6 @@
 //! "Undo". Marking done fills the check in the space's colour, strikes the name through from the
 //! left and dims it; Undo plays it back. A click on a block opens its card.
 
-use std::collections::HashMap;
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::popover::Popover;
@@ -19,14 +16,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::keys::{self, Key, KeyKind};
-use super::marks::square;
+use super::marks::{done_share, square};
 use super::week_card::card;
-use super::words::{Role, Words};
+use super::words::{Role, Words, striking};
 use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
 use crate::look::ActiveLook as _;
-use crate::motion::moment::Moment;
-use crate::motion::{Travel, glide::glide};
+use crate::motion::glide::glide;
 use crate::pages::home::{HomeModel, HomePage, Week, colour_of};
 
 /// How the look places the week.
@@ -71,7 +67,7 @@ fn nothing_this_week(cx: &App) -> Words {
 fn band(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	// Today's column is a step rounder than its blocks.
-	let (today_fill, corner, gap, head_line) = (tokens.surface.today, tokens.radius.block + px(2.), px(8.), tokens.type_.ui.line);
+	let (today_fill, corner, gap, head_line) = (tokens.surface.hover, tokens.radius.block + px(2.), px(8.), tokens.type_.ui.line);
 	let quiet = !week.has_this_week();
 	let columns: Vec<AnyElement> = week
 		.columns
@@ -127,16 +123,6 @@ fn blocks(model: &HomeModel, week: &Week, (column, at): (&WeekColumn, usize), un
 	blocks
 }
 
-/// How far a block is in its done form, 0 to 1, for its check and for its strike: a block marked
-/// done here moves into it, one undone moves out of it, and any other is at rest.
-fn done_share(item: &WeekItem, ticked: &HashMap<SharedString, Moment>, window: &mut Window, cx: &App) -> (f32, f32) {
-	let rest = if item.done { 1. } else { 0. };
-	let Some(moment) = ticked.get(item.thing.id()) else { return (rest, rest) };
-	let moves = cx.look().moves.done;
-	let (check, strike) = (moment.at(moves.check, Duration::ZERO, Travel::Tone, window, cx), moment.at(moves.strike, Duration::ZERO, Travel::Place, window, cx));
-	if item.done { (check, strike) } else { (1. - check, 1. - strike) }
-}
-
 /// The small key over a block's square: "Mark done", or "Undo" on one done today.
 fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -153,7 +139,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let colour = colour_of(&model.open, &item.space_id);
 	let fill = tokens.spaces[colour].fill;
 	let outline = matches!(item.thing, Thing::Outline(_));
-	let (check, strike) = done_share(item, &model.ticked, window, cx);
+	let (check, strike) = done_share(item.done, model.ticked.get(item.thing.id()), window, cx);
 	let tokens = &cx.look().tokens;
 	let (height, first) = (tokens.size.block, (tokens.size.block - Role::Key.of(tokens).line) / 2.);
 	let words = tokens.text.one.interpolate(&tokens.text.three, strike);
@@ -164,14 +150,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	// A column's narrow block wraps its name onto a second line before it cuts it; the agenda's has the row's room.
 	let fit = |name: Words| if under { name.clamped(2) } else { name.cut() };
 	let colour_of_name = if outline { tokens.text.two } else { words };
-	let name = fit(Words::new(item.name.clone(), Role::Key, colour_of_name).named("week", &id));
-	let name = if strike >= 1. { name.struck() } else { name };
-	// While the strike runs, a struck copy laid out as the name is shown up to `strike` of its width.
-	let running = (strike > 0.01 && strike < 1.).then(|| {
-		let copy = div().absolute().top_0().left_0().w(relative(1. / strike)).child(fit(Words::new(item.name.clone(), Role::Key, colour_of_name).struck()));
-		div().absolute().top_0().left_0().bottom_0().w(relative(strike)).overflow_hidden().child(copy)
-	});
-	let struck = div().relative().min_w_0().child(name).children(running);
+	let struck = striking(fit(Words::new(item.name.clone(), Role::Key, colour_of_name).named("week", &id)), fit(Words::new(item.name.clone(), Role::Key, colour_of_name)), strike);
 	let when = item.detail.clone().filter(|_| detail).map(|when| Words::new(when, Role::Ui, tokens.text.three).named("week", &format!("{id}-when")).cut());
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat).border_1().border_dashed().border_color(fill).child(mark)

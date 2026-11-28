@@ -1,0 +1,262 @@
+//! Quiet's Progress, a space's main page: the Now object over the lessons in the main column, and
+//! the side column beside them (under them on a narrow page); or, for a new space, one centred
+//! group of ways to start. The page scrolls as one, and the side column stays in sight under the
+//! head while it fits in the page's height. Placeholders stand at the parts' sizes while the
+//! space's progress is read, and the error line is in their place if it failed.
+
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::home::COLUMN;
+use super::progress_lessons::{detail_view, lessons};
+use super::progress_now::{ask_words, now_object};
+use super::progress_side::{SECTIONS, sections};
+use crate::derive::progress::{PATH_LINE, START_LINES};
+use crate::frame::go_to;
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::placeholder::{block, part};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::compose::{Room, Width};
+use crate::motion::Travel;
+use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
+use crate::pages::{Place, SpacePage};
+
+/// The page part of Progress's ids, which every part of the page names its keys and words with.
+pub(super) const PAGE: &str = "progress";
+/// The side column beside the lessons at each width.
+const SIDE_MEDIUM: f32 = 280.;
+const SIDE: f32 = 320.;
+const SIDE_VERY_WIDE: f32 = 380.;
+/// The main column's most, on a very wide page.
+const MAIN_MOST: f32 = 960.;
+/// Between the main column and the side column.
+const APART_MEDIUM: f32 = 32.;
+const APART: f32 = 48.;
+/// Under the page's head, before Now.
+const TOP: f32 = 8.;
+/// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
+const START_NARROW_SIDES: f32 = 32.;
+
+/// The columns' widths: Now's, the lessons', the side column's, and the gap between them; and the
+/// page's height and scroll, for the side column to stay in sight.
+#[derive(Clone)]
+struct Layout {
+	width: Width,
+	now: Pixels,
+	lessons: Pixels,
+	side: Pixels,
+	apart: Pixels,
+	height: Pixels,
+	scroll: ScrollHandle,
+}
+
+/// Where the side column sits in the page's content when the page has not moved it and how tall
+/// it is, as measured the last time it was laid out; how far the page moved it then, and the
+/// lesson whose detail it held.
+#[derive(Clone, Default, PartialEq)]
+struct Stick {
+	top: Pixels,
+	height: Pixels,
+	shift: Pixels,
+	held: Option<SharedString>,
+}
+
+/// How far the page moves the side column down, `scrolled` into a page with `room` for it, and
+/// never past `most`, where its foot would leave the page's content. One that fits keeps its top
+/// under the head. A taller one moves with the page until its top or its foot meets the page's
+/// edge, so all of it can be read; one that has just changed starts with its top in sight.
+fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, changed: bool, most: Pixels) -> Pixels {
+	let pinned = (scrolled - (kept.top - px(TOP))).max(px(0.));
+	let shift = if kept.height <= room || changed {
+		pinned
+	} else {
+		let foot = (pinned - (kept.height - room)).max(px(0.));
+		kept.shift.clamp(foot, pinned)
+	};
+	shift.min(most).max(px(0.))
+}
+
+impl Layout {
+	fn of(width: Width, (inner, height): (Pixels, Pixels), scroll: ScrollHandle) -> Layout {
+		let (side, apart) = match width {
+			Width::Narrow => (inner, px(0.)),
+			Width::Medium => (px(SIDE_MEDIUM), px(APART_MEDIUM)),
+			Width::Wide => (px(SIDE), px(APART)),
+			Width::VeryWide => (px(SIDE_VERY_WIDE), px(APART)),
+		};
+		let main = match width {
+			Width::Narrow => inner,
+			Width::Medium | Width::Wide => inner - side - apart,
+			Width::VeryWide => (inner - side - apart).min(px(MAIN_MOST)),
+		};
+		// At medium Now runs across both columns.
+		let now = if width == Width::Medium { inner } else { main };
+		Layout { width, now, lessons: main, side, apart, height, scroll }
+	}
+}
+
+pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let (side, section) = (tokens.space.page_side.at(room.width), tokens.space.section);
+	let inner = room.size.width - side * 2.;
+	let scroll = window.use_keyed_state("progress:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let layout = Layout::of(room.width, (inner, room.size.height), scroll.clone());
+	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
+		Some(match shown.form {
+			ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
+			ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
+		})
+	};
+	let page = part((PAGE, "page"), &model.shown, |cx| waiting(&layout, cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
+	let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
+	v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(section).children(page)).test_support().into_any_element()
+}
+
+/// Blocks where Now, three lessons and two side sections will be.
+fn waiting(layout: &Layout, cx: &App) -> Div {
+	let (section, row) = (cx.look().tokens.space.section, px(44.));
+	let rows = v_flex().gap(px(8.)).children((0..3).map(|_| block(layout.lessons, row, cx)));
+	let side = v_flex().gap(px(SECTIONS)).child(block(layout.side, px(120.), cx)).child(block(layout.side, px(90.), cx));
+	let now = block(layout.now, px(200.), cx);
+	match layout.width {
+		Width::Narrow => v_flex().gap(section).child(now).child(rows).child(side),
+		Width::Medium => v_flex().gap(section).child(now).child(h_flex().items_start().gap(layout.apart).child(rows).child(side)),
+		Width::Wide | Width::VeryWide => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().gap(section).child(now).child(rows)).child(side),
+	}
+}
+
+fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
+	let section = cx.look().tokens.space.section;
+	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
+		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
+		return detail_view(model, detail, None, window, cx);
+	}
+	let now = div().w(layout.now).child(now_object(model, &shown.now, window, cx));
+	let lessons = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
+	if layout.width == Width::Narrow {
+		let (note, rest) = sections(model, shown, layout.side, window, cx);
+		return v_flex().w_full().gap(section).child(now).children(note).child(lessons).children(rest).into_any_element();
+	}
+	let side = side_column(model, shown, layout, window, cx);
+	match layout.width {
+		Width::Medium => v_flex().w_full().gap(section).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
+		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(section).child(now).child(lessons)).child(side).into_any_element(),
+	}
+}
+
+/// The side column beside the lessons: its sections, or a picked lesson's detail, which comes in
+/// from the right over the sections' place and goes back the same way. While it fits in the page's
+/// height it moves down as the page scrolls past its top, so it stays in sight under the head.
+fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
+	let width = layout.side;
+	let content = match &shown.detail {
+		Some(detail) => detail_view(model, detail, Some(layout.height - px(TOP * 2.)), window, cx),
+		None => {
+			let (note, rest) = sections(model, shown, width, window, cx);
+			v_flex().w_full().gap(px(SECTIONS)).children(note).children(rest).into_any_element()
+		}
+	};
+	let moves = cx.look().moves.next;
+	let (opacity, travel) = match model.detail_changed {
+		Some(moment) => (moment.at(moves.enter, Duration::ZERO, Travel::Tone, window, cx), moment.at(moves.enter, Duration::ZERO, Travel::Place, window, cx)),
+		None => (1., 1.),
+	};
+	let stick = window.use_keyed_state("progress:stick", cx, |_, _| None::<Stick>);
+	let held = shown.detail.as_ref().map(|detail| detail.chat_id.clone());
+	let room = layout.height - px(TOP * 2.);
+	// The page's content, its bottom padding left out, as tall as the scroll says it is.
+	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - cx.look().tokens.space.section;
+	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, kept.held != held, bottom - kept.top - kept.height));
+	let scroll = layout.scroll.clone();
+	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.
+	let measure = move |children: Vec<gpui_kit::Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
+		let Some(side) = children.first() else { return };
+		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height: side.size.height, shift, held: held.clone() };
+		let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
+		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.shift, found.shift) || kept.held != found.held);
+		if changed {
+			stick.update(cx, |kept, cx| {
+				*kept = Some(found);
+				cx.notify();
+			});
+		}
+	};
+	let inner = div().id(reg("progress:side")).w(width).relative().top(shift).left(moves.from.0 * (1. - travel)).opacity(opacity).child(content).test_support();
+	div().w(width).flex_none().on_children_prepainted(measure).child(inner).into_any_element()
+}
+
+/// A new space: "Start this space" and its description, "Add files" as the main key with its line
+/// beside it, and the other ways to start as rows under it. The group's top sits at the look's
+/// share of the height left over.
+fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let width = if room.width == Width::Narrow { (inner - px(START_NARROW_SIDES)).min(px(COLUMN)) } else { px(COLUMN) };
+	let files = Place::Space { id: model.space.id.clone(), page: SpacePage::Files };
+	let description = shown.description.clone().map(|said| div().pt(px(4.)).child(Words::new(said, Role::Body, tokens.text.two).named(PAGE, "start-description").wraps()));
+	let add_files = h_flex()
+		.w_full()
+		.pt(px(24.))
+		.gap(px(12.))
+		.child(keys::main(PAGE, "start-files", "Add files", cx).on_click(go_to(&model.frame, files, window)))
+		.child(div().flex_1().min_w_0().child(Words::new(START_LINES[0], Role::Body, tokens.text.two).named(PAGE, "start-files-line").wraps()));
+	let frame = model.frame.clone();
+	let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.stay_and_watch(PATH_LINE.into(), cx));
+	let space = model.space.id.clone();
+	let frame = model.frame.clone();
+	let study = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx));
+	let deadlines = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let rows = v_flex()
+		.w_full()
+		.pt(px(16.))
+		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[1]), width, cx).on_click(go_to(&model.frame, deadlines, window)))
+		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), width, cx).on_click(ask))
+		.child(start_row(model, ("start-study", IconName::Pencil, "Study something new".into(), START_LINES[3]), width, cx).on_click(study));
+	let group = v_flex().id(reg("progress:start")).w(width).child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps()).children(description).child(add_files).child(rows).test_support();
+	// The free height splits around the group, so its top sits at the look's share of it.
+	let rows_height = tokens.size.starter_row * 3.;
+	let group_height = tokens.type_.display.line + px(24.) + tokens.size.key + px(16.) + rows_height;
+	let free = (room.size.height - group_height - px(TOP)).max(px(0.));
+	v_flex().w_full().items_center().pt(free * tokens.space.sparse_top).child(group).into_any_element()
+}
+
+/// A way to start, as Home's starter rows: its icon in the space's colour, its name and its line.
+fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, SharedString, &'static str), width: Pixels, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(PAGE, thing), KeyKind::Flat)
+		.w(width)
+		.min_w_0()
+		.h(tokens.size.starter_row)
+		.px(px(12.))
+		.gap(px(12.))
+		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tokens.spaces[model.space.colour].fill))
+		.child(Words::new(name, Role::Body, tokens.text.one).named(PAGE, thing))
+		.child(div().flex_1().min_w_0().flex().justify_end().child(Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).cut()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_lets_a_tall_one_be_read_to_its_foot() {
+		let kept = |height: f32, shift: f32| Stick { top: px(TOP), height: px(height), shift: px(shift), held: None };
+		let far = px(5000.);
+		// One that fits: its top stays under the head however far the page scrolls.
+		assert_eq!(shift_of(&kept(400., 0.), px(300.), px(800.), false, far), px(300.));
+		assert_eq!(shift_of(&kept(400., 0.), px(0.), px(800.), false, far), px(0.));
+		// A tall one moves with the page until its foot meets the page's foot, then stays.
+		assert_eq!(shift_of(&kept(1200., 0.), px(300.), px(800.), false, far), px(0.));
+		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), false, far), px(200.));
+		// Scrolled back up, its top comes back into sight and stays there.
+		assert_eq!(shift_of(&kept(1200., 200.), px(100.), px(800.), false, far), px(100.));
+		// Just changed, it starts with its top in sight, as far as the page's content reaches.
+		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, far), px(600.));
+		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, px(150.)), px(150.));
+	}
+}

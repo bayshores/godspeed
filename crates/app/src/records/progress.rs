@@ -1,9 +1,12 @@
-//! A space's progress as Home shows it, from the services' progress payload.
+//! A space's progress as Home and its Progress page show it, from the services' progress payload,
+//! with the space's note and notes pages read beside it.
 
 use gpui_kit::SharedString;
 use gs_base::time;
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
+
+use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong, text};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpaceProgress {
@@ -17,6 +20,15 @@ pub(crate) struct SpaceProgress {
 	pub(crate) lessons: Vec<LessonRow>,
 	/// The topics the space's Study page offers to work on next, over the whole space.
 	pub(crate) work_on_next: Vec<WorkItem>,
+	pub(crate) path: Option<Path>,
+	pub(crate) facts: Vec<Fact>,
+	/// The five confidence levels, 1 first.
+	pub(crate) levels: Vec<Level>,
+	pub(crate) sure_but_wrong: Vec<SureButWrong>,
+	/// Read from the space's record and its notes folder, not the payload.
+	pub(crate) description: Option<SharedString>,
+	pub(crate) note: Option<Note>,
+	pub(crate) notes: Vec<NotePage>,
 }
 
 /// How many of a space's topics are in each status.
@@ -53,8 +65,8 @@ pub(crate) struct LessonRow {
 	pub(crate) unfinished: bool,
 	pub(crate) step: Option<Count>,
 	pub(crate) problems: Option<Count>,
-	/// When each of its answers was given.
-	pub(crate) answered_at: Vec<i64>,
+	/// Its graded answers, oldest first.
+	pub(crate) answers: Vec<Answered>,
 	pub(crate) deadline_id: Option<SharedString>,
 }
 
@@ -112,10 +124,6 @@ fn work_items(items: &Json, topics: &Json) -> Vec<WorkItem> {
 		.collect()
 }
 
-fn text(value: &Json) -> SharedString {
-	value.str_or_empty().to_owned().into()
-}
-
 impl SpaceProgress {
 	pub(crate) fn from_payload(payload: &Json) -> SpaceProgress {
 		let counts = &payload["overall"]["counts"];
@@ -131,11 +139,30 @@ impl SpaceProgress {
 			next_up,
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
+			path: Path::of(path),
+			facts: payload["facts"].items().iter().map(Fact::of).collect(),
+			levels: payload["calibration"]["levels"].items().iter().map(Level::of).collect(),
+			sure_but_wrong: payload["calibration"]["sureButWrong"].items().iter().map(SureButWrong::of).collect(),
+			description: None,
+			note: None,
+			notes: Vec::new(),
 		}
+	}
+
+	/// With the description and note of the space's `record`, and the pages of its `notes` folder
+	/// listing.
+	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>) -> SpaceProgress {
+		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
+		SpaceProgress { description, note: record.and_then(Note::of), notes: notes.map(NotePage::list).unwrap_or_default(), ..self }
 	}
 }
 
 impl LessonRow {
+	/// Its blocks are its problems, else the steps of its plan; none with neither.
+	pub(crate) fn blocks(&self) -> Option<Count> {
+		self.problems.or(self.step).filter(|blocks| blocks.total > 0)
+	}
+
 	fn from_payload(lesson: &Json) -> LessonRow {
 		LessonRow {
 			chat_id: text(&lesson["chatId"]),
@@ -145,7 +172,7 @@ impl LessonRow {
 			unfinished: lesson["unfinished"].as_bool() == Some(true),
 			step: Count::from(&lesson["step"]),
 			problems: Count::from(&lesson["problems"]),
-			answered_at: lesson["answers"].items().iter().filter_map(|answer| answer["answeredAt"].as_str().and_then(time::parse_date)).collect(),
+			answers: lesson["answers"].items().iter().map(Answered::of).collect(),
 			deadline_id: lesson["deadlineId"].as_str().map(|id| id.to_owned().into()),
 		}
 	}
@@ -201,7 +228,7 @@ mod tests {
 		assert_eq!(second.problems, Some(Count { done: 2, total: 7 }));
 		assert_eq!(progress.work_on_next, vec![WorkItem { topic_id: "t1".into(), name: "Sets".into(), status: TopicStatus::Weak, rate: Some(0.25) }]);
 		let lesson = &progress.lessons[0];
-		assert_eq!((lesson.unfinished, lesson.step, lesson.answered_at.len(), lesson.deadline_id.as_deref()), (true, Some(Count { done: 2, total: 5 }), 1, Some("dl_1")));
+		assert_eq!((lesson.unfinished, lesson.step, lesson.answers.len(), lesson.deadline_id.as_deref()), (true, Some(Count { done: 2, total: 5 }), 1, Some("dl_1")));
 	}
 
 	#[test]

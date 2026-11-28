@@ -255,6 +255,15 @@ pub(super) fn deadline_progress(data: &Snapshot) -> HashMap<&str, &DeadlineProgr
 	data.progress.values().filter_map(Read::ready).flat_map(|space| &space.deadlines).map(|d| (&*d.id, d)).collect()
 }
 
+/// A deadline's meter: its problems, else its topics' statuses weakest first.
+pub(super) fn meter_of(found: Option<&DeadlineProgress>) -> Meter {
+	match found {
+		Some(p) if p.problems.is_some() => p.problems.map_or(Meter::None, Meter::Problems),
+		Some(p) if !p.topics.is_empty() => Meter::Topics(p.statuses()),
+		_ => Meter::None,
+	}
+}
+
 /// The colour of the open space `space_id`; the first colour if it is not open.
 pub(crate) fn colour_of(open: &[SpaceRef], space_id: &str) -> usize {
 	open.iter().find(|space| space.id == space_id).map_or(0, |space| space.colour)
@@ -267,12 +276,7 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 	let mut cards = HashMap::new();
 	for (deadline, done) in home.today.iter().chain(&home.later).map(|d| (*d, false)).chain(home.done.iter().map(|d| (*d, true))) {
 		let found = progress.get(&*deadline.id).copied();
-		let meter = match found {
-			Some(p) if p.problems.is_some() => p.problems.map_or(Meter::None, Meter::Problems),
-			Some(p) if !p.topics.is_empty() => Meter::Topics(p.statuses()),
-			_ => Meter::None,
-		};
-		let card = Card::Deadline { id: deadline.id.clone(), space_id: deadline.space_id.clone(), words: next_card(deadline, done, found, now_ms), meter, done };
+		let card = Card::Deadline { id: deadline.id.clone(), space_id: deadline.space_id.clone(), words: next_card(deadline, done, found, now_ms, false), meter: meter_of(found), done };
 		cards.insert(deadline.id.clone(), card);
 	}
 	for outline in &lists.outlines {

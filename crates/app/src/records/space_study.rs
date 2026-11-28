@@ -1,0 +1,175 @@
+//! What a space's Progress page reads beyond Home's needs: each answer's outcome, the path, the
+//! facts with their answers, the confidence levels, the teacher's note and the notes pages.
+
+use gpui_kit::SharedString;
+use gs_base::time;
+use gs_core::study::progress::{TopicStatus, topic_status};
+use gs_json::Json;
+
+/// How a graded answer went, as the services write it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+	Right,
+	/// A practice problem solved with hints.
+	Hinted,
+	Wrong,
+	DontKnow,
+}
+
+impl Outcome {
+	/// Anything else a record holds counts as "I don't know", as gs-core's tally counts it.
+	pub(crate) fn of(answer: &Json) -> Outcome {
+		match answer["outcome"].as_str() {
+			Some("right") => Outcome::Right,
+			Some("hinted") => Outcome::Hinted,
+			Some("wrong") => Outcome::Wrong,
+			_ => Outcome::DontKnow,
+		}
+	}
+}
+
+/// One answer in a lesson: when it was given, how it went and what it answered.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Answered {
+	pub(crate) at: Option<i64>,
+	pub(crate) outcome: Outcome,
+	pub(crate) question: SharedString,
+}
+
+impl Answered {
+	pub(crate) fn of(answer: &Json) -> Answered {
+		Answered { at: answer["answeredAt"].as_str().and_then(time::parse_date), outcome: Outcome::of(answer), question: text(&answer["question"]) }
+	}
+}
+
+/// The space's path toward its goal.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Path {
+	pub(crate) goal: SharedString,
+	pub(crate) topics: Vec<PathTopic>,
+	pub(crate) next_id: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PathTopic {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	/// What the topic covers, in one line.
+	pub(crate) covers: SharedString,
+	pub(crate) status: TopicStatus,
+}
+
+impl Path {
+	/// None with no saved path.
+	pub(crate) fn of(path: &Json) -> Option<Path> {
+		path.as_obj()?;
+		let topics = path["topics"]
+			.items()
+			.iter()
+			.map(|topic| PathTopic { id: text(&topic["id"]), name: text(&topic["name"]), covers: text(&topic["covers"]), status: topic_status(topic["rate"].as_f64()) })
+			.collect();
+		Some(Path { goal: text(&path["goal"]), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
+	}
+}
+
+/// A fact of the space, with the outcomes of the answers that count for it, oldest first.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Fact {
+	pub(crate) name: SharedString,
+	/// A lesson made it or touched it.
+	pub(crate) in_lessons: bool,
+	pub(crate) outcomes: Vec<Outcome>,
+}
+
+impl Fact {
+	pub(crate) fn of(fact: &Json) -> Fact {
+		Fact { name: text(&fact["name"]), in_lessons: fact["inLessons"].as_bool() == Some(true), outcomes: fact["answers"].items().iter().map(Outcome::of).collect() }
+	}
+}
+
+/// One confidence level, 1 to 5: how often an answer given at it was right, against its target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Level {
+	pub(crate) level: u8,
+	/// The share right it claims, in percent: the level times 20.
+	pub(crate) target: f64,
+	pub(crate) answered: u32,
+	pub(crate) right: u32,
+	/// None before its first answer.
+	pub(crate) rate: Option<f64>,
+}
+
+impl Level {
+	pub(crate) fn of(level: &Json) -> Level {
+		let count = |key: &str| level[key].as_f64().map_or(0, |n| n as u32);
+		Level { level: level["level"].as_f64().map_or(0, |n| n as u8), target: level["target"].as_f64().unwrap_or(0.), answered: count("answered"), right: count("right"), rate: level["rate"].as_f64() }
+	}
+}
+
+/// A question answered at a sure level, and wrong.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SureButWrong {
+	pub(crate) question: SharedString,
+	pub(crate) level: u8,
+}
+
+impl SureButWrong {
+	pub(crate) fn of(answer: &Json) -> SureButWrong {
+		SureButWrong { question: text(&answer["question"]), level: answer["level"].as_f64().map_or(0, |n| n as u8) }
+	}
+}
+
+/// What the teacher wrote about the space after a lesson, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Note {
+	pub(crate) text: SharedString,
+	pub(crate) at: Option<i64>,
+}
+
+impl Note {
+	/// The space record's note; none without one or with no words in it.
+	pub(crate) fn of(record: &Json) -> Option<Note> {
+		let note = &record["note"];
+		let words = note["text"].as_str().filter(|words| !words.trim().is_empty())?;
+		Some(Note { text: words.to_owned().into(), at: note["at"].as_str().and_then(time::parse_date) })
+	}
+}
+
+/// A notes page of the space, by its name, the weakest topic first as the services list them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct NotePage {
+	pub(crate) name: SharedString,
+}
+
+impl NotePage {
+	pub(crate) fn list(notes: &Json) -> Vec<NotePage> {
+		notes["notes"].items().iter().map(|page| NotePage { name: text(&page["name"]) }).collect()
+	}
+}
+
+pub(crate) fn text(value: &Json) -> SharedString {
+	value.str_or_empty().to_owned().into()
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+
+	#[test]
+	fn the_parts_read_from_records_shaped_as_the_services_send_them() {
+		let path = Path::of(&json!({ "goal": "backend developer", "nextId": "t2", "topics": [{ "id": "t1", "name": "Git", "covers": "Commits.", "rate": 0.9 }, { "id": "t2", "name": "HTTP", "rate": null }] })).unwrap();
+		assert_eq!((path.goal.as_ref(), path.next_id.as_deref(), path.topics[0].status, path.topics[1].status), ("backend developer", Some("t2"), TopicStatus::Strong, TopicStatus::Untested));
+		assert_eq!(Path::of(&Json::Null), None);
+		let fact = Fact::of(&json!({ "name": "Bayes", "inLessons": true, "answers": [{ "outcome": "right" }, { "outcome": "hinted" }, { "outcome": "dontKnow" }] }));
+		assert_eq!((fact.in_lessons, fact.outcomes), (true, vec![Outcome::Right, Outcome::Hinted, Outcome::DontKnow]));
+		let level = Level::of(&json!({ "level": 4, "target": 80, "answered": 9, "right": 6, "rate": 0.6667 }));
+		assert_eq!((level.level, level.target, level.answered, level.right), (4, 80., 9, 6));
+		assert_eq!(Note::of(&json!({ "note": { "text": "Solid on induction.", "at": "2026-11-24T12:00:00.000Z" } })).map(|note| note.text), Some("Solid on induction.".into()));
+		assert_eq!(Note::of(&json!({ "note": { "text": "  " } })), None);
+		assert_eq!(NotePage::list(&json!({ "notes": [{ "name": "Binary search" }] })), vec![NotePage { name: "Binary search".into() }]);
+		let answered = Answered::of(&json!({ "answeredAt": "2026-11-24T12:00:00.000Z", "outcome": "wrong", "question": "What is $P(A|B)$?" }));
+		assert_eq!((answered.outcome, answered.question.as_ref(), answered.at.is_some()), (Outcome::Wrong, "What is $P(A|B)$?", true));
+	}
+}

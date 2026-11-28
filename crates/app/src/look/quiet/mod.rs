@@ -5,6 +5,10 @@ mod frame;
 mod home;
 mod home_box;
 mod home_sparse;
+mod progress;
+mod progress_lessons;
+mod progress_now;
+mod progress_side;
 mod sidebar;
 mod tokens;
 
@@ -12,4 +16,5 @@ mod tokens;
 pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;
+pub(crate) use self::progress::progress;
 pub(crate) use self::tokens::{moves, tokens};

@@ -1,10 +1,12 @@
 //! The trial's layout check: the frames, drawn off screen by the Mac's text system in four
-//! windows whose pages land in the four width classes, with the rules of `rules` checked on each
-//! frame. The 720 and 1500 wide frames are kept as pictures in the tests' temporary folder, and
-//! with Activity open every width's. Rule 7, every place reached from a control, is walked in `reach`,
-//! and Home's keys are pressed in `home_keys`.
+//! windows whose pages land in the four width classes, with and without Activity open, with the
+//! rules of `rules` checked on each frame. Every frame is kept as a picture in the tests' temporary
+//! folder. Rule 7, every place reached from a control, is walked in `reach`; Home's keys are
+//! pressed in `home_keys` and Progress's in `progress_keys`.
 
 mod home_keys;
+mod progress_keys;
+mod progress_views;
 mod reach;
 mod rules;
 mod views;
@@ -40,31 +42,51 @@ enum Shows {
 	/// A space's Files tab, which the trial leaves out.
 	SpaceFiles,
 	Ask,
-	/// Home with data, and Activity opened by the teacher's key.
-	HomeActivity,
 	/// No space yet.
 	HomeNewLearner,
 	/// Spaces with no deadline in any of them.
 	HomeNoDeadlines,
+	/// A space's Progress with everything it shows.
+	ProgressFull,
+	/// A space on a path with no deadline and no files.
+	ProgressPath,
+	/// Topics and facts, and not one fact studied.
+	ProgressNoFactsStudied,
+	/// Files still being read into topics.
+	ProgressNoTopics,
+	ProgressNewSpace,
+	/// The space's progress could not be read.
+	ProgressFailed,
+	/// Every read out for a second.
+	ProgressWaiting,
 }
 
 impl Shows {
 	/// Its records, with `now` on the test's clock.
 	fn data(self, now: Instant) -> Snapshot {
+		let ms = clock::now_ms();
 		match self {
-			Shows::HomeWaiting => Snapshot::waiting(now - Duration::from_secs(1)),
+			Shows::HomeWaiting | Shows::ProgressWaiting => Snapshot::waiting(now - Duration::from_secs(1)),
 			Shows::HomeFailed => views::failed(),
-			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::HomeActivity => views::with_data(clock::now_ms()),
+			Shows::HomeWithData | Shows::SpaceFiles | Shows::Ask | Shows::ProgressFailed => views::with_data(ms),
 			Shows::HomeNewLearner => views::new_learner(),
-			Shows::HomeNoDeadlines => views::no_deadlines(clock::now_ms()),
+			Shows::HomeNoDeadlines | Shows::ProgressPath => views::no_deadlines(ms),
+			Shows::ProgressFull => progress_views::progress_full(ms),
+			Shows::ProgressNoFactsStudied => progress_views::no_facts_studied(ms),
+			Shows::ProgressNoTopics => progress_views::no_topics(ms),
+			Shows::ProgressNewSpace => progress_views::new_space(ms),
 		}
 	}
 
 	fn place(self) -> Place {
+		let progress = |id: &str| Place::Space { id: id.into(), page: SpacePage::Progress };
 		match self {
-			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed | Shows::HomeActivity | Shows::HomeNewLearner | Shows::HomeNoDeadlines => Place::Home,
+			Shows::HomeWithData | Shows::HomeWaiting | Shows::HomeFailed | Shows::HomeNewLearner | Shows::HomeNoDeadlines => Place::Home,
 			Shows::SpaceFiles => Place::Space { id: "spc_prob".into(), page: SpacePage::Files },
 			Shows::Ask => Place::Ask,
+			Shows::ProgressFull | Shows::ProgressWaiting => progress(progress_views::FULL),
+			Shows::ProgressPath => progress(progress_views::ON_A_PATH),
+			Shows::ProgressNoFactsStudied | Shows::ProgressNoTopics | Shows::ProgressNewSpace | Shows::ProgressFailed => progress(progress_views::SPARSE),
 		}
 	}
 
@@ -75,9 +97,15 @@ impl Shows {
 			Shows::HomeFailed => "home-failed",
 			Shows::SpaceFiles => "space-files",
 			Shows::Ask => "ask",
-			Shows::HomeActivity => "home-activity",
 			Shows::HomeNewLearner => "home-new-learner",
 			Shows::HomeNoDeadlines => "home-no-deadlines",
+			Shows::ProgressFull => "progress",
+			Shows::ProgressPath => "progress-path",
+			Shows::ProgressNoFactsStudied => "progress-no-facts-studied",
+			Shows::ProgressNoTopics => "progress-no-topics",
+			Shows::ProgressNewSpace => "progress-new-space",
+			Shows::ProgressFailed => "progress-failed",
+			Shows::ProgressWaiting => "progress-waiting",
 		}
 	}
 }
@@ -135,10 +163,10 @@ fn teacher_key(width: f32) -> ElementId {
 	if Width::of(px(width)) == Width::Narrow { ctl("head", "teacher") } else { ctl("nav", "teacher") }
 }
 
-fn check(shows: Shows) {
+/// `shows` at the four widths, with Activity opened by the teacher's key when `activity`.
+fn check(shows: Shows, activity: bool) {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, _frame) = open(width, |now| shows.data(now), shows.place());
-		let activity = matches!(shows, Shows::HomeActivity);
 		if activity {
 			click_and_settle(&mut cx, window, teacher_key(width));
 		} else {
@@ -162,50 +190,89 @@ fn check(shows: Shows) {
 			breaches.extend(rules::room(&found, predicted, class));
 		}
 		assert!(breaches.is_empty(), "{shows:?} in a window {width} by {HEIGHT}:\n{}", breaches.join("\n"));
-		if width == 1500. || width == 720. || activity {
-			headless::picture(&mut cx, window, &format!("{}-{width}", shows.picture()));
-		}
+		headless::picture(&mut cx, window, &format!("{}{}-{width}", shows.picture(), if activity { "-activity" } else { "" }));
 	}
 }
 
 #[test]
 fn home() {
-	check(Shows::HomeWithData);
+	check(Shows::HomeWithData, false);
 }
 
 #[test]
 fn home_waiting() {
-	check(Shows::HomeWaiting);
+	check(Shows::HomeWaiting, false);
 }
 
 #[test]
 fn home_failed() {
-	check(Shows::HomeFailed);
+	check(Shows::HomeFailed, false);
 }
 
 #[test]
 fn space_files() {
-	check(Shows::SpaceFiles);
+	check(Shows::SpaceFiles, false);
 }
 
 #[test]
 fn ask() {
-	check(Shows::Ask);
+	check(Shows::Ask, false);
 }
 
 #[test]
 fn home_with_activity() {
-	check(Shows::HomeActivity);
+	check(Shows::HomeWithData, true);
 }
 
 #[test]
 fn home_new_learner() {
-	check(Shows::HomeNewLearner);
+	check(Shows::HomeNewLearner, false);
 }
 
 #[test]
 fn home_no_deadlines() {
-	check(Shows::HomeNoDeadlines);
+	check(Shows::HomeNoDeadlines, false);
+}
+
+/// A form of Progress without and with Activity beside it.
+fn progress_both(shows: Shows) {
+	check(shows, false);
+	check(shows, true);
+}
+
+#[test]
+fn progress_full() {
+	progress_both(Shows::ProgressFull);
+}
+
+#[test]
+fn progress_path() {
+	progress_both(Shows::ProgressPath);
+}
+
+#[test]
+fn progress_no_facts_studied() {
+	progress_both(Shows::ProgressNoFactsStudied);
+}
+
+#[test]
+fn progress_no_topics() {
+	progress_both(Shows::ProgressNoTopics);
+}
+
+#[test]
+fn progress_new_space() {
+	progress_both(Shows::ProgressNewSpace);
+}
+
+#[test]
+fn progress_failed() {
+	progress_both(Shows::ProgressFailed);
+}
+
+#[test]
+fn progress_waiting() {
+	progress_both(Shows::ProgressWaiting);
 }
 
 #[test]

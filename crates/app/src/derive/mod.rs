@@ -3,6 +3,7 @@
 
 pub(crate) mod home;
 pub(crate) mod next;
+pub(crate) mod progress;
 pub(crate) mod spaces;
 pub(crate) mod studied;
 pub(crate) mod time_left;

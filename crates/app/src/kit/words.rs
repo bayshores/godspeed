@@ -1,7 +1,7 @@
 //! `Words`: the one way a line of text is drawn, in the look's face, size and line height.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Font, Hsla, Pixels, SharedString, TestSupportExt as _, TextRun, Window, div, font};
+use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontStyle, Hsla, Pixels, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
@@ -13,6 +13,11 @@ pub(crate) enum Role {
 	Body,
 	Key,
 	Section,
+	Title,
+	/// A page's one large title, in the display face.
+	Display,
+	/// The teacher's note, in italic.
+	Note,
 	/// Home's wordmark, in the display face; `narrow` on a narrow page.
 	Mark { narrow: bool },
 }
@@ -24,13 +29,20 @@ impl Role {
 			Role::Body => tokens.type_.body,
 			Role::Key => tokens.type_.key,
 			Role::Section => tokens.type_.section,
+			Role::Title => tokens.type_.title,
+			Role::Display => tokens.type_.display,
+			Role::Note => tokens.type_.note,
 			Role::Mark { narrow: false } => tokens.type_.mark,
 			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
 		}
 	}
 
 	fn face(self, tokens: &Tokens) -> &'static str {
-		if matches!(self, Role::Mark { .. }) { tokens.fonts.display } else { tokens.fonts.ui }
+		match self {
+			Role::Mark { .. } | Role::Display => tokens.fonts.display,
+			Role::Note => tokens.fonts.reading,
+			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title => tokens.fonts.ui,
+		}
 	}
 }
 
@@ -94,11 +106,23 @@ impl Words {
 	}
 }
 
+/// A name striking through, left to right: `rest` is drawn struck once `strike` is 1, and while
+/// it runs `copy`, laid out as the name, shows struck up to `strike` of its width.
+pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
+	let rest = if strike >= 1. { rest.struck() } else { rest };
+	let running = (strike > 0.01 && strike < 1.).then(|| {
+		let copy = div().absolute().top_0().left_0().w(relative(1. / strike)).child(copy.struck());
+		div().absolute().top_0().left_0().bottom_0().w(relative(strike)).overflow_hidden().child(copy)
+	});
+	div().relative().min_w_0().child(rest).children(running)
+}
+
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
-	let face = Font { weight: type_role.weight, ..font(role.face(tokens)) };
+	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
+	let face = Font { weight: type_role.weight, style, ..font(role.face(tokens)) };
 	let run = TextRun { len: text.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
 	window.text_system().layout_line(text, type_role.size, &[run], None).width
 }
@@ -115,6 +139,7 @@ impl RenderOnce for Words {
 			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
 		};
 		let line = if self.struck { line.line_through() } else { line };
+		let line = if matches!(self.role, Role::Note) { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
 		let element: AnyElement = match self.name {
 			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(self.text).test_support().into_any_element(),

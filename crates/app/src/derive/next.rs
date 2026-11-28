@@ -40,16 +40,11 @@ impl Unfinished<'_> {
 	}
 }
 
-/// A lesson's problems if it has any, else its steps; none with neither.
-fn step_blocks(lesson: &LessonRow) -> Option<Count> {
-	lesson.problems.or(lesson.step).filter(|blocks| blocks.total > 0)
-}
-
 /// The newest unfinished lessons across `sources`, newest first, at most three.
 pub(crate) fn unfinished_across<'a>(sources: &[Source<'a>]) -> Vec<Unfinished<'a>> {
 	let mut rows: Vec<Unfinished<'a>> = sources
 		.iter()
-		.flat_map(|source| source.progress.lessons.iter().filter(|lesson| lesson.unfinished).map(|lesson| Unfinished { lesson, colour: source.colour, blocks: step_blocks(lesson) }))
+		.flat_map(|source| source.progress.lessons.iter().filter(|lesson| lesson.unfinished).map(|lesson| Unfinished { lesson, colour: source.colour, blocks: lesson.blocks() }))
 		.collect();
 	rows.sort_by(|a, b| b.lesson.updated_at.cmp(&a.lesson.updated_at));
 	rows.truncate(ROWS);
@@ -108,7 +103,7 @@ mod tests {
 
 	fn lesson(chat_id: &str, updated_at: &str, unfinished: bool) -> LessonRow {
 		let step = Some(Count { done: 1, total: 3 });
-		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step, problems: None, answered_at: vec![], deadline_id: None }
+		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step, problems: None, answers: vec![], deadline_id: None }
 	}
 
 	fn item(id: &str, status: TopicStatus, rate: Option<f64>) -> WorkItem {

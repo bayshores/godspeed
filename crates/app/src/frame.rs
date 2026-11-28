@@ -20,9 +20,10 @@ use crate::look::compose::{FrameParts, Head, Room};
 use crate::look::{ActiveLook as _, quiet};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::home::{HomeModel, HomePage, studied_of};
+use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::records::Read;
 use crate::records::feed::Feed;
 #[cfg(test)]
@@ -51,6 +52,7 @@ pub(crate) struct Frame {
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
 	home: Entity<HomePage>,
+	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonScreen>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
@@ -90,7 +92,8 @@ impl Frame {
 		});
 		let (activity, activity_changed, nav_out) = (ActivityState::default(), None, false);
 		let this = cx.weak_entity();
-		let home = cx.new(|cx| HomePage::new(this, window, cx));
+		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
+		let progress = cx.new(|_| ProgressPage::new(this));
 		let mut frame = Frame {
 			samples,
 			open,
@@ -103,6 +106,7 @@ impl Frame {
 			watched: Vec::new(),
 			last_space: None,
 			home,
+			progress,
 			lesson,
 			bar,
 			_feed,
@@ -180,7 +184,10 @@ impl Frame {
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.nav_out = false;
 		match &place {
-			Place::Space { id, .. } => self.last_space = Some(id.clone()),
+			Place::Space { id, .. } => {
+				self.last_space = Some(id.clone());
+				self.progress.update(cx, |progress, _| progress.open(id));
+			}
 			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
 			Place::Ask | Place::Lesson | Place::Outside(_) => {}
 		}
@@ -188,6 +195,13 @@ impl Frame {
 			self.place.swap_to(place, cx);
 		}
 		cx.notify();
+	}
+
+	/// "Study something new" on a space's page: Home opens with that space in its box's chip, and
+	/// the box takes the keys, so there is one place to type a new topic.
+	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
+		self.home.update(cx, |home, cx| home.choose(space, cx));
+		self.go(Place::Home, cx);
 	}
 
 	/// A "stay and watch" key asked the teacher `asked`: Activity opens by itself, and the scripted
@@ -278,6 +292,11 @@ impl Frame {
 			Place::Lesson => {
 				let bar = self.bar.clone().map(|bar| div().px(px(16.)).pt(px(8.)).child(bar));
 				v_flex().size_full().font_family(cx.look().tokens.fonts.reading).children(bar).child(div().flex_1().min_h_0().child(self.lesson.clone())).into_any_element()
+			}
+			Place::Space { id, page: SpacePage::Progress } => {
+				let entities = (frame.clone(), self.progress.clone());
+				let model = Rc::new(ProgressModel::new(self.feed.read(cx).data(), id, self.now, entities, cx));
+				container_query(move |size, window, cx| quiet::progress(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Ask | Place::Space { .. } | Place::Outside(_) => not_in_trial::page(),
 		}

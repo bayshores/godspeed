@@ -51,6 +51,8 @@ pub(crate) struct Key {
 	base: Div,
 	/// Its first child, at rest and while the pointer is over the key.
 	lead: Option<(AnyElement, AnyElement)>,
+	/// Its last child, the same way.
+	end: Option<(AnyElement, AnyElement)>,
 	children: Vec<AnyElement>,
 	/// How much of its own fill and lift it shows, 0 to 1: a key whose fill fades away.
 	fill_share: f32,
@@ -63,7 +65,7 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
 	}
 
 	/// Rounds it by `corner` in place of the look's key corner.
@@ -82,6 +84,12 @@ impl Key {
 	/// that shows only under the pointer.
 	pub(crate) fn lead(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
 		self.lead = Some((rest.into_any_element(), over.into_any_element()));
+		self
+	}
+
+	/// Its last child is `rest`, and `over` while the pointer is over the key, as `lead`.
+	pub(crate) fn end(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
+		self.end = Some((rest.into_any_element(), over.into_any_element()));
 		self
 	}
 
@@ -176,10 +184,12 @@ impl RenderOnce for Key {
 		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
 		// The content sinks by half its extra top room, since the key centres it in a fixed height.
 		let lead = self.lead.map(|(rest, under)| if over { under } else { rest });
+		let end = self.end.map(|(rest, under)| if over { under } else { rest });
 		let mut key = self
 			.base
 			.children(lead)
 			.children(self.children)
+			.children(end)
 			.id(self.id)
 			.bg(fill)
 			.rounded(radius)
@@ -203,6 +213,12 @@ impl RenderOnce for Key {
 pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Plain).h(tokens.size.key).px(tokens.space.key_side).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+}
+
+/// A quiet key with `words`: no fill at rest, its words in the supporting tone.
+pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Flat).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.two).named(page, thing))
 }
 
 /// A key inside another key: a press on it is its own, so the outer key does not take it too.

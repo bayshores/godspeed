@@ -27,9 +27,10 @@ use crate::pages::home::{HomeForm, HomeModel, SpaceRow};
 use crate::pages::home_next::{Starter, StarterKind};
 use crate::pages::{Place, SpacePage};
 
-/// The box's column on a medium page, and on a wider one, which the starter rows share.
+/// The box's column on a medium page, and on a wider one, which the starter rows share, as does
+/// a new space's group on its Progress.
 const COLUMN_MEDIUM: f32 = 640.;
-const COLUMN: f32 = 680.;
+pub(super) const COLUMN: f32 = 680.;
 /// The band of the week and the spaces is at most this wide, centred.
 const BAND: f32 = 1280.;
 /// The spaces beside the week, and on a very wide page.
@@ -97,7 +98,7 @@ fn starters(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App
 		let shown = drawn.content.iter().map(|starter| starter_row(starter, &model.frame, column, window, cx)).collect::<Vec<_>>();
 		(!shown.is_empty()).then(|| v_flex().w(column).relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).children(shown).into_any_element())
 	};
-	let part = part("starters", &model.starters, |cx| block(column, height, cx), content, ("Couldn't load your deadlines.", &model.frame), window, cx)?;
+	let part = part(("home", "starters"), &model.starters, |cx| block(column, height, cx), content, ("Couldn't load your deadlines.", &model.frame), window, cx)?;
 	Some(div().id(reg("home:starters")).w(column).child(part).test_support().into_any_element())
 }
 
@@ -146,7 +147,7 @@ fn band(model: &HomeModel, width: Width, band: Pixels, window: &mut Window, cx: 
 	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band };
 	let label = h_flex().w_full().child(Words::new("This week", Role::Body, two).named("home", "this-week")).child(div().flex_1()).child(add_deadline(model, window, cx));
 	let blocks = |cx: &App| v_flex().w_full().gap(px(8.)).child(block(px(96.), px(20.), cx)).child(block(px(240.), cx.look().tokens.size.block, cx));
-	let shown = part("week", &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
+	let shown = part(("home", "week"), &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
 	let week_part = v_flex().flex_1().min_w_0().gap(inside).child(label).children(shown);
 	let layout = if beside { h_flex().items_start().gap(px(BAND_GAP)) } else { v_flex().gap(section) };
 	band_box.child(layout.w_full().child(week_part).children(spaces)).test_support().into_any_element()
@@ -162,7 +163,7 @@ fn spaces(model: &HomeModel, width: Pixels, per_row: usize, window: &mut Window,
 		let label = Words::new("Spaces", Role::Body, cx.look().tokens.text.two).named("home", "spaces");
 		Some(v_flex().gap(inside).w(width).child(label).children(lines).into_any_element())
 	};
-	let part = part("spaces", &model.spaces, blocks, content, ("Couldn't load your spaces.", &model.frame), window, cx)?;
+	let part = part(("home", "spaces"), &model.spaces, blocks, content, ("Couldn't load your spaces.", &model.frame), window, cx)?;
 	Some(div().id(reg("home:spaces")).w(width).flex_none().child(part).test_support().into_any_element())
 }
 

@@ -86,10 +86,10 @@ fn retry(frame: &Entity<Frame>) -> impl Fn(&mut Window, &mut App) + 'static {
 	}
 }
 
-/// Home's part `name` by its read: `blocks` while it waits, the content once it lands, the error
-/// line `failed` if it failed. Nothing when `content` gives nothing.
-pub(crate) fn part<T>(name: &str, read: &Read<T>, blocks: impl FnOnce(&App) -> Div, content: impl FnOnce(&T, &mut Window, &mut App) -> Option<AnyElement>, (failed, frame): (&'static str, &Entity<Frame>), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let page_part = format!("home:{name}");
+/// The part `name` of `page` by its read: `blocks` while it waits, the content once it lands, the
+/// error line `failed` if it failed. Nothing when `content` gives nothing.
+pub(crate) fn part<T>((page, name): (&str, &str), read: &Read<T>, blocks: impl FnOnce(&App) -> Div, content: impl FnOnce(&T, &mut Window, &mut App) -> Option<AnyElement>, (failed, frame): (&'static str, &Entity<Frame>), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let page_part = format!("{page}:{name}");
 	Some(match read {
 		Read::Waiting { since } => {
 			let blocks = blocks(cx);
@@ -99,6 +99,6 @@ pub(crate) fn part<T>(name: &str, read: &Read<T>, blocks: impl FnOnce(&App) -> D
 			let content = content(value, window, cx)?;
 			landed(&page_part, div().w_full().child(content), window, cx)
 		}
-		Read::Failed(_) => error_line("home", &format!("{name}-failed"), failed, retry(frame), cx),
+		Read::Failed(_) => error_line(page, &format!("{name}-failed"), failed, retry(frame), cx),
 	})
 }

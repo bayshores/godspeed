@@ -33,6 +33,8 @@ pub(crate) struct Moves {
 	pub(crate) nudge: Duration,
 	/// A row arriving in a list fades in.
 	pub(crate) arrive: Move,
+	/// A group's chevron turning as the group folds or opens.
+	pub(crate) turn: Move,
 }
 
 #[derive(Clone, Copy)]

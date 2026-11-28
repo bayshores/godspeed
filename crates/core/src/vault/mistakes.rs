@@ -2,6 +2,8 @@
 //! back, and at most six kinds. A line is `- Bar count (Nov 20, again Nov 24): what went
 //! wrong and the fix`.
 
+use gs_base::text::capitalised;
+
 /// A mistake the teacher sends. `date` is a label such as "Nov 20".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mistake {
@@ -32,11 +34,6 @@ fn normal_kind(kind: &str) -> String {
 	}
 }
 
-fn capitalized(kind: &str) -> String {
-	let mut chars = kind.chars();
-	chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
 /// The kind a list line names: the words after "- " up to " (" or ":".
 pub fn line_kind(line: &str) -> Option<String> {
 	let rest = line.trim_start().strip_prefix("- ")?;
@@ -64,7 +61,7 @@ impl Entry {
 			return raw.clone();
 		}
 		let dates: Vec<String> = self.dates.iter().enumerate().map(|(i, d)| if i == 0 { d.clone() } else { format!("again {d}") }).collect();
-		format!("- {} ({}): {}", capitalized(&self.kind), dates.join(", "), self.text)
+		format!("- {} ({}): {}", capitalised(&self.kind), dates.join(", "), self.text)
 	}
 
 	/// The kind came back: its wording and date are the newest.

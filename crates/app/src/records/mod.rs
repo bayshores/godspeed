@@ -5,6 +5,7 @@
 pub(crate) mod deadlines;
 pub(crate) mod feed;
 pub(crate) mod progress;
+pub(crate) mod space_study;
 pub(crate) mod spaces;
 pub(crate) mod ticks;
 

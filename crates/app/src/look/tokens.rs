@@ -45,8 +45,9 @@ pub(crate) struct Surfaces {
 	pub(crate) raised_hover: Hsla,
 	/// The empty part of a meter, an unlit day square. A fill, never a line.
 	pub(crate) track: Hsla,
-	/// Today's column in the week.
-	pub(crate) today: Hsla,
+	/// Today's column in the week, a group's head row and a confidence bar's track: the tone a
+	/// row has under the pointer.
+	pub(crate) hover: Hsla,
 }
 
 pub(crate) struct TextTiers {
@@ -56,6 +57,8 @@ pub(crate) struct TextTiers {
 	pub(crate) two: Hsla,
 	/// Times, counts, placeholders.
 	pub(crate) three: Hsla,
+	/// Marks that are not words, as a fact studied but not answered yet. Never words.
+	pub(crate) four: Hsla,
 	/// Words on the main key.
 	pub(crate) on_main: Hsla,
 	/// A mark beside the main key's words, such as its return mark.
@@ -63,8 +66,14 @@ pub(crate) struct TextTiers {
 }
 
 pub(crate) struct Status {
+	/// A right answer, a sure level that holds up.
+	pub(crate) right: Hsla,
 	/// A wrong answer, an error and a late deadline.
 	pub(crate) wrong: Hsla,
+	/// Due within the hour.
+	pub(crate) soon: Hsla,
+	/// The five steps from a fact answered wrong to one answered right.
+	pub(crate) ramp: [Hsla; 5],
 }
 
 pub(crate) struct SpaceColours {
@@ -98,6 +107,12 @@ pub(crate) struct TypeScale {
 	pub(crate) field: TypeRole,
 	/// Titles of things: a pop-up's deadline name.
 	pub(crate) section: TypeRole,
+	/// A finished lesson's title over its detail.
+	pub(crate) title: TypeRole,
+	/// The one large title of a page, in the display face: Progress's Now and its time left.
+	pub(crate) display: TypeRole,
+	/// The teacher's note, in the reading face's italic.
+	pub(crate) note: TypeRole,
 	/// Home's wordmark, in the display face, and on a narrow page.
 	pub(crate) mark: TypeRole,
 	pub(crate) mark_narrow: TypeRole,
@@ -159,6 +174,10 @@ pub(crate) struct Radii {
 	pub(crate) block: Pixels,
 	/// The square key over a block's colour square, a studied day's square.
 	pub(crate) mark_key: Pixels,
+	/// The one raised object of a page, as Progress's Now.
+	pub(crate) raised: Pixels,
+	/// A row of a list, as a lesson's.
+	pub(crate) row: Pixels,
 }
 
 /// A key's fill at rest, under the pointer and held down.
