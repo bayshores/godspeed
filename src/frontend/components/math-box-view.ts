@@ -232,7 +232,7 @@ const theme = EditorView.theme(
 		".cm-math:hover": { backgroundColor: "var(--accent)" },
 		// A formula being edited keeps the hover's fill, which shows its box without an outline.
 		".cm-math-editing": { cursor: "text", backgroundColor: "var(--accent)" },
-		"& math-field": { display: "inline-block", minWidth: "24px", padding: "0", border: "none", background: "transparent", color: "inherit", fontSize: "17.6px", lineHeight: "24px", "--caret-color": "var(--lh-ink-max)", "--selection-background-color": "var(--border)", "--contains-highlight-background-color": "transparent", "--placeholder-color": "var(--lh-ink-3)" },
+		"& math-field": { display: "inline-block", minWidth: "24px", padding: "0", border: "none", background: "transparent", color: "inherit", fontSize: "17.6px", lineHeight: "24px", "--caret-color": "var(--lh-spot)", "--selection-background-color": "var(--border)", "--contains-highlight-background-color": "transparent", "--placeholder-color": "var(--lh-ink-3)" },
 		"& math-field::part(menu-toggle), & math-field::part(virtual-keyboard-toggle)": { display: "none" },
 		"& math-field::part(content)": { padding: "0" },
 		".cm-tooltip.cm-tooltip-autocomplete": { backgroundColor: "var(--card)", border: "2px solid var(--border)", borderRadius: "0" },

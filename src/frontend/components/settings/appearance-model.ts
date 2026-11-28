@@ -59,8 +59,9 @@ const STATUS_COLORS: Record<string, string> = {
 	"--lh-ramp-5": "#5c9f76",
 };
 
-/** The eight space colors, the stylesheet's --lh-space-1 to 8. */
-export const SPACE_COLORS: readonly string[] = ["#6f8da6", "#957b94", "#6f9a7e", "#b3665c", "#c2aa5c", "#6e9c9a", "#8e9467", "#a9836a"];
+/** The eight space colors, the same on every background, and the one ink that reads on each. */
+const SPACE_COLORS: readonly string[] = ["#6f8da6", "#957b94", "#6f9a7e", "#b3665c", "#c2aa5c", "#6e9c9a", "#8e9467", "#a9836a"];
+const ON_SPACE = "#0c0c0c";
 
 /** The surfaces and text a background implies. Dark: a panel and a sheet at +8, the sheet on
  *  a +46 lip, +22 tone, +47 edge, a top bar 12 below, text by contrast. Paper: picked by
@@ -164,7 +165,10 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--lh-line": s.line,
 		"--lh-space-wash": s.wash,
 		...Object.fromEntries(status),
-		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-spot-${i + 1}`, spotInk(color, background !== PAPER)])),
+		"--lh-on-space": ON_SPACE,
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-space-${i + 1}`, color])),
+		// A space's second ink is text too (a quiet count, a source mark), so it reads where text does.
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-spot-${i + 1}`, readableAccent(spotInk(color, background !== PAPER), background, [s.card, s.accent])])),
 	};
 }
 

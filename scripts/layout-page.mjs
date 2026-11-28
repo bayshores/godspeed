@@ -772,13 +772,13 @@ const BAR_WORDS = ".lh-bar-actions > *, .lh-bar-zoom, [data-testid=bar-crumb] > 
 
 /** The moves the motion rule (docs/ui-rules.md) asks for, so they are not arrival motion: the
  *  pages' travel (Travel), a page's own words fading into the top bar with it, the mark of
- *  the lit tab sliding to the lit tab (useLitMarker), a space tab's words changing ink as that
- *  mark, a block of the space's color, slides under or off them, and the parts of the pencil
- *  that writes while the teacher works, a wait's one live element. */
+ *  the lit tab sliding to the lit tab (useLitMarker), a space tab changing ink as that mark, a
+ *  block of the space's color, slides under or off it, and the parts of the pencil that writes
+ *  while the teacher works, a wait's one live element. */
 function openingAllowed(animation, target) {
 	if (target.matches(".lh-travel-page, .lh-travel-old") || target.closest(".lh-pencil")) return true;
 	if (animation.animationName === "lh-fade-in" && target.matches(BAR_WORDS)) return true;
-	if (animation.transitionProperty === "color" && target.closest(".lh-tab-strip")) return true;
+	if (animation.transitionProperty === "color" && target.matches(".lh-tab-strip a")) return true;
 	return animation.transitionProperty !== undefined && target.matches(".lh-lit-marker");
 }
 

@@ -40,7 +40,7 @@ export function AskChats({ shown }: { shown: string | null }) {
 								to={askHref(chat.id)}
 								data-testid={open ? "ask-chat-open" : "ask-chat"}
 								aria-current={open ? "page" : undefined}
-								className={cn("lh-press flex items-baseline gap-3 px-3 py-2 text-ui hover:bg-tone", open && "bg-tone")}
+								className={cn("lh-press lh-row flex items-baseline gap-3 px-3 py-2 text-ui hover:bg-tone", open && "bg-tone")}
 							>
 								<span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-ink" title={chat.title}>
 									{chat.title}

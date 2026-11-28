@@ -25,11 +25,6 @@ export function paleSpaceColor(color: SpaceColor): string {
 	return `color-mix(in srgb, ${spaceColorVar(color)} 57%, var(--lh-space-wash))`;
 }
 
-/** The lip of a sheet that holds one space's block, on a page that shows several spaces. */
-export function spaceLipColor(color: SpaceColor): string {
-	return `color-mix(in oklab, ${spaceColorVar(color)} 46%, var(--background))`;
-}
-
 /** Names the space the window is in on <html>, where the stylesheet reads it: that space's
  *  second ink marks the small things of its pages. `null` outside a space. Named before any
  *  layout effect measures the new page, or the page would draw in the old ink and fade to its own. */

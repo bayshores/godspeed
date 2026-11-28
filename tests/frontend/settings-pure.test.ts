@@ -14,7 +14,6 @@ import {
 	derivedPalette,
 	GRAPHITE,
 	PAPER,
-	SPACE_COLORS,
 	readableBackground,
 	resolveAppearance,
 	staleVarNames,
@@ -108,8 +107,6 @@ describe("derivedPalette — every surface and text color follows the background
 		// The shadcn aliases the stylesheet leaves out fall back on their own; every lh token is declared.
 		const palette = Object.entries(derivedPalette(GRAPHITE)).filter(([name]) => name.startsWith("--lh-") || declared.has(name));
 		for (const [name, value] of palette) assert.equal(declared.get(name), value, name);
-		// The second inks are worked out from the space colors, which the stylesheet holds too.
-		SPACE_COLORS.forEach((color, i) => assert.equal(declared.get(`--lh-space-${i + 1}`), color, `space color ${i + 1}`));
 		// The page starts dark, before the saved appearance is read.
 		assert.match(fs.readFileSync("src/frontend/index.html", "utf-8"), /<html[^>]*class="dark"/);
 	});
@@ -128,6 +125,10 @@ describe("derivedPalette — every surface and text color follows the background
 				assert.ok(contrast(p["--background"]!, p[status]!) >= 4.5, `${name} text-background on a ${status} fill`);
 			}
 			assert.ok(min(p["--lh-edge"]!, [p["--background"]!, p["--card"]!]) >= 3, `${name} edge`);
+			for (let n = 1; n <= 8; n++) {
+				assert.ok(min(p[`--lh-spot-${n}`]!, surfaces) >= 4.5, `${name} second ink ${n}`);
+				assert.ok(contrast(p["--lh-on-space"]!, p[`--lh-space-${n}`]!) >= 4.5, `${name} words on space color ${n}`);
+			}
 		}
 	});
 });

@@ -135,7 +135,7 @@
 	--lh-space-6: #6e9c9a;
 	--lh-space-7: #8e9467;
 	--lh-space-8: #a9836a;
-	--lh-on-space: #24231f;
+	--lh-on-space: #0c0c0c;
 	/* Each space color as a second ink, as a two-color print has one: brighter than the color
 	   on a dark page, deeper on Paper. --lh-spot is the one of the space the window is in
 	   (space-color.ts names it on <html>), and the text's ink outside a space. */
@@ -223,7 +223,7 @@
 	--lh-ink-body: var(--lh-bar-ink);
 	--lh-ink-strong: var(--lh-bar-ink);
 	--lh-ink-italic: var(--lh-bar-ink);
-	--lh-ink-max: #ffffff;
+	--lh-ink-max: #e8e4dd;
 	--lh-edge: color-mix(in srgb, var(--lh-bar-ink) 50%, var(--lh-bar));
 	--lh-line: color-mix(in srgb, var(--lh-bar-ink) 22%, var(--lh-bar));
 	--lh-tint: var(--lh-bar-ink);
@@ -270,17 +270,17 @@
 	--lh-bl: 0px;
 }
 /* On Paper the page's status colors and highlighter are made for a light
-   sheet; a pop-up takes the ones that read on the bar. */
+   sheet; a pop-up takes the status colors made readable on the bar. */
 :root:not(.dark) .lh-popup {
 	--lh-highlight: #5a5332;
-	--lh-ans-right: #8fb09a;
-	--lh-ans-wrong: #d09a92;
-	--destructive: #d09a92;
-	--lh-ramp-1: #d09a92;
-	--lh-ramp-2: #cc9c78;
-	--lh-ramp-3: #c2aa5c;
-	--lh-ramp-4: #a3a984;
-	--lh-ramp-5: #8fb09a;
+	--lh-ans-right: #7db290;
+	--lh-ans-wrong: #da958b;
+	--destructive: #da958b;
+	--lh-ramp-1: #da958b;
+	--lh-ramp-2: #d79866;
+	--lh-ramp-3: #c9a938;
+	--lh-ramp-4: #a3ab74;
+	--lh-ramp-5: #7db290;
 }
 /* A dark page is close to the bar's color: a floating pop-up's rim is lighter, so its edge shows. */
 .dark .lh-popup:not(.lh-hang-body, .lh-follow-slip) {
@@ -300,24 +300,14 @@
 	--font-sans: var(--font-literata), Georgia, serif;
 	/* A book's few sizes: 13, 15, 17, 22, 28, 34. 12 and 14 are no rungs (they read as 13 and 15),
 	   and 16 is the counting face's own, set by .font-count. */
-	--text-xs: initial;
-	--text-xs--line-height: initial;
+	--text-*: initial;
 	--text-sm: 13px;
 	--text-sm--line-height: 1.5;
-	--text-base: initial;
-	--text-base--line-height: initial;
-	--text-lg: initial;
-	--text-lg--line-height: initial;
 	--text-xl: 28px;
-	--text-xl--line-height: 1.2;
-	--text-2xl: initial;
-	--text-2xl--line-height: initial;
-	--text-3xl: initial;
-	--text-3xl--line-height: initial;
-	/* Rungs that set the size alone, so the line height stays the box's own: interface words, the
-	   name of a thing in a row, on a big key or on a tab, a long question, what is asked (set
-	   light, as a large size is). lib/utils.ts names them to the class merger, which would read
-	   an unknown text-* as a color. */
+	/* Rungs that leave the line height to the box: interface words, the name of a thing in a row,
+	   on a big key or on a tab, a long question, what is asked (which is also set light, as a
+	   large size is). lib/utils.ts names them to the class merger, which would read an unknown
+	   text-* as a color. */
 	--text-ui: 15px;
 	--text-item: 17px;
 	--text-head: 22px;
@@ -383,7 +373,7 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
-	/* Interface words stand on lines of 24, a row and a half of the page's dots. */
+	/* Interface words stand on lines of 24, the rows of the page's dots. */
 	line-height: 1.6;
 	text-wrap: pretty;
 	/* Figures in a sentence are a book's, with ascenders and descenders. */
@@ -393,10 +383,16 @@ body {
 :is(.tabular-nums, .font-count, .font-mono, code, kbd, .katex) {
 	font-variant-numeric: lining-nums tabular-nums;
 }
-/* Quiet words that are not a control are set as a book sets its notes, in italic. */
-:is(p, span, div, li, time):is(.text-ink-2, .text-ink-3):not(.font-count, .font-count *, .font-mono, .font-mono *, kbd, button, button *, a, a *, [role="tab"], [role="tab"] *, .lh-btn, .lh-tab, .lh-tab *),
+/* Quiet words are set as a book sets its notes, in italic. What presses (a key, a link, a tab, a
+   row that is a button) never is, nor a count or code. */
+:is(p, span, div, li, time):is(.text-ink-2, .text-ink-3):not(.font-count, .font-mono, kbd, button *, a *, [role="tab"] *),
 ::placeholder {
 	font-style: italic;
+}
+/* The slant is inherited, so what stands inside a quiet line and is not one stands upright again. */
+:is(.text-ink-2, .text-ink-3) :is(.text-ink, .text-foreground, .font-count, .font-mono, code, pre, kbd, button, a, [role="tab"]),
+:is(.font-count, .font-mono)::placeholder {
+	font-style: normal;
 }
 /* Light letters on a dark page are drawn thinner, or they swell. */
 .dark body {
@@ -698,8 +694,8 @@ body {
    lip, which a press sinks onto. .lh-btn-main (and the red .lh-btn-danger)
    is a tile, drawn like the g tile in the logo: a face inside an ink edge,
    on a dithered ink shadow that a press slides it into. .lh-btn-quiet is a
-   plain word, for a lesser or repeated action; the pointer lays a plate
-   under it. The shadow (::before) and the face (::after) lie behind the
+   plain word, for a lesser or repeated action; the pointer sweeps a
+   highlighter under it. The shadow (::before) and the face (::after) lie behind the
    label, so the focus ring stays whole. --lh-key is the face, --lh-key-hover
    the face under the pointer; a plate's face lets what it lies on through,
    since it lies on the page and on sheets alike.
@@ -819,7 +815,7 @@ body {
 	}
 	.lh-btn-quiet {
 		--lh-key: transparent;
-		--lh-key-hover: color-mix(in srgb, var(--foreground) 10%, transparent);
+		--lh-key-hover: transparent;
 		--lh-lip: 0px;
 		color: color-mix(in srgb, var(--foreground) 86%, var(--background));
 	}
@@ -841,6 +837,12 @@ body {
 		bottom: -1px;
 		border-bottom-width: calc(var(--lh-lip) + 1px);
 	}
+	/* What stays behind a risen key (a plate's lip, a tile's shadow) still answers to the pointer,
+	   or a pointer resting on the key's foot would let it fall and raise it again. */
+	.lh-btn:hover::after,
+	:is(.lh-btn-main, .lh-btn-danger):hover::before {
+		pointer-events: auto;
+	}
 	/* A tile under the pointer rises off its shadow, which stays on the page. */
 	:is(.lh-btn-main, .lh-btn-danger):hover:not(:active, [data-pending]) {
 		translate: -2px -2px;
@@ -855,7 +857,7 @@ body {
 		background-size: 0% 100%;
 		transition-property: background-color, background-size, top, right, bottom, left, border-bottom-width;
 	}
-	.lh-btn-quiet:hover:not(:disabled)::after {
+	.lh-btn-quiet:hover::after {
 		background-size: 100% 100%;
 	}
 	/* A word that starts a column of text stands on the column's edge; its plate reaches past it. */
@@ -892,7 +894,8 @@ body {
 /* THE SECOND INK. The space the window is in is named on <html> (useSpaceInk, space-color.ts).
    --lh-space is its color and --lh-spot its second ink, which marks small things only: the line
    under the lit tab, a quiet count or date, the main key's edge and shadow, a source mark, a
-   link's underline, a sheet's lip. Never a fill over the page, a sheet or text. */
+   link's underline, the caret, a typing box's frame, and as a wash selected text and the sweep
+   under a word key. Never a tint over the page or a sheet. */
 :root[data-space="1"] {
 	--lh-space: var(--lh-space-1);
 	--lh-spot: var(--lh-spot-1);
@@ -928,28 +931,44 @@ body {
 :root[data-space] .lh-tab-line {
 	border-bottom: 4px solid var(--lh-spot);
 }
-:root[data-space] .font-count.text-ink-2 {
+/* A count that takes the text's ink while its row is under the pointer still does. */
+:root[data-space] .font-count.text-ink-2:not(.group:hover [class~="group-hover:text-ink"]) {
 	color: var(--lh-spot);
 }
 :root[data-space] .lh-btn-main {
 	--lh-key-edge: var(--lh-spot);
 }
-:root[data-space] .lh-cite {
+/* No weight of its own, so a source mark under the pointer still takes the text's ink. */
+:where(:root[data-space]) .lh-cite {
 	color: var(--lh-spot);
 }
 :root[data-space] .lh-prose a {
 	text-decoration-color: var(--lh-spot);
 }
-.dark[data-space] .lh-sheet {
+/* On a dark page a sheet of a space stands on a lip of the space's color, and so does Home's
+   card of the next deadline (.lh-space-lip, which names its own space). Paper keeps its own. */
+.dark[data-space] .lh-sheet:not(.lh-paper, .lh-space-lip),
+.dark .lh-space-lip {
 	--lh-sheet-lip: color-mix(in oklab, var(--lh-space) 70%, var(--background));
+}
+/* The second ink is made for the page. A pop-up on Paper is the bar's dark and a slip of paper is
+   light on any page, so each takes its own ink for it. */
+:root:not(.dark) .lh-popup {
+	--lh-spot: var(--foreground);
+}
+.lh-paper {
+	--lh-spot: var(--lh-paper-ink);
 }
 ::selection {
 	background: color-mix(in oklab, var(--lh-spot) 38%, transparent);
 }
-/* The lit space tab is a block of the space's color (space-tabs.tsx): every word on it, the
-   page's crumb too, is in the ink that reads on a space color. */
-.lh-tab-strip > [data-lit] :is(a, span, button) {
-	color: var(--lh-on-space);
+/* The lit space tab is a block of the space's color (space-tabs.tsx). Every ink on it, the
+   page's crumb's too, is the one that reads on a space color, as a pop-up takes the bar's. */
+.lh-tab-strip > [data-lit] {
+	--foreground: var(--lh-on-space);
+	--muted-foreground: var(--lh-on-space);
+	--lh-ink-3: var(--lh-on-space);
+	--lh-tint: var(--lh-on-space);
 }
 
 /* The page under everything: paper with a faint dot grid. */
@@ -1238,14 +1257,21 @@ body {
 }
 
 /* The lesson's typing box is a blank on a form: a frame of two points with a key's cut corners
-   round a fill a little deeper than the page, and no slab. With the cursor in it the frame
-   turns to the second ink and a dotted shadow slides out from under it, the one the main key
-   has. Both are drawn behind what the box holds, so nothing in it is cut. */
+   round a fill a step past the page (deeper on a dark page, lighter on Paper: the way a pale
+   space block washes), and no slab. With the cursor in it the frame turns to the second ink
+   and a dotted shadow slides out from under it, the one the main key has, and slides back
+   under before it goes. Both are drawn behind what the box holds, so nothing in it is cut. */
+@property --lh-frame {
+	syntax: "<color>";
+	inherits: true;
+	initial-value: transparent;
+}
 .lh-answer-box {
 	--lh-frame: color-mix(in oklab, var(--foreground) 34%, var(--background));
 	--lh-blank: color-mix(in oklab, var(--background), var(--lh-space-wash) 24%);
 	position: relative;
 	isolation: isolate;
+	transition: --lh-frame var(--lh-dur-fast) var(--lh-ease-out);
 }
 .lh-answer-box::before,
 .lh-answer-box::after {
@@ -1267,7 +1293,7 @@ body {
 	opacity: 0;
 	background: var(--lh-spot);
 	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1'/%3E%3Crect x='1' y='1' width='1' height='1'/%3E%3C/svg%3E") 0 0 / 2px 2px;
-	transition: translate var(--lh-dur-fast) var(--lh-ease-out);
+	transition: translate var(--lh-dur-fast) var(--lh-ease-out), opacity 0s linear var(--lh-dur-fast);
 }
 .lh-answer-box:hover {
 	--lh-frame: color-mix(in oklab, var(--foreground) 55%, var(--background));
@@ -1278,14 +1304,13 @@ body {
 .lh-answer-box:focus-within::before {
 	opacity: 1;
 	translate: 4px 4px;
-}
-.lh-answer-box .cm-editor {
-	background: transparent;
+	transition: translate var(--lh-dur-fast) var(--lh-ease-out);
 }
 /* The writing row's field is one line tall, as a key is, and as tall as its text up to five
-   lines, then scrolls. */
+   lines, then scrolls. The box draws its fill, not the editor. */
 .lh-answer-box .cm-editor {
 	height: auto;
+	background: transparent;
 }
 .lh-answer-box .cm-editor .cm-content,
 .lh-answer-box [data-testid="math-box"] > div[aria-hidden] {
@@ -2140,16 +2165,24 @@ body:not(:has(.lh-app-bar, .lh-own-bar)) .lh-sheet-wrap > .lh-hang[data-state="c
 	transition-duration: var(--lh-dur), var(--lh-dur), var(--lh-dur), var(--lh-dur-fast), var(--lh-dur), var(--lh-dur-fast), var(--lh-dur-fast);
 	transition-timing-function: var(--lh-ease-out);
 }
-/* What can be pressed shows a bar of the second ink at its left under the pointer. */
-.lh-press:hover {
+/* A row that presses shows a bar of the second ink at its left under the pointer. */
+.lh-row:hover {
 	box-shadow: inset 4px 0 0 var(--lh-spot);
 }
-/* An answer rises to the pointer instead, and settles under the press. */
-.lh-choice:hover:not([aria-disabled="true"], :disabled) {
-	box-shadow: none;
+/* An answer rises to the pointer, and settles under the press. The 3 points it left are cut
+   into its shape as an empty strip that still answers to the pointer, or a pointer resting on
+   its foot would let it fall and raise it again. */
+.lh-choice {
+	position: relative;
 }
-.lh-choice:hover:not([aria-disabled="true"], :disabled, :active) {
+.lh-choice:hover:not(:active) {
 	translate: 0 -3px;
+	clip-path: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) calc(100% + 3px), 2px calc(100% + 3px), 2px calc(100% - 2px), 0 calc(100% - 2px));
+}
+.lh-choice:hover:not(:active)::after {
+	content: "";
+	position: absolute;
+	inset: 100% 0 -3px;
 }
 /* A pending one stays pressed even while it is switched off for the wait (Home's topic row). */
 .lh-press:is(:active:not(:disabled), [data-pending]) {

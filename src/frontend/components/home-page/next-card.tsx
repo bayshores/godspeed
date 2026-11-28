@@ -7,7 +7,7 @@ import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import { deadlineHref } from "@/frontend/components/overview/overview-model";
 import { DoneBlock } from "@/frontend/components/deadline/deadline-block";
 import { seedFromGap } from "@/frontend/components/space-deadlines-model";
-import { blockColor, spaceLineColor, spaceLipColor } from "@/frontend/components/space-color";
+import { blockColor, spaceColorVar, spaceLineColor } from "@/frontend/components/space-color";
 import { addDeadlineHref } from "@/frontend/components/space-page/deadlines-tab-model";
 import { homeworkStartId } from "@/frontend/components/study-page/use-lesson-start";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
@@ -197,7 +197,7 @@ function CardFrame({
 		</section>
 	) : (
 		// The sheet stands on a lip of the color its tile is in.
-		<Pane data-testid={testid} data-teacher-target={target} style={color === undefined ? undefined : ({ "--lh-sheet-lip": spaceLipColor(color) } as CSSProperties)} className="@container overflow-hidden">
+		<Pane data-testid={testid} data-teacher-target={target} style={color === undefined ? undefined : ({ "--lh-space": spaceColorVar(color) } as CSSProperties)} className={cn("@container overflow-hidden", color !== undefined && "lh-space-lip")}>
 			{row}
 		</Pane>
 	);

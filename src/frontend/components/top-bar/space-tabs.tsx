@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useLitMarker } from "@/frontend/components/lit-marker";
 import { useSpaces } from "@/frontend/components/space-context";
-import { spaceColorVar } from "@/frontend/components/space-color";
+import { spaceColorVar, useSpaceInk } from "@/frontend/components/space-color";
 import { SpaceDialog, type SpaceDialogMode } from "@/frontend/components/space-dialog";
 import { STRIP, useTabStrip } from "@/frontend/components/tab-strip";
 import { ASK_PAGE } from "@/frontend/components/teacher/ask-place";
@@ -26,14 +26,16 @@ const CREATE = { kind: "create" } as const;
  * with no space). A space's tab switches the window to it and opens its
  * Progress page. It carries a tag while the
  * teacher still has files of it to read. The lit tab, or the lit +, is
- * followed by the page's crumb (bar-slots.tsx) on the same paper: one
- * block that slides to whatever is lit ([data-lit]).
+ * followed by the page's crumb (bar-slots.tsx) on the same block: one
+ * block that slides to whatever is lit ([data-lit]). The lit space names
+ * its second ink for the page (useSpaceInk).
  */
 export function SpaceTabs({ selected }: { selected: string }) {
 	const { spaces, setActive } = useSpaces();
 	const [dialog, setDialog] = useState<SpaceDialogMode | null>(null);
 	const openSpaces = spaces.filter((s) => !s.closed);
 	const litSpace = openSpaces.find((s) => s.id === selected);
+	useSpaceInk(litSpace?.color ?? null);
 	const strip = useTabStrip("[data-lit]", `${selected} ${openSpaces.length}`);
 	const navRef = useRef<HTMLElement>(null);
 	// After the strip has brought the lit tab into sight. A page change slides it too, as the crumb comes or goes.
@@ -85,14 +87,15 @@ export function SpaceTabs({ selected }: { selected: string }) {
 								)}
 							>
 								{/* On its own color the square is in the ink the name is in. */}
-								<span aria-hidden className="size-2.5 shrink-0" style={{ background: lit ? "var(--lh-on-space)" : spaceColorVar(c.color) }} />
+								<span aria-hidden className="size-2.5 shrink-0" style={{ background: lit ? "currentColor" : spaceColorVar(c.color) }} />
 								{/* Capped: a tab shrinks by its full width, so one long name
 								    would squeeze the others to a letter. */}
 								<span title={c.name} style={lit ? undefined : { minWidth: c.name.length > TAB_NAME_LETTERS ? `${TAB_NAME_LETTERS}ch` : "max-content" }} className="max-w-[240px] truncate">
 									{c.name}
 								</span>
 								{tag && (
-									<span data-testid={`space-work-${c.id}`} title="Files the teacher still has to read" className={chip("lit", "tag")}>
+									// On the lit tab's color the tag is the block's ink with the color for its words.
+									<span data-testid={`space-work-${c.id}`} title="Files the teacher still has to read" className={cn(chip("lit", "tag"), lit && "bg-on-space")} style={lit ? { color: spaceColorVar(c.color) } : undefined}>
 										{tag}
 									</span>
 								)}

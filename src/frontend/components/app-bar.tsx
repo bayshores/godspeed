@@ -14,7 +14,6 @@
  */
 
 import { useLocation } from "react-router";
-import { useSpaceInk } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { NoiseWord } from "@/frontend/components/noise";
@@ -29,7 +28,6 @@ export function AppBar() {
 	const { pathname } = useLocation();
 	const { spaces, active } = useSpaces();
 	const selected = selectedTab(pathname, active, spaces);
-	useSpaceInk(spaces.find((s) => s.id === selected)?.color ?? null);
 	const { actionsRef } = useBarHosts();
 	return (
 		<header data-testid="app-bar" className="lh-app-bar lh-drag lh-lights-gutter lh-wco-gutter flex h-(--lh-bar-h) shrink-0 select-none items-stretch bg-bar text-bar-ink">
