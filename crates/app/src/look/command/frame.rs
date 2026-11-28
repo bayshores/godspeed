@@ -7,7 +7,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div};
 
 use super::bar::frame_bar;
 use super::foot::foot_bar;
@@ -22,7 +22,7 @@ use crate::pages::activity::ActivityRoom;
 
 #[cfg(target_os = "macos")]
 pub(super) fn traffic_lights() -> gpui_kit::Point<Pixels> {
-	gpui_kit::point(px(20.), px(20.))
+	gpui_kit::point(gpui_kit::px(20.), gpui_kit::px(20.))
 }
 
 pub(super) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {

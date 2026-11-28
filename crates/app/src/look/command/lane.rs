@@ -4,8 +4,9 @@
 //! late one sits at the left end with the late colour down its side, one done today is at 40 % with
 //! a check, and one that looks missing is a dashed square on its day. Squares closer than a mark's
 //! room stack upward, three at most, the third counting the rest. The picked one is larger, with its
-//! name beside it; a click on a square picks it, and its tooltip names it and its time left. The
-//! days' names run under the lane.
+//! name hugging it on the side with more room, kept clear of the other squares on its level; a click
+//! on a square picks it, and its tooltip names it and its time left. The days' names run under the
+//! lane.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -37,6 +38,10 @@ const FOOT: f32 = 10.;
 const NOW_LINE: f32 = 1.5;
 /// The picked one's name shows only with at least this much room beside it.
 const NAME_LEAST: f32 = 48.;
+/// Between the picked one's key and its name.
+const BESIDE: f32 = 4.;
+/// The picked one's name keeps this far from any other square on its level.
+const CLEAR: f32 = 12.;
 
 /// One square on the lane, at its place.
 struct Placed {
@@ -66,21 +71,28 @@ fn placed(moments: &[(SharedString, f32)], width: Pixels) -> Vec<Placed> {
 	placed
 }
 
-/// The side with more room beside the `at`th square for its name, up to the next square on its
-/// level or the lane's end: true for its left; and how much room that is.
+/// The left of a key for a square `size` wide at `x`: centred on its moment, kept inside the lane.
+fn key_left(x: Pixels, size: f32, width: Pixels) -> Pixels {
+	let reach = px(size + PATCH * 2.);
+	(x - reach / 2.).clamp(px(0.), width - reach)
+}
+
+/// Where the `at`th square's name goes: on the side with more room, from `BESIDE` off its key to
+/// `CLEAR` short of the next square on its level or to the lane's end. True for its left, and how
+/// wide the room is.
 fn name_side(spots: &[Placed], at: usize, width: Pixels) -> (bool, Pixels) {
 	let spot = &spots[at];
-	let others = spots.iter().enumerate().filter(|(other, placed)| *other != at && placed.level == spot.level).map(|(_, placed)| placed.x);
+	let own = key_left(spot.x, PICKED, width);
 	let (mut left, mut right) = (px(0.), width);
-	for x in others {
-		if x < spot.x {
-			left = left.max(x + px(MARK / 2. + PATCH));
+	for other in spots.iter().enumerate().filter(|(other, placed)| *other != at && placed.level == spot.level).map(|(_, placed)| placed) {
+		let square = key_left(other.x, MARK, width) + px(PATCH);
+		if other.x < spot.x {
+			left = left.max(square + px(MARK + CLEAR));
 		} else {
-			right = right.min(x - px(MARK / 2. + PATCH));
+			right = right.min(square - px(CLEAR));
 		}
 	}
-	let half = px(PICKED / 2. + PATCH + 4.);
-	let (on_left, on_right) = (spot.x - half - left, right - spot.x - half);
+	let (on_left, on_right) = (own - px(BESIDE) - left, right - own - px(PICKED + PATCH * 2. + BESIDE));
 	if on_left > on_right { (true, on_left) } else { (false, on_right) }
 }
 
@@ -100,7 +112,7 @@ pub(super) fn lane(model: &HomeModel, week: &Week, picked: Option<&SharedString>
 		let named = (picked == Some(&spot.id)).then(|| name_side(&spots, at, width));
 		Some(square(model, week, item, (spot, named, width), cx))
 	});
-	let marks: Vec<AnyElement> = marks.collect();
+	let marks: Vec<AnyElement> = marks.flatten().collect();
 	let lane = div().id(reg("home:lane")).relative().w(width).h(px(HEIGHT)).rounded(px(10.)).bg(tokens.surface.well).overflow_hidden().child(h_flex().size_full().children(slots)).child(now).children(marks).test_support();
 	let days = week.columns.iter().filter(|column| column.date.is_some()).enumerate().map(|(at, column)| {
 		let (words, tone) = if column.today { ("Today".to_owned(), tokens.text.one) } else { (column.short.clone(), tokens.text.three) };
@@ -110,36 +122,45 @@ pub(super) fn lane(model: &HomeModel, week: &Week, picked: Option<&SharedString>
 	v_flex().w(width).gap(px(6.)).child(lane).child(h_flex().w(width).children(days)).into_any_element()
 }
 
-/// One thing's square at its place, as a key that picks it. `named`: it is picked, with the side and
-/// the room for its name beside it.
-fn square(model: &HomeModel, week: &Week, item: &WeekItem, (spot, named, width): (&Placed, Option<(bool, Pixels)>, Pixels), cx: &App) -> AnyElement {
+/// One thing's square at its place, as a key that picks it, with how many more stack behind it.
+/// `named`: it is picked, with the side and the room for its name, which hugs its key there.
+fn square(model: &HomeModel, week: &Week, item: &WeekItem, (spot, named, width): (&Placed, Option<(bool, Pixels)>, Pixels), cx: &App) -> Vec<AnyElement> {
 	let picked = named.is_some();
 	let tokens = &cx.look().tokens;
 	let colour = colour_of(&model.open, &item.space_id);
-	let size = px(if picked { PICKED } else { MARK });
+	let size = if picked { PICKED } else { MARK };
 	let drawn = match (&item.thing, week.cards.get(item.thing.id())) {
-		(Thing::Outline(_), _) => missing_mark(colour, size, cx),
+		(Thing::Outline(_), _) => missing_mark(colour, px(size), cx),
 		(Thing::Deadline(_), Some(Card::Deadline { kind, .. })) => {
 			let state = if item.done { State::Done } else if item.late { State::Late } else { State::Open };
-			deadline_mark(colour, kind, state, size, cx)
+			deadline_mark(colour, kind, state, px(size), cx)
 		}
-		(Thing::Deadline(_), _) => deadline_mark(colour, "", State::Open, size, cx),
+		(Thing::Deadline(_), _) => deadline_mark(colour, "", State::Open, px(size), cx),
 	};
 	let left = item.due_ms().map(|due| time_left::long(due, model.now_ms));
 	let tip: SharedString = left.map_or_else(|| item.name.to_string(), |left| format!("{}, {left}", item.name)).into();
 	let page = model.page.clone();
 	let id = spot.id.clone();
 	let key = Key::new(ctl("lane", &spot.id), KeyKind::Flat).corner(px(6.)).p(px(PATCH)).child(drawn).tip(tip).on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(Some(id.clone()), cx)));
-	let reach = size + px(PATCH * 2.);
-	let top = px(HEIGHT - FOOT) - reach - px(LEVEL) * spot.level as f32;
-	let x = (spot.x - reach / 2.).clamp(px(0.), width - reach);
-	let more = (spot.more > 0).then(|| Words::new(format!("+{}", spot.more), Role::Count, tokens.text.two));
-	// The picked one's name sits on the side with more room, cut short of the next square there.
-	let name = named.filter(|(_, room)| *room >= px(NAME_LEAST)).map(|(_, room)| div().max_w(room).min_w_0().flex().child(Words::new(item.name.clone(), Role::Ui, tokens.text.one).cut()));
-	let toward_left = named.is_some_and(|(left, _)| left);
-	let beside = h_flex().absolute().top(top).h(reach).gap(px(4.)).items_center();
-	let beside = if toward_left { beside.right(width - x - reach).flex_row_reverse() } else { beside.left(x) };
-	beside.child(key).children(more).children(name).into_any_element()
+	let reach = px(size + PATCH * 2.);
+	let (top, x) = (px(HEIGHT - FOOT) - reach - px(LEVEL) * spot.level as f32, key_left(spot.x, size, width));
+	// Beside the key, a row as tall as the key: from its right edge, or ending at its left edge.
+	let row = |toward_left: bool| {
+		let row = div().absolute().top(top).h(reach).flex().items_center();
+		if toward_left { row.right(width - x + px(BESIDE)).justify_end() } else { row.left(x + reach + px(BESIDE)) }
+	};
+	let mut drawn = vec![div().absolute().top(top).left(x).child(key).into_any_element()];
+	let name = named.filter(|(_, room)| *room >= px(NAME_LEAST));
+	if let Some((toward_left, room)) = name {
+		// Cut on the left, the name keeps its end against the key.
+		let words = Words::new(item.name.clone(), Role::Ui, tokens.text.one).named("lane", &format!("name-{}", spot.id)).cut();
+		drawn.push(row(toward_left).max_w(room).when(toward_left, |row| row.text_right()).child(words).into_any_element());
+	}
+	if spot.more > 0 {
+		let away = name.is_some_and(|(toward_left, _)| !toward_left);
+		drawn.push(row(away).child(Words::new(format!("+{}", spot.more), Role::Count, tokens.text.two)).into_any_element());
+	}
+	drawn
 }
 
 #[cfg(test)]
@@ -158,13 +179,16 @@ mod tests {
 	}
 
 	#[test]
-	fn the_picked_name_takes_the_side_with_more_room_up_to_the_next_square_on_its_level() {
+	fn the_picked_name_takes_the_side_with_more_room_and_keeps_clear_of_the_next_square_on_its_level() {
 		let spots = |xs: &[(f32, usize)]| xs.iter().enumerate().map(|(at, (x, level))| Placed { id: at.to_string().into(), x: px(*x), level: *level, more: 0 }).collect::<Vec<_>>();
 		let room = |(left, room): (bool, Pixels)| (left, f32::from(room));
-		// Alone near the left end: its name goes right, to the lane's end.
+		// Alone at 100: its key runs 88 to 112, so its name goes right from 116 to the lane's end.
 		assert_eq!(room(name_side(&spots(&[(100., 0)]), 0, px(700.))), (false, 584.));
-		// A neighbour on its level 150 to the right and none to the left: left, to the lane's start.
+		// A square at 450 on its level starts at 443, so the room on the right ends 12 short of it,
+		// 115 wide; the room on the left runs from the lane's start to 4 short of its key at 288.
 		assert_eq!(room(name_side(&spots(&[(300., 0), (450., 0)]), 0, px(700.))), (true, 284.));
+		// A square at 200 on its left ends at 207, so the left room starts 12 past it, at 219.
+		assert_eq!(room(name_side(&spots(&[(600., 0), (200., 0)]), 0, px(700.))), (true, 365.));
 		// A square on another level is no neighbour.
 		assert_eq!(room(name_side(&spots(&[(600., 0), (620., 1)]), 0, px(700.))), (true, 584.));
 	}

@@ -119,6 +119,39 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
+/// The week lane's picked name belongs to its own mark: 4 pt from its key, and of the marks on its
+/// level (those level with its line), nearer to its own than to any other and at least 12 pt from
+/// any other's square, which sits 2 pt inside its key. Marks stacked on other levels sit above or
+/// below its line.
+pub(super) fn lane_name(found: &[Found]) -> Vec<String> {
+	let marks: Vec<&Found> = found.iter().filter(|element| element.name.starts_with("ctl:lane:")).collect();
+	let mut breaches = Vec::new();
+	for (name, id) in found.iter().filter_map(|element| Some((element, element.name.strip_prefix("cut:lane:name-")?))) {
+		let own_id = format!("ctl:lane:{id}");
+		let Some(own) = marks.iter().find(|mark| mark.name == own_id) else {
+			breaches.push(format!("lane name, no mark of its own: {}", name.shows()));
+			continue;
+		};
+		let near = across(name.bounds, own.bounds);
+		if near > 4. + SLACK {
+			breaches.push(format!("lane name, {near:.1} pt from its own mark: {} beside {}", name.shows(), own.shows()));
+		}
+		let level = |mark: &&&Found| f32::from(name.bounds.bottom().min(mark.bounds.bottom()) - name.bounds.top().max(mark.bounds.top())) > SLACK;
+		for other in marks.iter().filter(|mark| mark.name != own_id).filter(level) {
+			let far = across(name.bounds, other.bounds);
+			if far <= near || far < 10. - SLACK {
+				breaches.push(format!("lane name, {far:.1} pt from another mark: {} beside {}, its own {}", name.shows(), other.shows(), own.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// How far apart two boxes are across; 0 where they meet or overlap.
+fn across(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
+	f32::from((a.left() - b.right()).max(b.left() - a.right())).max(0.)
+}
+
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {

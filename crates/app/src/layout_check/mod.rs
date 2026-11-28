@@ -168,7 +168,7 @@ fn check(kind: LookKind, shows: Shows) {
 			Some(ActivityRoom::Beside { page }) => Some((page, Width::of(page))),
 			Some(ActivityRoom::TakesPage) => None,
 		};
-		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, (beside, with), closes)].concat();
+		let mut breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::activity(&found, room, (beside, with), closes), rules::lane_name(&found)].concat();
 		if let Some((predicted, class)) = page {
 			breaches.extend(rules::room(&found, predicted, class));
 		}
