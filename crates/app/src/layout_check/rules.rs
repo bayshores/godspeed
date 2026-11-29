@@ -55,6 +55,18 @@ impl Found {
 	}
 }
 
+/// The region `name` and the elements inside it: what the rules read of a dialog, which covers the
+/// page on purpose.
+pub(super) fn within(found: Vec<Found>, name: &str) -> Vec<Found> {
+	let Some(region) = found.iter().find(|element| element.name == name).map(|region| region.path.clone()) else { return Vec::new() };
+	found.into_iter().filter(|element| element.path.starts_with(&region)).collect()
+}
+
+/// The ids of `found`, in its order.
+pub(super) fn names(found: &[Found]) -> Vec<String> {
+	found.iter().map(|element| element.name.clone()).collect()
+}
+
 fn kit_name(id: &ElementId) -> Option<String> {
 	let ElementId::Name(name) = id else { return None };
 	["ctl:", "txt:", "cut:", "reg:"].iter().any(|kind| name.starts_with(kind)).then(|| name.to_string())

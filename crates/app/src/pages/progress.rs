@@ -100,6 +100,13 @@ impl ProgressPage {
 		cx.notify();
 	}
 
+	/// Esc on the page: the picked lesson's detail closes, where one is open.
+	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) {
+		if self.detail.is_some() {
+			self.close_detail(cx);
+		}
+	}
+
 	/// The detail's close key, or "Back" on a narrow page.
 	pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
 		self.detail = None;

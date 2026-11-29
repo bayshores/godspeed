@@ -5,6 +5,7 @@
 use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, point, px, rgb, rgba};
 
 use super::compose::Width;
+use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 
 pub(crate) struct Tokens {
 	pub(crate) surface: Surfaces,
@@ -20,6 +21,49 @@ pub(crate) struct Tokens {
 	pub(crate) radius: Radii,
 	pub(crate) keys: Keys,
 	pub(crate) shadow: Shadows,
+	/// The keyboard focus ring: the one stroke the look draws around a thing.
+	pub(crate) ring: Ring,
+	pub(crate) dialog: DialogLook,
+	#[expect(dead_code, reason = "the menus' package reads it, and takes this line off")]
+	pub(crate) menu: MenuLook,
+	#[expect(dead_code, reason = "the pop-up cards' package reads it, and takes this line off")]
+	pub(crate) card: CardLook,
+	#[expect(dead_code, reason = "the notices' package reads it, and takes this line off")]
+	pub(crate) notice: NoticeLook,
+	#[expect(dead_code, reason = "the fields' package reads it, and takes this line off")]
+	pub(crate) field: FieldLook,
+	#[expect(dead_code, reason = "the switches' package reads it, and takes this line off")]
+	pub(crate) switch: SwitchLook,
+	#[expect(dead_code, reason = "the segmented choices' package reads it, and takes this line off")]
+	pub(crate) choice: ChoiceLook,
+	#[expect(dead_code, reason = "the select lists' package reads it, and takes this line off")]
+	pub(crate) select: SelectLook,
+	#[expect(dead_code, reason = "the folds' package reads it, and takes this line off")]
+	pub(crate) fold: FoldLook,
+	#[expect(dead_code, reason = "the panes' package reads it, and takes this line off")]
+	pub(crate) pane_edge: PaneEdgeLook,
+	#[expect(dead_code, reason = "the file drops' package reads it, and takes this line off")]
+	pub(crate) drop: DropLook,
+}
+
+/// A ring of `width` in `color`, `outside` the thing it rings, for keyboard focus only.
+#[derive(Clone, Copy)]
+pub(crate) struct Ring {
+	pub(crate) color: Hsla,
+	pub(crate) width: Pixels,
+	pub(crate) outside: Pixels,
+}
+
+/// A dialog's card, centred over the dimmed page.
+pub(crate) struct DialogLook {
+	pub(crate) fill: Hsla,
+	pub(crate) radius: Pixels,
+	/// Its width, where the window leaves room for it. The shortcuts list is wider, as today's.
+	#[expect(dead_code, reason = "the dialogs' package reads it, and takes this line off")]
+	pub(crate) width: Pixels,
+	/// Its empty sides, and the least room kept between it and the window's edges.
+	pub(crate) padding: Pixels,
+	pub(crate) margin: Pixels,
 }
 
 pub(crate) struct Surfaces {
@@ -213,6 +257,10 @@ pub(crate) struct Shadows {
 	pub(crate) lift: Vec<BoxShadow>,
 	/// Under the page's one raised object.
 	pub(crate) raised: Vec<BoxShadow>,
+	/// Under a thing that floats over the page: a menu, a pop-up, a tooltip.
+	#[expect(dead_code, reason = "the menus' package reads it, and takes this line off")]
+	pub(crate) float: Vec<BoxShadow>,
+	pub(crate) dialog: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.

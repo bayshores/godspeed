@@ -11,20 +11,8 @@ use super::Frame;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
-use crate::pages::home::focus_field;
 use crate::records::Read;
 use crate::route;
-
-gpui_kit::actions!(godspeed, [Back, Forward]);
-
-/// ⌘[ and ⌘], as the Mac's Go menu has them in today's app. On other systems Back and Forward have
-/// no key, as there.
-pub(crate) fn bind_keys(cx: &mut App) {
-	#[cfg(target_os = "macos")]
-	cx.bind_keys([gpui_kit::KeyBinding::new("cmd-[", Back, None), gpui_kit::KeyBinding::new("cmd-]", Forward, None)]);
-	#[cfg(not(target_os = "macos"))]
-	let _ = cx;
-}
 
 impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
@@ -82,8 +70,9 @@ impl Frame {
 	}
 
 	/// What a page needs as it is reached: the keys for the frame, then a space's page its space,
-	/// Home its field's keys, and the lesson its start, which Activity then lists.
+	/// Home its field's keys once Home is drawn, and the lesson its start, which Activity then lists.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
+		self.field_waits = *place == Place::Home;
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {
 			// An error means the window has closed, and nothing is left to focus.
@@ -94,7 +83,6 @@ impl Frame {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
 			}
-			Place::Home => focus_field(&self.home, self.window, cx),
 			Place::Lesson(space) => {
 				self.lesson.update(cx, |lesson, cx| lesson.open(space.clone(), cx));
 				self.lesson_work(None, Vec::new(), cx);

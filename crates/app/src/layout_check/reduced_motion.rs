@@ -1,10 +1,11 @@
 //! Reduce motion, walked: with the system's Reduce motion on, Home, a space's Progress and the
-//! lesson's scripted turn are driven as a learner would, and after each cause the frame drawn with
-//! no time passed is already at rest: no control, text or region in it moves or changes size
-//! after. A glide or a sliding fill measures on one frame and moves on the next, so the frame read
-//! is the second one drawn. Opacities and colors have no bounds to read; they still fade for
-//! 100 ms by the motion rule, which `motion`'s own tests hold, and while one fades its element may
-//! come or go. Once the fades have ended, nothing comes, goes or moves.
+//! lesson's scripted turn are driven as a learner would, then the shortcuts list is opened and
+//! closed, and after each cause the frame drawn with no time passed is already at rest: no control,
+//! text or region in it moves or changes size after. A glide or a sliding fill measures on one
+//! frame and moves on the next, so the frame read is the second one drawn. Opacities and colors
+//! have no bounds to read; they still fade for 100 ms by the motion rule, which `motion`'s own
+//! tests hold, and while one fades its element may come or go. Once the fades have ended, nothing
+//! comes, goes or moves.
 
 use std::time::Duration;
 
@@ -104,4 +105,9 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	}
 	press(&mut cx, window, "nav", "home");
 	at_rest(&mut cx, window, "Home in the sidebar");
+	// The shortcuts list comes and goes with a fade alone.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
+	at_rest(&mut cx, window, "the shortcuts list opening");
+	press(&mut cx, window, "shortcuts", "close");
+	at_rest(&mut cx, window, "the shortcuts list's close key");
 }

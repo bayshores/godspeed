@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS } from "../../src/shared/core/attachments.ts";
 import { MAX_LINKED_FILES, SIGNATURE_MAX, SPACE_ICONS, SUPPORTED_SPACE_FILE_EXTENSIONS } from "../../src/shared/core/contracts/space.ts";
+import { KEY_SCOPES, KEYBOARD_ACTIONS } from "../../src/shared/core/keyboard.ts";
 import { isQuestionTool } from "../../src/shared/core/pending.ts";
 import { subscriptionLabel } from "../../src/shared/core/prices.ts";
 import { RAMP_COLORS, rampColor, tally, topicStatus } from "../../src/shared/core/progress.ts";
@@ -329,6 +330,25 @@ describe("addresses in the gpui app", () => {
 	it("say an address leads nowhere in today's words", () => {
 		bothWrite("crates/app/src/pages/mod.rs", `"This page doesn't exist."`, "src/frontend/routes/not-found.tsx", "This page doesn&apos;t exist.");
 		bothWrite("crates/app/src/kit/not_built.rs", '"Go to Home"', "src/frontend/routes/not-found.tsx", "Go to Home");
+	});
+});
+
+describe("keys in the gpui app", () => {
+	const list = read("crates/app/src/kit/keymap.rs");
+	// The rows of the Rust list. A row that fires or is only listed has a scope; a row of the Mac's Go menu is always global.
+	const rows = [...list.matchAll(/^\t(fires|listed|mac_menu)\("([^"]+)", "([^"]+)", (?:Scope::(\w+), )?"([^"]+)"/gm)].map((m) => ({ kind: m[1]!, id: m[2]!, label: m[3]!, scope: (m[4] ?? "Global").toLowerCase(), key: m[5]! }));
+	it("are today's list in its order, the display-only ones too", () => {
+		const today = rows.filter((row) => row.kind !== "mac_menu").map((row) => ({ id: row.id, label: row.label, scope: row.scope, binding: row.key, displayOnly: row.kind === "listed" }));
+		assert.deepEqual(today, KEYBOARD_ACTIONS.map((action) => ({ id: action.id, label: action.label, scope: action.scope, binding: action.binding, displayOnly: action.displayOnly === true })));
+	});
+	it("go Back and Forward with the keys of today's Mac Go menu", () => {
+		const menu = read("crates/shell/src/menu.rs");
+		const mac = rows.filter((row) => row.kind === "mac_menu");
+		assert.deepEqual(mac.map((row) => row.id), ["back", "forward"]);
+		for (const row of mac) assert.ok(menu.includes(`item("page:${row.id}", "${row.label}", Some("${row.key.replace("mod+", "CmdOrCtrl+")}"))`), row.id);
+	});
+	it("group them under today's heads, in today's order", () => {
+		assert.deepEqual([...list.matchAll(/Scope::\w+ => "([^"]+)"/g)].map((m) => m[1]), KEY_SCOPES.map((scope) => scope.label));
 	});
 });
 

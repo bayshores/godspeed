@@ -97,7 +97,6 @@ fn walk(width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
 #[test]
 fn back_and_forward_keys_walk_the_places_visited() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	cx.update(crate::frame::bind_keys);
 	let space = |id: &str| Place::Space { id: id.into(), page: SpacePage::Progress };
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	// A space closed since its page was visited.

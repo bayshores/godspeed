@@ -72,7 +72,7 @@ fn main() -> ExitCode {
 	}
 	application.run(move |cx| {
 		gpui_kit::init(cx);
-		frame::bind_keys(cx);
+		kit::keymap::bind(cx);
 		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| {
 			// Only the Mac's windows have buttons the look places.
 			#[cfg(target_os = "macos")]

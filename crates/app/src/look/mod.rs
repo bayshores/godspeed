@@ -2,6 +2,7 @@
 //! renders, and Quiet's composition of the frame and its pages.
 
 pub(crate) mod compose;
+pub(crate) mod controls;
 mod fonts;
 pub(crate) mod moves;
 pub(crate) mod quiet;

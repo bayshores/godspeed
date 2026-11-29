@@ -63,10 +63,12 @@ impl Frame {
 		}
 	}
 
-	/// The page area: the page left fading out, then the new one fading in as it rises.
-	pub(super) fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+	/// The page area: the page left fading out, then the new one fading in as it rises. With it,
+	/// the place whose page it draws now.
+	pub(super) fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> (AnyElement, Place) {
 		let drawn = self.place.drawn(cx.look().moves.page, window, cx);
-		div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element()
+		let area = div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element();
+		(area, drawn.content)
 	}
 }
 

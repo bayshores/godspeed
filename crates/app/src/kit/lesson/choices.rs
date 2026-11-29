@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, TestSupportExt as _, Windo
 
 use crate::derive::lesson::{Verdict, answer_was, letter};
 use crate::derive::progress::CONFIDENCE_WORDS;
+use crate::kit::focus;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -132,22 +133,9 @@ fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &
 	let target = if shown { 1. } else { 0. };
 	let share = motion::to("lesson:how-sure", target, cx.look().moves.lesson.turn, Travel::Tone, window, cx);
 	let risen = motion::to("lesson:how-sure-rise", target, cx.look().moves.lesson.turn, Travel::Place, window, cx);
+	let blocks: Vec<AnyElement> = if shown { (1..=5).map(|level| sure_block(page, asking, level, window, cx)).collect() } else { Vec::new() };
 	let tokens = &cx.look().tokens;
 	let content = shown.then(|| {
-		let open = asking.sent.is_none();
-		let blocks = (1..=5).map(|level| {
-			let lit = asking.sure.is_some_and(|sure| level <= sure);
-			let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.track };
-			let tip = format!("{level}, {}", CONFIDENCE_WORDS[level - 1]);
-			let block = div().w(px(28.)).h(px(16.)).rounded(px(3.)).bg(fill);
-			let id = ctl("lesson", &format!("sure-{level}"));
-			if open {
-				let page = page.clone();
-				div().id(id).cursor_pointer().child(block).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)).on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx))).test_support().into_any_element()
-			} else {
-				div().id(id).child(block).test_support().into_any_element()
-			}
-		});
 		let word = asking.sure.map(|sure| Words::new(CONFIDENCE_WORDS[sure - 1], Role::Body, tokens.text.two).named("lesson", "sure-word"));
 		let label = Words::new("How sure?", Role::Body, tokens.text.two).named("lesson", "how-sure");
 		let rating = h_flex().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(blocks)).child(div().w(px(SURE_WORD)).flex_none().children(word));
@@ -155,6 +143,21 @@ fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &
 		rows.pt(px(4. + 4. * (1. - risen))).opacity(share)
 	});
 	glide("lesson:how-sure", div().w_full().children(content), window, cx)
+}
+
+/// The block of sure `level`, lit up to the level picked: a key until the answer is sent.
+fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let lit = asking.sure.is_some_and(|sure| level <= sure);
+	let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.track };
+	let block = div().w(px(28.)).h(px(16.)).rounded(px(3.)).bg(fill);
+	let id = ctl("lesson", &format!("sure-{level}"));
+	if asking.sent.is_some() {
+		return div().id(id).child(block).test_support().into_any_element();
+	}
+	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
+	let key = div().id(id.clone()).cursor_pointer().child(block).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)).on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx))).test_support();
+	focus::take(key, &id, px(3.), window, cx).into_any_element()
 }
 
 /// Under the choices after a verdict: the line naming the right choice for a wrong answer, and

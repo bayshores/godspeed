@@ -1,0 +1,132 @@
+//! The keys of the app's one list (`keymap`) as the frame answers them, today's way: Open Settings,
+//! Go to Graph and Study go where they go in today's app, Back and Forward walk the places
+//! visited, and `?` opens the shortcuts list. A key whose action is not built yet says so at the
+//! window's top; one that belongs to a lesson or to the Graph does that only there, as today's key
+//! does nothing where its page is not open. Esc closes one thing per press, the top one: a dialog,
+//! then a menu or a pop-up (each closes itself), then it leaves a field, then the page's own.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Task, Window, px};
+
+use super::Frame;
+use crate::kit::dialog::{self, Card, Open};
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleThinking};
+use crate::kit::not_built::{SAID_FOR, Said};
+use crate::kit::shortcuts;
+use crate::pages::progress::ProgressPage;
+use crate::pages::{Place, SpacePage};
+use crate::route;
+
+/// Where Go to Graph goes, as today's `/graph`.
+const GRAPH: &str = "/graph";
+
+impl Frame {
+	/// `root` answering every key of the list.
+	pub(super) fn answering(root: Div, cx: &mut Context<Self>) -> Div {
+		root.key_context(keymap::FRAME)
+			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
+			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go(route::place_of(GRAPH, frame.active_space(cx).as_deref()), cx)))
+			.on_action(cx.listener(|frame, _: &Study, _, cx| match frame.active_space(cx) {
+				Some(space) => frame.study_in(space, cx),
+				None => frame.go(Place::Home, cx),
+			}))
+			.on_action(cx.listener(|frame, _: &SearchLessons, _, cx| frame.say("sessions-search", cx)))
+			.on_action(cx.listener(|frame, _: &Find, _, cx| {
+				if frame.in_lesson() || matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
+					frame.say("find", cx);
+				}
+			}))
+			.on_action(cx.listener(|frame, _: &RenameLesson, _, cx| frame.say_in_lesson("rename-session", cx)))
+			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| frame.say_in_lesson("toggle-user-thinking", cx)))
+			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
+			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
+			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
+			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
+	}
+
+	/// The space whose page is open, or else the one open last, as today's active space.
+	fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
+		let space = self.place.shown().space().or(self.last_space.as_ref())?;
+		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
+	}
+
+	fn in_lesson(&self) -> bool {
+		matches!(self.place.shown(), Place::Lesson(_) | Place::SavedLesson(_))
+	}
+
+	fn say_in_lesson(&mut self, id: &str, cx: &mut Context<Self>) {
+		if self.in_lesson() {
+			self.say(id, cx);
+		}
+	}
+
+	/// Says for a moment that the action `id` is not built yet.
+	fn say(&mut self, id: &str, cx: &mut Context<Self>) {
+		let Some(action) = keymap::action(id) else { return };
+		self.said = Some(Said::new(action.label, cx));
+		self._said = cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(SAID_FOR).await;
+			// The frame is gone only once its window has closed, and then nothing is left to draw.
+			frame
+				.update(cx, |frame, cx| {
+					if let Some(said) = &mut frame.said {
+						said.leave(cx);
+					}
+					cx.notify();
+				})
+				.unwrap_or_default();
+		});
+		cx.notify();
+	}
+
+	/// The shortcuts list, from `?` or the app menu. A second `?` while it is open leaves it open.
+	pub(crate) fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.shortcuts.as_ref().is_some_and(|open| !open.closing()) {
+			return;
+		}
+		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+		self.shortcuts = Some(Open::new(back_to, window, cx));
+		cx.notify();
+	}
+
+	/// The shortcuts list over the page while it is open, dropped once its leave has ended.
+	pub(super) fn shortcuts_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.shortcuts.as_ref().is_some_and(|open| open.gone(window, cx)) {
+			self.shortcuts = None;
+		}
+		let open = self.shortcuts.as_ref()?;
+		let width = dialog::width(px(shortcuts::WIDTH), window, cx);
+		let card = Card { name: shortcuts::NAME, title: shortcuts::TITLE.into(), width, body: shortcuts::body(width, cx) };
+		let frame = cx.entity();
+		let close = move |window: &mut Window, cx: &mut App| {
+			frame.update(cx, |frame, cx| {
+				if let Some(open) = &mut frame.shortcuts {
+					open.close(window, cx);
+				}
+				cx.notify();
+			});
+		};
+		Some(dialog::draw(open, card, close, window, cx))
+	}
+
+	/// The said tip while it shows, dropped once its leave has ended.
+	pub(super) fn said_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.said.as_ref().is_some_and(|said| said.gone(window, cx)) {
+			self.said = None;
+			self._said = Task::ready(());
+		}
+		Some(self.said.as_ref()?.draw(window, cx))
+	}
+
+	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
+	/// thing, Progress's picked lesson.
+	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if window.context_stack().iter().any(|context| context.contains("Input")) {
+			window.focus(&self.focus, cx);
+			return;
+		}
+		if let Place::Space { page: SpacePage::Progress, .. } = self.place.shown() {
+			self.progress.update(cx, ProgressPage::escape);
+		}
+	}
+}

@@ -1,0 +1,41 @@
+//! The shortcuts list, which `?` and the app menu's "Keyboard shortcuts" open as a dialog: every key
+//! of the app's one list that this system has, grouped as today's list groups them, "Everywhere"
+//! then "In a lesson". Each row is the action's words with its key at the right in plain small
+//! text, "1-9" as one key. The groups stand side by side where the card has room, one under the
+//! other where it has not.
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, div, px};
+
+use super::keymap::{ACTIONS, Scope};
+use super::keys;
+use super::reg;
+use super::words::{Role, Words};
+use crate::look::ActiveLook as _;
+
+/// Its name in test ids.
+pub(crate) const NAME: &str = "shortcuts";
+pub(crate) const TITLE: &str = "Keyboard shortcuts";
+/// How wide its card is at most, as today's wide dialog.
+pub(crate) const WIDTH: f32 = 720.;
+/// The room two groups side by side need.
+const TWO_COLUMNS: f32 = 600.;
+
+/// The groups under the dialog's title, in a card `width` wide.
+pub(crate) fn body(width: Pixels, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let group = |scope: Scope| {
+		let rows = ACTIONS.iter().filter(|action| action.scope == scope && action.here()).map(|action| {
+			let key = keys::hint(action.id).map(|key| div().flex_none().child(Words::new(key, Role::Ui, tokens.text.three).named(NAME, &format!("{}-key", action.id))));
+			h_flex().min_h(px(32.)).py(px(6.)).gap(px(16.)).child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, tokens.text.one).named(NAME, action.id).wraps())).children(key)
+		});
+		let head = scope.title();
+		v_flex().flex_1().min_w_0().child(div().pb(px(4.)).child(Words::new(head, Role::Section, tokens.text.two).named(NAME, &head.to_lowercase().replace(' ', "-")))).children(rows)
+	};
+	let groups = Scope::ALL.map(group);
+	// The card's padding is inside `width`.
+	let room = width - tokens.dialog.padding * 2.;
+	let columns = if room >= px(TWO_COLUMNS) { h_flex().items_start().gap(px(40.)).children(groups) } else { v_flex().gap(px(20.)).children(groups) };
+	div().id(reg("scroll:shortcuts")).flex_shrink_1().min_h_0().overflow_y_scroll().child(columns).test_support().into_any_element()
+}

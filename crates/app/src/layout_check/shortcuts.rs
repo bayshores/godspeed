@@ -1,0 +1,156 @@
+//! The keys of the app's one list, pressed as a learner would: where each goes, the shortcuts list
+//! on `?` at the four widths with every key once, `?` typing in Home's box, Esc closing one thing
+//! per press, and the list's way in and out.
+
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
+use gs_base::clock;
+
+use super::progress_views::{FULL, progress_full};
+use super::rules::{self, Found};
+use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::keymap::ACTIONS;
+use crate::kit::{ctl, reg};
+use crate::pages::{Place, SpacePage};
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+}
+
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+}
+
+fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
+	cx.update(|cx| frame.read(cx).place())
+}
+
+fn list() -> ElementId {
+	reg("dialog:shortcuts")
+}
+
+#[test]
+fn each_key_goes_where_todays_key_goes() {
+	let progress = |page| Place::Space { id: FULL.into(), page };
+	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), progress(SpacePage::Files));
+	press(&mut cx, window, "secondary-g");
+	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph goes to the open space's Graph");
+	press(&mut cx, window, "secondary-,");
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
+	press(&mut cx, window, "secondary-shift-f");
+	assert!(shows(&mut cx, window, reg("said")), "Search lessons did not say it is not built yet on a page with no field");
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("said")), "the said tip stayed");
+	press(&mut cx, window, "secondary-g");
+	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
+	press(&mut cx, window, "secondary-n");
+	assert_eq!(place(&mut cx, &frame), Place::Home, "Study opens Home's box");
+	headless::picture(&mut cx, window, "study-key-chip");
+	// Pressed at once, while the page left fades out, and again once Home's box has the keys: a key
+	// with a modifier is the app's in a field too.
+	for when in ["while the page changes", "in Home's box"] {
+		press(&mut cx, window, "secondary-shift-f");
+		assert!(shows(&mut cx, window, reg("said")), "Search lessons did not say it is not built yet {when}");
+		cx.background_executor.advance_clock(Duration::from_secs(2));
+		cx.run_until_parked();
+		settle(&mut cx, window);
+	}
+	assert!(cx.update(|cx| frame.read(cx).home().read(cx).typed(cx)).is_empty(), "the key typed in the box");
+	// Rename lesson belongs to a lesson, and does nothing on Home, as today's key.
+	press(&mut cx, window, "f2");
+	assert!(!shows(&mut cx, window, reg("said")), "Rename lesson said something on Home");
+	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
+	press(&mut cx, window, "secondary-g");
+	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Graph), "with no space, Go to Graph opens the Graph of the lessons with no space");
+}
+
+#[test]
+fn a_question_mark_in_homes_box_types_and_opens_nothing() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("?", cx)).unwrap();
+	let typed = cx.update(|cx| frame.read(cx).home().read(cx).typed(cx));
+	assert_eq!(typed, "?", "the question mark was not typed");
+	assert!(!shows(&mut cx, window, list()), "the shortcuts list opened while the box had the keys");
+	// Esc leaves the box, and then `?` is the list's key.
+	press(&mut cx, window, "escape");
+	cx.update_window(window, |_, window, cx| window.input("?", cx)).unwrap();
+	assert!(shows(&mut cx, window, list()), "`?` did not open the list once the box was left");
+	assert_eq!(cx.update(|cx| frame.read(cx).home().read(cx).typed(cx)), "?", "the second question mark was typed too");
+}
+
+#[test]
+fn esc_closes_a_dialog_then_a_menu_then_the_picked_lesson_one_per_press() {
+	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("progress", "lesson-chat_c"));
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	press(&mut cx, window, "?");
+	settle(&mut cx, window);
+	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings")), shows(cx, window, reg("progress:detail"))];
+	assert_eq!(open(&mut cx), [true, true, true], "the list, the menu and the detail are not all open");
+	headless::picture(&mut cx, window, "esc-dialog-menu-detail");
+	for left in [[false, true, true], [false, false, true], [false, false, false]] {
+		press(&mut cx, window, "escape");
+		settle(&mut cx, window);
+		assert_eq!(open(&mut cx), left, "one Esc did not close the top one alone");
+	}
+}
+
+/// The list's card between two frames of its move: its top, and whether it shows.
+fn card_top(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<f32> {
+	cx.update_window(window, |_, window, cx| {
+		window.render_frame(cx);
+		window.try_find(list()).map(|card| f32::from(card.bounds().top()))
+	})
+	.unwrap()
+}
+
+#[test]
+fn the_list_rises_in_and_leaves() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
+	let first = card_top(&mut cx, window).unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(100));
+	let middle = card_top(&mut cx, window).unwrap();
+	settle(&mut cx, window);
+	let rest = card_top(&mut cx, window).unwrap();
+	assert!(first > middle && middle > rest, "the card did not rise: {first}, {middle}, {rest}");
+	assert!((first - rest - 8.).abs() < 0.5, "the card rose {} pt, not the look's 8", first - rest);
+	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
+	assert!(card_top(&mut cx, window).is_none(), "the close key did not close the list");
+}
+
+#[test]
+fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
+	let shown: Vec<_> = ACTIONS.iter().filter(|action| action.here()).collect();
+	for (width, _) in WIDTHS {
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		press(&mut cx, window, "escape");
+		press(&mut cx, window, "?");
+		settle(&mut cx, window);
+		let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
+		let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+		let card = rules::within(found, "reg:dialog:shortcuts");
+		let names = rules::names(&card);
+		for action in &shown {
+			for name in [format!("txt:shortcuts:{}", action.id), format!("txt:shortcuts:{}-key", action.id)] {
+				assert_eq!(names.iter().filter(|seen| **seen == name).count(), 1, "{name} is not in the list once at {width}");
+			}
+		}
+		let rows = names.iter().filter(|name| name.starts_with("txt:shortcuts:") && !name.ends_with("-key")).count();
+		// Each row, the title and the two groups' heads.
+		assert_eq!(rows, shown.len() + 3, "the list at {width} has a row no action of the list has: {names:?}");
+		// The dialog covers the page on purpose, so the rules read the card alone.
+		let breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card)].concat();
+		assert!(breaches.is_empty(), "the shortcuts list at {width}:\n{}", breaches.join("\n"));
+		headless::picture(&mut cx, window, &format!("shortcuts-{width}"));
+	}
+}

@@ -79,6 +79,12 @@ impl HomePage {
 		self.study(window, cx);
 	}
 
+	/// What the field holds.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn typed(&self, cx: &App) -> String {
+		self.field.read(cx).value().to_string()
+	}
+
 	pub(crate) fn choose(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.chosen = Some(space);
 		cx.notify();

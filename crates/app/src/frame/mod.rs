@@ -1,9 +1,10 @@
 //! The window's root: the look's frame around the page of the place you are at. The frame holds
 //! the data folder's feed, where the window is and has been, the lesson page and the time the
 //! pages count from. `moves` takes the window between places, `pages` builds each place's page and
-//! head, and `activity` keeps what Activity lists.
+//! head, `activity` keeps what Activity lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
+mod keys;
 mod moves;
 mod pages;
 
@@ -16,11 +17,11 @@ use gpui_kit::{AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, S
 use gs_base::clock;
 use gs_base::events::EventKind;
 
-pub(crate) use self::moves::bind_keys;
-use self::moves::{Back, Forward};
 use self::pages::{Changes, Models};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
+use crate::kit::dialog::Open;
+use crate::kit::not_built::Said;
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
@@ -62,8 +63,17 @@ pub(crate) struct Frame {
 	last_space: Option<SharedString>,
 	/// The window the frame fills, which Home's field is focused in.
 	window: AnyWindowHandle,
-	/// Takes the keys on a page with no field of its own, so Back and Forward reach the frame there.
+	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
+	/// there.
 	focus: FocusHandle,
+	/// Home's field takes the keys once Home is drawn. Until then the frame keeps them, so a key
+	/// pressed while the page left fades out is not lost.
+	field_waits: bool,
+	/// The shortcuts list, while it is open or leaving.
+	shortcuts: Option<Open>,
+	/// The tip a key whose action is not built yet says, while it shows, and its leave.
+	said: Option<Said>,
+	_said: Task<()>,
 	/// The pages' models, kept between frames, and how many times the feed and each page have
 	/// changed, which a kept model is checked against.
 	models: Models,
@@ -132,6 +142,10 @@ impl Frame {
 			last_space: None,
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
+			field_waits: true,
+			shortcuts: None,
+			said: None,
+			_said: Task::ready(()),
 			models: Models::default(),
 			changes: Changes::default(),
 			home,
@@ -147,7 +161,6 @@ impl Frame {
 			_activation,
 		};
 		frame.tick(cx);
-		focus_field(&frame.home, frame.window, cx);
 		frame
 	}
 
@@ -201,7 +214,6 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn place(&self) -> Place {
 		self.place.shown().clone()
 	}
@@ -209,6 +221,12 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn activity(&self) -> ActivityState {
 		self.activity
+	}
+
+	/// Gives the frame's own keys the keys, as Esc in a field does: where a Tab from the top starts.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn take_keys(&self, window: &mut Window, cx: &mut App) {
+		window.focus(&self.focus, cx);
 	}
 
 	/// Slides the navigation in over a narrow page, or away.
@@ -240,17 +258,17 @@ impl Render for Frame {
 		let frame = cx.entity();
 		let spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| !space.closed).cloned().collect();
 		let head = self.head(&spaces, cx);
-		let page = self.page_area(&frame, window, cx);
+		let (page, drawn) = self.page_area(&frame, window, cx);
+		if self.field_waits && drawn == Place::Home {
+			self.field_waits = false;
+			focus_field(&self.home, self.window, cx);
+		}
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
 		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
-		div()
-			.size_full()
-			.track_focus(&self.focus)
-			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
-			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
-			.child(quiet::frame(parts, window, cx))
+		let (said, shortcuts) = (self.said_drawn(window, cx), self.shortcuts_drawn(window, cx));
+		Frame::answering(div().size_full().track_focus(&self.focus), cx).child(quiet::frame(parts, window, cx)).children(said).children(shortcuts)
 	}
 }

@@ -13,6 +13,8 @@ mod progress_views;
 mod reach;
 mod reduced_motion;
 mod rules;
+mod shortcuts;
+mod tab_order;
 mod views;
 
 use std::time::{Duration, Instant};

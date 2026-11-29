@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gpui_kit::{FontWeight, px};
 
-use crate::look::moves::{ActivityMoves, Curve, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, SwapMoves, Press, Pulse, Roll, SpringSpec};
-use crate::look::tokens::{ByWidth, Fonts, KeyTones, Keys, Radii, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
+use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
+use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, SwapMoves, Press, Pulse, Roll, SpringSpec};
+use crate::look::tokens::{ByWidth, DialogLook, Fonts, KeyTones, Keys, Radii, Ring, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, clear, hex, shadow, space_fills};
 
 pub(crate) fn tokens() -> Tokens {
 	Tokens {
@@ -77,7 +78,30 @@ pub(crate) fn tokens() -> Tokens {
 		shadow: Shadows {
 			lift: vec![shadow(0x0000_0066, 1., 2.)],
 			raised: vec![shadow(0x0000_0073, 10., 30.), shadow(0x0000_0059, 1., 3.)],
+			float: vec![shadow(0x0000_008c, 12., 32.), shadow(0x0000_0066, 2., 6.)],
+			dialog: vec![shadow(0x0000_0099, 24., 64.)],
 		},
+		ring: Ring { color: hex(0xb0b0b0), width: px(1.5), outside: px(2.) },
+		dialog: DialogLook { fill: hex(0x222222), radius: px(14.), width: px(480.), padding: px(24.), margin: px(16.) },
+		menu: MenuLook { fill: hex(0x222222), radius: px(10.), padding: px(4.), row: px(32.), row_hover: hex(0x292929), width: px(220.) },
+		card: CardLook { fill: hex(0x1e1e1e), radius: px(10.), padding: px(16.), width: px(320.) },
+		notice: NoticeLook { height: px(40.), fill: hex(0x1e1e1e), radius: px(8.), square: px(8.) },
+		field: FieldLook { height: px(32.), fill: hex(0x1e1e1e), focused: hex(0x252525), radius: px(7.), side: px(10.), error: hex(0xec7b74), error_gap: px(6.) },
+		switch: SwitchLook {
+			width: px(32.),
+			height: px(18.),
+			off: hex(0x303030),
+			on: hex(0xfdfdfd),
+			knob: px(14.),
+			knob_off: hex(0xb0b0b0),
+			knob_on: hex(0x050505),
+			slide: Move::ms(120, Curve::Bezier(0.65, 0., 0.35, 1.)),
+		},
+		choice: ChoiceLook { height: px(28.), fill: hex(0x171717), picked: hex(0x292929), radius: px(7.), gap: px(2.) },
+		select: SelectLook { height: px(32.), fill: hex(0x1e1e1e), open: hex(0x252525), radius: px(7.) },
+		fold: FoldLook { head: px(32.), fill: hex(0x171717), radius: px(6.) },
+		pane_edge: PaneEdgeLook { grab: px(6.), rest: clear(0x303030), hover: hex(0x303030) },
+		drop: DropLook { fill: hex(0x252525), words: hex(0xb0b0b0) },
 	}
 }
 
@@ -121,5 +145,7 @@ pub(crate) fn moves() -> Moves {
 			lit_out: Move::ms(1000, leave),
 			turn: Move::ms(160, out),
 		},
+		pop: PopMoves { enter: Move::ms(140, out), travel: px(4.), leave: Move::ms(90, leave) },
+		dialog: DialogMoves { enter: Move::ms(200, out), rise: px(8.), dim: Move::ms(160, out), leave: Move::ms(140, leave) },
 	}
 }

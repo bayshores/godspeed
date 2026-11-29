@@ -6,9 +6,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::{Frame, act, go_to};
+use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::not_built;
@@ -24,8 +25,9 @@ use crate::records::spaces::Space;
 /// The sidebar's top row, where the Mac's window buttons sit.
 const BUTTONS_ROW: f32 = 44.;
 const TEACHER_ROW: f32 = 44.;
-/// The app menu's rows, each with the place it leads to; none for one whose dialog is not built yet.
-const MENU: [(&str, Option<Place>); 5] = [("Settings", Some(Place::Settings)), ("Search lessons", None), ("Keyboard shortcuts", None), ("Release notes", None), ("Report a bug", None)];
+/// The app menu's rows: each one's words, the action of the app's one list it fires (which its key
+/// fires too), and whether what it opens is built.
+const MENU: [(&str, Option<&str>, bool); 5] = [("Settings", Some("open-settings"), true), ("Search lessons", Some("sessions-search"), false), ("Keyboard shortcuts", Some("shortcuts"), true), ("Release notes", None, false), ("Report a bug", None, false)];
 /// The rows under the sliding fill before the spaces: Home, Ask and the room between.
 const ROWS_BEFORE_SPACES: usize = 3;
 
@@ -46,7 +48,7 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 		.h(px(36.))
 		.flex_none()
 		.justify_between()
-		.child(app_menu(&parts.frame, cx))
+		.child(app_menu(cx))
 		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).tip(not_built::tip("Search lessons")));
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
@@ -142,8 +144,8 @@ fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// "godspeed" with its chevron, which opens the app menu.
-fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
+/// "godspeed" with its chevron, which opens the app menu. A row with a key shows it at its end.
+fn app_menu(cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl("nav", "app"), KeyKind::Nav)
 		.h(tokens.size.bar_key)
@@ -151,23 +153,24 @@ fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
 		.gap(px(4.))
 		.child(Words::new("godspeed", Role::Body, tokens.text.one).named("nav", "app"))
 		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
-	let frame = frame.clone();
 	Popover::new("app-menu")
 		.trigger(trigger)
 		.w(px(220.))
 		.p(px(4.))
 		.content(move |_, _, cx| {
 			let popover = cx.entity();
-			let rows = MENU.map(|(name, place)| {
-				let (frame, popover) = (frame.clone(), popover.clone());
+			let rows = MENU.map(|(name, id, built)| {
+				let popover = popover.clone();
 				let thing = name.to_lowercase().replace(' ', "-");
 				let tokens = &cx.look().tokens;
-				let row = Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing));
-				let row = if place.is_none() { row.tip(not_built::tip(name)) } else { row };
+				let key = id.and_then(keys::hint).map(|key| Words::new(key, Role::Ui, tokens.text.three).named("menu", &format!("{thing}-key")));
+				let row = Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).gap(px(16.)).child(div().flex_1().child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing))).children(key);
+				let row = if built { row } else { row.tip(not_built::tip(name)) };
+				let fired = id.and_then(keymap::action).and_then(|action| action.fired());
 				row.on_click(move |_, window, cx| {
 					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
-					if let Some(place) = place.clone() {
-						frame.update(cx, |frame, cx| frame.go(place, cx));
+					if let Some(action) = &fired {
+						window.dispatch_action(action.boxed_clone(), cx);
 					}
 				})
 			});

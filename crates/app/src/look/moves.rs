@@ -27,7 +27,7 @@ pub(crate) struct Moves {
 	pub(crate) done: DoneMoves,
 	/// A box glides to a new height.
 	pub(crate) glide: Move,
-	/// A field's box steps up as it takes the keys.
+	/// A field's box steps up as it takes the keys, and a control's ring fades in and out.
 	pub(crate) focus: Move,
 	/// How long a box stays stepped up when "Study" is pressed with nothing typed.
 	pub(crate) nudge: Duration,
@@ -36,6 +36,27 @@ pub(crate) struct Moves {
 	/// A group's chevron turning as the group folds or opens.
 	pub(crate) turn: Move,
 	pub(crate) lesson: LessonMoves,
+	/// A menu, a pop-up or a tooltip opening toward its anchor, and closing.
+	pub(crate) pop: PopMoves,
+	pub(crate) dialog: DialogMoves,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PopMoves {
+	/// In from `travel` away from its place, toward its anchor.
+	pub(crate) enter: Move,
+	pub(crate) travel: Pixels,
+	pub(crate) leave: Move,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DialogMoves {
+	/// The card fading in as it rises `rise` into its place, and the dim behind it.
+	pub(crate) enter: Move,
+	pub(crate) rise: Pixels,
+	pub(crate) dim: Move,
+	/// The card and the dim fading out.
+	pub(crate) leave: Move,
 }
 
 #[derive(Clone, Copy)]

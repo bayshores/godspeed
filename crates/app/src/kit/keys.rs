@@ -2,7 +2,8 @@
 //! key with words, on a fill of its own). Under the pointer its fill fades in with the look's hover
 //! move; held down it steps to its pressed tone while its content sinks 1 pt, and both come back
 //! with the look's press move. A picked key has its picked fill instead, unless a sliding fill behind
-//! its list draws it.
+//! its list draws it. Every key takes the keys in its turn of the Tab order (`focus`). `hint` writes
+//! an action's key as the short text shown beside it.
 
 use std::rc::Rc;
 
@@ -13,8 +14,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
-use super::ctl;
 use super::words::{Role, Words};
+use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -80,8 +81,8 @@ impl Key {
 		self
 	}
 
-	/// Its first child is `rest`, and `over` while the pointer is over the key: a per-row key
-	/// that shows only under the pointer.
+	/// Its first child is `rest`, and `over` while the pointer is over the key or the keyboard's
+	/// keys are in it: a per-row key that shows only then.
 	pub(crate) fn lead(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
 		self.lead = Some((rest.into_any_element(), over.into_any_element()));
 		self
@@ -160,6 +161,8 @@ impl RenderOnce for Key {
 		let radius = self.corner.unwrap_or(tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = *pointer.read(cx);
+		let keys = focus::handle(&self.id, window, cx);
+		let shows_own = over || focus::within(&keys, window, cx);
 		let (fill, sink) = window.with_element_namespace(self.id.clone(), |window| {
 			// A spring may pass its end; the content never rises above its place.
 			let sink = motion::pressed(held, &press, window, cx).clamp(0., 1.);
@@ -189,8 +192,9 @@ impl RenderOnce for Key {
 			Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(top))) => top,
 			_ => px(0.),
 		};
-		let lead = self.lead.map(|(rest, under)| if over { under } else { rest });
-		let end = self.end.map(|(rest, under)| if over { under } else { rest });
+		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
+		let end = self.end.map(|(rest, under)| if shows_own { under } else { rest });
+		let id = self.id.clone();
 		let mut key = self
 			.base
 			.children(lead)
@@ -211,8 +215,42 @@ impl RenderOnce for Key {
 		if let Some(tip) = self.tip {
 			key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 		}
-		key.test_support()
+		focus::take(key.test_support(), &id, radius, window, cx)
 	}
+}
+
+/// The key of the action `id` of the app's one list, as the short text shown beside it: "⌘⇧F" on
+/// the Mac, "Ctrl+Shift+F" elsewhere, as today's `keyHintText` writes it.
+pub(crate) fn hint(id: &str) -> Option<SharedString> {
+	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
+}
+
+/// `key` as today's list writes it (`mod+shift+f`, `?`, `1-9`), in the Mac's glyphs or in words.
+fn written(key: &str, mac: bool) -> String {
+	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
+	let last = match last {
+		"arrowup" => "↑".to_owned(),
+		"arrowdown" => "↓".to_owned(),
+		"arrowleft" => "←".to_owned(),
+		"arrowright" => "→".to_owned(),
+		"enter" => "↵".to_owned(),
+		"tab" => "⇥".to_owned(),
+		"escape" => "Esc".to_owned(),
+		"space" => "Space".to_owned(),
+		"scroll" => "Scroll".to_owned(),
+		other => other.to_uppercase(),
+	};
+	let name = |modifier: &str| match (modifier, mac) {
+		("mod", true) => "⌘",
+		("mod", false) => "Ctrl",
+		("alt", true) => "⌥",
+		("alt", false) => "Alt",
+		("shift", true) => "⇧",
+		(_, _) => "Shift",
+	};
+	let mut parts: Vec<String> = mods.iter().map(|modifier| name(modifier).to_owned()).collect();
+	parts.push(last);
+	parts.join(if mac { "" } else { "+" })
 }
 
 /// An ordinary key with `words`, named `ctl:<page>:<thing>`.
@@ -257,4 +295,21 @@ pub(crate) fn starter_row(page: &str, thing: &str, (icon, tint): (IconName, Hsla
 		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, tokens.text.one).named(page, thing).cut()))
 		.child(line)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_key_is_written_as_today_writes_it_on_the_mac_and_elsewhere() {
+		let both = |key: &str| (written(key, true), written(key, false));
+		assert_eq!(both("mod+shift+f"), ("⌘⇧F".to_owned(), "Ctrl+Shift+F".to_owned()));
+		assert_eq!(both("mod+,"), ("⌘,".to_owned(), "Ctrl+,".to_owned()));
+		assert_eq!(both("?"), ("?".to_owned(), "?".to_owned()));
+		assert_eq!(both("1-9"), ("1-9".to_owned(), "1-9".to_owned()), "one key, not two");
+		assert_eq!(both("mod+scroll"), ("⌘Scroll".to_owned(), "Ctrl+Scroll".to_owned()));
+		assert_eq!(both("f2"), ("F2".to_owned(), "F2".to_owned()));
+		assert_eq!(written("arrowdown", true), "↓");
+	}
 }

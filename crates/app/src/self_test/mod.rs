@@ -1,10 +1,11 @@
 //! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
 //! hidden (no Dock icon and no menu bar on the Mac). Home reads the folder's spaces through the
 //! services, the lesson page lays out its text, the lesson's first plugin and its demo each open in
-//! a hidden browser window, and then the window draws a frame after each move between places. One
-//! line on stderr says how each check went, with how long the frames it drew took, which no check
-//! holds to a limit, and the exit code is 0 when all passed, else 1. `measure` is the hidden
-//! measure run, which shares its window and its way of waiting.
+//! a hidden browser window, then the window draws a frame after each move between places, and last
+//! a key of the app's list pressed in the window leads where it goes. One line on stderr says how
+//! each check went, with how long the frames it drew took, which no check holds to a limit, and the
+//! exit code is 0 when all passed, else 1. `measure` is the hidden measure run, which shares its
+//! window and its way of waiting.
 
 mod browser;
 pub(crate) mod measure;
@@ -13,9 +14,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AnyWindowHandle, App, Entity};
+use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke};
 
 use crate::frame::Frame;
+use crate::kit::keymap;
 use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
 use crate::records::Read;
@@ -26,6 +28,7 @@ const RUN_LIMIT: Duration = Duration::from_secs(30);
 const SPACES: &str = "Home reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
+const KEYS: &str = "Open Settings' key, pressed on Home, opens Settings";
 
 /// The checks without a result yet, and whether one has failed.
 struct Run {
@@ -36,7 +39,7 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES], failed: false }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS], failed: false }));
 	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
 	// this run draws it, so the lesson opens with no change of page in motion.
 	frame.update(cx, |frame, cx| frame.open_at(Place::Lesson(None), cx));
@@ -92,10 +95,11 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 /// Once every other check has answered, so none of them is drawn away from, goes Home, to the
 /// first open space's Progress, to Settings, which is not built yet, and back to the lesson, with
 /// no change of page in motion. A hidden window gets no frames from the screen, so the window's
-/// frame is drawn here just after each move, and timed.
+/// frame is drawn here just after each move, and timed. Then Home again, where its field has the
+/// keys, and Open Settings' key.
 fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES];
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, KEYS];
 		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
 			return report(&run, MOVES, Err(why));
 		}
@@ -115,8 +119,30 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 			}
 		}
 		report(&run, MOVES, Ok(drawn.join(", ")));
+		// Home's field takes the keys once the move is over, as it does for a learner.
+		let home = cx.update(|cx| {
+			frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
+			draw_now(window, cx)
+		});
+		let pressed = home.and_then(|_| cx.update(|cx| press_open_settings(window, &frame, cx)));
+		report(&run, KEYS, pressed);
 	})
 	.detach();
+}
+
+/// Presses the key the app's list binds to Open Settings, as the keyboard sends it, and reads where
+/// the window is once it has drawn.
+fn press_open_settings(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) -> Result<String, String> {
+	let action = keymap::action("open-settings").ok_or("the list has no Open Settings")?;
+	let os = cx.platform_info().os;
+	let key = Keystroke::parse_with_os(&action.gpui_keys(), os).map_err(|why| format!("{} is no key: {why}", action.key))?;
+	let text = key.unparse(os);
+	window.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx)).map_err(|why| format!("the window is gone: {why}"))?;
+	let took = draw_now(window, cx)?;
+	match frame.read(cx).place() {
+		Place::Settings => Ok(format!("{text}, its frame drawn in {}", ms(took))),
+		other => Err(format!("{text} led to {other:?}")),
+	}
 }
 
 /// Draws the hidden window's frame, which the screen never asks it for, and says how long it took.
