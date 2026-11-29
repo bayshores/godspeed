@@ -12,7 +12,7 @@ use gs_core::records::teacher_chats::parse_teacher_chats;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
-use super::UNNAMED;
+use super::name::{UNNAMED, chat_name, is_wrapper_name, unwrapped};
 use crate::App;
 use crate::app::agent_folder::agent_folder;
 
@@ -46,6 +46,33 @@ pub(super) fn carry_over(app: &App) {
 	}
 }
 
+/// Names again each chat an older build named by a paste's wrapper: by the learner's first line
+/// in its first message, or, with the session file gone, by what its old name still holds.
+pub(super) fn rename_wrapped(app: &App) {
+	for chat in app.stores.chats.list_talk_chats() {
+		let old = chat["title"].str_or_empty();
+		if !is_wrapper_name(old) {
+			continue;
+		}
+		let id = chat["id"].str_or_empty();
+		let session = app.stores.chats.get_chat(id).and_then(|record| record["terminalChat"].as_str().map(str::to_owned));
+		let first = session.and_then(|session| first_typed(app, &session));
+		if let Err(err) = app.stores.chats.rename_chat(id, &chat_name(first.as_deref().unwrap_or(old))) {
+			eprintln!("[talk] naming the chat {id} again failed: {err}");
+		}
+	}
+}
+
+/// What the learner first typed in a terminal session, as it was saved.
+fn first_typed(app: &App, session: &str) -> Option<String> {
+	let raw = fsx::read_text(&session_file(app, session)).ok()?;
+	words_of(&raw, None).into_iter().find(|word| word["role"].as_str() == Some("user")).map(|word| word["text"].str_or_empty().to_owned())
+}
+
+fn session_file(app: &App, session: &str) -> PathBuf {
+	sessions_dir(&app.paths.home, &agent_folder(app)).join(format!("{session}.jsonl"))
+}
+
 /// Claude Code's folder for the sessions it ran in `folder`: every character that is not a letter
 /// or a digit becomes "-".
 fn sessions_dir(home: &Path, folder: &str) -> PathBuf {
@@ -55,12 +82,18 @@ fn sessions_dir(home: &Path, folder: &str) -> PathBuf {
 
 /// The words of a chat carried over from the terminal, from Claude Code's own session file, as
 /// `[{role, text}]`: what the learner typed and what the agent wrote, older than `before` (the
-/// chat's first message in godspeed, since a send writes to the same file). Empty when the file is
-/// gone.
+/// chat's first message in godspeed, since a send writes to the same file), a paste without its
+/// wrapper. Empty when the file is gone.
 pub(super) fn earlier_words(app: &App, session: &str, before: Option<&str>) -> Vec<Json> {
-	let file = sessions_dir(&app.paths.home, &agent_folder(app)).join(format!("{session}.jsonl"));
-	let Ok(raw) = fsx::read_text(&file) else { return Vec::new() };
-	words_of(&raw, before)
+	let Ok(raw) = fsx::read_text(&session_file(app, session)) else { return Vec::new() };
+	let mut words = words_of(&raw, before);
+	for word in words.iter_mut().filter(|word| word["role"].as_str() == Some("user")) {
+		let text = unwrapped(word["text"].str_or_empty());
+		if let Some(fields) = word.as_obj_mut() {
+			fields.insert("text", gs_base::text::trim(&text));
+		}
+	}
+	words
 }
 
 fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
@@ -172,6 +205,28 @@ mod tests {
 		assert_eq!(fsx::read_json(&aside[0].path()).unwrap(), old, "kept as it was");
 		carry_over(&app);
 		assert_eq!(app.stores.chats.list_talk_chats().len(), 1, "once");
+	}
+
+	#[test]
+	fn a_chat_named_by_a_paste_s_wrapper_is_named_again_by_the_learner_s_words_once() {
+		let root = scratch_dir("talk-wrapper-name");
+		let app = test_app(&root);
+		let typed = "<pasted_content id=\"7208\">\n\\documentclass{article}\n</pasted_content id=\"7208\">\n\ncan u check my proof";
+		let line = json!({ "type": "user", "message": { "role": "user", "content": typed }, "timestamp": "2026-11-01T10:00:00.000Z" });
+		let file = session_file(&app, A);
+		std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+		fsx::write_text_atomic(&file, &gs_json::stringify(&line)).unwrap();
+		let at = time::iso(1_793_000_000_000);
+		let fields = json!({ "terminalChat": A });
+		app.stores.chats.import_talk_chat("<pasted_content id=\"7208\"> \\documentcla…", &at, &fields).unwrap();
+		app.stores.chats.import_talk_chat("<pasted_content id=\"9\"> Week 3 notes…", &at, &json!({ "terminalChat": B })).unwrap();
+		app.stores.chats.import_talk_chat("Study for Test 2", &at, &json!({})).unwrap();
+		rename_wrapped(&app);
+		let mut names: Vec<String> = app.stores.chats.list_talk_chats().iter().map(|chat| chat["title"].str_or_empty().to_owned()).collect();
+		names.sort();
+		assert_eq!(names, ["Study for Test 2", "Week 3 notes…", "can u check my proof"], "a session file that is gone leaves the old name's words");
+		assert!(app.stores.chats.list_talk_chats().iter().all(|chat| chat["updatedAt"].as_str() == Some(at.as_str())), "naming is not activity");
+		assert_eq!(earlier_words(&app, A, None), [json!({ "role": "user", "text": "\\documentclass{article}\n\n\ncan u check my proof" })]);
 	}
 
 	#[test]

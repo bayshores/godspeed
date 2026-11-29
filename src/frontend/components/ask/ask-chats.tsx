@@ -10,7 +10,8 @@ import { cn } from "@/frontend/lib/utils";
 
 /**
  * THE ASK PAGE'S CHATS: a card as tall as its column with New chat in its
- * head, then every chat, scrolling inside the card, newest first, each named by its first line with how long ago it was used.
+ * head, then every chat, scrolling inside the card, newest first, each on one line: its name (in
+ * full under the pointer) and how long ago it was used.
  * The one on screen is marked; one the teacher works in says so, and one
  * whose teacher waits for the learner says "needs you". An agent's name shows
  * only when both agents have chats.
@@ -42,7 +43,7 @@ export function AskChats({ shown }: { shown: string | null }) {
 								aria-current={open ? "page" : undefined}
 								className={cn("lh-press lh-row flex items-baseline gap-3 px-3 py-2 text-ui hover:bg-tone", open && "bg-tone")}
 							>
-								<span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-ink" title={chat.title}>
+								<span className="min-w-0 flex-1 truncate text-ink" title={chat.title}>
 									{chat.title}
 									{mixed && chat.agent && <span className="text-ink-2">, {AGENT_LABEL[chat.agent]}</span>}
 								</span>
