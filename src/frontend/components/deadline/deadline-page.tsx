@@ -195,7 +195,7 @@ export function DeadlinePage({
 									/>
 								)
 							}
-							lessons={lessonsCard.mounted && lessonsCard.shown && <LessonCard title="Lessons" name="deadline" lessons={lessonsCard.shown} actions={lessonActions} leaving={lessonsCard.state === "closed"} />}
+							lessons={lessonsCard.mounted && lessonsCard.shown && <LessonCard lessons={lessonsCard.shown} actions={lessonActions} leaving={lessonsCard.state === "closed"} />}
 							homework={
 								hasProblems(deadline.kind) && (
 									<HomeworkCard

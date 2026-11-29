@@ -1,6 +1,5 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useWaited } from "@/frontend/components/loading";
-import { useLastWhileClosing } from "@/frontend/components/presence";
 import { useSheetGlide } from "@/frontend/components/use-sheet-glide";
 import { cn } from "@/frontend/lib/utils";
 import type { SpaceNote, DeadlineProgress, ProgressPayload } from "@/shared/core";
@@ -16,19 +15,20 @@ import { StartCard, StartTiles } from "./start-tiles";
 import { deadlineAfter, hasCalibration, mostNeeded, shownDeadline, upcomingDeadlines } from "./overview-model";
 import { NotesCard } from "./notes-card";
 import { TeacherNote } from "./teacher-note";
-import { LessonCard } from "./lesson-card";
+import { ContinueCard } from "./continue-card";
 import { useLessonActions } from "./use-lesson-actions";
 import { useStickyTop } from "./use-sticky-top";
 import { ErrorLine } from "@/frontend/components/error-line";
 
 /**
  * The Progress tab under the space head (pure view, the render-test seam).
- * What to do sits in a narrow side column: the next deadline (the one its
- * "Next" turned to, or one just ticked done; with none, the path), an
- * interview waiting for its date, the unfinished
- * lessons, the path beside a deadline, and "Most needed". The record sits in
- * the wide column: the teacher's note, the finished lessons, the fact grid
- * and the confidence chart. Each shows only once it has something to show,
+ * What to do sits in a narrow side column: the lesson to continue with the
+ * other unfinished ones, the next deadline (the one its "Next" turned to, or
+ * one just ticked done; with none, the path), an interview waiting for its
+ * date, the path beside a deadline, and "Most needed". The column has one
+ * bright key, its topmost. The record sits in the wide column: the teacher's
+ * note, the finished lessons, the fact grid and the confidence chart. Each
+ * shows only once it has something to show,
  * but for the Lessons heading, which shows while loading too; a space's
  * deadline, path and facts are left out for "Lessons with no space". With
  * nothing in the side column the wide one takes the whole width. A space with
@@ -79,8 +79,8 @@ export const OverviewBody = memo(function OverviewBody({
 	onDeadlineUndo: (d: DeadlineProgress) => void;
 	/** "Add a deadline" (opens the Deadlines tab). */
 	onAddDeadline: () => void;
-	/** An interview waiting for its date (waiting-deadline.tsx). */
-	waiting?: ReactNode;
+	/** An interview waiting for its date (waiting-deadline.tsx), its key bright when `main`. */
+	waiting?: (main: boolean) => ReactNode;
 	/** With no space: the spaces to switch to. */
 	pickSpace?: ReactNode;
 }) {
@@ -89,8 +89,8 @@ export const OverviewBody = memo(function OverviewBody({
 	const needed = useMemo(() => mostNeeded(upcoming), [upcoming]);
 	const actions = useLessonActions(data?.lessons ?? null, data?.spaceId ?? null);
 	const { unfinished, finished } = useMemo(() => splitLessons(actions.shown ?? []), [actions.shown]);
-	// The card goes with its last lesson, holding it while both fade.
-	const unfinishedCard = useLastWhileClosing(data && unfinished.length > 0 ? unfinished : null);
+	// The lesson the Continue card opens.
+	const continuing = data && nowMs !== null ? unfinished[0]?.chatId : undefined;
 
 	const spaceData = hasSpace && data && nowMs !== null ? data : null;
 	// The deadline "Next" turned the card to, or the one ticked done on it; back to the soonest on a new visit.
@@ -110,6 +110,8 @@ export const OverviewBody = memo(function OverviewBody({
 	// With no deadline ahead the path takes the deadline card's place, and its key.
 	const pathFirst = !!spaceData?.path && next === null;
 	const side = spaceData !== null || unfinished.length > 0 || startError !== null;
+	// One bright key in the column, the topmost: an interview's "Add the date" is it only with none above.
+	const keyAbove = continuing !== undefined || pathFirst || (next !== null && !next.done);
 	const [sideRef, sideTop] = useStickyTop();
 	// A space with nothing in it: one card of ways to start, in place of the empty boxes.
 	const blank = !!spaceData && spaceData.files.length === 0 && spaceData.deadlines.length === 0 && !spaceData.path && spaceData.lessons.length === 0;
@@ -129,9 +131,10 @@ export const OverviewBody = memo(function OverviewBody({
 			<div className="flex flex-col gap-(--lh-gap) @[762px]:flex-row @[762px]:items-start">
 				{side && (
 					<div ref={sideRef} data-testid="progress-side" style={{ top: sideTop }} className={cn("flex min-w-0 flex-col gap-(--lh-gap) @[762px]:sticky @[762px]:w-[280px] @[762px]:shrink-0 @[1200px]:w-[340px]", waited && "lh-set")}>
+						{data && nowMs !== null && <ContinueCard lessons={unfinished} nowMs={nowMs} actions={actions} />}
 						{spaceData &&
 							(pathFirst ? (
-								<PathBlock path={spaceData.path!} main busyOn={busyOn} onStudy={onStudyPath} />
+								<PathBlock path={spaceData.path!} main={!continuing} busyOn={busyOn} onStudy={onStudyPath} />
 							) : (
 								// The card glides to the height of another deadline, or of its done form, so the column below moves once.
 								<div ref={cardGlide}>
@@ -148,14 +151,12 @@ export const OverviewBody = memo(function OverviewBody({
 										onNext={afterId ? turnToNext : undefined}
 										onAddDeadline={onAddDeadline}
 										starts={spaceData.deadlines.length === 0 ? <StartTiles ways={["deadline", "path"]} color={color} onAddDeadline={onAddDeadline} /> : undefined}
+										continuing={continuing}
 									/>
 								</div>
 							))}
-						{hasSpace && waiting}
+						{hasSpace && waiting?.(!keyAbove)}
 						<ErrorLine error={startError} data-testid="start-error" className="text-ui text-ans-wrong" />
-						{unfinishedCard.mounted && unfinishedCard.shown && (
-							<LessonCard title="Unfinished" name="unfinished" lessons={unfinishedCard.shown} actions={actions} headKey leaving={unfinishedCard.state === "closed"} />
-						)}
 						{spaceData?.path && !pathFirst && <PathBlock path={spaceData.path} main={false} busyOn={busyOn} onStudy={onStudyPath} />}
 						{hasSpace && needed && <MostNeeded needed={needed} busyOn={busyOn} onStudy={onStudy} />}
 					</div>

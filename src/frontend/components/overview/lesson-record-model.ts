@@ -1,8 +1,9 @@
 /** A space's lessons on Progress: the unfinished ones beside the finished
- *  ones, how many of each show, the day a finished row names, a row's step
- *  blocks, and the edits shown before the payload has them. Also the
- *  lessons one deadline's page lists. Pure. */
-import type { LessonProgress } from "@/shared/core";
+ *  ones, how many of each show, the day a finished row names, when and where
+ *  an unfinished one was left, a row's step blocks, and the edits shown before
+ *  the payload has them. Also the lessons one deadline's page lists. Pure. */
+import type { ContinueStudy, LessonProgress } from "@/shared/core";
+import { agoLabel } from "@/frontend/components/teacher/activity-model";
 
 /** Unfinished lessons shown until "Show all". */
 export const UNFINISHED_SHOWN = 3;
@@ -31,6 +32,22 @@ export function lessonsFor(lessons: readonly LessonProgress[], deadlineId: strin
 /** An unfinished lesson's key: "Work on it" for homework, else "Continue". */
 export function keyLabel(lesson: Pick<LessonProgress, "kind">): string {
 	return lesson.kind === "homework" ? "Work on it" : "Continue";
+}
+
+/** Where an unfinished lesson is: "Recursion is next", "in the middle of
+ *  Recursion"; null when it says neither. */
+export function continueWords(at: Pick<ContinueStudy, "stop" | "inTopic">): string | null {
+	if (at.stop?.next) return `${at.stop.next} is next`;
+	return at.inTopic ? `in the middle of ${at.inTopic}` : null;
+}
+
+/** When an unfinished lesson was last worked in and where it is: "2 hours
+ *  ago, in the middle of Recursion", "Yesterday, Recursion is next", "Nov 5". */
+export function leftWhen(lesson: Pick<LessonProgress, "updatedAt" | "stop" | "inTopic">, nowMs: number): string {
+	const ago = agoLabel(lesson.updatedAt, nowMs);
+	// A count of minutes, hours or days is "ago"; a word or a date stands alone.
+	const when = ago === "now" ? "Just now" : ago === "yesterday" ? "Yesterday" : /^\d/.test(ago) ? `${ago} ago` : ago;
+	return [when, continueWords(lesson)].filter(Boolean).join(", ");
 }
 
 /** A lesson's blocks are its problems (a homework's or a lesson on files'),

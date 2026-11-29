@@ -65,7 +65,7 @@ export function SpaceOverview() {
 				onDeadlineDone={done}
 				onDeadlineUndo={notDone}
 				onAddDeadline={() => navigate(addDeadlineHref())}
-				waiting={<WaitingDeadline record={record} />}
+				waiting={(main) => <WaitingDeadline record={record} main={main} />}
 				pickSpace={!active && current?.lessons.length === 0 ? <PickSpace line="Pick a space to see how it's going." /> : undefined}
 			/>
 			{!current && error && <LoadFailed message="Couldn't load this space's progress." onRetry={refresh} className="lh-page pt-(--lh-gap)" />}

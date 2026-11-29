@@ -1,8 +1,9 @@
 /** Pure helpers for Home (home-page.tsx): per-space progress, which list a deadline goes in, which one the card shows and its words. */
-import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type ContinueStudy, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
+import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
 import { clockLabel, deadlineDateLabel } from "@/frontend/components/space-deadlines-model";
 import { DAY, HOUR, MINUTE, calendarDays, dueAtMs } from "@/frontend/components/countdown-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
+import { continueWords } from "@/frontend/components/overview/lesson-record-model";
 import { progressWords } from "@/frontend/components/overview/overview-model";
 
 export interface SpacesProgress {
@@ -122,13 +123,6 @@ export function dueWords(d: OpenDeadline, nowMs: number, short = false): string 
 	if (hasProblems(d.kind)) return `due ${day}${at}`;
 	if (short) return `${day}${at}`;
 	return `the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`;
-}
-
-/** Where an unfinished Study session is: "Recursion is next", "in the
- *  middle of Recursion"; null when it says neither. */
-function continueWords(next: ContinueStudy): string | null {
-	if (next.stop?.next) return `${next.stop.next} is next`;
-	return next.inTopic ? `in the middle of ${next.inTopic}` : null;
 }
 
 /** Its Study session reached its end today and today's plan has no

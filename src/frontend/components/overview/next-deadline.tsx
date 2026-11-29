@@ -13,7 +13,7 @@ import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 import { DeadlineMarks } from "./deadline-marks";
 import { deadlineHref, progressWords } from "./overview-model";
-import { MAIN_KEY } from "@/frontend/components/ui/big-key";
+import { BIG_KEY, MAIN_KEY } from "@/frontend/components/ui/big-key";
 
 /**
  * THE NEXT DEADLINE (Progress, top of the side column): the time left as a
@@ -42,6 +42,7 @@ export const NextDeadline = memo(function NextDeadline({
 	onNext,
 	onAddDeadline,
 	starts,
+	continuing,
 }: {
 	/** The soonest open deadline, the one "Next" turned to, or one ticked done here; null with none ahead. */
 	deadline: DeadlineProgress | null;
@@ -61,6 +62,9 @@ export const NextDeadline = memo(function NextDeadline({
 	onAddDeadline: () => void;
 	/** With no deadline at all: the ways to start, under the line. */
 	starts?: ReactNode;
+	/** The lesson the Continue card above opens, if there is one: this card's
+	 *  keys are then plain, and a key that would open that lesson is left out. */
+	continuing?: string;
 }) {
 	const swap = useRef<HTMLDivElement>(null);
 	// Another deadline, or this one ticked or unticked: the card redraws stepped.
@@ -126,10 +130,11 @@ export const NextDeadline = memo(function NextDeadline({
 						</div>
 					</div>
 					{hasProblems(d.kind) ? (
-						<DeadlineKeys deadline={d} busyOn={busyOn} onStudy={() => onStudy(d)} onWork={() => onWork(d)} />
+						<DeadlineKeys deadline={d} busyOn={busyOn} onStudy={() => onStudy(d)} onWork={() => onWork(d)} continuing={continuing} />
 					) : (
-						!d.done && (
-							<Key data-testid="next-deadline-start" busy={busyOn === d.id} disabled={busyOn !== null} onClick={() => onStudy(d)} className={`${MAIN_KEY} self-end`}>
+						!d.done &&
+						!(continuing && d.continueStudy?.chatId === continuing) && (
+							<Key data-testid="next-deadline-start" busy={busyOn === d.id} disabled={busyOn !== null} onClick={() => onStudy(d)} className={`${continuing ? BIG_KEY : MAIN_KEY} self-end`}>
 								<span className="min-w-0 truncate">{studyLabel(d.continueStudy)}</span>
 							</Key>
 						)
