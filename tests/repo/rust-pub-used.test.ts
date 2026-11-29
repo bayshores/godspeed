@@ -13,9 +13,10 @@
  *   crate's unit tests in `src` reach a `pub(crate)` one, so they do not count. Anything else is
  *   `pub(crate)` or private, where rustc sees it.
  *
- * A crate with no library is a program (the shell): no crate can take from it, and rustc already
- * reports what it does not use, `pub` or not, as long as nothing at the root of the program is
- * `pub`. So the second rule leaves such a crate out, and its root file may hold no `pub` line.
+ * A crate with no library is a binary only (the shell): no crate can take from it, and rustc
+ * already reports what it does not use, `pub` or not, as long as nothing at the root of the binary
+ * is `pub`. So the second rule leaves such a crate out, and no binary's root file (`main.rs`, of
+ * the shell and of the server alike) may hold a `pub` line.
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -108,12 +109,11 @@ function widePub(app: Source[], all: Source[], libs: Map<string, string>): { fil
 	});
 }
 
-const crateFolders = () => [...new Set(appSources().map((source) => crateOf(source.file)))];
 const hasLibrary = (crate: string) => existsSync(path.join(root, "crates", crate, "src/lib.rs"));
 
 /** Each crate folder that has a library, with the library's name from its Cargo.toml. */
 function crateLibs(): Map<string, string> {
-	const crates = crateFolders().filter(hasLibrary);
+	const crates = [...new Set(appSources().map((source) => crateOf(source.file)))].filter(hasLibrary);
 	return new Map(crates.map((crate) => [crate, readFileSync(path.join(root, "crates", crate, "Cargo.toml"), "utf-8").match(/^name\s*=\s*"([^"]+)"/m)![1]!.replaceAll("-", "_")]));
 }
 
@@ -130,20 +130,25 @@ it("every top-level pub item in the crates is taken by another crate", () => {
 	);
 });
 
-/** The lines of a program's root file that start with a plain `pub`: each hides what is under it from rustc's dead code report. */
+/** The lines of a binary's root file that start with a plain `pub`, after any attributes: each hides what is under it from rustc's dead code report. */
 function pubAtRoot({ file, code }: Source): string[] {
-	return code.split("\n").flatMap((text, index) => (/^pub\b(?!\s*\()/.test(text) ? [`${file}:${index + 1} ${text.trim()}`] : []));
+	return code.split("\n").flatMap((text, index) => (/^(?:#\[[^\]]*\]\s*)*pub\b(?!\s*\()/.test(text) ? [`${file}:${index + 1} ${text.trim()}`] : []));
 }
 
-it("a crate with no library has nothing pub at the root of its program", () => {
-	const programs = appSources().filter(({ file }) => isBinary(file) && !hasLibrary(crateOf(file)));
-	assert.deepEqual(programs.flatMap(pubAtRoot), [], "rustc reports unused code in a program only under a root that is not pub. Drop the pub from these lines.");
+it("no binary has anything pub at its root", () => {
+	const roots = appSources().filter(({ file }) => /^crates\/[^/]+\/src\/(?:main|bin\/[^/]+|bin\/[^/]+\/main)\.rs$/.test(file));
+	assert.deepEqual(roots.flatMap(pubAtRoot), [], "rustc reports unused code in a binary only under a root that is not pub. Drop the pub from these lines.");
 });
 
-describe("finding pub lines at a program's root", () => {
-	it("finds a pub module, item or re-export, and not a private or pub(crate) one, or a pub item inside a module", () => {
-		const text = ["mod quiet;", "pub mod loud;", "pub(crate) fn narrow() {}", "pub use loud::Thing;", "mod inner {", "\tpub fn fine() {}", "}", "// pub mod in_a_comment;", "pub fn run() {}"].join("\n");
-		assert.deepEqual(pubAtRoot({ file: "crates/demo/src/main.rs", code: readAppCode(text).code }), ["crates/demo/src/main.rs:2 pub mod loud;", "crates/demo/src/main.rs:4 pub use loud::Thing;", "crates/demo/src/main.rs:9 pub fn run() {}"]);
+describe("finding pub lines at a binary's root", () => {
+	it("finds a pub module, item or re-export, also after an attribute, and not a private or pub(crate) one, or a pub item inside a module", () => {
+		const text = ["mod quiet;", "pub mod loud;", "pub(crate) fn narrow() {}", "pub use loud::Thing;", "mod inner {", "\tpub fn fine() {}", "}", "// pub mod in_a_comment;", "pub fn run() {}", "#[cfg(windows)] pub mod win;", "#[cfg(windows)] mod quiet_win;"].join("\n");
+		assert.deepEqual(pubAtRoot({ file: "crates/demo/src/main.rs", code: readAppCode(text).code }), [
+			"crates/demo/src/main.rs:2 pub mod loud;",
+			"crates/demo/src/main.rs:4 pub use loud::Thing;",
+			"crates/demo/src/main.rs:9 pub fn run() {}",
+			"crates/demo/src/main.rs:10 #[cfg(windows)] pub mod win;",
+		]);
 	});
 });
 
