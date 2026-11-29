@@ -46,6 +46,13 @@ describe("turnNext", () => {
 		assert.equal(turnNext({ ...idle, busy: true }), null);
 	});
 
+	it("Start on an unstarted lesson, unless busy or an error line is up", () => {
+		const fresh = { ...idle, goLabel: null, unstarted: true };
+		assert.deepEqual(turnNext(fresh), { line: null, key: { label: "Start", action: "start" } });
+		assert.equal(turnNext({ ...fresh, busy: true }), null);
+		assert.deepEqual(turnNext({ ...fresh, error: true }), { line: null, key: null });
+	});
+
 	it("Start again after a first reply stopped with nothing written, unless the go-ahead or an error line is up", () => {
 		const stopped = { ...idle, goLabel: null, nothingWritten: true };
 		assert.deepEqual(turnNext(stopped), { line: null, key: { label: "Start again", action: "start-again" } });

@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { isImeComposing } from "@/shared/core";
 import { useSessionFind } from "@/frontend/components/session-find";
 import type { SessionScrollContext } from "@/frontend/components/session-navigation";
 import { BarFind } from "@/frontend/components/top-bar/bar-find";
@@ -114,7 +115,7 @@ function RenameInput({ rename }: { rename: ReturnType<typeof useTitleRename> }) 
 			value={rename.draft}
 			onChange={(e) => rename.setDraft(e.target.value)}
 			onKeyDown={(e) => {
-				if (e.key === "Enter") void rename.commit(rename.draft);
+				if (e.key === "Enter" && !isImeComposing(e)) void rename.commit(rename.draft);
 				else if (e.key === "Escape") {
 					// The rename claims its Esc: closing it must not abort a turn.
 					e.stopPropagation();

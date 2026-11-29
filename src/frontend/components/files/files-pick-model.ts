@@ -1,5 +1,5 @@
 /** The files picked on the Files page to study together, in click order
- *  (the first one names the lesson). Pure. */
+ *  (the first one names the lesson unless a topic is given). Pure. */
 
 /** Most files one lesson works from: the server's MAX_LESSON_FILES
  *  (tests/repo/rust-twins.test.ts keeps the two the same). */

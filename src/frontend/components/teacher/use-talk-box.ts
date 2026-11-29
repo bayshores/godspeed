@@ -1,11 +1,17 @@
 import { useCallback, useState } from "react";
 import { isFolderAgent, type FolderAgent } from "@/shared/core";
-import { useAttachmentDraft, type AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
+import { hasWaitingFiles, useAttachmentDraft, type AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { readStorage, writeStorage } from "@/frontend/lib/storage";
 
 /** Each chat's box keeps its words for this app run, across pages and chats, as its waiting files
  *  are kept (attachment-tray.tsx): a reload drops both together. "" is the new chat's. */
 const boxWords = new Map<string, string>();
+
+/** Whether a chat's writing box (null = new chat) holds unsent words or files. */
+export function hasBoxDraft(chatId: string | null): boolean {
+	const key = chatId ?? "";
+	return (boxWords.get(key)?.trim().length ?? 0) > 0 || hasWaitingFiles(`ask:${key}`);
+}
 /** The model picked for the chat the box's next message makes, with the agent it is for. It is
  *  kept across a reload, so the pick reaches the server with that message. */
 const NEXT_MODEL = "teacher-panel-next-model";

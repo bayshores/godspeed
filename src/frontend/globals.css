@@ -1420,6 +1420,21 @@ body {
  * unlayered author CSS wins regardless of order).
  * ============================================================ */
 
+/* Inline code: two layered backgrounds cut the 2px pixel corners without clip-path, because
+   WebKit can leave a clipped display:inline box unpainted until selected. */
+[data-streamdown="inline-code"] {
+	background-image:
+		linear-gradient(var(--color-tone), var(--color-tone)),
+		linear-gradient(var(--color-tone), var(--color-tone));
+	background-size:
+		calc(100% - 4px) 100%,
+		100% calc(100% - 4px);
+	background-position: center;
+	background-repeat: no-repeat;
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+
 /* Code blocks: no header bar and no outline, on the well, which differs from what it lies on with
    every background (the sheet's color on the page, the page's on a sheet), as the code editor
    does. (md-blocks renders its own hover copy corner.) */

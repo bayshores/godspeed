@@ -1,9 +1,10 @@
-import { useCallback } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useCallback, useEffect, useRef } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
-import { ASK_PAGE, askHref } from "@/frontend/components/teacher/ask-place";
+import { ASK_PAGE, askHref, todayAskChat, wantsAskResume } from "@/frontend/components/teacher/ask-place";
 import { TalkChatView } from "@/frontend/components/teacher/talk-chat";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import { hasBoxDraft } from "@/frontend/components/teacher/use-talk-box";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 import { AskChats } from "./ask-chats";
@@ -22,9 +23,20 @@ import { AskChats } from "./ask-chats";
 export function AskPage() {
 	const { id } = useParams();
 	const chatId = id ?? null;
+	const location = useLocation();
 	const teacher = useTeacher();
 	const navigate = useNavigate();
 	const onChat = useCallback((made: string) => void navigate(askHref(made), { replace: true }), [navigate]);
+	// Arriving from another page resumes today's chat once chats load, unless the blank page holds a draft.
+	const decided = useRef<string | null>(null);
+	useEffect(() => {
+		if (chatId !== null || !wantsAskResume(location.state) || !teacher?.chats) return;
+		if (decided.current === location.key) return;
+		decided.current = location.key;
+		if (hasBoxDraft(null)) return;
+		const today = todayAskChat(teacher.chats);
+		if (today) void navigate(askHref(today), { replace: true });
+	}, [chatId, location.key, location.state, teacher?.chats, navigate]);
 	return (
 		<div data-testid="ask-page" className="@container lh-page h-full pt-(--lh-gap) pb-[18px]">
 			<h1 className="sr-only">Ask</h1>

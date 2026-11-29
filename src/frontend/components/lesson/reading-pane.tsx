@@ -40,6 +40,7 @@ export function ReadingPane({
 	phases,
 	status,
 	busy,
+	blank = false,
 	stoppedEmpty,
 	work,
 	problemSheet,
@@ -63,6 +64,8 @@ export function ReadingPane({
 	phases: readonly Phase3[];
 	status: "ready" | "submitted" | "streaming" | "error";
 	busy: boolean;
+	/** The lesson has never had a user or assistant message and is not busy. */
+	blank?: boolean;
 	/** The first reply was stopped with nothing written, and no turn or error line is up. */
 	stoppedEmpty: boolean;
 	/** What the teacher does in the running turn (useLessonWork). */
@@ -122,7 +125,7 @@ export function ReadingPane({
 							</h3>
 						)}
 						<div className="flex flex-1 flex-col gap-4">
-							{newest && messages.length === 0 && !busy && <ConversationEmptyState title="New lesson" />}
+							{newest && blank && <ConversationEmptyState title="New lesson" />}
 							{sheet.rows.map(({ index: mi, from, to }) => {
 								const m = messages[mi]!;
 								return (

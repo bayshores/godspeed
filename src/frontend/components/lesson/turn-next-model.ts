@@ -7,7 +7,7 @@ import { askLine, savedLine, type LessonAsk, type LessonNotes, type VaultNote } 
 import { answerForPresentation, closedProblemOf, isQuestionTool, isRecord, openerQuestionId, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, type LessonStop, type LhMessage, type LhViewMessage, type QuestionAnswerData } from "@/shared/core";
 
 /** What the next state's key does. */
-export type NextAction = "keep-going" | "next" | "done-for-today" | "start-again";
+export type NextAction = "keep-going" | "next" | "done-for-today" | "start" | "start-again";
 
 /** What the last topic's "Your turn" shows of the lesson's notes: its pages, the line saying
  *  whether they are saved and the "My words" ask it owes now, if any. */
@@ -46,6 +46,8 @@ export function turnNext(s: {
 	goLabel: string | null;
 	busy: boolean;
 	error: boolean;
+	/** No user or assistant message has landed yet, and no turn is running. */
+	unstarted?: boolean;
 	/** A first reply was stopped before the teacher wrote anything (nothingWritten). */
 	nothingWritten: boolean;
 	/** The lesson's notes (useLessonNotes); null without a notes folder. */
@@ -64,6 +66,7 @@ export function turnNext(s: {
 	if (stop) return { line: s.problemList ? null : stopLine(stop), key: s.goLabel ? { label: s.goLabel, action: "keep-going" } : null };
 	if (s.busy) return null;
 	if (s.error) return { line: null, key: null };
+	if (s.unstarted) return { line: null, key: { label: "Start", action: "start" } };
 	if (s.goLabel) return { line: null, key: { label: s.goLabel, action: "next" } };
 	return { line: null, key: s.nothingWritten ? { label: "Start again", action: "start-again" } : null };
 }

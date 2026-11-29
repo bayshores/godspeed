@@ -13,13 +13,14 @@ use super::file_groups::file_groups;
 const CLOSED_DIR: &str = "Closed";
 pub const README_NAME: &str = "READ ME.txt";
 
-/// A file or folder name every OS accepts: reserved characters become "-", trailing dots and
-/// spaces go, Windows device names get a "_", at most 150 UTF-16 units.
+/// A file or folder name every OS accepts: reserved characters become "-", leading and trailing
+/// dots and spaces go (a leading dot would hide the folder on macOS/Linux), Windows device names
+/// get a "_", at most 150 UTF-16 units.
 pub fn safe_entry_name(name: &str) -> String {
 	static BAD: LazyLock<Re> = LazyLock::new(|| Re::new(r#"[/\\:*?"<>|\x00-\x1f]"#, "g"));
-	static TRAIL: LazyLock<Re> = LazyLock::new(|| Re::new(r"[. ]+$", ""));
+	static EDGE: LazyLock<Re> = LazyLock::new(|| Re::new(r"^[. ]+|[. ]+$", "g"));
 	static RESERVED: LazyLock<Re> = LazyLock::new(|| Re::new(r"^(con|prn|aux|nul|com\d|lpt\d)$", "i"));
-	let mut out = text::trim(&TRAIL.replace(&BAD.replace(name, "-"), "")).to_owned();
+	let mut out = text::trim(&EDGE.replace(&BAD.replace(name, "-"), "")).to_owned();
 	if out.is_empty() {
 		out = "Untitled".to_owned();
 	}
@@ -124,6 +125,9 @@ mod tests {
 		assert_eq!(safe_entry_name("a/b:c?. "), "a-b-c-");
 		assert_eq!(safe_entry_name("CON.txt"), "CON_.txt");
 		assert_eq!(safe_entry_name(" .. "), "Untitled");
+		assert_eq!(safe_entry_name(".hidden"), "hidden");
+		assert_eq!(safe_entry_name("..foo."), "foo");
+		assert_eq!(safe_entry_name(" . .bar "), "bar");
 	}
 
 	#[test]

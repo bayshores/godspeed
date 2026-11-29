@@ -151,6 +151,17 @@ export function isTypingSurface(e: KeyboardEvent): boolean {
 	return target.isContentEditable;
 }
 
+/** True while an input method (Chinese, Japanese, Korean) is composing text,
+ *  including WebKit's confirmation Enter (isComposing false, keyCode 229). */
+export function isImeComposing(e: {
+	key?: string;
+	isComposing?: boolean;
+	keyCode?: number;
+	nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+	return Boolean(e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229 || e.nativeEvent?.keyCode === 229 || e.key === "Process");
+}
+
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */
 export const IS_MAC =
 	typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);

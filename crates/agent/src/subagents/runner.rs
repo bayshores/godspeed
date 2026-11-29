@@ -201,7 +201,10 @@ impl JobRunner {
 		match self.jobs().update_job_if(job_id, &patch, |now| now["status"] == Json::from("running")) {
 			Ok(Some(_)) => {}
 			Ok(None) => return,
-			Err(e) => eprintln!("[job {job_id}] update failed: {e}"),
+			Err(e) => {
+				eprintln!("[job {job_id}] update failed: {e}");
+				return;
+			}
 		}
 		let delivery = self.host.deliver(steer);
 		let id = job_id.to_owned();

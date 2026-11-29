@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { LessonProgress } from "@/shared/core";
+import { isImeComposing, type LessonProgress, type SpaceColor } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";
 import { rowMotion, useRowSlide } from "@/frontend/components/motion";
 import { useListMotion, type Moves } from "@/frontend/components/presence";
+import { spaceColorVar } from "@/frontend/components/space-color";
 import { UNFINISHED_SHOWN, shownRows, stepBlocks } from "./lesson-record-model";
 import { lessonHref, problemsDone } from "./overview-model";
 import { OUTCOME_BG } from "./styles";
@@ -116,18 +117,35 @@ export function FinishedRow({ lesson: l, day, actions, ...moves }: Moves & { les
 	);
 }
 
+/** A lesson's space name and colour, shown on Home where lessons span spaces. */
+export interface LessonSpace {
+	name: string | null;
+	color: SpaceColor | undefined;
+}
+
+/** A space's colour square; grey for a lesson with no space. */
+export function SpaceSquare({ color, className }: { color: SpaceColor | undefined; className?: string }) {
+	return <span aria-hidden className={cn("size-2.5 shrink-0", className)} style={{ background: color ? spaceColorVar(color) : "var(--border)" }} />;
+}
+
 /**
  * AN UNFINISHED LESSON as a row of a card: the title, then its steps as
  * blocks, or its problems when it has some (a homework, a lesson on files).
  */
-function UnfinishedRow({ lesson: l, actions, ...moves }: Moves & { lesson: LessonProgress; actions: LessonActions }) {
+function UnfinishedRow({ lesson: l, space, actions, ...moves }: Moves & { lesson: LessonProgress; space?: LessonSpace; actions: LessonActions }) {
 	const blocks = stepBlocks(l);
 	return (
 		<RowShell lesson={l} actions={actions} {...moves} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1 gap-y-2 px-3 py-2">
-			<TitleCell lesson={l} actions={actions} className="line-clamp-2" />
+			<span className="flex min-w-0 items-start gap-2.5">
+				{space && <SpaceSquare color={space.color} className="mt-[7px]" />}
+				<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+					<TitleCell lesson={l} actions={actions} className="line-clamp-2" />
+					{space?.name && <span className="truncate text-ui text-ink-2">{space.name}</span>}
+				</span>
+			</span>
 			<MoreButton lesson={l} actions={actions} className="-my-0.5" />
 			{blocks && (
-				<span className="col-span-2 flex">
+				<span className={cn("col-span-2 flex", space && "pl-[22px]")}>
 					<StepBlocks done={blocks.done} total={blocks.total} label={blocksLabel(l, blocks)} />
 				</span>
 			)}
@@ -140,7 +158,19 @@ function UnfinishedRow({ lesson: l, actions, ...moves }: Moves & { lesson: Lesso
  * of them are drawn by the card itself, over the list, and count towards how many show. `name`
  * starts the "Show all" test id.
  */
-export function LessonList({ name, lessons, actions, above = 0 }: { name: "unfinished" | "deadline"; lessons: readonly LessonProgress[]; actions: LessonActions; above?: number }) {
+export function LessonList({
+	name,
+	lessons,
+	actions,
+	above = 0,
+	spaces,
+}: {
+	name: "unfinished" | "deadline";
+	lessons: readonly LessonProgress[];
+	actions: LessonActions;
+	above?: number;
+	spaces?: ReadonlyMap<string, LessonSpace>;
+}) {
 	const [shownAll, setShownAll] = useState(false);
 	const { rows, showAll } = useMemo(() => shownRows(lessons, UNFINISHED_SHOWN, shownAll), [lessons, shownAll]);
 	// Every lesson is seen, so the rows "Show all" uncovers are simply there.
@@ -158,7 +188,7 @@ export function LessonList({ name, lessons, actions, above = 0 }: { name: "unfin
 			{listed.length > 0 && (
 				<ul ref={list} className="-mx-3 flex flex-col gap-1">
 					{listed.map(({ item, ...moves }) => (
-						<UnfinishedRow key={item.key} lesson={item.lesson} actions={actions} {...moves} />
+						<UnfinishedRow key={item.key} lesson={item.lesson} space={spaces?.get(item.key)} actions={actions} {...moves} />
 					))}
 				</ul>
 			)}
@@ -188,7 +218,7 @@ function RenameField({ title, className, onCommit, onCancel }: { title: string; 
 			onChange={(e) => setDraft(e.target.value)}
 			onBlur={() => onCommit(draft)}
 			onKeyDown={(e) => {
-				if (e.key === "Enter") e.currentTarget.blur();
+				if (e.key === "Enter" && !isImeComposing(e)) e.currentTarget.blur();
 				if (e.key === "Escape") {
 					e.stopPropagation(); // discard, not also the page's Esc chain
 					onCancel();

@@ -124,8 +124,20 @@ async fn start_lesson_starts_or_continues_a_lesson_on_files() {
 	let again = started(&app, json!({ "file_ids": ["f_test"] })).await;
 	assert_eq!((again["status"].as_str(), &again["lessonId"]), (Some("continued"), &made["lessonId"]));
 
-	assert_eq!(start(&app, json!({ "file_ids": ["f_test"], "topic": "Limits" })).await, "file_ids takes no topic and no homework: the first file names the lesson.");
-	assert_eq!(start(&app, json!({ "file_ids": ["f_test"], "deadline_id": exam, "homework": true })).await, "file_ids takes no topic and no homework: the first file names the lesson.");
+	let named = started(&app, json!({ "file_ids": ["f_key", "f_test"], "topic": "Limits" })).await;
+	assert_eq!((named["status"].as_str(), named["title"].as_str()), (Some("started"), Some("Limits")), "{named:?}");
+	let named_chat = app.stores.chats.get_chat(named["lessonId"].str_or_empty()).unwrap();
+	assert_eq!(named_chat["fileIds"], json!(["f_key", "f_test"]));
+	assert_eq!(named["note"].as_str(), Some(IN_WINDOW), "matching topic needs no extra note");
+
+	let kept_old_name = started(&app, json!({ "file_ids": ["f_test"], "topic": "Integrals" })).await;
+	assert_eq!((kept_old_name["status"].as_str(), kept_old_name["title"].as_str(), &kept_old_name["lessonId"]), (Some("continued"), Some("Practice midterm"), &made["lessonId"]));
+	assert!(kept_old_name["note"].str_or_empty().contains("topic \"Integrals\" was not used"), "{kept_old_name:?}");
+
+	assert_eq!(
+		start(&app, json!({ "file_ids": ["f_test"], "deadline_id": exam, "homework": true })).await,
+		"homework takes deadline_id alone, not file_ids. Leave homework out for a lesson on files, or leave file_ids out to work on a deadline's homework."
+	);
 	assert_eq!(start(&app, json!({ "file_ids": ["f_gone"] })).await, "No file \"f_gone\". Use read_space with files: true.");
 	assert!(start(&app, json!({ "file_ids": ["a", "b", "c", "d", "e", "f", "g", "h", "i"] })).await.contains("file_ids"), "more than 8 fails the schema");
 }

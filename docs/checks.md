@@ -56,6 +56,9 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A heading drawn with classes of its own instead of `.lh-page-title`, `.lh-card-title` or `.lh-inner-title` | `tests/repo/headings.test.ts` | `tests/repo/exceptions/own-headings.json` |
 | The counting face (`font-count`) set at a size of the type ladder | `npm run lint` | `eslint.config.mjs` |
 | A small grey label (`text-sm` in a quiet ink) | `tests/repo/small-labels.test.ts` | `tests/repo/exceptions/small-labels.json` |
+| An inline HTML tag with `lh-notch` and no `inline-block` or `block` class (WebKit clips inline text under `clip-path`) | `tests/repo/inline-notch.test.ts` | the test |
+| A text-entry `Enter` handler (JSX `onKeyDown`, bubble-phase `keydown` listener, or `*KeyDown` callback) without `isImeComposing`, or a raw `.isComposing` read | `tests/repo/ime-enter.test.ts` | the test |
+| PDF tests silently skipped in CI because pdfium is missing | `crates/pdf/src/test_support.rs` | `.github/workflows/ci.yml`, `.github/workflows/release.yml` |
 | A broken screen layout | `npm run layout` (not part of `check`) | `scripts/layout-screens.mjs` |
 | A page with two bright keys, where neither says what to do next | `npm run layout` (two main keys) | `scripts/layout-page.mjs` |
 | A list of exceptions that grew | `tests/repo/ratchet.test.ts` | `tests/repo/exceptions/` |

@@ -2,9 +2,8 @@
  *  each across every open space. Pure. */
 import type { LessonProgress, ProgressPayload, SpaceColor, TopicStatus } from "@/shared/core";
 import { workOnNextList } from "@/frontend/components/study-page/suggestions-model";
-import { stepBlocks } from "@/frontend/components/overview/lesson-record-model";
 
-/** Rows in each block. */
+/** Rows in the Work on next block. */
 const TODAY_NEXT_ROWS = 3;
 
 /** A space that has progress to read: its id and colour. */
@@ -13,29 +12,22 @@ interface SpaceRef {
 	color: SpaceColor;
 }
 
-export interface UnfinishedItem {
+interface UnfinishedItem {
 	lesson: LessonProgress;
 	/** Null for a lesson with no space. */
 	spaceId: string | null;
-	/** The space's colour; undefined with no space. */
-	color: SpaceColor | undefined;
-	/** The lesson's steps, or a homework's problems. */
-	blocks: { done: number; total: number } | null;
 }
 
-/** The newest unfinished lessons across the spaces and the lessons with no space, newest first. */
+/** All unfinished lessons across the spaces and the lessons with no space, newest first. */
 export function unfinishedAcross(spaces: readonly SpaceRef[], progress: ReadonlyMap<string, ProgressPayload>, noSpace: ProgressPayload | null): UnfinishedItem[] {
-	const sources: { spaceId: string | null; color: SpaceColor | undefined; payload: ProgressPayload }[] = spaces.flatMap((s) => {
+	const sources: { spaceId: string | null; payload: ProgressPayload }[] = spaces.flatMap((s) => {
 		const payload = progress.get(s.id);
-		return payload ? [{ spaceId: s.id, color: s.color, payload }] : [];
+		return payload ? [{ spaceId: s.id, payload }] : [];
 	});
-	if (noSpace) sources.push({ spaceId: null, color: undefined, payload: noSpace });
+	if (noSpace) sources.push({ spaceId: null, payload: noSpace });
 	return sources
-		.flatMap(({ spaceId, color, payload }) => {
-			return payload.lessons.filter((l) => l.unfinished).map((lesson) => ({ lesson, spaceId, color, blocks: stepBlocks(lesson) }));
-		})
-		.sort((a, b) => b.lesson.updatedAt.localeCompare(a.lesson.updatedAt))
-		.slice(0, TODAY_NEXT_ROWS);
+		.flatMap(({ spaceId, payload }) => payload.lessons.filter((l) => l.unfinished).map((lesson) => ({ lesson, spaceId })))
+		.sort((a, b) => b.lesson.updatedAt.localeCompare(a.lesson.updatedAt));
 }
 
 export interface TopicItem {

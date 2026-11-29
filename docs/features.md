@@ -34,7 +34,7 @@ To add a row:
 | Delete a space | Edit space | `space-delete` | | learner | |
 | Progress | Progress | `nav-progress` | | learner | `space` |
 | Lessons on Progress | Progress | `lesson-record` | Progress | learner | `chat/:id` |
-| Continue your newest unfinished lesson, large at the top of the side column, with when it was left, where it stopped and the older unfinished ones under it | Progress | `unfinished-key` | Progress, a lesson but no deadline | learner | |
+| Continue your newest unfinished lesson, large at the top of the side column (and under deadlines on Home), with when it was left, where it stopped and the older unfinished ones under it | Progress; Home | `unfinished-key` | Progress, a lesson but no deadline | learner | |
 | Confidence against results | Progress | `overview-confidence` | | learner | |
 | The deadline after the next one, on the next deadline's card | Progress | `next-deadline-next` | Progress with a homework next | learner | |
 | Most needed topic | Progress | `most-needed` | | learner | |
@@ -78,7 +78,7 @@ To add a row:
 | Cheat sheet beside a lesson | Lesson | `lesson-cheat-sheet` | Lesson with a quiz and the cheat sheet docked | learner | |
 | Write to the teacher in a lesson, in the writing row at the window's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `composer` | | learner | |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `agent-at-work` | Lesson whose first reply the teacher works on | learner | |
-| The teacher's reply, written into the lesson as it comes | Lesson | `composer` | | learner | |
+| The teacher's reply, written into the lesson as it comes (and a Start key on a never-started lesson) | Lesson | `composer` | | learner | |
 | Allow or Deny what the teacher wants to run (a command, a file change, a web page), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet | `agent-at-work` | Lesson whose first reply the teacher works on | teacher | |
 | Stuck keys, over the writing row while a question or problem waits | Lesson | `help-hint` | | learner | |
 | As printed: a problem shown as its PDF page turns into the page's own white paper, at the end of the step line | Lesson | `piece-printed` | Homework lesson with a problem's page as printed | learner | |

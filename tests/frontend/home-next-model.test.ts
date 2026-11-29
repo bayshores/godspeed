@@ -21,28 +21,19 @@ const A = { id: "a", color: 1 } as const;
 const B = { id: "b", color: 4 } as const;
 
 describe("unfinishedAcross", () => {
-	it("merges the spaces and the lessons with no space, newest first, at most three", () => {
+	it("merges the spaces and the lessons with no space, newest first, without capping at three", () => {
 		const progress = new Map([
 			["a", payload({ lessons: [lesson("a1", "2026-11-01"), lesson("a2", "2026-11-05")] })],
 			["b", payload({ lessons: [lesson("b1", "2026-11-03"), lesson("b2", "2026-11-02")] })],
 		]);
 		const out = unfinishedAcross([A, B], progress, payload({ lessons: [lesson("n1", "2026-11-04")] }));
-		assert.deepEqual(out.map((x) => x.lesson.chatId), ["a2", "n1", "b1"]);
-		assert.deepEqual(out.map((x) => x.spaceId), ["a", null, "b"]);
-		assert.deepEqual(out.map((x) => x.color), [1, undefined, 4]);
+		assert.deepEqual(out.map((x) => x.lesson.chatId), ["a2", "n1", "b1", "b2", "a1"]);
+		assert.deepEqual(out.map((x) => x.spaceId), ["a", null, "b", "b", "a"]);
 	});
 
 	it("skips finished lessons and a space whose progress has not loaded", () => {
 		const progress = new Map([["a", payload({ lessons: [lesson("done", "2026-11-05", { unfinished: undefined })] })]]);
 		assert.deepEqual(unfinishedAcross([A, B], progress, null), []);
-	});
-
-	it("gives a lesson with problems those as blocks and a study lesson its steps", () => {
-		const progress = new Map([
-			["a", payload({ lessons: [lesson("hw", "2026-11-05", { kind: "homework", deadlineId: "d1", problems: { done: 3, total: 4 } }), lesson("st", "2026-11-04")] })],
-		]);
-		const out = unfinishedAcross([A], progress, null);
-		assert.deepEqual(out.map((x) => x.blocks), [{ done: 3, total: 4 }, { done: 1, total: 3 }]);
 	});
 });
 

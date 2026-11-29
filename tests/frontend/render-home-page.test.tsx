@@ -482,41 +482,53 @@ function nextProgress(over: { lesson?: boolean; topic?: boolean } = {}): Progres
 	} as unknown as ProgressPayload;
 }
 
-describe("Home, under the deadlines: Unfinished and Work on next", () => {
+describe("Home, under the deadlines: Continue and Work on next", () => {
 	const order = (html: string, ...ids: string[]) => ids.map((id) => html.indexOf(`data-testid="${id}"`));
 
-	it("both blocks sit after the deadlines and before the spaces, one key in each head", () => {
+	it("both blocks sit after the deadlines and before the spaces, using the shared Continue card", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress()]]) });
-		const at = order(html, "today-deadlines", "today-unfinished", "today-work-on-next", "today-spaces");
+		const at = order(html, "today-deadlines", "unfinished-lessons", "today-work-on-next", "today-spaces");
 		assert.ok(at.every((i) => i >= 0));
 		assert.deepEqual(at, [...at].sort((a, b) => a - b));
-		const unfinished = section(html, "today-unfinished", "</section>");
-		assert.match(tag(unfinished, "today-unfinished-row"), /href="\/chat\/l1"/);
+		const unfinished = section(html, "unfinished-lessons", "</section>");
+		assert.match(tag(unfinished, "lesson-row"), /href="\/chat\/l1"/);
 		assert.ok(unfinished.includes("Pointers and arrays") && unfinished.includes("2 of 3") && unfinished.includes("Continue"));
+		assert.ok(section(unfinished, "unfinished-left", "</p>").includes("Linear Algebra"), "space name joins the left line");
+		assert.match(tag(unfinished, "unfinished-key"), /href="\/chat\/l1"/);
+		assert.ok(tag(unfinished, "unfinished-key").includes("lh-btn-main"), "bright when there is no top deadline card");
+		assert.ok(unfinished.includes('data-testid="lesson-row-menu"'), "More menu available on Home");
 		const work = section(html, "today-work-on-next", "</section>");
 		assert.ok(work.includes("Master Theorem") && work.includes("weak") && work.includes("Study"));
-		assert.match(tag(unfinished, "today-unfinished-key"), /href="\/chat\/l1"/);
-		assert.ok(unfinished.indexOf("today-unfinished-key") < unfinished.indexOf("today-unfinished-row"), "the key is in the head, above the rows");
 		assert.equal(count(work, 'data-testid="today-topic-key"'), 1);
 		assert.ok(work.indexOf("today-topic-key") < work.indexOf("today-topic-row"));
 	});
 
+	it("with a top deadline card: Continue is plain (one bright key on Home) and drops the lesson the top card already continues", () => {
+		const dp = new Map([["q2", { id: "q2", kind: "quiz", name: "Quiz 2", date: "2026-10-30", topics: [], continueStudy: { chatId: "l1", title: "Pointers and arrays", inTopic: null, stop: null } } as unknown as DeadlineProgress]]);
+		const html = page({ lists: homeLists(LA_OPEN, [], NOW), deadlineProgress: dp, spacesProgress: new Map([["spc_la", nextProgress()]]) });
+		assert.ok(!html.includes('data-testid="unfinished-lessons"'), "the lesson already on the top card is not listed again");
+
+		const other = new Map([["q2", { id: "q2", kind: "quiz", name: "Quiz 2", date: "2026-10-30", topics: [] } as unknown as DeadlineProgress]]);
+		const both = page({ lists: homeLists(LA_OPEN, [], NOW), deadlineProgress: other, spacesProgress: new Map([["spc_la", nextProgress()]]) });
+		assert.equal(count(both, "lh-btn-main"), 1, "only the top card carries the bright key");
+		assert.ok(!tag(section(both, "unfinished-lessons", "</section>"), "unfinished-key").includes("lh-btn-main"));
+	});
+
 	it("one block alone", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress({ topic: false })]]) });
-		assert.ok(html.includes('data-testid="today-unfinished"'));
+		assert.ok(html.includes('data-testid="unfinished-lessons"'));
 		assert.ok(!html.includes('data-testid="today-work-on-next"'));
 		const topics = page({ spacesProgress: new Map([["spc_la", nextProgress({ lesson: false })]]) });
 		assert.ok(topics.includes('data-testid="today-work-on-next"'));
-		assert.ok(!topics.includes('data-testid="today-unfinished"'));
+		assert.ok(!topics.includes('data-testid="unfinished-lessons"'));
 	});
 
 	it("neither block with nothing unfinished and nothing to work on", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress({ lesson: false, topic: false })]]) });
-		assert.ok(!html.includes("today-unfinished") && !html.includes("today-work-on-next"));
+		assert.ok(!html.includes("unfinished-lessons") && !html.includes("today-work-on-next"));
 	});
 
-	it("a lesson row opens its space; a topic row starts a lesson on that topic in its space", async () => {
-		const opened: string[] = [];
+	it("a topic row starts a lesson on that topic in its space", async () => {
 		const started: string[][] = [];
 		const el = await mount(
 			<MemoryRouter initialEntries={["/"]}>
@@ -540,15 +552,14 @@ describe("Home, under the deadlines: Unfinished and Work on next", () => {
 					onRetry={() => {}}
 					onAddSpace={() => {}}
 					onAddDeadline={() => {}}
-					onOpenSpace={(id) => opened.push(id)}
+					onOpenSpace={() => {}}
 					onStudyTopic={(spaceId, topicId) => started.push([spaceId, topicId])}
 					onStudyTyped={() => {}}
 				/>
 			</MemoryRouter>,
 		);
-		await act(async () => el.querySelector<HTMLElement>('[data-testid="today-unfinished-row"]')!.click());
+		assert.equal(el.querySelector<HTMLAnchorElement>('[data-testid="unfinished-key"]')?.getAttribute("href"), "/chat/l1");
 		await act(async () => el.querySelector<HTMLElement>('[data-testid="today-topic-row"]')!.click());
-		assert.deepEqual(opened, ["spc_la"]);
 		assert.deepEqual(started, [["spc_la", "t1"]]);
 	});
 });
@@ -601,13 +612,13 @@ describe("Home, as a whole page", () => {
 		assert.match(section(html, "today-empty", "</p>"), /None yet\. A space holds one subject&#x27;s files, deadlines and lessons\./);
 		assert.ok(tag(html, "today-add-space").includes("lh-btn-main"));
 		assert.ok(html.includes('data-testid="home-study-input"'), "a topic can be typed before the first space");
-		for (const id of ["today-studied", "today-spaces", "home-add-deadline", "home-study-space", "today-unfinished"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+		for (const id of ["today-studied", "today-spaces", "home-add-deadline", "home-study-space", "unfinished-lessons"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
 	});
 
 	it("no spaces, with a lesson left unfinished: it shows under the spaces card", () => {
 		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress() });
-		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf('data-testid="today-unfinished"'));
-		assert.ok(section(html, "today-unfinished", "</ul>").includes("Pointers and arrays"));
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf('data-testid="unfinished-lessons"'));
+		assert.ok(section(html, "unfinished-lessons", "</section>").includes("Pointers and arrays"));
 		assert.ok(!html.includes('data-testid="today-work-on-next"'), "a topic to work on needs a space");
 	});
 
@@ -623,7 +634,7 @@ describe("Home, as a whole page", () => {
 		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf("Couldn&#x27;t load your lessons."));
 		const kept = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress(), noSpaceError: "HTTP 500" });
 		assert.ok(!kept.includes("Couldn&#x27;t load"), "the lessons read before still show");
-		assert.ok(kept.includes('data-testid="today-unfinished"'));
+		assert.ok(kept.includes('data-testid="unfinished-lessons"'));
 	});
 
 	it("spaces but no deadlines: no card and no week, the sentence, the spaces and Add a deadline", () => {

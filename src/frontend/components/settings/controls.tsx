@@ -8,6 +8,7 @@
  */
 
 import { useRef, useState, type ReactNode } from "react";
+import { isImeComposing } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";
 
 /** A section block: the page's tab names the section, so the block is
@@ -175,7 +176,7 @@ export function CommitInput({
 				if (next !== value) onCommit(next);
 			}}
 			onKeyDown={(e) => {
-				if (e.key === "Enter") e.currentTarget.blur();
+				if (e.key === "Enter" && !isImeComposing(e)) e.currentTarget.blur();
 				if (e.key === "Escape" && editing) {
 					// An edit only cancels: the dialog skips a prevented Escape.
 					e.preventDefault();

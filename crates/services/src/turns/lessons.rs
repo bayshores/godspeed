@@ -45,7 +45,7 @@ pub enum LessonStart {
 	/// One topic of the space's path, by id.
 	PathTopic(String),
 	/// Files of the space, the first one first (`files_lesson` decides when one starts).
-	Files(Vec<String>),
+	Files { file_ids: Vec<String>, title: Option<String> },
 }
 
 impl LessonStart {
@@ -124,7 +124,7 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 	};
 	let space_id = cls.as_ref().and_then(|c| c["id"].as_str());
 	let file_ids = match &input.start {
-		LessonStart::Files(ids) => ids.as_slice(),
+		LessonStart::Files { file_ids, .. } => file_ids.as_slice(),
 		_ => &[],
 	};
 	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Study.name()), space_id, deadline_id, file_ids)?;
@@ -231,7 +231,7 @@ fn start_of(app: &Arc<App>, scope: Option<&str>, start: &LessonStart) -> Result<
 			Ok(Start { title: study_title(&topics), picks: study.picks, topics, nearest: Vec::new(), note: Some(study.note) })
 		}
 		LessonStart::Typed { title, picks, nearest } => Ok(typed(app, scope, gs_base::text::trim(title), picks.iter().take(MAX_STUDY_FACTS).cloned().collect(), nearest.clone())?),
-		LessonStart::Files(file_ids) => {
+		LessonStart::Files { file_ids, title } => {
 			let space = scope.and_then(|id| app.stores.spaces.get_space(id));
 			let file = |id: &String| space.as_ref().and_then(|s| s["files"].items().iter().find(|f| f["id"].as_str() == Some(id.as_str())));
 			let files = file_ids.iter().map(file).collect::<Option<Vec<&Json>>>().unwrap_or_default();
@@ -250,7 +250,8 @@ fn start_of(app: &Arc<App>, scope: Option<&str>, start: &LessonStart) -> Result<
 				})
 				.collect();
 			let note = files_context_text(&named, problems_of(space, ListOwner::File(first["id"].str_or_empty())));
-			Ok(Start { title: display_name(first["name"].str_or_empty()), picks: Vec::new(), topics: Vec::new(), nearest: Vec::new(), note: Some(note) })
+			let title = title.as_deref().map(gs_base::text::trim).filter(|t| !t.is_empty()).map(str::to_owned).unwrap_or_else(|| display_name(first["name"].str_or_empty()));
+			Ok(Start { title, picks: Vec::new(), topics: Vec::new(), nearest: Vec::new(), note: Some(note) })
 		}
 	})
 }

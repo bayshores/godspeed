@@ -35,7 +35,7 @@ use parking_lot::Mutex;
 
 use super::attachments::{AttachmentError, store_attachments};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
-use super::dismissal_park::apply_parked_dismissal;
+use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
@@ -209,10 +209,9 @@ struct Unstarted<'a> {
 impl Drop for Unstarted<'_> {
 	fn drop(&mut self) {
 		let (app, chat_id) = (self.app, self.chat_id);
-		if let Err(park) = apply_parked_dismissal(app, chat_id) {
-			eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
-		}
+		log_parked_dismissal(app, chat_id);
 		end_turn(app, chat_id);
+		log_parked_dismissal(app, chat_id);
 		unregister_live_agent(app, chat_id);
 	}
 }
@@ -490,6 +489,7 @@ impl Settle {
 			crate::vault::queue_lesson(app, chat_id);
 		}
 		end_turn(app, chat_id);
+		apply_parked_dismissal(app, chat_id)?;
 		unregister_turn(app, chat_id);
 		unregister_live_agent(app, chat_id);
 		settle_steers(app, chat_id, &stamped, false, turn.as_ref());
@@ -502,12 +502,11 @@ impl Settle {
 	fn failed(&self, err: &SettleError, reported: Option<&str>) {
 		let Some(app) = self.app.upgrade() else { return };
 		let chat_id = self.chat_id.as_str();
-		if let Err(park) = apply_parked_dismissal(&app, chat_id) {
-			eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
-		}
+		log_parked_dismissal(&app, chat_id);
 		remember_turn_failure(&app, chat_id, reported.map_or_else(|| settlement_error_text(err), str::to_owned).as_str());
 		settle_session(&app, chat_id, &self.session, None, None, false);
 		end_turn(&app, chat_id);
+		log_parked_dismissal(&app, chat_id);
 		unregister_turn(&app, chat_id);
 		unregister_live_agent(&app, chat_id);
 		// The save may have landed before later bookkeeping failed: reconcile against what is on disk.

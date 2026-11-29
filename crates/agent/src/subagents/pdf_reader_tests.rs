@@ -226,7 +226,7 @@ async fn save_page_refuses_what_it_cannot_keep() {
 		calls(&[
 			save(json!(count + 1), "Text."),
 			save(json!(0), "Text."),
-			save(json!(1.5), "Text."),
+			save(json!("abc"), "Text."),
 			save(json!(1), "  "),
 			save(json!(1), &"x".repeat(6001)),
 			save(json!(1), "$\u{c}rac{a}{b}$"),
@@ -251,7 +251,7 @@ async fn save_page_refuses_what_it_cannot_keep() {
 	let texts = &result_texts(&agent)[1..];
 	assert_eq!(texts[0], format!("ERROR: page must be a whole number from 1 to {count}."));
 	for text in &texts[1..3] {
-		assert!(text.starts_with("Validation failed for tool \"save_page\""), "the schema refuses page 0 and 1.5: {text}");
+		assert!(text.starts_with("Validation failed for tool \"save_page\""), "the schema refuses page 0 and non-numbers: {text}");
 	}
 	assert_eq!(texts[3], "ERROR: markdown is empty.");
 	assert_eq!(texts[4], "ERROR: markdown is 6001 characters long; the most is 6000.");

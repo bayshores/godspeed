@@ -1106,10 +1106,13 @@ describe("the reading pane", () => {
 		}
 	});
 
-	it("an empty lesson says it is new, with no promise of a probe", () => {
-		const out = pane({ busy: false, status: "ready" });
+	it("an unstarted lesson says it is new, with no promise of a probe, and hides Try asking while Start stands", () => {
+		const out = pane({ busy: false, status: "ready", blank: true });
 		assert.match(out, />New lesson</);
 		assert.doesNotMatch(out, /see what you already know/);
+		const startTurn = html({ shown: { next: { line: null, key: { label: "Start", action: "start" } }, dim: false } });
+		assert.match(startTurn, /data-testid="next-problem-button" data-action="start"[^>]*>Start</);
+		assert.doesNotMatch(startTurn, /Try asking|data-testid="lesson-idea"/);
 	});
 
 	it("is as tall as its text: no scroller and no fade of its own, the page scrolls instead", () => {

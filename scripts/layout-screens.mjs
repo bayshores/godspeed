@@ -815,7 +815,7 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Home with no deadline", before: `${roundEnded}\n${dropDeadlines}`, url: "/", ready: "[data-testid=today-empty]" },
 	{ name: "Home on a busy day", before: busyDay, url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", shows: "[data-testid=week-later]" },
 	{ name: "Home, the week unfolded", url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", setup: `document.querySelector("[data-testid=week-more]").click()`, shows: "[data-testid=week-rest][data-state=open]" },
-	{ name: "Deadlines while the top bar asks about a late one", before: lateHomework, url: "/space/deadlines", ready: "[data-testid=overdue-notice] [data-testid=overdue-notice-done]", setup: noticesOut, shows: "[data-testid=overdue-notice]:not([hidden])" },
+	{ name: "Deadlines while the top bar asks about a late one", before: lateHomework, url: "/space/deadlines", ready: "[data-testid=overdue-notice] [data-testid=overdue-notice-done]", setup: noticesOut, shows: "[data-testid=overdue-notice]:not([hidden]) [data-testid=overdue-notice-list]" },
 	{
 		name: "Progress with a path, all shown",
 		before: setGeneral(`activeSpace: "{pathSpace}"`),
@@ -841,6 +841,13 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	// With a lesson the new space is no longer empty: the deadline's place holds the two ways it still lacks.
 	// That lesson is unfinished and the only one, so the Continue card tops the column with no rows under it.
 	{ name: "Progress, a lesson but no deadline", before: lessonInNewSpace, url: "/space", ready: "[data-testid=next-deadline-none] [data-testid=space-start-path]", shows: "[data-testid=unfinished-lessons]:not(:has(li)) [data-testid=unfinished-key]" },
+	{
+		name: "Lesson, never started",
+		url: "/space",
+		ready: "[data-testid=unfinished-lessons] [data-testid=unfinished-key]",
+		setup: `document.querySelector("[data-testid=unfinished-lessons] [data-testid=unfinished-key]").click()`,
+		shows: "[data-testid=next-problem-button][data-action=start]",
+	},
 	{ name: "Files while the top bar asks about a missing deadline", before: gapSpace, url: "/space/files", ready: "[data-testid=gap-notice] [data-testid=gap-notice-update]", setup: gapCardOut, shows: "[data-testid=gap-notice]:not([hidden])" },
 	// Last of the app's own pages: no later screen needs an open space.
 	{ name: "Home with no space", before: noOpenSpace, url: "/", ready: "[data-testid=today-add-space]", shows: "[data-testid=home-study-input]" },

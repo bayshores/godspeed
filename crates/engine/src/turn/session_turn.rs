@@ -313,7 +313,15 @@ impl SessionTurn {
 	async fn native_turn(self: &Arc<Self>, session: &Arc<Session>, input: &[Part]) -> End {
 		self.state.lock().native = true;
 		let end = match session.send(input).await {
-			Ok(()) => self.drain(session).await,
+			Ok(()) => {
+				// Stop may have arrived before the runtime had a turn id to interrupt.
+				if self.abort.is_aborted()
+					&& let Err(err) = session.interrupt().await
+				{
+					eprintln!("[lesson turn] the agent could not be stopped: {err}");
+				}
+				self.drain(session).await
+			}
 			Err(err) => End::Failed(err),
 		};
 		self.state.lock().native = false;

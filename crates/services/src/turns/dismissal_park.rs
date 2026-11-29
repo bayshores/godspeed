@@ -21,18 +21,28 @@ fn take_parked_dismissal(app: &App, chat_id: &str) -> Option<DismissInput> {
 /// Applies the parked discard, if any, the way the dismiss route would have written it.
 /// "record-changed" goes out only when something was written.
 pub(crate) fn apply_parked_dismissal(app: &App, chat_id: &str) -> Result<(), String> {
-	let Some(input) = take_parked_dismissal(app, chat_id) else { return Ok(()) };
-	{
+	let wrote = {
 		let _guard = app.locks.lock(LockKey::Chat(chat_id));
+		let Some(input) = take_parked_dismissal(app, chat_id) else { return Ok(()) };
 		let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(()) };
 		// A refusal means the discarded problem never materialized: drop the park.
 		let Ok(appends) = dismiss_appends(&record, &input) else { return Ok(()) };
 		let mut messages: Vec<Json> = record["messages"].as_arr().cloned().unwrap_or_default();
 		messages.extend(appends);
 		app.stores.chats.save_messages(chat_id, &messages)?;
+		true
+	};
+	if wrote {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	}
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(())
+}
+
+/// Applies any parked discard, logging an error instead of returning it (for drop/error paths).
+pub(crate) fn log_parked_dismissal(app: &App, chat_id: &str) {
+	if let Err(park) = apply_parked_dismissal(app, chat_id) {
+		eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
+	}
 }
 
 #[cfg(test)]
@@ -70,5 +80,23 @@ mod tests {
 		assert_eq!(messages.len(), 3, "the last park wins");
 		assert_eq!(messages[2]["customType"], json!("problem-dismissed"));
 		assert_eq!(events.try_recv().unwrap().kind, EventKind::RecordChanged);
+	}
+
+	#[test]
+	fn apply_waits_for_the_chat_lock_before_taking_a_park() {
+		let root = scratch_dir("park-lock");
+		let app = test_app(&root);
+		let id = app.stores.chats.create_chat("t", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let held = app.locks.lock(LockKey::Chat(&id));
+		let (applying, chat_id) = (app.clone(), id.clone());
+		let worker = std::thread::spawn(move || apply_parked_dismissal(&applying, &chat_id));
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		app.stores.chats.save_messages(&id, &problem_call("call_1")).unwrap();
+		park_dismissal(&app, &id, discard("call_1"));
+		drop(held);
+		worker.join().unwrap().unwrap();
+		let messages = app.stores.chats.get_chat(&id).unwrap()["messages"].as_arr().unwrap().clone();
+		assert_eq!(messages.len(), 3, "a park filed while the chat lock was held still lands");
+		assert_eq!(messages[2]["customType"], json!("problem-dismissed"));
 	}
 }

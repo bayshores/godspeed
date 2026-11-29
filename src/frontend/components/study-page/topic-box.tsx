@@ -1,12 +1,19 @@
 import type { RefObject } from "react";
+import { isImeComposing } from "@/shared/core";
 import { AttachButton, AttachmentTray, attachmentInputProps, type AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { TYPED_START } from "@/frontend/components/study-page/use-lesson-start";
 import { Key } from "@/frontend/components/ui/key";
 
 /** Enter starts the lesson; Shift+Enter is a new line, and an IME
  *  composition's Enter only confirms the text. */
-export function isStartKey(e: { key: string; shiftKey: boolean; isComposing?: boolean }): boolean {
-	return e.key === "Enter" && !e.shiftKey && !e.isComposing;
+export function isStartKey(e: {
+	key: string;
+	shiftKey: boolean;
+	isComposing?: boolean;
+	keyCode?: number;
+	nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+	return e.key === "Enter" && !e.shiftKey && !isImeComposing(e);
 }
 
 /**
@@ -61,7 +68,7 @@ export function TopicBox({
 				value={text}
 				onChange={(e) => onText(e.target.value)}
 				onKeyDown={(e) => {
-					if (isStartKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing })) {
+					if (isStartKey(e)) {
 						e.preventDefault();
 						if (!empty) onStart();
 					}

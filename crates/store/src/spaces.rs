@@ -272,7 +272,8 @@ impl SpaceStore {
 
 	/// Every space (closed ones included), most recently updated first.
 	pub fn list_spaces(&self) -> Vec<Json> {
-		self.list_space_records().iter().map(summarize).collect()
+		let now = clock::now_ms();
+		self.list_space_records().iter().map(|r| summarize(r, now)).collect()
 	}
 
 	/// Merges a patch (`name`, `description`, `closed`, `rules`, `linkedFolder`, `signature`,

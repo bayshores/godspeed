@@ -34,7 +34,14 @@ fn started(done: ToolOutcome) -> Json {
 		ToolOutcome::Err(error) => return failure(&error),
 	};
 	let continued = value["status"].as_str() == Some("continued");
-	let note = if continued { format!("{IN_WINDOW} The learner continues where they left off.") } else { IN_WINDOW.to_owned() };
+	let mut parts = vec![IN_WINDOW];
+	if continued {
+		parts.push("The learner continues where they left off.");
+	}
+	if let Some(extra) = value["note"].as_str() {
+		parts.push(extra);
+	}
+	let note = parts.join(" ");
 	let mut answer = value.clone();
 	if let Some(fields) = answer.as_obj_mut() {
 		fields.insert("note", note);

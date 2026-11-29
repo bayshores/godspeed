@@ -12,7 +12,7 @@ import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirro
 import { autocompletion, closeCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import katex from "katex";
 import type { MathfieldElement } from "mathlive";
-import { formatBeforeBreak, hasSlots, isMathBreak, mathSpans, suggestMath, symbolSwap } from "@/shared/core";
+import { formatBeforeBreak, hasSlots, isImeComposing, isMathBreak, mathSpans, suggestMath, symbolSwap } from "@/shared/core";
 import { calculator, fieldCalculator } from "./math-box-calculator";
 
 /** The math piece being edited, by its range in the document. */
@@ -132,7 +132,7 @@ class EditWidget extends WidgetType {
 			field.addEventListener(
 				"keydown",
 				(e) => {
-					if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+					if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !isImeComposing(e))) {
 						e.preventDefault();
 						finish("after");
 						if (e.key === "Enter") this.onEnter();

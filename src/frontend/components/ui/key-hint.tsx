@@ -2,7 +2,7 @@ import { ariaKeyShortcuts, bindingForAction, IS_MAC, keyHintText, type KeyAction
 
 /** A key of the keyboard as the app draws it. It follows the text colour around it, so it reads on
  *  the dark top bar and on light keys alike. */
-export const KEYCAP = "lh-notch bg-[color-mix(in_srgb,currentColor_14%,transparent)] px-[5px] font-[inherit] text-sm leading-ui";
+export const KEYCAP = "inline-block lh-notch bg-[color-mix(in_srgb,currentColor_14%,transparent)] px-[5px] font-[inherit] text-sm leading-ui";
 
 /** The key of a button's action, drawn inside the button after its label. */
 export function KeyHint({ action }: { action: KeyAction }) {

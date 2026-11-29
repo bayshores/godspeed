@@ -8,7 +8,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::future::Future;
+use std::sync::Arc;
 
 use gs_engine::turn::abort::Abort;
 use parking_lot::Mutex;
@@ -62,23 +62,49 @@ impl fmt::Display for QueuedAbort {
 	}
 }
 
-/// Runs `critical` under one permit of the pool. `signal` kills a queued ticket: it marks itself
-/// dead and answers `QueuedAbort`; the handoff skips it.
-pub async fn with_bg_llm_slot<T, F, Fut>(slots: &BgLlmSlots, priority: Priority, signal: Option<&Abort>, critical: F) -> Result<T, QueuedAbort>
-where
-	F: FnOnce() -> Fut,
-	Fut: Future<Output = T>,
-{
-	let permit = take_permit(slots, priority, signal).await?;
-	let value = critical().await;
-	drop(permit);
-	Ok(value)
+/// Acquires one permit from the pool. `signal` kills a queued ticket: it marks itself dead and
+/// answers `QueuedAbort`; the handoff skips it.
+pub async fn acquire_bg_llm_slot(slots: &Arc<BgLlmSlots>, priority: Priority, signal: Option<&Abort>) -> Result<BgLlmPermit, QueuedAbort> {
+	let (id, mut granted) = {
+		let mut s = slots.0.lock();
+		if s.active < PERMIT_COUNT {
+			s.active += 1;
+			return Ok(BgLlmPermit(slots.clone()));
+		}
+		let (resolve, granted) = oneshot::channel();
+		s.next_ticket += 1;
+		let id = s.next_ticket;
+		s.queue(priority).push_back(Ticket { id, resolve, dead: false });
+		(id, granted)
+	};
+	let waiting = Waiting { slots, id };
+	let aborted = async {
+		match signal {
+			Some(signal) => signal.aborted().await,
+			None => std::future::pending().await,
+		}
+	};
+	tokio::select! {
+		biased;
+		got = &mut granted => {
+			drop(waiting);
+			got.map(|()| BgLlmPermit(slots.clone())).map_err(|_| QueuedAbort)
+		}
+		() = aborted => {
+			// Dead first, then a permit that arrived before that is still ours to use or pass on.
+			drop(waiting);
+			match granted.try_recv() {
+				Ok(()) => Ok(BgLlmPermit(slots.clone())),
+				Err(_) => Err(QueuedAbort),
+			}
+		}
+	}
 }
 
-/// Gives the permit back when the critical section ends, also when its future is dropped.
-struct Permit<'a>(&'a BgLlmSlots);
+/// Gives the permit back when dropped (including when its future is dropped or paused on approval).
+pub struct BgLlmPermit(Arc<BgLlmSlots>);
 
-impl Drop for Permit<'_> {
+impl Drop for BgLlmPermit {
 	fn drop(&mut self) {
 		let mut s = self.0.0.lock();
 		// Handoff: a waiting ticket inherits the permit (active stays); dead tickets are skipped,
@@ -108,51 +134,23 @@ impl Drop for Waiting<'_> {
 	}
 }
 
-async fn take_permit<'a>(slots: &'a BgLlmSlots, priority: Priority, signal: Option<&Abort>) -> Result<Permit<'a>, QueuedAbort> {
-	let (id, mut granted) = {
-		let mut s = slots.0.lock();
-		if s.active < PERMIT_COUNT {
-			s.active += 1;
-			return Ok(Permit(slots));
-		}
-		let (resolve, granted) = oneshot::channel();
-		s.next_ticket += 1;
-		let id = s.next_ticket;
-		s.queue(priority).push_back(Ticket { id, resolve, dead: false });
-		(id, granted)
-	};
-	let waiting = Waiting { slots, id };
-	let aborted = async {
-		match signal {
-			Some(signal) => signal.aborted().await,
-			None => std::future::pending().await,
-		}
-	};
-	tokio::select! {
-		biased;
-		got = &mut granted => {
-			drop(waiting);
-			got.map(|()| Permit(slots)).map_err(|_| QueuedAbort)
-		}
-		() = aborted => {
-			// Dead first, then a permit that arrived before that is still ours to use or pass on.
-			drop(waiting);
-			match granted.try_recv() {
-				Ok(()) => Ok(Permit(slots)),
-				Err(_) => Err(QueuedAbort),
-			}
-		}
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
+	use std::future::Future;
 	use std::sync::atomic::{AtomicUsize, Ordering};
 
 	use tokio::sync::Notify;
 
 	use super::*;
+
+	async fn with_bg_llm_slot<T, F, Fut>(slots: &Arc<BgLlmSlots>, priority: Priority, signal: Option<&Abort>, critical: F) -> Result<T, QueuedAbort>
+	where
+		F: FnOnce() -> Fut,
+		Fut: Future<Output = T>,
+	{
+		let _permit = acquire_bg_llm_slot(slots, priority, signal).await?;
+		Ok(critical().await)
+	}
 
 	fn active(slots: &BgLlmSlots) -> usize {
 		slots.0.lock().active
@@ -264,7 +262,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn an_already_aborted_signal_still_takes_a_free_permit() {
-		let slots = BgLlmSlots::default();
+		let slots = Arc::new(BgLlmSlots::default());
 		let abort = Abort::new();
 		abort.abort();
 		assert_eq!(with_bg_llm_slot(&slots, Priority::Own, Some(&abort), || async { 7 }).await, Ok(7));

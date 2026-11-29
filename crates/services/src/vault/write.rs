@@ -365,6 +365,8 @@ fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &
 			unique_name(&safe_entry_name(&data.space), &mut taken)
 		}
 	};
+	// Include real filenames on disk so unindexed notes (past the index cap or unreadable) are never overwritten.
+	taken_files.extend(std::fs::read_dir(vault.join(&folder)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()));
 	let file = unique_name(&note_file::file_name(&data.title), &mut taken_files);
 	let rel = format!("{folder}/{file}");
 	let built = note_file::build(&topic.id, data);
@@ -661,5 +663,17 @@ mod tests {
 		assert_eq!(io_failure(&io::Error::from_raw_os_error(28)), "The disk is full, so the note was not written.");
 		assert!(io_failure(&io::Error::from_raw_os_error(30)).contains("read-only"));
 		assert!(io_failure(&io::Error::from(io::ErrorKind::InvalidData)).starts_with("The note could not be written"));
+	}
+
+	#[test]
+	fn a_new_note_does_not_overwrite_an_unindexed_file_on_disk() {
+		let fx = Fixture::new(&[("t1", "Binary search"), ("t2", "Sorting")]);
+		// First write establishes the space's vault folder ("CSE 21").
+		write_vault_note(&fx.app, &fx.request("t2", json!({ "text": "Sort it." }))).unwrap();
+		// Drop an unreadable (invalid UTF-8) file with the exact target name so the index skips it.
+		gs_base::fsx::write_atomic(&fx.vault.join("CSE 21/Binary search.md"), &[0xff, 0xfe, 0xfd], None).unwrap();
+		let answer = write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "Halve it." }))).unwrap();
+		assert_eq!(answer["path"].as_str(), Some("CSE 21/Binary search (2).md"), "{answer:?}");
+		assert_eq!(std::fs::read(fx.vault.join("CSE 21/Binary search.md")).unwrap(), vec![0xff, 0xfe, 0xfd], "existing file is untouched");
 	}
 }

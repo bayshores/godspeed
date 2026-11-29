@@ -23,6 +23,7 @@ import { actionForBinding, bindingForAction, bindingKeys, eventBinding, isTyping
 import { showFocusRingAfterTab, trapTabInDialog } from "@/frontend/components/focus-hygiene";
 import { usePresence } from "@/frontend/components/presence";
 import { useSpaces } from "@/frontend/components/space-context";
+import { ASK_PAGE, ASK_RESUME_STATE, isAskPage } from "@/frontend/components/teacher/ask-place";
 import { followMoves } from "@/frontend/components/teacher/follow";
 import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
 import { KEYCAP } from "@/frontend/components/ui/key-hint";
@@ -118,7 +119,8 @@ export function KeyboardShortcuts() {
 					// With a space, the same switch Follow makes for a change's space.
 					const moves = followMoves({ page, spaceId: space === "none" ? null : (space ?? active) }, { path: location.pathname, activeSpace: active, lessonDraft: false, asked: true });
 					if (moves.switchSpace) setActive(moves.switchSpace.to);
-					navigateRef.current(page);
+					const resume = page === ASK_PAGE && !isAskPage(location.pathname);
+					navigateRef.current(page, resume ? { state: ASK_RESUME_STATE } : undefined);
 				} else run(item as KeyAction);
 			}),
 		[run],

@@ -27,13 +27,19 @@ export function escAbortTarget(s: {
 	return null;
 }
 
+/** No real conversation yet (no user or assistant message): a lesson
+ *  started in a space carries hidden context markers before any turn. */
+export function unstarted(messages: readonly { role: string }[]): boolean {
+	return !messages.some((m) => m.role === "user" || m.role === "assistant");
+}
+
 /** Does the ?prompt topic still owe its first send? "No real conversation
  *  yet" (no user/assistant message) — not emptiness: a session started
  *  with map picks carries a context MARKER as message[0], and that
  *  scaffolding must never swallow the first send. */
 export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined): boolean {
 	if (!prompt) return false;
-	return !messages.some((m) => m.role === "user" || m.role === "assistant");
+	return unstarted(messages);
 }
 
 /** A wake-pipeline steer: a user-role delivery whose metadata marks a

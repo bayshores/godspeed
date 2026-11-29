@@ -34,6 +34,11 @@ let draftSeq = 0;
  *  keeps them. Never stored on disk (they can be large); a reload drops them. */
 const waitingFiles = new Map<string, DraftFile[]>();
 
+/** Whether a keyed box currently holds any waiting files. */
+export function hasWaitingFiles(key: string): boolean {
+	return (waitingFiles.get(key)?.length ?? 0) > 0;
+}
+
 /** `key` names the box (a lesson's writing box), so its files outlive
  *  the box's component. Without one they live and go with it. */
 export function useAttachmentDraft(key?: string): AttachmentDraft {

@@ -6,7 +6,7 @@
  */
 
 import { useState } from "react";
-import { RULE_MAX_CHARS, RULES_MAX, oneLine } from "@/shared/core";
+import { RULE_MAX_CHARS, RULES_MAX, isImeComposing, oneLine } from "@/shared/core";
 import { chip } from "@/frontend/components/ui/chip";
 import { FIELD } from "@/frontend/components/ui/field";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
@@ -52,7 +52,7 @@ export function RuleChips({
 					onChange={(e) => setDraft(e.target.value)}
 					onBlur={commit}
 					onKeyDown={(e) => {
-						if (e.key === "Enter") commit();
+						if (e.key === "Enter" && !isImeComposing(e)) commit();
 						// The dialog behind closes on Escape; with text typed this one only clears it.
 						if (e.key === "Escape" && draft !== "") {
 							e.stopPropagation();

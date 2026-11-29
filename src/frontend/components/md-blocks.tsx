@@ -181,9 +181,10 @@ function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	const { children, className, node, ...rest } = props;
 
 	// Inline code: no data-block (the pre handler stamps block fences only).
+	// Styled in globals.css without clip-path so WebKit always paints inline boxes.
 	if (!("data-block" in props)) {
 		return (
-			<code className={cn("lh-notch bg-tone px-1.5 py-0.5 font-mono text-[0.9em]", className)} data-streamdown="inline-code" {...rest}>
+			<code className={cn("px-1.5 py-0.5 font-mono text-[0.9em]", className)} data-streamdown="inline-code" {...rest}>
 				{children}
 			</code>
 		);
