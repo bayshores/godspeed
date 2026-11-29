@@ -57,6 +57,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | The counting face (`font-count`) set at a size of the type ladder | `npm run lint` | `eslint.config.mjs` |
 | A small grey label (`text-sm` in a quiet ink) | `tests/repo/small-labels.test.ts` | `tests/repo/exceptions/small-labels.json` |
 | A broken screen layout | `npm run layout` (not part of `check`) | `scripts/layout-screens.mjs` |
+| A page with two bright keys, where neither says what to do next | `npm run layout` (two main keys) | `scripts/layout-page.mjs` |
 | A list of exceptions that grew | `tests/repo/ratchet.test.ts` | `tests/repo/exceptions/` |
 
 ## Exceptions

@@ -122,7 +122,7 @@ Routes:
 | `/ask`, `/ask/:id` | Ask: a new chat with the teacher, or one of its chats |
 | `/settings` | Settings |
 | `/graph` | Graph |
-| `/space` | Progress: what to do (next deadline, unfinished lessons, path, Most needed) in a side column, and the teacher's note, the finished lessons, the facts and the confidence chart in the wide one |
+| `/space` | Progress: what to do (the Continue card with the unfinished lessons, the next deadline, path, Most needed) in a side column, and the teacher's note, the finished lessons, the facts and the confidence chart in the wide one |
 | `/space/files`, `/space/deadlines` | The space's tabs |
 | `/space/plugin/:id` | A plugin's own tab in a space |
 | `/space/deadline/:id` | A deadline |

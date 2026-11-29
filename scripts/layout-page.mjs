@@ -46,6 +46,8 @@
  *   opened cut or faded away.
  * - broken picture: an image the page shows did not load (a file the server does not hand out
  *   as a picture, or a wrong address).
+ * - two main keys: a page (.lh-page) shows more than one bright key (.lh-btn-main) that can be
+ *   pressed.
  *
  * Each finding has a `key` naming its elements, the same from one read to the next while its
  * words (a clock) may change.
@@ -1036,6 +1038,12 @@ function keyChecks() {
 		if (!shown(title) || title.closest(OUTSIDE_PAGE)) continue;
 		const cut = [title, ...title.querySelectorAll("*")].find((el) => getComputedStyle(el).textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1);
 		if (cut) found.push(finding("cut title", [title], `${label(title)} is cut with "..."; a title wraps`));
+	}
+	// The bright key says what to do next, so a second one on the page says nothing.
+	const bright = keys.filter((key) => key.matches(".lh-btn-main:not(:disabled)"));
+	for (const page of document.querySelectorAll(".lh-page")) {
+		const both = bright.filter((key) => page.contains(key));
+		if (both.length > 1) found.push(finding("two main keys", both, `${both.map(label).join(" and ")} are all bright; a page has one bright key`));
 	}
 	return found;
 }

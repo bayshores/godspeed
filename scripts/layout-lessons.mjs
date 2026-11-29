@@ -24,6 +24,8 @@ export const TALK_HOLDS = "run my slope checker";
 export const PRINTED_HOLDS = "The loop ends because i grows each time.";
 /** An Ask page chat message with these words is the teacher's round of work that Follow's slip shows (layout-helper.mjs). */
 export const TALK_ROUND = "Update Lab Algebra";
+/** An Ask page chat message with these words is answered with a question about a date, under which the Skip key shows. */
+export const TALK_ASKS_DATE = "help me prepare for the spring final";
 /** An Ask page chat message that starts with these words is one of the seed's tool calls, as JSON
  *  after them; the stand-in helper calls the tool and replies with its answer (layout-seed.mjs). */
 export const SEED_CALL = "Layout seed call: ";

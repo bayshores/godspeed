@@ -1,4 +1,4 @@
-import { PRINTED_HOLDS, TALK_HOLDS, TALK_ROUND, WAITING_TOPIC } from "./layout-lessons.mjs";
+import { PRINTED_HOLDS, TALK_ASKS_DATE, TALK_HOLDS, TALK_ROUND, WAITING_TOPIC } from "./layout-lessons.mjs";
 
 /**
  * layout-screens.mjs — the screens `npm run layout` checks, in order.
@@ -402,6 +402,8 @@ export const SCREENS = [
 	{ name: "Deadlines with the outline of a missing deadline", url: "/space/deadlines", ready: "[data-testid=gap-row] [data-testid=gap-row-add]" },
 	{ name: "Deadline", before: dropProjectRhythm, url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-when]" },
 	{ name: "Deadline with two lessons", before: twoLessons, url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-lessons] li:nth-child(2)" },
+	// One of the two tops the Continue card, so the deadline card's Study key, which would open it, is left out.
+	{ name: "Progress, the deadline's lesson is the one to continue", url: "/space", ready: "[data-testid=unfinished-lessons] [data-testid=unfinished-key]", shows: "[data-testid=next-deadline]:not(:has([data-testid=deadline-study]))" },
 	{ name: "Homework deadline with its two keys", before: dropTwoLessons, url: "/space/deadline/{homeworkOpenDeadline}", ready: "[data-testid=deadline-head] [data-testid=deadline-work]" },
 	{ name: "Progress with a homework next", before: `${homeworkCoversFile}\n${homeworkTomorrow}`, url: "/space", ready: "[data-testid=next-deadline] [data-testid=deadline-work]", shows: "[data-testid=next-deadline-next]" },
 	{ name: "Progress, the next deadline marked done", url: "/space", ready: `${homeworkCard} [data-testid=next-deadline-done]`, setup: `document.querySelector("${homeworkCard} [data-testid=next-deadline-done]").click()`, shows: `${homeworkCard} [data-testid=next-deadline-undo]` },
@@ -722,6 +724,8 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	},
 	// The stand-in helper answers an Ask page chat at once: the learner's plate, then the teacher's words.
 	{ name: "Ask, a chat with a reply", before: talk("What's due this week?"), ...askPage, setup: openNewestChat, shows: "[data-testid=talk-thread] [data-testid=thread-teacher]" },
+	// Asked to prepare for something with no date saved, the teacher asks for it, with the Skip key under the question.
+	{ name: "Ask, the teacher asks for a date", before: talk(`Please ${TALK_ASKS_DATE}`), ...askPage, setup: openNewestChat, shows: "[data-testid=talk-thread] [data-testid=talk-skip]" },
 	// A message that asks for the slope checker is held: the desk lists the steps it reads under the newest plate.
 	{
 		name: "Ask, a reply being written",
@@ -835,7 +839,8 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Lesson with no space", before: noSpace, url: "/chat/{written}", ready: "[data-testid=question-dock]", shows: "[data-testid=spaces-plus] ~ [data-testid=bar-crumb] [data-testid=lesson-title]" },
 	{ name: "Progress, a new space", before: newSpace, url: "/space", ready: "[data-testid=space-start] [data-testid=space-start-path]" },
 	// With a lesson the new space is no longer empty: the deadline's place holds the two ways it still lacks.
-	{ name: "Progress, a lesson but no deadline", before: lessonInNewSpace, url: "/space", ready: "[data-testid=next-deadline-none] [data-testid=space-start-path]" },
+	// That lesson is unfinished and the only one, so the Continue card tops the column with no rows under it.
+	{ name: "Progress, a lesson but no deadline", before: lessonInNewSpace, url: "/space", ready: "[data-testid=next-deadline-none] [data-testid=space-start-path]", shows: "[data-testid=unfinished-lessons]:not(:has(li)) [data-testid=unfinished-key]" },
 	{ name: "Files while the top bar asks about a missing deadline", before: gapSpace, url: "/space/files", ready: "[data-testid=gap-notice] [data-testid=gap-notice-update]", setup: gapCardOut, shows: "[data-testid=gap-notice]:not([hidden])" },
 	// Last of the app's own pages: no later screen needs an open space.
 	{ name: "Home with no space", before: noOpenSpace, url: "/", ready: "[data-testid=today-add-space]", shows: "[data-testid=home-study-input]" },

@@ -26,15 +26,16 @@
  * asks to update Lab Algebra is the teacher's round of work that Follow's slip shows (it reads the
  * space, searches the web and holds, and the desk file's `change` adds a homework in that round,
  * `done` takes it away and ends the turn); one the seed sends (SEED_CALL) calls the tool it names
- * and replies with the tool's answer as base64url JSON; any other is answered at once with
- * TALK_REPLY.
+ * and replies with the tool's answer as base64url JSON; one that asks to prepare for something
+ * dated (TALK_ASKS_DATE) calls ask_deadline_date and asks for the date; any other is answered at
+ * once with TALK_REPLY.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { inDays, jobAnswer, PASSAGE, sleep } from "./layout-jobs.mjs";
-import { LESSONS, PLAN_ORDER_SENT_BACK, PRINTED_HOLDS, SEED_CALL, TALK_HOLDS, TALK_ROUND } from "./layout-lessons.mjs";
+import { LESSONS, PLAN_ORDER_SENT_BACK, PRINTED_HOLDS, SEED_CALL, TALK_ASKS_DATE, TALK_HOLDS, TALK_ROUND } from "./layout-lessons.mjs";
 
 const DIR = process.env.LAYOUT_HELPER_DIR;
 const STATE = DIR && path.join(DIR, "state.json");
@@ -56,6 +57,7 @@ const textDelta = (session, word) => sdk(session.key, { type: "stream_event", ev
 const TALK_KEY = "godspeed's Ask page";
 const TALK_REPLY =
 	"One thing this week: **Pop quiz: graphing**, Friday at 10:00 AM. You haven't tested either of its two topics yet, so start with *slope from a graph* tonight and *intercepts of a line* tomorrow.\n\nAfter that comes **Homework 3: graphing lines** on December 4.";
+const DATE_QUESTION = "Your files put the spring final in the last week of classes. Which day and time is yours?";
 
 const sessions = new Map();
 /** Calls waiting for godspeed's answer, by id. */
@@ -281,8 +283,20 @@ async function playSeedCall(session, { name, arguments: args }) {
 	return finish(session, false);
 }
 
+/** The teacher asks for a date before preparing: the tool that draws the Skip key, then its
+ *  question as the reply's last words. */
+async function playDateQuestion(session) {
+	const call = newCall("ask_deadline_date", { name: "Spring final" });
+	assistant(session, "", [call]);
+	const answer = await callTool(session, call);
+	if (answer.stopped) return finish(session, true);
+	assistant(session, DATE_QUESTION, []);
+	return finish(session, false);
+}
+
 /** An Ask page chat's turn: one of the seed's tool calls, held while the learner asks for the slope
- *  checker, the teacher's round when they ask to update Lab Algebra, else one fixed reply. */
+ *  checker, the teacher's round when they ask to update Lab Algebra, its question about a date, else
+ *  one fixed reply. */
 async function playTalk(session, texts) {
 	const seed = texts.find((text) => text.startsWith(SEED_CALL));
 	if (seed) return playSeedCall(session, JSON.parse(seed.slice(SEED_CALL.length)));
@@ -291,6 +305,7 @@ async function playTalk(session, texts) {
 		return finish(session, true);
 	}
 	if (texts.some((text) => text.includes(TALK_ROUND))) return playRound(session);
+	if (texts.some((text) => text.includes(TALK_ASKS_DATE))) return playDateQuestion(session);
 	assistant(session, TALK_REPLY, []);
 	return finish(session, false);
 }
