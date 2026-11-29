@@ -7,6 +7,8 @@ use gs_base::clock;
 use gs_json::{Json, json};
 use gs_runtime::{End, Usage};
 
+use gs_core::messages::lead_in::end_lead_in;
+use gs_core::messages::native_messages::PRACTICE_PROBLEM_TOOL;
 use gs_core::messages::role::Role;
 use super::events::AgentEvent;
 use super::messages::tool_calls;
@@ -173,7 +175,8 @@ impl TranscriptBuilder {
 
 	/// A godspeed call in the reply being written, as a `toolCall` block. A call the step already
 	/// holds (its calls come first, then each runs) is not added twice. One that `may_hold` is not
-	/// shown until `decide` says it is not held.
+	/// shown until `decide` says it is not held. A posed problem shows in its own pane, so the line
+	/// right before it never ends in a colon (`end_lead_in`).
 	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, may_hold: bool, emit: &mut dyn FnMut(AgentEvent)) -> Json {
 		// The step may be closed already by an earlier call's result; its calls are still its own.
 		let held = self.step.as_mut().and_then(|step| Self::blocks(step).iter().find(|b| b["type"].as_str() == Some("toolCall") && b["id"].as_str() == Some(id)).cloned());
@@ -186,7 +189,14 @@ impl TranscriptBuilder {
 		}
 		let step = self.writing(emit);
 		step.open_text = false;
-		Self::blocks(step).push(block.clone());
+		let blocks = Self::blocks(step);
+		if name == PRACTICE_PROBLEM_TOOL
+			&& let Some(line) = blocks.last_mut().filter(|b| b["type"].as_str() == Some("text"))
+			&& let Some(ended) = end_lead_in(line["text"].str_or_empty())
+		{
+			line.set("text", ended);
+		}
+		blocks.push(block.clone());
 		self.show(emit);
 		block
 	}
@@ -374,6 +384,24 @@ mod tests {
 		assert_eq!((messages[0]["stopReason"].as_str(), messages[0]["usage"]["input"].as_f64(), messages[0]["usage"]["cacheRead"].as_f64()), (Some("toolUse"), Some(40.0), Some(60.0)));
 		assert_eq!((messages[2]["stopReason"].as_str(), messages[2]["content"][0]["text"].as_str()), (Some("stop"), Some("More.")));
 		assert!(messages[2].get("usage").is_none(), "missing usage stays missing");
+	}
+
+	#[test]
+	fn the_line_before_a_posed_problem_never_ends_in_a_colon() {
+		let (_, messages) = played(|b, emit| {
+			b.start(emit);
+			b.text_done("Now the same format, run in the other direction:".to_owned(), emit);
+			b.tool_call("p1", PRACTICE_PROBLEM_TOOL, &json!({ "statement": "x" }), false, emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(messages[0]["content"][0]["text"], json!("Now the same format, run in the other direction."));
+		let (_, messages) = played(|b, emit| {
+			b.start(emit);
+			b.text_done("Which one is it:".to_owned(), emit);
+			b.tool_call("q1", "quiz", &json!({}), false, emit);
+			b.finish(&End::Completed, emit)
+		});
+		assert_eq!(messages[0]["content"][0]["text"], json!("Which one is it:"), "a quiz shows under the line");
 	}
 
 	#[test]
