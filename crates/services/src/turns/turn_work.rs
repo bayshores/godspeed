@@ -319,7 +319,7 @@ mod tests {
 		app.stores.settings.write_settings(&json!({ "version": 2, "general": { "teacherName": "Zed" } })).unwrap();
 		let chat = app.stores.chats.create_chat("Files", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		assert!(begin_turn(&app, &chat));
-		begin(&app, &chat, TurnCause::Ask);
+		begin(&app, &chat, TurnCause::Message);
 		let mut events = app.events.subscribe();
 		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::Approval { id: "ap_1".to_owned(), ask: json!({ "kind": "tool", "name": "Read", "input": { "file_path": "/h/notes/week 3.md" } }) });
@@ -338,7 +338,7 @@ mod tests {
 		gs_base::fsx::write_text_atomic(&notes, "# Notes").unwrap();
 		let chat = app.stores.chats.create_chat("Files", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		assert!(begin_turn(&app, &chat));
-		begin(&app, &chat, TurnCause::Ask);
+		begin(&app, &chat, TurnCause::Message);
 		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": notes.to_string_lossy() }) });
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": root.join("gone.md").to_string_lossy() }) });
@@ -356,7 +356,7 @@ mod tests {
 		let init = gs_store::jobs::CreateJobInit { kind: "pdf", chat_id: &chat, tool_call_id: "c1", activity: None, input: Some(json!({ "path": "/a/HW7.pdf", "question": "q" })) };
 		let job = app.stores.jobs.create_job(&init).unwrap()["id"].str_or_empty().to_owned();
 		assert!(begin_turn(&app, &chat));
-		begin(&app, &chat, TurnCause::Ask);
+		begin(&app, &chat, TurnCause::Message);
 		job_activity(&app, &job, "reading pdf");
 		job_activity(&app, &job, "pdf_render: 4 @150dpi");
 		let steps = lesson_work(&app, &chat).unwrap()["steps"].clone();

@@ -193,7 +193,7 @@ describe("the reply as it is written", () => {
 	const wait = (ms: number) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
 	type DeskStep = LessonWork["steps"][number];
 	const step = (id: string, text: string): DeskStep => ({ id, at: "2026-11-23T22:20:33.000Z", text, call: null, reads: null });
-	const working = (steps: DeskStep[]): LessonWork => ({ ...NO_LESSON_WORK, live: true, cause: "ask", steps });
+	const working = (steps: DeskStep[]): LessonWork => ({ ...NO_LESSON_WORK, live: true, cause: "message", steps });
 
 	it("grows in place over the desk as the words come, never printed: the steps stay, the sentence folds away, and the desk fades out once the reply is finished", async () => {
 		animated.length = 0;

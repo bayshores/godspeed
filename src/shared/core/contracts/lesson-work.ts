@@ -6,7 +6,7 @@
 import { isRecord, isText, oneOf } from "../is-record.ts";
 
 /** Why a turn runs. The server decides it from the turn's input; the window words it. */
-const TURN_CAUSES = ["first", "answer", "problem", "ask", "next", "retry", "open_problem", "job", "talk"] as const;
+const TURN_CAUSES = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"] as const;
 type TurnCause = (typeof TURN_CAUSES)[number];
 
 /** How the desk draws a file: pages of text, PDF pages, or no pages to show (Word, PowerPoint,

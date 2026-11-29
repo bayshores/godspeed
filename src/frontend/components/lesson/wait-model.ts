@@ -7,25 +7,29 @@ import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type DeskReading, type LessonWor
  */
 
 /** The desk's one sentence: what the teacher does, by why the turn runs. Null for the moment
- *  between the learner's send and the server's first word on the turn. An Ask page chat's
- *  sentence leaves the name out: the page holds nothing but the teacher's chat. */
+ *  between the learner's send and the server's first word on the turn. A typed message says only
+ *  that it is read, since it can be work or a question. An Ask page chat's sentence leaves the
+ *  name out: the page holds nothing but the teacher's chat. */
 export function deskHead(name: string, work: LessonWork): string | null {
 	if (!work.live) return null;
+	const reading = work.steps.length === 0;
 	switch (work.cause) {
 		case "first":
 			return `${name} is getting your first step ready.`;
 		case "answer":
 			return `${name} is reading your answer.`;
-		case "problem":
-			return `${name} is checking your work.`;
-		case "ask":
-			return `${name} is answering your question.`;
+		case "message":
+			return `${name} is ${reading ? "reading your message" : "working on it"}.`;
+		case "hint":
+			return `${name} is writing a hint.`;
+		case "simpler":
+			return `${name} is explaining it more simply.`;
 		case "retry":
 			return `${name} is trying again.`;
 		case "open_problem":
 			return `${name} is getting the problem ready.`;
 		case "talk":
-			return work.steps.length === 0 ? "Reading your message." : "Working on it.";
+			return reading ? "Reading your message." : "Working on it.";
 		case "next":
 		case "job":
 		case null:
