@@ -37,6 +37,8 @@ pub(crate) const SEND_TO_USER_TOOL: &str = "send_to_user";
 /// The practice agent's two tools (the conclude-before-next-problem gate's vocabulary).
 pub const PRACTICE_PROBLEM_TOOL: &str = "problem";
 pub const PRACTICE_CONCLUDE_TOOL: &str = "conclude";
+/// Homework's call that opens the part the learner works on now, in the problem's pane.
+pub const HOMEWORK_PART_TOOL: &str = "part";
 
 /// The text of a `send_to_user` call block, when it has a non-blank message.
 pub fn send_to_user_text(block: &Json) -> Option<String> {
