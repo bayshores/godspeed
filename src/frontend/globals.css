@@ -1202,11 +1202,11 @@ body {
 	overflow-y: auto;
 }
 /* Each box down to the problem is as tall as what it holds and may shrink: a box that grew to fill
-   (flex: 1) would size the pin by the whole problem, though the problem is cut to its folded height. */
+   (flex: 1) would size the pin by the whole problem, though the problem is cut to its folded height.
+   Beside the text the plate is the one box that grows, to the part's foot (the rule after this). */
 :is(.lh-turn-top, .lh-turn-left) :is(.lh-turn-task, [data-testid="your-turn"], [data-testid="turn-swap"], .lh-turn-body, .lh-turn-scroll) {
 	flex: 0 1 auto;
 }
-/* Beside the text the plate alone grows, to the part's foot; the boxes in it stay as tall as they hold. */
 .lh-turn-left .lh-turn-task {
 	flex-grow: 1;
 }

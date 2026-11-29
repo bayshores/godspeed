@@ -129,12 +129,10 @@ describe("the desk", () => {
 		assert.match(reading, /data-testid="desk-paper" data-open=""/);
 	});
 
-	it("lays no paper while the page shows the open problem's own sheet, and takes no blank room", () => {
+	it("lays no paper while the page shows the open problem's own sheet", () => {
 		const out = pane({ problemSheet: true, work: work({ files: [pdf("a.pdf")] }) });
 		assert.match(out, /data-testid="desk-plan"/);
 		assert.doesNotMatch(out, /data-testid="desk-paper"/);
-		assert.doesNotMatch(out, /lh-text-sheets[^"]*flex-1/);
-		assert.match(pane({ work: work({ files: [pdf("a.pdf")] }) }), /lh-text-sheets[^"]*flex-1/);
 	});
 
 	it("shows no paper for a file it cannot draw", () => {

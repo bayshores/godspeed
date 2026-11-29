@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent, widthParts } from "../../scripts/layout.mjs";
-import { boxMoved, carried, cross, cutOf, emptyBand, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, roomUnder, scrollerClip, sticksOut, sunkBy, tightPad, tooWide } from "../../scripts/layout-page.mjs";
+import { boxMoved, carried, cross, cutOf, emptyBand, gapPast, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, scrollerClip, sticksOut, tightPad, tooWide } from "../../scripts/layout-page.mjs";
 import { PLAN_ORDER_SENT_BACK, SEED_CALL, WAITING_TOPIC, WRITTEN_TOPIC } from "../../scripts/layout-lessons.mjs";
 import { SPRING_EXAM } from "../../scripts/layout-jobs.mjs";
 import { SCREENS, widthsOf } from "../../scripts/layout-screens.mjs";
@@ -49,25 +49,16 @@ describe("spacing", () => {
 		assert.ok(!offGap(48, 24), "columns that end at different heights");
 	});
 
-	it("a page has empty room when it ends well under the last thing it holds", () => {
-		assert.equal(roomUnder(584, 584), 0);
-		assert.equal(roomUnder(584.4, 583), 0, "rounding");
-		assert.equal(roomUnder(584, 507), 77);
-		assert.equal(roomUnder(500, 584), 0, "what it holds may reach past it");
+	it("a gap counts past rounding: a page's empty room under its last thing, a sunk start over its first", () => {
+		assert.equal(gapPast(584, 584), 0);
+		assert.equal(gapPast(584.4, 583), 0, "rounding");
+		assert.equal(gapPast(584, 507), 77);
+		assert.equal(gapPast(500, 584), 0, "what it holds may reach past it");
 	});
 
 	it("a box's sides are off unless every one is the inset", () => {
 		assert.ok(!offInset([24, 24, 24.4], 24));
 		assert.ok(offInset([24, 20, 24], 24));
-	});
-});
-
-describe("sunk start", () => {
-	it("a part may start up to 48 px under the top of its room", () => {
-		assert.equal(sunkBy(124, 100), 0, "the page's own padding");
-		assert.equal(sunkBy(148, 100), 0, "48 px is the most");
-		assert.equal(sunkBy(149, 100), 49);
-		assert.equal(sunkBy(420.4, 100), 320, "whole pixels");
 	});
 });
 

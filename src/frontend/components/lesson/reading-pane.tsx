@@ -68,8 +68,7 @@ export function ReadingPane({
 	stoppedEmpty: boolean;
 	/** What the teacher does in the running turn (useLessonWork). */
 	work: LessonWork;
-	/** The page shows the open problem's sheet beside the text or over it: the desk lays no paper of
-	 *  its own and takes no blank room. */
+	/** The page shows the open problem's sheet beside the text or over it: the desk lays no paper of its own. */
 	problemSheet: boolean;
 	/** Lines typed to the teacher that wait for its reply to end. */
 	queuedSteers: QueuedSteerLine[];
@@ -109,7 +108,7 @@ export function ReadingPane({
 	const desk = useRef<HTMLDivElement>(null);
 	useDeskGlide(desk, sheetKey(sheets.at(-1)?.rows ?? []));
 	return (
-		<div data-testid="lesson-reading" data-session-find-root="" data-turn-wrote={(busy && wrote) || undefined} className={cn("lh-text-sheets flex min-w-0 flex-col gap-10", deskUp && !problemSheet && "flex-1")}>
+		<div data-testid="lesson-reading" data-session-find-root="" data-turn-wrote={(busy && wrote) || undefined} className={cn("lh-text-sheets flex min-w-0 flex-col gap-10", deskUp && "flex-1")}>
 			{sheets.map((sheet, si) => {
 				const newest = si === sheets.length - 1;
 				return (
@@ -156,7 +155,7 @@ export function ReadingPane({
 			{/* As close to the newest sheet as its rows are, at the top while it has none, and outside the sheets, so a reply that
 			    starts a sheet keeps the desk. */}
 			{shownDesk && (
-				<ArrivalRow live={arrivalsLive} className={cn("flex flex-col", sheets.at(-1)?.rows.length ? "-mt-6" : "-mt-10", !problemSheet && "flex-1")}>
+				<ArrivalRow live={arrivalsLive} className={cn("flex flex-1 flex-col", sheets.at(-1)?.rows.length ? "-mt-6" : "-mt-10")}>
 					<div ref={desk} data-state={closing ? "closed" : "open"} data-desk-closing={closing || undefined} inert={closing} className={cn("flex flex-1 flex-col", closing && "lh-fade")}>
 						<AgentAtWork chatId={actions?.chatId ?? ""} head={shownDesk.head} writing={shownDesk.writing} work={shownDesk.work} paper={paper} room={problemSheet ? null : room} closing={closing} arrive={arrive} foot={foot} />
 					</div>
