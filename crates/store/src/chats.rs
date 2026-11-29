@@ -321,6 +321,14 @@ impl ChatStore {
 		self.events.emit(EventKind::ChatsChanged, json!({}));
 		Ok(record)
 	}
+
+	/// Ties the lesson to a deadline of its space, so that deadline's Study key goes on with it.
+	/// Quiet like a rename, but the pages that list a deadline's lessons reload.
+	pub fn set_chat_deadline(&self, id: &str, deadline_id: &str) -> Result<Json, String> {
+		let record = self.update(id, |record| set_field(record, "deadlineId", deadline_id))?;
+		self.events.emit(EventKind::ChatsChanged, json!({}));
+		Ok(record)
+	}
 }
 
 /// The record's list summary: everything but the bulky parts, with the kind normalized and what
@@ -606,6 +614,7 @@ mod tests {
 		fx.seed(old("chat_a", "2026-01-02T00:00:00.000Z"));
 		fx.store.rename_chat("chat_a", "New").unwrap();
 		fx.store.set_chat_space("chat_a", Some("cls_1")).unwrap();
+		fx.store.set_chat_deadline("chat_a", "ddl_1").unwrap();
 		fx.store.save_tree("chat_a", &json!({ "nodes": [] })).unwrap();
 		fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 1 })).unwrap();
 		fx.store.append_turn_usage("chat_a", &json!({ "id": "t1", "tokens": 2 })).unwrap();
@@ -617,7 +626,8 @@ mod tests {
 		assert_eq!((record["title"].as_str(), record["spaceId"].as_str()), (Some("New"), Some("cls_1")));
 		assert_eq!(record["turns"], json!([{ "id": "t1", "tokens": 1 }, { "id": "t2" }]));
 		assert_eq!(record["extractions"], json!([{ "startedAt": "s" }]));
-		assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "tree", "turns", "extractions"]);
+		assert_eq!(record["deadlineId"], json!("ddl_1"));
+		assert_eq!(keys(&record), ["id", "title", "createdAt", "updatedAt", "messages", "version", "spaceId", "deadlineId", "tree", "turns", "extractions"]);
 		let cleared = fx.store.set_chat_space("chat_a", None).unwrap();
 		assert!(cleared.get("spaceId").is_none());
 		fx.store.save_messages("chat_a", &[json!({ "role": "user", "content": "hi" })]).unwrap();

@@ -193,6 +193,7 @@ fn space_tool_text_matches_node() {
 		("fileIds", a.file_ids),
 		("deadlineKind", a.deadline_kind),
 		("deadlineName", a.deadline_name),
+		("deadlineLesson", a.deadline_lesson),
 		("date", a.date),
 		("time", a.time),
 		("coveredFiles", a.covered_files),

@@ -724,6 +724,10 @@
 							"date"
 						]
 					}
+				},
+				"lesson_id": {
+					"description": "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",
+					"type": "string"
 				}
 			},
 			"required": [
@@ -815,6 +819,10 @@
 				},
 				"done": {
 					"type": "boolean"
+				},
+				"lesson_id": {
+					"description": "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",
+					"type": "string"
 				}
 			},
 			"required": [

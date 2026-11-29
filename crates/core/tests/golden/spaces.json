@@ -21658,6 +21658,7 @@
 				"fileIds": "The files to switch (ids from read_space with files: true).",
 				"deadlineKind": "What the deadline is.",
 				"deadlineName": "e.g. \"Midterm 1\", \"Homework 5\".",
+				"deadlineLesson": "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",
 				"date": "Due day as YYYY-MM-DD.",
 				"time": "Due time as 24-hour \"HH:MM\" on this computer's clock. Omit when none (then due at end of day).",
 				"coveredFiles": "Ids of the space files it covers.",
