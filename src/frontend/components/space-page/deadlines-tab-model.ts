@@ -1,6 +1,6 @@
 /** The space's Deadlines tab: which list a deadline goes in, where its outline sits, each row's words and the link that opens Add a deadline. Pure. */
 import { hasProblems, isCalendarDate, isDeadlineKind, longDay, type DeadlineKind, type DeadlineProgress, type RhythmGap } from "@/shared/core";
-import { dueAtMs, gapDueMs } from "@/frontend/components/countdown-model";
+import { byDueMoment } from "@/frontend/components/gap-model";
 import { kindLabel, type DeadlineSeed } from "@/frontend/components/space-deadlines-model";
 import { byDue, isOverdue } from "@/frontend/components/deadlines-model";
 import { progressNote } from "@/frontend/components/home-page/home-page-model";
@@ -54,14 +54,11 @@ type ComingRow<T> = { kind: "deadline"; deadline: T } | { kind: "gap"; gap: Rhyt
  *  `coming` is soonest first. An outline that leaves as a deadline `joined` on its day gives way at
  *  once, so the new row takes its place and the rows after it hold still. */
 export function comingRows<T extends Listed>(coming: readonly T[], gaps: readonly Leaving<RhythmGap>[], joined: (d: T) => boolean): ComingRow<T>[] {
-	const rows: ComingRow<T>[] = coming.map((deadline) => ({ kind: "deadline", deadline }));
-	for (const { item: gap, leaving } of gaps) {
-		if (leaving && coming.some((d) => d.date === gap.day && joined(d))) continue;
-		const at = gapDueMs(gap);
-		const after = rows.findIndex((row) => row.kind === "deadline" && dueAtMs(row.deadline) >= at);
-		rows.splice(after < 0 ? rows.length : after, 0, { kind: "gap", gap, leaving });
-	}
-	return rows;
+	const stays = ({ item: gap, leaving }: Leaving<RhythmGap>) => !(leaving && coming.some((d) => d.date === gap.day && joined(d)));
+	return byDueMoment([
+		...gaps.filter(stays).map(({ item: gap, leaving }): ComingRow<T> => ({ kind: "gap", gap, leaving })),
+		...coming.map((deadline): ComingRow<T> => ({ kind: "deadline", deadline })),
+	]);
 }
 
 /** Under a row's name. Coming up: "Homework, due Friday Nov 13. 2 of 7

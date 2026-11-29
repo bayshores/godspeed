@@ -1,5 +1,5 @@
 import type { RhythmGap, SpaceColor } from "@/shared/core";
-import { gapDueMs } from "@/frontend/components/countdown-model";
+import { gapDueMs } from "@/frontend/components/gap-model";
 import { countLeft } from "@/frontend/components/home-page/home-page-model";
 import { useAnswerGap } from "@/frontend/components/use-open-deadlines";
 import { OutlineRow } from "./outline-row";

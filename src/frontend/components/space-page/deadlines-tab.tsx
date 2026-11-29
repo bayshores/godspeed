@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { LoadingLine, useWaited } from "@/frontend/components/loading";
 import { Link, useSearchParams } from "react-router";
-import { isRhythmGap, type SpaceDeadline, type DeadlineProgress, type RhythmGap, type SheetCard } from "@/shared/core";
+import type { SpaceDeadline, DeadlineProgress, SheetCard } from "@/shared/core";
 import { useSpaceSheets } from "@/frontend/components/cheat-sheet/space-sheets";
 import { studioPath } from "@/frontend/components/cheat-sheet/use-cheat-sheet";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaces } from "@/frontend/components/space-context";
+import { outlinesIn } from "@/frontend/components/gap-model";
 import { useMinute } from "@/frontend/components/countdown";
 import { DeadlineBlock } from "@/frontend/components/deadline/deadline-block";
 import { BLOCK_ROW, BLOCK_ROW_BOX, BLOCK_ROW_KEYS, BLOCK_ROW_WORDS } from "@/frontend/components/ui/count-block";
@@ -52,7 +53,7 @@ export function DeadlinesTab() {
 	const sheets = useSpaceSheets(active).view;
 	const nowMs = useMinute();
 	const teacher = useTeacher();
-	const outlines = useMemo(() => gaps.filter((g): g is RhythmGap => g.spaceId === active && isRhythmGap(g)), [gaps, active]);
+	const outlines = useMemo(() => outlinesIn(gaps, active ? [active] : []), [gaps, active]);
 	const shownOutlines = useLeavingList(outlines);
 	// Open: what the dialog is filled in with, if anything.
 	const [adding, setAdding] = useState<{ seed?: DeadlineSeed } | null>(null);

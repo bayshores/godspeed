@@ -1,6 +1,7 @@
 /** Home's week: seven day columns from today, each with what is due that day and the outlines expected on it, then Later. Pure. */
 import { localDay, monthDay, type RhythmGap } from "@/shared/core";
-import { dueAtMs, gapDueMs } from "@/frontend/components/countdown-model";
+import { dueAtMs } from "@/frontend/components/countdown-model";
+import { byDueMoment, gapDeadline } from "@/frontend/components/gap-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import type { Leaving } from "@/frontend/components/presence";
 import { clockLabel } from "@/frontend/components/space-deadlines-model";
@@ -61,12 +62,6 @@ function outline({ item: gap, leaving }: Leaving<RhythmGap>, later: boolean): We
 	return { kind: "gap", gap, leaving, key: gap.key, spaceId: gap.spaceId, name: gap.label, late: false, done: false, detail: later ? monthDay(gap.day) : null, label: `${gap.title} ${gap.line}` };
 }
 
-/** The due moment each sorts by. */
-const dueOf = (i: WeekItem) => (i.kind === "deadline" ? dueAtMs(i.deadline) : gapDueMs(i.gap));
-/** Soonest first; on the same moment an outline before a deadline (the sort keeps their order), so
- *  the deadline added for an outline takes its place once the outline has faded. */
-const byTime = (items: WeekItem[]) => items.sort((a, b) => dueOf(a) - dueOf(b));
-
 /** Today and the six days after it, then Later when anything is due after
  *  the week. Today's column holds what is late first (oldest first), then
  *  what is still due today by time, then what was ticked done today; the
@@ -75,7 +70,7 @@ const byTime = (items: WeekItem[]) => items.sort((a, b) => dueOf(a) - dueOf(b));
 export function weekColumns(lists: HomeLists, outlines: readonly Leaving<RhythmGap>[], nowMs: number): WeekColumn[] {
 	const now = new Date(nowMs);
 	const byDue = [...lists.today].sort((a, b) => dueAtMs(a) - dueAtMs(b));
-	const soon = outlines.filter((o) => dueThisWeek({ date: o.item.day }, nowMs));
+	const soon = outlines.filter((o) => dueThisWeek(gapDeadline(o.item), nowMs));
 	const days = Array.from({ length: 7 }, (_, i): WeekColumn => {
 		const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
 		const day = localDay(date);
@@ -83,16 +78,16 @@ export function weekColumns(lists: HomeLists, outlines: readonly Leaving<RhythmG
 		const short = date.toLocaleDateString("en-US", { weekday: "short" });
 		const dueOn = byDue.filter((d) => localDay(dueAtMs(d)) === day);
 		const expected = soon.filter((o) => o.item.day === day).map((o) => outline(o, false));
-		if (i > 0) return { day, short, date: date.getDate(), long, today: false, items: byTime([...expected, ...dueOn.map((d) => item(d, nowMs, false, false))]) };
+		if (i > 0) return { day, short, date: date.getDate(), long, today: false, items: byDueMoment([...expected, ...dueOn.map((d) => item(d, nowMs, false, false))]) };
 		const late = byDue.filter((d) => dueAtMs(d) <= nowMs);
 		const items = [
 			...late.map((d) => item(d, nowMs, true, false)),
-			...byTime([...expected, ...dueOn.filter((d) => dueAtMs(d) > nowMs).map((d) => item(d, nowMs, false, false))]),
+			...byDueMoment([...expected, ...dueOn.filter((d) => dueAtMs(d) > nowMs).map((d) => item(d, nowMs, false, false))]),
 			...lists.done.map((d) => item(d, nowMs, false, true)),
 		];
 		return { day, short, date: date.getDate(), long: `${long}, today`, today: true, items };
 	});
-	const later = byTime([...outlines.filter((o) => !soon.includes(o)).map((o) => outline(o, true)), ...lists.later.map((d) => item(d, nowMs, false, false, true))]);
+	const later = byDueMoment([...outlines.filter((o) => !soon.includes(o)).map((o) => outline(o, true)), ...lists.later.map((d) => item(d, nowMs, false, false, true))]);
 	if (later.length === 0) return days;
 	return [...days, { day: null, short: "Later", date: null, long: "Later", today: false, items: later }];
 }
