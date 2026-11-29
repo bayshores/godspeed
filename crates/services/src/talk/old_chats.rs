@@ -12,7 +12,7 @@ use gs_core::records::teacher_chats::parse_teacher_chats;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 
-use super::name::{UNNAMED, chat_name, is_wrapper_name, unwrapped};
+use super::name::{UNNAMED, chat_name, holds_wrapper, unwrapped};
 use crate::App;
 use crate::app::agent_folder::agent_folder;
 
@@ -46,27 +46,50 @@ pub(super) fn carry_over(app: &App) {
 	}
 }
 
-/// Names again each chat an older build named by a paste's wrapper: by the learner's first line
-/// in its first message, or, with the session file gone, by what its old name still holds.
-pub(super) fn rename_wrapped(app: &App) {
-	for chat in app.stores.chats.list_talk_chats() {
-		let old = chat["title"].str_or_empty();
-		if !is_wrapper_name(old) {
-			continue;
-		}
-		let id = chat["id"].str_or_empty();
-		let session = app.stores.chats.get_chat(id).and_then(|record| record["terminalChat"].as_str().map(str::to_owned));
-		let first = session.and_then(|session| first_typed(app, &session));
-		if let Err(err) = app.stores.chats.rename_chat(id, &chat_name(first.as_deref().unwrap_or(old))) {
-			eprintln!("[talk] naming the chat {id} again failed: {err}");
+/// Names again each of `chats` (the talk list's summaries) that an older build named by a paste's
+/// wrapper: by the learner's words in the message the old name was cut from, or, with the session
+/// file gone, by what the old name still holds. A session file that cannot be read leaves the name
+/// for a later read. Under the carry-over's lock, so two reads of the list never both rename.
+pub(super) fn rename_wrapped(app: &App, chats: &mut [Json]) {
+	if !chats.iter().any(|chat| holds_wrapper(chat["title"].str_or_empty())) {
+		return;
+	}
+	let _carrying = app.turns.carrying_talk.lock();
+	for chat in chats.iter_mut() {
+		let id = chat["id"].str_or_empty().to_owned();
+		// Read again under the lock: another read may have named it already.
+		let Some(record) = app.stores.chats.get_chat(&id).filter(|record| holds_wrapper(record["title"].str_or_empty())) else { continue };
+		let old = record["title"].str_or_empty();
+		let pasted = match record["terminalChat"].as_str().map(|session| pasted_message(app, session)) {
+			Some(Err(err)) => {
+				eprintln!("[talk] reading the session of the chat {id} failed: {err}");
+				continue;
+			}
+			Some(Ok(pasted)) => pasted,
+			None => None,
+		};
+		let name = chat_name(pasted.as_deref().unwrap_or(old));
+		match app.stores.chats.rename_chat(&id, &name) {
+			Ok(_) => {
+				if let Some(fields) = chat.as_obj_mut() {
+					fields.insert("title", name);
+				}
+			}
+			Err(err) => eprintln!("[talk] naming the chat {id} again failed: {err}"),
 		}
 	}
 }
 
-/// What the learner first typed in a terminal session, as it was saved.
-fn first_typed(app: &App, session: &str) -> Option<String> {
-	let raw = fsx::read_text(&session_file(app, session)).ok()?;
-	words_of(&raw, None).into_iter().find(|word| word["role"].as_str() == Some("user")).map(|word| word["text"].str_or_empty().to_owned())
+/// The first message the learner sent in a terminal session that holds a paste, as it was saved:
+/// the one an older build cut a wrapper name from. None when the file is gone or holds none.
+fn pasted_message(app: &App, session: &str) -> Result<Option<String>, String> {
+	let raw = match fsx::read_text(&session_file(app, session)) {
+		Ok(raw) => raw,
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+		Err(err) => return Err(err.to_string()),
+	};
+	let pasted = words_of(&raw, None).into_iter().find(|word| word["role"].as_str() == Some("user") && holds_wrapper(word["text"].str_or_empty()));
+	Ok(pasted.map(|word| word["text"].str_or_empty().to_owned()))
 }
 
 fn session_file(app: &App, session: &str) -> PathBuf {
@@ -93,6 +116,8 @@ pub(super) fn earlier_words(app: &App, session: &str, before: Option<&str>) -> V
 			fields.insert("text", gs_base::text::trim(&text));
 		}
 	}
+	// A paste with nothing in it leaves no words.
+	words.retain(|word| !word["text"].str_or_empty().is_empty());
 	words
 }
 
@@ -151,6 +176,7 @@ fn is_command_echo(text: &str) -> bool {
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use gs_base::events::EventKind;
 
 	const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 	const B: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -212,21 +238,52 @@ mod tests {
 		let root = scratch_dir("talk-wrapper-name");
 		let app = test_app(&root);
 		let typed = "<pasted_content id=\"7208\">\n\\documentclass{article}\n</pasted_content id=\"7208\">\n\ncan u check my proof";
-		let line = json!({ "type": "user", "message": { "role": "user", "content": typed }, "timestamp": "2026-11-01T10:00:00.000Z" });
+		// godspeed's own nudge came first; the name was cut from the message with the paste.
+		let lines = [
+			json!({ "type": "user", "message": { "role": "user", "content": "Your job is waiting." }, "timestamp": "2026-11-01T09:00:00.000Z" }),
+			json!({ "type": "user", "message": { "role": "user", "content": typed }, "timestamp": "2026-11-01T10:00:00.000Z" }),
+			json!({ "type": "user", "message": { "role": "user", "content": "<pasted_content id=\"9\">\n</pasted_content id=\"9\">" }, "timestamp": "2026-11-01T11:00:00.000Z" }),
+		];
 		let file = session_file(&app, A);
 		std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-		fsx::write_text_atomic(&file, &gs_json::stringify(&line)).unwrap();
+		fsx::write_text_atomic(&file, &lines.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
 		let at = time::iso(1_793_000_000_000);
-		let fields = json!({ "terminalChat": A });
-		app.stores.chats.import_talk_chat("<pasted_content id=\"7208\"> \\documentcla…", &at, &fields).unwrap();
+		app.stores.chats.import_talk_chat("<pasted_content id=\"7208\"> \\documentcla…", &at, &json!({ "terminalChat": A })).unwrap();
 		app.stores.chats.import_talk_chat("<pasted_content id=\"9\"> Week 3 notes…", &at, &json!({ "terminalChat": B })).unwrap();
 		app.stores.chats.import_talk_chat("Study for Test 2", &at, &json!({})).unwrap();
-		rename_wrapped(&app);
-		let mut names: Vec<String> = app.stores.chats.list_talk_chats().iter().map(|chat| chat["title"].str_or_empty().to_owned()).collect();
-		names.sort();
-		assert_eq!(names, ["Study for Test 2", "Week 3 notes…", "can u check my proof"], "a session file that is gone leaves the old name's words");
+		let mut events = app.events.subscribe();
+		let mut chats = app.stores.chats.list_talk_chats();
+		rename_wrapped(&app, &mut chats);
+		let names = |chats: &[Json]| {
+			let mut names: Vec<String> = chats.iter().map(|chat| chat["title"].str_or_empty().to_owned()).collect();
+			names.sort();
+			names
+		};
+		let expected = ["Study for Test 2", "Week 3 notes…", "can u check my proof"];
+		assert_eq!(names(&chats), expected, "the list read answers with the new names; a session file that is gone leaves the old name's words");
+		assert_eq!(names(&app.stores.chats.list_talk_chats()), expected);
 		assert!(app.stores.chats.list_talk_chats().iter().all(|chat| chat["updatedAt"].as_str() == Some(at.as_str())), "naming is not activity");
-		assert_eq!(earlier_words(&app, A, None), [json!({ "role": "user", "text": "\\documentclass{article}\n\n\ncan u check my proof" })]);
+		let renamed = std::iter::from_fn(|| events.try_recv().ok()).filter(|event| event.kind == EventKind::ChatsChanged).count();
+		assert_eq!(renamed, 2);
+		let mut again = app.stores.chats.list_talk_chats();
+		rename_wrapped(&app, &mut again);
+		assert!(events.try_recv().is_err(), "once: a second read names nothing");
+		let words = earlier_words(&app, A, None);
+		assert_eq!(words.len(), 2, "the empty paste leaves no words");
+		assert_eq!(words[1], json!({ "role": "user", "text": "\\documentclass{article}\n\n\ncan u check my proof" }));
+	}
+
+	#[test]
+	fn a_session_file_that_cannot_be_read_leaves_the_name_for_a_later_read() {
+		let root = scratch_dir("talk-wrapper-unread");
+		let app = test_app(&root);
+		// A folder where the session file should be: reading it fails, but it is there.
+		std::fs::create_dir_all(session_file(&app, A)).unwrap();
+		let old = "<pasted_content id=\"7208\"> \\documentcla…";
+		app.stores.chats.import_talk_chat(old, &time::iso(1), &json!({ "terminalChat": A })).unwrap();
+		let mut chats = app.stores.chats.list_talk_chats();
+		rename_wrapped(&app, &mut chats);
+		assert_eq!(app.stores.chats.list_talk_chats()[0]["title"], json!(old));
 	}
 
 	#[test]

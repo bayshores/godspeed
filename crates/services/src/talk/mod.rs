@@ -29,10 +29,10 @@ pub(crate) use setup::{talk_opening, talk_setup};
 /// wrapper is named again.
 pub fn talk_chats(app: &App) -> Vec<Json> {
 	old_chats::carry_over(app);
-	old_chats::rename_wrapped(app);
 	let agent = folder_agent(app);
 	let start = start_model(app, agent);
 	let mut chats = app.stores.chats.list_talk_chats();
+	old_chats::rename_wrapped(app, &mut chats);
 	for chat in &mut chats {
 		let id = chat["id"].str_or_empty();
 		let running = is_turn_running(app, id);

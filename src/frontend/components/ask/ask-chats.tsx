@@ -43,9 +43,12 @@ export function AskChats({ shown }: { shown: string | null }) {
 								aria-current={open ? "page" : undefined}
 								className={cn("lh-press lh-row flex items-baseline gap-3 px-3 py-2 text-ui hover:bg-tone", open && "bg-tone")}
 							>
-								<span className="min-w-0 flex-1 truncate text-ink" title={chat.title}>
-									{chat.title}
-									{mixed && chat.agent && <span className="text-ink-2">, {AGENT_LABEL[chat.agent]}</span>}
+								{/* The agent stands after the cut name, so a long name never hides it. */}
+								<span className="flex min-w-0 flex-1 items-baseline">
+									<span className="min-w-0 truncate text-ink" title={chat.title}>
+										{chat.title}
+									</span>
+									{mixed && chat.agent && <span className="shrink-0 text-ink-2">, {AGENT_LABEL[chat.agent]}</span>}
 								</span>
 								{state === "needs you" ? (
 									<span className="shrink-0 bg-highlight px-1.5 text-ink">needs you</span>
