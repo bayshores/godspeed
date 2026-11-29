@@ -69,7 +69,7 @@ export function ReadingPane({
 	/** What the teacher does in the running turn (useLessonWork). */
 	work: LessonWork;
 	/** The page shows the open problem's sheet beside the text or over it: the desk lays no paper of
-	 *  its own and takes no blank room, so the text rests on the writing row. */
+	 *  its own and takes no blank room. */
 	problemSheet: boolean;
 	/** Lines typed to the teacher that wait for its reply to end. */
 	queuedSteers: QueuedSteerLine[];

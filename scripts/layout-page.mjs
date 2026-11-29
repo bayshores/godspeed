@@ -18,6 +18,9 @@
  *   bottom of letters it shows, such as the tail of a "g".
  * - turn foot: the lesson's writing row (its field, its keys and the help keys over it) reaches
  *   past the lesson's window, so the learner would scroll to answer.
+ * - sunk start: the lesson text starts more than 48 px under the top of its window while the
+ *   window is not scrolled, or an open problem beside the text more than 48 px under the top of
+ *   its part, so blank room stands over the first thing on the page.
  * - spacing: a page leaves the shared spacing (globals.css :root): a card (.lh-card) whose sides
  *   or bottom are not the inset, two sheets in one page
  *   column side by side or one above the other at a gap that is not the shared one, or a page
@@ -559,6 +562,34 @@ function turnFoot() {
 	return [finding("turn foot", [foot], `${label(foot)} spans ${Math.round(box.top)} to ${Math.round(box.bottom)} px, outside the lesson's window (${Math.round(view.top)} to ${Math.round(view.bottom)} px)`)];
 }
 
+/** A part of the lesson may start this far under the top of its room: the page's own padding (24 px,
+ *  or 40 under a problem pinned over the text) and a little more. */
+const SUNK = 48;
+/** How far under the top of its room a part starts, in whole pixels, when that is more than SUNK; else 0. */
+export function sunkBy(start, top) {
+	const gap = Math.round(start - top);
+	return gap > SUNK ? gap : 0;
+}
+
+/** Sunk start: the lesson text starts at the top of its window, and an open problem beside it at the
+ *  top of its part. A text scrolled down is judged when the walk scrolls it back to the top. */
+function sunkStarts() {
+	const found = [];
+	const text = document.querySelector("[data-testid=lesson-reading]");
+	const room = text?.closest(".lh-lesson-window");
+	if (text && room && shown(text) && room.scrollTop < 1) {
+		const gap = sunkBy(text.getBoundingClientRect().top, room.getBoundingClientRect().top);
+		if (gap) found.push(finding("sunk start", [text], `${label(text)} starts ${gap} px under the top of its window`));
+	}
+	const part = document.querySelector(".lh-turn-left:not([hidden])");
+	const problem = part?.querySelector(".lh-turn-task");
+	if (problem && shown(problem)) {
+		const gap = sunkBy(problem.getBoundingClientRect().top, part.getBoundingClientRect().top);
+		if (gap) found.push(finding("sunk start", [problem], `${label(problem)} starts ${gap} px under the top of its part`));
+	}
+	return found;
+}
+
 /** Lone notice: beside the strip only an error comes out by itself; any other waits in the strip's count. */
 function loneNotices() {
 	const peek = document.querySelector("[data-peek][data-lh-menu=quiet]:not([inert])");
@@ -1016,7 +1047,7 @@ function keyChecks() {
 }
 
 export function checkPage() {
-	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs(), ...turnFoot(), ...loneNotices(), ...spacings(), ...barKeys(), ...emptyBoxes(), ...hollowBoxes(), ...emptyRooms(), ...cutStarts(), ...cutTails(), ...brokenPictures(), ...keyChecks()];
+	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs(), ...turnFoot(), ...sunkStarts(), ...loneNotices(), ...spacings(), ...barKeys(), ...emptyBoxes(), ...hollowBoxes(), ...emptyRooms(), ...cutStarts(), ...cutTails(), ...brokenPictures(), ...keyChecks()];
 	const seen = new Set();
 	return all.filter((f) => !seen.has(f.key) && seen.add(f.key));
 }

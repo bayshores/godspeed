@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent, widthParts } from "../../scripts/layout.mjs";
-import { boxMoved, carried, cross, cutOf, emptyBand, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, roomUnder, scrollerClip, sticksOut, tightPad, tooWide } from "../../scripts/layout-page.mjs";
+import { boxMoved, carried, cross, cutOf, emptyBand, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, roomUnder, scrollerClip, sticksOut, sunkBy, tightPad, tooWide } from "../../scripts/layout-page.mjs";
 import { PLAN_ORDER_SENT_BACK, SEED_CALL, WAITING_TOPIC, WRITTEN_TOPIC } from "../../scripts/layout-lessons.mjs";
 import { SPRING_EXAM } from "../../scripts/layout-jobs.mjs";
 import { SCREENS, widthsOf } from "../../scripts/layout-screens.mjs";
@@ -59,6 +59,15 @@ describe("spacing", () => {
 	it("a box's sides are off unless every one is the inset", () => {
 		assert.ok(!offInset([24, 24, 24.4], 24));
 		assert.ok(offInset([24, 20, 24], 24));
+	});
+});
+
+describe("sunk start", () => {
+	it("a part may start up to 48 px under the top of its room", () => {
+		assert.equal(sunkBy(124, 100), 0, "the page's own padding");
+		assert.equal(sunkBy(148, 100), 0, "48 px is the most");
+		assert.equal(sunkBy(149, 100), 49);
+		assert.equal(sunkBy(420.4, 100), 320, "whole pixels");
 	});
 });
 

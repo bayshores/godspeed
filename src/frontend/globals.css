@@ -1143,10 +1143,11 @@ body {
 .lh-turn-top:not([hidden]) ~ * .lh-lesson-window > * > .lh-page {
 	padding-top: 40px;
 }
-/* An open problem beside the text, the page's left part: as tall as what it holds, up to the room
-   under the step line, where its problem scrolls in its own box. It starts no higher than the text
-   and rests on the room's foot, level with the writing row's, so the two parts share a top and a
-   foot. The text and the writing row are the right part, the text resting on the row. */
+/* An open problem beside the text, the page's left part: from under the step line to the room's
+   foot, level with the text's top and the writing row's foot, so the two parts share a top and a
+   foot. Its plate fills the part and what it holds starts at the plate's top, scrolling in its own
+   box when it is longer. The text and the writing row are the right part, the text starting at the
+   top as it does in every place. */
 .lh-turn-left {
 	position: absolute;
 	z-index: 1;
@@ -1156,7 +1157,6 @@ body {
 	width: var(--lh-problem);
 	display: flex;
 	flex-direction: column;
-	justify-content: flex-end;
 	padding: 24px 0 20px;
 }
 @container room (width >= 1000px) {
@@ -1164,9 +1164,6 @@ body {
 		width: var(--lh-talk);
 		max-width: none;
 		margin-right: 0;
-	}
-	.lh-lesson-split .lh-lesson-column {
-		justify-content: flex-end;
 	}
 }
 /* The desk's room (LessonScroll, only with room for the book): the text and the page the teacher
@@ -1208,6 +1205,10 @@ body {
    (flex: 1) would size the pin by the whole problem, though the problem is cut to its folded height. */
 :is(.lh-turn-top, .lh-turn-left) :is(.lh-turn-task, [data-testid="your-turn"], [data-testid="turn-swap"], .lh-turn-body, .lh-turn-scroll) {
 	flex: 0 1 auto;
+}
+/* Beside the text the plate alone grows, to the part's foot; the boxes in it stay as tall as they hold. */
+.lh-turn-left .lh-turn-task {
+	flex-grow: 1;
 }
 :is(.lh-turn-top, .lh-turn-left) .lh-turn-scroll {
 	overflow-y: auto;
