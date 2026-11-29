@@ -94,14 +94,13 @@ const done = deadlines.find((d) => d.name === "Git branching exercises");
 await fetch(base("{pathSpace}") + "/" + done.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ done: true }) })${HTTP_OK};`;
 
 /** A task due yesterday in the other space, so the top bar asks about it on every page but Home. */
-const lateHomework = `const day = new Date(Date.now() - 86400000).toLocaleDateString("sv");
-await fetch("/api/spaces/{pathSpace}/deadlines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "homework", name: "Cover letter draft", date: day, fileIds: [] }) })${HTTP_OK};`;
+const lateHomework = `${dayFromNow}
+await fetch("/api/spaces/{pathSpace}/deadlines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "homework", name: "Cover letter draft", date: day(-1), fileIds: [] }) })${HTTP_OK};`;
 
 /** In the page: `settings` is what the server holds. */
 const readSettings = `const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json());`;
-/** Changes the general settings named in `fields` (object-literal text) and keeps the rest as read. */
-const setGeneral = (fields) => `${readSettings}
-await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, ${fields} }) })${HTTP_OK};`;
+/** Changes only the general settings named in `fields` (object-literal text); the server keeps the rest. */
+const setGeneral = (fields) => `await fetch("/api/settings/general", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ${fields} }) })${HTTP_OK};`;
 
 /** A space with nothing in it, made and opened. It stays open, so its screens come near the end, until "Home with no space" closes every space. */
 const newSpace = `const made = await fetch("/api/spaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Backend development", description: "Become a backend developer" }) })${HTTP_OK}.then((r) => r.json());
@@ -296,7 +295,7 @@ const sheetDrawn = (page) => `[data-testid=cheat-sheet-page]:nth-child(${page}) 
 const sheetPage = (deadline) => `/space/deadline/${deadline}/cheat-sheet`;
 const mockPage = (mock) => `/space/mock/{space}/${mock}`;
 /** The Sounds switch, which the run opens with off (layout.mjs); Noise's word shows only with it on. */
-const sounds = (on) => `await fetch("/api/settings/general", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ sounds: ${on} }) })${HTTP_OK}`;
+const sounds = (on) => setGeneral(`sounds: ${on}`);
 /** The window's sound goes nowhere, so Noise plays unheard. */
 const unheard = `window.AudioContext = class extends AudioContext { get destination() { return (this.sink ??= this.createMediaStreamDestination()); } }`;
 
@@ -622,7 +621,7 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		shows: "[data-testid=noise-word][aria-pressed=true]",
 	},
 	// The two screens below leave requests the stand-in helper holds; the lesson that follows them ends them.
-	{ name: "Cheat sheet being made", before: `${sounds(false)}; ${askSheet}`, url: sheetPage("{waitingDeadline}"), ready: "[data-testid=sheet-working]" },
+	{ name: "Cheat sheet being made", before: `${sounds(false)} ${askSheet}`, url: sheetPage("{waitingDeadline}"), ready: "[data-testid=sheet-working]" },
 	{ name: "Mock being written", before: askMock, url: "/space/deadline/{waitingDeadline}", ready: "[data-testid=deadline-mock-continue]", setup: `document.querySelector("[data-testid=deadline-mock-continue]").click()`, shows: "[data-testid=mock-writing]" },
 	{ name: "Lesson whose first reply the teacher works on", before: dropAskedRequests, url: waitingLesson, ready: deskUp },
 	// Stop is pressed at the first width; the widths after it open the lesson already stopped.

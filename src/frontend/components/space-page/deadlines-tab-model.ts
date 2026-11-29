@@ -51,8 +51,8 @@ type ComingRow<T> = { kind: "deadline"; deadline: T } | { kind: "gap"; gap: Rhyt
 
 /** "Coming up" with the outlines placed by their day: due at the day's end, as a deadline with no
  *  time, so after what is due earlier that day and before a deadline with no time that day.
- *  `coming` is soonest first. An outline that leaves as a deadline `joined` on its day gives way at
- *  once, so the new row takes its place and the rows after it hold still. */
+ *  An outline that leaves as a deadline `joined` on its day gives way at once, so the new row takes
+ *  its place and the rows after it hold still. */
 export function comingRows<T extends Listed>(coming: readonly T[], gaps: readonly Leaving<RhythmGap>[], joined: (d: T) => boolean): ComingRow<T>[] {
 	const stays = ({ item: gap, leaving }: Leaving<RhythmGap>) => !(leaving && coming.some((d) => d.date === gap.day && joined(d)));
 	return byDueMoment([
