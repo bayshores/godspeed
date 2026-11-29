@@ -75,7 +75,7 @@ pub fn space_files_text(card: &Json) -> String {
 	let mut lines = vec!["Space files (study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):".to_owned()];
 	for f in readable {
 		// Only a status other than "ready" is worth showing.
-		let status = Some(&f["status"]).filter(|_| FileStatus::of(f) != Some(FileStatus::Ready));
+		let status = (FileStatus::of(f) != Some(FileStatus::Ready)).then_some(&f["status"]);
 		let parts: Vec<String> = [Some(&f["size"]), status].into_iter().flatten().filter(|v| v.truthy()).map(|v| js_string(Some(v))).collect();
 		let about = if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) };
 		let kind = if FileKind::of(f) == Some(FileKind::Study) { "study material" } else { "space info" };

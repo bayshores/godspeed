@@ -195,7 +195,7 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session_and_shows_its_earlier
 	assert_eq!(opens(&fx)[0]["resume"], json!(A), "it goes on with the terminal's session");
 	assert!(fx.sends()[0].starts_with("## Where you left off"), "and hears where the learner is now");
 	let record = fx.app.stores.chats.get_chat(&old_id).unwrap();
-	assert_eq!(record["agentSession"]["id"], json!(format!("{A}")));
+	assert_eq!(record["agentSession"]["id"], json!(A));
 	assert!(record["agentSession"]["promptHash"].as_str().is_some(), "from now on like any talk chat");
 	// A line the session wrote after the chat came here is the record's, not the earlier words'.
 	let later = json!({ "type": "user", "message": { "role": "user", "content": "Where were we?" }, "timestamp": "2099-01-01T00:00:00.000Z" });

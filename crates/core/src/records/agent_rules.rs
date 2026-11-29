@@ -13,10 +13,8 @@ pub fn parse_where(raw: &Json) -> Option<Json> {
 	let mut out = Obj::new();
 	if let Some(area) = raw["area"].as_str().filter(|a| TEACHING_AREAS.iter().any(|t| t.id == *a)) {
 		out.insert("area", area);
-	} else if let Some(space_id) = raw["spaceId"].as_str().filter(|c| is_space_id(c)) {
-		out.insert("spaceId", space_id);
 	} else {
-		return None;
+		out.insert("spaceId", raw["spaceId"].as_str().filter(|c| is_space_id(c))?);
 	}
 	Some(Json::Obj(out))
 }
