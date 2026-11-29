@@ -10,13 +10,13 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::keys::{self, Key, KeyKind};
 use super::marks::{done_share, square};
+use super::popup;
 use super::week_card::card;
 use super::words::{Role, Words, striking};
 use super::{ctl, reg};
@@ -58,9 +58,7 @@ pub(crate) fn week(model: &HomeModel, week: &Week, form: WeekForm, window: &mut 
 		WeekForm::Band => band(model, week, window, cx),
 		WeekForm::Agenda => agenda(model, week, window, cx),
 	};
-	// A tick whose save failed is taken back, and the week says so over its blocks.
-	let failed = model.ticks.failure().map(|words| div().pb(px(8.)).child(Words::new(words.clone(), Role::Ui, cx.look().tokens.status.wrong).named("week", "save-failed")));
-	div().id(reg("home:week")).w_full().children(failed).child(glide("week", body, window, cx)).test_support().into_any_element()
+	div().id(reg("home:week")).w_full().child(glide("week", body, window, cx)).test_support().into_any_element()
 }
 
 fn nothing_this_week(cx: &App) -> Words {
@@ -172,7 +170,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 		None => key.into_any_element(),
 		Some(shown) => {
 			let (frame, teacher) = (model.frame.clone(), model.teacher.clone());
-			Popover::new(SharedString::from(format!("card:{id}"))).trigger(key).w(px(320.)).p(px(16.)).content(move |_, window, cx| card(&shown, &frame, color_index, &teacher, window, cx)).into_any_element()
+			popup::card(format!("week:{id}"), key, Anchor::TopLeft, move |control, window, cx| card(&shown, &frame, color_index, &teacher, &control, window, cx), window, cx)
 		}
 	};
 	match line {

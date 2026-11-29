@@ -166,18 +166,18 @@ fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &Eleme
 fn the_ring_shows_after_tab_and_not_after_a_click() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	let key = ctl("nav", "search");
+	let key = ctl("nav", "add-space");
 	click_and_settle(&mut cx, window, key.clone());
-	assert_ne!(focused(&mut cx, window).as_deref(), Some("ctl:nav:search"), "a click gave the key the keys");
+	assert_ne!(focused(&mut cx, window).as_deref(), Some("ctl:nav:add-space"), "a click gave the key the keys");
 	assert_eq!(ring_pixels(&mut cx, window, &key, "ring-after-click"), 0, "the ring shows after a click");
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	for _ in 0..20 {
-		if focused(&mut cx, window).as_deref() == Some("ctl:nav:search") {
+		if focused(&mut cx, window).as_deref() == Some("ctl:nav:add-space") {
 			break;
 		}
 		press(&mut cx, window, "tab");
 	}
-	assert_eq!(focused(&mut cx, window).as_deref(), Some("ctl:nav:search"), "Tab did not reach the magnifier");
+	assert_eq!(focused(&mut cx, window).as_deref(), Some("ctl:nav:add-space"), "Tab did not reach Add a space");
 	settle(&mut cx, window);
 	assert!(ring_pixels(&mut cx, window, &key, "ring-after-tab") > 0, "no ring after Tab");
 }

@@ -20,6 +20,7 @@ use super::progress::SpaceProgress;
 use super::spaces::Space;
 use super::ticks::Ticks;
 use crate::bridge;
+use crate::derive::search::LessonSummary;
 use crate::motion::moment::Moment;
 
 /// The events after which some read is out of date.
@@ -35,12 +36,14 @@ pub(crate) struct Snapshot {
 	pub(crate) no_space: Read<SpaceProgress>,
 	/// The teacher's name, as the learner set it.
 	pub(crate) teacher: Read<SharedString>,
+	/// Every lesson's summary, newest activity first, as `GET /api/chats` returns it.
+	pub(crate) lessons: Read<Vec<LessonSummary>>,
 }
 
 impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
-		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since } }
+		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since }, lessons: Read::Waiting { since } }
 	}
 
 	/// The teacher's name; the services' usual one while it is read, so no line names nobody.
@@ -63,6 +66,7 @@ pub(crate) struct Feed {
 	reading_spaces: Task<()>,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
+	reading_lessons: Task<()>,
 	reading_progress: HashMap<SharedString, Task<()>>,
 	reading_no_space: Task<()>,
 	_changes: Task<()>,
@@ -75,6 +79,7 @@ impl Feed {
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
 		feed.read_teacher(cx);
+		feed.read_lessons(cx);
 		feed
 	}
 
@@ -87,7 +92,7 @@ impl Feed {
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
 		let read_deadlines = data.deadlines.ready().cloned();
 		let idle = || Task::ready(());
-		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
+		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_lessons: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
@@ -109,6 +114,22 @@ impl Feed {
 	/// What the learner ticked, with each tick's moment.
 	pub(crate) fn ticks(&self) -> &Ticks {
 		&self.ticks
+	}
+
+	/// Takes the last tick save failure, with its space's color index when known, so the frame can
+	/// raise a notice for it once.
+	pub(crate) fn take_tick_failure(&mut self) -> Option<(Option<usize>, SharedString)> {
+		let (id, words) = self.ticks.take_failure()?;
+		let space_id = self.read_deadlines.as_ref().and_then(|read| {
+			read.open
+				.iter()
+				.chain(&read.done_today)
+				.find(|deadline| deadline.id == id)
+				.map(|deadline| &deadline.space_id)
+				.or_else(|| read.outlines.iter().find(|outline| outline.key == id).map(|outline| &outline.space_id))
+		});
+		let color = space_id.and_then(|space_id| self.data.spaces.ready()?.iter().find(|space| &space.id == space_id).map(|space| space.color_index));
+		Some((color, words))
 	}
 
 	/// An outline's answer, which waves it off: it goes, and the services keep the answer.
@@ -177,6 +198,10 @@ impl Feed {
 			self.data.deadlines = Read::Waiting { since };
 			self.read_deadlines(cx);
 		}
+		if matches!(self.data.lessons, Read::Failed(_)) {
+			self.data.lessons = Read::Waiting { since };
+			self.read_lessons(cx);
+		}
 		let mut progress_failed = false;
 		for read in self.data.progress.values_mut().chain([&mut self.data.no_space]).filter(|read| matches!(read, Read::Failed(_))) {
 			*read = Read::Waiting { since };
@@ -194,12 +219,18 @@ impl Feed {
 			EventKind::SpacesChanged => {
 				self.read_spaces(cx);
 				self.read_deadlines(cx);
+				self.read_lessons(cx);
 			}
 			// The settings are a record too.
 			EventKind::RecordChanged => {
 				self.read_spaces(cx);
 				self.read_deadlines(cx);
 				self.read_teacher(cx);
+				self.read_lessons(cx);
+			}
+			EventKind::ChatsChanged => {
+				self.read_lessons(cx);
+				self.read_progress(cx);
 			}
 			_ => self.read_progress(cx),
 		}
@@ -243,6 +274,20 @@ impl Feed {
 			feed.data.teacher = read.map_or_else(|why| failed("the teacher's name", why), Read::Ready);
 			cx.notify();
 		});
+	}
+
+	/// Reads every lesson's summary from `app.stores.chats.list_chats()`, as `GET /api/chats` does.
+	pub(crate) fn read_lessons(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.reading_lessons = bridge::read(
+			cx,
+			"lessons",
+			move || app.stores.chats.list_chats().iter().filter_map(LessonSummary::from_summary).collect::<Vec<_>>(),
+			|feed, read, cx| {
+				feed.data.lessons = read.map_or_else(|why| failed("the lessons", why), Read::Ready);
+				cx.notify();
+			},
+		);
 	}
 
 	/// Reads each open space's progress and the lessons' with no space, and forgets the spaces no

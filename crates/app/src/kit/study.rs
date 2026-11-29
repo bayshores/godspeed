@@ -5,11 +5,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, div, px};
+use gpui_kit::{AnyElement, App, Window, div, px};
 
 use super::keys::{Key, KeyKind};
 use super::marks::square;
-use super::space_menu::space_menu;
+use super::menu;
 use super::words::{Role, Words};
 use super::ctl;
 use crate::look::ActiveLook as _;
@@ -36,7 +36,7 @@ pub(crate) fn study_key(model: &HomeModel, kind: KeyKind, cx: &App) -> Key {
 }
 
 /// The space the lesson goes in, with a menu of the open spaces; none with fewer than two.
-pub(crate) fn space_chip(model: &HomeModel, cx: &App) -> Option<AnyElement> {
+pub(crate) fn space_chip(model: &HomeModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let chosen = model.chip.as_ref()?;
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl("home", "space"), KeyKind::Flat)
@@ -48,5 +48,5 @@ pub(crate) fn space_chip(model: &HomeModel, cx: &App) -> Option<AnyElement> {
 		.child(Words::new(chosen.name.clone(), Role::Body, tokens.text.two).named("home", "space").cut())
 		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
 	let page = model.page.clone();
-	Some(div().min_w_0().child(space_menu("box-space", trigger, &model.open, move |space, _, cx| page.update(cx, |page: &mut HomePage, cx| page.choose(space, cx)))).into_any_element())
+	Some(div().min_w_0().child(menu::spaces("box-space", trigger, &model.open, move |space, _, cx| page.update(cx, |page: &mut HomePage, cx| page.choose(space, cx)), window, cx)).into_any_element())
 }

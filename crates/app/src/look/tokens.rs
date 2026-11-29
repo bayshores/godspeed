@@ -24,11 +24,8 @@ pub(crate) struct Tokens {
 	/// The keyboard focus ring: the one stroke the look draws around a thing.
 	pub(crate) ring: Ring,
 	pub(crate) dialog: DialogLook,
-	#[expect(dead_code, reason = "the menus' package reads it, and takes this line off")]
 	pub(crate) menu: MenuLook,
-	#[expect(dead_code, reason = "the pop-up cards' package reads it, and takes this line off")]
 	pub(crate) card: CardLook,
-	#[expect(dead_code, reason = "the notices' package reads it, and takes this line off")]
 	pub(crate) notice: NoticeLook,
 	#[expect(dead_code, reason = "the fields' package reads it, and takes this line off")]
 	pub(crate) field: FieldLook,
@@ -59,7 +56,6 @@ pub(crate) struct DialogLook {
 	pub(crate) fill: Hsla,
 	pub(crate) radius: Pixels,
 	/// Its width, where the window leaves room for it. The shortcuts list is wider, as today's.
-	#[expect(dead_code, reason = "the dialogs' package reads it, and takes this line off")]
 	pub(crate) width: Pixels,
 	/// Its empty sides, and the least room kept between it and the window's edges.
 	pub(crate) padding: Pixels,
@@ -258,7 +254,6 @@ pub(crate) struct Shadows {
 	/// Under the page's one raised object.
 	pub(crate) raised: Vec<BoxShadow>,
 	/// Under a thing that floats over the page: a menu, a pop-up, a tooltip.
-	#[expect(dead_code, reason = "the menus' package reads it, and takes this line off")]
 	pub(crate) float: Vec<BoxShadow>,
 	pub(crate) dialog: Vec<BoxShadow>,
 }

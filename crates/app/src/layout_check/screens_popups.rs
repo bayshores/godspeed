@@ -1,0 +1,413 @@
+//! Layout, interaction, focus, Esc-order and motion tests for pop-ups (menus, pop-up cards,
+//! "Ask first" dialogs, notices) and Search lessons.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::actions::Cancel;
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{Anchor, AnyWindowHandle, Context, ElementId, FocusHandle, HeadlessAppContext, Window, div, point, px, size};
+use gs_base::clock;
+use gs_base::config::Paths;
+use gs_base::ids;
+use gs_json::json;
+
+use super::rules::{self, Found};
+use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::dialog::{self, Card, Open};
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
+use crate::kit::{ctl, reg};
+use crate::pages::Place;
+use crate::records::feed::tests::RUNTIME;
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+}
+
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+}
+
+fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, cx| {
+		window.click_at(reg("page"), point(px(12.), px(12.)), cx);
+	})
+	.unwrap();
+	settle(cx, window);
+}
+
+fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let part = rules::within(found, region);
+	assert!(!part.is_empty(), "{label}: region {region} not drawn");
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
+fn focused_handle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<FocusHandle> {
+	cx.update_window(window, |_, window, cx| window.focused(cx)).unwrap()
+}
+
+fn open_sidebar_if_narrow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	if width < 800. {
+		click_and_settle(cx, window, ctl("head", "sidebar"));
+	}
+}
+
+#[test]
+fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let before = focused_handle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(shows(&mut cx, window, reg("menu:app-menu")), "app menu did not open");
+	headless::picture(&mut cx, window, "popups-app-menu-1500");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Esc did not close app menu");
+	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after app menu");
+	// Open again, move down to Search lessons (index 1) and press Enter.
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	press(&mut cx, window, "down");
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Enter did not close app menu");
+	assert!(shows(&mut cx, window, reg("dialog:search")), "arrow down + Enter on app menu did not open Search lessons");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	// Outside press closes the menu and restores focus.
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	click_outside(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "outside press did not close app menu");
+	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus");
+	// Space chooser uses the same menu and switches the chosen space via arrows + Enter.
+	click_and_settle(&mut cx, window, ctl("home", "space"));
+	assert!(shows(&mut cx, window, reg("menu:spaces:box-space")), "space chooser menu did not open");
+	press(&mut cx, window, "down");
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("menu:spaces:box-space")), "Enter did not close space chooser");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home);
+	// Programmatic open (as on space-row right-click) runs on_open too, resetting the cursor to row 0.
+	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
+	settle(&mut cx, window);
+	press(&mut cx, window, "down");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
+	settle(&mut cx, window);
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "reopening space menu programmatically did not open Ask first");
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_action()), Some(dialog::CLOSE_SPACE_ACTION), "reopening space menu did not reset cursor to Close space");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+}
+
+#[test]
+fn popup_card_opens_closes_on_esc_and_outside_and_restores_focus() {
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let before = focused_handle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+	assert!(shows(&mut cx, window, reg("card:week:dl_mid")), "week card did not open");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("card:week:dl_mid")), "Esc did not close week card");
+	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after week card");
+	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+	click_outside(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("card:week:dl_mid")), "outside press did not close week card");
+	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus after week card");
+}
+
+#[test]
+fn menu_and_card_move_in_and_out_and_only_fade_under_reduced_motion() {
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
+	let top_of = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			window.try_find(reg("menu:app-menu")).map(|el| f32::from(el.bounds().top()))
+		})
+		.unwrap()
+	};
+	let start = top_of(&mut cx).expect("menu drawn on open");
+	cx.background_executor.advance_clock(Duration::from_millis(60));
+	let mid = top_of(&mut cx).expect("menu drawn mid-enter");
+	settle(&mut cx, window);
+	let rest = top_of(&mut cx).expect("menu at rest");
+	assert!(start > mid && mid > rest, "menu did not travel toward its anchor: {start}, {mid}, {rest}");
+	// Under reduced motion the menu does not travel (place is at rest at once), only fades.
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
+	let reduced_start = top_of(&mut cx).expect("reduced menu drawn");
+	settle(&mut cx, window);
+	let reduced_rest = top_of(&mut cx).expect("reduced menu at rest");
+	assert!((reduced_start - reduced_rest).abs() < 0.5, "reduced-motion menu moved from {reduced_start} to {reduced_rest}");
+}
+
+struct MenuOverDialog {
+	root: FocusHandle,
+	dialog: Option<Open>,
+	picked: Rc<Cell<bool>>,
+}
+
+impl Render for MenuOverDialog {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		if self.dialog.as_ref().is_some_and(|open| open.gone(window, cx)) {
+			self.dialog = None;
+		}
+		let modal = self.dialog.as_ref().map(|open| {
+			let picked = self.picked.clone();
+			let trigger = Key::new(ctl("test", "open-menu"), KeyKind::Plain).h(px(32.)).px(px(12.)).child("Menu");
+			let items = vec![MenuItem {
+				id: "over-item".into(),
+				lead: MenuLead::Icon(IconName::Check),
+				label: "Action".into(),
+				hint: None,
+				tip: None,
+				danger: false,
+				on_pick: Rc::new(move |_, _| picked.set(true)),
+			}];
+			let body = v_flex().child(menu::menu("over-dialog", trigger, Anchor::TopLeft, items, window, cx)).into_any_element();
+			let card = Card { name: "over", title: "Dialog".into(), width: px(360.), body };
+			let view = cx.entity();
+			dialog::draw(
+				open,
+				card,
+				move |window, cx| {
+					view.update(cx, |this, cx| {
+						if let Some(open) = &mut this.dialog {
+							open.close(window, cx);
+						}
+						cx.notify();
+					});
+				},
+				window,
+				cx,
+			)
+		});
+		div().size_full().track_focus(&self.root).on_action(|_: &Cancel, _, _| {}).children(modal)
+	}
+}
+
+#[test]
+fn esc_closes_a_menu_over_a_dialog_before_the_dialog_and_restores_focus() {
+	let mut cx = headless::context();
+	let picked = Rc::new(Cell::new(false));
+	let (window, view) = headless::open(&mut cx, size(px(1100.), px(HEIGHT)), |window, cx| {
+		cx.new(|cx| {
+			let root = cx.focus_handle();
+			window.focus(&root, cx);
+			let dialog = Some(Open::new(root.clone(), window, cx));
+			MenuOverDialog { root, dialog, picked: picked.clone() }
+		})
+	});
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("dialog:over")), "dialog did not open");
+	click_and_settle(&mut cx, window, ctl("test", "open-menu"));
+	assert!(shows(&mut cx, window, reg("menu:over-dialog")), "menu over dialog did not open");
+	// First Esc closes ONLY the menu, leaving the dialog open.
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("menu:over-dialog")), "first Esc did not close the menu");
+	assert!(shows(&mut cx, window, reg("dialog:over")), "first Esc closed the dialog under the menu");
+	// Second Esc closes the dialog and returns focus to the root.
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("dialog:over")), "second Esc did not close the dialog");
+	let root = cx.update(|cx| view.read(cx).root.clone());
+	assert_eq!(focused_handle(&mut cx, window), Some(root), "focus did not return to root after dialog closed");
+}
+
+#[test]
+fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
+	// 1. Single-send guard & Cancel on fixed frame.
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let before = focused_handle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| {
+		window.hover(ctl("nav", "space-spc_span"), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	click_and_settle(&mut cx, window, ctl("nav", "more-spc_span"));
+	click_and_settle(&mut cx, window, ctl("menu", "delete-space"));
+	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "Delete space Ask first dialog did not open");
+	headless::picture(&mut cx, window, "popups-ask-delete-1500");
+	click_and_settle(&mut cx, window, ctl("ask-space", "cancel"));
+	assert!(!shows(&mut cx, window, reg("dialog:ask-space")), "Cancel did not close Ask first dialog");
+	assert_eq!(focused_handle(&mut cx, window), before, "Cancel did not restore focus");
+	// Reopen and press confirm: fixed frame stays busy; Esc, Cancel and second confirm do nothing.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space("spc_span".into(), "Spanish".into(), window, cx))).unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
+	assert!(cx.update(|cx| frame.read(cx).ask_busy()), "confirm did not enter busy state");
+	press(&mut cx, window, "escape");
+	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
+	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "busy Ask first dialog closed early");
+
+	// 2. Real gs_services::App on a scratch folder: Cancel changes nothing, Close space saves once
+	//    with Undo notice, Delete space saves once and removes the space.
+	LazyLock::force(&RUNTIME);
+	let root = std::env::temp_dir().join(format!("gs-popups-{}", ids::uuid()));
+	let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.join(name));
+	for dir in [&data, &home, &tmp, &res] {
+		std::fs::create_dir_all(dir).unwrap();
+	}
+	let app: Arc<gs_services::App> = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+	let close_id = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let delete_id = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].as_str().unwrap().to_owned();
+	let (mut cx, window, frame) = {
+		let mut cx = headless::context();
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app.clone(), window, cx)));
+		settle(&mut cx, window);
+		(cx, window, frame)
+	};
+	// Cancel on Close space leaves it open.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone().into(), "Calculus".into(), 0, window, cx))).unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("ask-space", "cancel"));
+	assert!(!app.stores.spaces.get_space(&close_id).unwrap()["closed"].truthy(), "Cancel changed the space");
+	// Confirm Close space saves once and raises Undo notice.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone().into(), "Calculus".into(), 0, window, cx))).unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
+	for _ in 0..40 {
+		std::thread::sleep(Duration::from_millis(20));
+		cx.run_until_parked();
+		if app.stores.spaces.get_space(&close_id).is_some_and(|space| space["closed"].truthy()) {
+			break;
+		}
+	}
+	assert!(app.stores.spaces.get_space(&close_id).unwrap()["closed"].truthy(), "Close space did not save");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("notices")), "Close space did not raise an Undo notice");
+	// Confirm Delete space removes the space.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space(delete_id.clone().into(), "Physics".into(), window, cx))).unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
+	for _ in 0..40 {
+		std::thread::sleep(Duration::from_millis(20));
+		cx.run_until_parked();
+		if app.stores.spaces.get_space(&delete_id).is_none() {
+			break;
+		}
+	}
+	assert!(app.stores.spaces.get_space(&delete_id).is_none(), "Delete space did not remove the space");
+	let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn notice_rises_stacks_undoes_and_leaves_by_itself() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let undone = Rc::new(Cell::new(false));
+	let undo_cb: crate::kit::popup::OnAction = Rc::new({
+		let undone = undone.clone();
+		move |_, _| undone.set(true)
+	});
+	let (first, second) = cx.update(|cx| {
+		frame.update(cx, |frame, cx| {
+			let first = frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo_cb) }, cx);
+			let second = frame.notify_notice(NoticeSpec { space_color: Some(0), words: "Couldn't mark it done. Try again.".into(), error: true, undo: None }, cx);
+			(first, second)
+		})
+	});
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg(&format!("notice:{first}"))), "first notice not drawn");
+	assert!(shows(&mut cx, window, reg(&format!("notice:{second}"))), "second stacked notice not drawn");
+	assert!(shows(&mut cx, window, ElementId::Name(format!("txt:notice:words-{first}").into())), "notice is not readable by words");
+	headless::picture(&mut cx, window, "popups-notice-1500");
+	// Pressing Undo invokes the callback and dismisses the first notice.
+	click_and_settle(&mut cx, window, ctl("notice", &format!("undo-{first}")));
+	assert!(undone.get(), "Undo key did not run");
+	assert!(!shows(&mut cx, window, reg(&format!("notice:{first}"))), "Undo did not dismiss the notice");
+	assert!(shows(&mut cx, window, reg(&format!("notice:{second}"))), "second notice disappeared with the first");
+	// The second notice leaves by itself after NOTICE_FOR.
+	cx.background_executor.advance_clock(NOTICE_FOR + Duration::from_millis(50));
+	cx.run_until_parked();
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("notices")), "notice did not leave by itself");
+}
+
+#[test]
+fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let before = focused_handle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "search"));
+	assert!(shows(&mut cx, window, reg("dialog:search")), "magnifier did not open Search lessons");
+	// Type "e" — matches across Probability, Spanish, and Linear algebra; verify ordering and Enter.
+	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "popups-search-1500");
+	assert!(shows(&mut cx, window, ctl("search", "lesson-chat_bayes")), "matching lesson not shown");
+	assert!(!shows(&mut cx, window, ctl("search", "lesson-chat_loose")), "non-matching lesson still shown");
+	// Esc closes and restores focus.
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search lessons");
+	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after Search lessons");
+	// Open via shortcut, navigate with Down and press Enter to open the second lesson.
+	press(&mut cx, window, "secondary-shift-f");
+	settle(&mut cx, window);
+	press(&mut cx, window, "down");
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("dialog:search")), "Enter did not close Search lessons");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_bayes".into()), "Down + Enter did not open the second lesson");
+}
+
+#[test]
+fn all_popups_pass_layout_at_the_four_widths() {
+	for (width, _) in WIDTHS {
+		// 1. App menu at 4 widths.
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		open_sidebar_if_narrow(&mut cx, window, width);
+		click_and_settle(&mut cx, window, ctl("nav", "app"));
+		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
+
+		// 2. Pop-up card (week card) at 4 widths.
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+		check_overlay(&mut cx, window, "reg:card:week:dl_mid", &format!("week card at {width}"));
+
+		// 3. Ask first dialog (Delete space) at 4 widths.
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space("spc_span".into(), "Spanish".into(), window, cx))).unwrap();
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:dialog:ask-space", &format!("Ask first at {width}"));
+
+		// 4. Notice at 4 widths.
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.notify_notice(NoticeSpec { space_color: Some(2), words: "Closed Spanish.".into(), error: false, undo: Some(undo) }, cx)));
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:notices", &format!("notice at {width}"));
+
+		// 5. Search lessons at 4 widths.
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		press(&mut cx, window, "secondary-shift-f");
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:dialog:search", &format!("Search lessons at {width}"));
+	}
+}

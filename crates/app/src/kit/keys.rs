@@ -31,6 +31,8 @@ pub(crate) enum KeyKind {
 	OnRaised,
 	/// The view's one main key.
 	Main,
+	/// A destructive confirmation key, such as Delete space.
+	Danger,
 }
 
 /// Where the pointer is, kept for each key between frames.
@@ -54,6 +56,8 @@ pub(crate) struct Key {
 	lead: Option<(AnyElement, AnyElement)>,
 	/// Its last child, the same way.
 	end: Option<(AnyElement, AnyElement)>,
+	/// Keep the `end` hover child mounted even when the pointer leaves, such as while its menu is open.
+	keep_end: bool,
 	children: Vec<AnyElement>,
 	/// How much of its own fill and lift it shows, 0 to 1: a key whose fill fades away.
 	fill_share: f32,
@@ -66,7 +70,7 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, keep_end: false, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
 	}
 
 	/// Rounds it by `corner` in place of the look's key corner.
@@ -91,6 +95,12 @@ impl Key {
 	/// Its last child is `rest`, and `over` while the pointer is over the key, as `lead`.
 	pub(crate) fn end(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
 		self.end = Some((rest.into_any_element(), over.into_any_element()));
+		self
+	}
+
+	/// Keeps the `end` hover child shown while `keep` is true, such as while its menu is open.
+	pub(crate) fn keep_end(mut self, keep: bool) -> Key {
+		self.keep_end = keep;
 		self
 	}
 
@@ -153,6 +163,11 @@ impl RenderOnce for Key {
 			KeyKind::Plain => tokens.keys.plain,
 			KeyKind::OnRaised => tokens.keys.on_raised,
 			KeyKind::Main => tokens.keys.main,
+			KeyKind::Danger => crate::look::tokens::KeyTones {
+				rest: tokens.status.wrong,
+				hover: tokens.status.wrong.blend(tokens.text.one.opacity(0.12)),
+				pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
+			},
 			KeyKind::Flat | KeyKind::Nav => tokens.keys.flat,
 		};
 		let picked = if self.kind == KeyKind::Nav { tokens.surface.nav_selected } else { tokens.surface.selected };
@@ -193,7 +208,7 @@ impl RenderOnce for Key {
 			_ => px(0.),
 		};
 		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
-		let end = self.end.map(|(rest, under)| if shows_own { under } else { rest });
+		let end = self.end.map(|(rest, under)| if shows_own || self.keep_end { under } else { rest });
 		let id = self.id.clone();
 		let mut key = self
 			.base
@@ -274,6 +289,12 @@ pub(crate) fn own_press(key: Key) -> Div {
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(tokens.space.key_side).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
+}
+
+/// A red key for a destructive confirmation, such as Delete space.
+pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(tokens.space.key_side).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
 }
 
 /// A square key with only an icon, which its tooltip names.

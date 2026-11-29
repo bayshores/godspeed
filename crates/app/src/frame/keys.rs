@@ -30,7 +30,7 @@ impl Frame {
 				Some(space) => frame.study_in(space, cx),
 				None => frame.go(Place::Home, cx),
 			}))
-			.on_action(cx.listener(|frame, _: &SearchLessons, _, cx| frame.say("sessions-search", cx)))
+			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, _, cx| {
 				if frame.in_lesson() || matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
 					frame.say("find", cx);

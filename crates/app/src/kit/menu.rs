@@ -1,0 +1,212 @@
+//! Menus: the app menu, each space's More menu, and the open-spaces choosers. Built on the
+//! anchored pop-up host (`popup`), reading its fill, corner, padding, row height, hover tone, width
+//! and float shadow from the look's `menu` tokens. Each row has an optional leading mark (an icon
+//! or a space's color square), words and an optional key hint from `keys::hint`. Up and Down walk
+//! the rows, Enter or Space picks the lit one, and Esc or a press outside closes the menu and gives
+//! the keys back where they were.
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::ctl;
+use super::marks::square;
+use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, faded_shadow};
+use super::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::pages::home::SpaceRef;
+
+/// What leads a menu row ahead of its words.
+#[derive(Clone, Copy)]
+pub(crate) enum MenuLead {
+	Icon(IconName),
+	Square(usize),
+}
+
+/// One row of a menu.
+pub(crate) struct MenuItem {
+	/// Its test id suffix: `ctl:menu:<id>`.
+	pub(crate) id: SharedString,
+	pub(crate) lead: MenuLead,
+	pub(crate) label: SharedString,
+	/// Short shortcut text from `keys::hint`, drawn at the row's right.
+	pub(crate) hint: Option<SharedString>,
+	/// Optional tooltip, such as "Not built yet." for an unbuilt entry.
+	pub(crate) tip: Option<SharedString>,
+	/// Drawn in the look's wrong/danger tone, for Delete actions.
+	pub(crate) danger: bool,
+	pub(crate) on_pick: OnAction,
+}
+
+/// Which row the keyboard or pointer currently highlights, kept per menu between frames.
+struct MenuCursor {
+	picked: usize,
+}
+
+fn cursor_key(id: &str) -> ElementId {
+	ElementId::Name(format!("menu-cursor:{id}").into())
+}
+
+/// An anchored menu named `id` hanging from `trigger` with `items`.
+pub(crate) fn menu<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement
+where
+	T: Selectable + IntoElement + 'static,
+{
+	let id = id.into();
+	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor { picked: 0 });
+	let count = items.len();
+	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
+	let parent = window.current_view();
+	let on_open: OnAction = Rc::new({
+		let cursor = cursor.clone();
+		move |_, cx| cursor.update(cx, |cursor, _| cursor.picked = 0)
+	});
+	let on_key: OnKey = Rc::new({
+		let cursor = cursor.clone();
+		move |event: &KeyDownEvent, control, window, cx| {
+			if count == 0 || event.keystroke.modifiers.modified() {
+				return;
+			}
+			match event.keystroke.key.as_str() {
+				"down" => {
+					cx.stop_propagation();
+					window.prevent_default();
+					cursor.update(cx, |cursor, _| cursor.picked = (cursor.picked + 1) % count);
+					cx.notify(parent);
+				}
+				"up" => {
+					cx.stop_propagation();
+					window.prevent_default();
+					cursor.update(cx, |cursor, _| cursor.picked = (cursor.picked + count - 1) % count);
+					cx.notify(parent);
+				}
+				"enter" | "space" => {
+					cx.stop_propagation();
+					window.prevent_default();
+					let at = cursor.read(cx).picked.min(count - 1);
+					control.close(window, cx);
+					actions[at](window, cx);
+				}
+				_ => {}
+			}
+		}
+	});
+	let reg_id = ElementId::Name(format!("reg:menu:{id}").into());
+	popup::host(
+		HostSpec { id, anchor, on_open: Some(on_open), on_key: Some(on_key) },
+		trigger,
+		move |control, opacity, window, cx| {
+			let picked = cursor.read(cx).picked.min(count.saturating_sub(1));
+			let rows: Vec<AnyElement> = items
+				.into_iter()
+				.enumerate()
+				.map(|(index, item)| menu_row(index, item, index == picked, &cursor, &control, parent, cx))
+				.collect();
+			let tokens = &cx.look().tokens;
+			let look = &tokens.menu;
+			let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
+			let width = look.width.min(max_w);
+			v_flex()
+				.id(reg_id)
+				.w(width)
+				.p(look.padding)
+				.bg(look.fill)
+				.rounded(look.radius)
+				.shadow(faded_shadow(&tokens.shadow.float, opacity))
+				.children(rows)
+				.test_support()
+				.into_any_element()
+		},
+		window,
+		cx,
+	)
+}
+
+fn menu_row(
+	index: usize,
+	item: MenuItem,
+	highlighted: bool,
+	cursor: &gpui_kit::Entity<MenuCursor>,
+	control: &PopupControl,
+	parent: gpui_kit::EntityId,
+	cx: &App,
+) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let look = &tokens.menu;
+	let word_color = if item.danger { tokens.status.wrong } else { tokens.text.one };
+	let icon_color = if item.danger { tokens.status.wrong } else { tokens.text.two };
+	let lead = match item.lead {
+		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
+		MenuLead::Square(color_index) => square(color_index, cx).into_any_element(),
+	};
+	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Ui, tokens.text.three).named("menu", &format!("{}-key", item.id))));
+	let cursor = cursor.clone();
+	let control = control.clone();
+	let on_pick = item.on_pick;
+	let mut row = div()
+		.id(ctl("menu", &item.id))
+		.w_full()
+		.h(look.row)
+		.px(px(8.))
+		.gap(px(8.))
+		.flex()
+		.items_center()
+		.rounded(tokens.radius.key)
+		.cursor_pointer()
+		.when(highlighted, |row| row.bg(look.row_hover))
+		.child(lead)
+		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
+		.children(hint)
+		.on_hover(move |over, _, cx| {
+			if *over && cursor.read(cx).picked != index {
+				cursor.update(cx, |cursor, _| cursor.picked = index);
+				cx.notify(parent);
+			}
+		})
+		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+		.on_click(move |_, window, cx| {
+			control.close(window, cx);
+			on_pick(window, cx);
+		});
+	if let Some(tip) = item.tip {
+		row = row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+	}
+	row.test_support().into_any_element()
+}
+
+/// A menu of the open spaces hanging from `trigger`: each row has the space's color square and
+/// name, and a pick closes the menu and hands the space id to `pick`.
+pub(crate) fn spaces<T>(
+	id: &str,
+	trigger: T,
+	spaces: &[SpaceRef],
+	pick: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement
+where
+	T: Selectable + IntoElement + 'static,
+{
+	let pick = Rc::new(pick);
+	let items: Vec<MenuItem> = spaces
+		.iter()
+		.map(|space| {
+			let (pick, space_id) = (pick.clone(), space.id.clone());
+			MenuItem {
+				id: format!("{id}-{}", space.id).into(),
+				lead: MenuLead::Square(space.color_index),
+				label: space.name.clone(),
+				hint: None,
+				tip: None,
+				danger: false,
+				on_pick: Rc::new(move |window, cx| pick(space_id.clone(), window, cx)),
+			}
+		})
+		.collect();
+	menu(SharedString::from(format!("spaces:{id}")), trigger, Anchor::TopLeft, items, window, cx)
+}

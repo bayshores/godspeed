@@ -2,17 +2,20 @@
 //! with its menu and the magnifier, the places and the open spaces under one sliding fill for the
 //! picked one, and the teacher's row pinned at the foot, which opens and closes Activity.
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::{Frame, act, go_to};
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
+use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::not_built;
+use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -25,9 +28,14 @@ use crate::records::spaces::Space;
 /// The sidebar's top row, where the Mac's window buttons sit.
 const BUTTONS_ROW: f32 = 44.;
 const TEACHER_ROW: f32 = 44.;
-/// The app menu's rows: each one's words, the action of the app's one list it fires (which its key
-/// fires too), and whether what it opens is built.
-const MENU: [(&str, Option<&str>, bool); 5] = [("Settings", Some("open-settings"), true), ("Search lessons", Some("sessions-search"), false), ("Keyboard shortcuts", Some("shortcuts"), true), ("Release notes", None, false), ("Report a bug", None, false)];
+/// The app menu's rows: words, icon, action id from the one shortcut list, and whether built.
+const MENU: [(&str, IconName, Option<&str>, bool); 5] = [
+	("Settings", IconName::Settings, Some("open-settings"), true),
+	("Search lessons", IconName::Search, Some("sessions-search"), true),
+	("Keyboard shortcuts", IconName::Keyboard, Some("shortcuts"), true),
+	("Release notes", IconName::FileText, None, false),
+	("Report a bug", IconName::Bug, None, false),
+];
 /// The rows under the sliding fill before the spaces: Home, Ask and the room between.
 const ROWS_BEFORE_SPACES: usize = 3;
 
@@ -44,12 +52,9 @@ fn nav_words(text: impl Into<SharedString>, thing: &str, picked: bool, cx: &App)
 }
 
 pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let app_row = h_flex()
-		.h(px(36.))
-		.flex_none()
-		.justify_between()
-		.child(app_menu(cx))
-		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).tip(not_built::tip("Search lessons")));
+	let frame = parts.frame.clone();
+	let search = keys::icon("nav", "search", IconName::Search, "Search lessons", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.show_search(window, cx)));
+	let app_row = h_flex().h(px(36.)).flex_none().justify_between().child(app_menu(window, cx)).child(search);
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
@@ -72,23 +77,16 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 
 /// Home, Ask, the open spaces and "Add a space", with the picked one's fill sliding between them.
 fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let place_row = |thing: &str, words: &'static str, icon: IconName, place: Place, cx: &App| {
-		let picked = parts.place == place;
-		let color = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
-		nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(color)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
-	};
+	let home = place_row(parts, "home", "Home", IconName::House, Place::Home, window, cx);
+	let ask = place_row(parts, "ask", "Ask", IconName::MessageCircle, Place::Ask, window, cx);
 	// While no space exists, the row points at the step Home asks for, a tone brighter.
 	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
 	let add = nav_row("add-space", false, cx)
 		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
 		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
 		.tip(not_built::tip("Add a space"));
-	let list = v_flex()
-		.child(place_row("home", "Home", IconName::House, Place::Home, cx))
-		.child(place_row("ask", "Ask", IconName::MessageCircle, Place::Ask, cx))
-		.child(div().h(px(20.)).flex_none())
-		.children(parts.spaces.iter().map(|space| space_row(parts, space, window, cx)))
-		.child(add);
+	let spaces: Vec<AnyElement> = parts.spaces.iter().map(|space| space_row(parts, space, window, cx)).collect();
+	let list = v_flex().child(home).child(ask).child(div().h(px(20.)).flex_none()).children(spaces).child(add);
 	let picked = match &parts.place {
 		Place::Home => Some(0),
 		Place::Ask => Some(1),
@@ -99,15 +97,63 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	fill::sliding("nav", list, picked, tone, window, cx)
 }
 
-fn space_row(parts: &FrameParts, space: &Space, window: &Window, cx: &App) -> AnyElement {
+fn place_row(parts: &FrameParts, thing: &str, words: &'static str, icon: IconName, place: Place, window: &Window, cx: &App) -> Key {
+	let picked = parts.place == place;
+	let color = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
+	nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(color)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
+}
+
+fn space_row(parts: &FrameParts, space: &Space, window: &mut Window, cx: &mut App) -> AnyElement {
 	let thing = format!("space-{}", space.id);
+	let menu_id = format!("space-more:{}", space.id);
 	let picked = matches!(&parts.place, Place::Space { id, .. } if *id == space.id);
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
-	nav_row(&thing, picked, cx)
+	let open = popup::is_shown(&menu_id, cx);
+	let more = space_more_menu(&parts.frame, space, &menu_id, window, cx);
+	let right_id = menu_id.clone();
+	let row = nav_row(&thing, picked, cx)
+		.w_full()
 		.child(square(space.color_index, cx))
-		.child(nav_words(space.name.clone(), &thing, picked, cx).cut())
-		.on_click(go_to(&parts.frame, progress, window))
+		.child(div().flex_1().min_w_0().flex().child(nav_words(space.name.clone(), &thing, picked, cx).cut()))
+		.end(div(), more)
+		.keep_end(open)
+		.on_click(go_to(&parts.frame, progress, window));
+	div()
+		.w_full()
+		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+			cx.stop_propagation();
+			let _ = popup::open(&right_id, window, cx);
+		})
+		.child(row)
 		.into_any_element()
+}
+
+/// The three-dot More key and menu for a space row: Close space and Delete space.
+fn space_more_menu(frame: &Entity<Frame>, space: &Space, menu_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+	let trigger = keys::icon("nav", &format!("more-{}", space.id), IconName::Ellipsis, "More", cx).size(px(24.));
+	let (close_frame, close_id, close_name, close_color) = (frame.clone(), space.id.clone(), space.name.clone(), space.color_index);
+	let (del_frame, del_id, del_name) = (frame.clone(), space.id.clone(), space.name.clone());
+	let items = vec![
+		MenuItem {
+			id: "close-space".into(),
+			lead: MenuLead::Icon(IconName::Archive),
+			label: "Close space".into(),
+			hint: None,
+			tip: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| close_frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone(), close_name.clone(), close_color, window, cx))),
+		},
+		MenuItem {
+			id: "delete-space".into(),
+			lead: MenuLead::Icon(IconName::Trash),
+			label: "Delete space".into(),
+			hint: None,
+			tip: None,
+			danger: true,
+			on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),
+		},
+	];
+	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu::menu(SharedString::from(menu_id.to_owned()), trigger, Anchor::TopRight, items, window, cx)).into_any_element()
 }
 
 /// The teacher's status dot: still and quiet while it does nothing, bright while it works, amber
@@ -144,8 +190,9 @@ fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// "godspeed" with its chevron, which opens the app menu. A row with a key shows it at its end.
-fn app_menu(cx: &App) -> AnyElement {
+/// "godspeed" with its chevron, which opens the app menu. Each row carries its icon, words, and
+/// shortcut hint from the app's one list.
+fn app_menu(window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl("nav", "app"), KeyKind::Nav)
 		.h(tokens.size.bar_key)
@@ -153,28 +200,25 @@ fn app_menu(cx: &App) -> AnyElement {
 		.gap(px(4.))
 		.child(Words::new("godspeed", Role::Body, tokens.text.one).named("nav", "app"))
 		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
-	Popover::new("app-menu")
-		.trigger(trigger)
-		.w(px(220.))
-		.p(px(4.))
-		.content(move |_, _, cx| {
-			let popover = cx.entity();
-			let rows = MENU.map(|(name, id, built)| {
-				let popover = popover.clone();
-				let thing = name.to_lowercase().replace(' ', "-");
-				let tokens = &cx.look().tokens;
-				let key = id.and_then(keys::hint).map(|key| Words::new(key, Role::Ui, tokens.text.three).named("menu", &format!("{thing}-key")));
-				let row = Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).gap(px(16.)).child(div().flex_1().child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing))).children(key);
-				let row = if built { row } else { row.tip(not_built::tip(name)) };
-				let fired = id.and_then(keymap::action).and_then(|action| action.fired());
-				row.on_click(move |_, window, cx| {
-					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
+	let items = MENU
+		.into_iter()
+		.map(|(name, icon, id, built)| {
+			let thing = name.to_lowercase().replace(' ', "-");
+			let fired = id.and_then(keymap::action).and_then(|action| action.fired());
+			MenuItem {
+				id: thing.into(),
+				lead: MenuLead::Icon(icon),
+				label: name.into(),
+				hint: id.and_then(keys::hint),
+				tip: (!built).then(|| not_built::tip(name)),
+				danger: false,
+				on_pick: Rc::new(move |window, cx| {
 					if let Some(action) = &fired {
 						window.dispatch_action(action.boxed_clone(), cx);
 					}
-				})
-			});
-			v_flex().children(rows)
+				}),
+			}
 		})
-		.into_any_element()
+		.collect();
+	menu::menu("app-menu", trigger, Anchor::TopLeft, items, window, cx)
 }

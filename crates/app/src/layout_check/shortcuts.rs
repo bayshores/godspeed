@@ -39,14 +39,20 @@ fn each_key_goes_where_todays_key_goes() {
 	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), progress(SpacePage::Files));
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph goes to the open space's Graph");
-	press(&mut cx, window, "secondary-,");
-	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
-	press(&mut cx, window, "secondary-shift-f");
-	assert!(shows(&mut cx, window, reg("said")), "Search lessons did not say it is not built yet on a page with no field");
+	press(&mut cx, window, "secondary-f");
+	assert!(shows(&mut cx, window, reg("said")), "Find did not say it is not built yet on Graph");
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("said")), "the said tip stayed");
+	press(&mut cx, window, "secondary-,");
+	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
+	press(&mut cx, window, "secondary-shift-f");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("dialog:search")), "Search lessons did not open on a page with no field");
+	press(&mut cx, window, "escape");
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search lessons");
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
 	press(&mut cx, window, "secondary-n");
@@ -56,9 +62,9 @@ fn each_key_goes_where_todays_key_goes() {
 	// with a modifier is the app's in a field too.
 	for when in ["while the page changes", "in Home's box"] {
 		press(&mut cx, window, "secondary-shift-f");
-		assert!(shows(&mut cx, window, reg("said")), "Search lessons did not say it is not built yet {when}");
-		cx.background_executor.advance_clock(Duration::from_secs(2));
-		cx.run_until_parked();
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, reg("dialog:search")), "Search lessons did not open {when}");
+		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 	}
 	assert!(cx.update(|cx| frame.read(cx).home().read(cx).typed(cx)).is_empty(), "the key typed in the box");

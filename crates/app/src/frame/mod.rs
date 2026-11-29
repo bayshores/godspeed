@@ -7,6 +7,7 @@ mod activity;
 mod keys;
 mod moves;
 mod pages;
+mod popups;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,10 +19,12 @@ use gs_base::clock;
 use gs_base::events::EventKind;
 
 use self::pages::{Changes, Models};
+use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
 use crate::kit::not_built::Said;
+use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
@@ -71,6 +74,14 @@ pub(crate) struct Frame {
 	field_waits: bool,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
+	/// The Search lessons palette, while it is open or leaving.
+	search: Option<SearchModal>,
+	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
+	ask: Option<AskModal>,
+	/// Notices stacked at the window's foot.
+	notices: NoticeStack,
+	/// A reopen save started from a Close space notice's Undo key.
+	_reopen: Task<()>,
 	/// The tip a key whose action is not built yet says, while it shows, and its leave.
 	said: Option<Said>,
 	_said: Task<()>,
@@ -144,6 +155,10 @@ impl Frame {
 			focus: cx.focus_handle(),
 			field_waits: true,
 			shortcuts: None,
+			search: None,
+			ask: None,
+			notices: NoticeStack::default(),
+			_reopen: Task::ready(()),
 			said: None,
 			_said: Task::ready(()),
 			models: Models::default(),
@@ -164,10 +179,14 @@ impl Frame {
 		frame
 	}
 
-	/// Draws again when the feed changes. A page in a space that is no longer open goes Home.
+	/// Draws again when the feed changes. A page in a space that is no longer open goes Home, and
+	/// a failed tick save surfaces as a notice at the window's foot.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
-		cx.observe(feed, |frame, _, cx| {
+		cx.observe(feed, |frame, feed, cx| {
 			frame.changes.feed += 1;
+			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
+				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+			}
 			if frame.gone(frame.place.shown(), cx) {
 				frame.go(Place::Home, cx);
 			}
@@ -268,7 +287,13 @@ impl Render for Frame {
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
 		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
-		let (said, shortcuts) = (self.said_drawn(window, cx), self.shortcuts_drawn(window, cx));
-		Frame::answering(div().size_full().track_focus(&self.focus), cx).child(quiet::frame(parts, window, cx)).children(said).children(shortcuts)
+		let (said, notices, shortcuts, search, ask) = (self.said_drawn(window, cx), self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
+		Frame::answering(div().size_full().track_focus(&self.focus), cx)
+			.child(quiet::frame(parts, window, cx))
+			.children(said)
+			.children(notices)
+			.children(shortcuts)
+			.children(search)
+			.children(ask)
 	}
 }

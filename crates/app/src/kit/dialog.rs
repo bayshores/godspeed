@@ -78,6 +78,69 @@ pub(crate) struct Card {
 /// a press on the dim. Leaving, it takes no keys and no presses, so the page under it is the
 /// learner's again at once.
 pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+	draw_with(open, card, true, close, window, cx)
+}
+
+/// Exact words shared with today's app for the "Ask first" dialogs on a space.
+pub(crate) const CANCEL: &str = "Cancel";
+pub(crate) const CLOSE_SPACE_ACTION: &str = "Close space";
+pub(crate) const DELETE_SPACE_ACTION: &str = "Delete space";
+pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
+pub(crate) const CLOSE_SPACE_BODY: &str = "Closing hides the space from your sidebar without deleting anything. You can reopen it later from Add a space.";
+
+/// What an "Ask first" confirmation dialog shows on the dialog shell: a title, one sentence, a quiet
+/// Cancel and the action's key (red for a delete), with an optional error line and single-send busy
+/// state while the save is out.
+pub(crate) struct AskFirst {
+	pub(crate) name: &'static str,
+	pub(crate) title: SharedString,
+	pub(crate) body: SharedString,
+	pub(crate) action: SharedString,
+	pub(crate) danger: bool,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+}
+
+/// Draws an "Ask first" confirmation dialog on the dialog shell at the look's standard dialog width.
+/// While `ask.busy` is true, Cancel, Esc, the dim and a second press on the action key send nothing.
+pub(crate) fn ask_first(
+	open: &Open,
+	ask: AskFirst,
+	cancel: impl Fn(&mut Window, &mut App) + 'static,
+	confirm: impl Fn(&mut Window, &mut App) + 'static,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let card_width = width(tokens.dialog.width, window, cx);
+	let cancel = Rc::new(cancel);
+	let on_cancel = cancel.clone();
+	let mut cancel_key = keys::quiet(ask.name, "cancel", CANCEL, cx);
+	if ask.busy {
+		cancel_key = cancel_key.opacity(0.5);
+	} else {
+		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
+	}
+	let mut action_key = if ask.danger { keys::danger(ask.name, "confirm", ask.action, cx) } else { keys::main(ask.name, "confirm", ask.action, cx) };
+	if ask.busy {
+		action_key = action_key.opacity(0.6);
+	} else {
+		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
+	}
+	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(ask.name, "error").wraps());
+	let foot = h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(action_key);
+	let body = v_flex()
+		.w_full()
+		.gap(px(12.))
+		.child(Words::new(ask.body, Role::Body, tokens.text.two).named(ask.name, "body").wraps())
+		.children(error)
+		.child(foot)
+		.into_any_element();
+	let card = Card { name: ask.name, title: ask.title, width: card_width, body };
+	draw_with(open, card, !ask.busy, move |window, cx| cancel(window, cx), window, cx)
+}
+
+fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let moves = cx.look().moves.dialog;
 	let at = |moment: Moment, mv, travel, window: &mut Window| moment.at(mv, Duration::ZERO, travel, window, cx);
 	// How much of the card shows and how far it has risen, and how dark the dim is, each 0 to 1.
@@ -93,7 +156,12 @@ pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App
 	let look = &tokens.dialog;
 	let room = window.viewport_size();
 	let on_key = close.clone();
-	let close_key = keys::icon(card.name, "close", IconName::Close, "Close", cx).on_click(move |_, window, cx| on_key(window, cx));
+	let mut close_key = keys::icon(card.name, "close", IconName::Close, "Close", cx);
+	if closable {
+		close_key = close_key.on_click(move |_, window, cx| on_key(window, cx));
+	} else {
+		close_key = close_key.opacity(0.4);
+	}
 	let label = card.title.clone();
 	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Title, tokens.text.one).named(card.name, "title"))).child(close_key);
 	let body = v_flex()
@@ -120,15 +188,19 @@ pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App
 	let on_dim = close.clone();
 	let dim = dim.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
 		cx.stop_propagation();
-		on_dim(window, cx);
+		if closable {
+			on_dim(window, cx);
+		}
 	});
 	Dialog::new(cx)
 		.focus_handle(open.keys.clone())
 		.accessibility_label(label)
+		.close_on_escape(closable)
+		.on_ok(|_, _, _| false)
 		.backdrop(dim)
 		.popup(body.occlude())
 		.on_open_change(move |opened, _, window, cx| {
-			if !opened {
+			if !opened && closable {
 				close(window, cx);
 			}
 		})

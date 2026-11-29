@@ -9,6 +9,7 @@ use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 
+use crate::derive::search::LessonSummary;
 use crate::records::Read;
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
@@ -87,13 +88,20 @@ pub(crate) fn with_data(now: i64) -> Snapshot {
 		],
 		Read::Ready(SpaceProgress::from_payload(&no_space)),
 	);
-	Snapshot { spaces: Read::Ready(spaces(now)), deadlines: Read::Ready(Deadlines::from_lists(&open, &done, &[gap])), progress, no_space, teacher: Read::Ready(TEACHER.into()) }
+	let lessons = vec![
+		LessonSummary { id: "chat_trees".into(), title: "Recursion trees".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - HOUR_MS).into() },
+		LessonSummary { id: "chat_bayes".into(), title: "Bayes' rule with a medical test".into(), space_id: Some("spc_prob".into()), updated_at: iso(now - DAY_MS).into() },
+		LessonSummary { id: "chat_pret".into(), title: "Preterite and imperfect verbs".into(), space_id: Some("spc_span".into()), updated_at: iso(now - 2 * DAY_MS).into() },
+		LessonSummary { id: "chat_eig".into(), title: "Eigenvalues and eigenvectors".into(), space_id: Some("spc_lin".into()), updated_at: iso(now - 3 * DAY_MS).into() },
+		LessonSummary { id: "chat_loose".into(), title: "Logarithms".into(), space_id: None, updated_at: iso(now - 5 * DAY_MS).into() },
+	];
+	Snapshot { spaces: Read::Ready(spaces(now)), deadlines: Read::Ready(Deadlines::from_lists(&open, &done, &[gap])), progress, no_space, teacher: Read::Ready(TEACHER.into()), lessons: Read::Ready(lessons) }
 }
 
 /// A new learner: no space, no deadline, nothing studied.
 pub(crate) fn new_learner() -> Snapshot {
 	let empty = || Read::Ready(SpaceProgress::default());
-	Snapshot { spaces: Read::Ready(Vec::new()), deadlines: Read::Ready(Deadlines::default()), progress: HashMap::new(), no_space: empty(), teacher: Read::Ready(TEACHER.into()) }
+	Snapshot { spaces: Read::Ready(Vec::new()), deadlines: Read::Ready(Deadlines::default()), progress: HashMap::new(), no_space: empty(), teacher: Read::Ready(TEACHER.into()), lessons: Read::Ready(Vec::new()) }
 }
 
 /// Spaces with files and lessons, and no deadline or outline in any of them.
@@ -107,7 +115,7 @@ pub(crate) fn no_deadlines(now: i64) -> Snapshot {
 /// The spaces and the deadlines could not be read.
 pub(crate) fn failed() -> Snapshot {
 	let why = || "the folder could not be read".to_owned();
-	Snapshot { spaces: Read::Failed(why()), deadlines: Read::Failed(why()), progress: HashMap::new(), no_space: Read::Failed(why()), teacher: Read::Ready(TEACHER.into()) }
+	Snapshot { spaces: Read::Failed(why()), deadlines: Read::Failed(why()), progress: HashMap::new(), no_space: Read::Failed(why()), teacher: Read::Ready(TEACHER.into()), lessons: Read::Failed(why()) }
 }
 
 /// Every record above is one the services could send.

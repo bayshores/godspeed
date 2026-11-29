@@ -135,10 +135,8 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	};
 	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
 	let keys = deadline_keys(model, deadline, window, cx);
-	// A tick whose save failed is taken back, and the line under the keys says so.
-	let failed = model.ticks.failure().map(|words| div().pt(px(12.)).child(Words::new(words.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "now-save-failed")));
 	let title = focus::take(title, &ctl(PAGE, &format!("now-open-{}", deadline.id)), cx.look().tokens.radius.key, window, cx);
-	v_flex().child(title_row(title.into_any_element(), Some(beside))).child(line(deadline.words.line.clone(), cx)).children(how_far).child(keys.pt(px(24.))).children(failed).into_any_element()
+	v_flex().child(title_row(title.into_any_element(), Some(beside))).child(line(deadline.words.line.clone(), cx)).children(how_far).child(keys.pt(px(24.))).into_any_element()
 }
 
 /// "Next" at the left when another deadline follows; "Mark done" and the main key at the right;

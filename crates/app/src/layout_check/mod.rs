@@ -13,6 +13,7 @@ mod progress_views;
 mod reach;
 mod reduced_motion;
 mod rules;
+mod screens_popups;
 mod shortcuts;
 mod tab_order;
 mod views;

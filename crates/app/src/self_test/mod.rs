@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke};
 
 use crate::frame::Frame;
-use crate::kit::keymap;
+use crate::kit::{keymap, popup};
 use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
 use crate::records::Read;
@@ -29,6 +29,7 @@ const SPACES: &str = "Home reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
 const KEYS: &str = "Open Settings' key, pressed on Home, opens Settings";
+const POPUPS: &str = "the app menu and Search lessons open in the hidden window";
 
 /// The checks without a result yet, and whether one has failed.
 struct Run {
@@ -39,7 +40,7 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS], failed: false }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS, POPUPS], failed: false }));
 	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
 	// this run draws it, so the lesson opens with no change of page in motion.
 	frame.update(cx, |frame, cx| frame.open_at(Place::Lesson(None), cx));
@@ -99,7 +100,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 /// keys, and Open Settings' key.
 fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, KEYS];
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, KEYS, POPUPS];
 		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
 			return report(&run, MOVES, Err(why));
 		}
@@ -126,8 +127,33 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 		});
 		let pressed = home.and_then(|_| cx.update(|cx| press_open_settings(window, &frame, cx)));
 		report(&run, KEYS, pressed);
+		let popups = cx.update(|cx| open_menu_and_search(window, &frame, cx));
+		report(&run, POPUPS, popups);
 	})
 	.detach();
+}
+
+/// Opens the app menu, draws a frame, then presses Search lessons' key and draws a frame in the
+/// hidden window.
+fn open_menu_and_search(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) -> Result<String, String> {
+	frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
+	draw_now(window, cx)?;
+	let opened = window
+		.update(cx, |_, window, cx| popup::open("app-menu", window, cx) && popup::is_shown("app-menu", cx))
+		.map_err(|why| format!("the window is gone: {why}"))?;
+	if !opened {
+		return Err("app menu did not open".to_owned());
+	}
+	let menu_took = draw_now(window, cx)?;
+	let action = keymap::action("sessions-search").ok_or("the list has no Search lessons")?;
+	let os = cx.platform_info().os;
+	let key = Keystroke::parse_with_os(&action.gpui_keys(), os).map_err(|why| format!("{} is no key: {why}", action.key))?;
+	window.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx)).map_err(|why| format!("the window is gone: {why}"))?;
+	let search_took = draw_now(window, cx)?;
+	if !frame.read(cx).search_open() {
+		return Err("Search lessons did not open".to_owned());
+	}
+	Ok(format!("app menu in {}, Search lessons in {}", ms(menu_took), ms(search_took)))
 }
 
 /// Presses the key the app's list binds to Open Settings, as the keyboard sends it, and reads where

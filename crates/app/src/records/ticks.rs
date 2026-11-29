@@ -94,9 +94,9 @@ impl Ticks {
 		self.deadlines.iter().find(|tick| tick.id == id).map(|tick| tick.moment)
 	}
 
-	/// The words of the last save that failed, while no tick came after it.
-	pub(crate) fn failure(&self) -> Option<&SharedString> {
-		self.failure.as_ref().map(|(_, words)| words)
+	/// Takes the last save failure so the frame can raise a notice for it once.
+	pub(crate) fn take_failure(&mut self) -> Option<(SharedString, SharedString)> {
+		self.failure.take()
 	}
 
 	/// `read` with the ticks no read holds yet laid over it: a deadline marked done moves to the
@@ -172,9 +172,11 @@ mod tests {
 		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
 		assert_eq!(ids(&ticks.over(&read()).open), vec!["a", "b", "c"]);
 		assert!(ticks.moment("a").is_none(), "no move plays for a tick taken back");
-		assert_eq!(ticks.failure().map(AsRef::as_ref), Some("Couldn't mark it done. Try again."));
+		assert_eq!(ticks.take_failure().map(|(_, words)| words).as_deref(), Some("Couldn't mark it done. Try again."));
+		assert!(ticks.take_failure().is_none());
+		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
 		ticks.set_done(&"b".into(), Some(8), moment);
-		assert!(ticks.failure().is_none());
+		assert!(ticks.take_failure().is_none());
 	}
 
 	#[test]

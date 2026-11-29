@@ -88,6 +88,9 @@ fn walk(width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
 			click_and_settle(&mut cx, window, control.clone());
 		}
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), place, "after clicking {clicks:?} in a window {width} wide");
+		// Close any dialog opened by the step (Search lessons, Keyboard shortcuts) before the next click.
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
 	}
 	(cx, window)
 }

@@ -29,6 +29,25 @@ where
 	})
 }
 
+/// Runs an async tokio task `work` and hands its result to `show` on the view's thread.
+pub(crate) fn run<V, F, T>(
+	cx: &mut Context<V>,
+	label: &'static str,
+	work: F,
+	show: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+) -> Task<()>
+where
+	V: 'static,
+	F: std::future::Future<Output = T> + Send + 'static,
+	T: Send + 'static,
+{
+	let answer = tasks::spawn(label, work);
+	cx.spawn(async move |view, cx| {
+		let result = answer.await.map_err(|err| format!("[{label}] {err}"));
+		let _ = view.update(cx, |view, cx| show(view, result, cx));
+	})
+}
+
 /// Calls `react` on the view's thread with each event of one of `kinds`, for as long as the view
 /// and the returned task live. Subscribe before the first read, so a change during that read is
 /// not missed.

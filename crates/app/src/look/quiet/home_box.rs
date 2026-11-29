@@ -35,7 +35,7 @@ pub(super) fn study_box(model: &HomeModel, width: Pixels, window: &mut Window, c
 	let field = study_field(model, cx);
 	// A new learner's one bright key is "Add a space", so "Study" is an ordinary key on the box.
 	let kind = if model.form == HomeForm::NewLearner { KeyKind::OnRaised } else { KeyKind::Main };
-	let row = h_flex().h(px(KEY_ROW)).flex_none().gap(px(8.)).children(space_chip(model, cx)).child(div().flex_1()).child(study_key(model, kind, cx));
+	let row = h_flex().h(px(KEY_ROW)).flex_none().gap(px(8.)).children(space_chip(model, window, cx)).child(div().flex_1()).child(study_key(model, kind, cx));
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.id(reg("home:box"))

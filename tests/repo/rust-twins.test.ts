@@ -349,6 +349,28 @@ describe("addresses in the gpui app", () => {
 	});
 });
 
+describe("pop-ups and Search lessons in the gpui app", () => {
+	it("word Delete space, Close space and Search lessons the same as today's app", () => {
+		const dialog = "crates/app/src/kit/dialog.rs";
+		const spaceDialog = "src/frontend/components/space-dialog.tsx";
+		bothWrite(dialog, '"Cancel"', spaceDialog, "Cancel");
+		bothWrite(dialog, '"Close space"', spaceDialog, "Close space");
+		bothWrite(dialog, '"Delete space"', spaceDialog, "Delete space");
+		bothWrite(
+			dialog,
+			'"This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone."',
+			spaceDialog,
+			"This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.",
+		);
+		bothWrite("crates/app/src/frame/popups.rs", 'format!("Delete {name}?")', spaceDialog, "`Delete ${record.name}?`");
+		const search = "crates/app/src/kit/search.rs";
+		const searchTs = "src/frontend/components/search-lessons.tsx";
+		for (const line of ['"Search lessons"', '"Search every lesson"', '"No lessons match."', '"No lessons yet."', '"Couldn\'t load your lessons."']) {
+			bothWrite(search, line, searchTs, line);
+		}
+	});
+});
+
 describe("keys in the gpui app", () => {
 	const list = read("crates/app/src/kit/keymap.rs");
 	// The rows of the Rust list. A row that fires or is only listed has a scope; a row of the Mac's Go menu is always global.
