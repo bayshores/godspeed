@@ -206,8 +206,9 @@ impl Search {
 		picked(&table.rows, at).into_iter().map(|i| Json::clone(&table.rows[i])).collect()
 	}
 
-	/// A passage's text (a whole page when opened by file and place) with its file, place and the
-	/// ids of its neighbours.
+	/// A passage's text, or, opened by file and place, every passage that place or range of places
+	/// covers, as many as the read limit takes; with the file, the place and the ids of the
+	/// neighbours.
 	pub fn read_passage(&self, space_id: &str, files: &[Json], at: &PassageRef) -> String {
 		let table = self.read_table(&self.passages_file(space_id));
 		let rows = &table.rows;

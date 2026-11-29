@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { cn } from "@/frontend/lib/utils";
+import { EASE_OUT, prefersReducedMotion } from "@/frontend/components/presence";
+import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
 
 /** Replays an element's one-shot motion class (.lh-rise, .lh-block-in): a class already on it is
  *  removed and a reflow restarts it, then it is put on. An element that has not worn it yet only
@@ -24,6 +26,28 @@ export function useReplayOnChange(ref: RefObject<HTMLElement | null>, key: unkno
 		prev.current = key;
 		replay(ref.current, cls);
 	}, [ref, key, cls]);
+}
+
+/** Glides `el` into its place from `moved` points below it (negative: above it), where it would
+ *  jump. Nothing under reduced motion, or for less than a point. */
+export function glideFrom(el: HTMLElement, moved: number): Animation | undefined {
+	if (Math.abs(moved) < 1 || prefersReducedMotion() || typeof el.animate !== "function") return;
+	return el.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
+}
+
+/** The rows of `list` slide to their new places when `order` (their keys) changes. */
+export function useRowSlide(list: RefObject<HTMLElement | null>, order: string): void {
+	const was = useRef({ order, tops: new Map<HTMLElement, number>() });
+	useLayoutEffect(() => {
+		const rows = Array.from(list.current?.children ?? []) as HTMLElement[];
+		const before = was.current;
+		was.current = { order, tops: new Map(rows.map((row) => [row, row.offsetTop])) };
+		if (before.order === order) return;
+		for (const row of rows) {
+			const from = before.tops.get(row);
+			if (from !== undefined) glideFrom(row, from - row.offsetTop);
+		}
+	});
 }
 
 /** A thing that joins a list after the list first drew (useArrivals): it steps in, once what left

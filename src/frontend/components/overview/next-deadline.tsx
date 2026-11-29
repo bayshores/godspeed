@@ -4,7 +4,7 @@ import { hasProblems, longDay, studyLabel, type DeadlineProgress } from "@/share
 import { dueAtMs } from "@/frontend/components/countdown-model";
 import { countLeft } from "@/frontend/components/home-page/home-page-model";
 import { DoneBlock } from "@/frontend/components/deadline/deadline-block";
-import { DeadlineKeys } from "@/frontend/components/deadline/deadline-keys";
+import { DeadlineKeys, studyIsAbove } from "@/frontend/components/deadline/deadline-keys";
 import { useReplayOnChange } from "@/frontend/components/motion";
 import { Key } from "@/frontend/components/ui/key";
 import { CountBlock } from "@/frontend/components/ui/count-block";
@@ -16,8 +16,9 @@ import { deadlineHref, progressWords } from "./overview-model";
 import { BIG_KEY, MAIN_KEY } from "@/frontend/components/ui/big-key";
 
 /**
- * THE NEXT DEADLINE (Progress, top of the side column): the time left as a
- * band across the card's top, the deadline's name (its page) and day, how
+ * THE NEXT DEADLINE (Progress, side column, under the Continue card when
+ * there is one): the time left as a band across the card's top, the
+ * deadline's name (its page) and day, how
  * far it is drawn as blocks (its topics weakest first, or a homework's
  * problems) with one line of words once something is measured, and its
  * key(s) at the end. "Next", after the day, turns the card to the
@@ -123,7 +124,7 @@ export const NextDeadline = memo(function NextDeadline({
 										{words}
 									</p>
 								)}
-								<button type="button" data-testid={d.done ? "next-deadline-undo" : "next-deadline-done"} onClick={() => (d.done ? onUndo(d) : onDone(d))} className="lh-btn lh-btn-quiet lh-btn-small">
+								<button type="button" data-testid={d.done ? "next-deadline-undo" : "next-deadline-done"} onClick={() => (d.done ? onUndo(d) : onDone(d))} className={cn("lh-btn lh-btn-quiet lh-btn-small", !words && "lh-btn-flush")}>
 									{d.done ? "Undo" : "Mark done"}
 								</button>
 							</div>
@@ -133,7 +134,7 @@ export const NextDeadline = memo(function NextDeadline({
 						<DeadlineKeys deadline={d} busyOn={busyOn} onStudy={() => onStudy(d)} onWork={() => onWork(d)} continuing={continuing} />
 					) : (
 						!d.done &&
-						!(continuing && d.continueStudy?.chatId === continuing) && (
+						!studyIsAbove(d, continuing) && (
 							<Key data-testid="next-deadline-start" busy={busyOn === d.id} disabled={busyOn !== null} onClick={() => onStudy(d)} className={`${continuing ? BIG_KEY : MAIN_KEY} self-end`}>
 								<span className="min-w-0 truncate">{studyLabel(d.continueStudy)}</span>
 							</Key>

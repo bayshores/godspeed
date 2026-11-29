@@ -1,12 +1,11 @@
 import { useContext, useLayoutEffect, useMemo, useRef, type Ref, type RefObject } from "react";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { ConversationEmptyState } from "@/frontend/components/ai-elements/conversation";
-import { EASE_OUT, prefersReducedMotion } from "@/frontend/components/presence";
+import { glideFrom } from "@/frontend/components/motion";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/frontend/components/queued-steers";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaceColor } from "@/frontend/components/space-context";
-import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
 import { cn } from "@/frontend/lib/utils";
 import { DEFAULT_TEACHER_NAME, type LessonWork, type LhViewMessage, type Phase3 } from "@/shared/core";
 import { AgentAtWork } from "./agent-at-work";
@@ -192,9 +191,8 @@ function useDeskGlide(desk: RefObject<HTMLElement | null>, newest: string) {
 		const el = desk.current;
 		const was = from.current;
 		from.current = null;
-		if (!el || was === null || prefersReducedMotion() || typeof el.animate !== "function") return;
+		if (!el || was === null) return;
 		glide.current?.cancel();
-		const moved = el.getBoundingClientRect().top - was;
-		if (moved) glide.current = el.animate([{ transform: `translateY(${-moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
+		glide.current = glideFrom(el, was - el.getBoundingClientRect().top) ?? null;
 	}, [desk, newest]);
 }

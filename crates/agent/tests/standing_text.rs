@@ -25,7 +25,7 @@ const F_VERDICT: &str = "At a topic end, the verdict says what is now solid, in 
 const F_RESUMED: &str = "[Resumed] line: he came back to a stopped session. No recap. His answer to the opener is next step.";
 /// Decision 3, the strong topic's extra question.
 const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `conclude`; he may skip it. Skip it yourself when a deadline is 2 days away or less.";
-/// Decision 1, the line Study gets in place of the deadline tools.
+/// Decision 1, the line about the one deadline tool Study gets.
 const OWN_DEADLINE: &str = "Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Ask page: say so in one line, back to the lesson.";
 const F3: &str = "[From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.";
 const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\", \"the plot\" or \"the slide\". godspeed may ask it again weeks later.";

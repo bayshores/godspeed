@@ -49,7 +49,7 @@ The first thing in the side column of a space's Progress page while a lesson is 
 
 | Part | Rule |
 |---|---|
-| Top lesson | The unfinished one last worked in: its title (a link), More, when it was left and where it stopped (`leftWhen`: "2 hours ago, in the middle of Free list"), its blocks with their count, and the key Continue, or Work on it for homework |
+| Top lesson | The unfinished one last worked in: its title (a link) across the card's width, when it was left and where it stopped (`leftWhen`: "2 hours ago, in the middle of Free list"), its blocks with their count, then More and the key Continue, or Work on it for homework |
 | Rows under it | The older unfinished lessons, newest first, up to three lessons in all until "Show all N". A deadline's Lessons card draws its rows with the same list (`LessonList`) |
 | Bright keys | The card's key is the column's only one. The next deadline's keys, the path's key and an interview's Add the date are then plain, and a deadline key that would open the same lesson is left out |
 | Motion | It is at rest when the page loads. It folds open with the first unfinished lesson and folds away with the last. Another lesson at the top redraws that block, and rows slide to a new order. Reduced motion changes it at once |

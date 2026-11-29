@@ -14,14 +14,17 @@ mod vault;
 use std::sync::{Arc, LazyLock};
 
 use gs_core::contracts::space::parse_space_scope;
-use gs_json::Json;
+use gs_json::{Json, json};
 
 use crate::App;
 use crate::app::open_page::open_page;
-use reply::{failure, outcome};
+use reply::{failure, outcome, result};
 use schema::check_arguments;
 
 static TOOLS: LazyLock<Json> = LazyLock::new(|| gs_json::parse(include_str!("tools.json")).unwrap_or_default());
+
+/// ask_deadline_date changes nothing: the call in the chat's record is what shows the Skip key.
+const DATE_ASKED: &str = "The key is under your reply. Write your question and end your turn; start no lesson.";
 
 /// The tools: each one's name, title, description, annotations and JSON Schema.
 pub(crate) fn tool_list() -> &'static Json {
@@ -69,6 +72,7 @@ pub async fn run_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
 		"forget" => memory::forget(call, args),
 		"save_rule" => memory::save_rule(call, args),
 		"open_page" => outcome(open_page(call.app, call.caller, args)),
+		"ask_deadline_date" => result(&json!(DATE_ASKED)),
 		"search_vault" => vault::search_vault(call, args),
 		"write_vault_note" => vault::write_vault_note(call, args),
 		other => spaces::space_tool(call, other, args).await.unwrap_or_else(|| failure(&format!("Tool {other} not found"))),
@@ -152,6 +156,10 @@ mod tests {
 			assert_eq!(covers["maxLength"].as_f64(), Some(PATH_COVERS_MAX as f64), "{tool}");
 		}
 		assert_eq!(input_schema("remember").unwrap()["properties"]["text"]["maxLength"].as_f64(), Some(NOTE_MAX_CHARS as f64));
+		for tool in ["add_space_deadline", "update_space_deadline"] {
+			let lesson = &input_schema(tool).unwrap()["properties"]["lesson_id"];
+			assert_eq!(lesson["description"].as_str(), Some(SPACE_ARG_TEXT.deadline_lesson), "{tool}");
+		}
 		let files = &input_schema("start_lesson").unwrap()["properties"]["file_ids"];
 		assert_eq!((files["description"].as_str(), files["maxItems"].as_f64()), (Some(SPACE_ARG_TEXT.lesson_files), Some(MAX_LESSON_FILES as f64)));
 	}

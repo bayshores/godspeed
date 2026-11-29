@@ -14,10 +14,10 @@ import type { LessonActions } from "./use-lesson-actions";
 
 /**
  * CONTINUE (Progress, top of the side column): the newest unfinished lesson,
- * large, with when it was left and where, its steps, and the page's one bright
- * key; the older unfinished ones follow as rows. In a card wider than a side
- * column the key ends the lesson's block. The card opens with the first
- * unfinished lesson and folds away with the last.
+ * large, with when it was left and where, its steps, then More and the page's
+ * one bright key; the older unfinished ones follow as rows. In a card wider
+ * than a side column More and the key end the lesson's block. The card opens
+ * with the first unfinished lesson and folds away with the last.
  */
 export const ContinueCard = memo(function ContinueCard({
 	lessons,
@@ -55,10 +55,7 @@ function ContinueSheet({ lessons, nowMs, actions, leaving }: { lessons: readonly
 			<div ref={swap} data-teacher-target={`lesson:${newest.chatId}`} className="flex flex-col gap-4 @[480px]:flex-row @[480px]:items-end @[480px]:gap-x-6">
 				<div className="flex min-w-0 flex-1 flex-col gap-4">
 					<div className="flex flex-col gap-1">
-						<div className="flex items-start gap-2">
-							<TitleCell lesson={newest} actions={actions} big />
-							<MoreButton lesson={newest} actions={actions} className="visible mt-1.5 shrink-0" />
-						</div>
+						<TitleCell lesson={newest} actions={actions} big />
 						<p data-testid="unfinished-left" className="text-ui text-ink-2">
 							{leftWhen(newest, nowMs)}
 						</p>
@@ -72,9 +69,13 @@ function ContinueSheet({ lessons, nowMs, actions, leaving }: { lessons: readonly
 						</div>
 					)}
 				</div>
-				<Link to={lessonHref(newest.chatId)} data-testid="unfinished-key" className={`lh-btn ${MAIN_KEY} shrink-0 self-end`}>
-					{keyLabel(newest)}
-				</Link>
+				{/* More sits with the key, so the large title has the card's whole width. */}
+				<div className="flex items-center justify-between gap-4">
+					<MoreButton lesson={newest} actions={actions} className="lh-btn-flush visible shrink-0" />
+					<Link to={lessonHref(newest.chatId)} data-testid="unfinished-key" className={`lh-btn ${MAIN_KEY} shrink-0`}>
+						{keyLabel(newest)}
+					</Link>
+				</div>
 			</div>
 			<RenameFailed chatId={newest.chatId} actions={actions} />
 			<LessonList name="unfinished" lessons={lessons} actions={actions} above={1} />

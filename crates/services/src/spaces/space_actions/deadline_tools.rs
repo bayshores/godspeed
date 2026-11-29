@@ -95,7 +95,7 @@ impl SpaceActions {
 			Err(refusal) => return ToolOutcome::Err(refusal),
 		};
 		if lesson_id.is_some() && args["deadlines"].items().len() > 1 {
-			return ToolOutcome::Err("A lesson ties to one deadline: send one deadline with lesson_id, or leave lesson_id out.".to_owned());
+			return ToolOutcome::Err("A lesson ties to one deadline: send only the one it prepares for.".to_owned());
 		}
 		let (mut added, mut refused) = (Vec::new(), Vec::new());
 		let today = local_day(clock::now_ms());
@@ -270,7 +270,7 @@ mod tests {
 		let args = json!({ "space_id": space_id, "deadlines": [exam], "lesson_id": homework });
 		assert_eq!(refusal(args, true), "A homework lesson already belongs to its deadline. Leave lesson_id out.");
 		let args = json!({ "space_id": space_id, "deadlines": [exam, exam], "lesson_id": study });
-		assert_eq!(refusal(args, true), "A lesson ties to one deadline: send one deadline with lesson_id, or leave lesson_id out.");
+		assert_eq!(refusal(args, true), "A lesson ties to one deadline: send only the one it prepares for.");
 		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty(), "a refused tie saves no deadline");
 
 		let (added, _) = value(actions(&app).add_space_deadline(&json!({ "space_id": space_id, "deadlines": [exam], "lesson_id": study })));

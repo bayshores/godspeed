@@ -1,10 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { LessonProgress } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";
-import { rowMotion } from "@/frontend/components/motion";
-import { EASE_OUT, prefersReducedMotion, useListMotion, type Moves } from "@/frontend/components/presence";
-import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
+import { rowMotion, useRowSlide } from "@/frontend/components/motion";
+import { useListMotion, type Moves } from "@/frontend/components/presence";
 import { UNFINISHED_SHOWN, shownRows, stepBlocks } from "./lesson-record-model";
 import { lessonHref, problemsDone } from "./overview-model";
 import { OUTCOME_BG } from "./styles";
@@ -44,7 +43,7 @@ export function TitleCell({ lesson, actions, big = false, className }: { lesson:
 			to={lessonHref(lesson.chatId)}
 			data-testid="lesson-row"
 			title={lesson.title}
-			className={cn("min-w-0 text-ink", size, big ? "line-clamp-2 flex-1 hover:underline" : "after:absolute after:inset-0", className)}
+			className={cn("min-w-0 text-ink", size, big ? "line-clamp-2 hover:underline" : "after:absolute after:inset-0", className)}
 		>
 			{lesson.title}
 		</Link>
@@ -134,23 +133,6 @@ function UnfinishedRow({ lesson: l, actions, ...moves }: Moves & { lesson: Lesso
 			)}
 		</RowShell>
 	);
-}
-
-/** The rows of `list` slide to their new places when `order` (their keys) changes, where they
- *  would jump. */
-function useRowSlide(list: RefObject<HTMLElement | null>, order: string): void {
-	const was = useRef({ order, tops: new Map<HTMLElement, number>() });
-	useLayoutEffect(() => {
-		const rows = Array.from(list.current?.children ?? []) as HTMLElement[];
-		const before = was.current;
-		was.current = { order, tops: new Map(rows.map((row) => [row, row.offsetTop])) };
-		if (before.order === order || prefersReducedMotion()) return;
-		for (const row of rows) {
-			const from = before.tops.get(row);
-			const moved = from === undefined ? 0 : from - row.offsetTop;
-			if (moved && typeof row.animate === "function") row.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
-		}
-	});
 }
 
 /**

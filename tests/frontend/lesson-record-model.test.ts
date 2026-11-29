@@ -55,10 +55,10 @@ describe("leftWhen", () => {
 	const now = new Date(2026, 10, 17, 12, 0).getTime();
 	const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 
-	it("counts minutes, hours and days as ago; a word or a date stands alone", () => {
+	it("says the lesson's age in the lesson list's words, with a capital first", () => {
 		const said = (updatedAt: string) => leftWhen({ updatedAt }, now);
 		assert.equal(said(ago(0)), "Just now");
-		assert.equal(said(ago(5)), "5 min ago");
+		assert.equal(said(ago(5)), "5 minutes ago");
 		assert.equal(said(ago(120)), "2 hours ago");
 		assert.equal(said(ago(25 * 60)), "Yesterday");
 		assert.equal(said(ago(3 * 24 * 60)), "3 days ago");

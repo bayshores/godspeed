@@ -235,7 +235,7 @@ describe("Progress, top to bottom", () => {
 	it("no space but an unfinished lesson: the side column holds only it", () => {
 		const loose = { ...lesson("u9", "Loose start", ""), unfinished: true as const };
 		const html = render({ hasSpace: false, data: { ...PAYLOAD, lessons: [loose] } });
-		assert.match(text(section(html, "progress-side", "</section>")), /Loose start More .*Continue/);
+		assert.match(text(section(html, "progress-side", "</section>")), /Loose start .*More Continue/);
 		for (const id of ["next-deadline", "space-path", "most-needed"]) assert.ok(!html.includes(id));
 	});
 
@@ -437,7 +437,7 @@ describe("Lessons", () => {
 
 	it("the unfinished ones in the side column, the finished ones in Lessons, never both, each newest first", () => {
 		const page = html();
-		assert.match(text(section(page, "unfinished-lessons")), /> Induction proofs More 1 hour ago 3 of 5 Continue Work on Homework 4 More $/);
+		assert.match(text(section(page, "unfinished-lessons")), /> Induction proofs 1 hour ago 3 of 5 More Continue Work on Homework 4 More $/);
 		assert.match(text(section(page, "lesson-record")), new RegExp(`> Lessons Study something new ${studyKeyRe} Yesterday Big-O basics More Recursion More Oct 20 Just looked More $`));
 	});
 
@@ -466,7 +466,7 @@ describe("Lessons", () => {
 	it("a homework on top says Work on it and counts its problems", () => {
 		const only = render({ data: { ...PAYLOAD, lessons: LESSONS.filter((l) => l.chatId !== "u1") } });
 		assert.match(section(only, "unfinished-key", "</a>"), />Work on it(<|$)/);
-		assert.match(text(section(only, "unfinished-lessons")), /2 of 7 problems done Work on it/);
+		assert.match(text(section(only, "unfinished-lessons")), /2 of 7 problems done More Work on it/);
 	});
 
 	it("a finished row: the day once where it changes, a square per answer in order, the title; no squares with no answers", () => {

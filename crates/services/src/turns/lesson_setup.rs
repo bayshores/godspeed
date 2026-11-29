@@ -31,6 +31,7 @@ use gs_engine::turn::tool_host::BeforeToolCallFn;
 use gs_json::{Json, json};
 
 use super::chat_handler::send_first_message;
+use super::homework::deadline_of;
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
@@ -160,11 +161,8 @@ fn own_deadline_args(app: &App, chat_id: &str, mut args: Json) -> Result<Json, &
 	let lesson = app.stores.chats.get_chat(chat_id);
 	let space = lesson.as_ref().and_then(|lesson| app.stores.spaces.get_space(lesson["spaceId"].as_str()?));
 	let (Some(lesson), Some(space)) = (lesson, space) else { return Err("This lesson isn't in a space, so it holds no deadline. Say so in one line, back to the lesson.") };
-	if space["deadlines"].items().iter().any(|deadline| deadline["id"] == lesson["deadlineId"]) {
+	if lesson["deadlineId"].as_str().and_then(|id| deadline_of(&space, id)).is_some() {
 		return Err("This lesson already has its deadline. Changes to it happen on the Ask page: say so in one line, back to the lesson.");
-	}
-	if args["deadlines"].items().len() > 1 {
-		return Err("Send one deadline: the one this lesson prepares for. Others are added on the Ask page.");
 	}
 	if let Some(obj) = args.as_obj_mut() {
 		obj.insert("space_id", space["id"].clone());
@@ -317,7 +315,7 @@ mod tests {
 		};
 
 		assert!(refused(add(&loose, json!([exam])).await).starts_with("This lesson isn't in a space"));
-		assert!(refused(add(&lesson, json!([exam, exam])).await).starts_with("Send one deadline"));
+		assert!(refused(add(&lesson, json!([exam, exam])).await).starts_with("A lesson ties to one deadline"));
 		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty());
 
 		let ToolOutcome::Ok { value, .. } = add(&lesson, json!([exam])).await else { panic!("refused") };

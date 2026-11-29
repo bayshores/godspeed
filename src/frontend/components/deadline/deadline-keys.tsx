@@ -11,6 +11,12 @@ export function workLabel(name: string): string {
 /** The same key where the deadline's name is beside it. */
 export const WORK_ON_IT = "Work on it";
 
+/** Whether a deadline's Study key would open the lesson the Continue card above it opens
+ *  (`continuing`), so the key is left out. */
+export function studyIsAbove(deadline: Pick<DeadlineProgress, "continueStudy">, continuing: string | undefined): boolean {
+	return continuing !== undefined && deadline.continueStudy?.chatId === continuing;
+}
+
 /**
  * A homework or project deadline's two keys, where its name is beside
  * them: Study first, in grey (gone once its date passed, as Study is), and
@@ -33,7 +39,7 @@ export function DeadlineKeys({
 	onWork: () => void;
 	continuing?: string;
 }) {
-	const studies = d.daysUntil >= 0 && !(continuing && d.continueStudy?.chatId === continuing);
+	const studies = d.daysUntil >= 0 && !studyIsAbove(d, continuing);
 	const works = !(continuing && d.continueHomework === continuing);
 	if (d.done || (!studies && !works)) return null;
 	return (

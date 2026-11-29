@@ -17,15 +17,11 @@ pub(crate) async fn space_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> 
 	// The learner asked in godspeed itself, so the window opens what it starts even with Follow off.
 	let actions = space_actions(call.app, call.caller, send_first_message(call.app), Mark::Started);
 	match name {
-		"ask_deadline_date" => Some(result(&json!(DATE_ASKED))),
 		"start_lesson" => Some(started(actions.start_lesson(args).await)),
 		"unlink_space_folder" => Some(unlink_space_folder(call, args)),
 		_ => actions.run(name, args).await.map(outcome),
 	}
 }
-
-/// ask_deadline_date changes nothing: the call in the chat's record is what shows the Skip key.
-const DATE_ASKED: &str = "The key is under your reply. Write your question and end your turn; start no lesson.";
 
 /// The window has moved the learner to the lesson, so a question asked here now would be missed.
 const IN_WINDOW: &str = "The lesson is open in the godspeed window and the learner is in it now: end with one short line that asks nothing.";

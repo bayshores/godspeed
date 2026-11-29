@@ -3,7 +3,7 @@
  *  an unfinished one was left, a row's step blocks, and the edits shown before
  *  the payload has them. Also the lessons one deadline's page lists. Pure. */
 import type { ContinueStudy, LessonProgress } from "@/shared/core";
-import { agoLabel } from "@/frontend/components/teacher/activity-model";
+import { lessonAge } from "@/frontend/components/lessons/lessons-model";
 
 /** Unfinished lessons shown until "Show all". */
 export const UNFINISHED_SHOWN = 3;
@@ -44,9 +44,9 @@ export function continueWords(at: Pick<ContinueStudy, "stop" | "inTopic">): stri
 /** When an unfinished lesson was last worked in and where it is: "2 hours
  *  ago, in the middle of Recursion", "Yesterday, Recursion is next", "Nov 5". */
 export function leftWhen(lesson: Pick<LessonProgress, "updatedAt" | "stop" | "inTopic">, nowMs: number): string {
-	const ago = agoLabel(lesson.updatedAt, nowMs);
-	// A count of minutes, hours or days is "ago"; a word or a date stands alone.
-	const when = ago === "now" ? "Just now" : ago === "yesterday" ? "Yesterday" : /^\d/.test(ago) ? `${ago} ago` : ago;
+	const age = lessonAge(lesson.updatedAt, new Date(nowMs));
+	// It starts the line, so it takes a capital.
+	const when = age === "now" ? "Just now" : `${age.charAt(0).toUpperCase()}${age.slice(1)}`;
 	return [when, continueWords(lesson)].filter(Boolean).join(", ");
 }
 

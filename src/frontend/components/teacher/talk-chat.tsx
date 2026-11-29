@@ -5,7 +5,8 @@ import { useAgentModels } from "@/frontend/components/agent-folder/use-agent-mod
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { AgentAtWork } from "@/frontend/components/lesson/agent-at-work";
 import { AskShownContext } from "@/frontend/components/lesson/approval-card";
-import { EASE_OUT, prefersReducedMotion, useArrivals, useLastWhileClosing } from "@/frontend/components/presence";
+import { glideFrom } from "@/frontend/components/motion";
+import { prefersReducedMotion, useArrivals, useLastWhileClosing } from "@/frontend/components/presence";
 import type { AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { restoreUnsent } from "@/frontend/components/lesson/chat-helpers";
 import { MessageAttachments } from "@/frontend/components/lesson/message-attachments";
@@ -15,7 +16,6 @@ import { useLessonWork } from "@/frontend/components/lesson/use-lesson-work";
 import { QueuedSteersBody } from "@/frontend/components/queued-steers";
 import { useChatSession } from "@/frontend/components/session";
 import { visibleQueuedSteers } from "@/frontend/components/session-core";
-import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { useServerResource } from "@/frontend/components/use-server-resource";
 import { goLabel } from "@/frontend/components/top-bar/top-bar-model";
@@ -322,9 +322,7 @@ function Room({ body, over, foot, scroller, footFrom = null }: { body: ReactNode
 	const [from] = useState(footFrom);
 	useLayoutEffect(() => {
 		const el = footEl.current;
-		if (from === null || !el || typeof el.animate !== "function" || prefersReducedMotion()) return;
-		const moved = from - el.getBoundingClientRect().top;
-		if (Math.abs(moved) >= 1) el.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
+		if (from !== null && el) glideFrom(el, from - el.getBoundingClientRect().top);
 	}, [from]);
 	return (
 		<div data-testid="talk-chat" className="relative flex min-h-0 flex-1 flex-col">
