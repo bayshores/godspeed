@@ -5,12 +5,12 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { isAgentEntry, type AgentAction } from "@/shared/core";
+import type { AgentAction } from "@/shared/core";
 import { FAST_MS, prefersReducedMotion } from "@/frontend/components/presence";
 import { useSpaces } from "@/frontend/components/space-context";
 import type { LessonPresence } from "./teacher-context";
 import { STEP_MS, nextStep, targetKey } from "./tour";
-import { followMoves, followPause, moveWaits, OPEN_SHEET_EVENT, openWaits, safePage, sheetDeadline, type FollowEvent, type FollowPause, type FollowState } from "./follow";
+import { followMoves, followPause, followVisits, moveWaits, OPEN_SHEET_EVENT, openWaits, safePage, sheetDeadline, type FollowEvent, type FollowPause, type FollowState } from "./follow";
 import { dialogOpen, isInView, learnerDialogOpen, pickTarget, sleep, targetElements, waitForTarget } from "./dom";
 import { dropLeft, letGo, lightUp, type Lit } from "./lit-model";
 
@@ -198,9 +198,7 @@ export function useTour({
 
 	/** A change the agent made: queued for the tour, or held when it opens a page while the window holds. */
 	const take = (action: AgentAction) => {
-		// The app's and the learner's own entries are listed, never visited, and so are a
-		// background check's.
-		if (!isAgentEntry(action) || action.background) return;
+		if (!followVisits(action)) return;
 		if (action.open) {
 			// The lesson's own deadline's cheat sheet opens beside the lesson.
 			const sheet = sheetDeadline(action.page);

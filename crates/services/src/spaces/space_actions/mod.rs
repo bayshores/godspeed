@@ -35,6 +35,9 @@ pub enum Mark {
 	Asked,
 	/// godspeed's own check: each change is listed, marked `background`, and Follow stays put.
 	Background,
+	/// A study lesson's own deadline: listed, marked `stay`, and Follow keeps the lesson on
+	/// screen.
+	Stay,
 }
 
 /// The space tools for one caller.
@@ -113,11 +116,14 @@ impl SpaceActions {
 
 	/// Each change is recorded for the panel and returned for the chat.
 	pub(super) fn done(&self, value: Json, mut changes: Vec<Json>) -> ToolOutcome {
+		let mark = match self.mark {
+			Mark::Background => Some("background"),
+			Mark::Stay => Some("stay"),
+			Mark::Started | Mark::Asked => None,
+		};
 		for change in &mut changes {
-			if self.mark == Mark::Background
-				&& let Some(obj) = change.as_obj_mut()
-			{
-				obj.insert("background", true);
+			if let (Some(mark), Some(obj)) = (mark, change.as_obj_mut()) {
+				obj.insert(mark, true);
 			}
 			note_agent_action(&self.app, self.caller.as_deref(), change);
 		}

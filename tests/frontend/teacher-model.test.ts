@@ -15,6 +15,7 @@ import {
 	followMoves,
 	followPause,
 	followReducer,
+	followVisits,
 	goOffer,
 	heldStill,
 	openWaits,
@@ -124,6 +125,13 @@ describe("follow", () => {
 		const checked = { page: "/space/deadline/ddl_1", at: new Date(t + 500).toISOString(), background: true as const };
 		assert.equal(goOffer([checked], { follow: false, path: "/", now: t + 1000 }), null);
 		assert.equal(goOffer([checked, change], { follow: false, path: "/", now: t + 1000 }), change, "the newest change of its own");
+	});
+	it("goes to the teacher's own changes, not to a check's or a study lesson's own deadline", () => {
+		assert.equal(followVisits(action()), true);
+		assert.equal(followVisits(action({ stay: true })), false, "the lesson stays on screen");
+		assert.equal(followVisits(action({ background: true })), false);
+		assert.equal(followVisits(action({ agent: "you" })), false);
+		assert.equal(followVisits(action({ agent: "godspeed" })), false);
 	});
 	it("names the page on the button", () => {
 		assert.equal(pageName("/chat/c1"), "lesson");

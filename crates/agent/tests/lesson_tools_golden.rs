@@ -12,7 +12,7 @@ use gs_agent::teacher::prompt_segments::{AgentKind, all_segment_paths};
 use gs_agent::teacher::teacher_agent::{AgentBuildOptions, LessonSetup, compose_instructions, homework_setup, practice_setup, prober_setup, study_setup, teacher_setup};
 use gs_agent::tools::space::{SpaceSearch, SpaceToolContext};
 use gs_agent::tools::fn_tool::FnTool;
-use gs_agent::tools::space_actions::SpaceActions;
+use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_agent::tools::graph::SearchGraph;
 use gs_agent::tools::homework::{ProblemList, HomeworkToolContext, homework_tools};
 use gs_agent::tools::jobs::JobToolContext;
@@ -339,7 +339,7 @@ impl World {
 			}),
 			search_graph: Some(search_graph(vec![graph_node("n_a", "Alpha"), graph_node("n_b", "Beta")])),
 			save_rule: Some(save_rule()),
-			space_actions: Some(space_actions()),
+			deadlines: Some(LessonDeadlines::Any(space_actions())),
 			// Recorded before open_page; its tool is checked beside its code.
 			open_page: None,
 			write_vault_note: None,

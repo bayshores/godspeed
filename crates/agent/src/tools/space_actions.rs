@@ -46,6 +46,25 @@ fn path_schema(t: &SpaceArgText) -> Json {
 	described(object(&["goal", "topics"], vec![("goal", goal), ("topics", topics)]), t.path)
 }
 
+/// The deadlines `add_space_deadline` takes.
+fn new_deadlines(t: &SpaceArgText) -> (&'static str, Json) {
+	let deadline = object(
+		&["kind", "name", "date"],
+		vec![
+			("kind", deadline_kind(t)),
+			("name", string_min(1, t.deadline_name)),
+			("date", string(t.date)),
+			("time", string(t.time)),
+			("file_ids", strings(t.covered_files)),
+			("left_out_ids", strings(t.left_out_files)),
+			("source", string(t.source)),
+			("assignment_file_id", string(t.assignment_file)),
+			("about_file_id", string(t.about_file)),
+		],
+	);
+	("deadlines", json!({ "type": "array", "items": deadline, "minItems": 1 }))
+}
+
 /// The input schema of one space tool.
 fn schema_of(name: &str) -> Json {
 	let t: &SpaceArgText = &SPACE_ARG_TEXT;
@@ -59,23 +78,7 @@ fn schema_of(name: &str) -> Json {
 		),
 		"read_passage" => object(&["space_id"], vec![id(), ("passage_id", optional_text(t.passage_id)), ("file_id", optional_text(t.file_id)), ("range", optional_text(t.range))]),
 		"add_space_file" => object(&["space_id", "kind"], vec![id(), ("path", string(t.file_path)), ("name", string(t.file_name)), ("text", string(t.file_text)), ("kind", file_kind(t)), ("lesson_id", string(t.file_lesson))]),
-		"add_space_deadline" => {
-			let deadline = object(
-				&["kind", "name", "date"],
-				vec![
-					("kind", deadline_kind(t)),
-					("name", string_min(1, t.deadline_name)),
-					("date", string(t.date)),
-					("time", string(t.time)),
-					("file_ids", strings(t.covered_files)),
-					("left_out_ids", strings(t.left_out_files)),
-					("source", string(t.source)),
-					("assignment_file_id", string(t.assignment_file)),
-					("about_file_id", string(t.about_file)),
-				],
-			);
-			object(&["space_id", "deadlines"], vec![id(), ("deadlines", json!({ "type": "array", "items": deadline, "minItems": 1 }))])
-		}
+		"add_space_deadline" => object(&["space_id", "deadlines"], vec![id(), new_deadlines(t)]),
 		"update_space_deadline" => object(
 			&["space_id", "deadline_id"],
 			vec![
@@ -114,17 +117,36 @@ fn to_result(outcome: ToolOutcome) -> Result<Json, String> {
 }
 
 fn space_tool(actions: &SpaceActions, name: &'static str) -> FnTool {
+	tool_taking(actions, name, schema_of(name))
+}
+
+fn tool_taking(actions: &SpaceActions, name: &'static str, schema: Json) -> FnTool {
 	let actions = actions.clone();
 	let description = SPACE_TOOL_TEXT.iter().find(|(tool, _)| *tool == name).map_or("", |(_, text)| *text);
-	FnTool::server(name, description, schema_of(name), move |args, _ctx| {
+	FnTool::server(name, description, schema, move |args, _ctx| {
 		let outcome = actions(name, args);
 		async move { to_result(outcome.await) }
 	})
 }
 
-/// The deadline changes a lesson may make.
-pub(crate) fn lesson_space_change_tools(actions: &SpaceActions) -> Vec<FnTool> {
-	LESSON_CHANGES.iter().map(|name| space_tool(actions, name)).collect()
+/// The deadline changes a lesson may make, and what runs them.
+#[derive(Clone)]
+pub enum LessonDeadlines {
+	/// Add, change and remove, in any space the teacher lists.
+	Any(SpaceActions),
+	/// A study lesson's: only the deadline it prepares for. These actions fill in the space and
+	/// the lesson, so the tool takes the deadline alone.
+	Own(SpaceActions),
+}
+
+pub(crate) fn lesson_deadline_tools(deadlines: &LessonDeadlines) -> Vec<FnTool> {
+	match deadlines {
+		LessonDeadlines::Any(actions) => LESSON_CHANGES.iter().map(|name| space_tool(actions, name)).collect(),
+		LessonDeadlines::Own(actions) => {
+			let alone = object(&["deadlines"], vec![new_deadlines(&SPACE_ARG_TEXT)]);
+			vec![tool_taking(actions, "add_space_deadline", alone)]
+		}
+	}
 }
 
 const READS: [&str; 3] = ["read_space", "search_space_files", "read_passage"];

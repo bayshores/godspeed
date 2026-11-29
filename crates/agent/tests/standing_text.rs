@@ -26,7 +26,7 @@ const F_RESUMED: &str = "[Resumed] line: he came back to a stopped session. No r
 /// Decision 3, the strong topic's extra question.
 const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `conclude`; he may skip it. Skip it yourself when a deadline is 2 days away or less.";
 /// Decision 1, the line Study gets in place of the deadline tools.
-const OUTSIDE_DEADLINES: &str = "Deadline changes happen outside lessons, on the Ask page. He asks for one: say so in one line, back to the lesson.";
+const OWN_DEADLINE: &str = "Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Ask page: say so in one line, back to the lesson.";
 const F3: &str = "[From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.";
 const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\", \"the plot\" or \"the slide\". godspeed may ask it again weeks later.";
 const I: &str = "Point at exact words: a few words copied from the passage in quotes after the id: `[[f_1a2b3c4d5e6f:7 \"degree 12\"]]`. godspeed marks them on his page. Once per topic, in the message opening it or in topic_done's opener.lead. Quote = 2+ words (on code: exact expression from the line), found once in the passage, max 80 characters, no [ ] backtick or $.";
@@ -65,7 +65,8 @@ const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, 
 const STRUCTURE: &str = "Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.";
 
 /// Sentences the lines above replaced or removed: no agent reads them any more.
-const GONE: [&str; 20] = [
+const GONE: [&str; 21] = [
+	"Deadline changes happen outside lessons, on the Ask page. He asks for one: say so in one line, back to the lesson.",
 	"After `conclude`, say your closing words and end your turn.",
 	"After the last topic, wrap up in a few sentences",
 	"goes in your closing words as plain chat",
@@ -104,7 +105,7 @@ fn lands_in(line: &str, readers: &[AgentKind]) {
 
 #[test]
 fn the_study_only_lines_reach_study_alone() {
-	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OUTSIDE_DEADLINES, F3, G, I, K, PLOT, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED] {
+	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PLOT, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED] {
 		lands_in(line, &[Study, StudyFiles]);
 	}
 }
