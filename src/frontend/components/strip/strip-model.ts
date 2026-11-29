@@ -3,6 +3,8 @@
  * its peek lists, and what a click on it does. Pure.
  */
 import { DAY, dueAtMs } from "@/frontend/components/countdown-model";
+import { lessonHref } from "@/frontend/components/overview/overview-model";
+import { askHref } from "@/frontend/components/teacher/ask-place";
 import { plural } from "@/frontend/lib/plural";
 import type { WorkProgress } from "@/frontend/components/work/work-model";
 
@@ -66,55 +68,47 @@ type Flag = "needs you" | "your turn";
 
 interface StripView {
 	square: Square;
-	/** The teacher's screen waits for the learner. */
-	need: boolean;
-	/** The lesson whose teacher waits for the learner to allow something. */
-	ask: string | null;
+	/** The page of the chat whose teacher waits for the learner to allow something: a chat of
+	 *  the Ask page first, then a lesson. */
+	waitsAt: string | null;
 	/** What waits for the learner first, on the highlighter. */
 	flag: Flag | null;
 	/** First what waits for the learner, then what works. */
 	rows: PeekRow[];
 }
 
-/**
- * The strip from what is live. `panelOpen`: the open panel's head says what
- * the teacher needs, so the strip leaves it out and a click closes the panel.
- */
+/** The strip from what is live. */
 export function stripView(i: {
-	/** A card in the teacher panel's chat waits to be allowed. */
-	talkWaits: boolean;
+	/** The Ask page's chat whose card waits to be allowed. */
+	talkWaits: string | null;
 	/** The teacher works. */
 	working: boolean;
 	work: WorkProgress | null;
 	ready: readonly ReadyLesson[];
 	/** The lessons whose teacher waits for the learner to allow something, oldest first. */
 	asking: readonly string[];
-	panelOpen: boolean;
 }): StripView {
-	const ask = i.asking[0] ?? null;
-	const need = !i.panelOpen && i.talkWaits;
+	const lesson = i.asking[0];
+	const waitsAt = i.talkWaits !== null ? askHref(i.talkWaits) : lesson !== undefined ? lessonHref(lesson) : null;
 	const rows: PeekRow[] = [
 		...i.ready.map((lesson) => ({ kind: "ready", lesson }) as const),
 		...(i.work ? [{ kind: "work", work: i.work } as const] : []),
 	];
 	return {
-		square: i.working && !i.talkWaits && !ask ? "working" : "still",
-		need,
-		ask,
-		flag: need || ask ? "needs you" : i.ready.length > 0 ? "your turn" : null,
+		square: i.working && !waitsAt ? "working" : "still",
+		waitsAt,
+		flag: waitsAt ? "needs you" : i.ready.length > 0 ? "your turn" : null,
 		rows,
 	};
 }
 
 /**
- * What a click on the strip does: the panel's chat whose card waits for the
- * learner shows (wherever it is, its own window too); else the lesson whose
- * teacher waits for the learner to allow something; else the open panel
+ * What a click on the strip does: the page of the chat whose teacher waits
+ * for the learner to allow something opens (`waitsAt`); else the open panel
  * closes; else it opens.
  */
-export function stripClick(need: boolean, ask: string | null, panelOpen: boolean): "show" | { lesson: string } | "open" | "close" {
-	if (need) return "show";
-	if (ask) return { lesson: ask };
+export function stripClick(waitsAt: string | null, panelOpen: boolean): { go: string } | "open" | "close" {
+	if (waitsAt) return { go: waitsAt };
 	return panelOpen ? "close" : "open";
 }
 

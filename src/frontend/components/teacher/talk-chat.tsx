@@ -5,25 +5,28 @@ import { useAgentModels } from "@/frontend/components/agent-folder/use-agent-mod
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { AgentAtWork } from "@/frontend/components/lesson/agent-at-work";
 import { AskShownContext } from "@/frontend/components/lesson/approval-card";
-import { useArrivals } from "@/frontend/components/presence";
+import { EASE_OUT, prefersReducedMotion, useArrivals } from "@/frontend/components/presence";
 import type { AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { restoreUnsent } from "@/frontend/components/lesson/chat-helpers";
 import { MessageAttachments } from "@/frontend/components/lesson/message-attachments";
 import { useDesk } from "@/frontend/components/lesson/use-desk";
 import { useLessonServer, type ChatRead } from "@/frontend/components/lesson/use-lesson-server";
 import { useLessonWork } from "@/frontend/components/lesson/use-lesson-work";
-import { prefersReducedMotion } from "@/frontend/components/presence";
 import { QueuedSteersBody } from "@/frontend/components/queued-steers";
 import { useChatSession } from "@/frontend/components/session";
 import { visibleQueuedSteers } from "@/frontend/components/session-core";
+import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { useServerResource } from "@/frontend/components/use-server-resource";
+import { goLabel } from "@/frontend/components/top-bar/top-bar-model";
 import { jsonInit, send } from "@/frontend/lib/api";
 import { cn } from "@/frontend/lib/utils";
 import { ModelKey } from "./model-key";
+import { makeChat, NOT_SENT } from "./new-chat";
 import { SetupFoot, useAskable } from "./setup-foot";
 import { everything, startersFor, type IdeaGroup } from "./starter-model";
 import { readEarlier, talkError, talkLines } from "./talk-model";
+import { useTeacher } from "./teacher-context";
 import { TeacherThread, type ThreadLine } from "./teacher-thread";
 import { TryAsking } from "./try-asking";
 import { useIdeaFacts } from "./use-idea-facts";
@@ -33,44 +36,36 @@ import { WritingRow } from "./writing-row";
 
 type TextInput = Extract<ChatInput, { type: "text" }>;
 
-/** A line a page key handed the teacher; `clear` once it is sent. */
-type Asking = { line: string; clear: () => void } | null;
-
 /**
- * THE TEACHER PANEL'S CHAT: godspeed's own chat with the teacher, in the panel and in the window
- * it pops out to. A new chat (`chatId` null) offers "Try asking" and its lines for the page on
- * screen; the chat record is made on the first send, which names it. A chat shows its thread
- * (TeacherThread), the desk while a reply is written, and the writing row pinned at the foot: the
- * box, then Ideas, the chat's model, Stop and Send on their own line. On a page with its own box
- * (`noBox`) the chat shows only for a card that waits: the writing row is Stop alone, and the box's
- * words and files are kept. While the agent can't run, the setup line stands in the writing
+ * THE ASK PAGE'S CHAT: godspeed's own chat with the teacher. A new chat (`chatId` null) is one
+ * group in the middle of the room: the writing row, and under it "Try asking" with its lines for
+ * the open space; the chat record is made on the first send, which names it, and the writing row
+ * glides from the middle to the foot. A chat shows its thread (TeacherThread), the desk while a
+ * reply is written, and the writing row pinned at the foot: the box, then Ideas, the chat's model,
+ * Stop and Send on their own line. While the agent can't run, the setup line stands in the writing
  * row's place (SetupFoot) and "Try asking" waits, dim.
  */
-export function TalkChatView({ chatId, chat, onChat, name, noBox, ask, focus }: {
+export function TalkChatView({ chatId, chat, onChat, name }: {
 	chatId: string | null;
 	/** The shown chat's row in the list, for its model; null for a new chat or one not listed yet. */
 	chat: TalkChat | null;
 	/** A new chat was made: it is the one shown now. */
 	onChat: (id: string) => void;
 	name: string;
-	noBox: boolean;
-	ask: Asking;
-	/** The learner opened it: the box takes the keyboard. */
-	focus: boolean;
 }) {
-	const box = useBox();
-	// The first message of a chat made here, which the chat sends once it is shown.
-	const [first, setFirst] = useState<{ chatId: string; input: TextInput } | null>(null);
+	// The first message of a chat made here, which the chat sends once it is shown. It is forgotten
+	// once sent, so the chat opened again later does not send it again.
+	const [first, setFirst] = useState<({ chatId: string } & First) | null>(null);
+	const firstSent = useCallback(() => setFirst(null), []);
 	// A model picked for a chat before the list says so.
 	const [picked, setPicked] = useState<{ chatId: string; model: string } | null>(null);
-	const room = { name, noBox, box, ask, focus };
 	if (chatId === null)
 		return (
 			<NewChat
-				{...room}
-				onMade={(id, input, model) => {
+				name={name}
+				onMade={(id, made, model) => {
 					if (model) setPicked({ chatId: id, model });
-					setFirst({ chatId: id, input });
+					setFirst({ chatId: id, ...made });
 					onChat(id);
 				}}
 			/>
@@ -80,21 +75,23 @@ export function TalkChatView({ chatId, chat, onChat, name, noBox, ask, focus }: 
 		void setModel(chatId, id);
 	};
 	const model = picked?.chatId === chatId ? picked.model : (chat?.model ?? null);
-	return <ChatRoom key={chatId} chatId={chatId} first={first?.chatId === chatId ? first.input : null} model={model} onModel={pick} {...room} />;
+	return <ChatRoom key={chatId} chatId={chatId} first={first?.chatId === chatId ? first : null} onFirstSent={firstSent} model={model} onModel={pick} name={name} />;
 }
 
 /** A failed pick only means the chat goes on with its model; the next pick tries again. */
 async function setModel(chatId: string, model: string): Promise<void> {
 	const { error } = await send(`/api/chats/${encodeURIComponent(chatId)}`, jsonInit("PATCH", { model }));
-	if (error) console.error(`[teacher panel] setting the chat's model failed: ${error}`);
+	if (error) console.error(`[ask page] setting the chat's model failed: ${error}`);
 }
 
 interface RoomProps {
 	name: string;
-	noBox: boolean;
-	box: Box;
-	ask: Asking;
-	focus: boolean;
+}
+
+/** A chat's first message, and where in the window its writing row stood when it was sent. */
+interface First {
+	input: TextInput;
+	rowTop: number | null;
 }
 
 /** A chat's model, and the pick that changes it. */
@@ -120,16 +117,8 @@ function takeBox(box: Box, go: (input: TextInput) => Promise<boolean>): void {
 	});
 }
 
-/** A line a page key handed the teacher goes now, and is cleared. */
-function useAskLine(ask: Asking, send: (line: string) => void): void {
-	useEffect(() => {
-		if (!ask) return;
-		ask.clear();
-		send(ask.line);
-	});
-}
-
-function NewChat({ name, noBox, box, ask, focus, onMade }: RoomProps & { onMade: (id: string, input: TextInput, model: string | null) => void }) {
+function NewChat({ name, onMade }: RoomProps & { onMade: (id: string, first: First, model: string | null) => void }) {
+	const box = useBox(null);
 	// A pick for the chat this box makes is kept with the box, across a reload, and goes with its first message.
 	const models = useAgentModels();
 	const model = box.nextModel(models.agent);
@@ -140,25 +129,27 @@ function NewChat({ name, noBox, box, ask, focus, onMade }: RoomProps & { onMade:
 	const groups = useIdeaGroups();
 	const off = useAskable() !== true;
 	const action = useGuardedAction();
+	const row = useRef<HTMLDivElement>(null);
 	// Whether the chat was made.
 	const make = (input: TextInput): Promise<boolean> =>
 		action.run(async () => {
-			const made = await send("/api/chats", jsonInit("POST", { kind: "talk", text: input.text, ...(model ? { model } : {}) }));
-			const id = (made.body as { id?: unknown } | null)?.id;
-			if (made.error || typeof id !== "string") return "Your message didn't go through.";
+			const id = await makeChat(input.text, model);
+			if (id === null) return NOT_SENT;
 			box.pickNext(null);
-			onMade(id, input, model);
+			onMade(id, { input, rowTop: row.current?.getBoundingClientRect().top ?? null }, model);
 			return null;
 		});
 	const sendLine = (line: string) => void make({ type: "text", text: line });
-	useAskLine(ask, sendLine);
+	// The lines scroll under the writing row when they outgrow the room, and reach 4 points past both sides, so an edge there is not cut.
 	return (
-		<Room
-			body={<TryAsking starters={starters} groups={groups} off={off} onSend={sendLine} />}
-			foot={
-				<WritingRow name={name} noBox={noBox} box={box} focus={focus} busy={false} error={action.error ? { text: action.error, onRetry: null } : null} ideas={null} made={false} model={<ModelKeyFor models={models} model={model} onModel={pick} />} onSend={() => takeBox(box, make)} onLine={sendLine} onStop={null} />
-			}
-		/>
+		<div data-testid="talk-chat" className="flex min-h-0 flex-1 flex-col justify-center">
+			<SetupFoot ref={row}>
+				<WritingRow name={name} box={box} busy={false} error={action.error ? { text: action.error, onRetry: null } : null} ideas={null} model={<ModelKeyFor models={models} model={model} onModel={pick} />} onSend={() => takeBox(box, make)} onLine={sendLine} onStop={null} />
+			</SetupFoot>
+			<div className="-mx-1 min-h-0 overflow-y-auto px-1 pt-3 pb-1">
+				<TryAsking starters={starters} groups={groups} off={off} onSend={sendLine} />
+			</div>
+		</div>
 	);
 }
 
@@ -170,20 +161,21 @@ function ModelKeyFor({ models: { agent, models }, model, onModel }: ModelProps &
 	return <ModelKey models={models} current={model ?? start ?? null} onPick={onModel} />;
 }
 
-/** What a chat's read holds that the panel draws from. */
+/** What a chat's read holds that the Ask page's chat draws from. */
 type Read = Pick<ChatRead, "messages" | "turnInFlight"> & Partial<Pick<ChatRead, "turnError" | "turns" | "pricing" | "summarizeAt">> & { earlier?: unknown };
 
 /** A chat just made here has nothing to read yet. */
 const MADE: Read = { messages: [], turnInFlight: false };
 
-function ChatRoom({ chatId, first, ...room }: RoomProps & ModelProps & { chatId: string; first: TextInput | null }) {
+function ChatRoom({ chatId, first, ...room }: RoomProps & ModelProps & { chatId: string; first: First | null; onFirstSent: () => void }) {
 	const { value: read, error, reload } = useServerResource<Read>(`/api/chats/${encodeURIComponent(chatId)}`, { initial: first ? MADE : undefined });
 	if (read ? !Array.isArray(read.messages) : error !== null) return <Room body={<LoadFailed message="This chat couldn't be opened." onRetry={() => void reload()} className="py-10" />} foot={null} />;
 	if (!read) return <Room body={null} foot={null} />;
 	return <Live chatId={chatId} read={read} first={first} {...room} />;
 }
 
-function Live({ chatId, read, first, name, noBox, box, ask, model, onModel, focus }: RoomProps & ModelProps & { chatId: string; read: Read; first: TextInput | null }) {
+function Live({ chatId, read, first, onFirstSent, name, model, onModel }: RoomProps & ModelProps & { chatId: string; read: Read; first: First | null; onFirstSent: () => void }) {
+	const box = useBox(chatId);
 	const models = useAgentModels();
 	const session = useChatSession({ chatId, initialMessages: read.messages, initialError: read.turnError, initiallyInFlight: read.turnInFlight });
 	const { turnInFlight, stopTurn } = useLessonServer({ chatId, session, initiallyInFlight: read.turnInFlight, initialStats: read, initialJobs: [] });
@@ -203,15 +195,15 @@ function Live({ chatId, read, first, name, noBox, box, ask, model, onModel, focu
 	const { send: sendInputNow, steer, clearError, resumeStream } = session;
 	const go = useCallback((input: TextInput): Promise<boolean> => (busy ? steer(input.text) : sendInputNow(input)), [busy, steer, sendInputNow]);
 	// The first message of a chat made here goes before the chat is first painted, so its plate
-	// takes the room "Try asking" held with no blank frame between.
+	// is there with no blank frame between.
 	const sentFirst = useRef(false);
 	useLayoutEffect(() => {
 		if (!first || sentFirst.current) return;
 		sentFirst.current = true;
-		void sendInputNow(first);
-	}, [first, sendInputNow]);
+		void sendInputNow(first.input);
+		onFirstSent();
+	}, [first, sendInputNow, onFirstSent]);
 	const sendLine = (line: string) => void go({ type: "text", text: line });
-	useAskLine(ask, sendLine);
 	const failure = session.error && !busy ? talkError(session.error.message) : null;
 	const retry = failure?.retry;
 	const error = failure && {
@@ -244,9 +236,15 @@ function Live({ chatId, read, first, name, noBox, box, ask, model, onModel, focu
 		<AskShownContext.Provider value={glide}>
 			<Room
 				scroller={scroller}
+				footFrom={first?.rowTop ?? null}
 				body={<TeacherThread lines={lines} arrive={arrive} exchange={exchange} live={<>{deskBlock}{!desk && waiting}</>} />}
-				over={cardAway && <CardAway text={cardAway.text} onClick={() => glide(cardAway.card)} />}
-				foot={<WritingRow name={name} noBox={noBox} box={box} focus={focus} busy={busy} error={error} ideas={used ? groups : null} made={first !== null} model={<ModelKeyFor models={models} model={model} onModel={onModel} />} onSend={() => takeBox(box, go)} onLine={sendLine} onStop={stopTurn} />}
+				over={
+					<>
+						{cardAway && <CardAway text={cardAway.text} onClick={() => glide(cardAway.card)} />}
+						<GoTo />
+					</>
+				}
+				foot={<WritingRow name={name} box={box} busy={busy} error={error} ideas={used ? groups : null} model={<ModelKeyFor models={models} model={model} onModel={onModel} />} onSend={() => takeBox(box, go)} onLine={sendLine} onStop={stopTurn} />}
 			/>
 		</AskShownContext.Provider>
 	);
@@ -272,21 +270,48 @@ function DeskIn({ live, afterSend, children }: { live: boolean; afterSend: boole
  *  click glides back to the card. */
 function CardAway({ text, onClick }: { text: string; onClick: () => void }) {
 	return (
-		<button type="button" data-testid="talk-card-away" onClick={onClick} className="lh-block-in lh-sheet lh-press mx-[18px] mb-2 truncate px-3 py-2 text-left text-ui text-ink hover:bg-(--lh-key-hover)">
+		<button type="button" data-testid="talk-card-away" onClick={onClick} className="lh-block-in lh-sheet lh-press mb-2 truncate px-3 py-2 text-left text-ui text-ink hover:bg-(--lh-key-hover)">
 			{text}
 		</button>
 	);
 }
 
-/** The panel's body: the scrolling room, anything pinned over the foot, and the foot. */
-function Room({ body, over, foot, scroller }: { body: ReactNode; over?: ReactNode; foot: ReactNode; scroller?: React.Ref<HTMLDivElement> }) {
+/** The window stays on the Ask page while the teacher works elsewhere: a page it changed is offered here. */
+function GoTo() {
+	const teacher = useTeacher();
+	const offer = teacher?.offer ?? null;
+	const label = teacher && goLabel({ following: teacher.follow, offer, held: teacher.held });
+	if (!teacher || !offer || !label) return null;
+	return (
+		<button type="button" data-testid="talk-go" onClick={() => teacher.go(offer)} className="lh-btn lh-block-in mb-2 self-start">
+			{label}
+		</button>
+	);
+}
+
+/** The chat's body: the scrolling room, anything pinned over the foot, and the foot. The foot of a
+ *  chat just made glides down from `footFrom`, where it stood in the new chat. The room
+ *  starts a card's top inset down, so its first line stands on the line of the chats' card's. Its
+ *  words stand 12 points in from the column's left side, where a tile's words stand, so a tile that
+ *  hangs out past them (a step at work, a card that waits, a row to press) ends on the column's side
+ *  with the writing row. The room reaches 4 points past both sides, so an edge there is not cut. */
+function Room({ body, over, foot, scroller, footFrom = null }: { body: ReactNode; over?: ReactNode; foot: ReactNode; scroller?: React.Ref<HTMLDivElement>; footFrom?: number | null }) {
+	const footEl = useRef<HTMLDivElement>(null);
+	// Where it stood is read once: the chat forgets its first message when it is sent.
+	const [from] = useState(footFrom);
+	useLayoutEffect(() => {
+		const el = footEl.current;
+		if (from === null || !el || typeof el.animate !== "function" || prefersReducedMotion()) return;
+		const moved = from - el.getBoundingClientRect().top;
+		if (Math.abs(moved) >= 1) el.animate([{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
+	}, [from]);
 	return (
 		<div data-testid="talk-chat" className="relative flex min-h-0 flex-1 flex-col">
-			<div ref={scroller} data-testid="talk-thread" className="relative min-h-0 flex-1 overflow-y-auto px-[18px] pt-4 pb-4">
+			<div ref={scroller} data-testid="talk-thread" className="relative -mx-1 min-h-0 flex-1 overflow-y-auto pt-5 pr-1 pb-4 pl-4">
 				{body}
 			</div>
 			{over}
-			<SetupFoot>{foot}</SetupFoot>
+			<SetupFoot ref={footEl}>{foot}</SetupFoot>
 		</div>
 	);
 }

@@ -16,6 +16,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
+import { teacherApi } from "../teacher-api.ts";
 
 const dom = parseHTML("<!doctype html><html><body></body></html>");
 Object.assign(globalThis, {
@@ -444,30 +445,7 @@ describe("A notice's close key", () => {
 });
 
 describe("The strip", () => {
-	const api = (over: Partial<TeacherApi> = {}): TeacherApi => ({
-		name: "Ada",
-		follow: false,
-		setFollow: () => {},
-		panelOpen: false,
-		setPanelOpen: () => {},
-		showChat: () => {},
-		talk: { chats: [], chatId: null },
-		waiting: { lessons: [], talk: null },
-		canAsk: false,
-		ask: () => {},
-		asking: null,
-		recent: [],
-		doing: null,
-		working: false,
-		elsewhere: false,
-		setLesson: () => {},
-		go: () => {},
-		slip: null,
-		offer: null,
-		held: false,
-		spaceNameOf: () => null,
-		...over,
-	});
+	const api = (over: Partial<TeacherApi> = {}): TeacherApi => teacherApi(over);
 
 	/** Server events the strip hears, fired by name. */
 	const listeners = new Map<string, (raw: string) => void>();
@@ -553,6 +531,26 @@ describe("The strip", () => {
 		await settle();
 		assert.equal(q("strip-flag"), null, "the lesson is open: nothing waits");
 		assert.ok(!peekIsOut(), "the peek tucks away");
+	});
+
+	it("says needs you while an Ask chat's card waits, and a click opens that chat, the panel open or not", async () => {
+		const opened: boolean[] = [];
+		await mountStrip(api({ waiting: { lessons: [], talk: ["chat_a"] }, setPanelOpen: (open) => void opened.push(open) }));
+		assert.equal(q("strip-flag")!.textContent, "needs you");
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
+		assert.deepEqual(opened, [], "the click goes to the chat, the panel stays as it is");
+		await act(async () => root!.unmount());
+		await mountStrip(api({ panelOpen: true, waiting: { lessons: [], talk: ["chat_a"] } }));
+		assert.equal(q("strip-flag")!.textContent, "needs you", "the open panel does not say it");
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
+	});
+
+	it("a card in an Ask chat comes before a lesson that waits", async () => {
+		await mountStrip(api({ waiting: { lessons: ["c1"], talk: ["chat_a"] } }));
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
 	});
 
 	it("the peek's status row says the work the teacher does, else its name, and is the strip's click", async () => {

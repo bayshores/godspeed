@@ -20,8 +20,6 @@ import { useBoot } from "@/frontend/components/boot";
 import { prefersReducedMotion, usePresence } from "@/frontend/components/presence";
 import { useSettings } from "@/frontend/components/settings-context";
 import { showFocusRingAfterTab } from "@/frontend/components/focus-hygiene";
-import { WELCOME_KEY } from "@/frontend/components/teacher/panel-auto-model";
-import { writeStorage } from "@/frontend/lib/storage";
 import { cn } from "@/frontend/lib/utils";
 import { AgentStep } from "./agent-step";
 import { SpaceStep } from "./space-step";
@@ -68,7 +66,6 @@ export function Onboarding() {
 			setSaveFailed(true);
 			return;
 		}
-		writeStorage(WELCOME_KEY, "1");
 		// The sky's flash plays out first; with reduced motion there is none to wait for.
 		if (!prefersReducedMotion()) await new Promise((r) => setTimeout(r, SKY_FLASH_MS));
 		navigate("/", { replace: true });

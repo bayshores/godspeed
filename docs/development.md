@@ -4,7 +4,7 @@ How to set up, run and check godspeed, and where its files live. Read first if y
 
 ## What godspeed is
 
-A desktop learning app. Its screens are a React app built with Vite (`src/frontend`), served by a Rust server (`crates/`) inside a Tauri desktop shell. The only model is the learner's agent (Claude Code or Codex), which godspeed runs itself: each lesson, job and teacher panel chat is a session of its own. Lessons belong to **spaces**; each space has its own files, deadlines and knowledge graph.
+A desktop learning app. Its screens are a React app built with Vite (`src/frontend`), served by a Rust server (`crates/`) inside a Tauri desktop shell. The only model is the learner's agent (Claude Code or Codex), which godspeed runs itself: each lesson, job and Ask page chat is a session of its own. Lessons belong to **spaces**; each space has its own files, deadlines and knowledge graph.
 
 ## Other docs
 
@@ -71,11 +71,11 @@ To check a new screen or state with `npm run layout`:
 1. Add one entry to `scripts/layout-screens.mjs`: a name, its `url`, and a `ready` selector for something drawn from the screen's data (not its frame, which shows before the data).
 2. For a state the URL does not reach, add `setup` (a page script that clicks) and `shows` (the selector it waits for), or `before` (a page script that changes the data first).
 3. Every menu and pop-up gets its own entry that opens it, with `[data-state=open]` in `shows`: a `MenuShell` menu carries it once it is placed. At each width the walk brings the key that opened a menu or pop-up back into the window, so a row a narrower window pushed down is not reported as a menu outside the window.
-4. If the state needs data that is not there, have the stand-in agent in `scripts/layout-seed.mjs` write it with godspeed's tools (each call is a message in a teacher panel chat that `scripts/layout-helper.mjs` plays). A lesson's made-up replies go in `scripts/layout-lessons.mjs`, and a job's fixed answer in `scripts/layout-jobs.mjs`.
+4. If the state needs data that is not there, have the stand-in agent in `scripts/layout-seed.mjs` write it with godspeed's tools (each call is a message in an Ask page chat that `scripts/layout-helper.mjs` plays). A lesson's made-up replies go in `scripts/layout-lessons.mjs`, and a job's fixed answer in `scripts/layout-jobs.mjs`.
 
 Release builds run on the target OS, not as cross-builds from macOS. See [desktop-release.md](desktop-release.md) for Windows and Linux packages and the release flow.
 
-To import notes while testing, use the app: a space's linked folder or Files page, the Graph's Add files (No space only), or the teacher panel chat's `import_notes` tool. All extraction runs on the picked agent.
+To import notes while testing, use the app: a space's linked folder or Files page, the Graph's Add files (No space only), or the Ask page chat's `import_notes` tool. All extraction runs on the picked agent.
 
 ## Environment
 
@@ -119,6 +119,7 @@ Routes:
 |---|---|
 | `/` | Home |
 | `/new` | Study: start a study session |
+| `/ask`, `/ask/:id` | Ask: a new chat with the teacher, or one of its chats |
 | `/settings` | Settings |
 | `/graph` | Graph |
 | `/space` | Progress: what to do (next deadline, unfinished lessons, path, Most needed) in a side column, and the teacher's note, the finished lessons, the facts and the confidence chart in the wide one |
@@ -135,7 +136,7 @@ Component folders:
 |---|---|
 | `top-bar/`, `home-page/`, `study-page/` | Top bar, Home, the Study page. |
 | `space-page/`, `overview/`, `lessons/`, `files/`, `graph/`, `deadline/`, `cheat-sheet/`, `mock/` | Space pages, deadlines, cheat sheets, mocks. |
-| `lesson/`, `work/`, `teacher/` | Lesson screen, work frame, teacher panel. |
+| `lesson/`, `work/`, `ask/`, `teacher/` | Lesson screen, work frame, the Ask page, the teacher's chat and panel. |
 | `settings/`, `agent-folder/`, `agent-setup/`, `onboarding/`, `welcome/`, `plugins/` | Settings, the godspeed folder and the agent's start command, the agent's setup card, onboarding, welcome screen, a plugin's sandboxed frame. |
 | `citations/`, `artifacts/` | Source marks; renderers for job results (registry in `artifacts/`). |
 | `ai-elements/`, `ui/` | Shared message and UI pieces. |

@@ -17,7 +17,7 @@ const DOWN = "[writing-mode:vertical-rl] whitespace-nowrap";
 /** One row of the peek. */
 const ROW = "flex min-h-11 items-center gap-3 px-[18px] py-2 text-left text-item";
 /** A row that does something when clicked. */
-const ROW_KEY = cn(ROW, "lh-press hover:bg-tone");
+const ROW_KEY = cn(ROW, "lh-press lh-row hover:bg-tone");
 /** What waits for the learner, on the highlighter. */
 const LIT = "bg-highlight text-ink";
 
@@ -118,7 +118,7 @@ export function Strip() {
 						)}
 						{strip.waiting > 0 && (
 							// A new count is a new box, so it lights once as a notice arrives.
-							<span key={strip.waiting} data-testid="strip-waiting" title={noticeCount(strip.waiting)} className="lh-strip-count font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 text-sm leading-none">
+							<span key={strip.waiting} data-testid="strip-waiting" title={noticeCount(strip.waiting)} className="lh-strip-count font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 leading-none">
 								{strip.waiting}
 							</span>
 						)}
@@ -147,7 +147,7 @@ function PeekRows({ strip }: { strip: StripState }) {
 	return (
 		<>
 			{status?.status && (
-				<button type="button" data-testid="peek-status" onClick={strip.click} className={cn(ROW, "lh-press gap-2.5 hover:bg-tone")}>
+				<button type="button" data-testid="peek-status" onClick={strip.click} className={cn(ROW, "lh-press lh-row gap-2.5 hover:bg-tone")}>
 					<SquareMark square={view.square} />
 					<span className="min-w-0 flex-1">{status.status}</span>
 				</button>

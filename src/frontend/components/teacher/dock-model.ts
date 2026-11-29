@@ -1,32 +1,18 @@
 /**
- * The teacher's panel: what it shows, how wide it is beside the strip,
- * and how far it pushes the page left. Pure.
+ * The teacher's panel: how wide it is beside the strip, and how far it
+ * pushes the page left. Pure.
  */
 import type { PaneBounds } from "@/frontend/components/ui/pane-width-model";
+import { isAskPage } from "./ask-place";
 
-/** The panel's body: its chat (Activity then hangs from its key in the head); Activity alone on a
- *  page with its own box for the teacher ("activity": the head then has no keys); or Activity while
- *  the chat is in a window of its own ("popped": the head then has Follow and Put back). */
-export type PanelView = "chat" | "activity" | "popped";
-
-/** A page with its own box for the teacher, a lesson or a cheat sheet: the one place to type there. */
+/** A page with its own box for the teacher (a lesson, a cheat sheet, the Ask page): the one place to type there, and
+ *  the page itself shows the teacher's work. */
 export function hasOwnBox(path: string): boolean {
-	return /^\/chat\//.test(path) || /^\/space\/deadline\/[^/]+\/cheat-sheet/.test(path);
+	return /^\/chat\//.test(path) || /^\/space\/deadline\/[^/]+\/cheat-sheet/.test(path) || isAskPage(path);
 }
 
-/** `ownBox`: the page has its own box. `need`: a card in the panel's chat waits to be allowed, which
- *  only that chat can show. */
-export function panelBody(popped: boolean, ownBox: boolean, need: boolean): PanelView {
-	if (popped) return "popped";
-	return ownBox && !need ? "activity" : "chat";
-}
-
-/** The chat the panel showed when it popped out (an empty value is a new chat), which the popped
- *  window shows, and which the panel shows again when it is put back. */
-export const SHOWN_CHAT_KEY = "lh:teacher-chat";
-
-/** The panel's width: the learner drags its left edge. */
-export const PANEL_WIDTH: PaneBounds = { initial: 620, min: 360, max: 900 };
+/** The panel's width: the learner drags its left edge. It opens as wide as a list of short rows needs. */
+export const PANEL_WIDTH: PaneBounds = { initial: 420, min: 360, max: 900 };
 /** Below this the panel takes the whole width. */
 const DOCK_FULL_BELOW = 640;
 /** The page is never pushed narrower than this; the panel covers it instead. */

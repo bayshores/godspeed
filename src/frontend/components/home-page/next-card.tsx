@@ -7,7 +7,7 @@ import type { OpenDeadline } from "@/frontend/components/deadlines-model";
 import { deadlineHref } from "@/frontend/components/overview/overview-model";
 import { DoneBlock } from "@/frontend/components/deadline/deadline-block";
 import { seedFromGap } from "@/frontend/components/space-deadlines-model";
-import { blockColor, spaceLineColor } from "@/frontend/components/space-color";
+import { blockColor, spaceColorVar, spaceLineColor } from "@/frontend/components/space-color";
 import { addDeadlineHref } from "@/frontend/components/space-page/deadlines-tab-model";
 import { homeworkStartId } from "@/frontend/components/study-page/use-lesson-start";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
@@ -21,8 +21,8 @@ import { cn } from "@/frontend/lib/utils";
 import { countLeft, nextCard } from "./home-page-model";
 import { chip } from "@/frontend/components/ui/chip";
 
-/** A narrow card puts the tile above the words as a strip. */
-const STRIP = "@max-[539px]:w-full @max-[539px]:flex-row @max-[539px]:items-baseline @max-[539px]:gap-3 @max-[539px]:py-2";
+/** The tile is a wide field of its space's color. A narrow card puts it above the words as a strip. */
+const STRIP = "@min-[540px]:w-[208px] @max-[539px]:w-full @max-[539px]:flex-row @max-[539px]:items-baseline @max-[539px]:gap-3 @max-[539px]:py-2";
 /** The gap form's three keys need more room: under the words, beside the tile, until the card is
  *  960 wide, then at the row's end, where its line may take two rows and the card keeps the
  *  deadline form's height. */
@@ -66,6 +66,7 @@ export function NextCard({
 		<CardFrame
 			testid="today-card"
 			target={`deadline:${d.id}`}
+			color={d.done ? undefined : color}
 			block={d.done ? <DoneBlock key={d.id} id={d.id} className={cn("w-[112px] self-stretch py-2", STRIP)} /> : <CountBlock size="card" color={blockColor(color)} {...countLeft(dueAtMs(d), nowMs)} className={STRIP} />}
 			struck={d.done}
 			title={
@@ -195,7 +196,8 @@ function CardFrame({
 			{row}
 		</section>
 	) : (
-		<Pane data-testid={testid} data-teacher-target={target} className="@container overflow-hidden">
+		// On a dark page the sheet stands on a lip of the color its tile is in.
+		<Pane data-testid={testid} data-teacher-target={target} style={color === undefined ? undefined : ({ "--lh-space": spaceColorVar(color) } as CSSProperties)} className={cn("@container overflow-hidden", color !== undefined && "lh-space-lip")}>
 			{row}
 		</Pane>
 	);

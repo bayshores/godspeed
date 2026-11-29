@@ -21,7 +21,7 @@
  * A session that is not kept is one of godspeed's background jobs: its one turn plays the fixed
  * answer layout-jobs.mjs gives for the job's tools and request.
  *
- * A session opened with the teacher panel's prompt is one of the panel's chats: a message that
+ * A session opened with the Ask page's prompt is one of its chats: a message that
  * asks for the slope checker holds its turn like a holding lesson (the desk's screens); one that
  * asks to update Lab Algebra is the teacher's round of work that Follow's slip shows (it reads the
  * space, searches the web and holds, and the desk file's `change` adds a homework in that round,
@@ -52,8 +52,8 @@ const log = (line) => process.stderr.write(`[layout helper] ${line}\n`);
 const sdk = (session, message) => write({ type: "sdk", session, message: { ...message, parent_tool_use_id: null } });
 const textDelta = (session, word) => sdk(session.key, { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: word } } });
 
-/** Words only the teacher panel's prompt holds, which mark a session as one of its chats. */
-const TALK_KEY = "godspeed's teacher panel";
+/** Words only the Ask page's prompt holds, which mark a session as one of its chats. */
+const TALK_KEY = "godspeed's Ask page";
 const TALK_REPLY =
 	"One thing this week: **Pop quiz: graphing**, Friday at 10:00 AM. You haven't tested either of its two topics yet, so start with *slope from a graph* tonight and *intercepts of a line* tomorrow.\n\nAfter that comes **Homework 3: graphing lines** on December 4.";
 
@@ -255,7 +255,7 @@ async function playJob(session, texts) {
 	return finish(session, how === "stopped");
 }
 
-/** The teacher's round in a panel chat: it reads the space as an agent would (four steps) and
+/** The teacher's round in an Ask page chat: it reads the space as an agent would (four steps) and
  *  searches the web, then holds until a screen's `done`. */
 async function playRound(session) {
 	const spaces = await callTool(session, newCall("list_spaces", {}));
@@ -281,7 +281,7 @@ async function playSeedCall(session, { name, arguments: args }) {
 	return finish(session, false);
 }
 
-/** A panel chat's turn: one of the seed's tool calls, held while the learner asks for the slope
+/** An Ask page chat's turn: one of the seed's tool calls, held while the learner asks for the slope
  *  checker, the teacher's round when they ask to update Lab Algebra, else one fixed reply. */
 async function playTalk(session, texts) {
 	const seed = texts.find((text) => text.startsWith(SEED_CALL));

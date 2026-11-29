@@ -11,6 +11,7 @@ import {
 	GO_OFFER_MS,
 	RESUME_MS,
 	followHeld,
+	moveWaits,
 	followMoves,
 	followPause,
 	followReducer,
@@ -149,6 +150,14 @@ describe("a page the agent opens", () => {
 		assert.equal(openWaits({ ...here, path: "/chat/c1", lessonDraft: true }), true);
 		assert.equal(openWaits({ ...here, path: "/space/mock/cls_a/mock_1" }), true);
 		assert.equal(openWaits({ ...here, dialog: true }), true);
+	});
+	it("a move to a change's page waits where an opened page would, and on the Ask page unless the agent opened the page", () => {
+		assert.equal(moveWaits(here, false), false);
+		assert.equal(moveWaits({ ...here, dialog: true }, true), true, "a dialog holds an opened page too");
+		for (const path of ["/ask", "/ask/chat_1"]) {
+			assert.equal(moveWaits({ ...here, path }, false), true, `${path}: the window stays with the chat`);
+			assert.equal(moveWaits({ ...here, path }, true), false, `${path}: a page the agent opened is gone to`);
+		}
 	});
 	it("a held one stays offered until its page is reached or it is ten minutes old", () => {
 		const t = Date.parse("2026-11-16T10:00:00Z");

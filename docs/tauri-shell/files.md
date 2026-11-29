@@ -18,8 +18,7 @@
 | `server.rs` | Port choice, secret, spawn, ready wait, login tokens, the folder question, restarts, stop. |
 | `rpc.rs` | Reads the server's stdout lines, queues demo work, passes notifications, page opens and the menu bar countdown on, and writes replies to its stdin. |
 | `notify.rs` | System notifications the server asks for. |
-| `chat_window.rs` | The chat window: the teacher panel's chat popped out, its place and size, its commands, the `chat-window` push. |
-| `window.rs` | Window labels, the builder every window shares, main window, navigation rules, `open_link`, show fallback, title, downloads, pending `open-settings` push, window commands. |
+| `window.rs` | Window label, main window and its builder, navigation rules, `open_link`, show fallback, title, downloads, pending `open-settings` push, window commands. |
 | `menu.rs` | Application menu, and the handler for every menu click, the menu bar item's too. |
 | `menu_bar_countdown.rs` | Mac only: the menu bar item (the g logo, the time left to the nearest deadline, a menu of the coming ones), drawn from the server's `menu_bar_countdown` lines. |
 | `zoom.rs` | Zoom ladder, `zoom` push, zoom commands. |

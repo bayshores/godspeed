@@ -1,7 +1,7 @@
 /**
  * The teacher's screens: the panel (head, the Activity list: Recent and
  * Background jobs; what it shows and how wide it is) and the teacher name
- * setting. The panel's chat has its own file (render-talk-chat.test.tsx).
+ * setting. The Ask page's chat has its own file (render-talk-chat.test.tsx).
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -33,11 +33,12 @@ Object.assign(globalThis, {
 globalThis.fetch = (() => new Promise(() => {})) as typeof fetch;
 
 const { TeacherPanel } = await import("../../src/frontend/components/teacher/teacher-panel.tsx");
-const { PANEL_WIDTH, panelLayout, panelBody, hasOwnBox } = await import("../../src/frontend/components/teacher/dock-model.ts");
+const { PANEL_WIDTH, panelLayout, hasOwnBox } = await import("../../src/frontend/components/teacher/dock-model.ts");
 const { ActivityList, TeacherActivity } = await import("../../src/frontend/components/teacher/teacher-activity.tsx");
 const { PanelHead } = await import("../../src/frontend/components/teacher/panel-head.tsx");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
+import { teacherApi } from "../teacher-api.ts";
 const { DEFAULT_TEACHER_NAME } = await import("../../src/shared/core/settings.ts");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { MemoryRouter } = await import("react-router");
@@ -67,50 +68,23 @@ const ACTIONS: AgentAction[] = [
 const names = (id: string | null) => (id === "cls_29" ? "CSE 29" : null);
 
 type PanelProps = React.ComponentProps<typeof TeacherPanel>;
-/** The panel while its chat is in a window of its own: Activity is its body. */
 const panel = (over: Partial<PanelProps> = {}) => (
 	<MemoryRouter>
-		<TeacherPanel
-			name="Ada"
-			view="popped"
-			ownBox={false}
-			chat={{ id: null, row: null, show() {} }}
-			asking={null}
-			popOut={null}
-			putBack={() => {}}
-			list={false}
-			onList={() => {}}
-			focus={false}
-			state="open"
-			onBeside={() => {}}
-			{...over}
-		/>
+		<TeacherPanel name="Ada" state="open" onWhole={() => {}} {...over} />
 	</MemoryRouter>
 );
 
 describe("the panel", () => {
-	it("while its chat is in a window of its own the body is the Activity list alone, with no tabs", () => {
+	it("its body is the Activity list alone: no chat, no box to type in, no tabs", () => {
 		const el = mount(panel());
 		assert.ok(el.querySelector("[data-testid='teacher-panel-body'] [data-testid='activity-list'] [data-testid='activity-empty']"), "outside the app shell the list says what will show there");
-		assert.ok(el.querySelector("[data-testid='talk-chat']") === null, "the chat is in the other window");
+		for (const gone of ["talk-chat", "talk-writing", "talk-send"]) assert.equal(el.querySelector(`[data-testid='${gone}']`), null, gone);
 		assert.ok(el.querySelector("[role='tablist'], [role='tab']") === null, "no tabs");
 	});
-	it("on its way out it keeps what it showed, though the page that closes it would show another body", () => {
-		const el = mount(panel());
-		const body = () => el.querySelector("[data-testid='teacher-panel-body']")!;
-		assert.ok(body().querySelector("[data-testid='activity-list']"));
-		act(() => root!.render(inEvents(panel({ view: "chat", state: "closed" }))));
-		assert.ok(body().querySelector("[data-testid='activity-list']") && !body().querySelector("[data-testid='talk-chat']"), "closing: no swap");
-		assert.doesNotMatch(body().className, /lh-fade/);
-		act(() => root!.render(inEvents(panel({ view: "chat" }))));
-		assert.ok(body().querySelector("[data-testid='talk-chat']"), "open: the new body");
-		assert.match(body().className, /lh-fade/, "a swap fades");
-	});
-	it("head: the teacher's name beside its square, then Put back; the strip names the panel and closes it", () => {
+	it("head: the teacher's name beside its square; the strip names the panel and closes it", () => {
 		const html = renderToStaticMarkup(panel());
 		assert.match(html, /data-testid="teacher-panel-agent"[^>]*>(<[^>]*>)*<span[^>]*data-state="open"[^>]*>Ada</);
-		assert.match(html, /data-testid="teacher-panel-put-back"/);
-		assert.doesNotMatch(html, /teacher-panel-name|teacher-panel-close|role="switch"|teacher-panel-pop-out/);
+		assert.doesNotMatch(html, /role="switch"/);
 	});
 	it("runs from the top bar to the window's bottom, sliding out of the strip, made of the bar's sheet, with no blur", () => {
 		const html = renderToStaticMarkup(panel());
@@ -144,16 +118,9 @@ describe("the panel", () => {
 		assert.deepEqual(panelLayout(1400, 900, 620), { width: 420, push: 420 }, "the page keeps 480");
 		assert.deepEqual(panelLayout(1400, 700, 900), { width: 900, push: 0 }, "no room for even the narrowest: it covers the page");
 	});
-	it("is its chat, or Activity while the chat is in a window of its own", () => {
-		assert.equal(panelBody(false, false, false), "chat");
-		assert.equal(panelBody(true, false, false), "popped");
-		assert.equal(panelBody(true, true, true), "popped", "the chat's window shows its card");
-	});
-	it("is Activity alone on a lesson or a cheat sheet, and the chat there only for a card that waits", () => {
-		assert.ok(hasOwnBox("/chat/c1") && hasOwnBox("/space/deadline/d1/cheat-sheet"));
-		assert.ok(!hasOwnBox("/space/deadline/d1") && !hasOwnBox("/"));
-		assert.equal(panelBody(false, true, false), "activity");
-		assert.equal(panelBody(false, true, true), "chat");
+	it("a lesson, a cheat sheet and the Ask page have their own box for the teacher; no other page does", () => {
+		for (const path of ["/chat/c1", "/space/deadline/d1/cheat-sheet", "/ask", "/ask/chat_1"]) assert.equal(hasOwnBox(path), true, path);
+		for (const path of ["/", "/space", "/space/deadline/d1", "/settings", "/asked"]) assert.equal(hasOwnBox(path), false, path);
 	});
 	it("never dims the page, and has a left edge to drag and no other, unless it takes the whole window", () => {
 		const wasWidth = window.innerWidth;
@@ -174,6 +141,7 @@ describe("the panel", () => {
 });
 
 describe("the teacher's Activity", () => {
+	const NONE_ASKED = teacherApi().asked;
 	const EMPTY = { jobs: [], extractions: [] };
 	const list = (over: Partial<React.ComponentProps<typeof ActivityList>> = {}) => (
 		<ActivityList
@@ -181,7 +149,7 @@ describe("the teacher's Activity", () => {
 			recent={ACTIONS}
 			spaceNameOf={names}
 			feed={EMPTY}
-			chats={[]}
+			asked={NONE_ASKED}
 			graph={null}
 			{...over}
 		/>
@@ -272,49 +240,29 @@ describe("the teacher name setting", () => {
 	});
 });
 
-describe("Follow in the panel's head", () => {
-	const api = (over: Partial<TeacherApi>): TeacherApi => ({
-		name: "Ada",
-		follow: true,
-		setFollow: () => {},
-		panelOpen: false,
-		setPanelOpen: () => {},
-		showChat: () => {},
-		talk: { chats: [], chatId: null },
-		waiting: { lessons: [], talk: null },
-		canAsk: false,
-		ask: () => {},
-		asking: null,
-		recent: [],
-		doing: { working: true, text: "Adding Lab 4" } as TeacherApi["doing"],
-		working: true,
-		elsewhere: true,
-		setLesson: () => {},
-		go: () => {},
-		slip: null,
-		offer: null,
-		held: false,
-		spaceNameOf: () => null,
-		...over,
-	});
+describe("the panel's head", () => {
 	const html = (over: Partial<TeacherApi>) =>
 		renderToStaticMarkup(
-			<TeacherContext.Provider value={api(over)}>
-				<PanelHead name="Ada" working={false} elsewhere={false} list={{ open: false, onOpen: () => {} }} popOut={null} putBack={null} blocked={false} />
+			<TeacherContext.Provider value={teacherApi({ follow: true, ...over })}>
+				<PanelHead name="Ada" />
 			</TeacherContext.Provider>,
 		);
 	it("says Following while it is on, and Follow once stopped, working or not", () => {
 		assert.match(html({}), /data-testid="follow-stop"[^>]*aria-pressed="true"[^>]*>Following</);
-		assert.match(html({ follow: false, doing: null }), /data-testid="follow-start"[^>]*aria-pressed="false"[^>]*>Follow</);
+		assert.match(html({ follow: false }), /data-testid="follow-start"[^>]*aria-pressed="false"[^>]*>Follow</);
 	});
 
-	it("while the agent can't run, only Activity stays in the head", () => {
-		const blocked = renderToStaticMarkup(
-			<TeacherContext.Provider value={api({ talk: { chats: [], chatId: null } })}>
-				<PanelHead name="Ada" working={false} elsewhere={false} list={{ open: false, onOpen: () => {} }} popOut={() => {}} putBack={null} blocked />
-			</TeacherContext.Provider>,
-		);
-		assert.match(blocked, /teacher-panel-activity/);
-		assert.doesNotMatch(blocked, /follow-|teacher-panel-chats|teacher-panel-pop-out/);
+	it("the square breathes and the name gives way to Working while the teacher works", () => {
+		const rest = html({});
+		assert.match(rest, />Ada</);
+		assert.doesNotMatch(rest, /ob-pulse/);
+		const busy = html({ working: true });
+		assert.match(busy, /ob-pulse/);
+		assert.match(busy, />Working</);
+		assert.doesNotMatch(busy, />Ada</);
+	});
+
+	it("has no key but Follow", () => {
+		assert.deepEqual([...html({}).matchAll(/<button[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]), ["follow-stop"]);
 	});
 });

@@ -1,5 +1,5 @@
 /**
- * The teacher panel's chat as the window draws it: the thread's lines from the chat's messages,
+ * The Ask page's chat as the window draws it: the thread's lines from the chat's messages,
  * the words a chat carried over from the terminal said before it came here, and the error row's
  * sentence and key. Pure.
  */

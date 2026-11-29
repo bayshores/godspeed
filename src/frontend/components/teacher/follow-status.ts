@@ -27,7 +27,7 @@ interface Extraction {
 }
 
 interface DoingInputs {
-	/** The turns running now, in lessons and the panel's chats; null until read. */
+	/** The turns running now, in lessons and the Ask page's chats; null until read. */
 	turnsRunning: number | null;
 	/** What the teacher's live round says it does (its newest step or change, or "Working"); null with no live round. */
 	round: string | null;
@@ -36,7 +36,7 @@ interface DoingInputs {
 	/** Oldest first, as the activity feed lists them. */
 	extractions: readonly Extraction[];
 	jobs: readonly { kind: JobKind }[];
-	/** The teacher panel's chats writing a reply, which their own thread shows: not work elsewhere. */
+	/** The Ask page's chats writing a reply, which Activity lists under "You asked": not work elsewhere. */
 	talkTurns: number;
 }
 
@@ -75,13 +75,6 @@ export function agentDoing(i: DoingInputs): AgentDoing | null {
 	if (background) return { ...background, working: true };
 	if (i.turnsRunning > i.talkTurns) return { text: "Working", working: true };
 	return { text: "Idle", working: false };
-}
-
-/** Whether the agent works on something besides the teacher panel chat `shown`: the round of that
- *  chat (`roundChat`) is its own work, which its thread shows. */
-export function workElsewhere(i: DoingInputs & { roundChat: string | null; shown: string | null }): boolean {
-	const own = i.roundChat !== null && i.roundChat === i.shown;
-	return !!agentDoing({ ...i, round: own ? null : i.round })?.working;
 }
 
 /** The background work under way, in words: a file or lesson read for

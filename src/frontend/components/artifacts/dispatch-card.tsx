@@ -65,10 +65,10 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 				{/* The Braille spinner: one working indicator everywhere. */}
 				<BrailleSpinner label={`${label} running`} />
 				{label}
-				{elapsed !== null && <span className="font-count text-ui text-ink-2">{elapsed}s</span>}
+				{elapsed !== null && <span className="font-count text-ink-2">{elapsed}s</span>}
 			</div>
 			{job?.activity && (
-				<div className="truncate font-count text-ui text-ink-2" data-testid="dispatch-activity-line">
+				<div className="truncate font-count text-ink-2" data-testid="dispatch-activity-line">
 					{job.activity}
 				</div>
 			)}

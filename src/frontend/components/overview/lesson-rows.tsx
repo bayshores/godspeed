@@ -10,7 +10,7 @@ import type { LessonActions } from "./use-lesson-actions";
 import { ErrorLine } from "@/frontend/components/error-line";
 
 /** A row that opens its lesson: lit under the mouse, under the focus and while its menu is open. */
-export const ROW = "lh-press group relative hover:bg-tone has-[:focus-visible]:bg-tone";
+export const ROW = "lh-press lh-row group relative hover:bg-tone has-[:focus-visible]:bg-tone";
 
 /** Steps (or a homework's problems) as the page's 12-point blocks: done ones inked, the rest
  *  dim. With no label the words beside them say it. */
@@ -85,7 +85,7 @@ export const FINISHED_LIST = "grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-
 export function FinishedRow({ lesson: l, day, actions, ...moves }: Moves & { lesson: LessonProgress; day: string | null; actions: LessonActions }) {
 	return (
 		<RowShell lesson={l} actions={actions} {...moves} itemClass="col-span-full grid grid-cols-subgrid" className="col-span-full grid h-10 grid-cols-subgrid items-center px-3">
-			<span className="font-count text-ui text-ink-2">{day}</span>
+			<span className="font-count text-ink-2">{day}</span>
 			<TitleCell lesson={l} actions={actions} className="truncate" />
 			<MoreButton lesson={l} actions={actions} />
 			{l.answered > 0 ? (

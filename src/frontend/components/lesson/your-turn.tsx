@@ -290,7 +290,7 @@ export function YourTurn({
 										<div data-testid={keptProblem ? "kept-problem" : undefined} inert={keptProblem !== null} className={cn("flex flex-col gap-7", keptProblem && "opacity-60")}>
 											<OpenProblemPane statement={shownProblem.statement} piece={shownProblem.piece} printed={printed} onPieceFail={() => setPieceFailed(shownProblem.toolCallId)} part={shownPart} picks={problem ? picks : null} />
 											{keptProblem?.discarded && (
-												<p data-testid="kept-problem-discarded" className="text-tab leading-7">
+												<p data-testid="kept-problem-discarded" className="text-item leading-7">
 													Discarded
 												</p>
 											)}
@@ -419,7 +419,7 @@ function HelpKeys({ help, questionRef, onHelpLine }: { help: NonNullable<BoxView
 function NextLine({ line, dim, fresh }: { line: string; dim: boolean; fresh: boolean }) {
 	const print = usePrint(fresh);
 	return (
-		<p data-testid="turn-next-line" onAnimationEnd={print.onAnimationEnd} className={cn("font-prose text-tab leading-7", dim ? "text-ink-2" : "text-ink", print.className)}>
+		<p data-testid="turn-next-line" onAnimationEnd={print.onAnimationEnd} className={cn("font-prose text-item leading-7", dim ? "text-ink-2" : "text-ink", print.className)}>
 			{line}
 		</p>
 	);

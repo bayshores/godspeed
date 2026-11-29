@@ -33,9 +33,9 @@ describe("plan diagram layout (pure)", () => {
 		assert.ok(layout.y.get("a")! < layout.y.get("b")! && layout.y.get("b")! < layout.y.get("c")!, "one row per depth, top-down");
 		// Text-first sizing: each box hugs its title (10 chars ≈ 66 + 2×16).
 		const W = nodeWidth(wrapTitle("Alpha node"));
-		assert.equal(W, 98);
-		assert.equal(nodeWidth(wrapTitle("Gamma node")), 98);
-		assert.equal(layout.width, 98);
+		assert.equal(W, 104);
+		assert.equal(nodeWidth(wrapTitle("Gamma node")), 104);
+		assert.equal(layout.width, 104);
 		assert.equal(layout.height, 3 * NODE_H + 2 * 48);
 		assert.equal(layout.nodeW.get("a"), W);
 	});
@@ -118,11 +118,11 @@ describe("plan diagram layout (pure)", () => {
 		// Short titles floor at the min; wide ones size to the widest line.
 		// Per-char-CLASS estimate (the flat px/char rate
 		// overshot the rendered width — invisible slack beside the text).
-		assert.equal(nodeWidth(["supercalifragilistic"]), 164); // 20 chars ≈ 132 + 2×16
-		assert.equal(nodeWidth(wrapTitle("Symmetry and orthogonal complements")), 184);
+		assert.equal(nodeWidth(["supercalifragilistic"]), 175); // 20 chars = 143 + 2×16
+		assert.equal(nodeWidth(wrapTitle("Symmetry and orthogonal complements")), 197);
 		// The hug is symmetric padding — 16 a side, the SAME as the vertical
 		// (44−12)/2 — and never below the floor.
 		assert.ok(nodeWidth(["a"]) === NODE_W_MIN);
-		assert.ok(Math.abs(estimateLineWidth("The normal-form ladder") - 145.2) < 0.5);
+		assert.ok(Math.abs(estimateLineWidth("The normal-form ladder") - 157.3) < 0.5);
 	});
 });

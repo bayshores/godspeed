@@ -25,7 +25,7 @@ const THREAD_TYPE = { "--lh-prose-size": "16px", "--lh-prose-leading": "1.5" } a
  * A thread between the learner and the teacher, oldest first: the learner's lines on plates at the
  * right (LearnerPlate), the teacher's lying open in the reading type. `live` lies under the newest
  * line: the desk, the cards waiting to be allowed, the lines typed while the teacher works, an
- * error row. The teacher panel's chat and the cheat sheet's chat both draw this, so the two never
+ * error row. The Ask page's chat and the cheat sheet's chat both draw this, so the two never
  * look or act differently. A learner's line that comes while the thread is shown steps in (`arrive`).
  *
  * `exchange`: the newest exchange (the learner's newest line and all under it) gets a section of

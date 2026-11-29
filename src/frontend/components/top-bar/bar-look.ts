@@ -1,5 +1,5 @@
-/** A top bar tab: the lit one lies on a block of the page's paper, the marker space-tabs.tsx
- *  slides under it, so its ink waits for the paper to arrive. A tab whose menu hangs open under it stays
+/** A top bar tab: the lit one lies on a block (the page's paper, or a space's color), the marker
+ *  space-tabs.tsx slides under it, so its ink waits for the block to arrive. A tab whose menu hangs open under it stays
  *  the bar's color, so the two read as one. */
 export const BAR_TAB = "lh-press flex min-w-0 items-center gap-2 px-4 text-ui whitespace-nowrap";
 export const barTabState = (lit: boolean) => (lit ? "font-medium text-ink motion-safe:delay-(--lh-dur-fast)" : "text-bar-ink hover:bg-bar-ink/10");

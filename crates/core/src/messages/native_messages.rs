@@ -25,7 +25,7 @@ mod to_llm;
 mod turn_input;
 
 pub use context_cards::{space_card_text, space_files_text, new_space_context_message, new_graph_context_message, new_study_context_message};
-pub use scans::{active_problem_of, dangling_question_of, has_probe_done, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
+pub use scans::{active_problem_of, dangling_question_of, has_probe_done, is_cut_reply, pending_problem_dismissal_of, problem_input_for_conclude, retry_context};
 pub(crate) use scans::ActiveProblem;
 pub use side_questions::{SIDE_ANSWER_LEAD, is_side_turn, open_question_held, side_held_questions};
 pub use summary_guard::summary_folds_throw;
@@ -80,7 +80,7 @@ pub fn failed_output_call_ids(messages: &[Json]) -> HashSet<String> {
 					failed.insert(id.to_owned());
 				}
 			}
-			Some(Role::Assistant) if matches!(m["stopReason"].as_str(), Some("error" | "aborted")) => {
+			Some(Role::Assistant) if is_cut_reply(m) => {
 				for b in tool_calls(m) {
 					if b["name"].as_str() == Some(SEND_TO_USER_TOOL)
 						&& let Some(id) = b["id"].as_str()

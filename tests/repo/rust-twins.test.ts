@@ -14,7 +14,7 @@ import { RAMP_COLORS, rampColor, tally, topicStatus } from "../../src/shared/cor
 import { DONT_KNOW } from "../../src/shared/core/question-grading.ts";
 import { FACTORY_SETTINGS } from "../../src/shared/core/settings.ts";
 import { TOOL_SWITCH_LABELS } from "../../src/shared/core/tool-switches.ts";
-import { APP_ICONS } from "../../src/frontend/components/settings/appearance-model.ts";
+import { APP_ICONS, GRAPHITE } from "../../src/frontend/components/settings/appearance-model.ts";
 import { FIGURE_COLORS } from "../../src/frontend/components/artifacts/figure-model.ts";
 import { PIECE_WIDTHS } from "../../src/frontend/components/citations/page-piece-model.ts";
 import { MAX_LESSON_FILES } from "../../src/frontend/components/files/files-pick-model.ts";
@@ -322,9 +322,8 @@ describe("a lesson in the gpui app", () => {
 describe("addresses in the gpui app", () => {
 	it("are today's router's, in its order", () => {
 		const router = read("src/frontend/routes/router.tsx");
-		// The chat window is a window of its own, and `*` is what no other address matches, which
-		// the gpui app's gone page is.
-		const paths = [...router.matchAll(/index: true|path: "([^"]+)"/g)].map((m) => (m[1] === undefined ? "/" : `/${m[1]}`)).filter((path) => path !== "/chat-window" && path !== "/*");
+		// `*` is what no other address matches, which the gpui app's gone page is.
+		const paths = [...router.matchAll(/index: true|path: "([^"]+)"/g)].map((m) => (m[1] === undefined ? "/" : `/${m[1]}`)).filter((path) => path !== "/*");
 		assert.deepEqual(strings(read("crates/app/src/route.rs"), "ROUTES"), paths);
 	});
 	it("say an address leads nowhere in today's words", () => {
@@ -379,6 +378,14 @@ describe("app icons", () => {
 	});
 });
 
+describe("Graphite", () => {
+	it("is one color for the page and for the window before the page paints", () => {
+		const window = /^const GRAPHITE: Color = Color\(((?:0x[0-9a-f]{2}, ){3})0xff\);$/m.exec(read("crates/shell/src/window.rs"))?.[1];
+		assert.ok(window, "no const GRAPHITE in the shell's window.rs");
+		assert.equal(`#${window.replaceAll(/0x|, /g, "")}`, GRAPHITE);
+	});
+});
+
 describe("files the page ships", () => {
 	it("each have a type the server sends them as", () => {
 		const types = read("crates/server/src/http/ui.rs");
@@ -405,6 +412,13 @@ describe("the Claude helper's tool server", () => {
 		const helper = read("crates/runtime/src/claude/claude-helper.mjs");
 		const protocol = read("crates/runtime/src/claude/protocol.rs");
 		assert.deepEqual(strings(helper, "TOOL_SERVER"), strings(protocol, "TOOL_SERVER"));
+	});
+});
+
+describe("the layout check's stand-in teacher", () => {
+	it("tells an Ask page chat by words the chat's prompt holds", () => {
+		const [key] = strings(read("scripts/layout-helper.mjs"), "TALK_KEY");
+		assert.ok(read("crates/services/src/talk/prompt.rs").includes(key!), `the prompt no longer says "${key}"`);
 	});
 });
 

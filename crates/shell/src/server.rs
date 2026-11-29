@@ -258,7 +258,7 @@ impl Server {
 			return;
 		}
 		log::line(&format!("server up again: {}", self.url()));
-		for window in window::WINDOWS.iter().filter_map(|label| app.get_webview_window(label)) {
+		if let Some(window) = app.get_webview_window(window::MAIN) {
 			let _ = window.reload();
 		}
 	}

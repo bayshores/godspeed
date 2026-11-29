@@ -1,12 +1,10 @@
 //! The app's commands are listed by hand in build.rs, capabilities/main.json and main.rs. A command
 //! missing from one of them only fails in the built app, so this test compares the three lists.
-//! The chat window's capability may name only some of them.
 
 use std::collections::BTreeSet;
 
 const BUILD_RS: &str = include_str!("../build.rs");
 const CAPABILITY: &str = include_str!("../capabilities/main.json");
-const CHAT_CAPABILITY: &str = include_str!("../capabilities/chat.json");
 const MAIN_RS: &str = include_str!("../src/main.rs");
 
 type Names = BTreeSet<String>;
@@ -49,31 +47,4 @@ fn the_three_command_lists_name_the_same_commands() {
 		}
 	}
 	assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// What the chat window's page must never reach: the main window's own, the updater, the
-/// folder picker, printing and file paths, and the call that opens the window itself.
-const MAIN_ONLY: [&str; 12] = [
-	"show_window",
-	"toggle_menu",
-	"update_state",
-	"update_check",
-	"update_install",
-	"pick_folder",
-	"report_bug",
-	"list_fonts",
-	"apply_app_icon",
-	"print_pdf",
-	"drag_paths",
-	"chat_window_open",
-];
-
-#[test]
-fn the_chat_window_may_call_only_some_of_the_commands() {
-	let (chat, main) = (capability_commands(CHAT_CAPABILITY), capability_commands(CAPABILITY));
-	assert!(chat.len() > 5, "the capability was not read: {chat:?}");
-	let unknown: Vec<&String> = chat.difference(&main).collect();
-	assert!(unknown.is_empty(), "capabilities/chat.json names commands main.json does not: {unknown:?}");
-	let forbidden: Vec<&String> = chat.iter().filter(|command| MAIN_ONLY.contains(&command.as_str())).collect();
-	assert!(forbidden.is_empty(), "capabilities/chat.json grants main-only commands: {forbidden:?}");
 }

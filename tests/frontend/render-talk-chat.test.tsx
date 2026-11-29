@@ -1,8 +1,8 @@
 /**
- * The teacher panel's chat: a new chat's "Try asking" and its Send, the writing row giving way on a
- * page with its own box, the setup line in the box's place while the agent can't run, a chat's
- * thread, the Chats list and the panel's head keys. The shared thread is also drawn by the cheat
- * sheet's chat (render-cheat-sheet.test.tsx).
+ * The Ask page's chat: a new chat's "Try asking" and its Send, the setup line in the box's place
+ * while the agent can't run, a chat's thread, and the words kept in each chat's box. The page
+ * around it is in render-ask-page.test.tsx. The shared thread is also drawn by the cheat sheet's
+ * chat (render-cheat-sheet.test.tsx).
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -14,7 +14,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { parseHTML } from "linkedom";
 import { mathBoxView, stubCodeMirrorDom } from "../math-box-dom.ts";
-import type { TalkChat } from "../../src/shared/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 stubCodeMirrorDom(dom);
@@ -41,13 +40,9 @@ Object.assign(globalThis, {
 
 const { TalkChatView } = await import("../../src/frontend/components/teacher/talk-chat.tsx");
 const { TeacherThread } = await import("../../src/frontend/components/teacher/teacher-thread.tsx");
-const { PanelChats } = await import("../../src/frontend/components/teacher/panel-chats.tsx");
-const { PanelHead } = await import("../../src/frontend/components/teacher/panel-head.tsx");
-const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { AgentFolderProvider } = await import("../../src/frontend/components/agent-folder/agent-folder-context.tsx");
 const { AgentSetupProvider } = await import("../../src/frontend/components/agent-setup/agent-setup-context.tsx");
-import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
 
 const noEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 /** The server's events the page listens to, and a way to fire one. */
@@ -111,7 +106,7 @@ beforeEach(() => {
 		if (url === "/api/agent/health") return Response.json(health);
 		if (url === "/api/agent-folder") return Response.json({ folder: "/home/ada/godspeed", short: "~/godspeed", exists: true, startCommands: {}, oldSetup: { plugin: false, codex: false }, agent: "claude", model: {} });
 		if (url === "/api/chats" && init?.method === "POST") return makeChat === "ok" ? Response.json({ id: "chat_new" }) : new Response("down", { status: 500 });
-		if (url === "/api/chats/chat_1") return Response.json(readChat);
+		if (url === "/api/chats/chat_1" || url === "/api/chats/chat_2") return Response.json(readChat);
 		return Response.json({});
 	}) as typeof fetch;
 });
@@ -157,7 +152,7 @@ type ChatProps = React.ComponentProps<typeof TalkChatView>;
 const chat = (over: Partial<ChatProps> = {}) => (
 	<AgentFolderProvider>
 		<AgentSetupProvider>
-			<TalkChatView chatId={null} chat={null} onChat={() => {}} name="Ada" noBox={false} ask={null} focus={false} {...over} />
+			<TalkChatView chatId={null} chat={null} onChat={() => {}} name="Ada" {...over} />
 		</AgentSetupProvider>
 	</AgentFolderProvider>
 );
@@ -171,9 +166,9 @@ const typed = async (words: string) => {
 const empty = (box: Awaited<ReturnType<typeof mathBoxView>>) => act(async () => box.dispatch({ changes: { from: 0, to: box.state.doc.length, insert: "" } }));
 
 describe("a new chat", () => {
-	it("offers Try asking with lines for the page, the model key, and a Send that waits for words", async () => {
+	it("offers Try asking with lines for the open space, the model key, and a Send that waits for words", async () => {
 		await show(chat());
-		assert.equal(q("talk-try")?.querySelector("h3")?.textContent, "Try asking");
+		assert.equal(q("talk-try")?.querySelector("h2")?.textContent, "Try asking");
 		assert.deepEqual(
 			all("talk-starter").map((row) => row.textContent),
 			["Set up a space from my files", "Teach me a new topic", "Build me a path to a goal"],
@@ -219,7 +214,7 @@ describe("a new chat", () => {
 		assert.equal(store.get("teacher-panel-next-model"), undefined, "the chat took the pick");
 	});
 
-	it("keeps the pick while the panel shows an older chat after a reload, and New chat shows it again", async () => {
+	it("keeps the pick while the Ask page shows an older chat after a reload, and New chat shows it again", async () => {
 		store.set("teacher-panel-next-model", JSON.stringify({ agent: "claude", model: "opus" }));
 		await show(chat({ chatId: "chat_1" }));
 		assert.notEqual(q("talk-model")?.textContent, "Opus", "the older chat keeps its own model");
@@ -265,17 +260,37 @@ describe("a new chat", () => {
 	});
 });
 
+describe("a chat made here", () => {
+	it("sends its first line once, also when it is opened again after another chat", async () => {
+		let open: (id: string | null) => void = () => {};
+		function Panel() {
+			const [id, setId] = React.useState<string | null>(null);
+			open = setId;
+			return chat({ chatId: id, onChat: setId });
+		}
+		await show(<Panel />);
+		await click(all("talk-starter")[0]!);
+		const turns = () => sent.filter((r) => r.method === "POST" && r.url !== "/api/chats").map((r) => r.url);
+		assert.deepEqual(turns(), ["/api/chat"]);
+		await act(async () => open(null));
+		assert.ok(q("talk-try"), "a new chat is shown");
+		await act(async () => open("chat_new"));
+		assert.equal(q("talk-try"), null, "the chat is opened again");
+		assert.deepEqual(turns(), ["/api/chat"]);
+	});
+});
+
 describe("while the agent can't run", () => {
 	const off = (testid: string) => q(testid)?.closest("[inert]") !== null;
 
 	it("the box's place says why, with the key that fixes it and the other agent; Try asking waits", async () => {
 		health = SIGNED_OUT;
 		await show(chat(), "/", events);
-		assert.match(q("panel-setup")?.textContent ?? "", /^Claude Code isn't logged in\.Log in/);
-		assert.match(q("panel-setup")!.querySelector('[data-testid="agent-key"]')!.className, /lh-btn-main/, "Log in is the one main key");
-		assert.equal(q("panel-setup-other")?.textContent, "Use Codex");
+		assert.match(q("talk-setup")?.textContent ?? "", /^Claude Code isn't logged in\.Log in/);
+		assert.match(q("talk-setup")!.querySelector('[data-testid="agent-key"]')!.className, /lh-btn-main/, "Log in is the one main key");
+		assert.equal(q("talk-setup-other")?.textContent, "Use Codex");
 		assert.ok(off("talk-try") && off("talk-writing"), "nothing to ask yet");
-		await click(q("panel-setup-other"));
+		await click(q("talk-setup-other"));
 		assert.ok(sent.some((s) => s.method === "PATCH" && s.url === "/api/agent-folder" && s.body?.agent === "codex"), "the pick goes to the server");
 	});
 
@@ -285,46 +300,40 @@ describe("while the agent can't run", () => {
 		health = READY;
 		await fire("agent-health");
 		await act(() => new Promise((r) => setTimeout(r, 200)));
-		assert.equal(q("panel-setup"), null);
+		assert.equal(q("talk-setup"), null);
 		assert.ok(!off("talk-try") && !off("talk-writing"));
 	});
 
 	it("before the first check answers, neither the line nor the box shows", async () => {
 		health = { ...READY, checking: true, checks: READY.checks.map((c) => ({ ...c, state: "unchecked", fact: null })) };
 		await show(chat(), "/", events);
-		assert.equal(q("panel-setup"), null);
+		assert.equal(q("talk-setup"), null);
 		assert.ok(off("talk-writing"));
 	});
 });
 
-describe("on a page with its own box", () => {
-	it("the writing row is drawn at rest, and fades only as it swaps with the boxless row", async () => {
-		await show(chat());
-		assert.doesNotMatch(q("talk-writing")!.className, /lh-fade/);
-		await show(chat({ noBox: true }), "/chat/ses_1");
-		assert.match(q("talk-no-box")!.className, /lh-fade/);
-		await show(chat());
-		assert.match(q("talk-writing")!.className, /lh-fade/);
-	});
-
-	it("the chat shown for its card has no box, no Send and no words about where to type", async () => {
-		await show(chat({ chatId: "chat_1", noBox: true }), "/chat/ses_1");
-		assert.ok(q("teacher-thread"), "the chat's thread");
-		assert.equal(q("talk-no-box")?.textContent, "");
-		assert.equal(q("talk-writing"), null);
-		assert.equal(q("talk-send"), null);
-		assert.equal(q("math-box"), null);
-	});
-
-	it("the words typed in the panel's box are kept meanwhile, and are back after", async () => {
-		await show(chat());
+describe("the words in the box", () => {
+	it("are kept for each chat: words typed in one are not in another's box, and are back when it is shown again", async () => {
+		await show(chat({ chatId: "chat_1" }));
 		await typed("keep these");
-		await show(chat({ noBox: true }), "/chat/ses_1");
-		assert.equal(q("math-box"), null);
+		await show(chat({ chatId: "chat_2" }));
+		const other = await mathBoxView(document.body);
+		assert.equal(other.state.doc.toString(), "", "the other chat's box is empty");
+		await show(chat({ chatId: "chat_1" }));
+		const back = await mathBoxView(document.body);
+		assert.equal(back.state.doc.toString(), "keep these");
+		await empty(back);
+	});
+
+	it("a new chat's words are not a chat's", async () => {
 		await show(chat());
-		const box = await mathBoxView(document.body);
-		assert.equal(box.state.doc.toString(), "keep these");
-		await empty(box);
+		await typed("a new chat's words");
+		await show(chat({ chatId: "chat_1" }));
+		assert.equal((await mathBoxView(document.body)).state.doc.toString(), "");
+		await show(chat());
+		const back = await mathBoxView(document.body);
+		assert.equal(back.state.doc.toString(), "a new chat's words");
+		await empty(back);
 	});
 });
 
@@ -403,111 +412,5 @@ describe("the thread", () => {
 		const html = thread({ lines: [lines[0]!, { key: "w", who: "teacher", text: "Heading", writing: true }] });
 		assert.match(html, /lh-streaming/);
 		assert.doesNotMatch(thread(), /lh-streaming/);
-	});
-});
-
-describe("the Chats list", () => {
-	const row = (id: string, title: string, agent: TalkChat["agent"]): TalkChat => ({ id, title, updatedAt: "2026-11-20T10:00:00.000Z", agent, model: null, running: false });
-	const api = (over: Partial<TeacherApi> = {}): TeacherApi => ({
-		name: "Ada",
-		follow: false,
-		setFollow() {},
-		panelOpen: true,
-		setPanelOpen() {},
-		showChat() {},
-		talk: { chats: [], chatId: null },
-		waiting: { lessons: [], talk: null },
-		canAsk: true,
-		ask() {},
-		asking: null,
-		recent: [],
-		doing: null,
-		working: false,
-		elsewhere: false,
-		setLesson() {},
-		go() {},
-		slip: null,
-		offer: null,
-		held: false,
-		spaceNameOf: () => null,
-		...over,
-	});
-	const list = (teacher: TeacherApi, onDone = () => {}) => (
-		<TeacherContext.Provider value={teacher}>
-			<PanelChats onDone={onDone} />
-		</TeacherContext.Provider>
-	);
-
-	it("starts with New chat, and marks the chat the panel shows as open now", async () => {
-		const chats = [row("c1", "Limits proof", "claude"), row("c2", "Counting", "claude")];
-		await show(list(api({ talk: { chats, chatId: "c2" } })));
-		assert.equal(q("teacher-chat-new")?.textContent, "New chat");
-		const open = q("teacher-chat-open");
-		assert.match(open?.textContent ?? "", /^Counting.*open now$/);
-		assert.equal(open?.getAttribute("aria-current"), "true");
-		const others = all("teacher-chat");
-		assert.equal(others.length, 1);
-		assert.match(others[0]!.textContent ?? "", /^Limits proof/);
-		assert.doesNotMatch(others[0]!.textContent ?? "", /open now/);
-	});
-
-	it("shows an agent's name only when both agents have chats", async () => {
-		const mine = [row("c1", "Limits proof", "claude"), row("c2", "Counting", "claude"), row("c3", "No agent yet", null)];
-		await show(list(api({ talk: { chats: mine, chatId: null } })));
-		assert.doesNotMatch(document.body.textContent ?? "", /Claude Code|Codex/, "one agent: its name says nothing");
-		await show(list(api({ talk: { chats: [...mine, row("c4", "Sorting", "codex")], chatId: null } })));
-		const names = [...all("teacher-chat"), ...all("teacher-chat-open")].map((el) => el.textContent ?? "");
-		assert.equal(names.find((t) => t.startsWith("Limits proof"))?.includes(", Claude Code"), true);
-		assert.equal(names.find((t) => t.startsWith("Sorting"))?.includes(", Codex"), true);
-		assert.equal(names.find((t) => t.startsWith("No agent yet"))?.includes(", "), false, "a chat with no agent has no name");
-	});
-
-	it("a pick shows that chat and closes the list; New chat shows a new one", async () => {
-		const shown: (string | null | undefined)[] = [];
-		let done = 0;
-		const chats = [row("c1", "Limits proof", "claude")];
-		await show(list(api({ talk: { chats, chatId: null }, showChat: (id) => void shown.push(id) }), () => done++));
-		await click(q("teacher-chat"));
-		await click(q("teacher-chat-new"));
-		assert.deepEqual(shown, ["c1", null]);
-		assert.equal(done, 2);
-	});
-
-	it("says nothing but New chat before the first read of the chats", async () => {
-		await show(list(api({ talk: { chats: null, chatId: null } })));
-		assert.ok(q("teacher-chat-new"));
-		assert.equal(all("teacher-chat").length + all("teacher-chat-open").length, 0);
-	});
-});
-
-describe("the panel's head keys", () => {
-	const head = (props: Partial<React.ComponentProps<typeof PanelHead>>) =>
-		renderToStaticMarkup(
-			<MemoryRouter>
-				<PanelHead name="Ada" working={false} elsewhere={false} list={null} popOut={null} putBack={null} blocked={false} {...props} />
-			</MemoryRouter>,
-		);
-
-	it("shows Pop out only when the shell can pop the chat out", () => {
-		assert.match(head({ popOut: () => {} }), /data-testid="teacher-panel-pop-out"[^>]*>Pop out</);
-		assert.doesNotMatch(head({}), /pop-out|Pop out/);
-	});
-
-	it("in the popped window the head has Put back and no other key", () => {
-		const html = head({ putBack: () => {} });
-		assert.match(html, /data-testid="teacher-panel-put-back"[^>]*>Put back</);
-		assert.deepEqual(
-			[...html.matchAll(/<button/g)].length,
-			1,
-			"no Chats, Follow, Activity or Pop out",
-		);
-		assert.doesNotMatch(html, /teacher-panel-pop-out|teacher-panel-activity|teacher-panel-chats/);
-	});
-
-	it("the panel's own head offers Pop out and Activity, and no Put back", () => {
-		const html = head({ popOut: () => {}, list: { open: false, onOpen: () => {} } });
-		assert.match(html, /teacher-panel-activity/);
-		assert.match(html, /teacher-panel-pop-out/);
-		assert.doesNotMatch(html, /put-back|Put back/);
 	});
 });

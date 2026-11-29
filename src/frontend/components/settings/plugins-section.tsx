@@ -18,7 +18,7 @@ import { addAction, addable, updateFor } from "./plugins-model.ts";
 import { AddSheet, BrokenSheet, PluginSheet } from "./plugins-sheet.tsx";
 import { ErrorLine } from "@/frontend/components/error-line";
 
-const ROW = "lh-press flex items-center gap-2 px-3.5 py-3 text-left text-ui text-ink";
+const ROW = "lh-press lh-row flex items-center gap-2 px-3.5 py-3 text-left text-ui text-ink";
 
 /** Where an action runs and where its failure shows: Add (the folder chooser), the open sheet,
  *  its Update key, or a row of the Add sheet. */

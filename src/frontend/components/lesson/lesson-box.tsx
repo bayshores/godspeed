@@ -65,7 +65,7 @@ export function LessonBox({
 		<div data-testid="composer" className="flex shrink-0 flex-col gap-2" {...attachmentInputProps(taken)}>
 			<AttachmentTray draft={attachments} />
 			<div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-2">
-				<div className="lh-answer-box flex min-w-[min(100%,15rem)] flex-1 items-end lh-well">
+				<div className="lh-answer-box flex min-w-[min(100%,15rem)] flex-1 items-end">
 					{attach.mounted && (
 						<span data-state={attach.state} className={cn("flex shrink-0 py-1 pl-1", attachMoved && "lh-fade")}>
 							<AttachButton draft={attachments} glyph />
@@ -73,7 +73,8 @@ export function LessonBox({
 					)}
 					{box}
 				</div>
-				<div data-testid="composer-keys" className="flex min-h-10 shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
+				{/* The Ask page's box has no key beside it: an empty box here would hold the row's gap open. */}
+				<div data-testid="composer-keys" className="flex min-h-10 shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 empty:hidden">
 					{view.keys.map((b) => (
 						<button key={b.action} type="button" data-testid={BUTTON_ID[b.action]} disabled={b.disabled} onClick={() => onAct(b.action)} className={cn("lh-btn shrink-0", b.filled ? "lh-btn-main" : "lh-btn-quiet")}>
 							{b.label}

@@ -1,4 +1,4 @@
-//! What godspeed remembers for the teacher: the "Where you left off" briefing a teacher panel
+//! What godspeed remembers for the teacher: the "Where you left off" briefing an Ask page
 //! chat opens with, and the saved notes as Settings lists them.
 
 use gs_base::clock;

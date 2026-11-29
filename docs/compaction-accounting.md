@@ -39,9 +39,9 @@ The threshold measures the lesson's transcript only (`lesson_tokens`): the messa
 
 A cut that drops no active history adds no marker. A cut that can't move past the previous kept boundary (the kept tail alone is over the threshold) adds none either, and says so in the log once for that boundary. Full history always stays in the record. The model sees the summary, then every message from the cut onward.
 
-## The teacher panel's chats
+## The Ask page's chats
 
-A teacher panel chat is a chat record like a lesson's ([8.1.8](architecture/08.1.8-the-teacher-panels-chat.md)), so the same gate shortens it at the same threshold, before each turn. Jobs run on one-off sessions ([5.4](architecture/05.4-background-jobs.md)) and keep no record to shorten.
+An Ask page chat is a chat record like a lesson's ([8.1.8](architecture/08.1.8-the-ask-pages-chat.md)), so the same gate shortens it at the same threshold, before each turn. Jobs run on one-off sessions ([5.4](architecture/05.4-background-jobs.md)) and keep no record to shorten.
 
 ## The cutoff rule
 

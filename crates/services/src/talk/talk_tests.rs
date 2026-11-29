@@ -1,5 +1,5 @@
 //! Talk chats on a stand-in agent (gs-runtime's FakeAgent): whole turns through the chat handler,
-//! as the teacher panel sends them.
+//! as the Ask page sends them.
 
 use gs_base::{clock, fsx};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
@@ -15,7 +15,7 @@ use crate::turns::turn_runs::{abort_turn, answer_approval};
 use crate::turns::turn_work::{lesson_work, teacher_work};
 
 /// Words only talk sessions are told, which key their own script.
-const TALK_KEY: &str = "godspeed's teacher panel";
+const TALK_KEY: &str = "godspeed's Ask page";
 
 const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 

@@ -102,7 +102,7 @@ export const NextDeadline = memo(function NextDeadline({
 								{d.name}
 							</Link>
 							<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-								<p className="font-count text-lg text-ink-2">{longDay(d.date)}</p>
+								<p className="font-count text-ink-2">{longDay(d.date)}</p>
 								{onNext && (
 									<button type="button" data-testid="next-deadline-next" onClick={onNext} className="lh-btn lh-btn-quiet lh-btn-small">
 										Next

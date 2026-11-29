@@ -106,14 +106,14 @@ function Results({ onClose }: { onClose: () => void }) {
 								data-testid="search-lessons-row"
 								aria-current={i === walked}
 								onClick={() => openLesson(c.id)}
-								className={cn("lh-press flex items-center gap-4 px-2 py-3 text-left hover:bg-tone", i === walked && "bg-tone")}
+								className={cn("lh-press lh-row flex items-center gap-4 px-2 py-3 text-left hover:bg-tone", i === walked && "bg-tone")}
 							>
 								<span aria-hidden className="w-2 shrink-0 self-stretch bg-ink-3" style={space && { background: spaceColorVar(space.color) }} />
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 									<span className="truncate text-item text-ink">{c.title}</span>
 									<span className="truncate text-ui text-ink-2">{spaceName(spaces, c.spaceId)}</span>
 								</span>
-								<span className="font-count shrink-0 text-sm text-ink-2">{lessonAge(c.updatedAt)}</span>
+								<span className="font-count shrink-0 text-ink-2">{lessonAge(c.updatedAt)}</span>
 								<PixelIcon name="chevron" className="text-ink" />
 							</button>
 						);

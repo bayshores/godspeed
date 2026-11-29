@@ -19,13 +19,13 @@ describe("the type ladder", () => {
 	it("keeps a named size beside a color, and lets a later size replace it", () => {
 		for (const size of sizes) {
 			assert.equal(cn(`text-${size}`, "text-ink"), `text-${size} text-ink`);
-			assert.equal(cn(`text-${size}`, "text-xs"), "text-xs");
-			assert.equal(cn("text-xs", `text-${size}`), `text-${size}`);
+			assert.equal(cn(`text-${size}`, "text-sm"), "text-sm");
+			assert.equal(cn("text-sm", `text-${size}`), `text-${size}`);
 		}
 	});
 
 	it("reads a rung's size taken alone as a size", () => {
 		assert.equal(cn("text-(length:--text-sm)", "text-ink"), "text-(length:--text-sm) text-ink");
-		assert.equal(cn("text-xs", "text-(length:--text-sm)"), "text-(length:--text-sm)");
+		assert.equal(cn("text-ui", "text-(length:--text-sm)"), "text-(length:--text-sm)");
 	});
 });

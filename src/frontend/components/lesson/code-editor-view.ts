@@ -52,8 +52,8 @@ const theme = EditorView.theme(
 		"&": { backgroundColor: "var(--lh-well)", color: "var(--foreground)", fontSize: "13.5px", height: "100%" },
 		"&.cm-focused": { outline: "none" },
 		".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6", minHeight: "200px" },
-		".cm-content": { caretColor: "var(--lh-ink-max)", padding: "10px 0" },
-		".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lh-ink-max)" },
+		".cm-content": { caretColor: "var(--lh-spot)", padding: "10px 0" },
+		".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lh-spot)" },
 		".cm-gutters": { backgroundColor: "var(--lh-well)", color: "var(--lh-ink-3)", border: "none" },
 		".cm-lineNumbers .cm-gutterElement": { padding: "0 12px 0 14px" },
 		".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {

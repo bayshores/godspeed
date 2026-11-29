@@ -1,4 +1,4 @@
-//! start_lesson as the teacher panel's chat calls it: a lesson for a topic, a deadline's study or
+//! start_lesson as the Ask page's chat calls it: a lesson for a topic, a deadline's study or
 //! homework, or a set of files, started or continued, and opened in the window even with Follow
 //! off, since the learner asked in godspeed itself.
 

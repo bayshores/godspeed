@@ -227,14 +227,6 @@
 		showInFolder: (path) => invoke("show_in_folder", { path }),
 		openPath: (path) => invoke("open_path", { path }),
 		openInObsidian: (path) => invoke("open_in_obsidian", { path }),
-		// The teacher panel's chat in a window of its own. Only the main window may open it; either
-		// window may close it or bring it forward. `onChange` is for the main page.
-		chatWindow: {
-			open: (title) => invoke("chat_window_open", { title }),
-			close: () => invoke("chat_window_close"),
-			focus: () => invoke("chat_window_focus"),
-			onChange: (cb) => subscribe("chat-window", cb),
-		},
 		openLink: (url) => invoke("open_link", { url }),
 		pathForFile,
 		reportBug: () => void invoke("report_bug"),

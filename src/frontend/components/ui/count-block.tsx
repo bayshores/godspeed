@@ -4,10 +4,10 @@ import { cn } from "@/frontend/lib/utils";
  *  the one a size up flush with Home's card, the band on the Progress
  *  tab's next deadline, or the one at the head of a deadline's page. */
 const SIZES = {
-	head: { box: "min-h-[120px] w-[120px]", count: "text-[60px] leading-title", unit: "text-ui" },
-	band: { box: "w-[116px]", count: "text-[54px] leading-title", unit: "text-ui" },
-	card: { box: "w-[112px]", count: "text-[42px] leading-title", unit: "text-ui" },
-	list: { box: "w-24", count: "text-3xl", unit: "text-ui" },
+	head: { box: "min-h-[120px] w-[120px]", count: "text-[64px] leading-title" },
+	band: { box: "w-[116px]", count: "text-[48px] leading-title" },
+	card: { box: "w-[112px]", count: "text-[48px] leading-title" },
+	list: { box: "w-24", count: "text-[32px] leading-title" },
 };
 
 /** A list row with a block at its left. `BLOCK_ROW_BOX` goes on the row, whose width decides for every row of the list alike:
@@ -48,7 +48,7 @@ export function CountBlock({
 			{/* The digits sit low in their line, so the number is pulled up to leave the same room above it as below its unit. */}
 			<span className={cn(s.count, "-mt-[0.16em]")}>{count}</span>
 			{/* The dot font's space is a full cell wide, too wide between "days" and "late". */}
-			<span className={cn("leading-none [word-spacing:-0.3em]", s.unit)}>{unit}</span>
+			<span className="leading-none [word-spacing:-0.3em]">{unit}</span>
 		</span>
 	);
 }

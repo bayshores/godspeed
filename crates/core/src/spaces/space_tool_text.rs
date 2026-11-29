@@ -1,4 +1,4 @@
-//! The space tools' descriptions and argument texts. They go to the teacher panel's chat, lessons
+//! The space tools' descriptions and argument texts. They go to the Ask page's chat, lessons
 //! and deadline requests; the golden test in `crates/core/tests/spaces_golden.rs` pins their words.
 
 use std::sync::LazyLock;

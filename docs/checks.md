@@ -34,6 +34,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A function, constant or type written in two files, also with its names changed | `tests/repo/copies.test.ts` | the test |
 | A name or file in a comment that does not exist, or history in a comment ("for now", "phase 2", "Wave D") | `tests/repo/comment-names.test.ts` | the test |
 | A path in a doc that leads nowhere | `tests/repo/doc-paths.test.ts` | the test |
+| A removed thing still named by one of its listed words in a comment, a doc, a test or a text | `tests/repo/gone-things.test.ts` | the test's `GONE` list: removing a feature adds its words |
 | A class or custom property of the stylesheet that nothing uses | `tests/repo/css-used.test.ts` | the test |
 | An import across the layers, an import cycle | `npm run lint` | `eslint.config.mjs` |
 | A request outside `lib/api.ts`, browser storage outside `lib/storage.ts` | `npm run lint` | `eslint.config.mjs` |
@@ -52,7 +53,8 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A Rust file over 17,000 characters, about 500 lines | `tests/repo/file-size.test.ts` | `tests/repo/exceptions/file-size.json` |
 | An unused Rust dependency | `cargo machete` | `package.json`, `rust:check` |
 | A heading drawn with classes of its own instead of `.lh-page-title`, `.lh-card-title` or `.lh-inner-title` | `tests/repo/headings.test.ts` | `tests/repo/exceptions/own-headings.json` |
-| A small grey label (`text-sm` or `text-xs` in a quiet ink) | `tests/repo/small-labels.test.ts` | `tests/repo/exceptions/small-labels.json` |
+| The counting face (`font-count`) set at a size of the type ladder | `npm run lint` | `eslint.config.mjs` |
+| A small grey label (`text-sm` in a quiet ink) | `tests/repo/small-labels.test.ts` | `tests/repo/exceptions/small-labels.json` |
 | A broken screen layout | `npm run layout` (not part of `check`) | `scripts/layout-screens.mjs` |
 | A broken screen in the gpui app: a control or text outside the window, two that overlap, a text cut off, a page or Activity of the wrong width, choice tiles of one line at different heights, or a place no control reaches | the app's layout check, tests of `gs-app` on the Mac (`cargo test -p gs-app`, part of `rust:check`) | `crates/app/src/layout_check/rules.rs`, `crates/app/src/layout_check/reach.rs` |
 | A call in the gpui app to a services step that sets the teacher's agent working: the start's mock, health and catch-up steps, a lesson's notes pass, a lesson's turn, or a read of the jobs that wakes them | `tests/repo/app-starts-no-agent.test.ts` | the test |

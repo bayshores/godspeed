@@ -113,7 +113,7 @@ export function ToolCallCard({ part }: ArtifactPartProps) {
 								</div>
 							) : (
 								p.state !== "output-available" && (
-									<div className="text-ui italic text-ink-2">running…</div>
+									<div className="text-ui text-ink-2">running…</div>
 								)
 							)}
 						</div>

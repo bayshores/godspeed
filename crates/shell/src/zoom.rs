@@ -6,15 +6,15 @@ use std::sync::Mutex;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State, Webview};
 
-use crate::commands::{AppOrigin, trusted_any};
+use crate::commands::{AppOrigin, trusted};
 use gs_base::locks::lock;
-use crate::push::push_to;
-use crate::window::WINDOWS;
+use crate::push::push;
+use crate::window::MAIN;
 
 /// Must match LADDER in src/frontend/components/settings/text-size-model.ts.
 const LADDER: [f64; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
-/// The factor of every app window.
+/// The factor of the app window.
 pub struct Zoom(Mutex<f64>);
 
 impl Default for Zoom {
@@ -37,11 +37,7 @@ fn next(from: f64, dir: i32) -> f64 {
 }
 
 pub fn apply(app: &AppHandle, factor: f64) {
-	let mut set = false;
-	for window in WINDOWS.iter().filter_map(|label| app.get_webview_window(label)) {
-		set |= window.set_zoom(factor).is_ok();
-	}
-	if set {
+	if app.get_webview_window(MAIN).is_some_and(|window| window.set_zoom(factor).is_ok()) {
 		*lock(&app.state::<Zoom>().0) = factor;
 		push_current(app);
 	}
@@ -53,21 +49,19 @@ pub fn step(app: &AppHandle, dir: i32) {
 
 /// After every page load too, so a reloaded page never holds a stale factor.
 pub fn push_current(app: &AppHandle) {
-	for label in WINDOWS {
-		push_to(app, label, "zoom", &Value::from(current(app)));
-	}
+	push(app, "zoom", &Value::from(current(app)));
 }
 
 #[tauri::command]
 pub fn get_zoom(webview: Webview, origin: State<AppOrigin>) -> Result<f64, String> {
-	trusted_any(&webview, &origin)?;
+	trusted(&webview, &origin)?;
 	Ok(current(webview.app_handle()))
 }
 
 /// The page restores its saved factor at load and the Text size slider sets one; only ladder values are taken.
 #[tauri::command]
 pub fn set_zoom(webview: Webview, origin: State<AppOrigin>, factor: f64) -> Result<(), String> {
-	trusted_any(&webview, &origin)?;
+	trusted(&webview, &origin)?;
 	if LADDER.contains(&factor) {
 		apply(webview.app_handle(), factor);
 	}
@@ -77,14 +71,14 @@ pub fn set_zoom(webview: Webview, origin: State<AppOrigin>, factor: f64) -> Resu
 /// The keys the menu does not claim (⌘= with another layout, ⌘+).
 #[tauri::command]
 pub fn zoom_step(webview: Webview, origin: State<AppOrigin>, dir: i32) -> Result<(), String> {
-	trusted_any(&webview, &origin)?;
+	trusted(&webview, &origin)?;
 	step(webview.app_handle(), dir);
 	Ok(())
 }
 
 #[tauri::command]
 pub fn zoom_reset(webview: Webview, origin: State<AppOrigin>) -> Result<(), String> {
-	trusted_any(&webview, &origin)?;
+	trusted(&webview, &origin)?;
 	apply(webview.app_handle(), 1.0);
 	Ok(())
 }

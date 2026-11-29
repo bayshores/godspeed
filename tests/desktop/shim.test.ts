@@ -94,21 +94,6 @@ test("every window.lh member calls its shell command with its arguments", async 
 	]);
 });
 
-test("the chat window members call their commands and hear whether it is open", async () => {
-	const { lh, invoked, window } = page();
-	const chatWindow = lh!.chatWindow as unknown as Record<string, (...args: unknown[]) => unknown>;
-	await chatWindow.open!("Ada");
-	await chatWindow.focus!();
-	await chatWindow.close!();
-	assert.deepEqual(invoked, [["chat_window_open", { title: "Ada" }], ["chat_window_focus"], ["chat_window_close"]]);
-	const push = window.__lhPush as (channel: string, payload: unknown) => void;
-	push("chat-window", { open: true });
-	const heard: unknown[] = [];
-	chatWindow.onChange!((state: unknown) => heard.push(state));
-	push("chat-window", { open: false });
-	assert.deepEqual(heard, [{ open: true }, { open: false }], "a push before the first listener is kept for it");
-});
-
 test("only the Mac prints through the system sheet and changes its app icon", () => {
 	for (const member of ["printPdf", "applyAppIcon"] as const) {
 		assert.equal(typeof page({ platform: "darwin" }).lh![member], "function", member);

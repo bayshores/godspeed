@@ -1,7 +1,7 @@
 /**
  * layout-seed.mjs — the made-up data `npm run layout` walks, written by the real server.
  *
- * A small stand-in agent talks to the app in a teacher panel chat, as the learner's agent would: it
+ * A small stand-in agent talks to the app in an Ask page chat, as the learner's agent would: it
  * calls godspeed's tools there to make the space
  * "Lab Algebra" with a deadline and one file, reads the file into ten facts that the stand-in sorts
  * into five linked topics, and starts the lessons. The lessons play on the stand-in helper
@@ -67,10 +67,10 @@ const JSON_BODY = { "content-type": "application/json" };
 /** POSTs `body` as JSON from the window, as the page would; answers the status. */
 const post = (page, url, body) => page.fetch(url, { method: "POST", headers: JSON_BODY, body: JSON.stringify(body) });
 
-/** The stand-in agent: each tool call is a message in one teacher panel chat, which the stand-in
+/** The stand-in agent: each tool call is a message in one Ask page chat, which the stand-in
  *  helper plays (layout-helper.mjs) by calling the tool and replying with its answer. Each call is
  *  logged when sent and answered. `chat` is that chat's id, whose file layout.mjs removes before
- *  the walk, so the panel's list is the screens' own. */
+ *  the walk, so the chats' list is the screens' own. */
 function standIn(page, log) {
 	let chatId = null;
 	/** The answers the chat holds so far, oldest first. */

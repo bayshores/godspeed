@@ -1,9 +1,9 @@
-//! What the teacher does in a chat's running turn, for the desk of the lesson or of the teacher
-//! panel's chat (GET /api/chats/{id}/work): why the turn runs, whether the agent took it, its plan, its steps and
+//! What the teacher does in a chat's running turn, for the desk of the lesson or of the Ask
+//! page's chat (GET /api/chats/{id}/work): why the turn runs, whether the agent took it, its plan, its steps and
 //! the permission questions waiting for the learner. A step comes from a godspeed tool call, one
 //! of the agent's own tools, or the PDF reader's progress. Made when the turn begins and dropped
 //! when it ends, so a restart loses it with the turn. Every change goes out as "lesson-work". A
-//! teacher panel chat's turn is also the teacher's round of work, which Follow's slip shows (GET
+//! Ask page chat's turn is also the teacher's round of work, which Follow's slip shows (GET
 //! /api/teacher-work): its beginning, each step and its end also go out as "teacher-work".
 
 use std::collections::VecDeque;
@@ -196,7 +196,7 @@ fn round_step(step: &Step) -> Json {
 }
 
 /// GET /api/teacher-work, the teacher's round of work: `{live, since, chatId, steps: [{id, at,
-/// text, link?}]}`, the running turn of a teacher panel chat, the newest begun when several run.
+/// text, link?}]}`, the running turn of an Ask page chat, the newest begun when several run.
 pub fn teacher_work(app: &App) -> Json {
 	let turns = app.turns.work.lock();
 	match turns.iter().filter(|(_, work)| work.cause == TurnCause::Talk).max_by_key(|(chat_id, work)| (work.since, chat_id.as_str())) {

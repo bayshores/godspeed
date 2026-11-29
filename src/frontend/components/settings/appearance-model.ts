@@ -6,7 +6,7 @@
  * hint of the background's color while staying readable (core/ink.ts).
  */
 
-import { darkBackground, inkFor, readableAccent, resolveSettings, shiftHex, tintFor, type AppIcon, type AppearanceSettings, type EffectiveAppearance } from "@/shared/core";
+import { darkBackground, inkFor, readableAccent, resolveSettings, shiftHex, spotInk, tintFor, type AppIcon, type AppearanceSettings, type EffectiveAppearance } from "@/shared/core";
 
 /** What an appearance write sends: the section without the retired
  *  heading weight and bold and italic colors an older version saved. */
@@ -21,7 +21,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined): Effect
 }
 
 /** Graphite, the stylesheet's background when none is chosen. */
-export const GRAPHITE = "#161616";
+export const GRAPHITE = "#0c0c0c";
 
 /** Paper, the one light background. */
 export const PAPER = "#c9c7bd";
@@ -49,19 +49,23 @@ export const APP_ICONS: ReadonlyArray<{ name: string; icon: AppIcon | null }> = 
  *  readable as text on its background and panels, so a fill of one carries
  *  text-background. */
 const STATUS_COLORS: Record<string, string> = {
-	"--lh-ans-right": "#6f9a7e",
-	"--lh-ans-wrong": "#b3665c",
-	"--destructive": "#b3665c",
-	"--lh-ramp-1": "#b3665c",
-	"--lh-ramp-2": "#c0875a",
-	"--lh-ramp-3": "#c2aa5c",
-	"--lh-ramp-4": "#8e9467",
-	"--lh-ramp-5": "#6f9a7e",
+	"--lh-ans-right": "#5c9f76",
+	"--lh-ans-wrong": "#c05c51",
+	"--destructive": "#c05c51",
+	"--lh-ramp-1": "#c05c51",
+	"--lh-ramp-2": "#cc8141",
+	"--lh-ramp-3": "#c9a938",
+	"--lh-ramp-4": "#8e9650",
+	"--lh-ramp-5": "#5c9f76",
 };
 
-/** The surfaces and text a background implies. Dark: +8 panel, +16 sheet on a +46 lip, +22
- *  tone, +47 edge, a top bar 12 below, text by contrast. Paper: picked by hand, with an ink
- *  top bar. */
+/** The eight space colors, the same on every background, and the one ink that reads on each. */
+const SPACE_COLORS: readonly string[] = ["#6f8da6", "#957b94", "#6f9a7e", "#b3665c", "#c2aa5c", "#6e9c9a", "#8e9467", "#a9836a"];
+const ON_SPACE = "#0c0c0c";
+
+/** The surfaces and text a background implies. Dark: a panel and a sheet at +8, the sheet on
+ *  a +46 lip, +22 tone, +47 edge, a top bar 12 below, text by contrast. Paper: picked by
+ *  hand, with an ink top bar. */
 function surfacesOf(background: string) {
 	if (background === PAPER) {
 		return {
@@ -92,7 +96,7 @@ function surfacesOf(background: string) {
 	const quiet = inkFor(background, "faint", [card, accent]);
 	return {
 		card,
-		sheet: at(16),
+		sheet: card,
 		sheetLip: at(46),
 		accent,
 		border: at(47),
@@ -104,7 +108,7 @@ function surfacesOf(background: string) {
 		body: inkFor(background, "body", panels),
 		muted: inkFor(background, "muted", panels),
 		quiet,
-		max: "#ffffff",
+		max: inkFor(background, "max", panels),
 		tint: tintFor(background),
 		line: quiet,
 		wash: "#000000",
@@ -144,7 +148,6 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--muted": s.card,
 		"--accent": s.accent,
 		"--border": s.border,
-		"--input": s.border,
 		"--lh-edge": s.edge,
 		"--lh-bar": s.bar,
 		"--lh-bar-ink": s.barInk,
@@ -162,6 +165,10 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--lh-line": s.line,
 		"--lh-space-wash": s.wash,
 		...Object.fromEntries(status),
+		"--lh-on-space": ON_SPACE,
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-space-${i + 1}`, color])),
+		// A space's second ink is text too (a quiet count, a source mark), so it reads where text does.
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-spot-${i + 1}`, readableAccent(spotInk(color, background !== PAPER), background, [s.card, s.accent])])),
 	};
 }
 

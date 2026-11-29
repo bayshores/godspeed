@@ -182,7 +182,7 @@ export function MockRun({ view }: { view: MockView }) {
 										title={q.title}
 										onClick={() => go(i)}
 										className={cn(
-											"lh-press flex h-8 min-w-8 items-center justify-center gap-1 lh-notch border-2 border-bar-ink px-1.5 font-count text-lg leading-none",
+											"lh-press flex h-8 min-w-8 items-center justify-center gap-1 lh-notch border-2 border-bar-ink px-1.5 font-count leading-none",
 											i === at ? "bg-bar-ink text-bar" : "text-bar-ink hover:bg-bar-ink/15",
 										)}
 									>
@@ -301,7 +301,7 @@ function Clock({ mock, onTimeUp }: { mock: Mock; onTimeUp: () => void }) {
 		return () => clearInterval(timer);
 	}, [mock, onTimeUp]);
 	return (
-		<span data-testid="mock-clock" role="timer" className="shrink-0 font-count text-xl">
+		<span data-testid="mock-clock" role="timer" className="shrink-0 font-count">
 			{clockText(left)} left
 		</span>
 	);

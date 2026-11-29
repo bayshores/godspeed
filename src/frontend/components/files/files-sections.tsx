@@ -30,7 +30,7 @@ export function SectionToggle({
 		<button type="button" aria-expanded={!collapsed} data-testid={testid} onClick={onClick} className="lh-press flex min-h-10 w-full items-center gap-3 text-left">
 			<PixelIcon name="chevron" className={cn("text-ink transition-transform duration-(--lh-dur) ease-(--lh-ease-out)", !collapsed && "rotate-90")} />
 			<h2 className="lh-card-title">{label}</h2>
-			<span data-testid={noteTestid} className="font-count text-ui text-ink-2 tabular-nums">
+			<span data-testid={noteTestid} className="font-count text-ink-2 tabular-nums">
 				{note}
 			</span>
 		</button>
@@ -127,7 +127,7 @@ export const FileGroupSection = memo(function FileGroupSection({
 											<span title={item.label} className="truncate text-ui font-medium text-ink">
 												{item.label}
 											</span>
-											{item.date && <span className="font-count text-sm text-ink-2">{dayLabel(item.date)}</span>}
+											{item.date && <span className="font-count text-ink-2">{dayLabel(item.date)}</span>}
 										</div>
 										<ul className="flex min-w-0 flex-1 flex-col">{rows(item.files, item.files)}</ul>
 									</li>

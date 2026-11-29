@@ -11,6 +11,7 @@ use crate::pages::{Place, SpacePage};
 enum Route {
 	Home,
 	Study,
+	Ask,
 	Settings,
 	Graph,
 	Progress,
@@ -24,10 +25,11 @@ enum Route {
 }
 
 /// Every address of the window in today's app, in router.tsx's order. A part that starts with `:`
-/// stands for any one part.
-const ROUTES: [(&str, Route); 12] = [
+/// stands for any one part, and one that ends with `?` may be left out.
+const ROUTES: [(&str, Route); 13] = [
 	("/", Route::Home),
 	("/new", Route::Study),
+	("/ask/:id?", Route::Ask),
 	("/settings", Route::Settings),
 	("/graph", Route::Graph),
 	("/space", Route::Progress),
@@ -40,17 +42,10 @@ const ROUTES: [(&str, Route); 12] = [
 	("/chat/:id", Route::Lesson),
 ];
 
-/// Ask's address, as the Ask page the owner picked has it (`ask` on feat/ask-page), which is not
-/// among today's addresses yet.
-const ASK: &str = "/ask";
-
 /// The place `path` leads to in `space` (none, empty or "none": no space), as an opened page or the
 /// window page names it. An address that leads to no page is gone.
 pub(crate) fn place_of(path: &str, space: Option<&str>) -> Place {
 	let path = path.split(['?', '#']).next().unwrap_or_default();
-	if path == ASK {
-		return Place::Ask;
-	}
 	let space: Option<SharedString> = space.filter(|id| !id.is_empty() && *id != "none").map(|id| id.to_owned().into());
 	ROUTES.iter().find_map(|(pattern, route)| parts(pattern, path).map(|parts| place(*route, &parts, space.clone()))).flatten().unwrap_or_else(|| Place::Gone(path.to_owned().into()))
 }
@@ -62,7 +57,8 @@ fn parts(pattern: &str, path: &str) -> Option<Vec<SharedString>> {
 		trimmed => trimmed,
 	};
 	let (pattern, path): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
-	if pattern.len() != path.len() {
+	let last_may_be_left_out = pattern.last().is_some_and(|part| part.ends_with('?')) && pattern.len() == path.len() + 1;
+	if pattern.len() != path.len() && !last_may_be_left_out {
 		return None;
 	}
 	let mut found = Vec::new();
@@ -82,6 +78,8 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 	let in_space = |page: SpacePage| Some(space.clone().map_or(Place::NoSpace(page), |id| Place::Space { id, page }));
 	match route {
 		Route::Home | Route::Study => Some(Place::Home),
+		// Ask's page holds no chat, so an address with a chat's id leads to Ask itself.
+		Route::Ask => Some(Place::Ask),
 		Route::Settings => Some(Place::Settings),
 		Route::Graph => in_space(SpacePage::Graph),
 		Route::Progress => in_space(SpacePage::Progress),
@@ -106,7 +104,7 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	};
 	match place {
 		Place::Home => (fill(Route::Home, &[]), None),
-		Place::Ask => (ASK.to_owned(), None),
+		Place::Ask => (fill(Route::Ask, &[]), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
 		Place::NoSpace(tab) => (fill(page(*tab), &[]), None),
@@ -120,11 +118,24 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	}
 }
 
-/// `route`'s address with its `:` parts filled from `parts` in order.
+/// `route`'s address with its `:` parts filled from `parts` in order; a part that may be left out
+/// and has no filling is left out.
 fn fill(route: Route, parts: &[&SharedString]) -> String {
 	let pattern = ROUTES.iter().find(|(_, each)| *each == route).map_or("/", |(pattern, _)| pattern);
 	let mut parts = parts.iter();
-	pattern.split('/').map(|part| if part.starts_with(':') { parts.next().map_or("", |part| part.as_ref()) } else { part }).collect::<Vec<_>>().join("/")
+	pattern
+		.split('/')
+		.filter_map(|part| {
+			if !part.starts_with(':') {
+				return Some(part);
+			}
+			match parts.next() {
+				Some(filling) => Some(filling.as_ref()),
+				None => (!part.ends_with('?')).then_some(""),
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("/")
 }
 
 #[cfg(test)]
@@ -157,6 +168,8 @@ mod tests {
 		}
 		assert_eq!(path_of(&Place::Mock { space: id("s1"), mock: id("m1") }).0, "/space/mock/s1/m1");
 		assert_eq!(path_of(&Place::CheatSheet(id("dl1"))).0, "/space/deadline/dl1/cheat-sheet");
+		assert_eq!(path_of(&Place::Ask).0, "/ask");
+		assert_eq!(place_of("/ask/chat_1", None), Place::Ask);
 	}
 
 	#[test]
@@ -171,7 +184,7 @@ mod tests {
 
 	#[test]
 	fn an_address_that_is_no_page_is_gone() {
-		for gone in ["/chat", "/chat/", "/space/deadline", "/nowhere", "/space/mock/s1", "/chat/a/b"] {
+		for gone in ["/chat", "/chat/", "/space/deadline", "/nowhere", "/space/mock/s1", "/chat/a/b", "/ask/a/b"] {
 			assert!(matches!(place_of(gone, None), Place::Gone(_)), "{gone}");
 		}
 		assert_eq!(place_of("/", None), Place::Home);

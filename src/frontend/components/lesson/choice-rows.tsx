@@ -16,7 +16,7 @@ const SIDE_BY_SIDE = 4;
 /** A choice's letter, the name the teacher and the keyboard call it by; quiet until picked. */
 export function OptionMark({ picked, children }: { picked: boolean; children?: React.ReactNode }) {
 	return (
-		<span aria-hidden className={cn("w-5 shrink-0 font-count text-item leading-7", !picked && "text-ink-2")}>
+		<span aria-hidden className={cn("w-5 shrink-0 font-count leading-7", !picked && "text-ink-2")}>
 			{children}
 		</span>
 	);

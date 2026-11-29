@@ -60,7 +60,7 @@ To add a row:
 | A card when a space looks to be missing a deadline | Any page | `gap-notice` | Files while the top bar asks about a missing deadline | learner | |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `week-gap` | Home with the outline of a missing deadline | learner | |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `gap-row` | Deadlines with the outline of a missing deadline | learner | |
-| Ask the teacher to update a space | Deadlines | `deadlines-update` | Deadlines, the key that asks the teacher to update | learner | |
+| Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `deadlines-update` | Deadlines, the key that asks the teacher to update | learner | |
 | A deadline's page | Deadline | `deadline-open` | Deadlines | learner | `space/deadline/:id` |
 | Edit a deadline | Deadline | `deadline-edit` | | learner | `update_space_deadline` |
 | Mark a deadline done | Home | `today-done` | | learner | |
@@ -88,28 +88,29 @@ To add a row:
 | Lesson menu: skip the waiting question or discard the open problem (its first line, in an open lesson), export, move, stats, delete | Lesson, Progress | `lesson-more` | Lesson, its menu | learner | |
 | Find in a lesson | Lesson | `lesson-find` | Lesson with Find open in the bar | learner | `find` |
 | Document panel | Lesson | `lesson-document` | Lesson on files with the Document panel open | learner | |
-| Attach pictures or PDFs | Lesson; Teacher panel | `attach-button` | | learner | |
+| Attach pictures or PDFs | Lesson; Ask | `attach-button` | | learner | |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | | learner | `toggle-user-thinking` |
 | Search lessons | Menu | `menu-search-lessons` | | learner | `sessions-search` |
 | Calculator | Any writing box | `menu-shortcuts` | Home, the keyboard shortcuts list | learner | `calculator-keep` |
 | A plugin's lesson word and space tab | Lesson, space tabs | `plugins-add` | Settings, Plugins, Add | learner | `space/plugin/:id` |
-| Teacher's strip | Right edge | `strip` | | learner | |
-| Chat with the teacher outside lessons: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Teacher panel, on every page but a lesson and a cheat sheet | `talk-try` | Teacher chat, a new chat | learner | |
-| A chat's model, by Send | Teacher panel | `talk-model` | Teacher chat, its model list | learner | |
-| On a lesson or cheat sheet page, the panel is Activity alone, with Stop for a panel chat still writing; its chat shows there only for an Allow card of its own | Teacher panel | `activity-list` | Teacher's panel beside a lesson | learner | |
-| Chats list | Teacher panel, on every page but a lesson and a cheat sheet | `teacher-panel-chats` | Teacher's chats under the Chats key | learner | |
-| Follow: its slip at the page's foot saying what the teacher does and listing its steps (its own web searches, file reads and commands too), what it changed staying lit, and the teacher opening pages | Teacher panel; the slip on every page but a lesson, a mock and a cheat sheet | `follow-start` | | learner | `open_page` |
-| Pop out the teacher's chat into its own window, and Put back | Teacher panel, on every page but a lesson and a cheat sheet | `teacher-panel-pop-out` | | learner | `chat-window` |
-| Try asking | Teacher panel | `talk-try` | | learner | |
-| Everything the teacher can do | Teacher panel | `talk-all-ideas` | | learner | |
-| Activity and graph costs | Teacher panel | `teacher-panel-activity` | Teacher's Activity | learner | |
+| Teacher's strip, which opens and closes the teacher's panel and says when the teacher needs you | Right edge | `strip` | | learner | |
+| Ask page: the teacher's chats, one page for a new chat and for each | Ask, after Home in the top bar | `nav-ask` | | learner | `ask/:id?` |
+| Chat with the teacher outside lessons: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Ask | `talk-try` | Ask, a new chat | learner | |
+| A chat's model, by Send | Ask | `talk-model` | Ask, its model list | learner | |
+| The teacher's panel: Activity on every page, with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `activity-list` | Teacher's panel beside a lesson | learner | |
+| You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `deadlines-update` | Deadlines, the teacher asked to update with the page's key | learner | |
+| Chats list, with New chat | Ask | `ask-chats` | Ask, a chat beside the chats | learner | |
+| Follow: while the panel is shut, its slip at the page's foot saying what the teacher does and listing its steps (its own web searches, file reads and commands too), what it changed staying lit, and the teacher opening pages; while the panel is open Activity lists the steps, and on the Ask page the window stays and a change elsewhere waits as a Go to key | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Ask | `follow-start` | | learner | `open_page` |
+| Try asking | Ask | `talk-try` | Ask, a new chat | learner | |
+| Everything the teacher can do | Ask | `talk-all-ideas` | Ask, all ideas | learner | |
+| Activity and graph costs | Teacher's panel, Activity | `activity-list` | Teacher's Activity | learner | |
 | Saved rules | Settings, Teaching | `area-detail` | | learner | `save_rule` |
 | Delete a remembered note | Settings, Teaching | `remembered-notes` | | learner | `forget` |
 | Notes in Obsidian or a notes folder | Settings, General; Progress; lesson end; Graph | `vault-pick` | Settings, General | teacher | `write_vault_note`, `search_vault` |
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | | teacher | `remember` |
 | Settings | Menu | `settings-entry` | | learner | `settings`, `open-settings` |
 | Pick the teacher's agent and model, and see whether it can teach | Settings, Teacher; onboarding | `agent-card` | Settings, Teacher | learner | |
-| While the agent can't run, the panel's box place says why, with the key that fixes it and the other agent | Teacher panel | `panel-setup` | Teacher's panel while the agent isn't logged in | learner | |
+| While the agent can't run, the Ask page's writing row says why, with the key that fixes it and the other agent | Ask | `talk-setup` | Ask while the agent isn't logged in | learner | |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `agent-row-account` | Settings, Teacher, logged out | learner | |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `agent-row-version` | Settings, Teacher, too old | learner | |
 | Teacher name | Settings, Teacher | `teacher-name-row` | Settings, Teacher | learner | |

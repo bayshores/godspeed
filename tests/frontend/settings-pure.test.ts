@@ -52,9 +52,10 @@ describe("derivedPalette — every surface and text color follows the background
 		assert.equal(p["--card"], "#1c1c1c");
 		assert.equal(p["--accent"], "#2a2a2a");
 		assert.equal(p["--border"], "#434343");
-		assert.equal(p["--foreground"], "#e6e6e6");
+		assert.equal(p["--foreground"], "#d0cec8", "soft ink, never white");
+		assert.equal(p["--lh-sheet"], p["--card"], "a sheet and a panel are one step above the page");
 		assert.equal(p["--primary-foreground"], "#141414", "primary buttons take the background as their text");
-		assert.equal(p["--lh-tint"], "#dedede", "a gray background gets a gray accent");
+		assert.equal(p["--lh-tint"], "#d4d1ca", "a gray background gets the soft ink as its accent");
 	});
 
 	it("the accent is a pale tint of the background's hue", () => {
@@ -110,6 +111,22 @@ describe("derivedPalette — every surface and text color follows the background
 		assert.match(fs.readFileSync("src/frontend/index.html", "utf-8"), /<html[^>]*class="dark"/);
 	});
 
+	it("a pop-up on Paper is the bar's dark: its own status colors and strongest ink read at 4.5 on it", () => {
+		const css = fs.readFileSync("src/frontend/globals.css", "utf-8");
+		const start = css.indexOf(":root:not(.dark) .lh-popup {");
+		const declared = new Map([...css.slice(start, css.indexOf("}", start)).matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6});/g)].map((m) => [m[1]!, m[2]!]));
+		const p = derivedPalette(PAPER);
+		const [bar, ink] = [p["--lh-bar"]!, p["--lh-bar-ink"]!];
+		// A pop-up's card and accent, as .lh-popup mixes them: the bar's ink into the bar.
+		const mixed = (share: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(ink.slice(i, i + 2), 16) * share + parseInt(bar.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, "0")).join("")}`;
+		const surfaces = [bar, mixed(0.08), mixed(0.14)];
+		const names = ["--lh-ink-max", "--destructive", ...Object.keys(p).filter((k) => /^--lh-(ans|ramp)-/.test(k))];
+		for (const name of names) {
+			assert.ok(declared.has(name), `${name} is set for a pop-up on Paper`);
+			for (const surface of surfaces) assert.ok(contrast(declared.get(name)!, surface) >= 4.5, `${name} on ${surface}`);
+		}
+	});
+
 	it("on every preset, text reads at 4.5, the status colors read as text and edges show at 3", () => {
 		for (const { name, color } of BACKGROUND_PRESETS) {
 			const p = derivedPalette(color ?? GRAPHITE);
@@ -124,6 +141,10 @@ describe("derivedPalette — every surface and text color follows the background
 				assert.ok(contrast(p["--background"]!, p[status]!) >= 4.5, `${name} text-background on a ${status} fill`);
 			}
 			assert.ok(min(p["--lh-edge"]!, [p["--background"]!, p["--card"]!]) >= 3, `${name} edge`);
+			for (let n = 1; n <= 8; n++) {
+				assert.ok(min(p[`--lh-spot-${n}`]!, surfaces) >= 4.5, `${name} second ink ${n}`);
+				assert.ok(contrast(p["--lh-on-space"]!, p[`--lh-space-${n}`]!) >= 4.5, `${name} words on space color ${n}`);
+			}
 		}
 	});
 });

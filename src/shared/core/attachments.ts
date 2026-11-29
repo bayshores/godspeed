@@ -87,7 +87,7 @@ export function pickAttachments<T extends { name: string; type: string; size: nu
 const PDF_NOTE_HEAD = "[Attached PDF] ";
 const PDF_NOTE_PATH = "Path: ";
 /** A note's last line: the server words it for a lesson's teacher (the pdf
- *  tool) or for the teacher panel's chat. */
+ *  tool) or for the Ask page's chat. */
 const PDF_NOTE_TAILS = ["Read it with the pdf tool when you need its content.", "Read it when you need its content."];
 
 /** A draft's note for a saved PDF, before the server's copy replaces it: the

@@ -71,7 +71,7 @@ export function FactPane({
 		</p>
 	);
 	const name = (
-		<h2 className={`text-2xl leading-tight [overflow-wrap:anywhere] text-ink ${nameStep.className}`} style={nameStep.style}>
+		<h2 className={`text-head leading-tight [overflow-wrap:anywhere] text-ink ${nameStep.className}`} style={nameStep.style}>
 			<InlineMath text={fact.name} />
 		</h2>
 	);

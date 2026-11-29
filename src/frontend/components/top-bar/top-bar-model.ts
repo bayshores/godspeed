@@ -2,6 +2,7 @@
  * The top bar's words and which of its tabs is lit. Pure.
  */
 import type { AgentAction, ChatListItem, SpaceSummary } from "@/shared/core";
+import { isAskPage } from "@/frontend/components/teacher/ask-place";
 import { pageName } from "@/frontend/components/teacher/follow";
 
 /** The date: month, day, year, "11/07/2026". */
@@ -15,7 +16,7 @@ export function clockText(d: Date): string {
 }
 
 /**
- * The lit tab: "today", an open space's id, "plus" (the +) while the
+ * The lit tab: "today", "ask" (the Ask page), an open space's id, "plus" (the +) while the
  * window shows what the + reaches (the lessons with no space or one of
  * them, a closed space or an old lesson of it), "menu" for Settings and
  * for a space not in the list yet, or "none" for another page with no
@@ -23,6 +24,7 @@ export function clockText(d: Date): string {
  */
 export function selectedTab(pathname: string, active: string | null, spaces: readonly Pick<SpaceSummary, "id" | "closed">[]): string {
 	if (pathname === "/") return "today";
+	if (isAskPage(pathname)) return "ask";
 	if (pathname === "/settings") return "menu";
 	if (active === null) return pathname === "/space" || pathname.startsWith("/chat/") ? "plus" : "none";
 	const space = spaces.find((s) => s.id === active);

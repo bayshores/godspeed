@@ -10,7 +10,7 @@ import { FAST_MS, prefersReducedMotion } from "@/frontend/components/presence";
 import { useSpaces } from "@/frontend/components/space-context";
 import type { LessonPresence } from "./teacher-context";
 import { STEP_MS, nextStep, targetKey } from "./tour";
-import { followMoves, followPause, OPEN_SHEET_EVENT, openWaits, safePage, sheetDeadline, type FollowEvent, type FollowPause, type FollowState } from "./follow";
+import { followMoves, followPause, moveWaits, OPEN_SHEET_EVENT, openWaits, safePage, sheetDeadline, type FollowEvent, type FollowPause, type FollowState } from "./follow";
 import { dialogOpen, isInView, learnerDialogOpen, pickTarget, sleep, targetElements, waitForTarget } from "./dom";
 import { dropLeft, letGo, lightUp, type Lit } from "./lit-model";
 
@@ -86,17 +86,18 @@ export function useTour({
 	// the learner clicked for it (an agent's open never jumps a hold).
 	const forced = useRef(new Map<string, boolean>());
 	const running = useRef(false);
-	const holds = useCallback(() => openWaits({ path: live.current.pathname, lessonDraft: !!lessonRef.current?.draft, dialog: learnerDialogOpen() }), [lessonRef]);
+	const here = useCallback(() => ({ path: live.current.pathname, lessonDraft: !!lessonRef.current?.draft, dialog: learnerDialogOpen() }), [lessonRef]);
+	const holds = useCallback(() => openWaits(here()), [here]);
 
 	// asked: the learner clicked to go there, so unsent text doesn't hold it.
 	// False when the window held it, so there is nothing to light up.
+	// opened: the teacher opened the page, or the learner clicked to go there.
 	const showPage = useCallback(
-		async (action: AgentAction, asked: boolean): Promise<boolean> => {
+		async (action: AgentAction, asked: boolean, opened: boolean): Promise<boolean> => {
 			const page = safePage(action.page);
 			if (!page) return true;
 			const { pathname: path, spaces: space, navigate: nav } = live.current;
-			// A move Follow would make waits as Go to while the window holds.
-			if (!asked && page !== path && holds()) {
+			if (!asked && page !== path && moveWaits(here(), opened)) {
 				setHeld(action);
 				return false;
 			}
@@ -110,7 +111,7 @@ export function useTour({
 			}
 			return true;
 		},
-		[holds, lessonRef, setHeld],
+		[here, lessonRef, setHeld],
 	);
 
 	// The learner clicked to go to a change: it goes at once, whatever Follow waits for.
@@ -135,7 +136,7 @@ export function useTour({
 			const following = go || followRef.current.on;
 			// The lesson you are reading: the reply is right here.
 			if (!go && action.page.startsWith("/chat/") && action.page === live.current.pathname) return;
-			if (following && !(await showPage(action, asked))) return;
+			if (following && !(await showPage(action, asked, go))) return;
 			const els = await waitForTarget(action.target, following ? 4000 : 1200, () => alive.current);
 			const el = pickTarget(els);
 			if (el && following && !isInView(el)) {
@@ -152,7 +153,7 @@ export function useTour({
 	const burst = useCallback(
 		async (actions: AgentAction[]) => {
 			const last = actions.at(-1);
-			if (followRef.current.on && last) await showPage(last, false);
+			if (followRef.current.on && last) await showPage(last, false, false);
 			await sleep(300);
 			const shown = actions.flatMap((a) => (a.target && targetElements(a.target).length > 0 ? [targetKey(a.target)] : []));
 			light(shown, live.current.pathname);

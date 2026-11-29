@@ -16,7 +16,7 @@ export const FOOT = 60;
 function Count({ n, word }: { n: number; word: string }) {
 	return (
 		<span className="inline-flex items-baseline gap-2 whitespace-nowrap">
-			<span className="font-count text-lg leading-none text-ink">{n}</span>
+			<span className="font-count leading-none text-ink">{n}</span>
 			<span className="text-ui text-ink-2">{n === 1 ? word : `${word}s`}</span>
 		</span>
 	);
@@ -77,9 +77,9 @@ export function GraphFoot({
 							{/* One topic in view reads how much of it is lit. */}
 							{inView.name ? (
 								<span className="inline-flex items-baseline gap-2 whitespace-nowrap">
-									<span className="font-count text-lg leading-none text-ink">{inView.lit}</span>
+									<span className="font-count leading-none text-ink">{inView.lit}</span>
 									<span className="text-ui text-ink-2">of</span>
-									<span className="font-count text-lg leading-none text-ink">{inView.facts}</span>
+									<span className="font-count leading-none text-ink">{inView.facts}</span>
 									<span className="text-ui text-ink-2">lit</span>
 								</span>
 							) : (

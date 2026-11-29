@@ -27,7 +27,7 @@ export const PathBlock = memo(function PathBlock({ path, main, busyOn, onStudy }
 				{/* The count stays whole, so "of 7" never sits alone on a line. */}
 				<h2 className="lh-card-title">
 					{view.title}
-					{view.count && <span className="font-count text-ui whitespace-nowrap text-ink-2">{` ${view.count}`}</span>}
+					{view.count && <span className="font-count whitespace-nowrap text-ink-2">{` ${view.count}`}</span>}
 				</h2>
 			</div>
 			{view.allStrong && <p className="text-ui text-ink-2">Every topic is strong. Study them to keep it that way.</p>}

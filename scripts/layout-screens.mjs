@@ -36,12 +36,20 @@ const pause = `await new Promise((done) => setTimeout(done, 100))`;
 /** Waits in the page, up to 10 s, for something a click before it brings. */
 const whenThere = (selector) => `for (let n = 0; n < 100 && !document.querySelector("${selector}"); n++) ${pause}`;
 const openTeacher = `document.querySelector("[data-testid=strip]").click()`;
+/** The Ask page's newest chat is opened from its row. */
+const askPage = { url: "/ask", ready: "[data-testid=ask-chats] [data-testid=ask-chat]" };
+const openNewestChat = `document.querySelector("[data-testid=ask-chat]").click()`;
+/** The Deadlines page's key asks the stand-in teacher to update Lab Algebra, which opens the panel. A screen is opened
+ *  once per scroll position while the round its first opening began is held, so with a round under way the strip opens
+ *  the panel on that round and the key is not pressed a second time. */
+const askUpdate = `const { chats } = await (await fetch("/api/chats?kind=talk")).json();
+document.querySelector(chats.some((c) => c.running) ? "[data-testid=strip]" : "[data-testid=deadlines-update]").click()`;
 /** The pointer comes to rest on the strip, so its peek slides out. */
-/** Makes a teacher panel chat and sends it `text`, as the panel's first send does; the reply runs on in the server. */
+/** Makes an Ask page chat and sends it `text`, as the page's first send does; the reply runs on in the server. */
 const talk = (text) => `const made = await (await fetch("/api/chats", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "talk", text: ${JSON.stringify(text)} }) })).json();
 const sent = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId: made.id, input: { type: "text", text: ${JSON.stringify(text)} } }) });
 await sent.body?.cancel()`;
-/** Stops every teacher panel chat's running reply. */
+/** Stops every Ask page chat's running reply. */
 const stopTalk = `const { chats } = await (await fetch("/api/chats?kind=talk")).json();
 for (const chat of chats.filter((c) => c.running)) await fetch("/api/activity/abort", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "turn", id: chat.id }) })`;
 const peekOut = `document.querySelector("[data-strip]").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }))`;
@@ -358,7 +366,7 @@ export const SCREENS = [
 		url: "/graph",
 		ready: "[data-testid=graph-picture] [data-testid=graph-topic]",
 		// The page is narrowest here: the panel takes its room.
-		setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=teacher-panel-activity]").click()`,
+		setup: openTeacher,
 		shows: "[data-testid=activity-list] [data-testid=graph-costs]",
 	},
 	{ name: "Deadlines", url: "/space/deadlines", ready: "[data-testid=deadline-open]" },
@@ -494,11 +502,11 @@ pick.dispatchEvent(new Event("change", { bubbles: true })); ${pause}; localStora
 	{ name: "An address that is no page", url: "/nowhere", ready: "[data-testid=not-found]" },
 	{ name: "Space's plugin tab", url: "/space/plugin/flashcards", ready: "[data-testid=plugin-frame][data-state=ready]" },
 	{ name: "Home, the strip's peek", url: "/", ready: deadlineCard, setup: peekOut, shows: peekShown },
-	// No chat yet: the panel opens on a new one, with what the teacher can be asked here.
-	{ name: "Teacher chat, a new chat", url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=talk-try] [data-testid=talk-starter]" },
+	// No chat yet: the Ask page is a new one, with what the teacher can be asked.
+	{ name: "Ask, a new chat", url: "/ask", ready: "[data-testid=ask-page] [data-testid=talk-try] [data-testid=talk-starter]" },
 	// A Lab Algebra lesson: beside it the panel is Activity alone. Opening it also makes Lab Algebra the active space again for the Progress screens below.
 	{ name: "Teacher's panel beside a lesson", url: "/chat/{lesson}", ready: "[data-testid=cite-list]", setup: openTeacher, shows: "[data-testid=teacher-panel] [data-testid=activity-list]" },
-	{ name: "Teacher's Activity", url: "/", ready: deadlineCard, setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=teacher-panel-activity]").click()`, shows: "[data-testid=teacher-panel-list] [data-testid=activity-list] > *" },
+	{ name: "Teacher's Activity", url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=teacher-panel] [data-testid=activity-list] > *" },
 	{
 		name: "Settings, Teacher",
 		url: "/settings?section=teacher",
@@ -517,16 +525,16 @@ pick.dispatchEvent(new Event("change", { bubbles: true })); ${pause}; localStora
 	{ name: "Settings, Teacher, too old", agent: "old", url: "/settings?section=teacher", ready: "[data-testid=agent-row-version][data-mark=need] [data-testid=agent-key]" },
 	{ name: "Settings, Teacher, not installed", agent: "missing", url: "/settings?section=teacher", ready: "[data-testid=agent-row-version][data-mark=need] [data-testid=agent-key]" },
 	// While the agent can't run, the writing row's place says why, with the key that fixes it.
-	{ name: "Teacher's panel while the agent isn't logged in", agent: "signed-out", url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=panel-setup][data-state=open] [data-testid=agent-compact] [data-testid=agent-key]" },
+	{ name: "Ask while the agent isn't logged in", agent: "signed-out", url: "/ask", ready: "[data-testid=talk-setup][data-state=open] [data-testid=agent-compact] [data-testid=agent-key]" },
 	{
-		name: "Teacher's panel while logging in with the code field",
+		name: "Ask while logging in with the code field",
 		agent: "signed-out",
-		url: "/",
-		ready: deadlineCard,
-		setup: `${openTeacher}; ${pause}; document.querySelector("[data-testid=panel-setup] [data-testid=agent-key]").click()`,
-		shows: "[data-testid=panel-setup] [data-testid=agent-compact] [data-testid=agent-login-code]",
+		url: "/ask",
+		ready: "[data-testid=talk-setup] [data-testid=agent-key]",
+		setup: `document.querySelector("[data-testid=talk-setup] [data-testid=agent-key]").click()`,
+		shows: "[data-testid=talk-setup] [data-testid=agent-compact] [data-testid=agent-login-code]",
 	},
-	{ name: "Teacher's panel while the agent is too old", agent: "old", url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=panel-setup][data-state=open] [data-testid=agent-compact] [data-testid=agent-key]" },
+	{ name: "Ask while the agent is too old", agent: "old", url: "/ask", ready: "[data-testid=talk-setup][data-state=open] [data-testid=agent-compact] [data-testid=agent-key]" },
 	{ name: "Home, the strip's peek while the agent isn't logged in", agent: "signed-out", url: "/", ready: deadlineCard, setup: peekOut, shows: peekShown },
 	{ name: "Settings, Teaching", url: "/settings?section=teaching", ready: "[data-testid^=area-][data-testid$=-instructions]:not(:disabled)" },
 	{ name: "Settings, Plugins", url: "/settings?section=plugins", ready: "[data-testid=plugins-list]" },
@@ -667,7 +675,7 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		shows: `[data-turn-wrote] ${deskUp}`,
 	},
 	// That reply stopped, a line sent while the agent isn't logged in: the turn fails, and the writing row says why with the key that fixes it.
-	// The panel chat's held reply below is then the only one the stand-in's desk requests reach.
+	// The Ask page chat's held reply below is then the only one the stand-in's desk requests reach.
 	{
 		name: "Homework lesson with a problem's page while the agent isn't logged in",
 		agent: "signed-out",
@@ -677,83 +685,59 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		shows: "[data-testid=turn-row] [data-testid=agent-compact] [data-testid=agent-key]",
 	},
 	{
-		name: "Teacher chat, all ideas",
-		url: "/",
-		ready: deadlineCard,
-		setup: `${openTeacher}; ${whenThere("[data-testid=talk-all-ideas]")}; document.querySelector("[data-testid=talk-all-ideas]").click()`,
+		name: "Ask, all ideas",
+		url: "/ask",
+		ready: "[data-testid=talk-all-ideas]",
+		setup: `document.querySelector("[data-testid=talk-all-ideas]").click()`,
 		shows: "[data-testid=talk-try] [data-testid=talk-idea]",
 	},
-	// The longest starter: "Get me ready for" the deadline's name.
-	{ name: "Teacher chat on a deadline", url: "/space/deadline/{deadline}", ready: "[data-testid=deadline-page] [data-testid=deadline-when]", setup: openTeacher, shows: "[data-testid=talk-try] [data-testid=talk-starter]" },
 	// The model key's menu opens up from the writing row, the stand-in's models listed.
 	{
-		name: "Teacher chat, its model list",
-		url: "/",
-		ready: deadlineCard,
-		setup: `${openTeacher}; ${whenThere("[data-testid=talk-model]")}; document.querySelector("[data-testid=talk-model]").click()`,
+		name: "Ask, its model list",
+		url: "/ask",
+		ready: "[data-testid=talk-model]",
+		setup: `document.querySelector("[data-testid=talk-model]").click()`,
 		shows: "[data-testid=talk-models] [data-testid=talk-model-choice]",
 	},
-	// Onboarding's mark: the panel opens by itself on Home, once.
-	{
-		name: "A new learner's first look at Home",
-		before: `localStorage.setItem("lh:teacher-welcome", "1")`,
-		url: "/",
-		ready: deadlineCard,
-		shows: "[data-testid=talk-try] [data-testid=talk-starter]",
-	},
-	// The stand-in helper answers a panel chat at once: the learner's plate, then the teacher's words.
-	{ name: "Teacher chat with a reply", before: talk("What's due this week?"), url: "/", ready: deadlineCard, setup: openTeacher, shows: "[data-testid=talk-thread] [data-testid=thread-teacher]" },
+	// The stand-in helper answers an Ask page chat at once: the learner's plate, then the teacher's words.
+	{ name: "Ask, a chat with a reply", before: talk("What's due this week?"), ...askPage, setup: openNewestChat, shows: "[data-testid=talk-thread] [data-testid=thread-teacher]" },
 	// A message that asks for the slope checker is held: the desk lists the steps it reads under the newest plate.
 	{
-		name: "Teacher chat, a reply being written",
+		name: "Ask, a reply being written",
 		before: talk(`Add Thursday's review session at 4 PM, and ${TALK_HOLDS} on problem 2 of homework 3`),
-		url: "/",
-		ready: deadlineCard,
-		setup: openTeacher,
+		...askPage,
+		setup: openNewestChat,
 		helper: "read",
 		shows: "[data-testid=talk-thread] [data-testid=desk-plan] li",
 	},
-	// The held reply asks to run a command: its card waits under the desk's steps for Deny or Allow.
-	{ name: "Teacher chat, a card waiting", url: "/", ready: deadlineCard, setup: openTeacher, helper: "approve", shows: "[data-testid=talk-thread] [data-testid=approval-card]" },
+	// The held reply asks to run a command while another page is open: its row in the panel says the teacher needs the learner.
+	{ name: "Teacher's panel, what you asked needs you", url: "/", ready: deadlineCard, setup: openTeacher, helper: "approve", shows: "[data-testid=teacher-panel] [data-testid=asked-row][data-state='needs you'] [data-testid=asked-open]" },
+	// That chat on the Ask page: its card waits under the desk's steps for Deny or Allow.
+	{ name: "Ask, a card waiting", ...askPage, setup: openNewestChat, shows: "[data-testid=ask-page] [data-testid=talk-thread] [data-testid=approval-card]" },
 	// Allow is pressed; the held reply writes its first sentence and reads a file: the words over the desk, whose steps stay.
 	{
-		name: "Teacher chat, the reply's words over its steps",
-		url: "/",
-		ready: deadlineCard,
-		setup: `${openTeacher}; ${whenThere("[data-testid=approval-allow]")}; document.querySelector("[data-testid=approval-allow]")?.click(); for (let n = 0; n < 100 && document.querySelector("[data-testid=approval-card]"); n++) ${pause}`,
+		name: "Ask, the reply's words over its steps",
+		...askPage,
+		setup: `${openNewestChat}; ${whenThere("[data-testid=approval-allow]")}; document.querySelector("[data-testid=approval-allow]")?.click(); for (let n = 0; n < 100 && document.querySelector("[data-testid=approval-card]"); n++) ${pause}`,
 		helper: "stream",
 		shows: "[data-testid=talk-thread] [data-testid=thread-teacher] ~ * [data-testid=desk-plan] li",
 	},
-	// Beside a lesson the panel is Activity alone: the chat's held reply is a row there, with its Stop.
-	{ name: "Teacher's panel beside a lesson, Stop while the chat's reply runs", url: "/chat/{lesson}", ready: "[data-testid=cite-list]", setup: openTeacher, shows: "[data-testid=teacher-panel] [data-testid=activity-chat] [data-testid=activity-chat-stop]" },
-	// The held reply is stopped: the chats, the one shown "open now".
+	// Beside a lesson the chat's held reply is a row in the panel, with its Stop.
+	{ name: "Teacher's panel beside a lesson, Stop while the chat's reply runs", url: "/chat/{lesson}", ready: "[data-testid=cite-list]", setup: openTeacher, shows: "[data-testid=teacher-panel] [data-testid=asked-row] [data-testid=asked-stop]" },
+	// The held reply is stopped: the chats, the one on screen marked.
+	{ name: "Ask, a chat beside the chats", before: stopTalk, ...askPage, setup: openNewestChat, shows: "[data-testid=ask-chats] [data-testid=ask-chat-open]" },
+	// The Deadlines page's key asks the stand-in teacher to update Lab Algebra: a new chat, whose round reads the space and searches the web.
+	// The panel opens on Activity, which lists the steps.
 	{
-		name: "Teacher's chats under the Chats key",
-		before: stopTalk,
-		url: "/",
-		ready: deadlineCard,
-		setup: `${openTeacher}; ${whenThere("[data-testid=teacher-panel-chats]")}; document.querySelector("[data-testid=teacher-panel-chats]").click()`,
-		shows: "[data-testid=teacher-panel-list] [data-testid=teacher-chat-open]",
+		name: "Deadlines, the teacher asked to update with the page's key",
+		url: "/space/deadlines",
+		ready: "[data-testid=deadline-open]",
+		setup: askUpdate,
+		shows: "[data-testid=teacher-panel] [data-testid=asked-row][data-state=working] [data-testid=asked-step]",
 	},
-	// The chat's own window, and the main window's column while the shell says the window is open.
-	{
-		name: "The chat's own window",
-		url: "/chat-window",
-		ready: "[data-testid=chat-window] [data-testid=teacher-panel-put-back]",
-		shows: "[data-testid=chat-window] [data-testid=talk-chat]",
-	},
-	{
-		name: "Teacher's column while the chat is in its window",
-		url: "/",
-		ready: deadlineCard,
-		setup: `window.__lhPush("chat-window", { open: true }); ${pause}; ${openTeacher}`,
-		shows: "[data-testid=teacher-panel] [data-testid=teacher-panel-put-back]",
-	},
-	// A panel chat asks the stand-in teacher to update Lab Algebra: its round reads the space and searches the web, and Follow's slip says what it
-	// does, at the foot of every page but a lesson's.
+	// With the panel shut, Follow's slip says what the teacher does, at the foot of every page but a lesson's and the Ask page.
 	{
 		name: "Follow's slip while the teacher works",
-		before: talk(TALK_ROUND),
 		url: "/space/deadlines",
 		ready: "[data-testid=deadline-open]",
 		shows: "[data-testid=follow-slip] [data-testid=follow-slip-count]",
@@ -766,9 +750,8 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		setup: `${pickTopic}; ${cameraRests(`picture().hasAttribute("data-near") && document.querySelector("[data-figure]")`)}; ${fitsWindow}`,
 		shows: "body:has([data-testid=follow-slip]) [data-testid=graph-panel] [data-testid=topic-pane]",
 	},
-	// A screen opens in the narrowest window, where the open panel covers the page and the slip has no room: it is gone
-	// once the panel is up, and back beside the panel in the wider windows.
-	{ name: "Follow's slip beside the teacher's panel", url: "/", ready: deadlineCard, setup: openTeacher, shows: "body:not(:has([data-testid=follow-slip])) [data-testid=teacher-panel]" },
+	// The open panel lists the round's steps itself, so the slip is gone once the panel is up.
+	{ name: "Teacher's panel in Follow's slip's place", url: "/", ready: deadlineCard, setup: openTeacher, shows: "body:not(:has([data-testid=follow-slip])) [data-testid=teacher-panel] [data-testid=asked-step]" },
 	// Its steps end with the web search, one of the agent's own tools.
 	{
 		name: "Follow's slip, its steps open",
@@ -794,6 +777,15 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		setup: `${whenThere("[data-testid=follow-slip-line]:not(:disabled)")}; document.querySelector("[data-testid=follow-slip-line]").click()`,
 		helper: "done",
 		shows: "[data-testid=follow-slip][data-mark=done] [data-testid=follow-slip-list]",
+	},
+	// Asked again with the panel open: the round ends, and its row says the teacher replied, with the key that opens the chat.
+	{
+		name: "Teacher's panel, what you asked is answered",
+		url: "/space/deadlines",
+		ready: "[data-testid=deadline-open]",
+		setup: askUpdate,
+		helper: "done",
+		shows: "[data-testid=teacher-panel] [data-testid=asked-row][data-state=replied] [data-testid=asked-open]",
 	},
 	{ name: "Home with no deadline", before: `${roundEnded}\n${dropDeadlines}`, url: "/", ready: "[data-testid=today-empty]" },
 	{ name: "Home on a busy day", before: busyDay, url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", shows: "[data-testid=week-later]" },

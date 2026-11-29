@@ -9,7 +9,10 @@
  * With Follow off, a fresh change on another page offers a "Go to" button.
  * A page the agent opens goes there with Follow off too, unless the window
  * holds; then it waits as a "Go to" button with Follow on or off.
+ * On the Ask page the window stays with the chat: a change on another page
+ * waits as a "Go to" there, and only a page the agent opens is gone to.
  */
+import { isAskPage } from "./ask-place";
 
 export const RESUME_MS = 3000;
 /** localStorage key (the learner's choice, remembered across restarts). */
@@ -64,6 +67,13 @@ export function followHeld(path: string, lessonDraft: boolean): boolean {
  *  otherwise it goes there, Follow on or off. Only a click goes anyway. */
 export function openWaits(here: { path: string; lessonDraft: boolean; dialog: boolean }): boolean {
 	return here.dialog || followHeld(here.path, here.lessonDraft);
+}
+
+/** A move to a change's page waits as a held "Go to" where a page the agent
+ *  opens would, and on the Ask page, where the window stays with the chat:
+ *  from there it goes only to a page the agent opened (`opened`). */
+export function moveWaits(here: Parameters<typeof openWaits>[0], opened: boolean): boolean {
+	return openWaits(here) || (!opened && isAskPage(here.path));
 }
 
 /** What Follow must do to show an action's page: switch space, go to the

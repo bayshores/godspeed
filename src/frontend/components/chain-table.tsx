@@ -17,7 +17,7 @@ const SORTS = [
 ] as const;
 
 /** The right end of a group or chain row: how many facts and the newest. */
-const TALLY = "shrink-0 font-count text-ui text-ink-2";
+const TALLY = "shrink-0 font-count text-ink-2";
 
 /**
  * "All facts": every fact of the space in three levels, the lesson or

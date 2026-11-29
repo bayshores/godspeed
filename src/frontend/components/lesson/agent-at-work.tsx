@@ -19,7 +19,7 @@ import { deskPaper, deskRows, type DeskRow } from "./wait-model";
  * writes; then one sheet of paper with the page of the file it reads; then a card for each thing it
  * waits for the learner to allow. While its words come (`writing`) the sentence folds away and the
  * steps stay. `foot` rests under it: the lines typed to the teacher that wait for it. With `paper`
- * null the desk lays no paper: in the teacher panel, too narrow for it, and in a lesson whose page
+ * null the desk lays no paper: in an Ask page chat, whose steps alone say what is read, and in a lesson whose page
  * shows the open problem's own sheet, which is the page the learner reads. With `room` (the lesson
  * page's right part, LessonScroll) the paper alone stays here, under the words, and the rest of the
  * desk rests on the writing row there, fading out there too while it is `closing`.
@@ -175,7 +175,7 @@ function Mark({ row }: { row: DeskRow }) {
 }
 
 function RowText({ row }: { row: DeskRow }) {
-	if (row.state === "folded") return <span className="font-count text-ui leading-5 text-ink-2">{row.count} done</span>;
+	if (row.state === "folded") return <span className="font-count leading-5 text-ink-2">{row.count} done</span>;
 	return (
 		<span key={row.text} className={cn("line-clamp-2 text-ui leading-5 break-words", row.state === "now" ? "text-ink" : "text-ink-2")}>
 			{row.text}

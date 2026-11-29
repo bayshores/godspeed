@@ -24,10 +24,11 @@ import { LessonScroll } from "../../src/frontend/components/lesson/lesson-scroll
 import type { QuestionHandle } from "../../src/frontend/components/question-dock.tsx";
 import { practiceProgress } from "../../src/frontend/components/lesson/practice-progress.ts";
 import { ReadingPane } from "../../src/frontend/components/lesson/reading-pane.tsx";
-import { TeacherContext, type TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
+import { TeacherContext } from "../../src/frontend/components/teacher/teacher-context.ts";
 import { SpaceProvider } from "../../src/frontend/components/space-context.tsx";
 import { ServerEventsProvider } from "../../src/frontend/components/server-events.tsx";
 import { call, CONCLUDE_SOLVED, result, userText } from "../stop-fixtures.ts";
+import { teacherApi } from "../teacher-api.ts";
 import { PIECE_DETAILS } from "../piece-fixtures.ts";
 import { problemPieceOf } from "../../src/shared/core/problem-piece.ts";
 import { NO_LESSON_WORK, activeProblemOf, buildAnswer, CONFIDENCE_STOPS, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData, emptyDockSelection, type DockSelection, findPendingToolCall, newUserMessage, projectView, reuseUnchangedMessages, type LhMessage, type QuestionAnswerData, type QuestionFormDraft, type SpaceSummary } from "../../src/shared/core/index.ts";
@@ -71,29 +72,7 @@ const atStop: TurnNext = { line: "Cross-validation is next.", key: { label: "Con
 const between: TurnNext = { line: null, key: { label: "Next problem", action: "next" } };
 const shown = (next: TurnNext, dim = false) => ({ next, dim });
 
-const marco: TeacherApi = {
-	name: "marco",
-	follow: false,
-	setFollow: () => {},
-	panelOpen: false,
-	setPanelOpen: () => {},
-	showChat: () => {},
-	talk: { chats: [], chatId: null },
-	waiting: { lessons: [], talk: null },
-	canAsk: false,
-	ask: () => {},
-	asking: null,
-	recent: [],
-	doing: null,
-	working: false,
-	elsewhere: false,
-	setLesson: () => {},
-	go: () => {},
-	slip: null,
-	offer: null,
-	held: false,
-	spaceNameOf: () => null,
-};
+const marco = teacherApi({ name: "marco" });
 const named = (node: React.ReactNode) => <TeacherContext.Provider value={marco}>{node}</TeacherContext.Provider>;
 
 const attachments = {
@@ -626,7 +605,7 @@ describe("Your turn in each state", () => {
 		};
 		const out = html({ problem, attachments: files });
 		assert.match(out, /data-testid="attachment-tray"[\s\S]*data-testid="draft-image"[\s\S]*data-testid="draft-pdf"[\s\S]*data-testid="math-box"/);
-		assert.match(out, /data-testid="attachment-tray"[\s\S]*class="lh-answer-box[^"]*lh-well"[\s\S]*data-testid="attach-button"[^>]*aria-label="Add pictures or PDFs" title="Add pictures or PDFs"[\s\S]*data-testid="math-box"[\s\S]*data-testid="composer-keys"[\s\S]*data-testid="composer-send"/);
+		assert.match(out, /data-testid="attachment-tray"[\s\S]*class="lh-answer-box[^"]*"[\s\S]*data-testid="attach-button"[^>]*aria-label="Add pictures or PDFs" title="Add pictures or PDFs"[\s\S]*data-testid="math-box"[\s\S]*data-testid="composer-keys"[\s\S]*data-testid="composer-send"/);
 		assert.equal(out.match(/<button[^>]*data-testid="attach-button"[^>]*>([\s\S]*?)<\/button>/)![1]!.replace(/<[^>]*>/g, ""), "", "an icon, no words");
 		assert.equal(out.split('data-testid="attach-button"').length - 1, 1, "one attach button");
 		const ask = html({ pending: choice });

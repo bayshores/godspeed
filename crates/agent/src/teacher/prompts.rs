@@ -3,7 +3,7 @@
 //! is also how a learner's saved version is keyed. Sorted by folder then file name, so a folder's
 //! fragments are already in the order they compose.
 
-/// How the teacher marks what it read, which the teacher panel's chat is told as well.
+/// How the teacher marks what it read, which the Ask page's chat is told as well.
 pub const SOURCE_MARKS: &str = include_str!("../../prompts/shared/13-source-marks.md");
 
 pub(crate) const SOURCES: [(&str, &str); 27] = [

@@ -1,6 +1,6 @@
 /**
  * FOLLOW'S SLIP at the page's foot, while Follow is on and the teacher works: one line in the
- * teacher's dark, along the foot from the window's left edge to the strip (or the docked panel),
+ * teacher's dark, along the foot from the window's left edge to the strip,
  * so the two read as one frame. The pencil, what the teacher does now in the server's words
  * ("Reading HW7_F26.pdf, page 1"), "Thinking" between steps, or why Follow waits with a "Go to"
  * key, and the count of steps. A click opens the round's earlier rows upward: a change goes to
@@ -9,8 +9,6 @@
  * as for the docked panel (--lh-follow-push). follow-slip-model.ts decides what it says.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { CiteDialog } from "@/frontend/components/citations/cite-dialog";
-import type { FileCite, PassageCite } from "@/frontend/components/citations/page-excerpt-model";
 import { useReplayOnChange } from "@/frontend/components/motion";
 import { usePresence } from "@/frontend/components/presence";
 import { travelMs } from "@/frontend/components/slip-travel-model";
@@ -20,8 +18,9 @@ import { useFold } from "@/frontend/components/use-fold";
 import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
 import { useSlipTravel } from "@/frontend/components/use-slip-travel";
 import { cn } from "@/frontend/lib/utils";
-import type { StepLink } from "@/shared/core";
 import { useTeacher } from "./teacher-context";
+import type { StepLink } from "@/shared/core";
+import { RoundRows, ROUND_TYPE, useStepCite } from "./round-rows";
 import type { FollowSlip as Slip } from "./use-follow-slip";
 import type { TimelineRow } from "./timeline-model";
 
@@ -35,14 +34,7 @@ const LIST_ID = "lh-follow-slip-list";
 /** The words and the count step in again when they change, the words a beat after the old ones go. */
 const STEP_IN = { "--lh-block-delay": "60ms" } as CSSProperties;
 
-/** The teacher's words are in its screen's font, as the strip's and the panel's head are. */
-const TYPE = "font-mono text-(length:--text-sm)";
-const ROW = cn("flex min-h-9 w-full items-center gap-2.5 px-4 py-1.5 text-left", TYPE);
-
-/** The source pop-up's cite for a file read's link. */
-function citeOf(link: StepLink): FileCite | PassageCite {
-	return "passage" in link ? { fileId: link.fileId, passage: link.passage, name: link.name } : { kind: "file", fileId: link.fileId, range: link.range, name: link.name };
-}
+const ROW = "flex min-h-9 w-full items-center gap-2.5 px-4 py-1.5 text-left";
 
 export function FollowSlip() {
 	const teacher = useTeacher();
@@ -55,15 +47,15 @@ export function FollowSlip() {
 	const travel = useSlipTravel(!shown?.still, leaving, (el) => ({ by: "100%", points: el.offsetHeight }));
 	const [lineH, setLineH] = useState(LINE_H);
 	usePush(!!slip, !!slip?.still, lineH);
-	const [cite, setCite] = useState<FileCite | PassageCite | null>(null);
+	const cite = useStepCite();
 	return (
 		<>
 			{shown && teacher && (
 				<div ref={travel.ref} data-testid="follow-slip" data-state={presence.state} data-mark={shown.view.mark} inert={leaving} className="lh-popup lh-follow-slip">
-					<SlipBody slip={shown} go={teacher.go} onCite={setCite} onHeight={setLineH} />
+					<SlipBody slip={shown} go={teacher.go} onLink={cite.open} onHeight={setLineH} />
 				</div>
 			)}
-			<CiteDialog cite={cite} onClose={() => setCite(null)} />
+			{cite.dialog}
 		</>
 	);
 }
@@ -94,12 +86,12 @@ function usePush(up: boolean, still: boolean, height: number) {
 function SlipBody({
 	slip,
 	go,
-	onCite,
+	onLink,
 	onHeight,
 }: {
 	slip: Slip;
 	go: (action: NonNullable<Slip["view"]["waiting"]>) => void;
-	onCite: (cite: FileCite | PassageCite) => void;
+	onLink: (link: StepLink) => void;
 	/** The line's height, with the "Go to" key's row when it drops under the line. */
 	onHeight: (height: number) => void;
 }) {
@@ -128,15 +120,11 @@ function SlipBody({
 			{fold.mounted && (
 				<div data-state={fold.state} data-lh-menu="" className="lh-collapse">
 					<div>
-						<RoundList rows={view.past} open={fold.state === "open"} onPick={(row) => {
-							close();
-							if (row.kind === "change") go(row.action);
-							else if (row.link) onCite(citeOf(row.link));
-						}} />
+						<RoundList rows={view.past} open={fold.state === "open"} onPick={close} onLink={onLink} />
 					</div>
 				</div>
 			)}
-			{/* In a narrow room beside the teacher's panel the "Go to" key drops under the line, so the words shorten
+			{/* In a narrow window the "Go to" key drops under the line, so the words shorten
 			    only down to a few letters and the count always shows. */}
 			<div ref={line} className="flex flex-wrap items-center justify-end gap-x-3 pr-4">
 				<button
@@ -148,14 +136,14 @@ function SlipBody({
 					disabled={!lists}
 					onClick={() => setOpen(!open)}
 					style={{ height: LINE_H }}
-					className={cn("lh-press flex min-w-44 flex-1 items-center gap-2.5 pl-4 text-left disabled:cursor-default", TYPE, lists && "hover:bg-bar-ink/10")}
+					className={cn("lh-press flex min-w-44 flex-1 items-center gap-2.5 pl-4 text-left disabled:cursor-default", ROUND_TYPE, lists && "hover:bg-bar-ink/10")}
 				>
 					<Mark mark={view.mark} />
 					<span ref={words} style={STEP_IN} className="min-w-0 flex-1 truncate">
 						{view.line}
 					</span>
 					{view.count && (
-						<span ref={count} data-testid="follow-slip-count" style={STEP_IN} className="font-count shrink-0 text-(length:--text-sm)">
+						<span ref={count} data-testid="follow-slip-count" style={STEP_IN} className="font-count shrink-0">
 							{view.count}
 						</span>
 					)}
@@ -176,39 +164,17 @@ function Mark({ mark }: { mark: Slip["view"]["mark"] }) {
 	return mark === "done" ? <PixelIcon name="check" size={10} /> : <PixelIcon name="pencil-small" className={cn(mark === "live" && "ob-pulse")} />;
 }
 
-/** The round's earlier rows, newest at the bottom by the line, eight in view and the rest scrolled up. A change and a
- *  file read are keys to what they name; the other rows are words. */
-function RoundList({ rows, open, onPick }: { rows: readonly TimelineRow[]; open: boolean; onPick: (row: TimelineRow) => void }) {
+/** The round's earlier rows, newest at the bottom by the line, eight in view and the rest scrolled up. */
+function RoundList({ rows, open, onPick, onLink }: { rows: readonly TimelineRow[]; open: boolean; onPick: () => void; onLink: (link: StepLink) => void }) {
 	const list = useRef<HTMLOListElement>(null);
 	// Opened at its newest rows, by the line.
 	useLayoutEffect(() => {
 		if (open && list.current) list.current.scrollTop = list.current.scrollHeight;
 	}, [open]);
 	return (
-		<ol ref={list} id={LIST_ID} data-testid="follow-slip-list" className="max-h-[288px] overflow-y-auto pt-2">
-			{rows.map((row) => {
-				const opens = row.kind === "change" || !!row.link;
-				const inside = (
-					<>
-						<PixelIcon name="check" size={10} />
-						<span className="min-w-0 flex-1 break-words">{row.text}</span>
-						{opens && <PixelIcon name="chevron" />}
-					</>
-				);
-				return (
-					<li key={row.id} className="text-muted-foreground">
-						{opens ? (
-							<button type="button" data-testid="follow-slip-row" onClick={() => onPick(row)} className={cn(ROW, "lh-press hover:bg-bar-ink/10 hover:text-bar-ink")}>
-								{inside}
-							</button>
-						) : (
-							<div data-testid="follow-slip-row" className={ROW}>
-								{inside}
-							</div>
-						)}
-					</li>
-				);
-			})}
+		// A row's key shuts the list as it acts.
+		<ol ref={list} id={LIST_ID} data-testid="follow-slip-list" onClick={(e) => (e.target as Element).closest("button") && onPick()} className="max-h-[288px] overflow-y-auto pt-2">
+			<RoundRows rows={rows} writing={false} testid="follow-slip-row" rowClass={ROW} onLink={onLink} />
 		</ol>
 	);
 }

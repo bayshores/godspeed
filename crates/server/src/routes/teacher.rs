@@ -29,7 +29,7 @@ async fn round(State(app): State<Arc<App>>) -> Response {
 	reply::json_no_store(200, &teacher_work(&app))
 }
 
-/// `{running}`: the lessons' and the teacher panel chats' turns running now.
+/// `{running}`: the lessons' and the Ask page chats' turns running now.
 async fn turns(State(app): State<Arc<App>>) -> Response {
 	reply::json_no_store(200, &json!({ "running": turns_running(&app) }))
 }

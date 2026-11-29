@@ -38,7 +38,7 @@ export function RecentChanges({ changes, collapsed, onToggle }: { changes: reado
 									{c.name}
 								</span>
 								<span className={cn("w-[70px] shrink-0 text-ui", removed ? "text-ans-wrong" : "text-ink")}>{removed ? "Removed" : "Added"}</span>
-								<span className="font-count w-24 shrink-0 text-ui text-ink-2">{dayLabel(localDay(new Date(c.at)))}</span>
+								<span className="font-count w-24 shrink-0 text-ink-2">{dayLabel(localDay(new Date(c.at)))}</span>
 							</li>
 						);
 					})}

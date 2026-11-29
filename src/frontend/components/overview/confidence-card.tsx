@@ -56,7 +56,7 @@ const LevelBar = memo(function LevelBar({ level }: { level: CalibrationLevel }) 
 	const red = isLevelOverconfident(level);
 	return (
 		<div data-testid={`calibration-level-${level.level}`} data-overconfident={red || undefined} className="flex flex-col items-center gap-1.5">
-			<span className="font-count text-ui text-ink tabular-nums">{level.answered > 0 ? `${level.right}/${level.answered}` : "–"}</span>
+			<span className="font-count text-ink tabular-nums">{level.answered > 0 ? `${level.right}/${level.answered}` : "–"}</span>
 			<div className="relative h-[110px] w-[52px] overflow-hidden bg-background">
 				{level.rate !== null && (
 					<div data-testid="calibration-right" className={cn("absolute inset-x-0 bottom-0", red ? "bg-ans-wrong" : "bg-ans-right")} style={{ height: `${level.rate * 100}%` }} />

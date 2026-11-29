@@ -1,4 +1,4 @@
-//! Free talk: the learner's chats with the teacher in the teacher panel. A talk chat is a chat
+//! Free talk: the learner's chats with the teacher on the Ask page. A talk chat is a chat
 //! record of kind "talk" in the lessons' store, so its turns run like a lesson's (the same lock,
 //! stream, Stop, desk and Allow cards); only its instructions and tools differ (`setup`). It is
 //! made on its first message, named by that message's first line, and keeps its own model. The
@@ -19,6 +19,7 @@ use gs_json::Json;
 use crate::App;
 use crate::app::agent_folder::{chat_model, folder_agent, start_model, usable_model};
 use crate::turns::turn_liveness::is_turn_running;
+use crate::turns::turn_runs::turn_failure;
 pub(crate) use setup::{talk_opening, talk_setup};
 
 /// A talk chat's name is its first line, cut to this many characters.
@@ -28,18 +29,25 @@ const NAME_MAX: usize = 60;
 const UNNAMED: &str = "A chat";
 
 /// GET /api/chats?kind=talk: every talk chat, newest first (`{id, title, createdAt, updatedAt,
-/// kind, model, agent, running}`), `model` being the one its next reply runs on (None: the agent's
-/// own default). The terminal's old chats carry over first.
+/// kind, model, agent, running, answered}`), `model` being the one its next reply runs on (None: the
+/// agent's own default) and `answered` whether its newest reply ended whole, neither stopped nor
+/// failed. The terminal's old chats carry over first.
 pub fn talk_chats(app: &App) -> Vec<Json> {
 	old_chats::carry_over(app);
 	let agent = folder_agent(app);
 	let start = start_model(app, agent);
 	let mut chats = app.stores.chats.list_talk_chats();
 	for chat in &mut chats {
-		let running = is_turn_running(app, chat["id"].str_or_empty());
+		let id = chat["id"].str_or_empty();
+		let running = is_turn_running(app, id);
+		// The turn ended in a failure: its reply, saved or not, is not an answer.
+		let unsaved = turn_failure(app, id).is_some();
 		let model = chat_model(chat, agent, start.clone());
 		if let Some(fields) = chat.as_obj_mut() {
 			fields.insert("running", running);
+			if unsaved {
+				fields.insert("answered", false);
+			}
 			fields.insert("model", model.map_or(Json::Null, Json::from));
 		}
 	}

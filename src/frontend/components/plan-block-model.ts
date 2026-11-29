@@ -26,17 +26,17 @@ const PAD_X = 16;
 export const NODE_W_MIN = 96;
 export const NODE_H = 44;
 
-/** One character's width at text-xs (12px) in the reading font: Literata
+/** One character's width at text-sm (13px) in the reading font: Literata
  *  averages about 0.55em. A different reading font (Appearance) drifts the
  *  estimate slightly; accepted. */
-const CHAR_W = 12 * 0.55;
+const CHAR_W = 13 * 0.55;
 
-/** Estimated rendered width (px) of one line at text-xs. Pure. */
+/** Estimated rendered width (px) of one line at text-sm. Pure. */
 export function estimateLineWidth(line: string): number {
 	return [...line].length * CHAR_W;
 }
 /** Baseline-to-baseline distance of node titles. */
-export const LINE_H = 13;
+export const LINE_H = 14;
 export const GAP_X = 24;
 const GAP_Y = 48;
 
