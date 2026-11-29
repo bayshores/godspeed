@@ -481,3 +481,14 @@ describe("the agent's setup", () => {
 		assert.deepEqual(strings(contract, "UPDATE_STATES"), arms(read("crates/services/src/app/agent_update.rs"), "Stage"));
 	});
 });
+
+describe("text size in the gpui app", () => {
+	it("uses today's zoom ladder", () => {
+		const nums = (text: string) => [...text.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+		const browser = nums(valueOf(read("src/frontend/components/settings/text-size-model.ts"), "LADDER"));
+		const shell = nums(valueOf(read("crates/shell/src/zoom.rs"), "LADDER"));
+		const gpui = nums(valueOf(read("crates/app/src/view_state.rs"), "TEXT_SIZES"));
+		assert.deepEqual(gpui, browser);
+		assert.deepEqual(gpui, shell);
+	});
+});

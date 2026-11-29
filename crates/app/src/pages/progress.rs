@@ -2,7 +2,7 @@
 //! (the deadline Now turned to, the day groups folded or shown whole, the lesson whose detail is
 //! open); `ProgressModel` is what the page shows, worked out from the feed on each frame.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
 use gs_core::study::progress::TopicStatus;
@@ -28,9 +28,7 @@ pub(crate) struct ProgressPage {
 	space: Option<SharedString>,
 	/// The deadline "Next" turned Now to, or the one ticked done on it, which stays for "Undo".
 	picked: Option<SharedString>,
-	/// The day groups folded or opened against how they start, and those showing every row, by
-	/// their keys.
-	turned: HashSet<SharedString>,
+	/// The day groups showing every row, by their keys. Fold state lives in `view_state`.
 	whole: HashSet<SharedString>,
 	path_whole: bool,
 	notes_whole: bool,
@@ -44,7 +42,7 @@ pub(crate) struct ProgressPage {
 
 impl ProgressPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>) -> ProgressPage {
-		ProgressPage { frame, space: None, picked: None, turned: HashSet::new(), whole: HashSet::new(), path_whole: false, notes_whole: false, detail: None, detail_changed: None, scroll: ScrollHandle::new() }
+		ProgressPage { frame, space: None, picked: None, whole: HashSet::new(), path_whole: false, notes_whole: false, detail: None, detail_changed: None, scroll: ScrollHandle::new() }
 	}
 
 	/// The page of `space` opened: another space's page starts afresh.
@@ -68,11 +66,10 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// A day group's head: it folds, or opens again.
+	/// A day group's head: it folds, or opens again, persisted through `view_state`.
 	pub(crate) fn fold(&mut self, group: SharedString, cx: &mut Context<Self>) {
-		if !self.turned.remove(&group) {
-			self.turned.insert(group);
-		}
+		let (Some(frame), Some(space)) = (self.frame.upgrade(), self.space.clone()) else { return };
+		frame.update(cx, |frame, cx| frame.toggle_progress_fold(&space, &group, cx));
 		cx.notify();
 	}
 
@@ -118,7 +115,7 @@ impl ProgressPage {
 /// What the page's state says, read once for the frame being drawn.
 pub(crate) struct Kept<'a> {
 	pub(crate) picked: Option<&'a SharedString>,
-	pub(crate) turned: &'a HashSet<SharedString>,
+	pub(crate) folds: &'a BTreeMap<String, bool>,
 	pub(crate) whole: &'a HashSet<SharedString>,
 	pub(crate) path_whole: bool,
 	pub(crate) notes_whole: bool,
@@ -313,13 +310,13 @@ impl ProgressModel {
 		Place::Lesson(Some(self.space.id.clone()))
 	}
 
-	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
+	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), folds: &BTreeMap<String, bool>, cx: &App) -> ProgressModel {
 		let data = feed.data();
 		let found = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
 		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let teacher = data.teacher_name();
 		let state = page.read(cx);
-		let kept = Kept { picked: state.picked.as_ref(), turned: &state.turned, whole: &state.whole, path_whole: state.path_whole, notes_whole: state.notes_whole, detail: state.detail.as_ref() };
+		let kept = Kept { picked: state.picked.as_ref(), folds, whole: &state.whole, path_whole: state.path_whole, notes_whole: state.notes_whole, detail: state.detail.as_ref() };
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
 			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
 			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown(progress, deadlines, (id, &teacher), &kept, now_ms)),
@@ -348,7 +345,7 @@ fn shown(progress: &SpaceProgress, deadlines: &Deadlines, (id, teacher): (&Share
 	Shown {
 		form,
 		description: progress.description.clone(),
-		lessons: lessons(&progress.lessons, kept, now_ms),
+		lessons: lessons(id, &progress.lessons, kept, now_ms),
 		note: note(progress, teacher, now_ms),
 		facts: facts(progress),
 		needed: needed(progress, &open, now_ms),

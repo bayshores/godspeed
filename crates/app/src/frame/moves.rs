@@ -72,6 +72,7 @@ impl Frame {
 	/// What a page needs as it is reached: the keys for the frame, then a space's page its space,
 	/// Home its field's keys once Home is drawn, and the lesson its start, which Activity then lists.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
+		self.magnifier = crate::magnifier::UNMAGNIFIED;
 		self.field_waits = *place == Place::Home;
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {

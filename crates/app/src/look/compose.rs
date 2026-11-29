@@ -1,7 +1,10 @@
 //! What the frame hands Quiet's composition: the widths it composes for, the room a page is given
 //! and the parts of the frame it arranges.
 
-use gpui_kit::{AnyElement, Entity, Pixels, SharedString, Size, px};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, px};
 
 use crate::derive::studied::Studied;
 use crate::frame::Frame;
@@ -91,8 +94,16 @@ pub(crate) struct FrameParts {
 	pub(crate) activity_changed: Option<Moment>,
 	/// What the teacher did, for Activity's list, each row with the number its fade is kept by.
 	pub(crate) watched: Vec<(u64, ActivityRow)>,
+	/// Whether Activity's Follow switch is on.
+	pub(crate) follow: bool,
+	/// Saved Activity pane width when the learner resized it; `None` uses the look's default.
+	pub(crate) activity_width: Option<f32>,
 	/// The navigation is slid in over a narrow page.
 	pub(crate) nav_out: bool,
+	/// Current page magnifier zoom (`1.0` at rest).
+	pub(crate) magnifier_zoom: f32,
+	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
+	pub(crate) page_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 #[cfg(test)]

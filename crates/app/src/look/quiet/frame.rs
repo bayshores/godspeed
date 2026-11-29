@@ -4,14 +4,15 @@
 //! head's sidebar key slides it in over the page, which dims.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px};
 
 use super::lesson_head::lesson_head;
 use super::sidebar::{doing_dot, sidebar};
+use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
@@ -19,11 +20,11 @@ use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
 use crate::kit::{activity, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::derive::studied::Studied;
 use crate::look::compose::{FrameParts, Head, Width};
+use crate::magnifier;
 use crate::motion::{self, Travel, fill};
-use crate::pages::{Place, SpacePage};
 use crate::pages::activity::ActivityRoom;
+use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
 /// The head's room on its left for the window buttons, when the sidebar is hidden and the head is
@@ -49,7 +50,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let width = Width::of(viewport);
 	let (nav, inset, beside, over, dim) = {
 		let tokens = &cx.look().tokens;
-		(tokens.size.nav.at(width), tokens.space.inset.at(width), tokens.size.activity, tokens.size.nav_over, tokens.surface.dim)
+		(tokens.size.nav.at(width), tokens.space.inset.at(width), parts.activity_width.map(px).unwrap_or(tokens.size.activity), tokens.size.nav_over, tokens.surface.dim)
 	};
 	let room = ActivityRoom::of(page_without_activity(viewport, nav, inset), beside, inset);
 	let (moves, slide) = (cx.look().moves.activity, cx.look().moves.slide);
@@ -67,8 +68,23 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		[shade.into_any_element(), side.into_any_element()]
 	});
 	let head = head(&parts, width, nav.is_none(), window, cx);
-	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, room.hides(), window, cx);
-	let page = div().id(reg_fills("page", "fills the panel height")).size_full().child(parts.page).test_support().into_any_element();
+	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, parts.follow, room.hides(), window, cx);
+	let page_bounds = parts.page_bounds.clone();
+	let frame_pinch = parts.frame.clone();
+	let frame_scroll = parts.frame.clone();
+	let page = div()
+		.id(reg_fills("page", "fills the panel height"))
+		.size_full()
+		.on_prepaint(move |bounds, _, _| page_bounds.set(bounds))
+		.on_pinch(move |event: &PinchEvent, _, cx| {
+			frame_pinch.update(cx, |frame, cx| frame.pinch_page(event, cx));
+		})
+		.on_scroll(move |event: &ScrollEvent, _, cx| {
+			frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
+		})
+		.child(parts.page)
+		.test_support()
+		.into_any_element();
 	let (area, column) = match room {
 		ActivityRoom::TakesPage => (activity::takes_page(page, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
@@ -77,7 +93,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 				Some(changed) if open => moves.from + (1. - moves.from) * changed.at(moves.contents, moves.after, Travel::Tone, window, cx),
 				_ => 1.,
 			};
-			(page, (shown > 0.).then(|| docked_activity(content, shown, inset, contents, cx)))
+			(page, (shown > 0.).then(|| docked_activity(content, beside, shown, inset, contents, cx)))
 		}
 	};
 	let tokens = &cx.look().tokens;
@@ -96,9 +112,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 
 /// Activity docked at the right as a second panel, with the `shown` share of its width and of the
 /// inset at its right, its contents at their full width and clipped while it opens or closes.
-fn docked_activity(content: AnyElement, shown: f32, inset: Pixels, contents: f32, cx: &App) -> AnyElement {
+fn docked_activity(content: AnyElement, full: Pixels, shown: f32, inset: Pixels, contents: f32, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let full = tokens.size.activity;
 	let panel = div().id(reg("activity")).size_full().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(div().w(full).h_full().opacity(contents).child(content)).test_support();
 	div().flex_none().w((full + inset) * shown).h_full().pt(inset).pr(inset * shown).pb(inset).child(panel).into_any_element()
 }
@@ -121,6 +136,15 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 	};
 	let tokens = &cx.look().tokens;
 	let sidebar_key = narrow.then(|| keys::icon("head", "sidebar", IconName::PanelLeft, "Sidebar", cx).selected(parts.nav_out).covered(parts.nav_out).on_click(act(&parts.frame, window, |frame, cx| frame.slide_nav(true, cx))));
+	let zoom_key = (parts.magnifier_zoom > 1.).then(|| {
+		let label = magnifier::zoom_label(parts.magnifier_zoom);
+		Key::new(ctl("head", "zoom"), KeyKind::Flat)
+			.h(tokens.size.bar_key)
+			.px(tokens.space.key_side)
+			.tip("Back to 100%")
+			.child(Words::new(label, Role::Ui, tokens.text.two).named("head", "zoom"))
+			.on_click(act(&parts.frame, window, Frame::reset_magnifier))
+	});
 	let teacher = narrow.then(|| {
 		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
 		key.child(dot(doing_dot(&parts.doing, cx))).on_click(act(&parts.frame, window, Frame::toggle_activity))
@@ -135,6 +159,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 		.pr(px(8.))
 		.children(sidebar_key)
 		.child(h_flex().flex_1().min_w_0().child(content))
+		.children(zoom_key)
 		.children(teacher)
 		.test_support()
 		.into_any_element()

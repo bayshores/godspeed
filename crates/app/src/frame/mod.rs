@@ -8,13 +8,16 @@ mod keys;
 mod moves;
 mod pages;
 mod popups;
+pub(crate) mod window;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::{History, apply_system_reduce_motion};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, PinchEvent, Pixels, ScrollEvent, SharedString, Subscription, Task, Window, div, px};
 use gs_base::clock;
 use gs_base::events::EventKind;
 
@@ -28,6 +31,7 @@ use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
+use crate::magnifier::{self, Camera, Room};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
@@ -40,6 +44,9 @@ use crate::records::feed::Feed;
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
 use crate::trial::recorded::TITLE;
+#[cfg(all(test, target_os = "macos"))]
+use crate::view_state::ViewState;
+use crate::view_state::{ViewStateStore, progress_fold_key};
 
 pub(crate) struct Frame {
 	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
@@ -103,28 +110,48 @@ pub(crate) struct Frame {
 	/// The pages the teacher opens.
 	_opened: Task<()>,
 	_activation: Subscription,
+	/// Remembered window and view state in `<data>/view-state.json` (in-memory in hidden runs and tests).
+	view_state: ViewStateStore,
+	_bounds: Option<Subscription>,
+	_save_state: Task<()>,
+	/// Transient page magnifier camera (resets when leaving a page and on restart).
+	magnifier: Camera,
+	/// Window-space bounds of the page area from the latest prepaint, for pinch and scroll gestures.
+	page_bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Frame {
-	/// Opens on Home with the services' data.
-	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	/// Opens on Home with the services' data and `view_state`.
+	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), TITLE, cx));
 		let opened = bridge::on_event(&app.events, &[EventKind::AgentAction], cx, |frame: &mut Frame, event, cx| frame.opened(&event.payload, cx));
-		let mut frame = Frame::holding(Some(app), feed, Some(bar), window, cx);
+		let mut frame = Frame::holding(Some(app), feed, Some(bar), view_state, window, cx);
 		frame._opened = opened;
 		frame.tell(cx);
 		frame
 	}
 
+	/// Opens on Home with the services' data and an in-memory view state, for tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		Frame::launch(app, ViewStateStore::in_memory(), window, cx)
+	}
+
 	/// A frame that draws `data` and reads nothing.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let feed = cx.new(|_| Feed::fixed(data));
-		Frame::holding(None, feed, None, window, cx)
+		Frame::fixed_with_state(data, ViewStateStore::in_memory(), window, cx)
 	}
 
-	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	/// A frame that draws `data` backed by `view_state`, for persistence tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn fixed_with_state(data: Snapshot, view_state: ViewStateStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let feed = cx.new(|_| Feed::fixed(data));
+		Frame::holding(None, feed, None, view_state, window, cx)
+	}
+
+	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, view_state: ViewStateStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let _feed = Frame::watch(&feed, cx);
 		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
 		// turning it on in System Settings counts on return.
@@ -174,7 +201,13 @@ impl Frame {
 			_telling: Task::ready(()),
 			_opened: Task::ready(()),
 			_activation,
+			view_state,
+			_bounds: None,
+			_save_state: Task::ready(()),
+			magnifier: magnifier::UNMAGNIFIED,
+			page_bounds: Rc::new(Cell::new(Bounds::default())),
 		};
+		frame._bounds = frame.watch_window_state(window, cx);
 		frame.tick(cx);
 		frame
 	}
@@ -258,6 +291,82 @@ impl Frame {
 		self.nav_out = out;
 		cx.notify();
 	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn view_state(&self) -> &ViewState {
+		self.view_state.state()
+	}
+
+	/// Switches Activity's Follow on or off and saves it to the view-state file.
+	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
+		self.view_state.set_follow(on);
+		cx.notify();
+	}
+
+	/// Toggles one day group's fold on `space`'s Progress page and saves it to the view-state file.
+	pub(crate) fn toggle_progress_fold(&mut self, space: &str, group: &str, cx: &mut Context<Self>) {
+		let key = progress_fold_key(space, group);
+		let was_open = self.models.progress_group_open(group).or_else(|| self.view_state.state().fold(&key)).unwrap_or(true);
+		self.view_state.set_fold(key, !was_open);
+		self.changes.progress += 1;
+		cx.notify();
+	}
+
+	/// Zooms the page magnifier about the fingers on a trackpad pinch over the page area.
+	pub(crate) fn pinch_page(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
+		let bounds = self.page_bounds.get();
+		let room = Room { w: f32::from(bounds.size.width), h: f32::from(bounds.size.height) };
+		let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
+		let next = magnifier::pinch_at(self.magnifier, (1. + event.delta).max(0.01), at, room);
+		if next != self.magnifier {
+			self.magnifier = next;
+			cx.notify();
+		}
+	}
+
+	/// Handles `mod+scroll` zoom and magnified panning over the page area.
+	pub(crate) fn scroll_page(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+		let bounds = self.page_bounds.get();
+		let room = Room { w: f32::from(bounds.size.width), h: f32::from(bounds.size.height) };
+		let delta = event.delta.pixel_delta(px(20.));
+		if event.modifiers.secondary(cx) {
+			let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
+			let by = magnifier::scroll_zoom_factor(f32::from(delta.y));
+			let next = magnifier::pinch_at(self.magnifier, by, at, room);
+			if next != self.magnifier {
+				self.magnifier = next;
+				cx.notify();
+			}
+			cx.stop_propagation();
+			return;
+		}
+		if self.magnifier.zoom > 1.
+			&& let Some(next) = magnifier::pan_by(self.magnifier, -f32::from(delta.x), -f32::from(delta.y), room)
+		{
+			self.magnifier = next;
+			cx.stop_propagation();
+			cx.notify();
+		}
+	}
+
+	/// Resets the page magnifier back to 100%.
+	pub(crate) fn reset_magnifier(&mut self, cx: &mut Context<Self>) {
+		if self.magnifier != magnifier::UNMAGNIFIED {
+			self.magnifier = magnifier::UNMAGNIFIED;
+			cx.notify();
+		}
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn magnifier(&self) -> Camera {
+		self.magnifier
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_magnifier(&mut self, cam: Camera, cx: &mut Context<Self>) {
+		self.magnifier = cam;
+		cx.notify();
+	}
 }
 
 /// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its
@@ -291,7 +400,26 @@ impl Render for Frame {
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
-		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
+		let follow = self.view_state.state().follow;
+		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
+		let parts = FrameParts {
+			frame: frame.clone(),
+			place: self.place.shown().clone(),
+			spaces,
+			new_learner,
+			head,
+			page,
+			teacher,
+			doing,
+			activity,
+			activity_changed,
+			watched,
+			follow,
+			activity_width,
+			nav_out,
+			magnifier_zoom: self.magnifier.zoom,
+			page_bounds: self.page_bounds.clone(),
+		};
 		let (said, notices, shortcuts, search, ask) = (self.said_drawn(window, cx), self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))

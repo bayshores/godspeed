@@ -15,27 +15,28 @@ mod kit;
 mod layout_check;
 mod lesson_bar;
 mod look;
+mod magnifier;
 mod math;
 mod motion;
 mod pages;
-#[cfg(all(test, target_os = "macos"))]
-mod pinch;
 mod reading;
 mod records;
 mod route;
 mod self_test;
 mod start;
 mod trial;
+mod view_state;
 mod writing;
 
 use std::process::ExitCode;
 use std::time::Instant;
 
-use gpui_kit::{AppContext as _, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, WindowingRequest, px, size};
+use gpui_kit::{AppContext as _, QuitMode, TitlebarOptions, WindowOptions, WindowingRequest};
 
-use crate::frame::Frame;
+use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
 use crate::start::Mode;
+use crate::view_state::ViewStateStore;
 
 fn main() -> ExitCode {
 	// The measure run counts its first frame from here.
@@ -79,16 +80,23 @@ fn main() -> ExitCode {
 			let buttons = Some(look::quiet::traffic_lights());
 			#[cfg(not(target_os = "macos"))]
 			let buttons = None;
+			let (view_state, window_bounds) = if mode == Mode::Shown {
+				let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+				let bounds = frame_window::initial_bounds(store.state().window, cx);
+				(store, bounds)
+			} else {
+				(ViewStateStore::in_memory(), frame_window::default_bounds(cx))
+			};
 			let options = WindowOptions {
 				// The look draws its own top band, with the window buttons where it puts them.
 				titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
-				window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))),
-				window_min_size: Some(size(px(640.), px(480.))),
+				window_bounds: Some(window_bounds),
+				window_min_size: Some(frame_window::min_size()),
 				show: !hidden,
 				focus: !hidden,
 				..Default::default()
 			};
-			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::new(app, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
+			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
 		});
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.
