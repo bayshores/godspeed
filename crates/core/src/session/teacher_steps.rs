@@ -81,6 +81,10 @@ pub fn round_call(tool: &str, args: &Json, names: &dyn StepNames) -> Option<Roun
 		"remember" => "Remembering a note".to_owned(),
 		"forget" => "Forgetting a note".to_owned(),
 		"save_rule" => "Saving a teaching rule".to_owned(),
+		"ask_deadline_date" => match args["name"].as_str().map(text::trim).filter(|n| !n.is_empty()) {
+			Some(name) => format!("Asking for {name}'s date"),
+			None => "Asking for a date".to_owned(),
+		},
 		_ => return None,
 	};
 	Some(RoundCall::Step(TeacherStep { text: one_line(&words, LABEL_MAX), link: None }))
@@ -240,6 +244,7 @@ mod tests {
 		assert_eq!(words("write_vault_note", json!({ "space_id": "spc_1", "topic_id": "t", "title": "Title" })), "Saving “Title” to Obsidian");
 		assert_eq!(words("write_vault_note", json!({ "space_id": "spc_1", "topic_id": "t", "covered_by": "Mine.md" })), "Saving a note to Obsidian");
 		assert_eq!(words("remember", json!({ "text": "Likes Python" })), "Remembering a note");
+		assert_eq!(words("ask_deadline_date", json!({ "name": " Exam 3 " })), "Asking for Exam 3's date");
 		assert_eq!(words("forget", json!({ "note_id": "n" })), "Forgetting a note");
 		assert_eq!(words("save_rule", json!({ "rule": "Use Python." })), "Saving a teaching rule");
 	}

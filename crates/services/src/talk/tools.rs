@@ -89,9 +89,9 @@ mod tests {
 	#[test]
 	fn lists_every_tool_in_order() {
 		let names: Vec<&str> = tool_list().as_arr().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-		assert_eq!(names.len(), 24);
+		assert_eq!(names.len(), 25);
 		assert_eq!(names[..3], ["list_lessons", "read_lesson", "search_graph"]);
-		assert_eq!(names[19..], ["start_lesson", "open_page", "unlink_space_folder", "search_vault", "write_vault_note"]);
+		assert_eq!(names[19..], ["ask_deadline_date", "start_lesson", "open_page", "unlink_space_folder", "search_vault", "write_vault_note"]);
 	}
 
 	struct NoNames;

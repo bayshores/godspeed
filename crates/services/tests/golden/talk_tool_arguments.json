@@ -222,6 +222,14 @@
 		"refusal": "Input validation error: Invalid arguments for tool read_passage: passage_id: Invalid input: expected string, received number, file_id: Invalid input: expected string, received number, range: Invalid input: expected string, received number"
 	},
 	{
+		"name": "ask_deadline_date empty name",
+		"tool": "ask_deadline_date",
+		"arguments": {
+			"name": ""
+		},
+		"refusal": "Input validation error: Invalid arguments for tool ask_deadline_date: name: Too small: expected string to have >=1 characters"
+	},
+	{
 		"name": "start_lesson object topic",
 		"tool": "start_lesson",
 		"arguments": {

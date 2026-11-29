@@ -102,6 +102,7 @@ To add a row:
 | Chats list, with New chat | Ask | `ask-chats` | Ask, a chat beside the chats | learner | |
 | Follow: while the panel is shut, its slip at the page's foot saying what the teacher does and listing its steps (its own web searches, file reads and commands too), what it changed staying lit, and the teacher opening pages; while the panel is open Activity lists the steps, and on the Ask page the window stays and a change elsewhere waits as a Go to key | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Ask | `follow-start` | | learner | `open_page` |
 | Try asking | Ask | `talk-try` | Ask, a new chat | learner | |
+| Preparing for something dated with no deadline: the teacher asks for the date first, and a Skip key under its question starts the lesson without one | Ask | `talk-try` | Ask, a new chat | learner | `ask_deadline_date` |
 | Everything the teacher can do | Ask | `talk-all-ideas` | Ask, all ideas | learner | |
 | Activity and graph costs | Teacher's panel, Activity | `activity-list` | Teacher's Activity | learner | |
 | Saved rules | Settings, Teaching | `area-detail` | | learner | `save_rule` |

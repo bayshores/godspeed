@@ -47,14 +47,25 @@ fn opened(app: &App, label: &str) -> bool {
 	recent_agent_actions(app).iter().find(|a| a["label"].as_str() == Some(label)).unwrap()["open"] == Json::Bool(true)
 }
 
+/// What a started lesson's answer says, so the agent asks nothing from the page the learner left.
+const IN_WINDOW: &str = "The lesson is open in the godspeed window and the learner is in it now: end with one short line that asks nothing.";
+
 #[tokio::test]
 async fn what_the_learner_asks_for_in_the_chat_opens() {
 	let app = app();
 	call(&app, "create_space", json!({ "name": "Biology", "icon": "dna" })).await;
 	assert!(opened(&app, "Creating Biology"));
 	let lesson = started(&app, json!({ "topic": "Cells" })).await;
-	assert_eq!(lesson["note"].as_str(), Some("The lesson is in the godspeed window."), "{lesson:?}");
+	assert_eq!(lesson["note"].as_str(), Some(IN_WINDOW), "{lesson:?}");
 	assert!(opened(&app, "Starting Cells"));
+}
+
+#[tokio::test]
+async fn asking_for_a_date_changes_nothing() {
+	let app = app();
+	let answer = call(&app, "ask_deadline_date", json!({ "name": "Exam 3" })).await;
+	assert_eq!(answer, "The key is under your reply. Write your question and end your turn; start no lesson.");
+	assert!(recent_agent_actions(&app).is_empty() && app.stores.chats.list_chats().is_empty());
 }
 
 #[tokio::test]
@@ -66,12 +77,12 @@ async fn start_lesson_starts_or_continues_a_deadlines_study_or_homework() {
 
 	let study = started(&app, json!({ "deadline_id": exam })).await;
 	assert_eq!((study["status"].as_str(), study["title"].as_str()), (Some("started"), Some("Study for Midterm")));
-	assert_eq!(study["note"].as_str(), Some("The lesson is in the godspeed window."), "{study:?}");
+	assert_eq!(study["note"].as_str(), Some(IN_WINDOW), "{study:?}");
 	let messages = app.stores.chats.get_chat(study["lessonId"].str_or_empty()).unwrap()["messages"].items().to_vec();
 	assert!(messages.iter().any(|m| m["role"].as_str() == Some("user")), "the title went as the first message");
 	let again = started(&app, json!({ "deadline_id": exam, "space_id": space_id })).await;
 	assert_eq!((again["status"].as_str(), &again["lessonId"]), (Some("continued"), &study["lessonId"]));
-	assert_eq!(again["note"].as_str(), Some("The lesson is in the godspeed window. The learner continues where they left off."), "{again:?}");
+	assert_eq!(again["note"].as_str(), Some(format!("{IN_WINDOW} The learner continues where they left off.").as_str()), "{again:?}");
 
 	let work = started(&app, json!({ "deadline_id": homework, "homework": true })).await;
 	assert_eq!((work["status"].as_str(), work["title"].as_str()), (Some("started"), Some("Work on HW6")));
