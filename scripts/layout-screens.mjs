@@ -83,12 +83,8 @@ await fetch(base("{pathSpace}") + "/" + done.id, { method: "PUT", headers: { "co
 /** A task due yesterday in the other space, so the top bar asks about it on every page but Home. */
 const lateHomework = `const day = new Date(Date.now() - 86400000).toLocaleDateString("sv");
 await fetch("/api/spaces/{pathSpace}/deadlines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "homework", name: "Cover letter draft", date: day, fileIds: [] }) })${HTTP_OK};`;
-/** Takes that homework away again, so the screens after it are as before. */
-const dropLateHomework = `const { deadlines } = await fetch("/api/deadlines")${HTTP_OK}.then((r) => r.json());
-const late = deadlines.find((d) => d.name === "Cover letter draft");
-if (late) await fetch("/api/spaces/{pathSpace}/deadlines/" + late.id, { method: "DELETE" })${HTTP_OK};`;
 
-/** A space with nothing in it, made and opened. It stays, so its screen is the last before Onboarding. */
+/** A space with nothing in it, made and opened. It stays open, so its screens come near the end, until "Home with no space" closes every space. */
 const newSpace = `const made = await fetch("/api/spaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Backend development", description: "Become a backend developer" }) })${HTTP_OK}.then((r) => r.json());
 const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json());
 await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, activeSpace: made.space.id }) })${HTTP_OK};`;
@@ -126,10 +122,6 @@ const dropDeadlines = ["{deadline}", "{homeworkOpenDeadline}", "{homeworkFirstDe
 const gapSpace = `const made = await fetch("/api/spaces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Gap check", description: "A space with nothing coming up" }) })${HTTP_OK}.then((r) => r.json());
 const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString("sv");
 for (const [kind, name, n] of [["homework", "Problem set", -3], ["quiz", "Short quiz", -5]]) await fetch("/api/spaces/" + made.space.id + "/deadlines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, name, date: day(n), fileIds: [] }) })${HTTP_OK};`;
-/** Closes it, so the screens after it have no gap card. */
-const dropGapSpace = `const { spaces } = await fetch("/api/spaces")${HTTP_OK}.then((r) => r.json());
-const gapped = spaces.find((s) => s.name === "Gap check");
-if (gapped) await fetch("/api/spaces/" + gapped.id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ closed: true }) })${HTTP_OK};`;
 
 /** Three projects a week apart in the lab space, the newest 4 days ago, all ticked done: a fourth
  *  looks missing in 3 days, so Home's week and the Deadlines tab draw its outline. */
@@ -824,7 +816,7 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Home with no space", before: noOpenSpace, url: "/", ready: "[data-testid=today-add-space]", shows: "[data-testid=home-study-input]" },
 	{
 		name: "Onboarding",
-		before: `${dropGapSpace}; ${dropLateHomework}; const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json()); await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, onboarded: false }) })${HTTP_OK}`,
+		before: `const { settings } = await fetch("/api/settings")${HTTP_OK}.then((r) => r.json()); await fetch("/api/settings/general", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.general, onboarded: false }) })${HTTP_OK}`,
 		url: "/",
 		ready: "[data-testid=onboarding-intro]",
 	},

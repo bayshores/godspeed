@@ -15,7 +15,7 @@ import {
 	type SpacesProgress,
 } from "../../src/frontend/components/home-page/home-page-model.ts";
 
-const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null, read: false };
+const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null, noSpaceError: null, read: false };
 const payload = (tag: string) => ({ tag }) as unknown as ProgressPayload;
 
 describe("foldSpacesProgress", () => {
@@ -58,6 +58,14 @@ describe("foldSpacesProgress", () => {
 		const failed = foldSpacesProgress(first, ["a"], [{ spaceId: null, error: "offline" }]);
 		assert.ok(failed.noSpace === none);
 		assert.equal(failed.errors.size, 0, "a failed read of the lessons with no space marks no space");
+	});
+
+	it("keeps why the read of the lessons with no space failed, until a read of them succeeds", () => {
+		const failed = foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }]);
+		assert.equal(failed.noSpaceError, "offline");
+		assert.equal(failed.noSpace, null);
+		const back = foldSpacesProgress(failed, [], [{ spaceId: null, payload: payload("none1") }]);
+		assert.equal(back.noSpaceError, null);
 	});
 });
 

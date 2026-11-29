@@ -12,6 +12,8 @@ export interface SpacesProgress {
 	errors: ReadonlyMap<string, string>;
 	/** The lessons with no space, for the week line and Unfinished; null before the first read. */
 	noSpace: ProgressPayload | null;
+	/** Why the last read of the lessons with no space failed. */
+	noSpaceError: string | null;
 	/** A round of reads is back. */
 	read: boolean;
 }
@@ -31,7 +33,7 @@ export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly stri
 		if (read && "error" in read) errors.set(spaceId, read.error);
 	}
 	const none = reads.find((r) => r.spaceId === null);
-	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace, read: true };
+	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace, noSpaceError: none && "error" in none ? none.error : null, read: true };
 }
 
 /** A round is back and every space has either data or a failed read, so no

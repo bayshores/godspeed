@@ -14,7 +14,7 @@ import { foldSpacesProgress, type SpacesProgress, type ProgressRead } from "./ho
 
 /** `reload`: read every space again now (Try again). */
 export function useSpacesProgress(spaceIds: readonly string[]): SpacesProgress & { reload: () => void } {
-	const [state, setState] = useState<SpacesProgress>({ progress: new Map(), errors: new Map(), noSpace: null, read: false });
+	const [state, setState] = useState<SpacesProgress>({ progress: new Map(), errors: new Map(), noSpace: null, noSpaceError: null, read: false });
 	const key = spaceIds.join(",");
 	const request = useRef(0);
 

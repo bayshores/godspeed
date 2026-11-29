@@ -29,11 +29,12 @@ export function HomePage() {
 	const outlines = useMemo(() => gaps.filter((g): g is RhythmGap => isRhythmGap(g) && shownIds.includes(g.spaceId)), [gaps, shownIds]);
 	const spacesProgress = useSpacesProgress(shownIds);
 	const newFiles = useNewFiles(shown);
-	// The sections' words need each space's progress and new files, and with
-	// no space the lessons that have none, so they wait for them the first
-	// time and never change under the reader.
+	// The sections' words need each space's progress and new files, so they
+	// wait for them the first time and never change under the reader. With no
+	// space Home waits only for the lessons that have none, so a first space
+	// added on Home still gets its first wait.
 	const [progressReady, setProgressReady] = useState(false);
-	if (!progressReady && loaded && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
+	if (!progressReady && shown.length > 0 && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
 	const nowMs = useMinute();
 	const openInSpace = useOpenInSpace();
 	const [addingSpace, setAddingSpace] = useState(false);
@@ -65,7 +66,7 @@ export function HomePage() {
 	const onStudyTyped = useCallback(
 		(spaceId: string | null, title: string) => {
 			setActive(spaceId);
-			void start({ title, spaceId: spaceId ?? undefined });
+			void start({ title, spaceId });
 		},
 		[setActive, start],
 	);
@@ -82,7 +83,7 @@ export function HomePage() {
 		[setActive, studyDeadline, workOnHomework, continueStopped, deadlineProgress],
 	);
 
-	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && progressReady;
+	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && (shown.length === 0 ? spacesSettled([], spacesProgress) : progressReady);
 	const lists = useMemo(() => (deadlines && nowMs !== null ? homeLists(deadlines, doneToday, nowMs) : null), [deadlines, doneToday, nowMs]);
 
 	// Back from a lesson's Done for today (?lit=deadline:<id>): its card lights once.
@@ -121,6 +122,7 @@ export function HomePage() {
 				deadlineProgress={deadlineProgress}
 				spacesProgress={spacesProgress.progress}
 				noSpaceProgress={spacesProgress.noSpace}
+				noSpaceError={spacesProgress.noSpaceError}
 				progressErrors={spacesProgress.errors}
 				newFiles={newFiles.lines}
 				busyOn={lesson.busyOn}

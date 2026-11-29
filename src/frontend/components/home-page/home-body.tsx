@@ -30,8 +30,10 @@ interface HomeBodyProps {
 	outlines: readonly RhythmGap[];
 	deadlineProgress: ReadonlyMap<string, DeadlineProgress>;
 	spacesProgress: ReadonlyMap<string, ProgressPayload>;
-	/** The lessons with no space; their answers count in the week line. */
+	/** The lessons with no space; their answers count in the week line, and the unfinished ones show in Unfinished. */
 	noSpaceProgress: ProgressPayload | null;
+	/** Why the last read of the lessons with no space failed. */
+	noSpaceError: string | null;
 	/** Why a space's progress failed to load. */
 	progressErrors: ReadonlyMap<string, string>;
 	newFiles: ReadonlyMap<string, string>;
@@ -107,6 +109,8 @@ export function HomeBody(p: HomeBodyProps) {
 							None yet. A space holds one subject&apos;s files, deadlines and lessons.
 						</p>
 					</Pane>
+					{/* Where Unfinished would be, as a space's tile says it couldn't load in place of its line; an earlier read is kept and shown instead. */}
+					<ErrorLine error={p.noSpaceProgress === null && p.noSpaceError !== null ? "Couldn't load your lessons." : null} className="text-ui text-ans-wrong" />
 					<HomeNext unfinished={unfinished} topics={topics} busyOn={p.busyOn} onOpenSpace={p.onOpenSpace} onStudyTopic={p.onStudyTopic} />
 				</div>
 			) : (
