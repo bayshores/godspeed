@@ -95,6 +95,18 @@ const readChat = {
 	],
 };
 
+/** A chat that ends on the teacher's question for a date. */
+const reply = (id: string, content: object[], stopReason: string, timestamp: number) => ({ id, role: "assistant", content, api: "faux", provider: "faux", model: "faux", usage: {}, stopReason, timestamp });
+const askedChat = {
+	messages: [
+		{ id: "m1", role: "user", content: "Prepare me for the final", timestamp: 1 },
+		reply("m2", [{ type: "toolCall", id: "c1", name: "ask_deadline_date", arguments: { name: "Final" } }], "toolUse", 2),
+		{ id: "r1", role: "toolResult", toolCallId: "c1", toolName: "ask_deadline_date", content: [{ type: "text", text: "The key is under your reply." }], details: null, isError: false, timestamp: 3 },
+		reply("m3", [{ type: "text", text: "Which day and time is yours?" }], "stop", 4),
+	],
+	turnInFlight: false,
+};
+
 const realFetch = globalThis.fetch;
 beforeEach(() => {
 	sent = [];
@@ -107,6 +119,11 @@ beforeEach(() => {
 		if (url === "/api/agent-folder") return Response.json({ folder: "/home/ada/godspeed", short: "~/godspeed", exists: true, startCommands: {}, oldSetup: { plugin: false, codex: false }, agent: "claude", model: {} });
 		if (url === "/api/chats" && init?.method === "POST") return makeChat === "ok" ? Response.json({ id: "chat_new" }) : new Response("down", { status: 500 });
 		if (url === "/api/chats/chat_1" || url === "/api/chats/chat_2") return Response.json(readChat);
+		if (url === "/api/chats/chat_asked") {
+			// The server saves a sent line before it answers the send.
+			const said = (sent.find((r) => r.url === "/api/chat")?.body?.input as { text?: string } | undefined)?.text;
+			return Response.json(said ? { ...askedChat, messages: [...askedChat.messages, { id: "m4", role: "user", content: said, timestamp: 5 }] } : askedChat);
+		}
 		return Response.json({});
 	}) as typeof fetch;
 });
@@ -366,6 +383,30 @@ describe("a chat that was used", () => {
 		await show(chat({ chatId: "chat_1" }));
 		assert.match(document.body.textContent ?? "", /This chat couldn't be opened\./);
 		assert.equal(q("talk-writing"), null, "no box over a chat that is not shown");
+	});
+});
+
+describe("the teacher's question for a date", () => {
+	it("has a Skip key under it, at rest when the chat opens; the key sends its line and leaves", async () => {
+		await show(chat({ chatId: "chat_asked" }));
+		const key = q("talk-skip");
+		assert.equal(key?.textContent, "Skip, start the lesson");
+		assert.match(key!.closest('[data-testid="thread-teacher"]')?.textContent ?? "", /Which day and time is yours\?/);
+		assert.doesNotMatch(key!.className, /lh-fade/);
+		await click(key);
+		assert.deepEqual(
+			sent.filter((r) => r.method === "POST").map((r) => [r.url, (r.body?.input as { text?: string } | undefined)?.text]),
+			[["/api/chat", "Skip, start the lesson"]],
+		);
+		await act(() => new Promise((r) => setTimeout(r, 150)));
+		assert.deepEqual(all("user-message").map((el) => el.textContent), ["Prepare me for the final", "Skip, start the lesson"]);
+		assert.equal(q("talk-skip")?.textContent ?? null, null);
+	});
+
+	it("keeps the key dim and out of reach while the agent can't run", async () => {
+		health = SIGNED_OUT;
+		await show(chat({ chatId: "chat_asked" }), "/", events);
+		assert.ok(q("talk-skip")?.closest("[inert]"));
 	});
 });
 

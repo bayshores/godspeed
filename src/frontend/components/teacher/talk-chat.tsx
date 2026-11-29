@@ -5,7 +5,7 @@ import { useAgentModels } from "@/frontend/components/agent-folder/use-agent-mod
 import { LoadFailed } from "@/frontend/components/load-failed";
 import { AgentAtWork } from "@/frontend/components/lesson/agent-at-work";
 import { AskShownContext } from "@/frontend/components/lesson/approval-card";
-import { EASE_OUT, prefersReducedMotion, useArrivals } from "@/frontend/components/presence";
+import { EASE_OUT, prefersReducedMotion, useArrivals, useLastWhileClosing } from "@/frontend/components/presence";
 import type { AttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { restoreUnsent } from "@/frontend/components/lesson/chat-helpers";
 import { MessageAttachments } from "@/frontend/components/lesson/message-attachments";
@@ -25,7 +25,7 @@ import { ModelKey } from "./model-key";
 import { makeChat, NOT_SENT } from "./new-chat";
 import { SetupFoot, useAskable } from "./setup-foot";
 import { everything, startersFor, type IdeaGroup } from "./starter-model";
-import { readEarlier, talkError, talkLines } from "./talk-model";
+import { asksDate, readEarlier, SKIP_LINE, talkError, talkLines } from "./talk-model";
 import { useTeacher } from "./teacher-context";
 import { TeacherThread, type ThreadLine } from "./teacher-thread";
 import { TryAsking } from "./try-asking";
@@ -188,7 +188,6 @@ function Live({ chatId, read, first, onFirstSent, name, model, onModel }: RoomPr
 	// What the chat's first drawing holds stays at rest; a desk that opens later rises in.
 	const [drawn, setDrawn] = useState(false);
 	useEffect(() => setDrawn(true), []);
-	const lines = talk.map((line): ThreadLine => ({ key: line.key, who: line.who, text: line.text, writing: line.writing, under: line.files.length > 0 ? <MessageAttachments parts={line.files} /> : undefined }));
 	const steers = visibleQueuedSteers(session.steerQueue, session.nativeMessages);
 	const waiting = (busy || closing) && steers.length > 0 ? <QueuedSteersBody steers={steers} /> : null;
 
@@ -204,6 +203,14 @@ function Live({ chatId, read, first, onFirstSent, name, model, onModel }: RoomPr
 		onFirstSent();
 	}, [first, sendInputNow, onFirstSent]);
 	const sendLine = (line: string) => void go({ type: "text", text: line });
+	// The line that asks for a date holds the Skip key, once the reply and its desk are done.
+	const skip = useLastWhileClosing(!busy && !closing && asksDate(session.messages) ? (talk.at(-1)?.key ?? null) : null);
+	const off = useAskable() !== true;
+	const under = (line: (typeof talk)[number]) => {
+		if (skip.mounted && line.key === skip.shown) return <SkipKey fresh={drawn} leaving={skip.state === "closed"} off={off} onSkip={() => sendLine(SKIP_LINE)} />;
+		return line.files.length > 0 ? <MessageAttachments parts={line.files} /> : undefined;
+	};
+	const lines = talk.map((line): ThreadLine => ({ key: line.key, who: line.who, text: line.text, writing: line.writing, under: under(line) }));
 	const failure = session.error && !busy ? talkError(session.error.message) : null;
 	const retry = failure?.retry;
 	const error = failure && {
@@ -247,6 +254,20 @@ function Live({ chatId, read, first, onFirstSent, name, model, onModel }: RoomPr
 				foot={<WritingRow name={name} box={box} busy={busy} error={error} ideas={used ? groups : null} model={<ModelKeyFor models={models} model={model} onModel={onModel} />} onSend={() => takeBox(box, go)} onLine={sendLine} onStop={stopTurn} />}
 			/>
 		</AskShownContext.Provider>
+	);
+}
+
+/** Under the teacher's question for a date: the lesson starts without one. It fades in with a reply
+ *  that lands while the chat is shown (`fresh`). Leaving, it takes no room at once, so the glide to
+ *  the line just sent aims right, and it fades where it stood. */
+function SkipKey({ fresh, leaving, off, onSkip }: { fresh: boolean; leaving: boolean; off: boolean; onSkip: () => void }) {
+	const [arrived] = useState(fresh);
+	return (
+		<div inert={leaving || off} className={cn("flex transition-opacity duration-(--lh-dur) ease-(--lh-ease-out)", off && "opacity-45", leaving && "relative -mt-2 h-0")}>
+			<button type="button" data-testid="talk-skip" data-state={leaving ? "closed" : "open"} onClick={onSkip} className={cn("lh-btn", (arrived || leaving) && "lh-fade", leaving && "absolute top-2 left-0")}>
+				{SKIP_LINE}
+			</button>
+		</div>
 	);
 }
 

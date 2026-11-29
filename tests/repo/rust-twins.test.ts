@@ -20,6 +20,7 @@ import { MAX_LESSON_FILES } from "../../src/frontend/components/files/files-pick
 import { VAULT_WORDS } from "../../src/frontend/components/vault/vault-model.ts";
 import { TITLE_CUT } from "../../src/frontend/components/lesson/wait-model.ts";
 import { HELP_LINES } from "../../src/frontend/components/lesson/lesson-box-model.ts";
+import { DATE_TOOL, LESSON_TOOL, SKIP_LINE } from "../../src/frontend/components/teacher/talk-model.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
 const ts = (name: string) => read(`src/shared/core/${name}.ts`);
@@ -79,6 +80,16 @@ describe("what a permission question is about", () => {
 describe("a lesson title cut short", () => {
 	it("ends with the mark the lesson page looks for", () => {
 		assert.ok(rust("contracts/graph").includes(`format!("{}${TITLE_CUT}"`));
+	});
+});
+
+describe("the teacher's question for a date", () => {
+	it("is asked by a tool the Ask page has, which says what the Skip key sends", () => {
+		const tools = JSON.parse(read("crates/services/src/talk/tools.json")) as { name: string; description: string }[];
+		const said = `"${SKIP_LINE}"`;
+		assert.ok(tools.some((tool) => tool.name === LESSON_TOOL), LESSON_TOOL);
+		assert.ok(tools.find((tool) => tool.name === DATE_TOOL)?.description.includes(said), "tools.json");
+		assert.ok(read("crates/services/src/talk/prompt.rs").includes(said), "prompt.rs");
 	});
 });
 
