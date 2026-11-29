@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportE
 use crate::frame::{Frame, act, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
+use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -23,8 +24,8 @@ use crate::records::spaces::Space;
 /// The sidebar's top row, where the Mac's window buttons sit.
 const BUTTONS_ROW: f32 = 44.;
 const TEACHER_ROW: f32 = 44.;
-/// The app menu's rows, each leading to its own place.
-const MENU: [&str; 5] = ["Settings", "Search lessons", "Keyboard shortcuts", "Release notes", "Report a bug"];
+/// The app menu's rows, each with the place it leads to; none for one whose dialog is not built yet.
+const MENU: [(&str, Option<Place>); 5] = [("Settings", Some(Place::Settings)), ("Search lessons", None), ("Keyboard shortcuts", None), ("Release notes", None), ("Report a bug", None)];
 /// The rows under the sliding fill before the spaces: Home, Ask and the room between.
 const ROWS_BEFORE_SPACES: usize = 3;
 
@@ -46,7 +47,7 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 		.flex_none()
 		.justify_between()
 		.child(app_menu(&parts.frame, cx))
-		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).on_click(go_to(&parts.frame, Place::Outside("Search".into()), window)));
+		.child(keys::icon("nav", "search", IconName::Search, "Search", cx).tip(not_built::tip("Search lessons")));
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
@@ -79,7 +80,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let add = nav_row("add-space", false, cx)
 		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
 		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
-		.on_click(go_to(&parts.frame, Place::Outside("New space".into()), window));
+		.tip(not_built::tip("Add a space"));
 	let list = v_flex()
 		.child(place_row("home", "Home", IconName::House, Place::Home, cx))
 		.child(place_row("ask", "Ask", IconName::MessageCircle, Place::Ask, cx))
@@ -89,8 +90,8 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picked = match &parts.place {
 		Place::Home => Some(0),
 		Place::Ask => Some(1),
-		Place::Space { id, .. } => parts.spaces.iter().position(|space| &space.id == id).map(|at| ROWS_BEFORE_SPACES + at),
-		Place::Lesson(_) | Place::Outside(_) => None,
+		Place::Space { id, .. } | Place::Plugin { space: id, .. } | Place::Mock { space: id, .. } => parts.spaces.iter().position(|space| &space.id == id).map(|at| ROWS_BEFORE_SPACES + at),
+		_ => None,
 	};
 	let tone = cx.look().tokens.surface.nav_selected;
 	fill::sliding("nav", list, picked, tone, window, cx)
@@ -157,13 +158,17 @@ fn app_menu(frame: &Entity<Frame>, cx: &App) -> AnyElement {
 		.p(px(4.))
 		.content(move |_, _, cx| {
 			let popover = cx.entity();
-			let rows = MENU.map(|name| {
+			let rows = MENU.map(|(name, place)| {
 				let (frame, popover) = (frame.clone(), popover.clone());
 				let thing = name.to_lowercase().replace(' ', "-");
 				let tokens = &cx.look().tokens;
-				Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing)).on_click(move |_, window, cx| {
+				let row = Key::new(ctl("menu", &thing), KeyKind::Flat).h(tokens.size.nav_row).px(px(8.)).child(Words::new(name, Role::Ui, tokens.text.one).named("menu", &thing));
+				let row = if place.is_none() { row.tip(not_built::tip(name)) } else { row };
+				row.on_click(move |_, window, cx| {
 					popover.update(cx, |menu, cx| menu.dismiss(window, cx));
-					frame.update(cx, |frame, cx| frame.go(Place::Outside(name.into()), cx));
+					if let Some(place) = place.clone() {
+						frame.update(cx, |frame, cx| frame.go(place, cx));
+					}
 				})
 			});
 			v_flex().children(rows)

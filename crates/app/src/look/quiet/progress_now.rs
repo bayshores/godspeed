@@ -112,7 +112,7 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		let words = Words::new(deadline.words.title.clone(), Role::Display, ink).clamped(2);
 		if named { words.named(PAGE, "now-title") } else { words }
 	};
-	let deadline_page = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let deadline_page = Place::Deadline(deadline.id.clone());
 	let title = div().id(ctl(PAGE, &format!("now-open-{}", deadline.id))).cursor_pointer().hover(|style| style.underline()).child(striking(name(true), name(false), strike)).on_click(go_to(&model.frame, deadline_page, window)).test_support();
 	let left_color = match deadline.tone {
 		Tone::Ahead => tokens.spaces[color_index].fill,
@@ -134,7 +134,9 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	};
 	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
 	let keys = deadline_keys(model, deadline, window, cx);
-	v_flex().child(title_row(title.into_any_element(), Some(beside))).child(line(deadline.words.line.clone(), cx)).children(how_far).child(keys.pt(px(24.))).into_any_element()
+	// A tick whose save failed is taken back, and the line under the keys says so.
+	let failed = model.ticks.failure().map(|words| div().pt(px(12.)).child(Words::new(words.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "now-save-failed")));
+	v_flex().child(title_row(title.into_any_element(), Some(beside))).child(line(deadline.words.line.clone(), cx)).children(how_far).child(keys.pt(px(24.))).children(failed).into_any_element()
 }
 
 /// "Next" at the left when another deadline follows; "Mark done" and the main key at the right;
@@ -202,7 +204,7 @@ pub(super) fn ask_path(model: &ProgressModel, asked: &'static str, thing: &str, 
 	keys::quiet(PAGE, thing, ask_words(asked, &model.teacher), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asked.into(), cx)))
 }
 
-/// "Study", the main key: the trial's one recorded lesson.
+/// "Study", the main key: the scripted teacher's one recorded lesson.
 fn study(model: &ProgressModel, window: &Window, cx: &App) -> Key {
 	keys::main(PAGE, "now-main", "Study", cx).on_click(go_to(&model.frame, model.lesson(), window))
 }

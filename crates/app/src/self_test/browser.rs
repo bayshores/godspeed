@@ -97,7 +97,7 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 	let answered = started.elapsed();
 	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
 	cx.background_executor().timer(WATCH).await;
-	let errors = cx.update(|cx| session.read(cx).trouble().0.to_vec());
+	let errors = cx.update(|cx| session.read(cx).errors().to_vec());
 	cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_demo(false, cx)));
 	let closed = started.elapsed();
 	cx.background_executor().timer(WATCH).await;

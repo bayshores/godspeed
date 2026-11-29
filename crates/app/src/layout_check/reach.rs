@@ -1,5 +1,5 @@
-//! Getting around, clicked as a learner would: rule 7, every place of the trial reached from a
-//! control on screen, with the sidebar docked and with it slid in over a narrow page; the narrow
+//! Getting around, clicked as a learner would: rule 7, every place reached from a control on
+//! screen, with the sidebar docked and with it slid in over a narrow page; the narrow
 //! sidebar and its dim; and Activity, which only the learner's keys open and close.
 
 use std::time::Duration;
@@ -25,13 +25,14 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
 		(vec![ctl("head", "tab-graph")], space("spc_span", SpacePage::Graph)),
 		(vec![ctl("head", "tab-progress")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "edit-space")], Place::Outside("Edit space".into())),
-		(vec![ctl("nav", "add-space")], Place::Outside("New space".into())),
-		(vec![ctl("nav", "search")], Place::Outside("Search".into())),
+		// A key whose dialog is not built yet leaves the window where it is.
+		(vec![ctl("head", "edit-space")], space("spc_span", SpacePage::Progress)),
+		(vec![ctl("nav", "add-space")], space("spc_span", SpacePage::Progress)),
+		(vec![ctl("nav", "search")], space("spc_span", SpacePage::Progress)),
 		(vec![ctl("nav", "home"), ctl("home", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
 	];
-	for (thing, name) in [("settings", "Settings"), ("search-lessons", "Search lessons"), ("keyboard-shortcuts", "Keyboard shortcuts"), ("release-notes", "Release notes"), ("report-a-bug", "Report a bug")] {
-		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], Place::Outside(name.into())));
+	for (thing, place) in [("settings", Place::Settings), ("search-lessons", Place::Home), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
+		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], place));
 	}
 	steps
 }
@@ -66,6 +67,14 @@ fn slide_key() -> ElementId {
 	ctl("head", "sidebar")
 }
 
+/// Slides the narrow sidebar in where it is not out already: a row that moves the window slides it
+/// away, and one that leaves the window where it is leaves it out.
+fn slide_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	if !nav_shown(cx, window) {
+		click_and_settle(cx, window, slide_key());
+	}
+}
+
 /// Walks every step in a window `width` wide. Where the sidebar is hidden, its key slides it in
 /// before each of its rows is clicked.
 fn walk(width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
@@ -73,7 +82,7 @@ fn walk(width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
 	for (clicks, place) in steps() {
 		for control in &clicks {
 			if narrow && is_navigations(control) {
-				click_and_settle(&mut cx, window, slide_key());
+				slide_in(&mut cx, window);
 			}
 			scroll_to(&mut cx, window, control);
 			click_and_settle(&mut cx, window, control.clone());
@@ -81,6 +90,24 @@ fn walk(width: f32, narrow: bool) -> (HeadlessAppContext, AnyWindowHandle) {
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), place, "after clicking {clicks:?} in a window {width} wide");
 	}
 	(cx, window)
+}
+
+/// ⌘[ goes back through the places visited, past one whose space is gone, and ⌘] forward again,
+/// also from a page where no field holds the keys.
+#[test]
+fn back_and_forward_keys_walk_the_places_visited() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	cx.update(crate::frame::bind_keys);
+	let space = |id: &str| Place::Space { id: id.into(), page: SpacePage::Progress };
+	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
+	// A space closed since its page was visited.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space("spc_closed"), cx)));
+	click_and_settle(&mut cx, window, ctl("nav", "ask"));
+	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", Place::Ask)] {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
+	}
 }
 
 #[test]
@@ -121,10 +148,11 @@ fn activity_stays_open_until_the_learner_closes_it() {
 		let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
 		click_and_settle(&mut cx, window, teacher_key(width));
 		assert!(open(&mut cx), "the teacher's key did not open Activity at {width}");
-		// Where the sidebar is not docked beside an open Activity, its key slides it in.
-		let mut others = if width >= 800. { Vec::new() } else { vec![slide_key()] };
-		others.extend([ctl("nav", "ask"), ctl("trial", "sample:new-learner"), ctl("trial", "sample:your-data")]);
-		for control in others {
+		for control in [ctl("nav", "ask"), ctl("nav", "home")] {
+			// Where the sidebar is not docked beside an open Activity, its key slides it in.
+			if width < 800. {
+				slide_in(&mut cx, window);
+			}
 			click_and_settle(&mut cx, window, control);
 		}
 		assert!(open(&mut cx), "Activity closed by itself at {width}");

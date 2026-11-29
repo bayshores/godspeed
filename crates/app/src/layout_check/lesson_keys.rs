@@ -1,5 +1,5 @@
 //! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, plays
-//! the scripted teacher, or leads out of the trial to "Not part of this trial".
+//! the scripted teacher, leads to the page it names, or leaves the lesson where it is.
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, point, px, size};
@@ -92,7 +92,7 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "more");
-	assert_eq!(lesson.place(), Place::Outside("Lesson menu".into()));
+	assert!(matches!(lesson.place(), Place::Lesson(_)), "the lesson's menu is not built yet, so More leaves the lesson open");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "find");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();
@@ -297,8 +297,8 @@ impl Opened {
 }
 
 #[test]
-fn a_source_mark_leads_to_the_files_page_outside_the_trial() {
-	let source = Place::Outside("Week 6 slides.pdf, p. 12".into());
+fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
+	let source = Place::Space { id: SPACE.into(), page: SpacePage::Files };
 	let mut lesson = Opened::at(WIDE);
 	assert_eq!(lesson.open_source(), source, "the mark of the step made whole did not open its file's page");
 	// A typed topic's first step is written piece by piece.

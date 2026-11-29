@@ -30,7 +30,7 @@ pub(crate) fn status_segments(progress: &SpaceProgress) -> Vec<(TopicStatus, u32
 
 /// "2 new files since Monday": the files a scan of the linked folder found lately (`found`, when
 /// each was added), counted from the day the first of them came; none when there are none. The
-/// trial keeps no record of the Files page being seen, so each counts until it is old.
+/// app keeps no record yet of the Files page being seen, so each counts until it is old.
 pub(crate) fn new_files_line(found: &[String], now_ms: i64) -> Option<String> {
 	let fresh: Vec<&String> = found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms)).collect();
 	let first = parse_date(fresh.iter().min()?)?;

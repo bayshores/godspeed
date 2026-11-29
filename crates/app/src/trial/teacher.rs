@@ -1,4 +1,4 @@
-//! The trial's scripted teacher: no agent runs, and what it does is a fixed timeline. A key that
+//! The scripted teacher: no agent runs, and what it does is a fixed timeline. A key that
 //! asks the teacher something while the learner stays and watches plays `watch` in Activity; a
 //! lesson's turn plays `turn` on the lesson page. The words of its search and of its request to
 //! search are the server's own.

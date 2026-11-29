@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, Hsla, Pixels, Rad
 use super::progress::PAGE;
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::not_built;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -96,7 +97,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -
 	let tokens = &cx.look().tokens;
 	let thing = format!("lesson-{}", row.chat_id);
 	let title = Words::new(row.title.clone(), Role::Body, tokens.text.one).named(PAGE, &thing).cut();
-	let more = keys::own_press(keys::icon(PAGE, &format!("more-{}", row.chat_id), IconName::Ellipsis, "More", cx).size(px(ICON_KEY)).on_click(go_to(&model.frame, Place::Outside("More".into()), window)));
+	let more = keys::own_press(keys::icon(PAGE, &format!("more-{}", row.chat_id), IconName::Ellipsis, "More", cx).size(px(ICON_KEY)).tip(not_built::tip("The lesson's menu")));
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
 		.w_full()
 		.h(px(ROW))
@@ -113,7 +114,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -
 		None => key,
 	};
 	if row.unfinished {
-		return key.on_click(go_to(&model.frame, model.lesson(), window)).into_any_element();
+		return key.on_click(go_to(&model.frame, Place::SavedLesson(row.chat_id.clone()), window)).into_any_element();
 	}
 	let (page, id) = (model.page.clone(), row.chat_id.clone());
 	key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_lesson(id.clone(), cx))).into_any_element()
@@ -178,8 +179,8 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 	let questions = detail.questions.iter().enumerate().map(|(at, (outcome, question))| question_row(at, *outcome, question, cx));
 	let keys = h_flex()
 		.gap(px(4.))
-		.child(keys::plain(PAGE, "detail-open", "Open lesson", cx).on_click(go_to(&model.frame, model.lesson(), window)))
-		.child(keys::icon(PAGE, "detail-more", IconName::Ellipsis, "More", cx).size(tokens.size.key).on_click(go_to(&model.frame, Place::Outside("More".into()), window)));
+		.child(keys::plain(PAGE, "detail-open", "Open lesson", cx).on_click(go_to(&model.frame, Place::SavedLesson(detail.chat_id.clone()), window)))
+		.child(keys::icon(PAGE, "detail-more", IconName::Ellipsis, "More", cx).size(tokens.size.key).tip(not_built::tip("The lesson's menu")));
 	let body = v_flex()
 		.w_full()
 		.gap(px(12.))

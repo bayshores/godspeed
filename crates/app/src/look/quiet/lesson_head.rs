@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px, re
 use crate::frame::{Frame, go_to};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
+use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
 use crate::lesson_bar::LessonBar;
@@ -45,7 +46,7 @@ pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Opti
 		let lesson = lesson.clone();
 		keys::icon("head", "find", IconName::Search, "Find", cx).selected(finding.is_some()).on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
-	let more = keys::icon("head", "more", IconName::Ellipsis, "More", cx).on_click(go_to(frame, Place::Outside("Lesson menu".into()), window));
+	let more = keys::icon("head", "more", IconName::Ellipsis, "More", cx).tip(not_built::tip("The lesson's menu"));
 	h_flex().flex_1().min_w_0().gap(px(4.)).children(place).child(middle).child(div().flex_1()).children(plugins).child(find).child(more).into_any_element()
 }
 

@@ -1,4 +1,4 @@
-//! The lesson's plugins and its demo, from the open sample's services: the installed plugins that
+//! The lesson's plugins and its demo, from the services: the installed plugins that
 //! show in lessons, whose words the lesson's head draws, and the lesson's demo, which the
 //! self-test opens. Each opens its page in a browser window of its own; a second open closes it.
 
@@ -103,15 +103,6 @@ impl LessonBar {
 		Some(session)
 	}
 
-	/// Closes the plugin's and the demo's windows, before another sample's bar takes this one's place.
-	pub(crate) fn close_windows(&mut self, cx: &mut Context<Self>) {
-		if let Some(at) = self.open_plugin() {
-			self.toggle_plugin(at, false, cx);
-		}
-		if self.demo.is_some() {
-			self.toggle_demo(false, cx);
-		}
-	}
 
 	/// Hears the window showing `page` closed by its own close button, and then `forget`s it.
 	fn when_closed(page: &Entity<PageWindow>, forget: fn(&mut Self), cx: &mut Context<Self>) -> Subscription {

@@ -1,0 +1,213 @@
+//! How godspeed-app starts: on the data folder the server would use (`LH_DATA_DIR`, else `data`
+//! in the working folder), in a window the learner sees, or hidden for the self-test or the
+//! measure run. It sets no agent working, as its teacher is scripted. Until the app takes over
+//! from today's, it refuses a data folder or a godspeed folder that is, holds or lies inside the
+//! owner's own, under `$HOME` or under the account's own home folder, so a made-up `HOME` cannot
+//! hide the real folders.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gs_base::config::Paths;
+use gs_base::{clock, data_lock, tasks};
+
+pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
+
+/// How the app runs: in a window the learner sees, or hidden for the self-test or the measure run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+	Shown,
+	SelfTest,
+	Measure,
+}
+
+/// How the command line asks the app to run.
+pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
+	let mut mode = Mode::Shown;
+	for arg in args {
+		mode = match (arg.as_str(), mode) {
+			("--self-test", Mode::Shown) => Mode::SelfTest,
+			("--measure", Mode::Shown) => Mode::Measure,
+			_ => return Err(USAGE.to_owned()),
+		};
+	}
+	Ok(mode)
+}
+
+/// The services on the data folder, with the folder's lock, held for the whole run where the
+/// folder can be locked.
+pub(crate) struct Started {
+	pub(crate) app: Arc<gs_services::App>,
+	_lock: Option<File>,
+}
+
+/// The services' start on the data folder, once the guard has let it through.
+pub(crate) async fn start() -> Result<Started, String> {
+	tasks::set_runtime();
+	clock::init_from_env()?;
+	let mut homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().collect();
+	homes.extend(account_home()?);
+	let paths = Paths::from_env();
+	guard(&paths.data, "its data folder", &homes)?;
+	let lock = match data_lock::lock(&paths).await {
+		Ok(Some(lock)) => Some(lock),
+		Ok(None) => {
+			eprintln!("[start] {} cannot be locked, so it is open without its lock", paths.data.display());
+			None
+		}
+		Err(data_lock::HeldElsewhere) => return Err(format!("another godspeed is using {}", paths.data.display())),
+	};
+	gs_services::app::old_talk::back_up_talk(&paths);
+	let app = gs_services::App::new(paths, None);
+	let folder = gs_services::app::agent_folder::agent_folder_view(&app)["folder"].str_or_empty().to_owned();
+	guard(Path::new(&folder), "its godspeed folder", &homes)?;
+	// Of the server's own start, only the upgrade of old data runs here. Its other steps set the
+	// teacher's agent working (the mocks waiting on it, its health check, the lessons' catch-up),
+	// and an agent started on a copy of the data can reach the real godspeed's tool server; the
+	// deadline reminders and the menu bar countdown go through the desktop shell.
+	let upgraded = gs_services::spaces::upgrade_old_preps(&app);
+	if upgraded > 0 {
+		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
+	}
+	Ok(Started { app, _lock: lock })
+}
+
+/// The home folder the account itself names, whatever `HOME` says.
+#[cfg(unix)]
+fn account_home() -> Result<Option<PathBuf>, String> {
+	let user = nix::unistd::User::from_uid(nix::unistd::getuid()).map_err(|err| format!("cannot read this account's home folder: {err}"))?;
+	user.map(|user| Some(user.dir)).ok_or_else(|| "this account has no home folder".to_owned())
+}
+
+/// Only `HOME` is guarded where no account names its home folder this way.
+#[cfg(not(unix))]
+fn account_home() -> Result<Option<PathBuf>, String> {
+	Ok(None)
+}
+
+/// Err when `folder` (the app's `what`) is, holds or lies inside
+/// `<home>/Library/Application Support/godspeed` or `<home>/godspeed` of any of `homes`. Paths are
+/// compared part by part after following links as far as they exist, so a name that only begins
+/// with the same letters passes.
+fn guard(folder: &Path, what: &str, homes: &[PathBuf]) -> Result<(), String> {
+	if homes.is_empty() {
+		return Err("there is no home folder to guard: HOME is not set".to_owned());
+	}
+	let folder = whole_where_it_exists(folder);
+	for real in homes.iter().flat_map(|home| [home.join("Library/Application Support/godspeed"), home.join("godspeed")]) {
+		let real = whole_where_it_exists(&real);
+		if folder.starts_with(&real) || real.starts_with(&folder) {
+			return Err(format!("godspeed-app will not open {}, {what}: it is, holds or lies in the owner's {}. Until it takes over from today's app, it runs on a copy (LH_DATA_DIR) with a HOME of its own.", folder.display(), real.display()));
+		}
+	}
+	Ok(())
+}
+
+/// `path` with its links followed as far as it exists, and the rest as written: a folder that is
+/// not there yet is still compared by where it would be.
+fn whole_where_it_exists(path: &Path) -> PathBuf {
+	let mut missing = Vec::new();
+	let mut at = path;
+	loop {
+		if let Ok(whole) = std::fs::canonicalize(at) {
+			return missing.iter().rev().fold(whole, |whole, part| whole.join(part));
+		}
+		let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else { return path.to_path_buf() };
+		missing.push(name);
+		at = parent;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::fs;
+
+	use gs_base::ids;
+
+	use super::*;
+
+	/// A made-up home folder under the temp folder, removed when the test ends.
+	struct FakeHome(PathBuf);
+
+	impl Drop for FakeHome {
+		fn drop(&mut self) {
+			let _ = fs::remove_dir_all(&self.0);
+		}
+	}
+
+	fn fake_home() -> FakeHome {
+		let home = FakeHome(std::env::temp_dir().join(format!("gs-start-{}", ids::uuid())));
+		fs::create_dir_all(home.0.join("Library/Application Support/godspeed")).unwrap();
+		fs::create_dir_all(home.0.join("godspeed")).unwrap();
+		home
+	}
+
+	fn refused(folder: &Path, homes: &[PathBuf]) -> bool {
+		guard(folder, "its data folder", homes).is_err()
+	}
+
+	#[test]
+	fn a_folder_beside_the_real_one_with_the_same_first_letters_is_let_through() {
+		let home = fake_home();
+		let beside = home.0.join("Library/Application Support/godspeed-gpui-trial");
+		fs::create_dir_all(&beside).unwrap();
+		assert!(!refused(&beside, std::slice::from_ref(&home.0)));
+		assert!(!refused(&home.0.join("copy/godspeed"), std::slice::from_ref(&home.0)), "a copy named godspeed elsewhere, not there yet");
+	}
+
+	#[test]
+	fn the_real_folders_and_a_folder_inside_or_around_them_are_refused() {
+		let home = fake_home();
+		let homes = std::slice::from_ref(&home.0);
+		assert!(refused(&home.0.join("Library/Application Support/godspeed"), homes), "the data folder itself");
+		assert!(refused(&home.0.join("godspeed/trial"), homes), "a folder inside ~/godspeed, not there yet");
+		assert!(refused(&home.0.join("Library"), homes), "a folder that holds the data folder");
+		assert!(guard(&home.0.join("godspeed"), "its godspeed folder", homes).is_err_and(|why| why.contains("its godspeed folder")), "the godspeed folder, named");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_link_into_a_real_folder_is_refused() {
+		let home = fake_home();
+		let link = home.0.join("link");
+		std::os::unix::fs::symlink(home.0.join("godspeed"), &link).unwrap();
+		assert!(refused(&link.join("data"), std::slice::from_ref(&home.0)));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_real_folder_that_is_not_there_yet_is_found_through_a_link_in_the_home_path() {
+		let home = fake_home();
+		fs::remove_dir_all(home.0.join("Library/Application Support/godspeed")).unwrap();
+		let linked = FakeHome(std::env::temp_dir().join(format!("gs-start-link-{}", ids::uuid())));
+		std::os::unix::fs::symlink(&home.0, &linked.0).unwrap();
+		assert!(refused(&home.0.join("Library"), std::slice::from_ref(&linked.0)), "a folder that holds where the data folder would be");
+	}
+
+	#[test]
+	fn a_made_up_home_does_not_hide_the_real_folders_of_the_other() {
+		let (made_up, real) = (fake_home(), fake_home());
+		let folder = real.0.join("godspeed/data");
+		assert!(!refused(&folder, std::slice::from_ref(&made_up.0)), "the made-up home alone lets it through");
+		assert!(refused(&folder, &[made_up.0.clone(), real.0.clone()]), "the account's home refuses it");
+		assert!(refused(&folder, &[]), "no home at all is refused");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_account_names_a_home_folder() {
+		assert!(account_home().is_ok_and(|home| home.is_some_and(|home| home.is_absolute())));
+	}
+
+	#[test]
+	fn the_command_line_may_ask_for_the_self_test_or_the_measure_run() {
+		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
+		assert_eq!(parse(&[]), Ok(Mode::Shown));
+		assert_eq!(parse(&["--self-test"]), Ok(Mode::SelfTest));
+		assert_eq!(parse(&["--measure"]), Ok(Mode::Measure));
+		for refused in [&["--self-test", "--measure"][..], &["--trial", "/t"], &["--other"]] {
+			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
+		}
+	}
+}

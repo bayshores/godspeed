@@ -1,0 +1,256 @@
+//! The window's root: the look's frame around the page of the place you are at. The frame holds
+//! the data folder's feed, where the window is and has been, the lesson page and the time the
+//! pages count from. `moves` takes the window between places, `pages` builds each place's page and
+//! head, and `activity` keeps what Activity lists.
+
+mod activity;
+mod moves;
+mod pages;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::base::{History, apply_system_reduce_motion};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, SharedString, Subscription, Task, Window, div};
+use gs_base::clock;
+use gs_base::events::EventKind;
+
+pub(crate) use self::moves::bind_keys;
+use self::moves::{Back, Forward};
+use self::pages::{Changes, Models};
+use crate::bridge;
+use crate::derive::time_left::next_wake;
+use crate::lesson_bar::LessonBar;
+use crate::look::compose::FrameParts;
+use crate::look::quiet;
+use crate::motion::moment::Moment;
+use crate::motion::swap::Swap;
+use crate::pages::Place;
+use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::home::{HomePage, focus_field};
+use crate::pages::lesson::LessonPage;
+use crate::pages::progress::ProgressPage;
+use crate::records::feed::Feed;
+#[cfg(test)]
+use crate::records::feed::Snapshot;
+use crate::records::spaces::Space;
+use crate::trial::recorded::TITLE;
+
+pub(crate) struct Frame {
+	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
+	app: Option<Arc<gs_services::App>>,
+	feed: Entity<Feed>,
+	/// Where the learner is, with the page change while the page left fades out and the new one
+	/// comes in.
+	place: Swap<Place>,
+	/// The places visited, for Back and Forward.
+	history: History<Place>,
+	/// The time the pages count from, moved on by the clock whenever some words on screen change.
+	now: i64,
+	activity: ActivityState,
+	/// When Activity last opened or closed, for its move; none if it never has.
+	activity_changed: Option<Moment>,
+	/// The navigation is slid in over a narrow page.
+	nav_out: bool,
+	/// What the scripted teacher did since the last stay-and-watch key or lesson turn, as Activity
+	/// lists it, each row with the number it was added as, which its fade is kept by.
+	watched: Vec<(u64, ActivityRow)>,
+	/// How many rows Activity has been given.
+	rows_added: u64,
+	/// The space whose page was open last.
+	last_space: Option<SharedString>,
+	/// The window the frame fills, which Home's field is focused in.
+	window: AnyWindowHandle,
+	/// Takes the keys on a page with no field of its own, so Back and Forward reach the frame there.
+	focus: FocusHandle,
+	/// The pages' models, kept between frames, and how many times the feed and each page have
+	/// changed, which a kept model is checked against.
+	models: Models,
+	changes: Changes,
+	home: Entity<HomePage>,
+	progress: Entity<ProgressPage>,
+	lesson: Entity<LessonPage>,
+	/// The lesson's plugins and demo, from the services; none in a fixed frame.
+	bar: Option<Entity<LessonBar>>,
+	_feed: Subscription,
+	_pages: [Subscription; 2],
+	_clock: Task<()>,
+	_watching: Task<()>,
+	/// The window's place as last told to the services, each telling after the one before.
+	_telling: Task<()>,
+	/// The pages the teacher opens.
+	_opened: Task<()>,
+	_activation: Subscription,
+}
+
+impl Frame {
+	/// Opens on Home with the services' data.
+	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		let bar = cx.new(|cx| LessonBar::new(app.clone(), TITLE, cx));
+		let opened = bridge::on_event(&app.events, &[EventKind::AgentAction], cx, |frame: &mut Frame, event, cx| frame.opened(&event.payload, cx));
+		let mut frame = Frame::holding(Some(app), feed, Some(bar), window, cx);
+		frame._opened = opened;
+		frame.tell(cx);
+		frame
+	}
+
+	/// A frame that draws `data` and reads nothing.
+	#[cfg(test)]
+	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let feed = cx.new(|_| Feed::fixed(data));
+		Frame::holding(None, feed, None, window, cx)
+	}
+
+	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let _feed = Frame::watch(&feed, cx);
+		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
+		// turning it on in System Settings counts on return.
+		let _activation = cx.observe_window_activation(window, |_, _, cx| {
+			apply_system_reduce_motion(cx);
+			cx.notify();
+		});
+		let this = cx.weak_entity();
+		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
+		let progress = cx.new(|_| ProgressPage::new(this.clone()));
+		let lesson = cx.new(|cx| LessonPage::new(this, window, cx));
+		let _pages = [cx.observe(&home, |frame, _, _| frame.changes.home += 1), cx.observe(&progress, |frame, _, _| frame.changes.progress += 1)];
+		let mut history = History::new();
+		history.push(Place::Home);
+		let mut frame = Frame {
+			app,
+			feed,
+			place: Swap::new(Place::Home),
+			history,
+			now: clock::now_ms(),
+			activity: ActivityState::default(),
+			activity_changed: None,
+			nav_out: false,
+			watched: Vec::new(),
+			rows_added: 0,
+			last_space: None,
+			window: window.window_handle(),
+			focus: cx.focus_handle(),
+			models: Models::default(),
+			changes: Changes::default(),
+			home,
+			progress,
+			lesson,
+			bar,
+			_feed,
+			_pages,
+			_clock: Task::ready(()),
+			_watching: Task::ready(()),
+			_telling: Task::ready(()),
+			_opened: Task::ready(()),
+			_activation,
+		};
+		frame.tick(cx);
+		focus_field(&frame.home, frame.window, cx);
+		frame
+	}
+
+	/// Draws again when the feed changes. A page in a space that is no longer open goes Home.
+	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
+		cx.observe(feed, |frame, _, cx| {
+			frame.changes.feed += 1;
+			if frame.gone(frame.place.shown(), cx) {
+				frame.go(Place::Home, cx);
+			}
+			frame.tick(cx);
+			cx.notify();
+		})
+	}
+
+	/// Moves the time on, and sets the clock for the next change of any words the pages count.
+	fn tick(&mut self, cx: &mut Context<Self>) {
+		self.now = clock::now_ms();
+		let dues: Vec<i64> = self.feed.read(cx).data().deadlines.ready().map(|deadlines| deadlines.open.iter().filter_map(|deadline| deadline.due_ms).collect()).unwrap_or_default();
+		// The next change is always after now, so the wait is at least 1 ms.
+		let wait = Duration::from_millis(u64::try_from(next_wake(&dues, self.now) - self.now).unwrap_or(1));
+		self._clock = cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(wait).await;
+			// The frame is gone only once its window has closed, and then nothing is left to draw.
+			frame
+				.update(cx, |frame, cx| {
+					frame.tick(cx);
+					cx.notify();
+				})
+				.unwrap_or_default();
+		});
+	}
+
+	pub(crate) fn feed(&self) -> &Entity<Feed> {
+		&self.feed
+	}
+
+	pub(crate) fn home(&self) -> &Entity<HomePage> {
+		&self.home
+	}
+
+	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
+		&self.lesson
+	}
+
+	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
+		self.bar.as_ref()
+	}
+
+	pub(crate) fn last_space(&self) -> Option<&SharedString> {
+		self.last_space.as_ref()
+	}
+
+	#[cfg(test)]
+	pub(crate) fn place(&self) -> Place {
+		self.place.shown().clone()
+	}
+
+	#[cfg(test)]
+	pub(crate) fn activity(&self) -> ActivityState {
+		self.activity
+	}
+
+	/// Slides the navigation in over a narrow page, or away.
+	pub(crate) fn slide_nav(&mut self, out: bool, cx: &mut Context<Self>) {
+		self.nav_out = out;
+		cx.notify();
+	}
+}
+
+/// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its
+/// move starts from.
+pub(crate) fn mark_done(frame: &Entity<Frame>, id: &SharedString, done: bool, cx: &mut App) {
+	let feed = frame.read(cx).feed().clone();
+	feed.update(cx, |feed, cx| feed.set_done(id, done, cx));
+}
+
+/// A click handler that takes the window to `place`.
+pub(crate) fn go_to(frame: &Entity<Frame>, place: Place, window: &Window) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+	window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| frame.go(place.clone(), cx))
+}
+
+/// A click handler that makes `change` to the frame.
+pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame, &mut Context<Frame>)) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+	window.listener_for(frame, move |frame, _: &ClickEvent, _, cx| change(frame, cx))
+}
+
+impl Render for Frame {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let frame = cx.entity();
+		let spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|space| !space.closed).cloned().collect();
+		let head = self.head(&spaces, cx);
+		let page = self.page_area(&frame, window, cx);
+		let teacher = self.feed.read(cx).data().teacher_name();
+		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
+		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
+		let doing = self.lesson.read(cx).doing();
+		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
+		div()
+			.size_full()
+			.track_focus(&self.focus)
+			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
+			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
+			.child(quiet::frame(parts, window, cx))
+	}
+}

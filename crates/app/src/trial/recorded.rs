@@ -1,6 +1,6 @@
-//! The recorded lesson every way into a lesson opens in the trial: its plan, the text of its
-//! steps, its two questions, the teacher's replies to them and the printed page its text reads.
-//! The same in every sample.
+//! The recorded lesson every way into a lesson opens until the teacher is real: its plan, the text
+//! of its steps, its two questions, the teacher's replies to them and the printed page its text
+//! reads. The same whatever the data folder holds.
 
 /// The lesson's own title, whatever opened it.
 pub(crate) const TITLE: &str = "Conditional probability";

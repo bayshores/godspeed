@@ -53,7 +53,7 @@ impl HomePage {
 	}
 
 	/// "Study": with words typed, the lesson opens at its first moment in the chip's space,
-	/// whatever the words are (the trial's one recorded lesson); with none, the field takes the
+	/// whatever the words are (the scripted teacher's one recorded lesson); with none, the field takes the
 	/// keys and the box steps up for a moment.
 	pub(crate) fn study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.field.read(cx).value().trim().is_empty() {

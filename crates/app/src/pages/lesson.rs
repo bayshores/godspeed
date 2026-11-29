@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 use gs_core::session::turn_cause::TurnCause;
 
-use super::Place;
+use super::{Place, SpacePage};
 use super::home::SpaceRef;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
@@ -239,14 +239,23 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// A passage of the teacher's words. A source mark in it leads to the file's page, which the
-	/// trial leaves out.
+	/// A passage of the teacher's words. A source mark in it leads to the Files page of the
+	/// lesson's space, where its file is, until the file has a page of its own.
 	pub(super) fn passage(&mut self, number: Option<usize>, text: &str, cx: &mut Context<Self>) -> Block {
 		let reveal = reveal_in(self.column.clone());
 		let text = cx.new(|cx| TeacherText::new(text, Some(reveal), cx));
-		self.heard.push(cx.subscribe(&text, |page, _, SourceOpened(source): &SourceOpened, cx| page.go(Place::Outside(source.clone().into()), cx)));
+		self.heard.push(cx.subscribe(&text, |page, _, SourceOpened(source): &SourceOpened, cx| page.open_source(source, cx)));
 		self.heard.push(cx.subscribe(&text, |page, _, _: &FoundAgain, cx| page.count_found(cx)));
 		Block::Passage { number, text }
+	}
+
+	/// A source mark naming `source` was pressed: the Files page of the lesson's space, where the
+	/// file is. A lesson with no space has no files to show.
+	fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
+		match self.space.clone() {
+			Some(id) => self.go(Place::Space { id, page: SpacePage::Files }, cx),
+			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
+		}
 	}
 
 	pub(super) fn go(&self, place: Place, cx: &mut App) {

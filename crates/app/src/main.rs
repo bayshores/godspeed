@@ -1,8 +1,8 @@
 //! godspeed-app: godspeed's screens drawn by gpui, over the services running in this process on a
-//! tokio runtime of their own. No HTTP server starts and no port opens. It runs only as the look
-//! trial, `--trial <root>`, over the samples in that folder. With `--self-test` the window opens
-//! hidden, and a line on stderr gives the result of each check. With `--measure` it opens hidden and
-//! walks through the app by itself, a line on stdout at each step, for a reader of its memory.
+//! tokio runtime of their own. No HTTP server starts and no port opens. It starts on the data
+//! folder the server would use (`start`). With `--self-test` the window opens hidden, and a line on
+//! stderr gives the result of each check. With `--measure` it opens hidden and walks through the
+//! app by itself, a line on stdout at each step, for a reader of its memory.
 
 mod bridge;
 mod browser;
@@ -22,7 +22,9 @@ mod pages;
 mod pinch;
 mod reading;
 mod records;
+mod route;
 mod self_test;
+mod start;
 mod trial;
 mod writing;
 
@@ -33,13 +35,13 @@ use gpui_kit::{AppContext as _, Bounds, QuitMode, TitlebarOptions, WindowBounds,
 
 use crate::frame::Frame;
 use crate::kit::icons::AppAssets;
-use crate::trial::Mode;
+use crate::start::Mode;
 
 fn main() -> ExitCode {
 	// The measure run counts its first frame from here.
 	let started = Instant::now();
-	let (root, mode) = match trial::args(std::env::args().skip(1)) {
-		Ok(asked) => asked,
+	let mode = match start::args(std::env::args().skip(1)) {
+		Ok(mode) => mode,
 		Err(usage) => {
 			eprintln!("{usage}");
 			return ExitCode::FAILURE;
@@ -52,13 +54,15 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
-	let samples = match runtime.block_on(trial::start(&root)) {
-		Ok(samples) => samples,
+	// Held, with the data folder's lock, until the app quits.
+	let services = match runtime.block_on(start::start()) {
+		Ok(services) => services,
 		Err(err) => {
 			eprintln!("{err}");
 			return ExitCode::FAILURE;
 		}
 	};
+	let app = services.app.clone();
 	// The app has no menu, so closing its one window is the way to quit.
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::LastWindowClosed);
 	let hidden = mode != Mode::Shown;
@@ -68,6 +72,7 @@ fn main() -> ExitCode {
 	}
 	application.run(move |cx| {
 		gpui_kit::init(cx);
+		frame::bind_keys(cx);
 		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| {
 			// Only the Mac's windows have buttons the look places.
 			#[cfg(target_os = "macos")]
@@ -83,7 +88,7 @@ fn main() -> ExitCode {
 				focus: !hidden,
 				..Default::default()
 			};
-			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::new(samples, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
+			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::new(app, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
 		});
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.

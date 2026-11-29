@@ -1,10 +1,10 @@
-//! `godspeed-app --trial <root> --self-test`: the app as it starts, with its window opened hidden
-//! (no Dock icon and no menu bar on the Mac). Home reads the open sample's spaces through the
-//! services, the lesson page lays out its text, the Sample switch reads each sample's folder and
-//! the window draws a frame after each switch, and the lesson's first plugin and its demo each open
-//! in a hidden browser window. One line on stderr says how each check went, with how long the
-//! frames it drew took, which no check holds to a limit, and the exit code is 0 when all passed,
-//! else 1. `measure` is the hidden measure run, which shares its window and its way of waiting.
+//! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
+//! hidden (no Dock icon and no menu bar on the Mac). Home reads the folder's spaces through the
+//! services, the lesson page lays out its text, the lesson's first plugin and its demo each open in
+//! a hidden browser window, and then the window draws a frame after each move between places. One
+//! line on stderr says how each check went, with how long the frames it drew took, which no check
+//! holds to a limit, and the exit code is 0 when all passed, else 1. `measure` is the hidden
+//! measure run, which shares its window and its way of waiting.
 
 mod browser;
 pub(crate) mod measure;
@@ -16,18 +16,16 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, App, Entity};
 
 use crate::frame::Frame;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::trial::samples::SampleKind;
 
 /// How long the checks may take, from the window's opening.
 const RUN_LIMIT: Duration = Duration::from_secs(30);
 
-const SPACES: &str = "Home reads the open sample's spaces";
+const SPACES: &str = "Home reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
-const DRAWN: &str = "the window draws a frame after each Sample switch";
-const SAMPLES: &str = "the Sample switch reads each sample's own folder";
+const MOVES: &str = "the window draws a frame after each move between places";
 
 /// The checks without a result yet, and whether one has failed.
 struct Run {
@@ -38,7 +36,7 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, SAMPLES, DRAWN, browser::PLUGIN, browser::DEMO], failed: false }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES], failed: false }));
 	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
 	// this run draws it, so the lesson opens with no change of page in motion.
 	frame.update(cx, |frame, cx| frame.open_at(Place::Lesson(None), cx));
@@ -72,7 +70,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 		}
 		None => report(&run, LESSON, Err("the lesson opened with no text".to_owned())),
 	}
-	samples(window, frame.clone(), run.clone(), cx);
+	moves(window, frame.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),
 		None => {
@@ -91,52 +89,32 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	.detach();
 }
 
-/// Once the first sample is read, opens New learner, No deadlines and Your data in turn and
-/// passes when each one's read lands with what its folder holds: no space in New learner and no
-/// deadline in No deadlines. A hidden window gets no frames from the screen, so the window's frame
-/// is drawn here just after each switch, and timed. The browser checks keep the first lesson bar,
-/// which opens nothing before these reads have landed.
-fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
+/// Once every other check has answered, so none of them is drawn away from, goes Home, to the
+/// first open space's Progress, to Settings, which is not built yet, and back to the lesson, with
+/// no change of page in motion. A hidden window gets no frames from the screen, so the window's
+/// frame is drawn here just after each move, and timed.
+fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let read = |frame: &Entity<Frame>, cx: &mut App| {
-			let data = frame.read(cx).feed().read(cx).data();
-			match (&data.spaces, &data.deadlines) {
-				(Read::Failed(why), _) | (_, Read::Failed(why)) => Some(Err(why.clone())),
-				(Read::Ready(spaces), Read::Ready(deadlines)) => Some(Ok((spaces.len(), deadlines.open.len()))),
-				_ => None,
-			}
-		};
-		let (mut found, mut drawn) = (Vec::new(), Vec::new());
-		let mut outcome = browser::until(cx, "first read", browser::STEP, |cx| read(&frame, cx)).await.and_then(|first| first);
-		for kind in [SampleKind::NewLearner, SampleKind::NoDeadlines, SampleKind::YourData] {
-			if outcome.is_err() {
-				break;
-			}
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES];
+		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
+			return report(&run, MOVES, Err(why));
+		}
+		let space = cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|space| !space.closed).cloned()));
+		let mut places = vec![("Home".to_owned(), Place::Home)];
+		places.extend(space.map(|space| (format!("{}'s Progress", space.name), Place::Space { id: space.id, page: SpacePage::Progress })));
+		places.extend([("Settings".to_owned(), Place::Settings), ("the lesson".to_owned(), Place::Lesson(None))]);
+		let mut drawn = Vec::new();
+		for (name, place) in places {
 			let took = cx.update(|cx| {
-				frame.update(cx, |frame, cx| frame.open_sample(kind, cx));
+				frame.update(cx, |frame, cx| frame.open_at(place, cx));
 				draw_now(window, cx)
 			});
 			match took {
-				Ok(took) => drawn.push(format!("{} in {}", kind.name(), ms(took))),
-				Err(why) => report(&run, DRAWN, Err(why)),
-			}
-			outcome = browser::until(cx, kind.name(), browser::STEP, |cx| read(&frame, cx)).await.and_then(|read| read);
-			if let Ok((spaces, deadlines)) = outcome {
-				let count = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
-				found.push(format!("{}: {}, {}", kind.name(), count(spaces, "space"), count(deadlines, "deadline")));
-				let held = match kind {
-					SampleKind::NewLearner => spaces == 0,
-					SampleKind::NoDeadlines => deadlines == 0,
-					SampleKind::YourData => true,
-				};
-				if !held {
-					outcome = Err(format!("{} holds what its folder should not", kind.name()));
-				}
+				Ok(took) => drawn.push(format!("{name} in {}", ms(took))),
+				Err(why) => return report(&run, MOVES, Err(why)),
 			}
 		}
-		let all = drawn.len() == SampleKind::ALL.len();
-		report(&run, DRAWN, if all { Ok(drawn.join(", ")) } else { Err(format!("drawn only after {} of {} switches ({})", drawn.len(), SampleKind::ALL.len(), drawn.join(", "))) });
-		report(&run, SAMPLES, outcome.map(|_| found.join("; ")).map_err(|why| format!("{why} (read {})", found.join("; "))));
+		report(&run, MOVES, Ok(drawn.join(", ")));
 	})
 	.detach();
 }

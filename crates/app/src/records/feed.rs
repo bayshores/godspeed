@@ -1,4 +1,4 @@
-//! `Feed`: the open sample's server data, held once for the whole window. Pages read it from here
+//! `Feed`: the data folder's server data, held once for the whole window. Pages read it from here
 //! and never call the services themselves. Each read runs off the main thread and again on the
 //! events that change it, and a newer read replaces an older one, so an older answer never lands
 //! after it.
@@ -55,7 +55,11 @@ pub(crate) struct Feed {
 	data: Snapshot,
 	/// The deadlines as last read, before the ticks are laid over them.
 	read_deadlines: Option<Deadlines>,
+	/// How many reads of the deadlines have begun, which the ticks are settled by.
+	deadline_reads: u64,
 	ticks: Ticks,
+	/// Each tick's save while it is out, by the deadline's id or the outline's key.
+	saving: HashMap<SharedString, Task<()>>,
 	reading_spaces: Task<()>,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
@@ -66,7 +70,7 @@ pub(crate) struct Feed {
 
 impl Feed {
 	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
-		let _changes = bridge::on_event(&app.events, CHANGES, cx, Feed::changed);
+		let _changes = bridge::on_event(&app.events, CHANGES, cx, |feed, event, cx| feed.changed(event.kind, cx));
 		let mut feed = Feed::holding(Some(app), Snapshot::waiting(cx.background_executor().now()), _changes);
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
@@ -83,17 +87,23 @@ impl Feed {
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
 		let read_deadlines = data.deadlines.ready().cloned();
 		let idle = || Task::ready(());
-		Feed { app, data, read_deadlines, ticks: Ticks::default(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
+		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
 		&self.data
 	}
 
-	/// "Mark done", or with `done` false "Undo": held in memory, as the trial saves nothing.
+	/// "Mark done", or with `done` false "Undo": shown at once, and saved as the deadline's own
+	/// save. A fixed feed holds it, as it saves nothing.
 	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) {
-		self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx));
+		let space = self.read_deadlines.as_ref().and_then(|read| read.open.iter().chain(&read.done_today).find(|deadline| deadline.id == *id).map(|deadline| deadline.space_id.to_string()));
+		if !self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx)) {
+			return;
+		}
 		self.lay_ticks(cx);
+		let (deadline, words) = (id.to_string(), if done { "Couldn't mark it done. Try again." } else { "Couldn't undo that. Try again." });
+		self.save(id, words, cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::update_space_deadline(app, &space, &deadline, &gs_json::json!({ "done": done })).map(|_| ()).map_err(|failure| failure.error)));
 	}
 
 	/// What the learner ticked, with each tick's moment.
@@ -101,10 +111,51 @@ impl Feed {
 		&self.ticks
 	}
 
-	/// An outline's answer, which waves it off: it goes, and is not asked again in this run.
+	/// An outline's answer, which waves it off: it goes, and the services keep the answer.
 	pub(crate) fn wave(&mut self, key: &SharedString, cx: &mut Context<Self>) {
-		self.ticks.wave(key);
+		let space = self.read_deadlines.as_ref().and_then(|read| read.outlines.iter().find(|outline| outline.key == *key).map(|outline| outline.space_id.to_string()));
+		if !self.ticks.wave(key) {
+			return;
+		}
 		self.lay_ticks(cx);
+		let gap = key.to_string();
+		self.save(key, "Couldn't save that. Try again.", cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::gaps::answer_gap(app, &space, &gap).map_err(|stop| format!("{stop:?}"))));
+	}
+
+	/// Saves the tick of `id` with `work`, then reads the deadlines again; a save that fails takes
+	/// the tick back and leaves `failed` to say so, as does a tick with no space to save it in (no
+	/// work). A fixed feed has no services, and holds the tick as saved.
+	fn save<W>(&mut self, id: &SharedString, failed: &'static str, cx: &mut Context<Self>, work: Option<W>)
+	where
+		W: FnOnce(&Arc<gs_services::App>) -> Result<(), String> + Send + 'static,
+	{
+		let Some(app) = self.app.clone() else {
+			self.ticks.saved(id, self.deadline_reads);
+			return;
+		};
+		let Some(work) = work else {
+			eprintln!("[feed] couldn't save the tick of {id}: it is in no space the deadlines' read lists");
+			self.ticks.failed(id, failed.into());
+			self.lay_ticks(cx);
+			return;
+		};
+		let key = id.clone();
+		let task = bridge::read(cx, "save a tick", move || work(&app), move |feed, saved, cx| {
+			feed.saving.remove(&key);
+			match saved.and_then(|saved| saved) {
+				Ok(()) => {
+					feed.ticks.saved(&key, feed.deadline_reads);
+					feed.read_deadlines(cx);
+				}
+				Err(why) => {
+					eprintln!("[feed] couldn't save the tick of {key}: {why}");
+					feed.ticks.failed(&key, failed.into());
+					feed.lay_ticks(cx);
+				}
+			}
+			cx.notify();
+		});
+		self.saving.insert(id.clone(), task);
 	}
 
 	fn lay_ticks(&mut self, cx: &mut Context<Self>) {
@@ -165,15 +216,18 @@ impl Feed {
 
 	fn read_deadlines(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		self.deadline_reads += 1;
+		let number = self.deadline_reads;
 		let work = move || {
 			let now = clock::now_ms();
 			let done = gs_services::spaces::list_deadlines_done_on(&app, &local_day(now));
 			Deadlines::from_lists(&gs_services::spaces::list_open_deadlines(&app), &done, &gs_services::spaces::gaps::open_gaps(&app, now))
 		};
-		self.reading_deadlines = bridge::read(cx, "deadlines", work, |feed, read, cx| {
+		self.reading_deadlines = bridge::read(cx, "deadlines", work, move |feed, read, cx| {
 			match read {
 				Ok(lists) => {
 					feed.read_deadlines = Some(lists);
+					feed.ticks.settle(number);
 					feed.lay_ticks(cx);
 				}
 				Err(err) => feed.data.deadlines = failed("the deadlines", err),

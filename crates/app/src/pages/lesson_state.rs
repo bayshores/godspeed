@@ -1,6 +1,6 @@
 //! Your turn's writing box in each state of the lesson: its placeholder, its keys and which one is
 //! bright, what Enter presses, and whether the stuck keys can be pressed. A port of today's
-//! `lessonBox` (lesson-box-model.ts) for the states the trial reaches: a choice question, a
+//! `lessonBox` (lesson-box-model.ts) for the states the scripted teacher reaches: a choice question, a
 //! question answered in the box, and nothing waiting. Pure.
 
 /// What waits in Your turn, as the box sees it.

@@ -3,20 +3,18 @@
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, px};
+use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, px};
 
-use crate::frame::go_to;
 use crate::kit::keys;
+use crate::kit::not_built;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::pages::Place;
-use crate::pages::home::HomeModel;
 
 /// The new learner's row: "Spaces", today's line, and "Add a space".
-pub(super) fn new_learner_row(model: &HomeModel, width: Pixels, window: &Window, cx: &App) -> AnyElement {
+pub(super) fn new_learner_row(width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let add = keys::main("home", "add-space", "Add a space", cx).on_click(go_to(&model.frame, Place::Outside("New space".into()), window));
+	let add = keys::main("home", "add-space", "Add a space", cx).tip(not_built::tip("Add a space"));
 	let words = h_flex()
 		.flex_1()
 		.min_w_0()

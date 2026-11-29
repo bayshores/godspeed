@@ -1,10 +1,11 @@
-//! `godspeed-app --trial <root> --measure`: the app opened hidden as for the self-test, on the
-//! "Your data" sample, walking by itself through what a learner does, for whoever reads its memory
+//! `godspeed-app --measure`: the app opened hidden as for the self-test, on its data folder,
+//! walking by itself through what a learner does, for whoever reads its memory
 //! from outside at each line it prints. It says when its first frame was drawn, waits 20 s, plays
 //! the recorded lesson ten times with one answer sent from "Your turn", opens the first space's
 //! Progress for 5 s, goes Home, says it is idle, says 10 s later how quiet it stayed, and stays
 //! open until it is killed. Each line goes to stdout at once with the milliseconds since the
-//! program started. It writes nothing to the data folder.
+//! program started. The walk saves nothing in the data folder: only the services' start writes
+//! there, as on every start.
 //!
 //! A hidden window gets no frames from the screen, since AppKit runs a window's display link only
 //! while the window is visible. So while it walks, the run draws the window itself, about 60 times a
@@ -39,7 +40,8 @@ const ON_PROGRESS: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
 /// A scripted turn plays in a few seconds; one that has not ended by this stops the walk.
 const TURN: Duration = Duration::from_secs(60);
-/// Typed in Home's box before "Study". The trial plays its one recorded lesson whatever is typed.
+/// Typed in Home's box before "Study". The scripted teacher plays its one recorded lesson whatever is
+/// typed.
 const TOPIC: &str = "Bayes' rule";
 
 /// What the drawing has done, which the lines report.

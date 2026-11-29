@@ -35,12 +35,12 @@ fn with_bridge(html: &str) -> String {
 	}
 }
 
-/// An open demo and what its page said.
+/// An open demo and what its page said: its height and its uncaught errors. Its window refuses
+/// any other address it tries to go to.
 pub(crate) struct DemoSession {
 	page: Entity<PageWindow>,
 	height: Option<f64>,
 	errors: Vec<String>,
-	left: Option<String>,
 	_page: Subscription,
 }
 
@@ -49,7 +49,7 @@ impl DemoSession {
 	pub(crate) fn open(title: &str, html: &str, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let page = Page::Demo { title: title.to_owned(), html: Arc::from(with_bridge(html)) };
 		let shown = PageWindow::open(page, show, cx)?;
-		Ok(cx.new(|cx| Self { height: None, errors: Vec::new(), left: None, _page: cx.subscribe(&shown, Self::heard), page: shown }))
+		Ok(cx.new(|cx| Self { height: None, errors: Vec::new(), _page: cx.subscribe(&shown, Self::heard), page: shown }))
 	}
 
 	fn heard(&mut self, _: Entity<PageWindow>, event: &PageEvent, cx: &mut Context<Self>) {
@@ -59,8 +59,7 @@ impl DemoSession {
 				Some("demo-error") => self.errors.push(message["message"].str_or_empty().to_owned()),
 				_ => {}
 			},
-			PageEvent::Left(url) => self.left = Some(url.clone()),
-			PageEvent::Closed => {}
+			PageEvent::Left(_) | PageEvent::Closed => {}
 		}
 		cx.notify();
 	}
@@ -70,9 +69,9 @@ impl DemoSession {
 		self.height
 	}
 
-	/// The page's uncaught errors and the address it tried to go to, if any.
-	pub(crate) fn trouble(&self) -> (&[String], Option<&str>) {
-		(&self.errors, self.left.as_deref())
+	/// The page's uncaught errors.
+	pub(crate) fn errors(&self) -> &[String] {
+		&self.errors
 	}
 
 	/// The page's window.

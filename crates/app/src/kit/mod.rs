@@ -17,7 +17,7 @@ pub(crate) mod keys;
 pub(crate) mod lesson;
 pub(crate) mod marks;
 pub(crate) mod meters;
-pub(crate) mod not_in_trial;
+pub(crate) mod not_built;
 pub(crate) mod placeholder;
 pub(crate) mod scroll_edges;
 pub(crate) mod space_menu;

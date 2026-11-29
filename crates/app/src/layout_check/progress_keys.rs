@@ -1,12 +1,14 @@
 //! Progress's keys, pressed as a learner would: each one goes where it says, opens Activity to
 //! watch the teacher, or changes the page in place ("Next", "Mark done" and "Undo", a group's
-//! fold, "Show all", a lesson's detail). A key that leads out of the trial lands on "Not part of
-//! this trial".
+//! fold, "Show all", a lesson's detail). A key whose menu is not built yet leaves the window where
+//! it is.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
+use gs_base::config::Paths;
 use gs_base::{clock, fsx, ids};
 use gs_json::json;
 
@@ -22,7 +24,6 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
 use crate::records::feed::tests::RUNTIME;
-use crate::trial::samples;
 
 const WIDE: f32 = 1500.;
 
@@ -64,15 +65,16 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 		progress_full,
 		FULL,
 		&[
-			("now-open-dl_mid", space(SpacePage::Deadlines)),
+			("now-open-dl_mid", Place::Deadline("dl_mid".into())),
 			("now-main", lesson.clone()),
 			("study-new", Place::Home),
 			("fact-0", space(SpacePage::Graph)),
 			("needed", lesson.clone()),
 			("path-study", lesson.clone()),
 			("sure-wrong-0", lesson.clone()),
-			("note-page-0", Place::Outside("Notes".into())),
-			("lesson-chat_trees", lesson.clone()),
+			// Opening a notes page is not built yet, so it leaves the window where it is.
+			("note-page-0", space(SpacePage::Progress)),
+			("lesson-chat_trees", Place::SavedLesson("chat_trees".into())),
 		],
 	);
 }
@@ -152,7 +154,7 @@ fn groups_fold_show_all_and_a_finished_lesson_opens_its_detail() {
 	assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
 	press(&mut cx, window, "lesson-chat_c");
 	press(&mut cx, window, "detail-open");
-	assert!(matches!(place(&mut cx, &frame), Place::Lesson(Some(_))), "Open lesson did not open the lesson in its space");
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_c".into()), "Open lesson did not open the lesson");
 }
 
 #[test]
@@ -166,7 +168,7 @@ fn a_narrow_detail_takes_the_column_and_back_returns() {
 	assert!(shows(&mut cx, window, reg("progress:now")), "Back did not return to the page");
 }
 
-/// A row's More key shows under the pointer and leads out of the trial.
+/// A row's More key shows under the pointer, and leaves the window where it is.
 #[test]
 fn a_rows_more_key_shows_under_the_pointer() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
@@ -178,7 +180,7 @@ fn a_rows_more_key_shows_under_the_pointer() {
 	})
 	.unwrap();
 	press(&mut cx, window, "more-chat_a");
-	assert_eq!(place(&mut cx, &frame), Place::Outside("More".into()));
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "the lesson's menu is not built yet, so More leaves the window where it is");
 }
 
 /// The notes' "All" grows the row into a grid; the path's "Show all" shows every topic.
@@ -207,23 +209,24 @@ fn until(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, what: &str, done: i
 
 #[test]
 fn try_again_reads_the_space_again() {
-	let made = std::env::temp_dir().join(format!("gs-trial-{}", ids::uuid()));
-	for folder in ["your-data", "new-learner", "no-deadlines", "home", "tmp"] {
+	let made = std::env::temp_dir().join(format!("gs-app-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
 		std::fs::create_dir_all(made.join(folder)).unwrap();
 	}
 	let root = std::fs::canonicalize(&made).unwrap();
-	let samples = RUNTIME.block_on(samples::open_all(&root)).unwrap();
-	let space = samples[0].app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap();
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+	let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap();
 	let id = SharedString::from(space["id"].str_or_empty().to_owned());
 	// A graph stamped by a newer build refuses every read, until the stamp goes.
-	let stamp = root.join("your-data/spaces").join(&*id).join("graph/format.json");
+	let stamp = root.join("data/spaces").join(&*id).join("graph/format.json");
 	fsx::write_text_atomic(&stamp, r#"{ "version": 9999 }"#).unwrap();
 	let mut cx = headless::context();
 	cx.allow_parking();
 	let place = progress(&id);
 	let (window, frame) = headless::open(&mut cx, size(px(WIDE), px(HEIGHT)), |window, cx| {
 		cx.new(|cx| {
-			let mut frame = Frame::new(samples, window, cx);
+			let mut frame = Frame::new(app, window, cx);
 			frame.open_at(place, cx);
 			frame
 		})

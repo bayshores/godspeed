@@ -15,6 +15,7 @@ use crate::frame::go_to;
 use crate::kit::confidence::confidence_bars;
 use crate::kit::fact_grid::{fact_grid, overflows};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::not_built;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -40,7 +41,7 @@ pub(super) fn sections(model: &ProgressModel, shown: &Shown, width: Pixels, wind
 	rest.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, window, cx)));
 	let (pages, whole) = &shown.notes;
 	if !pages.is_empty() {
-		rest.push(notes(model, pages, *whole, width, window, cx));
+		rest.push(notes(model, pages, *whole, width, cx));
 	}
 	(note, rest)
 }
@@ -152,7 +153,7 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 }
 
 /// "Notes" with "All", and one row of pages, weakest topic first; "All" grows the row into a grid.
-fn notes(model: &ProgressModel, pages: &[SharedString], whole: bool, width: Pixels, window: &mut Window, cx: &App) -> AnyElement {
+fn notes(model: &ProgressModel, pages: &[SharedString], whole: bool, width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let fits = ((f32::from(width) + NOTE_GAP) / (NOTE_PAGE.0 + NOTE_GAP)).floor().max(1.) as usize;
 	let shown = if whole { pages.len() } else { pages.len().min(fits) };
@@ -165,7 +166,7 @@ fn notes(model: &ProgressModel, pages: &[SharedString], whole: bool, width: Pixe
 			.items_start()
 			.corner(tokens.radius.block)
 			.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5))
-			.on_click(go_to(&model.frame, Place::Outside("Notes".into()), window))
+			.tip(not_built::tip("Opening a notes page"))
 			.into_any_element()
 	};
 	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, name)| page_of(at, name)).collect();

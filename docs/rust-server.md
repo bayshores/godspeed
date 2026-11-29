@@ -24,7 +24,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `agent` | prompts, lesson tools, file tools, background jobs, extraction |
 | `services` | `App` (all server state) and the services |
 | `server` (gs-server, binary `godspeed-server`) | HTTP layer, /api routes |
-| `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder with the same data lock as the server. It runs only as the look trial, `godspeed-app --trial <root>`, over the sample data folders in that root. |
+| `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder with the same data lock as the server. It starts on the data folder the server would use (`LH_DATA_DIR`, else `data` in the folder it starts in), and refuses the account's real godspeed folders until it takes over from today's app. `--self-test` and `--measure` open its window hidden. |
 
 ## Rules for every module
 

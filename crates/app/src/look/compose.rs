@@ -65,7 +65,7 @@ pub(crate) enum Head {
 	/// A space's pages: its square and name, and a tab for each page.
 	Space { space: Space, page: SpacePage },
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
-	/// that show in lessons where the open sample's services list them.
+	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// Any other place, by its name.
 	Named { title: SharedString },

@@ -54,7 +54,8 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A heading drawn with classes of its own instead of `.lh-page-title`, `.lh-card-title` or `.lh-inner-title` | `tests/repo/headings.test.ts` | `tests/repo/exceptions/own-headings.json` |
 | A small grey label (`text-sm` or `text-xs` in a quiet ink) | `tests/repo/small-labels.test.ts` | `tests/repo/exceptions/small-labels.json` |
 | A broken screen layout | `npm run layout` (not part of `check`) | `scripts/layout-screens.mjs` |
-| A broken screen in the gpui look trial: a control or text outside the window, two that overlap, a text cut off, a page or Activity of the wrong width, choice tiles of one line at different heights, or a place no control reaches | the trial's layout check, tests of `gs-app` on the Mac (`cargo test -p gs-app`, part of `rust:check`) | `crates/app/src/layout_check/rules.rs`, `crates/app/src/layout_check/reach.rs` |
+| A broken screen in the gpui app: a control or text outside the window, two that overlap, a text cut off, a page or Activity of the wrong width, choice tiles of one line at different heights, or a place no control reaches | the app's layout check, tests of `gs-app` on the Mac (`cargo test -p gs-app`, part of `rust:check`) | `crates/app/src/layout_check/rules.rs`, `crates/app/src/layout_check/reach.rs` |
+| A call in the gpui app to a services step that sets the teacher's agent working: the start's mock, health and catch-up steps, a lesson's notes pass, a lesson's turn, or a read of the jobs that wakes them | `tests/repo/app-starts-no-agent.test.ts` | the test |
 | A list of exceptions that grew | `tests/repo/ratchet.test.ts` | `tests/repo/exceptions/` |
 
 ## Exceptions

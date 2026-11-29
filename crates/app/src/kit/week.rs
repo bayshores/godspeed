@@ -58,7 +58,9 @@ pub(crate) fn week(model: &HomeModel, week: &Week, form: WeekForm, window: &mut 
 		WeekForm::Band => band(model, week, window, cx),
 		WeekForm::Agenda => agenda(model, week, window, cx),
 	};
-	div().id(reg("home:week")).w_full().child(glide("week", body, window, cx)).test_support().into_any_element()
+	// A tick whose save failed is taken back, and the week says so over its blocks.
+	let failed = model.ticks.failure().map(|words| div().pb(px(8.)).child(Words::new(words.clone(), Role::Ui, cx.look().tokens.status.wrong).named("week", "save-failed")));
+	div().id(reg("home:week")).w_full().children(failed).child(glide("week", body, window, cx)).test_support().into_any_element()
 }
 
 fn nothing_this_week(cx: &App) -> Words {

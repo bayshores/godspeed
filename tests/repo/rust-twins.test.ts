@@ -318,6 +318,20 @@ describe("a lesson in the gpui app", () => {
 	});
 });
 
+describe("addresses in the gpui app", () => {
+	it("are today's router's, in its order", () => {
+		const router = read("src/frontend/routes/router.tsx");
+		// The chat window is a window of its own, and `*` is what no other address matches, which
+		// the gpui app's gone page is.
+		const paths = [...router.matchAll(/index: true|path: "([^"]+)"/g)].map((m) => (m[1] === undefined ? "/" : `/${m[1]}`)).filter((path) => path !== "/chat-window" && path !== "/*");
+		assert.deepEqual(strings(read("crates/app/src/route.rs"), "ROUTES"), paths);
+	});
+	it("say an address leads nowhere in today's words", () => {
+		bothWrite("crates/app/src/pages/mod.rs", `"This page doesn't exist."`, "src/frontend/routes/not-found.tsx", "This page doesn&apos;t exist.");
+		bothWrite("crates/app/src/kit/not_built.rs", '"Go to Home"', "src/frontend/routes/not-found.tsx", "Go to Home");
+	});
+});
+
 describe("plugin and demo pages in the gpui app", () => {
 	const [talk, frame] = ["crates/app/src/browser/plugin_talk.rs", "src/frontend/components/plugins/plugin-frame-model.ts"];
 	it("speak the same MCP Apps version to a plugin and refuse it in the same words", () => {

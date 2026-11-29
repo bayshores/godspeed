@@ -5,7 +5,7 @@
 //! `JoinHandle` and a tokio channel), so gpui's own executor awaits them.
 
 use gpui_kit::{Context, Task};
-use gs_base::events::{EventKind, Events};
+use gs_base::events::{Event, EventKind, Events};
 use gs_base::tasks;
 
 /// Runs `work` on a tokio blocking thread and hands its result to `show` on the view's thread.
@@ -32,11 +32,11 @@ where
 /// Calls `react` on the view's thread with each event of one of `kinds`, for as long as the view
 /// and the returned task live. Subscribe before the first read, so a change during that read is
 /// not missed.
-pub(crate) fn on_event<V: 'static>(events: &Events, kinds: &'static [EventKind], cx: &mut Context<V>, mut react: impl FnMut(&mut V, EventKind, &mut Context<V>) + 'static) -> Task<()> {
+pub(crate) fn on_event<V: 'static>(events: &Events, kinds: &'static [EventKind], cx: &mut Context<V>, mut react: impl FnMut(&mut V, Event, &mut Context<V>) + 'static) -> Task<()> {
 	let mut events = events.subscribe();
 	cx.spawn(async move |view, cx| {
 		while let Some(event) = events.recv().await {
-			if kinds.contains(&event.kind) && view.update(cx, |view, cx| react(view, event.kind, cx)).is_err() {
+			if kinds.contains(&event.kind) && view.update(cx, |view, cx| react(view, event, cx)).is_err() {
 				return;
 			}
 		}

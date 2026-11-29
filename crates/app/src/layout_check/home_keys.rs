@@ -59,7 +59,7 @@ fn mark_done_on_a_week_block_ticks_it_and_undo_takes_it_back() {
 }
 
 #[test]
-fn a_blocks_card_ticks_and_studies() {
+fn a_blocks_card_ticks_studies_and_opens() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
 	headless::picture(&mut cx, window, "home-card");
@@ -68,6 +68,10 @@ fn a_blocks_card_ticks_and_studies() {
 	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
 	click_and_settle(&mut cx, window, ctl("card", "main"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson(Some("spc_prob".into())), "the card's main key did not open the lesson in its space");
+	click_and_settle(&mut cx, window, ctl("nav", "home"));
+	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
+	click_and_settle(&mut cx, window, ctl("card", "open"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Deadline("dl_ps4".into()), "the card's Open did not open the deadline's page");
 }
 
 /// Marking the picked deadline done makes another one the next thing, and the starter rows swap:

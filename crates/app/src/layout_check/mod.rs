@@ -1,4 +1,4 @@
-//! The trial's layout check: the frames, drawn off screen by the Mac's text system in four
+//! The layout check: the frames, drawn off screen by the Mac's text system in four
 //! windows whose pages land in the four width classes, with and without Activity open, with the
 //! rules of `rules` checked on each frame. Every frame is kept as a picture in the tests' temporary
 //! folder. Rule 7, every place reached from a control, is walked in `reach`; Home's keys are
@@ -44,7 +44,7 @@ enum Shows {
 	HomeWaiting,
 	/// The spaces and the deadlines failed.
 	HomeFailed,
-	/// A space's Files tab, which the trial leaves out.
+	/// A space's Files tab, which is not built yet.
 	SpaceFiles,
 	Ask,
 	/// No space yet.

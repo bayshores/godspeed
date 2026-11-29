@@ -58,7 +58,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 	let (section, inside) = (tokens.space.section, tokens.space.inside);
 	let mut stack = v_flex().w_full().items_center().child(wordmark(room.width == Width::Narrow, cx)).child(div().h(inside).flex_none()).child(study_box(model, column, window, cx));
 	stack = match model.form {
-		HomeForm::NewLearner => stack.child(div().h(inside).flex_none()).child(new_learner_row(model, column, window, cx)),
+		HomeForm::NewLearner => stack.child(div().h(inside).flex_none()).child(new_learner_row(column, cx)),
 		HomeForm::WithData | HomeForm::NoDeadlines => {
 			let starters = starters(model, column, window, cx);
 			let band = band(model, room.width, inner.min(px(BAND)), window, cx);
