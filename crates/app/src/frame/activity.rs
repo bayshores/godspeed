@@ -15,7 +15,7 @@ impl Frame {
 	/// step; once it is done, its steps. A stay-and-watch timeline still playing stops.
 	pub(crate) fn lesson_work(&mut self, cause: Option<TurnCause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
-		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause).into()));
+		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause, !steps.is_empty()).into()));
 		// A row already listed keeps its number, so it does not fade in again.
 		let mut kept = std::mem::take(&mut self.watched);
 		for row in working.into_iter().chain(steps.into_iter().map(ActivityRow::Step)) {

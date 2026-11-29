@@ -12,7 +12,7 @@ use gs_core::contracts::space::{extension_of, name_of, plain_text_extensions};
 use gs_core::messages::quote_find::{QuoteMiss, check_quote, find_once};
 use gs_json::lone::{from_utf16, to_utf16};
 use gs_json::{Json, json};
-use gs_search::chunks::{range_point, unix_lines};
+use gs_search::chunks::{range_span, unix_lines};
 use gs_search::index::PassageRef;
 
 use super::space_card::space_file_path;
@@ -93,7 +93,7 @@ pub async fn cited_passage(app: &App, file_id: &str, range: &str, quote: Option<
 	let records = app.stores.spaces.list_space_records();
 	let (record, file) = find_file(&records, file_id).ok_or(ReadingError::Refused(404, "No space has that file"))?;
 	let on_disk = space_file_path(app, record, file).filter(|p| Path::new(p).exists());
-	let page = if is_pdf(Path::new(name_of(file))) && on_disk.is_some() { range_point(range) } else { None };
+	let page = if is_pdf(Path::new(name_of(file))) && on_disk.is_some() { range_span(range).map(|(from, _)| from) } else { None };
 	let at = PassageRef::Place { file_id: file_id.to_owned(), range: range.to_owned() };
 	let passages = app.search.passages_at(record["id"].str_or_empty(), &at);
 	let text = passage_text(&passages);

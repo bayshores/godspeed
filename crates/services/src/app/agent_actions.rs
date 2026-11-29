@@ -65,7 +65,7 @@ fn update_newest(app: &App, list: &mut [Json], label: Option<&str>, now: i64) ->
 /// Record one action and announce it. A repeat of the newest action (same label, agent and
 /// target, within `COALESCE_MS`) only refreshes its time and is not announced again, except a
 /// removal or an open: asked twice, the window opens twice. `input` has `label`, `spaceId`,
-/// `target`, `page` and optionally `removed`, `open` and `background`.
+/// `target`, `page` and optionally `removed`, `open`, `background` and `stay`.
 fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -> Json {
 	let label = text::one_line(input["label"].str_or_empty(), LABEL_MAX);
 	let agent = agent.map(text::trim).filter(|a| !a.is_empty()).unwrap_or("Your agent");
@@ -88,7 +88,7 @@ fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -
 		if removed {
 			action.insert("removed", true);
 		}
-		for mark in ["open", "background"] {
+		for mark in ["open", "background", "stay"] {
 			if input[mark].truthy() {
 				action.insert(mark, true);
 			}

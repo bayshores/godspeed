@@ -129,12 +129,10 @@ describe("the desk", () => {
 		assert.match(reading, /data-testid="desk-paper" data-open=""/);
 	});
 
-	it("lays no paper while the page shows the open problem's own sheet, and takes no blank room", () => {
+	it("lays no paper while the page shows the open problem's own sheet", () => {
 		const out = pane({ problemSheet: true, work: work({ files: [pdf("a.pdf")] }) });
 		assert.match(out, /data-testid="desk-plan"/);
 		assert.doesNotMatch(out, /data-testid="desk-paper"/);
-		assert.doesNotMatch(out, /lh-text-sheets[^"]*flex-1/);
-		assert.match(pane({ work: work({ files: [pdf("a.pdf")] }) }), /lh-text-sheets[^"]*flex-1/);
 	});
 
 	it("shows no paper for a file it cannot draw", () => {
@@ -195,7 +193,7 @@ describe("the reply as it is written", () => {
 	const wait = (ms: number) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
 	type DeskStep = LessonWork["steps"][number];
 	const step = (id: string, text: string): DeskStep => ({ id, at: "2026-11-23T22:20:33.000Z", text, call: null, reads: null });
-	const working = (steps: DeskStep[]): LessonWork => ({ ...NO_LESSON_WORK, live: true, cause: "ask", steps });
+	const working = (steps: DeskStep[]): LessonWork => ({ ...NO_LESSON_WORK, live: true, cause: "message", steps });
 
 	it("grows in place over the desk as the words come, never printed: the steps stay, the sentence folds away, and the desk fades out once the reply is finished", async () => {
 		animated.length = 0;

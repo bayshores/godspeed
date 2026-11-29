@@ -7,12 +7,14 @@ use gs_core::session::turn_cause::TurnCause;
 
 /// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works. A talk
 /// chat's turn has no lesson wait, and reads as a lesson's default.
-pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause) -> String {
+pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) -> String {
 	let doing = match cause {
 		TurnCause::First => "is getting your first step ready.",
 		TurnCause::Answer => "is reading your answer.",
-		TurnCause::Problem => "is checking your work.",
-		TurnCause::Ask => "is answering your question.",
+		TurnCause::Message if has_steps => "is working on it.",
+		TurnCause::Message => "is reading your message.",
+		TurnCause::Hint => "is writing a hint.",
+		TurnCause::Simpler => "is explaining it more simply.",
 		TurnCause::Retry => "is trying again.",
 		TurnCause::OpenProblem => "is getting the problem ready.",
 		TurnCause::Next | TurnCause::Job | TurnCause::Talk => "is writing the next step.",
@@ -70,12 +72,15 @@ mod tests {
 
 	#[test]
 	fn the_wait_says_what_the_teacher_does_in_its_name() {
-		assert_eq!(wait_sentence("Quigley", TurnCause::Answer), "Quigley is reading your answer.");
-		assert_eq!(wait_sentence("Ada", TurnCause::First), "Ada is getting your first step ready.");
-		assert_eq!(wait_sentence("Ada", TurnCause::Ask), "Ada is answering your question.");
-		assert_eq!(wait_sentence("Ada", TurnCause::Next), "Ada is writing the next step.");
-		assert_eq!(wait_sentence("Ada", TurnCause::Job), "Ada is writing the next step.");
-		assert_eq!(wait_sentence("Ada", TurnCause::Retry), "Ada is trying again.");
+		assert_eq!(wait_sentence("Quigley", TurnCause::Answer, false), "Quigley is reading your answer.");
+		assert_eq!(wait_sentence("Ada", TurnCause::First, false), "Ada is getting your first step ready.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Message, false), "Ada is reading your message.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Message, true), "Ada is working on it.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Hint, false), "Ada is writing a hint.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Simpler, false), "Ada is explaining it more simply.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Next, false), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Job, false), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Retry, false), "Ada is trying again.");
 	}
 
 	#[test]

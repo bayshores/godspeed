@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { hasProblems, isRhythmGap, type DeadlineProgress, type RhythmGap } from "@/shared/core";
+import { hasProblems, type DeadlineProgress } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
+import { outlinesIn } from "@/frontend/components/gap-model";
 import { useOpenInSpace } from "@/frontend/components/use-join-space";
 import { SpaceDialog } from "@/frontend/components/space-dialog";
 import { useMinute } from "@/frontend/components/countdown";
@@ -26,11 +27,13 @@ export function HomePage() {
 	const shown = useMemo(() => spaces.filter((c) => !c.closed), [spaces]);
 	const { deadlines, doneToday, gaps, error: deadlinesError, markDone, undo, reload: reloadDeadlines } = useOpenDeadlines();
 	const shownIds = useMemo(() => shown.map((c) => c.id), [shown]);
-	const outlines = useMemo(() => gaps.filter((g): g is RhythmGap => isRhythmGap(g) && shownIds.includes(g.spaceId)), [gaps, shownIds]);
+	const outlines = useMemo(() => outlinesIn(gaps, shownIds), [gaps, shownIds]);
 	const spacesProgress = useSpacesProgress(shownIds);
 	const newFiles = useNewFiles(shown);
 	// The sections' words need each space's progress and new files, so they
-	// wait for them the first time and never change under the reader.
+	// wait for them the first time and never change under the reader. With no
+	// space Home waits only for the lessons that have none, so a first space
+	// added on Home still gets its first wait.
 	const [progressReady, setProgressReady] = useState(false);
 	if (!progressReady && shown.length > 0 && spacesSettled(shownIds, spacesProgress) && newFiles.settled) setProgressReady(true);
 	const nowMs = useMinute();
@@ -62,7 +65,7 @@ export function HomePage() {
 		[setActive, studyTopics],
 	);
 	const onStudyTyped = useCallback(
-		(spaceId: string, title: string) => {
+		(spaceId: string | null, title: string) => {
 			setActive(spaceId);
 			void start({ title, spaceId });
 		},
@@ -81,7 +84,7 @@ export function HomePage() {
 		[setActive, studyDeadline, workOnHomework, continueStopped, deadlineProgress],
 	);
 
-	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && (shown.length === 0 || progressReady);
+	const ready = nowMs !== null && loaded && (deadlines !== null || deadlinesError !== null) && (shown.length === 0 ? spacesSettled([], spacesProgress) : progressReady);
 	const lists = useMemo(() => (deadlines && nowMs !== null ? homeLists(deadlines, doneToday, nowMs) : null), [deadlines, doneToday, nowMs]);
 
 	// Back from a lesson's Done for today (?lit=deadline:<id>): its card lights once.
@@ -120,6 +123,7 @@ export function HomePage() {
 				deadlineProgress={deadlineProgress}
 				spacesProgress={spacesProgress.progress}
 				noSpaceProgress={spacesProgress.noSpace}
+				noSpaceError={spacesProgress.noSpaceError}
 				progressErrors={spacesProgress.errors}
 				newFiles={newFiles.lines}
 				busyOn={lesson.busyOn}

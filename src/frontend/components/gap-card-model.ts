@@ -11,6 +11,7 @@ const DEADLINES_TAB = /^\/space\/deadlines\/?$/;
  * it has no card there; any other gap shows on every page.
  */
 export function gapToShow(gaps: readonly SpaceGap[], page: { pathname: string; active: string | null }, known: ReadonlySet<string>, updated: ReadonlySet<string>): SpaceGap | null {
+	// Home hides every rhythm gap's card: the server gives a closed space no gap, so Home's outlines cover them all.
 	const drawnHere = (g: SpaceGap) => isRhythmGap(g) && (page.pathname === "/" || (DEADLINES_TAB.test(page.pathname) && g.spaceId === page.active));
 	return gaps.find((g) => known.has(g.spaceId) && !updated.has(g.key) && !drawnHere(g)) ?? null;
 }

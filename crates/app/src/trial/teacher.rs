@@ -92,7 +92,7 @@ pub(crate) fn turn(turn: Turn) -> Timeline {
 			}
 			(TurnCause::Answer, steps, ms(2900), reply(second, right))
 		}
-		Turn::Ask => (TurnCause::Ask, vec![step(500, "Read your question", false)], ms(1300), ASK_REPLY),
+		Turn::Ask => (TurnCause::Message, vec![step(500, "Read your question", false)], ms(1300), ASK_REPLY),
 		Turn::Next => (TurnCause::Next, vec![step(500, "Looked at your answers", false)], ms(1300), STEP_FOUR),
 	};
 	events.insert(0, (Duration::ZERO, Event::Live(cause)));

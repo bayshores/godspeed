@@ -12,6 +12,7 @@
  * On the Ask page the window stays with the chat: a change on another page
  * waits as a "Go to" there, and only a page the agent opens is gone to.
  */
+import { isAgentEntry, type AgentAction } from "@/shared/core";
 import { isAskPage } from "./ask-place";
 
 export const RESUME_MS = 3000;
@@ -74,6 +75,13 @@ export function openWaits(here: { path: string; lessonDraft: boolean; dialog: bo
  *  from there it goes only to a page the agent opened (`opened`). */
 export function moveWaits(here: Parameters<typeof openWaits>[0], opened: boolean): boolean {
 	return openWaits(here) || (!opened && isAskPage(here.path));
+}
+
+/** Whether the window goes to a change by itself: only to the teacher's own, never to a
+ *  background check's, and never to a study lesson's own deadline, so the lesson stays on
+ *  screen. The app's and the learner's own entries are listed only. */
+export function followVisits(action: AgentAction): boolean {
+	return isAgentEntry(action) && !action.background && !action.stay;
 }
 
 /** What Follow must do to show an action's page: switch space, go to the

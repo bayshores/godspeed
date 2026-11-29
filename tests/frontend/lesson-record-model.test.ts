@@ -1,11 +1,12 @@
 /**
  * A space's lessons on Progress: unfinished beside finished, the rows shown
  * with "Show all", the day a finished row names, an unfinished row's
- * blocks, its key, and the edits shown before the payload has them.
+ * blocks, its key, when and where one was left, and the edits shown before
+ * the payload has them.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { dayWord, keyLabel, lessonsFor, pendingEdits, shownRows, splitLessons, stepBlocks, withEdits } from "../../src/frontend/components/overview/lesson-record-model.ts";
+import { dayWord, keyLabel, leftWhen, lessonsFor, pendingEdits, shownRows, splitLessons, stepBlocks, withEdits } from "../../src/frontend/components/overview/lesson-record-model.ts";
 import type { LessonProgress } from "../../src/shared/core/index.ts";
 
 const lesson = (chatId: string, day: number, over: Partial<LessonProgress> = {}): LessonProgress => ({
@@ -47,6 +48,28 @@ describe("shownRows", () => {
 
 	it("Show all shows every row and no button", () => {
 		assert.deepEqual(shownRows(many(13), 12, true), { rows: many(13), showAll: null });
+	});
+});
+
+describe("leftWhen", () => {
+	const now = new Date(2026, 10, 17, 12, 0).getTime();
+	const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+
+	it("says the lesson's age in the lesson list's words, with a capital first", () => {
+		const said = (updatedAt: string) => leftWhen({ updatedAt }, now);
+		assert.equal(said(ago(0)), "Just now");
+		assert.equal(said(ago(5)), "5 minutes ago");
+		assert.equal(said(ago(120)), "2 hours ago");
+		assert.equal(said(ago(25 * 60)), "Yesterday");
+		assert.equal(said(ago(3 * 24 * 60)), "3 days ago");
+		assert.equal(said(ago(10 * 24 * 60)), "Nov 7");
+	});
+
+	it("adds where it stopped: what is next, else the topic it was in", () => {
+		const updatedAt = ago(60);
+		assert.equal(leftWhen({ updatedAt, inTopic: "Free list" }, now), "1 hour ago, in the middle of Free list");
+		assert.equal(leftWhen({ updatedAt, inTopic: "Free list", stop: { at: updatedAt, next: "Coalescing" } }, now), "1 hour ago, Coalescing is next");
+		assert.equal(leftWhen({ updatedAt, stop: { at: updatedAt, next: null } }, now), "1 hour ago");
 	});
 });
 

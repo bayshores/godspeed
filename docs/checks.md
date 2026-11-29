@@ -48,7 +48,8 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | An `unwrap` or `expect` in Rust the app runs, other than an `expect` that cannot fail under `#[expect(clippy::expect_used, reason = "...")]` | clippy on the libraries and binaries only | `package.json`, `rust:check` |
 | A bare task spawn, clock read, sleep or file write in Rust | clippy | `clippy.toml` |
 | A Rust `pub` item whose name the code the app builds writes only where an item is defined or in a `pub use` | `tests/repo/rust-pub-used.test.ts` | the test |
-| A Rust `pub` item that no other crate, and no test outside its crate's `src`, names along a path from the crate (`use gs_core::a::B`, `gs_core::a::b()`), through a macro the crate exports, or in the signature of an item it takes; where two items of the crate share a name, only a path to the item's own module counts | `tests/repo/rust-pub-used.test.ts` | `tests/repo/exceptions/rust-pub-wide.json` |
+| A Rust `pub` item that no other crate, and no test outside its crate's `src`, names along a path from the crate (`use gs_core::a::B`, `gs_core::a::b()`), through a macro the crate exports, or in the signature of an item it takes; where two items of the crate share a name, only a path to the item's own module counts. A crate with no library (the shell) is left out, because rustc already reports what a binary does not use | `tests/repo/rust-pub-used.test.ts` | the test |
+| A `pub` line at the root of a binary (the shell's and the server's `main.rs`), which hides what is under it from rustc's dead code report | `tests/repo/rust-pub-used.test.ts` | the test |
 | A Rust save or delete whose error is thrown away (`let _ =`, `.ok();`) | `tests/repo/ignored-writes.test.ts` | the test |
 | A Rust file over 17,000 characters, about 500 lines | `tests/repo/file-size.test.ts` | `tests/repo/exceptions/file-size.json` |
 | An unused Rust dependency | `cargo machete` | `package.json`, `rust:check` |
@@ -58,6 +59,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A broken screen layout | `npm run layout` (not part of `check`) | `scripts/layout-screens.mjs` |
 | A broken screen in the gpui app: a control or text outside the window, two that overlap, a text cut off, a page or Activity of the wrong width, choice tiles of one line at different heights, or a place no control reaches | the app's layout check, tests of `gs-app` on the Mac (`cargo test -p gs-app`, part of `rust:check`) | `crates/app/src/layout_check/rules.rs`, `crates/app/src/layout_check/reach.rs` |
 | A call in the gpui app to a services step that sets the teacher's agent working: the start's mock, health and catch-up steps, a lesson's notes pass, a lesson's turn, or a read of the jobs that wakes them | `tests/repo/app-starts-no-agent.test.ts` | the test |
+| A page with two bright keys, where neither says what to do next | `npm run layout` (two main keys) | `scripts/layout-page.mjs` |
 | A list of exceptions that grew | `tests/repo/ratchet.test.ts` | `tests/repo/exceptions/` |
 
 ## Exceptions

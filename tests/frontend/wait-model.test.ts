@@ -20,12 +20,17 @@ describe("deskHead", () => {
 		const said = (cause: LessonWork["cause"]) => deskHead("Claude", live({ cause }));
 		assert.equal(said("first"), "Claude is getting your first step ready.");
 		assert.equal(said("answer"), "Claude is reading your answer.");
-		assert.equal(said("problem"), "Claude is checking your work.");
-		assert.equal(said("ask"), "Claude is answering your question.");
+		assert.equal(said("hint"), "Claude is writing a hint.");
+		assert.equal(said("simpler"), "Claude is explaining it more simply.");
 		assert.equal(said("next"), "Claude is writing the next step.");
 		assert.equal(said("job"), "Claude is writing the next step.");
 		assert.equal(said("retry"), "Claude is trying again.");
 		assert.equal(said("open_problem"), "Claude is getting the problem ready.");
+	});
+
+	it("says only that a typed message is read, since it can be work or a question, then that the teacher works on it", () => {
+		assert.equal(deskHead("Claude", live({ cause: "message" })), "Claude is reading your message.");
+		assert.equal(deskHead("Claude", live({ cause: "message", steps: [step("s1", "Reading HW7.pdf")] })), "Claude is working on it.");
 	});
 
 	it("says nothing before the server's first word", () => {

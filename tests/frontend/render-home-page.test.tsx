@@ -42,6 +42,8 @@ const { MemoryRouter, useLocation } = await import("react-router");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 const { NextCard } = await import("../../src/frontend/components/home-page/next-card.tsx");
 const { HomeBody } = await import("../../src/frontend/components/home-page/home-body.tsx");
+const { HomePage } = await import("../../src/frontend/components/home-page/home-page.tsx");
+const { SpaceProvider, useSpaces } = await import("../../src/frontend/components/space-context.tsx");
 const { useLessonStart } = await import("../../src/frontend/components/study-page/use-lesson-start.ts");
 const { homeLists } = await import("../../src/frontend/components/home-page/home-page-model.ts");
 const { SpaceFacts } = await import("../../src/frontend/components/overview/space-facts.tsx");
@@ -97,6 +99,25 @@ async function mount(node: React.ReactNode): Promise<HTMLElement> {
 	await act(async () => root!.render(node));
 	return host;
 }
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+const $ = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+/** Types into Home's study line. */
+const type = (text: string) =>
+	act(async () => {
+		const input = $("home-study-input")!;
+		// linkedom gives an input no default type, so React would not see a text field.
+		Object.defineProperty(input, "type", { value: "text" });
+		Object.defineProperty(input, "value", { configurable: true, writable: true, value: text });
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+/** Enter in Home's study line. */
+const pressEnter = () =>
+	act(async () => {
+		const e = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(e, "key", { value: "Enter" });
+		$("home-study-input")!.dispatchEvent(e);
+		await new Promise((r) => setTimeout(r, 10));
+	});
 
 describe("Ticking a deadline done", () => {
 	const writes: { url: string; body: unknown }[] = [];
@@ -145,7 +166,6 @@ describe("Ticking a deadline done", () => {
 		);
 		await settle();
 	}
-	const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
 	const notice = () => document.querySelector<HTMLElement>('[data-testid="done-notice"]');
 
 	describe("the Done moment", () => {
@@ -427,6 +447,7 @@ function page(props: Partial<React.ComponentProps<typeof HomeBody>> = {}): strin
 				deadlineProgress={new Map()}
 				spacesProgress={new Map([["spc_la", spaceProgress({ counts: [9, 3, 0, 6] })], ["spc_os", spaceProgress({ counts: [4, 1, 0, 12] })]])}
 				noSpaceProgress={null}
+				noSpaceError={null}
 				progressErrors={new Map()}
 								newFiles={new Map()}
 				busyOn={null}
@@ -508,6 +529,7 @@ describe("Home, under the deadlines: Unfinished and Work on next", () => {
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", nextProgress()]])}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 					newFiles={new Map()}
 					busyOn={null}
@@ -574,11 +596,34 @@ describe("Home, as a whole page", () => {
 		assert.ok(!/class="grid[^"]*items-start/.test(html), "every column as tall as the fullest");
 	});
 
-	it("no spaces: the sentence and Add a space, nothing else", () => {
+	it("no spaces: the study line, the sentence and Add a space, nothing else", () => {
 		const html = page({ spaces: [], spacesProgress: new Map() });
 		assert.match(section(html, "today-empty", "</p>"), /None yet\. A space holds one subject&#x27;s files, deadlines and lessons\./);
 		assert.ok(tag(html, "today-add-space").includes("lh-btn-main"));
-		for (const id of ["today-studied", "today-spaces", "home-add-deadline"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+		assert.ok(html.includes('data-testid="home-study-input"'), "a topic can be typed before the first space");
+		for (const id of ["today-studied", "today-spaces", "home-add-deadline", "home-study-space", "today-unfinished"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+	});
+
+	it("no spaces, with a lesson left unfinished: it shows under the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress() });
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf('data-testid="today-unfinished"'));
+		assert.ok(section(html, "today-unfinished", "</ul>").includes("Pointers and arrays"));
+		assert.ok(!html.includes('data-testid="today-work-on-next"'), "a topic to work on needs a space");
+	});
+
+	it("no spaces: a lesson that could not start says why, above the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), lessonError: "The teacher is offline." });
+		assert.match(html, /<p role="alert"[^>]*>The teacher is offline\.<\/p>/);
+		assert.ok(html.indexOf("The teacher is offline.") < html.indexOf('data-testid="today-add-space"'));
+	});
+
+	it("no spaces: a failed read of the lessons says so where Unfinished would be, unless an earlier read is kept", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceError: "HTTP 500" });
+		assert.match(html, /<p role="alert"[^>]*>Couldn&#x27;t load your lessons\.<\/p>/);
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf("Couldn&#x27;t load your lessons."));
+		const kept = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress(), noSpaceError: "HTTP 500" });
+		assert.ok(!kept.includes("Couldn&#x27;t load"), "the lessons read before still show");
+		assert.ok(kept.includes('data-testid="today-unfinished"'));
 	});
 
 	it("spaces but no deadlines: no card and no week, the sentence, the spaces and Add a deadline", () => {
@@ -643,6 +688,7 @@ describe("Picking in the week", () => {
 					deadlineProgress={new Map()}
 					spacesProgress={new Map()}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 										newFiles={new Map()}
 					busyOn={null}
@@ -895,6 +941,7 @@ describe("Home's study line", () => {
 				deadlineProgress={new Map()}
 				spacesProgress={new Map()}
 				noSpaceProgress={null}
+				noSpaceError={null}
 				progressErrors={new Map()}
 				newFiles={new Map()}
 				busyOn={busyOn}
@@ -927,22 +974,6 @@ describe("Home's study line", () => {
 			</MemoryRouter>,
 		);
 	}
-	const $ = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
-	const type = (text: string) =>
-		act(async () => {
-			const input = $("home-study-input")!;
-			// linkedom gives an input no default type, so React would not see a text field.
-			Object.defineProperty(input, "type", { value: "text" });
-			Object.defineProperty(input, "value", { configurable: true, writable: true, value: text });
-			input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-		});
-	const pressEnter = () =>
-		act(async () => {
-			const e = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-			Object.defineProperty(e, "key", { value: "Enter" });
-			$("home-study-input")!.dispatchEvent(e);
-			await new Promise((r) => setTimeout(r, 10));
-		});
 	const click = (testid: string) =>
 		act(async () => {
 			$(testid)!.click();
@@ -983,12 +1014,101 @@ describe("Home's study line", () => {
 		assert.deepEqual(posts, [{ title: "Deadlock", spaceId: "spc_os" }]);
 	});
 
-	it("is drawn once the page is ready and there is a space, with its name for a screen reader", () => {
+	it("with no space there is no chip, and the line starts a lesson with no space", async () => {
+		await line([]);
+		assert.ok($("home-study-space") === null);
+		await type("Eigenvalues");
+		await pressEnter();
+		assert.deepEqual(posts, [{ title: "Eigenvalues" }]);
+	});
+
+	it("is drawn once the page is ready, with its name for a screen reader", () => {
 		const html = page();
 		assert.match(tag(html, "home-study-input"), /aria-label="What do you want to study\?"/);
 		assert.match(tag(html, "home-study-input"), /placeholder="What do you want to study\?"/);
 		assert.ok(!page({ ready: false }).includes("home-study"));
-		assert.ok(!page({ spaces: [] }).includes("home-study"));
+	});
+});
+
+describe("Home with the app's own providers", () => {
+	const original = globalThis.fetch;
+	const posts: Record<string, unknown>[] = [];
+	/** What GET /api/spaces answers. */
+	let listed: SpaceSummary[] = [];
+	let release: () => void = () => {};
+	let refreshSpaces: () => Promise<void> = async () => {};
+	afterEach(() => {
+		globalThis.fetch = original;
+		posts.length = 0;
+	});
+	after(() => {
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+		Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+	});
+
+	function SpacesRefresh() {
+		refreshSpaces = useSpaces().refresh;
+		return null;
+	}
+	/** HomePage as the app mounts it, with `active` the window's space. With
+	 *  `hold`, a space's progress is answered only on `release()`. */
+	async function home(active: string | null, spaces: SpaceSummary[], hold = false) {
+		listed = spaces;
+		Object.assign(globalThis, {
+			requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
+			cancelAnimationFrame: (id: number) => clearTimeout(id),
+		});
+		const held = new Promise<void>((r) => (release = r));
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ id: "c1", title: "Eigenvalues" });
+			}
+			if (url === "/api/spaces") return Response.json({ spaces: listed });
+			if (url.startsWith("/api/deadlines")) return Response.json({ deadlines: [], doneToday: [] });
+			if (url.startsWith("/api/progress")) {
+				if (hold && !url.includes("space=none")) await held;
+				return Response.json(spaceProgress());
+			}
+			return Response.json({});
+		}) as typeof fetch;
+		const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
+		await mount(
+			<ServerEventsProvider connect={connect as never}>
+				<MemoryRouter initialEntries={["/"]}>
+					<SpaceProvider initialActive={active} initialSpaces={spaces}>
+						<OpenDeadlinesProvider>
+							<HomePage />
+							<SpacesRefresh />
+						</OpenDeadlinesProvider>
+					</SpaceProvider>
+				</MemoryRouter>
+			</ServerEventsProvider>,
+		);
+		await settle();
+	}
+
+	it("a topic typed with no open space starts a lesson in no space, even while the window's space is a closed one", async () => {
+		await home("spc_old", [space("spc_old", "Old space", { closed: true })]);
+		assert.ok($("today-add-space"), "Home with no open space");
+		await type("Eigenvalues");
+		await pressEnter();
+		assert.deepEqual(posts, [{ title: "Eigenvalues" }]);
+	});
+
+	it("a first space added on Home waits for its progress before the page draws it", async () => {
+		await home(null, [], true);
+		assert.ok($("today-add-space") && !$("home-loading"), "Home with no space is drawn");
+		listed = [LA];
+		await act(() => refreshSpaces());
+		await settle();
+		assert.ok($("home-loading"), "the new space's progress is still being read");
+		assert.ok(!$("today-spaces"));
+		await act(async () => release());
+		await settle();
+		assert.ok(!$("home-loading"));
+		assert.ok($("today-spaces"), "then the space is drawn with its progress");
 	});
 });
 
@@ -1018,6 +1138,7 @@ describe("Your spaces", () => {
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", spaceProgress()]])}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 										newFiles={new Map([["spc_la", "2 new files since Monday"]])}
 					busyOn={null}

@@ -7,6 +7,8 @@ use gs_base::clock;
 use gs_json::{Json, json};
 use gs_runtime::{End, Usage};
 
+use gs_core::messages::lead_in::end_lead_in;
+use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use gs_core::messages::role::Role;
 use super::events::AgentEvent;
 use super::messages::tool_calls;
@@ -173,7 +175,9 @@ impl TranscriptBuilder {
 
 	/// A godspeed call in the reply being written, as a `toolCall` block. A call the step already
 	/// holds (its calls come first, then each runs) is not added twice. One that `may_hold` is not
-	/// shown until `decide` says it is not held.
+	/// shown until `decide` says it is not held. A problem or a part it opens stands before the
+	/// lesson text in reading order, so the step's text right before that call, past any
+	/// `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
 	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, may_hold: bool, emit: &mut dyn FnMut(AgentEvent)) -> Json {
 		// The step may be closed already by an earlier call's result; its calls are still its own.
 		let held = self.step.as_mut().and_then(|step| Self::blocks(step).iter().find(|b| b["type"].as_str() == Some("toolCall") && b["id"].as_str() == Some(id)).cloned());
@@ -186,7 +190,14 @@ impl TranscriptBuilder {
 		}
 		let step = self.writing(emit);
 		step.open_text = false;
-		Self::blocks(step).push(block.clone());
+		let blocks = Self::blocks(step);
+		if [PRACTICE_PROBLEM_TOOL, HOMEWORK_PART_TOOL].contains(&name)
+			&& let Some(line) = blocks.iter_mut().rev().find(|b| b["name"].as_str() != Some(PRACTICE_CONCLUDE_TOOL)).filter(|b| b["type"].as_str() == Some("text"))
+			&& let Some(ended) = end_lead_in(line["text"].str_or_empty())
+		{
+			line.set("text", ended);
+		}
+		blocks.push(block.clone());
 		self.show(emit);
 		block
 	}
@@ -374,6 +385,41 @@ mod tests {
 		assert_eq!((messages[0]["stopReason"].as_str(), messages[0]["usage"]["input"].as_f64(), messages[0]["usage"]["cacheRead"].as_f64()), (Some("toolUse"), Some(40.0), Some(60.0)));
 		assert_eq!((messages[2]["stopReason"].as_str(), messages[2]["content"][0]["text"].as_str()), (Some("stop"), Some("More.")));
 		assert!(messages[2].get("usage").is_none(), "missing usage stays missing");
+	}
+
+	/// The line of each assistant message as the page is sent it, then the saved line.
+	fn lines_shown(calls: &[(&str, &str)]) -> (Vec<String>, String) {
+		let mut builder = TranscriptBuilder::new(json!({}));
+		let mut shown = Vec::new();
+		let mut emit = |event: AgentEvent| {
+			if let AgentEvent::MessageStart(m) | AgentEvent::MessageUpdate(m) = event
+				&& Role::Assistant.is(&m)
+				&& m["content"].items().len() > 1
+			{
+				shown.push(m["content"][0]["text"].str_or_empty().to_owned());
+			}
+		};
+		builder.start(&mut emit);
+		builder.text_done("Now the same format, run in the other direction:".to_owned(), &mut emit);
+		for (id, name) in calls {
+			builder.tool_call(id, name, &json!({}), false, &mut emit);
+		}
+		builder.finish(&End::Completed, &mut emit);
+		let saved = builder.messages()[0]["content"][0]["text"].str_or_empty().to_owned();
+		(shown, saved)
+	}
+
+	#[test]
+	fn the_line_before_what_opens_in_the_problem_pane_ends_in_a_period_as_it_opens() {
+		let period = "Now the same format, run in the other direction.";
+		for calls in [&[("p1", PRACTICE_PROBLEM_TOOL)][..], &[("c1", PRACTICE_CONCLUDE_TOOL), ("p1", PRACTICE_PROBLEM_TOOL)], &[("t1", HOMEWORK_PART_TOOL)]] {
+			let (shown, saved) = lines_shown(calls);
+			assert_eq!(saved, period, "{calls:?}");
+			assert_eq!(shown.last().map(String::as_str), Some(period), "the page gets it with the call: {calls:?}");
+		}
+		// A quiz comes after the line in reading order, so its colon points at it.
+		let (_, saved) = lines_shown(&[("q1", "quiz")]);
+		assert_eq!(saved, "Now the same format, run in the other direction:");
 	}
 
 	#[test]

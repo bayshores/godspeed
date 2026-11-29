@@ -88,7 +88,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 ### Style and done
 
 - Short files with one job, short comments that say why, no history or phase notes in comments, no dead code.
-- An item is `pub` only when another crate takes it, or a test outside its crate's `src` does (`crates/<crate>/tests/`, another crate's tests). Anything else is `pub(crate)` or private, so rustc reports it once nothing uses it.
+- An item is `pub` only when another crate takes it, or a test outside its crate's `src` does (`crates/<crate>/tests/`, another crate's tests). Anything else is `pub(crate)` or private, so rustc reports it once nothing uses it. The shell has no library, so rustc already reports what it does not use: there `pub` is free inside a module. Nothing at the root of a binary's `main.rs` is `pub`.
 - No `unsafe`, except the shell's platform modules ([tauri-shell/files.md](tauri-shell/files.md#rules)).
 - Workspace dependencies are listed in root `Cargo.toml`. Indent with tabs.
 - Done means `npm run rust:check` passes: cargo test, clippy with `-D warnings` (also with the shell's `screens` and `self-test` features, and over the libraries and binaries with `unwrap` and `expect` refused) and cargo-machete. Remove an unused dependency; do not ignore it.
@@ -141,7 +141,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 | `SpaceStore::coloring` | picking and saving a space's color, so two spaces never get the same one | Inside the space lock (`get_space` holds it through `try_lock`); nothing else is locked while it is held |
 | `SpacesState::shortcut_sync` | one shortcut sync at a time (it rewrites the manifest) | Never while a `LockKey` is held; the sync reads spaces inside it, which takes `LockKey::Space` briefly |
 | `ExtractionState::graph_lock` | one graph extraction at a time (async mutex) | Never while a `LockKey` is held (a guard cannot cross an `.await`); the extraction takes graph and chat locks inside it |
-| `TurnsState::carrying_talk` | one carry-over of the terminal's old chats at a time, so two reads of the talk list never carry a chat over twice | Before any chat lock, never while a `LockKey` is held; the carry-over writes chat records inside it |
+| `TurnsState::carrying_talk` | one carry-over of the terminal's old chats at a time, and one naming again of a chat an older build named by a paste's wrapper, so two reads of the talk list never carry a chat over or rename it twice | Before any chat lock, never while a `LockKey` is held; the carry-over writes chat records inside it |
 | `ONE_AT_A_TIME` in `reindex_kept_pages` | one kept-page re-index at a time (async mutex) | Never while a `LockKey` is held; the index reads spaces inside it |
 
 ### Holding a lock

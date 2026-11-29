@@ -263,15 +263,21 @@ pub fn chunk_text(text: &str) -> ChunkedFile {
 	ChunkedFile { chunks, extent: format!("{count} {}", if count == 1 { "line" } else { "lines" }) }
 }
 
-/// A point inside a file as the agent names it: "p. 12" / "12" is 12, "12:30" is 750 s,
-/// "lines 40–80" is 40. None when it has no number.
-pub fn range_point(range: &str) -> Option<f64> {
-	static TIME: LazyLock<Re> = LazyLock::new(|| Re::new(r"(\d+(?::\d{1,2}){1,2})", ""));
-	static NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(r"\d+", ""));
-	if let Some(time) = TIME.captures(range) {
-		return Some(cue_seconds(&time.get(1).unwrap_or_default()));
-	}
-	NUMBER.captures(range).map(|n| js_number_of(&n.as_string()))
+/// The places a range names inside a file, as the agent writes it: "p. 12" is (12, 12),
+/// "pages 1 to 12" is (1, 12), "12:30-15:00" is (750, 900) in seconds. A second number that comes
+/// before the first is ignored. None when it has no number.
+pub fn range_span(range: &str) -> Option<(f64, f64)> {
+	// A dash or "to", then perhaps a word again ("p. 3 - p. 5").
+	const UNTIL: &str = r"\s*(?:[-–—]|to\b)\s*(?:[a-z]+\.?\s*)?";
+	static TIME: LazyLock<Re> = LazyLock::new(|| Re::new(&format!(r"(\d+(?::\d{{1,2}}){{1,2}})(?:{UNTIL}(\d+(?::\d{{1,2}}){{1,2}}))?"), "i"));
+	static NUMBER: LazyLock<Re> = LazyLock::new(|| Re::new(&format!(r"(\d+)(?:{UNTIL}(\d+))?"), "i"));
+	let (found, read): (_, fn(&str) -> f64) = match TIME.captures(range) {
+		Some(time) => (time, cue_seconds),
+		None => (NUMBER.captures(range)?, js_number_of),
+	};
+	let from = read(&found.get(1).unwrap_or_default());
+	let to = found.get(2).map(|end| read(&end)).filter(|&to| to >= from).unwrap_or(from);
+	Some((from, to))
 }
 
 /// The most characters a snippet shows.
@@ -340,7 +346,7 @@ mod tests {
 		assert_eq!(chunk_file("deck.pptx", "no heads").extent, "0 slides");
 		let book = chunk_file("book.epub", "--- Section 1 ---\nSets\nA set is a collection.\n\n--- Section 2 ---\nLogic");
 		assert_eq!((book.chunks[1].range.as_str(), book.chunks[1].text.as_str(), book.extent.as_str()), ("section 2", "Logic", "2 sections"));
-		assert_eq!(range_point("section 2"), Some(2.0));
+		assert_eq!(range_span("section 2"), Some((2.0, 2.0)));
 	}
 
 	#[test]
@@ -355,11 +361,23 @@ mod tests {
 
 	#[test]
 	fn places_read_like_the_agent_writes_them() {
-		assert_eq!(range_point("p. 12"), Some(12.0));
-		assert_eq!(range_point("12:30"), Some(750.0));
-		assert_eq!(range_point("1:02:03"), Some(3723.0));
-		assert_eq!(range_point("lines 40–80"), Some(40.0));
-		assert_eq!(range_point("start"), None);
+		for (range, span) in [
+			("p. 12", (12.0, 12.0)),
+			("p. 1-12", (1.0, 12.0)),
+			("pp. 3–5", (3.0, 5.0)),
+			("Pages 1 to 12", (1.0, 12.0)),
+			("p. 3 - p. 5", (3.0, 5.0)),
+			("lines 40–80", (40.0, 80.0)),
+			("slide 4, then 9", (4.0, 4.0)),
+			("p. 5-3", (5.0, 5.0)),
+			("p. 1 total 12", (1.0, 1.0)),
+			("12:30", (750.0, 750.0)),
+			("12:30-15:00", (750.0, 900.0)),
+			("1:02:03 to 1:03:00", (3723.0, 3780.0)),
+		] {
+			assert_eq!(range_span(range), Some(span), "{range}");
+		}
+		assert_eq!(range_span("start"), None);
 		assert_eq!(cue_seconds("00:01:02,500"), 62.5);
 		assert!(cue_seconds("1,2,3").is_nan());
 	}

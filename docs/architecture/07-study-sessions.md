@@ -4,8 +4,8 @@ Every new lesson is a study session (`kind: "study"` on the chat record). No pro
 
 Started from:
 
-- "Study something new" on the Lessons sheet of a space's Progress page (study page, `/new`), or the same words on the "Start this space" card of a space with nothing in it
-- The line in Home's head ("What do you want to study?"): a typed topic and the space it goes in (a chip, drawn when there are several open spaces; it starts on the active space), started in that space with `POST /api/chats` and its `spaceId`
+- "Study something new" on the Lessons sheet of a space's Progress page (study page, `/new`), the same words first in the top bar's plus list on every page, or on the "Start this space" card of a space with nothing in it
+- The line in Home's head ("What do you want to study?"): a typed topic and the space it goes in (a chip, drawn when there are several open spaces; it starts on the active space), started in that space with `POST /api/chats` and its `spaceId`. Before the first space the line is there too, and the lesson is made with no `spaceId`
 - Study or Continue on Home's card, a topic row in Home's Work on next block, or Study on a deadline page
 - Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
 - "Go over it with {teacher}" on a mock's results
@@ -36,16 +36,27 @@ Lessons on files, the Document panel and homework sessions are in [7.2](07.2-les
 
 ### Unfinished lessons
 
-Each lesson row in the progress payload carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its side column, with the key that opens the newest in the card's head; the finished ones in its Lessons sheet, never both), Home's Unfinished block and the Study page's Continue row all read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
+Each lesson row in the progress payload carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true), on an unfinished row where its plan stopped (`stop`: `{ at, next }` while it waits at a stop, else `inTopic`: the topic it is in the middle of, `insert_stopping_place`) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its Continue card; the finished ones in its Lessons sheet, never both), Home's Unfinished block and the Study page's Continue row all read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
 
 1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
 2. It is a lesson on files with problems listed, and one is not done.
 3. It has a plan that has not reached its end, and either it is not at its last step in learning order or a stop is left to go on from.
 4. It has no plan and a question or problem waits for the learner, or nothing has been answered yet.
 
+### The Continue card
+
+The first thing in the side column of a space's Progress page while a lesson is unfinished (`continue-card.tsx`).
+
+| Part | Rule |
+|---|---|
+| Top lesson | The unfinished one last worked in: its title (a link) across the card's width, when it was left and where it stopped (`leftWhen`: "2 hours ago, in the middle of Free list"), its blocks with their count, then More and the key Continue, or Work on it for homework |
+| Rows under it | The older unfinished lessons, newest first, up to three lessons in all until "Show all N". A deadline's Lessons card draws its rows with the same list (`LessonList`) |
+| Bright keys | The card's key is the column's only one. The next deadline's keys, the path's key and an interview's Add the date are then plain, and a deadline key that would open the same lesson is left out |
+| Motion | It is at rest when the page loads. It folds open with the first unfinished lesson and folds away with the last. Another lesson at the top redraws that block, and rows slide to a new order. Reduced motion changes it at once |
+
 ### The study agent
 
-The teacher's prompt and tools, without the planning part (`teacher/10-planning.md`) and the deadline changes (the learner makes those outside lessons). `plan_init` is in the list only when `agent_writes_plan` is true (`core::session::plan`): the app made no tree, or the agent already wrote one. That is fixed for the whole lesson, so the tool list stays the same every turn. It adds:
+The teacher's prompt and tools, without the planning part (`teacher/10-planning.md`). Of the deadline tools it has `add_space_deadline` alone, for the deadline this lesson prepares for ([8.1.3](08.1.3-agent-tools-and-notes.md#deadlines-in-a-lesson)); other deadline changes are made on the Ask page or by the learner. `plan_init` is in the list only when `agent_writes_plan` is true (`core::session::plan`): the app made no tree, or the agent already wrote one. That is fixed for the whole lesson, so the tool list stays the same every turn. It adds:
 
 - `problem` and `conclude` (`agent::tools::practice`; `problem` carries topic's `nodeId`)
 - `topic_done`, taken for any finished topic whose `topic_done` is not stored, so one the agent left out can still come later (a topic is finished while its own newest graded event finished it: a conclude with its topic stop or a right quiz tagged with it, `core::study::topic_end::finished_topics`); refused with none waiting ("No topic is finished since the last topic_done: ...")

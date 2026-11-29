@@ -724,6 +724,10 @@
 							"date"
 						]
 					}
+				},
+				"lesson_id": {
+					"description": "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",
+					"type": "string"
 				}
 			},
 			"required": [
@@ -815,6 +819,10 @@
 				},
 				"done": {
 					"type": "boolean"
+				},
+				"lesson_id": {
+					"description": "A lesson that studies for it (from list_lessons or read_space): its Study key goes on with that lesson.",
+					"type": "string"
 				}
 			},
 			"required": [
@@ -885,9 +893,34 @@
 		}
 	},
 	{
+		"name": "ask_deadline_date",
+		"title": "Ask for a deadline's date",
+		"description": "Before a lesson for something dated with no deadline yet. godspeed shows a key under your reply that sends \"Skip, start the lesson\". Write your one question as your last words and end your turn.",
+		"inputSchema": {
+			"type": "object",
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"description": "What is dated, as the space names it, e.g. \"Exam 3\"."
+				}
+			},
+			"required": [
+				"name"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
 		"name": "start_lesson",
 		"title": "Start or continue a lesson",
-		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); the first names it; ids from read_space with files:true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window.",
+		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); the first names it; ids from read_space with files:true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window. A topic for something dated with no deadline yet: ask_deadline_date first.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
-use gs_core::session::turn_cause::{DONT_KNOW, HELP_LINES};
+use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choices::choices;
 use super::record::{RIGHT, drawn};
@@ -124,7 +124,8 @@ fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).h(tokens.size.bar_key);
 	let dont_know = key("dont-know", DONT_KNOW);
-	let [hint, simpler] = HELP_LINES.map(|line| (line, key(if line == HELP_LINES[0] { "hint" } else { "simpler" }, line)));
+	let hint = (HINT_LINE, key("hint", HINT_LINE));
+	let simpler = (SIMPLER_LINE, key("simpler", SIMPLER_LINE));
 	let row = h_flex().flex_wrap().gap(px(4.)).opacity(if off { 0.5 } else { 1. });
 	if off {
 		return row.child(dont_know).child(hint.1).child(simpler.1).into_any_element();

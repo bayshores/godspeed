@@ -23,6 +23,7 @@ import { TITLE_CUT } from "../../src/frontend/components/lesson/wait-model.ts";
 import { HELP_LINES } from "../../src/frontend/components/lesson/lesson-box-model.ts";
 import { STATUS_LEGEND } from "../../src/frontend/components/overview/overview-model.ts";
 import { CHANGE_PATH_LINE, PATH_LINE } from "../../src/frontend/components/teacher/starter-model.ts";
+import { DATE_TOOL, LESSON_TOOL, SKIP_LINE } from "../../src/frontend/components/teacher/talk-model.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
 const ts = (name: string) => read(`src/shared/core/${name}.ts`);
@@ -63,8 +64,9 @@ describe("why a lesson's turn runs", () => {
 });
 
 describe("the Stuck? keys' lines", () => {
-	it("are the lines the server reads as asks, not work on the problem", () => {
-		assert.deepEqual(Object.values(HELP_LINES), strings(rust("session/turn_cause"), "HELP_LINES"));
+	it("are the hint line and the simpler line, which the server reads as their own causes", () => {
+		assert.deepEqual([HELP_LINES.hint], strings(rust("session/turn_cause"), "HINT_LINE"));
+		assert.deepEqual([HELP_LINES.simpler], strings(rust("session/turn_cause"), "SIMPLER_LINE"));
 	});
 
 	it("include the I don't know line, which the server reads as a go-ahead", () => {
@@ -81,6 +83,16 @@ describe("what a permission question is about", () => {
 describe("a lesson title cut short", () => {
 	it("ends with the mark the lesson page looks for", () => {
 		assert.ok(rust("contracts/graph").includes(`format!("{}${TITLE_CUT}"`));
+	});
+});
+
+describe("the teacher's question for a date", () => {
+	it("is asked by a tool the Ask page has, which says what the Skip key sends", () => {
+		const tools = JSON.parse(read("crates/services/src/talk/tools.json")) as { name: string; description: string }[];
+		const said = `"${SKIP_LINE}"`;
+		assert.ok(tools.some((tool) => tool.name === LESSON_TOOL), LESSON_TOOL);
+		assert.ok(tools.find((tool) => tool.name === DATE_TOOL)?.description.includes(said), "tools.json");
+		assert.ok(read("crates/services/src/talk/prompt.rs").includes(said), "prompt.rs");
 	});
 });
 
@@ -227,7 +239,7 @@ describe("Home in the gpui app", () => {
 		bothWrite(home, 'format!("due {day}{at}")', model, "`due ${day}${at}`");
 		bothWrite(home, 'format!("the {} is {}{day}{at}", event_word(&deadline.kind), if days > 1 { "on " } else { "" })', model, '`the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`');
 		bothWrite(home, '"quiz" => "quiz",\n\t\t"interview" => "interview",\n\t\t_ => "test",', model, '{ quiz: "quiz", interview: "interview" }');
-		bothWrite(home, 'format!("In the middle of {topic}.")', model, "`in the middle of ${next.inTopic}`");
+		bothWrite(home, 'format!("In the middle of {topic}.")', "src/frontend/components/overview/lesson-record-model.ts", "`in the middle of ${at.inTopic}`");
 		bothWrite(home, '1 => Some("1 topic left today.".to_owned()),\n\t\tn => Some(format!("{n} topics left today.")),', model, '`${topics} ${topics === 1 ? "topic" : "topics"} left today.`');
 		bothWrite(home, '"Nothing more is planned today."', "src/shared/core/continue-study.ts", '"Nothing more is planned today."');
 		bothWrite(home, "{teacher} can add them from your files.", model, "${teacher} can add them from your files.");
@@ -292,8 +304,13 @@ describe("a lesson in the gpui app", () => {
 	it("says what the teacher does while the learner waits in today's sentences", () => {
 		const wait = read("src/frontend/components/lesson/wait-model.ts");
 		const doing = said(words, /TurnCause::\w+ => "([^"]+)"/g);
-		assert.equal(doing.length, 7);
-		for (const line of doing) assert.ok(wait.includes(`\${name} ${line}`), line);
+		assert.equal(doing.length, 8);
+		for (const line of doing) {
+			const tail = line.replace(/^is /, "");
+			const cap = `${tail[0]!.toUpperCase()}${tail.slice(1)}`;
+			assert.ok(wait.includes(`\${name} ${line}`) || wait.includes(`"${cap}"`), line);
+		}
+		assert.ok(words.includes('TurnCause::Message if has_steps => "is working on it."') && wait.includes('"Working on it."'));
 	});
 	it("gives a verdict, names the right choice and says what comes next in today's words", () => {
 		const card = read("src/frontend/components/answered-card.tsx");

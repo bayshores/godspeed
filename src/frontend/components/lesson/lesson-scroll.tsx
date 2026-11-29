@@ -72,8 +72,8 @@ function turnBox(): HTMLElement {
  * writing row. In one column the writing row is pinned at the window's foot for the whole lesson,
  * a question stands in the page under the text, and an open problem is pinned over the text
  * (`pin`), where it folds to leave the text its room. With room for both, an open problem is the
- * page's left part, and the text and the writing row are its right part, the text resting on the
- * row. While the desk lays the page it reads in the shut book's text (`room`) with room for both, the
+ * page's left part, top to foot, and the text and the writing row are its right part, the text
+ * starting at the top. While the desk lays the page it reads in the shut book's text (`room`) with room for both, the
  * text and that page are the left part, and the desk's steps rest on the writing row at the right
  * (DeskRoomContext); the text slides there and back. With room for both (the book) and anything else to work on (`open`), the text and the turn
  * sit side by side: the turn holds still while the text scrolls, the task over the writing row. While the lesson text draws nothing (a lesson that opens

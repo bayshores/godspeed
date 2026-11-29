@@ -28,6 +28,9 @@ export interface AgentAction {
 	open?: true;
 	/** godspeed's own space check made it: listed, never visited. */
 	background?: true;
+	/** A study lesson saved its own deadline: listed, and Follow keeps the
+	 *  lesson on screen. */
+	stay?: true;
 }
 
 /** The `agent` of the app's own entries in that list (a linked folder's

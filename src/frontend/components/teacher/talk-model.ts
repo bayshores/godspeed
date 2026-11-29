@@ -59,6 +59,21 @@ export function talkLines(messages: readonly LhViewMessage[], earlier: readonly 
 	return [...before, ...now];
 }
 
+/** The teacher's tool for a date, and the one that starts a lesson. */
+export const DATE_TOOL = "ask_deadline_date";
+export const LESSON_TOOL = "start_lesson";
+/** What the key under the teacher's question for a date sends, as the teacher's instructions name it. */
+export const SKIP_LINE = "Skip, start the lesson";
+
+/** Whether the chat ends on the teacher's question for a date: its newest message is the teacher's
+ *  words, with a call that asked for the date and no lesson started after it. */
+export function asksDate(messages: readonly LhViewMessage[]): boolean {
+	const last = messages.at(-1);
+	if (last?.role !== "assistant" || !words(last, "")) return false;
+	const asked = last.parts.findLastIndex((p) => p.type === `tool-${DATE_TOOL}` && p.state !== "output-error");
+	return asked !== -1 && !last.parts.slice(asked + 1).some((p) => p.type === `tool-${LESSON_TOOL}`);
+}
+
 /** The error row: its sentence, and what its key does (none: Send sends the message again). */
 export function talkError(message: string): { text: string; retry: "again" | "read" | null } {
 	switch (lessonError(message).kind) {

@@ -18,7 +18,7 @@ use super::fn_tool::FnTool;
 use super::graph::{SearchGraph, search_graph_tool};
 use super::open_page::{OpenPage, open_page_tool};
 use super::rules::{SaveRule, save_rule_tool};
-use super::space_actions::{SpaceActions, lesson_space_change_tools};
+use super::space_actions::{LessonDeadlines, lesson_deadline_tools};
 use super::vault_note::{WriteVaultNote, write_vault_note_tool};
 use super::visual::visual_tool;
 use crate::subagents::headless::HeadlessApi;
@@ -31,7 +31,7 @@ pub struct LessonSide {
 	pub search_graph: Option<SearchGraph>,
 	pub save_rule: Option<SaveRule>,
 	/// The deadline changes a learner may ask for mid-lesson.
-	pub space_actions: Option<SpaceActions>,
+	pub deadlines: Option<LessonDeadlines>,
 	/// "Open my cheat sheet", asked mid-lesson.
 	pub open_page: Option<OpenPage>,
 	/// "Note this", and the notes a lesson writes; only in a lesson started with a vault picked.
@@ -52,8 +52,8 @@ impl LessonSide {
 		if let Some(save_rule) = &self.save_rule {
 			tools.push(save_rule_tool(save_rule.clone()));
 		}
-		if let Some(actions) = &self.space_actions {
-			tools.extend(lesson_space_change_tools(actions));
+		if let Some(deadlines) = &self.deadlines {
+			tools.extend(lesson_deadline_tools(deadlines));
 		}
 		if let Some(open) = &self.open_page {
 			tools.push(open_page_tool(open.clone()));

@@ -2,7 +2,7 @@
 //! and vector ranking.
 
 use gs_json::{Json, parse};
-use gs_search::chunks::{ChunkedFile, chunk_file, chunk_text, range_point, snippet_of};
+use gs_search::chunks::{ChunkedFile, chunk_file, chunk_text, range_span, snippet_of};
 use gs_search::fusion::{fuse_rankings, vector_ranking};
 use gs_search::keyword::keyword_index;
 
@@ -62,7 +62,8 @@ fn chunk_text_matches() {
 #[test]
 fn range_points_match() {
 	for r in case("ranges")["output"].as_arr().unwrap() {
-		assert_eq!(range_point(s(&r["range"])), r["point"].as_f64(), "{:?}", r["range"]);
+		// The recorded point is where a range starts.
+		assert_eq!(range_span(s(&r["range"])).map(|(from, _)| from), r["point"].as_f64(), "{:?}", r["range"]);
 	}
 }
 

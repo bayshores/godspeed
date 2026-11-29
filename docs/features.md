@@ -22,8 +22,8 @@ To add a row:
 |---|---|---|---|---|---|
 | Home | Home | `nav-home` | | learner | |
 | Next deadline with its Start key | Home | `today-start` | | learner | |
-| Study page | Study | `home-study-input` | | learner | `new`, `new-session` |
-| Start a lesson from a typed topic | Study | `home-topic-input` | | learner | `start_lesson` |
+| Study page | Study; top bar, plus list | `plus-study` | Home, the plus list | learner | `new`, `new-session` |
+| Start a lesson from a typed topic, before the first space too | Home; Study | `home-study-input` | Home with no space | learner | `start_lesson` |
 | Add a space | Top bar, plus list | `spaces-plus` | Home, the plus list | learner | `create_space` |
 | Switch between spaces | Top bar | `space-tabs` | | learner | |
 | Edit a space's name and description | Space head, Edit space | `space-edit` | | learner | `update_space` |
@@ -34,6 +34,7 @@ To add a row:
 | Delete a space | Edit space | `space-delete` | | learner | |
 | Progress | Progress | `nav-progress` | | learner | `space` |
 | Lessons on Progress | Progress | `lesson-record` | Progress | learner | `chat/:id` |
+| Continue your newest unfinished lesson, large at the top of the side column, with when it was left, where it stopped and the older unfinished ones under it | Progress | `unfinished-key` | Progress, a lesson but no deadline | learner | |
 | Confidence against results | Progress | `overview-confidence` | | learner | |
 | The deadline after the next one, on the next deadline's card | Progress | `next-deadline-next` | Progress with a homework next | learner | |
 | Most needed topic | Progress | `most-needed` | | learner | |
@@ -102,6 +103,7 @@ To add a row:
 | Chats list, with New chat | Ask | `ask-chats` | Ask, a chat beside the chats | learner | |
 | Follow: while the panel is shut, its slip at the page's foot saying what the teacher does and listing its steps (its own web searches, file reads and commands too), what it changed staying lit, and the teacher opening pages; while the panel is open Activity lists the steps, and on the Ask page the window stays and a change elsewhere waits as a Go to key | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Ask | `follow-start` | | learner | `open_page` |
 | Try asking | Ask | `talk-try` | Ask, a new chat | learner | |
+| Preparing for something dated with no deadline: the teacher asks for the date first, and a Skip key under its question starts the lesson without one | Ask | `talk-try` | Ask, a new chat | learner | `ask_deadline_date` |
 | Everything the teacher can do | Ask | `talk-all-ideas` | Ask, all ideas | learner | |
 | Activity and graph costs | Teacher's panel, Activity | `activity-list` | Teacher's Activity | learner | |
 | Saved rules | Settings, Teaching | `area-detail` | | learner | `save_rule` |

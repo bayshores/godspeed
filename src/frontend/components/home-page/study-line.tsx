@@ -13,19 +13,20 @@ import { SpaceMenuItems } from "./space-menu-items";
 /**
  * Home's one-line form: a topic typed, the space its lesson goes in (a chip
  * with a menu, drawn only when there are several open spaces) and the Study
- * key. The chip starts on the active space, else the first open one. An
- * empty topic starts nothing: the key puts the cursor in the line.
+ * key. The chip starts on the active space, else the first open one; with
+ * no space yet, the lesson has none. An empty topic starts nothing: the key
+ * puts the cursor in the line.
  */
-export function StudyLine({ spaces, busyOn, onStudy }: { spaces: readonly SpaceSummary[]; busyOn: string | null; onStudy: (spaceId: string, title: string) => void }) {
+export function StudyLine({ spaces, busyOn, onStudy }: { spaces: readonly SpaceSummary[]; busyOn: string | null; onStudy: (spaceId: string | null, title: string) => void }) {
 	const { active } = useSpaces();
 	const [text, setText] = useState("");
 	const [chosen, setChosen] = useState<string | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	const space = spaces.find((c) => c.id === chosen) ?? spaces.find((c) => c.id === active) ?? spaces[0]!;
+	const space = spaces.find((c) => c.id === chosen) ?? spaces.find((c) => c.id === active) ?? spaces[0];
 
 	const submit = () => {
 		const title = text.trim();
-		if (title) onStudy(space.id, title);
+		if (title) onStudy(space?.id ?? null, title);
 		else inputRef.current?.focus();
 	};
 
@@ -50,7 +51,7 @@ export function StudyLine({ spaces, busyOn, onStudy }: { spaces: readonly SpaceS
 				}}
 				className="min-w-0 flex-1 bg-transparent font-prose text-item text-ink outline-none placeholder:text-ink-3"
 			/>
-			{spaces.length > 1 && <SpaceChip spaces={spaces} space={space} onPick={setChosen} />}
+			{space && spaces.length > 1 && <SpaceChip spaces={spaces} space={space} onPick={setChosen} />}
 			<Key data-testid="home-study-start" busy={busyOn === TYPED_START} disabled={busyOn !== null} onClick={submit} className="shrink-0">
 				Study
 			</Key>

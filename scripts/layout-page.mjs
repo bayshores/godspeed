@@ -18,6 +18,9 @@
  *   bottom of letters it shows, such as the tail of a "g".
  * - turn foot: the lesson's writing row (its field, its keys and the help keys over it) reaches
  *   past the lesson's window, so the learner would scroll to answer.
+ * - sunk start: the lesson text starts under the top of its page's padding, or an open problem
+ *   beside the text under the top of its part's padding, so blank room stands over the first thing
+ *   on the page.
  * - spacing: a page leaves the shared spacing (globals.css :root): a card (.lh-card) whose sides
  *   or bottom are not the inset, two sheets in one page
  *   column side by side or one above the other at a gap that is not the shared one, or a page
@@ -43,6 +46,8 @@
  *   opened cut or faded away.
  * - broken picture: an image the page shows did not load (a file the server does not hand out
  *   as a picture, or a wrong address).
+ * - two main keys: a page (.lh-page) shows more than one bright key (.lh-btn-main) that can be
+ *   pressed.
  *
  * Each finding has a `key` naming its elements, the same from one read to the next while its
  * words (a clock) may change.
@@ -559,6 +564,28 @@ function turnFoot() {
 	return [finding("turn foot", [foot], `${label(foot)} spans ${Math.round(box.top)} to ${Math.round(box.bottom)} px, outside the lesson's window (${Math.round(view.top)} to ${Math.round(view.bottom)} px)`)];
 }
 
+/** Where a box's content starts: under its top padding. */
+const contentTop = (box) => box.getBoundingClientRect().top + parseFloat(getComputedStyle(box).paddingTop);
+
+/** Sunk start: the lesson text starts at the top of its page, and an open problem beside it at the
+ *  top of its part, each just under its padding. */
+function sunkStarts() {
+	const found = [];
+	const text = document.querySelector("[data-testid=lesson-reading]");
+	const page = text?.closest(".lh-page");
+	if (text && page && shown(text)) {
+		const gap = gapPast(text.getBoundingClientRect().top, contentTop(page));
+		if (gap) found.push(finding("sunk start", [text], `${label(text)} starts ${gap} px under the top of its page`));
+	}
+	const part = document.querySelector(".lh-turn-left:not([hidden])");
+	const problem = part?.querySelector(".lh-turn-task");
+	if (problem && shown(problem)) {
+		const gap = gapPast(problem.getBoundingClientRect().top, contentTop(part));
+		if (gap) found.push(finding("sunk start", [problem], `${label(problem)} starts ${gap} px under the top of its part`));
+	}
+	return found;
+}
+
 /** Lone notice: beside the strip only an error comes out by itself; any other waits in the strip's count. */
 function loneNotices() {
 	const peek = document.querySelector("[data-peek][data-lh-menu=quiet]:not([inert])");
@@ -639,10 +666,10 @@ function hollowBoxes() {
 	return found;
 }
 
-/** How much of a page's box lies under the last thing it holds, in whole pixels; rounding is none. */
-export function roomUnder(pageEnd, lastEnd) {
-	const room = Math.round(pageEnd - lastEnd);
-	return room > SLACK ? room : 0;
+/** How far `far` lies past `near`, in whole pixels; within SLACK is rounding, none. */
+export function gapPast(far, near) {
+	const gap = Math.round(far - near);
+	return gap > SLACK ? gap : 0;
 }
 
 /** Empty room: a page that scrolls ends with the last thing it holds. A page that fits its
@@ -664,7 +691,7 @@ function emptyRooms() {
 		}
 		if (!last) continue;
 		const style = getComputedStyle(page);
-		const room = roomUnder(page.getBoundingClientRect().bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth), lastEnd);
+		const room = gapPast(page.getBoundingClientRect().bottom - parseFloat(style.paddingBottom) - parseFloat(style.borderBottomWidth), lastEnd);
 		if (room) found.push(finding("empty room", [page], `${label(last)} ends ${room}px above the end of its page, which the window scrolls into`));
 	}
 	return found;
@@ -1012,11 +1039,17 @@ function keyChecks() {
 		const cut = [title, ...title.querySelectorAll("*")].find((el) => getComputedStyle(el).textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1);
 		if (cut) found.push(finding("cut title", [title], `${label(title)} is cut with "..."; a title wraps`));
 	}
+	// The bright key says what to do next, so a second one on the page says nothing.
+	const bright = keys.filter((key) => key.matches(".lh-btn-main:not(:disabled)"));
+	for (const page of document.querySelectorAll(".lh-page")) {
+		const both = bright.filter((key) => page.contains(key));
+		if (both.length > 1) found.push(finding("two main keys", both, `${both.map(label).join(" and ")} are all bright; a page has one bright key`));
+	}
 	return found;
 }
 
 export function checkPage() {
-	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs(), ...turnFoot(), ...loneNotices(), ...spacings(), ...barKeys(), ...emptyBoxes(), ...hollowBoxes(), ...emptyRooms(), ...cutStarts(), ...cutTails(), ...brokenPictures(), ...keyChecks()];
+	const all = [...overlaps(), ...covereds(), ...spills(), ...sideways(), ...hiddens(), ...cutOffs(), ...turnFoot(), ...sunkStarts(), ...loneNotices(), ...spacings(), ...barKeys(), ...emptyBoxes(), ...hollowBoxes(), ...emptyRooms(), ...cutStarts(), ...cutTails(), ...brokenPictures(), ...keyChecks()];
 	const seen = new Set();
 	return all.filter((f) => !seen.has(f.key) && seen.add(f.key));
 }

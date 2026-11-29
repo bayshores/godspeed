@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { LhViewMessage } from "../../src/shared/core/view.ts";
-import { readEarlier, talkError, talkLines } from "../../src/frontend/components/teacher/talk-model.ts";
+import { asksDate, readEarlier, talkError, talkLines } from "../../src/frontend/components/teacher/talk-model.ts";
 import { STREAM_DROPPED } from "../../src/frontend/components/session-core.ts";
 
 const text = (value: string) => ({ type: "text", text: value });
@@ -61,6 +61,30 @@ describe("the thread's lines", () => {
 	it("gives a message with no id a key from its place", () => {
 		const lines = talkLines([you("", text("hi"))], [], false);
 		assert.equal(lines[0]!.key, "m:0");
+	});
+});
+
+describe("the teacher's question for a date", () => {
+	const asked = { type: "tool-ask_deadline_date", state: "output-available" };
+	const question = text("Which day and time is yours?");
+	const chat = (...parts: LhViewMessage["parts"]) => [you("m1", text("prepare me for the final")), teacher("m2", ...parts)];
+
+	it("is open while the chat ends on it, whether the call came before the words or after", () => {
+		assert.equal(asksDate(chat(asked, question)), true);
+		assert.equal(asksDate(chat(question, asked)), true);
+		assert.equal(asksDate(chat({ type: "tool-start_lesson", state: "output-error" }, asked, question)), true, "a lesson tried before it asked");
+	});
+
+	it("is closed by the learner's next line", () => {
+		assert.equal(asksDate([...chat(asked, question), you("m3", text("Dec 8, 11:30"))]), false);
+	});
+
+	it("is not open with no question, a refused call, a lesson started after it, or no words", () => {
+		assert.equal(asksDate(chat(question)), false);
+		assert.equal(asksDate(chat({ ...asked, state: "output-error" }, question)), false);
+		assert.equal(asksDate(chat(asked, { type: "tool-start_lesson", state: "output-available" }, question)), false);
+		assert.equal(asksDate(chat(asked)), false);
+		assert.equal(asksDate([]), false);
 	});
 });
 

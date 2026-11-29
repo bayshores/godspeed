@@ -1,8 +1,9 @@
 /** Pure helpers for Home (home-page.tsx): per-space progress, which list a deadline goes in, which one the card shows and its words. */
-import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type ContinueStudy, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
+import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
 import { clockLabel, deadlineDateLabel } from "@/frontend/components/space-deadlines-model";
 import { DAY, HOUR, MINUTE, calendarDays, dueAtMs } from "@/frontend/components/countdown-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
+import { continueWords } from "@/frontend/components/overview/lesson-record-model";
 import { progressWords } from "@/frontend/components/overview/overview-model";
 
 export interface SpacesProgress {
@@ -10,8 +11,12 @@ export interface SpacesProgress {
 	progress: ReadonlyMap<string, ProgressPayload>;
 	/** Why a space's last read failed. */
 	errors: ReadonlyMap<string, string>;
-	/** The lessons with no space, for the week line; null before the first read. */
+	/** The lessons with no space, for the week line and Unfinished; null before the first read. */
 	noSpace: ProgressPayload | null;
+	/** Why the last read of the lessons with no space failed. */
+	noSpaceError: string | null;
+	/** A round of reads is back. */
+	read: boolean;
 }
 
 /** `spaceId` null: the lessons with no space. */
@@ -29,12 +34,13 @@ export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly stri
 		if (read && "error" in read) errors.set(spaceId, read.error);
 	}
 	const none = reads.find((r) => r.spaceId === null);
-	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace };
+	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace, noSpaceError: none && "error" in none ? none.error : null, read: true };
 }
 
-/** Every space has either data or a failed read, so no row waits on another. */
+/** A round is back and every space has either data or a failed read, so no
+ *  row waits on another. With no space, the round alone settles it. */
 export function spacesSettled(spaceIds: readonly string[], state: SpacesProgress): boolean {
-	return spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
+	return state.read && spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
 }
 
 /** The week is today and the six days after it; a deadline further away is Later. */
@@ -117,13 +123,6 @@ export function dueWords(d: OpenDeadline, nowMs: number, short = false): string 
 	if (hasProblems(d.kind)) return `due ${day}${at}`;
 	if (short) return `${day}${at}`;
 	return `the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`;
-}
-
-/** Where an unfinished Study session is: "Recursion is next", "in the
- *  middle of Recursion"; null when it says neither. */
-function continueWords(next: ContinueStudy): string | null {
-	if (next.stop?.next) return `${next.stop.next} is next`;
-	return next.inTopic ? `in the middle of ${next.inTopic}` : null;
 }
 
 /** Its Study session reached its end today and today's plan has no

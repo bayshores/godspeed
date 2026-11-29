@@ -1,12 +1,11 @@
 import { useContext, useLayoutEffect, useMemo, useRef, type Ref, type RefObject } from "react";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { ConversationEmptyState } from "@/frontend/components/ai-elements/conversation";
-import { EASE_OUT, prefersReducedMotion } from "@/frontend/components/presence";
+import { glideFrom } from "@/frontend/components/motion";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/frontend/components/queued-steers";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { useSpaceColor } from "@/frontend/components/space-context";
-import { travelGlideMs } from "@/frontend/components/sheet-glide-model";
 import { cn } from "@/frontend/lib/utils";
 import { DEFAULT_TEACHER_NAME, type LessonWork, type LhViewMessage, type Phase3 } from "@/shared/core";
 import { AgentAtWork } from "./agent-at-work";
@@ -68,8 +67,7 @@ export function ReadingPane({
 	stoppedEmpty: boolean;
 	/** What the teacher does in the running turn (useLessonWork). */
 	work: LessonWork;
-	/** The page shows the open problem's sheet beside the text or over it: the desk lays no paper of
-	 *  its own and takes no blank room, so the text rests on the writing row. */
+	/** The page shows the open problem's sheet beside the text or over it: the desk lays no paper of its own. */
 	problemSheet: boolean;
 	/** Lines typed to the teacher that wait for its reply to end. */
 	queuedSteers: QueuedSteerLine[];
@@ -109,7 +107,7 @@ export function ReadingPane({
 	const desk = useRef<HTMLDivElement>(null);
 	useDeskGlide(desk, sheetKey(sheets.at(-1)?.rows ?? []));
 	return (
-		<div data-testid="lesson-reading" data-session-find-root="" data-turn-wrote={(busy && wrote) || undefined} className={cn("lh-text-sheets flex min-w-0 flex-col gap-10", deskUp && !problemSheet && "flex-1")}>
+		<div data-testid="lesson-reading" data-session-find-root="" data-turn-wrote={(busy && wrote) || undefined} className={cn("lh-text-sheets flex min-w-0 flex-col gap-10", deskUp && "flex-1")}>
 			{sheets.map((sheet, si) => {
 				const newest = si === sheets.length - 1;
 				return (
@@ -156,7 +154,7 @@ export function ReadingPane({
 			{/* As close to the newest sheet as its rows are, at the top while it has none, and outside the sheets, so a reply that
 			    starts a sheet keeps the desk. */}
 			{shownDesk && (
-				<ArrivalRow live={arrivalsLive} className={cn("flex flex-col", sheets.at(-1)?.rows.length ? "-mt-6" : "-mt-10", !problemSheet && "flex-1")}>
+				<ArrivalRow live={arrivalsLive} className={cn("flex flex-1 flex-col", sheets.at(-1)?.rows.length ? "-mt-6" : "-mt-10")}>
 					<div ref={desk} data-state={closing ? "closed" : "open"} data-desk-closing={closing || undefined} inert={closing} className={cn("flex flex-1 flex-col", closing && "lh-fade")}>
 						<AgentAtWork chatId={actions?.chatId ?? ""} head={shownDesk.head} writing={shownDesk.writing} work={shownDesk.work} paper={paper} room={problemSheet ? null : room} closing={closing} arrive={arrive} foot={foot} />
 					</div>
@@ -193,9 +191,8 @@ function useDeskGlide(desk: RefObject<HTMLElement | null>, newest: string) {
 		const el = desk.current;
 		const was = from.current;
 		from.current = null;
-		if (!el || was === null || prefersReducedMotion() || typeof el.animate !== "function") return;
+		if (!el || was === null) return;
 		glide.current?.cancel();
-		const moved = el.getBoundingClientRect().top - was;
-		if (moved) glide.current = el.animate([{ transform: `translateY(${-moved}px)` }, { transform: "none" }], { duration: travelGlideMs(moved), easing: EASE_OUT });
+		glide.current = glideFrom(el, was - el.getBoundingClientRect().top) ?? null;
 	}, [desk, newest]);
 }

@@ -18,7 +18,7 @@ use gs_agent::tools::practice::{GraphNodes, PracticeToolContext};
 use gs_agent::tools::probe::ProbeDoneContext;
 use gs_agent::tools::rules::SaveRule;
 use gs_agent::tools::side::LessonSide;
-use gs_agent::tools::space_actions::SpaceActions;
+use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_base::{text, time};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::plan::agent_writes_plan;
@@ -31,6 +31,7 @@ use gs_engine::turn::tool_host::BeforeToolCallFn;
 use gs_json::{Json, json};
 
 use super::chat_handler::send_first_message;
+use super::homework::deadline_of;
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
@@ -136,12 +137,38 @@ fn save_rule(app: &Arc<App>, lesson_scope: Option<&str>) -> SaveRule {
 }
 
 /// The space actions a lesson's deadline changes run, named for the agent.
-fn agent_space_actions(app: &Arc<App>) -> SpaceActions {
-	let actions = Arc::new(space_actions(app, Some(folder_agent(app).label()), send_first_message(app), Mark::Started));
+fn agent_space_actions(app: &Arc<App>, mark: Mark) -> SpaceActions {
+	let actions = Arc::new(space_actions(app, Some(folder_agent(app).label()), send_first_message(app), mark));
 	Arc::new(move |name: &str, args: Json| {
 		let (actions, name) = (actions.clone(), name.to_owned());
 		Box::pin(async move { actions.run(&name, &args).await.unwrap_or_else(|| ToolOutcome::Err(format!("{name} is not a space tool."))) })
 	})
+}
+
+/// A study lesson's one deadline change, the deadline it prepares for, saved on the lesson.
+fn own_deadline_actions(app: &Arc<App>, chat_id: &str) -> SpaceActions {
+	let save = agent_space_actions(app, Mark::Stay);
+	let (app, chat_id) = (app.clone(), chat_id.to_owned());
+	Arc::new(move |name: &str, args: Json| match own_deadline_args(&app, &chat_id, args) {
+		Ok(args) => save(name, args),
+		Err(refusal) => Box::pin(async move { ToolOutcome::Err(refusal.to_owned()) }),
+	})
+}
+
+/// The teacher's deadline with the lesson's space and the lesson filled in. Read at each call:
+/// the lesson has a deadline from the first one saved.
+fn own_deadline_args(app: &App, chat_id: &str, mut args: Json) -> Result<Json, &'static str> {
+	let lesson = app.stores.chats.get_chat(chat_id);
+	let space = lesson.as_ref().and_then(|lesson| app.stores.spaces.get_space(lesson["spaceId"].as_str()?));
+	let (Some(lesson), Some(space)) = (lesson, space) else { return Err("This lesson isn't in a space, so it holds no deadline. Say so in one line, back to the lesson.") };
+	if lesson["deadlineId"].as_str().and_then(|id| deadline_of(&space, id)).is_some() {
+		return Err("This lesson already has its deadline. Changes to it happen on the Ask page: say so in one line, back to the lesson.");
+	}
+	if let Some(obj) = args.as_obj_mut() {
+		obj.insert("space_id", space["id"].clone());
+		obj.insert("lesson_id", chat_id);
+	}
+	Ok(args)
 }
 
 /// This turn's instructions and tools, from the record.
@@ -168,7 +195,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		space: lesson_scope.map(|id| space_tools(app, id, pdf_on)),
 		search_graph: graph_tools_enabled(effective).then(|| lesson_graph_search(app, lesson_scope)),
 		save_rule: Some(save_rule(app, lesson_scope)),
-		space_actions: Some(agent_space_actions(app)),
+		deadlines: Some(LessonDeadlines::Any(agent_space_actions(app, Mark::Started))),
 		open_page: Some(agent_open_page(app)),
 		write_vault_note: lesson_vault_tool(app, &chat_id, record),
 		visual: Some(get_headless(&app.pdf, app.shell.as_ref())),
@@ -188,8 +215,10 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		(ChatKind::Study, problems) => {
 			let marks_app = app.clone();
 			let check_marks = Arc::new(move |text: &str| check_cites(&marks_app, text));
-			// Study sends deadline changes outside lessons, so it has no deadline tools.
-			let teacher = TeacherToolContext { side: LessonSide { space_actions: None, ..side.clone() }, ..teacher() };
+			// Study saves only the deadline it prepares for; its other deadline changes happen on
+			// the Ask page.
+			let own = LessonDeadlines::Own(own_deadline_actions(app, &chat_id));
+			let teacher = TeacherToolContext { side: LessonSide { deadlines: Some(own), ..side.clone() }, ..teacher() };
 			study_setup(&StudyToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, writes_plan: agent_writes_plan(record), problems }, opts)
 		}
 		_ if teaching => teacher_setup(Some(&teacher()), opts),
@@ -204,6 +233,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::app::agent_actions::recent_agent_actions;
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	fn names_for(app: &Arc<App>, record: &Json, effective: &Json) -> Vec<String> {
@@ -211,8 +241,12 @@ mod tests {
 	}
 
 	fn names_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> Vec<String> {
+		setup_of(app, record, effective, teaching).host.tool_names().map(str::to_owned).collect()
+	}
+
+	fn setup_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> LessonSetup {
 		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, call_check: None };
-		lesson_setup(app, record, effective, turn).host.tool_names().map(str::to_owned).collect()
+		lesson_setup(app, record, effective, turn)
 	}
 
 	/// A new lesson tool fails here until lesson_steps.rs says what it is on the lesson's desk: a
@@ -246,15 +280,53 @@ mod tests {
 	}
 
 	#[test]
-	fn study_sends_deadline_changes_outside_lessons_and_other_lessons_keep_the_tools() {
+	fn study_only_adds_its_own_deadline_and_other_lessons_keep_every_deadline_tool() {
 		let root = scratch_dir("lesson-agent");
 		let app = test_app(&root);
 		let study = tool_names(&app, "study");
 		assert!(study.contains(&"topic_done".to_owned()));
-		assert!(!study.iter().any(|t| t.contains("deadline") || t == "list_spaces"), "{study:?}");
+		let deadline_tools: Vec<&String> = study.iter().filter(|t| t.contains("deadline") || *t == "list_spaces").collect();
+		assert_eq!(deadline_tools, ["add_space_deadline"]);
+		// The app fills in the space and the lesson, so the teacher sends the deadline alone.
+		let record = json!({ "id": "chat_a", "kind": "study", "messages": [] });
+		let setup = setup_of(&app, &record, &app.stores.settings.effective_settings().unwrap(), false);
+		let add = setup.host.specs().into_iter().find(|spec| spec.name == "add_space_deadline").unwrap();
+		assert_eq!(add.input_schema["required"], json!(["deadlines"]));
 		for kind in ["practice", "lesson"] {
-			assert!(tool_names(&app, kind).contains(&"add_space_deadline".to_owned()), "{kind}");
+			let names = tool_names(&app, kind);
+			for tool in ["list_spaces", "add_space_deadline", "update_space_deadline", "remove_space_deadline"] {
+				assert!(names.contains(&tool.to_owned()), "{kind} {tool}");
+			}
 		}
+	}
+
+	#[tokio::test]
+	async fn a_study_lesson_saves_the_one_deadline_it_prepares_for() {
+		let root = scratch_dir("lesson-agent-own-deadline");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let chat = |space: Option<&str>| app.stores.chats.create_chat("Prepare for Exam 3", Some("study"), space, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let (lesson, loose) = (chat(Some(&space_id)), chat(None));
+		let exam = json!({ "kind": "exam", "name": "Exam 3", "date": "2099-12-04" });
+		let add = async |chat_id: &str, deadlines: Json| own_deadline_actions(&app, chat_id)("add_space_deadline", json!({ "deadlines": deadlines })).await;
+		let refused = |outcome: ToolOutcome| match outcome {
+			ToolOutcome::Err(refusal) => refusal,
+			ToolOutcome::Ok { value, .. } => panic!("saved {value:?}"),
+		};
+
+		assert!(refused(add(&loose, json!([exam])).await).starts_with("This lesson isn't in a space"));
+		assert!(refused(add(&lesson, json!([exam, exam])).await).starts_with("A lesson ties to one deadline"));
+		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty());
+
+		let ToolOutcome::Ok { value, .. } = add(&lesson, json!([exam])).await else { panic!("refused") };
+		let record = app.stores.chats.get_chat(&lesson).unwrap();
+		assert_eq!((record["deadlineId"].clone(), value["tiedLesson"].clone()), (value["deadlines"][0]["id"].clone(), json!("Prepare for Exam 3")));
+		let listed = recent_agent_actions(&app);
+		assert!(listed.iter().any(|a| a["label"] == json!("Adding Exam 3") && a["stay"].truthy()), "{listed:?}");
+		assert!(refused(add(&lesson, json!([exam])).await).starts_with("This lesson already has its deadline"));
+
+		app.stores.spaces.remove_deadline(&space_id, record["deadlineId"].str_or_empty()).unwrap();
+		assert!(matches!(add(&lesson, json!([exam])).await, ToolOutcome::Ok { .. }), "its deadline was removed, so it can take another");
 	}
 
 	#[test]

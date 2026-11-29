@@ -41,7 +41,7 @@ export function hasLessonsWithNoSpace(chats: readonly Pick<ChatListItem, "spaceI
 /** The +'s name for a screen reader and its hover title. The lessons with
  *  no space are read only while its list is open, so it never names them. */
 export function plusName(closed: boolean): string {
-	return closed ? "Add a space or reopen a closed one" : "Add a space";
+	return closed ? "Study something new, add a space or reopen a closed one" : "Study something new or add a space";
 }
 
 /**

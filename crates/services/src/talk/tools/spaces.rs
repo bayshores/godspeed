@@ -23,8 +23,8 @@ pub(crate) async fn space_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> 
 	}
 }
 
-/// Where the new lesson is: the window opens it itself, or Follow does, or the learner does.
-const IN_WINDOW: &str = "The lesson is in the godspeed window.";
+/// The window has moved the learner to the lesson, so a question asked here now would be missed.
+const IN_WINDOW: &str = "The lesson is open in the godspeed window and the learner is in it now: end with one short line that asks nothing.";
 
 /// start_lesson's answer also says where the lesson is. A continued lesson is where the learner
 /// left it.

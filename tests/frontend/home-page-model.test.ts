@@ -15,7 +15,7 @@ import {
 	type SpacesProgress,
 } from "../../src/frontend/components/home-page/home-page-model.ts";
 
-const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null };
+const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null, noSpaceError: null, read: false };
 const payload = (tag: string) => ({ tag }) as unknown as ProgressPayload;
 
 describe("foldSpacesProgress", () => {
@@ -59,6 +59,14 @@ describe("foldSpacesProgress", () => {
 		assert.ok(failed.noSpace === none);
 		assert.equal(failed.errors.size, 0, "a failed read of the lessons with no space marks no space");
 	});
+
+	it("keeps why the read of the lessons with no space failed, until a read of them succeeds", () => {
+		const failed = foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }]);
+		assert.equal(failed.noSpaceError, "offline");
+		assert.equal(failed.noSpace, null);
+		const back = foldSpacesProgress(failed, [], [{ spaceId: null, payload: payload("none1") }]);
+		assert.equal(back.noSpaceError, null);
+	});
 });
 
 describe("spacesSettled", () => {
@@ -73,6 +81,11 @@ describe("spacesSettled", () => {
 
 	it("waits while a space has neither data nor an error", () => {
 		assert.equal(spacesSettled(["a", "b", "c"], state), false);
+	});
+
+	it("with no space, waits for the first round, which reads the lessons with no space", () => {
+		assert.equal(spacesSettled([], EMPTY), false);
+		assert.equal(spacesSettled([], foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }])), true);
 	});
 });
 
