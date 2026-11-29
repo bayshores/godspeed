@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, RenderImage, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, div, img, px};
 use image::{Frame, ImageFormat, RgbaImage};
 
 use crate::kit::keys::{Key, KeyKind};
@@ -22,6 +22,9 @@ const SHAPE: f32 = 1200. / 640.;
 
 /// One color as 0 to 255 for red, green and blue.
 type Rgb = [u8; 3];
+
+/// The ink and the paper a picture is drawn in; none for the page as printed.
+type Ink = Option<(Rgb, Rgb)>;
 
 fn rgb(color: Hsla) -> Rgb {
 	let color = color.to_rgb();
@@ -45,7 +48,7 @@ fn ink_in(pixels: &[u8], ink: Rgb, paper: Rgb) -> Vec<u8> {
 }
 
 /// The page piece decoded, as printed or in `ink` on `paper`.
-fn drawn(ink: Option<(Rgb, Rgb)>) -> Result<Arc<RenderImage>, String> {
+fn drawn(ink: Ink) -> Result<Arc<RenderImage>, String> {
 	let page = image::load_from_memory_with_format(PAGE, ImageFormat::Png).map_err(|err| err.to_string())?.to_rgba8();
 	let (width, height) = page.dimensions();
 	let pixels = match ink {
@@ -56,17 +59,24 @@ fn drawn(ink: Option<(Rgb, Rgb)>) -> Result<Arc<RenderImage>, String> {
 	Ok(Arc::new(RenderImage::new([Frame::new(page)])))
 }
 
-/// The page piece's picture, made once for each pair of colors and kept with the window.
-fn picture(printed: bool, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+/// The page piece's pictures, one for each pair of colors, kept for the app's life: gpui keeps a
+/// drawn picture on the GPU until it is dropped, so a copy made on each visit would pile up there.
+#[derive(Default)]
+struct Pictures(Vec<(Ink, Arc<RenderImage>)>);
+
+impl Global for Pictures {}
+
+/// The page piece's picture, decoded the first time it is drawn in these colors.
+fn picture(printed: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
 	let tokens = &cx.look().tokens;
 	let ink = (!printed).then(|| (rgb(tokens.text.one), rgb(tokens.surface.page)));
-	let kept = window.use_keyed_state("lesson:page-piece", cx, |_, _| Vec::<(Option<(Rgb, Rgb)>, Arc<RenderImage>)>::new());
-	if let Some((_, picture)) = kept.read(cx).iter().find(|(made, _)| *made == ink) {
+	let kept = cx.default_global::<Pictures>();
+	if let Some((_, picture)) = kept.0.iter().find(|(made, _)| *made == ink) {
 		return Some(picture.clone());
 	}
 	match drawn(ink) {
 		Ok(picture) => {
-			kept.update(cx, |kept, _| kept.push((ink, picture.clone())));
+			kept.0.push((ink, picture.clone()));
 			Some(picture)
 		}
 		Err(why) => {
@@ -77,8 +87,8 @@ fn picture(printed: bool, window: &mut Window, cx: &mut App) -> Option<Arc<Rende
 }
 
 /// The page piece in the reading column, `printed` or in the look's ink, with its key and caption.
-pub(crate) fn figure(page: &Entity<LessonPage>, printed: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let picture = picture(printed, window, cx);
+pub(crate) fn figure(page: &Entity<LessonPage>, printed: bool, cx: &mut App) -> AnyElement {
+	let picture = picture(printed, cx);
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "as-printed"), KeyKind::Plain)
@@ -102,8 +112,8 @@ pub(crate) fn figure(page: &Entity<LessonPage>, printed: bool, window: &mut Wind
 }
 
 /// The page being read, small and as printed, beside its file's name and its page.
-pub(crate) fn reading_row(window: &mut Window, cx: &mut App) -> AnyElement {
-	let picture = picture(true, window, cx);
+pub(crate) fn reading_row(cx: &mut App) -> AnyElement {
+	let picture = picture(true, cx);
 	let tokens = &cx.look().tokens;
 	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().rounded(px(3.)).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
 	let words = div()

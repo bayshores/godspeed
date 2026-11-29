@@ -30,11 +30,11 @@ const TEXT: [FontId; 12] = [
 pub(crate) enum Face {
 	/// Shaped and drawn by gpui's text system.
 	Text(Font),
-	/// Filled from the outlines in this font file.
-	Outline(Cow<'static, [u8]>),
+	/// Filled from the outlines in its font file.
+	Outline,
 }
 
-fn file(id: FontId) -> Option<Cow<'static, [u8]>> {
+pub(super) fn file(id: FontId) -> Option<Cow<'static, [u8]>> {
 	ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{}.ttf", id.as_str()))
 }
 
@@ -66,7 +66,7 @@ pub(crate) fn face_for(id: FontId, text: &Font) -> Face {
 		| FontId::Size1Regular
 		| FontId::Size2Regular
 		| FontId::Size3Regular
-		| FontId::Size4Regular => return file(id).map_or_else(|| Face::Text(text.clone()), Face::Outline),
+		| FontId::Size4Regular => return Face::Outline,
 		FontId::CjkRegular | FontId::CjkFallback | FontId::EmojiFallback => return Face::Text(text.clone()),
 	};
 	let face = font(family);
@@ -89,7 +89,7 @@ mod tests {
 			assert!(file(id).is_some(), "{id:?}");
 		}
 		for id in outlined {
-			assert!(matches!(face_for(id, &font("Text")), Face::Outline(_)), "{id:?}");
+			assert!(matches!(face_for(id, &font("Text")), Face::Outline), "{id:?}");
 		}
 	}
 

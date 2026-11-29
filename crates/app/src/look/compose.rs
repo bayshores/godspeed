@@ -89,8 +89,8 @@ pub(crate) struct FrameParts {
 	pub(crate) activity: ActivityState,
 	/// When Activity last opened or closed; none if it never has.
 	pub(crate) activity_changed: Option<Moment>,
-	/// What the teacher did, for Activity's list.
-	pub(crate) watched: Vec<ActivityRow>,
+	/// What the teacher did, for Activity's list, each row with the number its fade is kept by.
+	pub(crate) watched: Vec<(u64, ActivityRow)>,
 	/// The navigation is slid in over a narrow page.
 	pub(crate) nav_out: bool,
 }

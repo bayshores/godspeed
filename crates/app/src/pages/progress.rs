@@ -2,9 +2,9 @@
 //! (the deadline Now turned to, the day groups folded or shown whole, the lesson whose detail is
 //! open); `ProgressModel` is what the page shows, worked out from the feed on each frame.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use gpui_kit::{App, Context, Entity, SharedString, WeakEntity};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
 use gs_core::study::progress::TopicStatus;
 
 use super::Place;
@@ -14,10 +14,11 @@ use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::progress::SpaceProgress;
 use crate::derive::home::CardWords;
 use crate::derive::progress::FactCell;
-use crate::frame::Frame;
+use crate::frame::{Frame, mark_done};
 use crate::motion::moment::Moment;
 use crate::records::Read;
-use crate::records::feed::Snapshot;
+use crate::records::feed::Feed;
+use crate::records::ticks::Ticks;
 use crate::records::progress::Count;
 use crate::records::space_study::Outcome;
 
@@ -27,11 +28,9 @@ pub(crate) struct ProgressPage {
 	space: Option<SharedString>,
 	/// The deadline "Next" turned Now to, or the one ticked done on it, which stays for "Undo".
 	picked: Option<SharedString>,
-	/// When each deadline was last marked done or undone here, for its move.
-	ticked: HashMap<SharedString, Moment>,
-	/// The day groups folded or opened against how they start.
+	/// The day groups folded or opened against how they start, and those showing every row, by
+	/// their keys.
 	turned: HashSet<SharedString>,
-	/// The day groups showing every row.
 	whole: HashSet<SharedString>,
 	path_whole: bool,
 	notes_whole: bool,
@@ -39,11 +38,13 @@ pub(crate) struct ProgressPage {
 	detail: Option<SharedString>,
 	/// When the detail last opened, closed or turned to another lesson, for its move.
 	detail_changed: Option<Moment>,
+	/// How far the page is scrolled.
+	scroll: ScrollHandle,
 }
 
 impl ProgressPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>) -> ProgressPage {
-		ProgressPage { frame, space: None, picked: None, ticked: HashMap::new(), turned: HashSet::new(), whole: HashSet::new(), path_whole: false, notes_whole: false, detail: None, detail_changed: None }
+		ProgressPage { frame, space: None, picked: None, turned: HashSet::new(), whole: HashSet::new(), path_whole: false, notes_whole: false, detail: None, detail_changed: None, scroll: ScrollHandle::new() }
 	}
 
 	/// The page of `space` opened: another space's page starts afresh.
@@ -59,12 +60,10 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// "Mark done", or with `done` false "Undo", held in memory by the feed. The deadline stays in
-	/// Now, so its "Undo" is there.
+	/// "Mark done", or with `done` false "Undo". The deadline stays in Now, so its "Undo" is there.
 	pub(crate) fn set_done(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
-		let Some(feed) = self.frame.upgrade().map(|frame| frame.read(cx).feed().clone()) else { return };
-		feed.update(cx, |feed, cx| feed.set_done(&id, done, cx));
-		self.ticked.insert(id.clone(), Moment::now(cx));
+		let Some(frame) = self.frame.upgrade() else { return };
+		mark_done(&frame, &id, done, cx);
 		self.picked = Some(id);
 		cx.notify();
 	}
@@ -135,8 +134,10 @@ pub(crate) struct ProgressModel {
 	pub(crate) page: Entity<ProgressPage>,
 	pub(crate) space: SpaceRef,
 	pub(crate) teacher: SharedString,
-	pub(crate) ticked: HashMap<SharedString, Moment>,
+	/// What the learner ticked, with the moment each tick's move starts from.
+	pub(crate) ticks: Ticks,
 	pub(crate) detail_changed: Option<Moment>,
+	pub(crate) scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
 }
 
@@ -216,6 +217,8 @@ pub(crate) struct Lessons {
 pub(crate) struct Group {
 	/// "Unfinished", "Today", "Monday", "Last week".
 	pub(crate) name: SharedString,
+	/// What its fold is kept by: a day's date, or the name of a group that is not one day.
+	pub(crate) key: SharedString,
 	pub(crate) count: usize,
 	pub(crate) open: bool,
 	pub(crate) rows: Vec<Row>,
@@ -303,7 +306,8 @@ impl ProgressModel {
 		Place::Lesson(Some(self.space.id.clone()))
 	}
 
-	pub(crate) fn new(data: &Snapshot, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
+	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
+		let data = feed.data();
 		let found = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
 		let space = found.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let teacher = data.teacher_name();
@@ -316,8 +320,8 @@ impl ProgressModel {
 			// The spaces are read and this one is not among them: the frame goes Home.
 			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
-		let (ticked, detail_changed) = (state.ticked.clone(), state.detail_changed);
-		ProgressModel { frame, page, space, teacher, ticked, detail_changed, shown }
+		let (ticks, detail_changed, scroll) = (feed.ticks().clone(), state.detail_changed, state.scroll.clone());
+		ProgressModel { frame, page, space, teacher, ticks, detail_changed, scroll, shown }
 	}
 }
 

@@ -36,7 +36,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
 		let sentence = (gone < 1.).then(|| div().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause), cx)));
 		let steps = steps_here.then(|| step_rows(steps, cx));
-		let reading = (work.reads && steps_here).then(|| reading_row(window, cx));
+		let reading = (work.reads && steps_here).then(|| reading_row(cx));
 		let card = work.allow.then(|| allow(page, teacher, cx));
 		v_flex()
 			.id(reg("lesson:wait"))

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui_kit::{App, Pixels, Window, px};
 
-use super::Travel;
 use super::moment::Moment;
+use super::{Travel, under_reduced_motion};
 use crate::look::moves::SwapMoves;
 
 /// What is shown and, while a swap runs, what it replaced and when the swap began.
@@ -51,12 +51,54 @@ impl<T: Clone> Swap<T> {
 		if out < 1. {
 			return Drawn { content: left.clone(), opacity: 1. - out, off: (px(0.), px(0.)) };
 		}
-		let fade = began.at(moves.enter, moves.leave.length, Travel::Tone, window, cx);
-		let travel = began.at(moves.enter, moves.leave.length, Travel::Place, window, cx);
+		// The new one starts once the old one has gone, reduced motion or not.
+		let entered = began.after(under_reduced_motion(moves.leave, Travel::Tone, cx).length);
+		let fade = entered.at(moves.enter, Duration::ZERO, Travel::Tone, window, cx);
+		let travel = entered.at(moves.enter, Duration::ZERO, Travel::Place, window, cx);
 		if fade >= 1. && travel >= 1. {
 			self.left = None;
 		}
 		let (across, down) = moves.from;
 		Drawn { content: self.shown.clone(), opacity: fade, off: (across * (1. - travel), down * (1. - travel)) }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
+
+	use super::*;
+	use crate::look::quiet;
+
+	struct Swapping {
+		swap: Swap<u8>,
+		drawn: (u8, f32),
+	}
+
+	impl Render for Swapping {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let drawn = self.swap.drawn(quiet::moves().page, window, cx);
+			self.drawn = (drawn.content, drawn.opacity);
+			div()
+		}
+	}
+
+	#[gpui_kit::test]
+	fn under_reduced_motion_the_new_content_starts_clear_once_the_old_has_gone(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_reduce_motion(true));
+		let (view, cx) = cx.add_window_view(|_, _| Swapping { swap: Swap::new(1), drawn: (0, 0.) });
+		let draw = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		};
+		draw(cx);
+		view.update(cx, |swapping, cx| swapping.swap.swap_to(2, cx));
+		let leave = cx.update(|_, cx| under_reduced_motion(quiet::moves().page.leave, Travel::Tone, cx).length);
+		cx.executor().advance_clock(leave + Duration::from_millis(1));
+		draw(cx);
+		let (content, opacity) = cx.update(|_, cx| view.read(cx).drawn);
+		assert!(content == 2 && opacity < 0.05, "the new content is at {opacity} as it comes in");
 	}
 }

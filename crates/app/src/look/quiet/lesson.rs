@@ -43,7 +43,6 @@ struct Seen {
 	plan: PlanAt,
 	folded: bool,
 	printed: bool,
-	following: bool,
 	column: ScrollHandle,
 	turn_scroll: ScrollHandle,
 	writing: Entity<WritingBox>,
@@ -61,7 +60,6 @@ impl Seen {
 			plan: PlanAt { done: page.done, current: page.current, lit: page.lit, open: page.plan_open },
 			folded: page.folded,
 			printed: page.printed,
-			following: page.following,
 			column: page.column.clone(),
 			turn_scroll: page.turn.clone(),
 			writing: page.writing.clone(),
@@ -77,9 +75,6 @@ impl Seen {
 
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = Seen::of(model, cx);
-	if seen.following {
-		seen.column.scroll_to_bottom();
-	}
 	let changed = model.page.read(cx).waits_changed;
 	let tokens = &cx.look().tokens;
 	let color = model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill);
@@ -157,7 +152,7 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, window:
 	for (at, block) in seen.blocks.iter().enumerate() {
 		let (number, content, apart) = match block {
 			Block::Passage { number, text } => (*number, in_role(Role::Reading, cx.look().tokens.text.one, cx).w_full().child(text.clone()).into_any_element(), if number.is_some() { STEPS_APART } else { BLOCKS_APART }),
-			Block::Figure => (None, figure(&model.page, seen.printed, window, cx), BLOCKS_APART),
+			Block::Figure => (None, figure(&model.page, seen.printed, cx), BLOCKS_APART),
 			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
 			Block::Answered { question, answer, verdict } => (None, answered(*question, answer, *verdict, at, cx), BLOCKS_APART),
 		};

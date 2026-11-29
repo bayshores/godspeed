@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::apply_system_reduce_motion;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Task, Window, container_query, div};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, Entity, SharedString, Subscription, Task, Window, container_query, div};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -23,7 +23,7 @@ use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityRow, ActivityState};
-use crate::pages::home::{HomeModel, HomePage, studied_of};
+use crate::pages::home::{HomeModel, HomePage, focus_field, studied_of};
 use crate::pages::lesson::{LessonModel, LessonPage};
 use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::records::Read;
@@ -52,16 +52,25 @@ pub(crate) struct Frame {
 	/// The navigation is slid in over a narrow page.
 	nav_out: bool,
 	/// What the scripted teacher did since the last stay-and-watch key or lesson turn, as Activity
-	/// lists it.
-	watched: Vec<ActivityRow>,
+	/// lists it, each row with the number it was added as, which its fade is kept by.
+	watched: Vec<(u64, ActivityRow)>,
+	/// How many rows Activity has been given.
+	rows_added: u64,
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
+	/// The window the frame fills, which Home's field is focused in.
+	window: AnyWindowHandle,
+	/// The pages' models, kept between frames, and how many times the feed and each page have
+	/// changed, which a kept model is checked against.
+	models: Models,
+	changes: Changes,
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonPage>,
 	/// The lesson's plugins and demo, from the open sample's services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
+	_pages: [Subscription; 2],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	_activation: Subscription,
@@ -97,6 +106,7 @@ impl Frame {
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
 		let lesson = cx.new(|cx| LessonPage::new(this, window, cx));
+		let _pages = [cx.observe(&home, |frame, _, _| frame.changes.home += 1), cx.observe(&progress, |frame, _, _| frame.changes.progress += 1)];
 		let mut frame = Frame {
 			samples,
 			open,
@@ -107,23 +117,30 @@ impl Frame {
 			activity_changed,
 			nav_out,
 			watched: Vec::new(),
+			rows_added: 0,
 			last_space: None,
+			window: window.window_handle(),
+			models: Models::default(),
+			changes: Changes::default(),
 			home,
 			progress,
 			lesson,
 			bar,
 			_feed,
+			_pages,
 			_clock: Task::ready(()),
 			_watching: Task::ready(()),
 			_activation,
 		};
 		frame.tick(cx);
+		focus_field(&frame.home, frame.window, cx);
 		frame
 	}
 
 	/// Draws again when the feed changes. A space's page whose space is no longer open goes Home.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
+			frame.changes.feed += 1;
 			let gone = match (frame.place.shown(), &feed.read(cx).data().spaces) {
 				(Place::Space { id, .. }, Read::Ready(spaces)) => !spaces.iter().any(|space| &space.id == id && !space.closed),
 				_ => false,
@@ -195,7 +212,7 @@ impl Frame {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
 			}
-			Place::Home => self.home.update(cx, |home, _| home.ask_focus()),
+			Place::Home => focus_field(&self.home, self.window, cx),
 			Place::Lesson(space) => {
 				self.lesson.update(cx, |lesson, cx| lesson.open(space.clone(), cx));
 				self.lesson_work(None, Vec::new(), cx);
@@ -226,9 +243,20 @@ impl Frame {
 	pub(crate) fn lesson_work(&mut self, cause: Option<TurnCause>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let working = cause.map(|cause| ActivityRow::Working(wait_sentence(&teacher, cause).into()));
-		self.watched = working.into_iter().chain(steps.into_iter().map(ActivityRow::Step)).collect();
+		// A row already listed keeps its number, so it does not fade in again.
+		let mut kept = std::mem::take(&mut self.watched);
+		for row in working.into_iter().chain(steps.into_iter().map(ActivityRow::Step)) {
+			let number = kept.iter().position(|(_, listed)| *listed == row).map_or_else(|| self.next_row(), |at| kept.remove(at).0);
+			self.watched.push((number, row));
+		}
 		self._watching = Task::ready(());
 		cx.notify();
+	}
+
+	/// The number the next row Activity is given goes by.
+	fn next_row(&mut self) -> u64 {
+		self.rows_added += 1;
+		self.rows_added
 	}
 
 	/// "Study something new" on a space's page: Home opens with that space in its box's chip, and
@@ -247,7 +275,8 @@ impl Frame {
 		self.activity.watch();
 		self.watched.clear();
 		self._watching = play_timeline(watch(asked).into(), cx, |frame: &mut Self, row, cx| {
-			frame.watched.push(row);
+			let number = frame.next_row();
+			frame.watched.push((number, row));
 			cx.notify();
 		});
 		cx.notify();
@@ -281,6 +310,7 @@ impl Frame {
 		}
 		self.feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		self._feed = Frame::watch(&self.feed, cx);
+		self.changes.feed += 1;
 		self.bar = Some(cx.new(|cx| LessonBar::new(app, TITLE, cx)));
 		self.open = kind;
 		cx.notify();
@@ -303,22 +333,28 @@ impl Frame {
 		}
 	}
 
-	/// The page of `place`, composed for its room.
-	fn page(&self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	/// The page of `place`, composed for its room, from its model as kept or built anew.
+	fn page(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		match place {
 			Place::Home => {
 				let entities = (frame.clone(), self.home.clone());
-				let model = Rc::new(HomeModel::new(self.feed.read(cx).data(), self.now, entities, self.last_space.as_ref(), cx));
+				let last = self.last_space.clone();
+				let model = self.models.home.of((changes.feed, changes.home, now, last.clone()), || HomeModel::new(feed, now, entities, last.as_ref(), cx));
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Lesson(space) => {
-				let model = Rc::new(LessonModel::new(self.feed.read(cx).data(), space.as_ref(), self.lesson.clone(), self.activity.is_open()));
+				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
+				let model = self.models.lesson.of((changes.feed, space.clone(), open), || LessonModel::new(feed.data(), space.as_ref(), lesson, open));
 				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
-				let model = Rc::new(ProgressModel::new(self.feed.read(cx).data(), id, self.now, entities, cx));
-				container_query(move |size, window, cx| quiet::progress(&model, Room::of(size), window, cx)).into_any_element()
+				let model = self.models.progress.of((changes.feed, changes.progress, now, id.clone()), || ProgressModel::new(feed, id, now, entities, cx));
+				// Every state the look keeps for the page belongs to this space, so another space's
+				// page starts afresh.
+				let space = ElementId::Name(format!("space:{id}").into());
+				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
 			}
 			Place::Ask | Place::Space { .. } | Place::Outside(_) => not_in_trial::page(),
 		}
@@ -329,6 +365,53 @@ impl Frame {
 		let drawn = self.place.drawn(cx.look().moves.page, window, cx);
 		div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element()
 	}
+}
+
+/// How many times the feed and the pages whose state a model reads have told of a change.
+#[derive(Clone, Copy, Default)]
+struct Changes {
+	feed: u64,
+	home: u64,
+	progress: u64,
+}
+
+/// The pages' models, each kept with what it was built from: the changes counted, the time and
+/// the frame's own state it reads.
+#[derive(Default)]
+struct Models {
+	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
+	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
+	lesson: Kept<(u64, Option<SharedString>, bool), LessonModel>,
+}
+
+/// A model kept between frames with what it was built from, and built again only once that
+/// changed.
+struct Kept<K, M>(Option<(K, Rc<M>)>);
+
+impl<K, M> Default for Kept<K, M> {
+	fn default() -> Self {
+		Kept(None)
+	}
+}
+
+impl<K: PartialEq, M> Kept<K, M> {
+	fn of(&mut self, key: K, build: impl FnOnce() -> M) -> Rc<M> {
+		if let Some((built, model)) = &self.0
+			&& *built == key
+		{
+			return model.clone();
+		}
+		let model = Rc::new(build());
+		self.0 = Some((key, model.clone()));
+		model
+	}
+}
+
+/// "Mark done", or with `done` false "Undo", from any page: the feed holds it, with the moment its
+/// move starts from.
+pub(crate) fn mark_done(frame: &Entity<Frame>, id: &SharedString, done: bool, cx: &mut App) {
+	let feed = frame.read(cx).feed().clone();
+	feed.update(cx, |feed, cx| feed.set_done(id, done, cx));
 }
 
 /// A click handler that takes the window to `place`.

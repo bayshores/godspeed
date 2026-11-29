@@ -24,7 +24,7 @@ use crate::pages::activity::ActivityRow;
 
 /// Activity's head and list, filling the room the look gives them. With `hides`, the page beside
 /// is squeezed or gone, and "Hide" stands in the close key's place.
-pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[ActivityRow], hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[(u64, ActivityRow)], hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let close = if hides {
 		Key::new(ctl("activity", "hide"), KeyKind::Flat).h(tokens.size.bar_key).px(tokens.space.key_side).child(Words::new("Hide", Role::Key, tokens.text.two).named("activity", "hide"))
@@ -51,17 +51,18 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[
 		list.child(Words::new(format!("Nothing yet. What {teacher} reads and builds shows here."), Role::Ui, tokens.text.two).named("activity", "idle").wraps())
 	} else {
 		// The teacher works from the ask or the lesson turn until its reply.
-		let working = !watched.contains(&ActivityRow::Replied) && watched.iter().any(|row| matches!(row, ActivityRow::Asked(_) | ActivityRow::Working(_)));
-		let newest_step = watched.iter().rposition(|row| matches!(row, ActivityRow::Step(_)));
-		list.children(watched.iter().enumerate().map(|(at, row)| self::row(frame, teacher, row, at, working && Some(at) == newest_step, window, cx)))
+		let rows = || watched.iter().map(|(_, row)| row);
+		let working = !rows().any(|row| *row == ActivityRow::Replied) && rows().any(|row| matches!(row, ActivityRow::Asked(_) | ActivityRow::Working(_)));
+		let newest_step = rows().rposition(|row| matches!(row, ActivityRow::Step(_)));
+		list.children(watched.iter().enumerate().map(|(at, (number, row))| self::row(frame, teacher, (row, *number), at, working && Some(at) == newest_step, window, cx)))
 	};
 	v_flex().size_full().child(head).child(list.test_support()).into_any_element()
 }
 
-/// One row of what the teacher did, fading in from the moment it is first drawn. A step turns while
-/// it is the newest and the reply has not come.
-fn row(frame: &Entity<Frame>, teacher: &SharedString, row: &ActivityRow, at: usize, working: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let landed = *window.use_keyed_state(ElementId::Name(format!("activity:row-{at}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
+/// One row of what the teacher did, `at` its place in the list, fading in from the moment the row
+/// `number` is first drawn. A step turns while it is the newest and the reply has not come.
+fn row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&ActivityRow, u64), at: usize, working: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let landed = *window.use_keyed_state(ElementId::Name(format!("activity:row-{number}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
 	let shown = landed.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx);
 	let tokens = &cx.look().tokens;
 	let thing = format!("row-{at}");

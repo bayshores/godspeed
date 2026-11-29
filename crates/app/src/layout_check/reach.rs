@@ -138,8 +138,15 @@ fn activity_stays_open_until_the_learner_closes_it() {
 fn activity_opens_by_growing_beside_the_page() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
+	let width = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|found| f32::from(found.bounds().size.width))).unwrap();
+	let page = width(&mut cx, "reg:page").expect("the page is drawn");
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "teacher"), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(140));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	headless::picture(&mut cx, window, "activity-opening");
+	let (growing, narrowed) = (width(&mut cx, "reg:activity").unwrap_or(0.), width(&mut cx, "reg:page").unwrap_or(page));
+	assert!(growing > 0. && growing < 360., "140 ms in, Activity is {growing} wide");
+	// The page gives up Activity's width and its share of the gap between them.
+	let given = page - narrowed;
+	assert!(given >= growing && given <= growing + 12., "the page is {narrowed} wide beside Activity at {growing}, from {page}");
 }

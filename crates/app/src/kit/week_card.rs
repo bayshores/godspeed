@@ -10,9 +10,9 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Hsla, SharedString,
 use super::keys;
 use super::meters::{meter, problem_color, status_color};
 use super::words::{Role, Words};
-use crate::frame::Frame;
+use crate::frame::{Frame, mark_done};
 use crate::look::ActiveLook as _;
-use crate::pages::home::{Card, HomePage, Meter};
+use crate::pages::home::{Card, Meter};
 use crate::pages::{Place, SpacePage};
 
 /// A click that closes the card and then does `act`.
@@ -30,7 +30,7 @@ fn go(frame: &Entity<Frame>, place: Place) -> impl Fn(&mut Window, &mut App) + '
 }
 
 /// The card `shown`, for a block in the space color `color`, asking the teacher `teacher`.
-pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePage>), color_index: usize, teacher: &SharedString, window: &mut Window, cx: &mut Context<PopoverState>) -> AnyElement {
+pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teacher: &SharedString, window: &mut Window, cx: &mut Context<PopoverState>) -> AnyElement {
 	let popover = cx.entity();
 	let tokens = &cx.look().tokens;
 	let (one, two) = (tokens.text.one, tokens.text.two);
@@ -51,8 +51,8 @@ pub(crate) fn card(shown: &Card, (frame, page): (&Entity<Frame>, &Entity<HomePag
 			});
 			let (id, tick) = (id.clone(), !done);
 			let toggle = {
-				let page = page.clone();
-				move |_: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.set_done(id.clone(), tick, cx))
+				let frame = frame.clone();
+				move |_: &mut Window, cx: &mut App| mark_done(&frame, &id, tick, cx)
 			};
 			let tick_key = keys::quiet("card", if *done { "undo" } else { "done" }, if *done { "Undo" } else { "Mark done" }, cx).on_click(closing(&popover, toggle));
 			let open = keys::quiet("card", "open", "Open", cx).on_click(closing(&popover, go(frame, deadline_page)));

@@ -306,8 +306,11 @@ fn progress_waiting() {
 	progress_both(Shows::ProgressWaiting);
 }
 
+/// The key reaches the feed: both failed reads wait again. That the feed then reads and lands is
+/// shown on a real folder by `try_again_reads_the_space_again`, since a folder cannot make Home's
+/// reads fail.
 #[test]
-fn try_again_reads_again() {
+fn try_again_on_home_asks_for_the_failed_reads_again() {
 	let (mut cx, window, frame) = open(1100., |_| views::failed(), Place::Home);
 	cx.update_window(window, |_, window, cx| window.click(ctl("home", "starters-failed-retry"), cx)).unwrap();
 	let waiting = cx.update(|cx| {

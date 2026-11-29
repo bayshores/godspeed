@@ -14,7 +14,7 @@ use gpui_kit::{App, Window};
 
 use crate::look::moves::{Curve, Move, Press, SpringSpec};
 
-/// Under reduced motion a tone still fades, this long.
+/// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
 
 /// What kind of value travels, which decides what reduced motion does with it.
@@ -42,7 +42,7 @@ fn under_reduced_motion(mv: Move, travel: Travel, cx: &App) -> Move {
 	}
 	match travel {
 		Travel::Place => Move::NONE,
-		Travel::Tone => Move { length: REDUCED_FADE, curve: Curve::Linear },
+		Travel::Tone => Move { length: mv.length.min(REDUCED_FADE), curve: Curve::Linear },
 	}
 }
 
@@ -68,8 +68,12 @@ fn response_and_ratio(spec: SpringSpec) -> (Duration, f32) {
 
 /// How far a key is pressed, from 0 at rest to 1 held down: it goes down with the press's `down`
 /// move and comes back with its `back`. The key's content sinks and its fill darkens by this share.
+/// Under reduced motion the key is at once where it is going, since the sink is a place.
 pub(crate) fn pressed(held: bool, press: &Press, window: &mut Window, cx: &mut App) -> f32 {
 	let target = if held { 1. } else { 0. };
+	if cx.reduce_motion() {
+		return target;
+	}
 	let down = to("press", target, if held { press.down } else { Move::NONE }, Travel::Place, window, cx);
 	// Held, the spring rests at the bottom without travelling, so on release it springs back from
 	// where the key is.
@@ -122,6 +126,45 @@ mod tests {
 		assert!(offset == 1., "an offset is at {offset}, not at its end");
 		let opacity = reduced_after_50_ms(cx, Travel::Tone);
 		assert!((opacity - 0.5).abs() < 0.02, "an opacity is at {opacity} after 50 of 100 ms");
+	}
+
+	#[gpui_kit::test]
+	fn under_reduced_motion_a_fade_shorter_than_100_ms_keeps_its_length(cx: &mut TestAppContext) {
+		let short = Move::ms(80, Curve::Linear);
+		cx.update(|cx| {
+			cx.set_reduce_motion(true);
+			assert_eq!(under_reduced_motion(short, Travel::Tone, cx).length, short.length);
+			assert_eq!(under_reduced_motion(Move::ms(400, Curve::Linear), Travel::Tone, cx).length, REDUCED_FADE);
+		});
+	}
+
+	struct Pressing {
+		held: bool,
+		value: f32,
+	}
+
+	impl Render for Pressing {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			self.value = pressed(self.held, &quiet::moves().press, window, cx);
+			div()
+		}
+	}
+
+	#[gpui_kit::test]
+	fn under_reduced_motion_a_key_lets_go_at_once(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_reduce_motion(true));
+		let (view, cx) = cx.add_window_view(|_, _| Pressing { held: true, value: -1. });
+		let draw = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		};
+		draw(cx);
+		assert_eq!(cx.update(|_, cx| view.read(cx).value), 1.);
+		view.update(cx, |pressing, _| pressing.held = false);
+		draw(cx);
+		assert_eq!(cx.update(|_, cx| view.read(cx).value), 0., "the key's words do not spring back");
 	}
 
 	#[test]

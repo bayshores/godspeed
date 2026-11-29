@@ -3,19 +3,26 @@
 //! fold, "Show all", a lesson's detail). A key that leads out of the trial lands on "Not part of
 //! this trial".
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext};
-use gs_base::clock;
+use std::time::Duration;
 
-use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
+use gs_base::{clock, fsx, ids};
+use gs_json::json;
+
+use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full, two_full};
 use super::reach::click_in_sight;
-use super::{open, settle, views};
+use super::{HEIGHT, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::compose::Width;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::records::feed::tests::RUNTIME;
+use crate::trial::samples;
 
 const WIDE: f32 = 1500.;
 
@@ -186,11 +193,97 @@ fn all_notes_and_the_whole_path() {
 	assert!(shows(&mut cx, window, ElementId::Name("cut:progress:path-row-5".into())), "Show all did not show every topic of the path");
 }
 
+/// Runs the app until `done` holds for the feed, which the services answer from their own threads.
+fn until(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, what: &str, done: impl Fn(&Snapshot) -> bool) {
+	for _ in 0..500 {
+		cx.run_until_parked();
+		if cx.update(|cx| done(frame.read(cx).feed().read(cx).data())) {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	panic!("waited 5 s for {what}");
+}
+
 #[test]
 fn try_again_reads_the_space_again() {
-	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), progress(SPARSE));
+	let made = std::env::temp_dir().join(format!("gs-trial-{}", ids::uuid()));
+	for folder in ["your-data", "new-learner", "no-deadlines", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	let root = std::fs::canonicalize(&made).unwrap();
+	let samples = RUNTIME.block_on(samples::open_all(&root)).unwrap();
+	let space = samples[0].app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap();
+	let id = SharedString::from(space["id"].str_or_empty().to_owned());
+	// A graph stamped by a newer build refuses every read, until the stamp goes.
+	let stamp = root.join("your-data/spaces").join(&*id).join("graph/format.json");
+	fsx::write_text_atomic(&stamp, r#"{ "version": 9999 }"#).unwrap();
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let place = progress(&id);
+	let (window, frame) = headless::open(&mut cx, size(px(WIDE), px(HEIGHT)), |window, cx| {
+		cx.new(|cx| {
+			let mut frame = Frame::new(samples, window, cx);
+			frame.open_at(place, cx);
+			frame
+		})
+	});
+	until(&mut cx, &frame, "the space's progress to fail", |data| matches!(data.progress.get(&id), Some(Read::Failed(_))));
 	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed page offers Try again");
+	std::fs::remove_file(&stamp).unwrap();
 	press(&mut cx, window, "page-failed-retry");
-	let waiting = cx.update(|cx| frame.read(cx).feed().read(cx).data().progress.get(SPARSE).is_some_and(|read| matches!(read, crate::records::Read::Waiting { .. })));
-	assert!(waiting, "Try again did not read the space's progress again");
+	until(&mut cx, &frame, "the space's progress to be read again", |data| data.progress.get(&id).is_some_and(|read| read.ready().is_some()));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed line is gone");
+	assert!(shows(&mut cx, window, reg("progress:start")), "the space's page is drawn");
+	std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The top of what `id` names, and the height of each confidence bar's fill.
+fn tops_and_fills(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> Option<(f32, Vec<f32>)> {
+	cx.update_window(window, |_, window, _| {
+		let top = window.try_find(id)?.bounds().top();
+		let fills = (1..=5).filter_map(|level| window.try_find(ElementId::Name(format!("bar-fill:progress:{level}").into()))).map(|fill| f32::from(fill.bounds().size.height)).collect();
+		Some((f32::from(top), fills))
+	})
+	.unwrap()
+}
+
+#[test]
+fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
+	let (mut cx, window, frame) = open(WIDE, |_| two_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	let (mid, final_) = (ctl("progress", "now-open-dl_mid"), ctl("progress", "now-open-dl_final"));
+	let (at_top, filled) = tops_and_fills(&mut cx, window, mid.clone()).expect("the probability space's Now is drawn");
+	assert!(filled.len() == 5 && filled.iter().any(|height| *height > 10.), "its bars are filled: {filled:?}");
+	let region = ElementId::Name(format!("reg:scroll:progress:{}", Width::of(px(WIDE)).name()).into());
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-600.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let (scrolled, _) = tops_and_fills(&mut cx, window, mid.clone()).expect("still drawn");
+	assert!(scrolled < at_top - 150., "the page scrolled: {scrolled} from {at_top}");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(progress(SPARSE), cx)));
+	let mut first = None;
+	for _ in 0..60 {
+		cx.background_executor.advance_clock(Duration::from_millis(5));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		if !shows(&mut cx, window, mid.clone()) {
+			first = tops_and_fills(&mut cx, window, final_.clone());
+			if first.is_some() {
+				break;
+			}
+		}
+	}
+	let (top, fills) = first.expect("the linear algebra space's Now is drawn");
+	// Its first frame is still rising in from a few points below.
+	assert!(top >= at_top && top < at_top + 12., "it opens at its top: {top}, where the first space's page began at {at_top}");
+	assert!(fills.len() == 5 && fills.iter().all(|height| *height < 1.), "its bars start empty: {fills:?}");
+	settle(&mut cx, window);
+	let (top, settled) = tops_and_fills(&mut cx, window, final_).expect("still drawn");
+	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
+	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
 }

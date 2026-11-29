@@ -4,7 +4,7 @@
 //! its read is out and the error line if it failed.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
@@ -15,7 +15,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::countdown::countdown;
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
 use crate::kit::home_spaces::{CHIP_SIDE, chip_words, files_chip, space_meter};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
 use crate::kit::week::{WeekForm, week};
@@ -47,7 +47,6 @@ const ITEM_SIDE: f32 = 12.;
 const SQUARE: Pixels = px(8.);
 
 pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	model.page.update(cx, |page, cx| page.take_focus(window, cx));
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
 	let inner = room.size.width - side * 2.;
@@ -103,19 +102,9 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 		StarterKind::Topic => ("starter-topic", IconName::Target),
 	};
 	let tint = starter.color_index.map_or(tokens.text.three, |color_index| tokens.spaces[color_index].fill);
-	let label = Words::new(starter.label.clone(), Role::Body, tokens.text.one).named("home", thing).cut();
 	let when = if starter.late { tokens.status.wrong } else { tokens.text.three };
-	let height = tokens.size.starter_row;
 	let detail = countdown("home", &format!("{thing}-when"), starter.detail.clone().into(), (Role::Body, when), window, cx);
-	Key::new(ctl("home", thing), KeyKind::Flat)
-		.w(width)
-		.min_w_0()
-		.h(height)
-		.px(px(12.))
-		.gap(px(12.))
-		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
-		.child(div().flex_1().min_w_0().flex().child(label))
-		.child(detail)
+	keys::starter_row("home", thing, (icon, tint), (starter.label.clone().into(), detail), width, cx)
 		.on_click(go_to(frame, Place::Lesson(starter.space.clone()), window))
 		.into_any_element()
 }

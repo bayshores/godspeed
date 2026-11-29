@@ -1,10 +1,13 @@
 //! A `Moment` is a move that starts when something happens (the place changes, a read lands, a
 //! digit changes) rather than when a value changes. It keeps only when it began; whoever draws it
-//! asks how far along a move is, and the frames go on only while one runs.
+//! asks how far along a move is, and the frames go on only while one runs. A move waiting for its
+//! delay asks for none: the window wakes once, when the delay ends.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Window, WindowId};
 
 use super::{Travel, easing, under_reduced_motion};
 use crate::look::moves::Move;
@@ -19,29 +22,73 @@ impl Moment {
 		Moment { began: cx.background_executor().now() }
 	}
 
+	/// The moment `by` after this one.
+	pub(crate) fn after(self, by: Duration) -> Moment {
+		Moment { began: self.began + by }
+	}
+
 	/// How far `mv` is along, eased, from 0 to 1, when it starts `delay` after the moment. While it
-	/// runs the window is asked for the next frame, and no longer once it has ended. Under reduced
-	/// motion nothing waits for its delay, so a place is at its end at once.
+	/// runs the window is asked for the next frame, and no longer once it has ended; before, it is
+	/// woken when the delay ends. Under reduced motion nothing waits for its delay, so a place is at
+	/// its end at once.
 	pub(crate) fn at(&self, mv: Move, delay: Duration, travel: Travel, window: &mut Window, cx: &App) -> f32 {
 		let delay = if cx.reduce_motion() { Duration::ZERO } else { delay };
 		let mv = under_reduced_motion(mv, travel, cx);
-		let (share, running) = progress(mv, delay, cx.background_executor().now().saturating_duration_since(self.began));
-		if running {
-			window.request_animation_frame();
+		let (share, state) = progress(mv, delay, cx.background_executor().now().saturating_duration_since(self.began));
+		match state {
+			State::Waiting => wake_at(self.began + delay, window, cx),
+			State::Running => window.request_animation_frame(),
+			State::Ended => {}
 		}
 		share
 	}
 }
 
-/// The eased share of `mv` after `elapsed`, and whether it is still running.
-fn progress(mv: Move, delay: Duration, elapsed: Duration) -> (f32, bool) {
+/// Where a move is against its delay and its length.
+#[derive(Debug, PartialEq, Eq)]
+enum State {
+	Waiting,
+	Running,
+	Ended,
+}
+
+/// The eased share of `mv` after `elapsed`, and where it is.
+fn progress(mv: Move, delay: Duration, elapsed: Duration) -> (f32, State) {
 	let Some(active) = elapsed.checked_sub(delay) else {
-		return (0., true);
+		return (0., State::Waiting);
 	};
 	if mv.length.is_zero() || active >= mv.length {
-		return (1., false);
+		return (1., State::Ended);
 	}
-	(easing(mv.curve).sample(active.as_secs_f32() / mv.length.as_secs_f32()), true)
+	(easing(mv.curve).sample(active.as_secs_f32() / mv.length.as_secs_f32()), State::Running)
+}
+
+thread_local! {
+	/// The wake each window waits for, so the moves waiting in it set one timer between them.
+	static WAKES: RefCell<HashMap<WindowId, Instant>> = RefCell::default();
+}
+
+/// Draws `window` again at `when`, unless it is already woken by then. A wake set for later still
+/// draws a frame, which then finds nothing waiting.
+fn wake_at(when: Instant, window: &Window, cx: &App) {
+	let (id, now) = (window.window_handle().window_id(), cx.background_executor().now());
+	let woken = WAKES.with_borrow_mut(|wakes| {
+		let woken = wakes.get(&id).is_some_and(|at| *at > now && *at <= when);
+		if !woken {
+			wakes.insert(id, when);
+		}
+		woken
+	});
+	if woken {
+		return;
+	}
+	window
+		.spawn(cx, async move |cx| {
+			cx.background_executor().timer(when.saturating_duration_since(now)).await;
+			// An error means the window has closed, and nothing is left to draw.
+			cx.update(|window, _| window.refresh()).unwrap_or_default();
+		})
+		.detach();
 }
 
 #[cfg(test)]
@@ -57,11 +104,11 @@ mod tests {
 	#[test]
 	fn a_move_waits_for_its_delay_runs_and_ends() {
 		let delay = Duration::from_millis(50);
-		assert_eq!(progress(MOVE, delay, Duration::from_millis(20)), (0., true));
-		let (half, running) = progress(MOVE, delay, Duration::from_millis(150));
-		assert!(running && (half - 0.5).abs() < 1e-4, "half way is {half}");
-		assert_eq!(progress(MOVE, delay, Duration::from_millis(250)), (1., false));
-		assert_eq!(progress(Move::NONE, Duration::ZERO, Duration::ZERO), (1., false));
+		assert_eq!(progress(MOVE, delay, Duration::from_millis(20)), (0., State::Waiting));
+		let (half, state) = progress(MOVE, delay, Duration::from_millis(150));
+		assert!(state == State::Running && (half - 0.5).abs() < 1e-4, "half way is {half}");
+		assert_eq!(progress(MOVE, delay, Duration::from_millis(250)), (1., State::Ended));
+		assert_eq!(progress(Move::NONE, Duration::ZERO, Duration::ZERO), (1., State::Ended));
 	}
 
 	struct Watched {
@@ -101,6 +148,23 @@ mod tests {
 		assert!((share - 0.4).abs() < 1e-3 && asked > 0, "at 80 ms the share is {share} and {asked} frames were asked for");
 		let (share, asked) = after(cx, (Travel::Tone, 0), false, 240);
 		assert!(share == 1. && asked == 0, "after its end the share is {share} and {asked} frames were asked for");
+	}
+
+	#[gpui_kit::test]
+	fn a_move_in_its_delay_asks_for_no_frames_and_is_drawn_again_when_the_delay_ends(cx: &mut TestAppContext) {
+		let (view, cx) = cx.add_window_view(|_, cx| Watched { moment: Moment::now(cx), travel: Travel::Tone, delay: Duration::from_millis(300), share: -1. });
+		let asked = cx.update(|window, cx| {
+			window.refresh();
+			window.draw(cx).clear(cx);
+			window.simulate_next_frame(cx)
+		});
+		assert_eq!(asked, 0, "a move waiting for its delay asked for frames");
+		cx.executor().advance_clock(Duration::from_millis(310));
+		cx.run_until_parked();
+		// The wake marks the window to be drawn, which drawing it now does.
+		cx.update(|window, cx| window.draw(cx).clear(cx));
+		let share = cx.update(|_, cx| view.read(cx).share);
+		assert!(share > 0., "the move is at {share} after its delay");
 	}
 
 	#[gpui_kit::test]

@@ -37,7 +37,7 @@ impl RenderOnce for Formula {
 		div().flex_none().w(area.width).h(area.height).child(
 			canvas(
 				|_, _, _| {},
-				move |bounds, (), window, _| paint(&laid, bounds.origin, em, color, window),
+				move |bounds, (), window, cx| paint(&laid, bounds.origin, em, color, window, cx),
 			)
 			.size_full(),
 		)

@@ -2,8 +2,9 @@
 //! (no Dock icon and no menu bar on the Mac). Home reads the open sample's spaces through the
 //! services, the lesson page lays out its text, the Sample switch reads each sample's folder and
 //! the window draws a frame after each switch, and the lesson's first plugin and its demo each open
-//! in a hidden browser window. One line on stderr
-//! says how each check went, and the exit code is 0 when all passed, else 1.
+//! in a hidden browser window. One line on stderr says how each check went, with how long the
+//! frames it drew took, which no check holds to a limit, and the exit code is 0 when all passed,
+//! else 1.
 
 mod browser;
 
@@ -59,7 +60,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 		let run = run.clone();
 		move |teacher: Entity<TeacherText>, cx: &mut App| match teacher.read(cx).readout(cx) {
 			None => {}
-			Some(Ok(formulas)) => report(&run, LESSON, Ok(format!("{formulas} formulas, 0 errors"))),
+			Some(Ok(formulas)) => report(&run, LESSON, draw_now(window, cx).map(|took| format!("{formulas} formulas, 0 errors, its frame drawn in {}", ms(took)))),
 			Some(Err(why)) => report(&run, LESSON, Err(why)),
 		}
 	};
@@ -112,15 +113,11 @@ fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>,
 			}
 			let took = cx.update(|cx| {
 				frame.update(cx, |frame, cx| frame.open_sample(kind, cx));
-				window.update(cx, |_, window, cx| {
-					let began = Instant::now();
-					window.draw(cx).clear(cx);
-					began.elapsed()
-				})
+				draw_now(window, cx)
 			});
 			match took {
-				Ok(took) => drawn.push(format!("{} in {:.1} ms", kind.name(), took.as_secs_f64() * 1000.)),
-				Err(why) => report(&run, DRAWN, Err(format!("the window is gone: {why}"))),
+				Ok(took) => drawn.push(format!("{} in {}", kind.name(), ms(took))),
+				Err(why) => report(&run, DRAWN, Err(why)),
 			}
 			outcome = browser::until(cx, kind.name(), |cx| read(&frame, cx)).await.and_then(|read| read);
 			if let Ok((spaces, deadlines)) = outcome {
@@ -141,6 +138,20 @@ fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>,
 		report(&run, SAMPLES, outcome.map(|_| found.join("; ")).map_err(|why| format!("{why} (read {})", found.join("; "))));
 	})
 	.detach();
+}
+
+/// Draws the hidden window's frame, which the screen never asks it for, and says how long it took.
+fn draw_now(window: AnyWindowHandle, cx: &mut App) -> Result<Duration, String> {
+	let drawn = window.update(cx, |_, window, cx| {
+		let began = Instant::now();
+		window.draw(cx).clear(cx);
+		began.elapsed()
+	});
+	drawn.map_err(|why| format!("the window is gone: {why}"))
+}
+
+fn ms(took: Duration) -> String {
+	format!("{:.1} ms", took.as_secs_f64() * 1000.)
 }
 
 /// Writes a check's line once, and exits when no check is waiting. AppKit's quit always exits

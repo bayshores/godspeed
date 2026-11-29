@@ -2,7 +2,7 @@
 //! the scripted teacher, or leads out of the trial to "Not part of this trial".
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, ScrollDelta, point, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, point, px, size};
 use gs_base::clock;
 
 use super::lesson_views::{QUIET, SPACE, is_end, play_for, type_in, when};
@@ -12,6 +12,7 @@ use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
 use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits};
 use crate::pages::lesson_state::TRY_ASKING;
 use crate::pages::{Place, SpacePage};
@@ -107,17 +108,38 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	assert!(lesson.read(|page| page.find.is_none()), "the close key left find open");
 }
 
+impl Opened {
+	fn shows(&mut self, id: ElementId) -> bool {
+		self.cx.update_window(self.window, |_, window, _| window.try_find(id).is_some_and(|found| found.visible())).unwrap()
+	}
+
+	fn bounds(&mut self, id: ElementId) -> Bounds<Pixels> {
+		self.cx.update_window(self.window, |_, window, _| window.find(id).bounds()).unwrap()
+	}
+
+	/// The share of the printed page's pixels that are near white, in a picture named `name`.
+	fn paper(&mut self, name: &str) -> f32 {
+		let figure = self.bounds(reg("lesson:figure"));
+		let shown = Bounds::new(figure.origin, size(figure.size.width, figure.size.width * (640. / 1200.)));
+		let picture = headless::picture(&mut self.cx, self.window, name);
+		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
+		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
+	}
+}
+
 #[test]
 fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.press("plan");
-	assert!(lesson.read(|page| page.plan_open), "the plan did not unfold");
+	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "the plan did not unfold to name every step");
+	let ink = lesson.paper("c-lesson-keys-ink");
 	lesson.press("as-printed");
-	assert!(lesson.read(|page| page.printed), "As printed did not show the page as printed");
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-printed");
+	let printed = lesson.paper("c-lesson-keys-plan-printed");
+	assert!(ink < 0.1 && printed > 0.6, "near white: {ink} in the look's ink, {printed} as printed");
 	lesson.press("as-printed");
 	lesson.press("plan");
-	assert!(lesson.read(|page| !page.printed && !page.plan_open));
+	assert!(lesson.paper("c-lesson-keys-ink-again") < 0.1, "the page went back to the look's ink");
+	assert!(!lesson.shows(ElementId::Name("txt:lesson:plan-3".into())) && lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the plan folded back to its row");
 }
 
 #[test]
@@ -131,10 +153,27 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 		Waits::Nothing(_) => (None, None),
 	});
 	assert_eq!(picked, (Some(wrong), Some(3)));
+	lesson.press("plan");
+	// The strip of the second step's cell left of its name, where its fill shows.
+	let name = lesson.bounds(ElementId::Name("txt:lesson:plan-1".into()));
+	let strip = Bounds::new(point(name.left() - px(6.), name.top()), size(px(4.), name.size.height));
+	let lit_tone = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.selected));
+	let unlit = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.page));
+	let at_rest = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-unlit");
+	assert_eq!(headless::differing(&at_rest, strip, unlit, 12), 0, "the cell has no fill before its step is done");
 	lesson.press("submit");
 	assert_eq!(lesson.sent(), Some(Answer::Picked(wrong)));
 	assert!(lesson.busy(), "the teacher did not start on the answer");
-	lesson.play(5600);
+	for _ in 0..80 {
+		if lesson.read(|page| page.lit.is_some()) {
+			break;
+		}
+		lesson.play(100);
+	}
+	// Past the light's way in, inside its hold.
+	lesson.play(300);
+	let lit = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-lit");
+	assert_eq!(headless::differing(&lit, strip, lit_tone, 12), 0, "the done step's cell has its fill");
 	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered { verdict, .. } = block { *verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
 	assert_eq!((record, lit, done), (Some(Verdict::Wrong), Some(1), 2), "the verdict, the lit step and the steps done");
 }
@@ -229,11 +268,13 @@ fn stop_before_the_first_step_is_written_offers_start_again() {
 #[test]
 fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	let mut lesson = Opened::at(720.);
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "the open card shows the question's choices");
 	lesson.press("fold");
-	assert!(lesson.read(|page| page.folded));
+	assert!(!lesson.shows(ctl("lesson", "choice-0")), "the folded card still draws the question");
+	assert!(lesson.shows(ctl("lesson", "fold")), "the folded card has its well and key");
 	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
 	lesson.press("fold");
-	assert!(lesson.read(|page| !page.folded));
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "the card opened again");
 }
 
 impl Opened {

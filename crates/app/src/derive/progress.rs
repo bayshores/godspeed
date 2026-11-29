@@ -142,26 +142,30 @@ pub(crate) fn split_lessons(lessons: &[LessonRow]) -> (Vec<&LessonRow>, Vec<&Les
 	newest.into_iter().partition(|lesson| lesson.unfinished)
 }
 
-/// The day group a finished lesson goes in: "Today", "Yesterday", a weekday of this week, "Last
-/// week", then "Earlier".
-pub(crate) fn day_group(lesson: &LessonRow, now_ms: i64) -> String {
-	let Some(at) = parse_date(&lesson.updated_at) else { return "Earlier".to_owned() };
-	match calendar_days(at, now_ms) {
-		..=0 => "Today".to_owned(),
-		1 => "Yesterday".to_owned(),
-		2..=6 => weekday(at).to_owned(),
-		7..=13 => "Last week".to_owned(),
-		_ => "Earlier".to_owned(),
-	}
+/// The day group a finished lesson goes in, "Today", "Yesterday", a weekday of this week, "Last
+/// week", then "Earlier", and the key its fold is kept by: a day's group is keyed by its date, so
+/// a fold stays with its lessons when the day turns.
+fn day_group(lesson: &LessonRow, now_ms: i64) -> (String, String) {
+	let named = |name: &str| (name.to_owned(), name.to_owned());
+	let Some(at) = parse_date(&lesson.updated_at) else { return named("Earlier") };
+	let name = match calendar_days(at, now_ms) {
+		..=0 => "Today",
+		1 => "Yesterday",
+		2..=6 => weekday(at),
+		7..=13 => return named("Last week"),
+		_ => return named("Earlier"),
+	};
+	(name.to_owned(), local_day(at))
 }
 
-/// The finished lessons in their day groups, newest first, a group with nothing left out.
-pub(crate) fn day_groups<'a>(finished: &[&'a LessonRow], now_ms: i64) -> Vec<(String, Vec<&'a LessonRow>)> {
-	let mut groups: Vec<(String, Vec<&LessonRow>)> = Vec::new();
+/// The finished lessons in their day groups, newest first, each with its name and its key, a group
+/// with nothing left out.
+pub(crate) fn day_groups<'a>(finished: &[&'a LessonRow], now_ms: i64) -> Vec<((String, String), Vec<&'a LessonRow>)> {
+	let mut groups: Vec<((String, String), Vec<&LessonRow>)> = Vec::new();
 	for lesson in finished {
 		let group = day_group(lesson, now_ms);
 		match groups.last_mut() {
-			Some((name, rows)) if *name == group => rows.push(lesson),
+			Some(((_, key), rows)) if *key == group.1 => rows.push(lesson),
 			_ => groups.push((group, vec![lesson])),
 		}
 	}
@@ -379,9 +383,20 @@ mod tests {
 		let lessons = [row("old", "2026-10-25T10:00", false), row("going", "2026-11-11T08:00", true), row("today", "2026-11-11T09:00", false), row("mon", "2026-11-09T09:00", false), row("prev", "2026-11-03T09:00", false)];
 		let (unfinished, finished) = split_lessons(&lessons);
 		assert_eq!(unfinished.iter().map(|lesson| lesson.chat_id.as_ref()).collect::<Vec<_>>(), ["going"]);
-		let groups: Vec<(String, Vec<&str>)> = day_groups(&finished, at(11, 12)).into_iter().map(|(name, rows)| (name, rows.iter().map(|lesson| lesson.chat_id.as_ref()).collect())).collect();
+		let groups: Vec<(String, Vec<&str>)> = day_groups(&finished, at(11, 12)).into_iter().map(|((name, _), rows)| (name, rows.iter().map(|lesson| lesson.chat_id.as_ref()).collect())).collect();
 		let names = |name: &str, ids: &[&'static str]| (name.to_owned(), ids.to_vec());
 		assert_eq!(groups, [names("Today", &["today"]), names("Monday", &["mon"]), names("Last week", &["prev"]), names("Earlier", &["old"])]);
+	}
+
+	#[test]
+	fn a_days_group_keeps_its_key_when_the_day_turns_and_its_name_changes() {
+		let lessons = [row("evening", "2026-11-11T21:00", false), row("prev", "2026-11-03T09:00", false)];
+		let (_, finished) = split_lessons(&lessons);
+		let keys = |now: i64| day_groups(&finished, now).into_iter().map(|(group, _)| group).collect::<Vec<_>>();
+		let (tonight, tomorrow) = (keys(at(11, 22)), keys(at(12, 9)));
+		assert_eq!((tonight[0].0.as_str(), tomorrow[0].0.as_str()), ("Today", "Yesterday"));
+		assert_eq!(tonight[0].1, tomorrow[0].1, "the evening's group changed its key");
+		assert_eq!(tomorrow[1], ("Last week".to_owned(), "Last week".to_owned()));
 	}
 
 	#[test]

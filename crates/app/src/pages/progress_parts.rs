@@ -70,19 +70,19 @@ pub(super) fn lessons(lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> Lesson
 	let (unfinished, finished) = split_lessons(lessons);
 	let mut groups = Vec::new();
 	if !unfinished.is_empty() {
-		groups.push(group("Unfinished".into(), &unfinished, true, kept));
+		groups.push(group(("Unfinished".into(), "Unfinished".into()), &unfinished, true, kept));
 	}
-	for (at, (name, rows)) in day_groups(&finished, now_ms).into_iter().enumerate() {
-		groups.push(group(name.into(), &rows, at < OPEN_GROUPS, kept));
+	for (at, ((name, key), rows)) in day_groups(&finished, now_ms).into_iter().enumerate() {
+		groups.push(group((name.into(), key.into()), &rows, at < OPEN_GROUPS, kept));
 	}
 	Lessons { count: lessons.len(), groups }
 }
 
-fn group(name: SharedString, rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {
-	let (shown, show_all) = shown_rows(rows.len(), GROUP_ROWS, kept.whole.contains(&name));
+fn group((name, key): (SharedString, SharedString), rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {
+	let (shown, show_all) = shown_rows(rows.len(), GROUP_ROWS, kept.whole.contains(&key));
 	let count = rows.len();
 	let rows: Vec<Row> = rows.iter().take(shown).map(|lesson| row(lesson, kept)).collect();
-	Group { open: starts_open != kept.turned.contains(&name), count, name, rows, show_all }
+	Group { open: starts_open != kept.turned.contains(&key), count, name, key, rows, show_all }
 }
 
 fn row(lesson: &LessonRow, kept: &Kept) -> Row {

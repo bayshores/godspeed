@@ -11,7 +11,7 @@ use gpui_kit::base::{Interpolate as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::words::{Role, Words};
@@ -242,4 +242,19 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 pub(crate) fn icon(page: &str, thing: &str, icon: IconName, tip: &'static str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(tip).child(Icon::new(icon).size(px(16.)).text_color(tokens.text.two))
+}
+
+/// A way to start, on Home and in "Start this space": its icon in `tint`, its name, cut when the row
+/// is short of room, and its `line` at the row's end.
+pub(crate) fn starter_row(page: &str, thing: &str, (icon, tint): (IconName, Hsla), (name, line): (SharedString, AnyElement), width: Pixels, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Flat)
+		.w(width)
+		.min_w_0()
+		.h(tokens.size.starter_row)
+		.px(px(12.))
+		.gap(px(12.))
+		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, tokens.text.one).named(page, thing).cut()))
+		.child(line)
 }

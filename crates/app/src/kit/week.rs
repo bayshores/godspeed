@@ -21,6 +21,7 @@ use super::week_card::card;
 use super::words::{Role, Words, striking};
 use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
+use crate::frame::mark_done;
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::home::{HomeModel, HomePage, Week, color_index_of};
@@ -127,10 +128,10 @@ fn blocks(model: &HomeModel, week: &Week, (column, at): (&WeekColumn, usize), un
 fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (thing, tip, icon) = if done { (format!("undo-{id}"), "Undo", IconName::Undo2) } else { (format!("done-{id}"), "Mark done", IconName::Check) };
-	let (page, id) = (model.page.clone(), id.clone());
+	let (frame, id) = (model.frame.clone(), id.clone());
 	let key = Key::new(ctl("week", &thing), KeyKind::Plain).size(tokens.size.mark_key).corner(tokens.radius.mark_key).justify_center().tip(tip).child(Icon::new(icon).size(px(12.)).text_color(tokens.text.one));
 	// A press here is the key's, not the block's, so the block's card does not open.
-	keys::own_press(key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_done(id.clone(), !done, cx)))).into_any_element()
+	keys::own_press(key.on_click(move |_, _, cx| mark_done(&frame, &id, !done, cx))).into_any_element()
 }
 
 fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
@@ -139,7 +140,7 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let color_index = color_index_of(&model.open, &item.space_id);
 	let fill = tokens.spaces[color_index].fill;
 	let outline = matches!(item.thing, Thing::Outline(_));
-	let (check, strike) = done_share(item.done, model.ticked.get(item.thing.id()), window, cx);
+	let (check, strike) = done_share(item.done, model.ticks.moment(item.thing.id()).as_ref(), window, cx);
 	let tokens = &cx.look().tokens;
 	let (height, first) = (tokens.size.block, (tokens.size.block - Role::Key.of(tokens).line) / 2.);
 	let words = tokens.text.one.interpolate(&tokens.text.three, strike);
@@ -168,8 +169,8 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let block = match week.cards.get(&id).cloned() {
 		None => key.into_any_element(),
 		Some(shown) => {
-			let (frame, page, teacher) = (model.frame.clone(), model.page.clone(), model.teacher.clone());
-			Popover::new(SharedString::from(format!("card:{id}"))).trigger(key).w(px(320.)).p(px(16.)).content(move |_, window, cx| card(&shown, (&frame, &page), color_index, &teacher, window, cx)).into_any_element()
+			let (frame, teacher) = (model.frame.clone(), model.teacher.clone());
+			Popover::new(SharedString::from(format!("card:{id}"))).trigger(key).w(px(320.)).p(px(16.)).content(move |_, window, cx| card(&shown, &frame, color_index, &teacher, window, cx)).into_any_element()
 		}
 	};
 	match line {

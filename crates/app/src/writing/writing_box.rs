@@ -13,7 +13,8 @@ use gpui_kit::{App, ClipboardEntry, Context, Entity, EventEmitter, ExternalPaths
 
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::math::{Formula, Laid, Placement, lay_out};
+use super::lay_out_typed;
+use crate::math::{Formula, Laid};
 
 /// How long typing must pause before the drawing is redone, so it is not redone for every key.
 const REDRAW_AFTER: Duration = Duration::from_millis(60);
@@ -97,11 +98,10 @@ impl WritingBox {
 			// An error means the box is gone, and there is nothing left to draw.
 			let _ = this.update(cx, |this, cx| {
 				let typed = this.input.read(cx).value();
-				let source: String = typed.chars().filter(|c| *c != '$').collect();
-				match lay_out(source.trim(), Placement::Display) {
-					_ if source.trim().is_empty() => (this.drawn, this.undrawable) = (None, false),
-					Ok(laid) => (this.drawn, this.undrawable) = (Some(laid), false),
-					Err(_) => this.undrawable = true,
+				match lay_out_typed(&typed) {
+					None => (this.drawn, this.undrawable) = (None, false),
+					Some(Ok(laid)) => (this.drawn, this.undrawable) = (Some(laid), false),
+					Some(Err(_)) => this.undrawable = true,
 				}
 				cx.notify();
 			});

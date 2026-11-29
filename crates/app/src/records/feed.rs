@@ -20,6 +20,7 @@ use super::progress::SpaceProgress;
 use super::spaces::Space;
 use super::ticks::Ticks;
 use crate::bridge;
+use crate::motion::moment::Moment;
 
 /// The events after which some read is out of date.
 const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
@@ -91,8 +92,13 @@ impl Feed {
 
 	/// "Mark done", or with `done` false "Undo": held in memory, as the trial saves nothing.
 	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) {
-		self.ticks.set_done(id, done.then(clock::now_ms));
+		self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx));
 		self.lay_ticks(cx);
+	}
+
+	/// What the learner ticked, with each tick's moment.
+	pub(crate) fn ticks(&self) -> &Ticks {
+		&self.ticks
 	}
 
 	/// An outline's answer, which waves it off: it goes, and is not asked again in this run.
@@ -260,7 +266,7 @@ fn spaces_with_found(app: &gs_services::App) -> Vec<Space> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use std::path::PathBuf;
 	use std::sync::LazyLock;
 
@@ -272,7 +278,7 @@ mod tests {
 	use super::*;
 
 	/// One runtime for every test here, since `gs_base::tasks` keeps the first runtime it is given.
-	static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+	pub(crate) static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
 		runtime.block_on(async { gs_base::tasks::set_runtime() });
 		runtime

@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, Test
 use gs_core::session::turn_cause::{DONT_KNOW, HELP_LINES};
 
 use super::choices::choices;
-use super::record::drawn;
+use super::record::{RIGHT, drawn};
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::words::{Role, Words, in_role};
@@ -22,7 +22,6 @@ use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Question, Waits};
 use crate::pages::lesson_state::{BoxAction, BoxView, TRY_ASKING};
 use crate::reading::math_line;
-use crate::trial::recorded::TYPED;
 use crate::writing::WritingBox;
 
 /// What Your turn is drawn from.
@@ -106,7 +105,7 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, cx: &App) -> AnyEleme
 		};
 		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")
 	});
-	let right = verdict.filter(|verdict| *verdict != Verdict::Right).map(|_| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(TYPED.shown, tokens.text.one)));
+	let right = verdict.filter(|verdict| *verdict != Verdict::Right).map(|_| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(&RIGHT, tokens.text.one)));
 	v_flex()
 		.id(reg("lesson:typed-answer"))
 		.w_full()
@@ -168,9 +167,6 @@ fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 
 /// The writing well: the box, and under it "Stop" while the teacher works and the box's keys.
 pub(crate) fn well(parts: &TurnParts, cx: &mut App) -> AnyElement {
-	let math = matches!(parts.waits, Waits::Asking(asking) if asking.question == Question::Typed && asking.sent.is_none());
-	let placeholder = SharedString::from(parts.view.placeholder.clone());
-	parts.writing.update(cx, |writing, cx| writing.set_state(placeholder, math, cx));
 	let tokens = &cx.look().tokens;
 	let stop = parts.busy.then(|| {
 		let page = parts.page.clone();

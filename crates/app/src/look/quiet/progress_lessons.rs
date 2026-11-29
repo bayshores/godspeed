@@ -65,11 +65,12 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 }
 
 fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App) -> AnyElement {
-	// A group is named in ids by its name, which no other group has: "group-last-week".
+	// A group is named in ids by its name, which no other group has: "group-last-week". Its moves
+	// are kept by its key, which stays with its lessons when the day turns.
 	let at = group.name.to_lowercase().replace(' ', "-");
-	let turn = window.with_element_namespace(ElementId::Name(format!("group:{at}").into()), |window| motion::to("chevron", if group.open { FRAC_PI_2 } else { 0. }, cx.look().moves.turn, Travel::Place, window, cx));
+	let turn = window.with_element_namespace(ElementId::Name(format!("group:{}", group.key).into()), |window| motion::to("chevron", if group.open { FRAC_PI_2 } else { 0. }, cx.look().moves.turn, Travel::Place, window, cx));
 	let tokens = &cx.look().tokens;
-	let (page, name) = (model.page.clone(), group.name.clone());
+	let (page, key) = (model.page.clone(), group.key.clone());
 	let head = Key::new(ctl(PAGE, &format!("group-{at}")), KeyKind::Flat)
 		.w_full()
 		.h(px(HEAD))
@@ -79,16 +80,16 @@ fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App
 		.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.three).rotate(Radians(turn)))
 		.child(Words::new(group.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("group-{at}")))
 		.child(Words::new(group.count.to_string(), Role::Ui, tokens.text.three).named(PAGE, &format!("group-{at}-count")))
-		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.fold(name.clone(), cx)));
+		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.fold(key.clone(), cx)));
 	// The head's own fill at rest, under the key's clear one.
 	let head = div().w_full().rounded(tokens.radius.block).bg(tokens.surface.hover).child(head);
 	let rows: Vec<AnyElement> = if group.open { group.rows.iter().map(|row| lesson_row(model, row, window, cx)).collect() } else { Vec::new() };
 	let show_all = group.show_all.filter(|_| group.open).map(|all| {
-		let (page, name) = (model.page.clone(), group.name.clone());
-		keys::quiet(PAGE, &format!("show-all-{at}"), format!("Show all {all}"), cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, |page, cx| page.show_whole(name.clone(), cx)))
+		let (page, key) = (model.page.clone(), group.key.clone());
+		keys::quiet(PAGE, &format!("show-all-{at}"), format!("Show all {all}"), cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, |page, cx| page.show_whole(key.clone(), cx)))
 	});
 	let body = v_flex().w_full().children(rows).children(show_all);
-	v_flex().w_full().gap(px(2.)).child(head).child(glide(&format!("progress:group:{at}"), body, window, cx)).into_any_element()
+	v_flex().w_full().gap(px(2.)).child(head).child(glide(&format!("progress:group:{}", group.key), body, window, cx)).into_any_element()
 }
 
 fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -> AnyElement {

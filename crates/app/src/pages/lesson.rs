@@ -13,11 +13,11 @@ use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
-use crate::reading::{SourceOpened, TeacherText, reveal_in};
+use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
 use crate::records::feed::Snapshot;
 use crate::trial::recorded::{CHOICE, PLAN, STEP_ONE, STEP_TWO, TYPED};
 use crate::trial::teacher::{Timeline, Turn};
-use crate::writing::{BoxEvent, WritingBox};
+use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
 /// A block of the reading column, in order.
 #[derive(Clone)]
@@ -53,7 +53,7 @@ impl Question {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
 	Picked(usize),
-	Typed(SharedString),
+	Typed(TypedMath),
 	DontKnow,
 }
 
@@ -165,7 +165,8 @@ pub(crate) struct LessonPage {
 	pub(super) task: Task<()>,
 	pub(super) rest: Timeline,
 	pub(super) writing_to: Option<usize>,
-	sources: Vec<Subscription>,
+	/// What the passages say: a source mark clicked, or places found again.
+	heard: Vec<Subscription>,
 	_box: Subscription,
 }
 
@@ -199,7 +200,7 @@ impl LessonPage {
 			task: Task::ready(()),
 			rest: Vec::new(),
 			writing_to: None,
-			sources: Vec::new(),
+			heard: Vec::new(),
 			_box,
 		};
 		page.open(None, cx);
@@ -227,13 +228,14 @@ impl LessonPage {
 
 	fn reset(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		self.space = space;
-		(self.blocks, self.sources, self.steps, self.rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+		(self.blocks, self.heard, self.steps, self.rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
 		(self.waits, self.waits_changed, self.work, self.lit, self.find) = (Waits::Nothing(None), None, None, None, None);
 		(self.done, self.current, self.playing, self.writing_to) = (0, None, None, None);
 		(self.plan_open, self.folded, self.printed, self.following) = (false, false, false, false);
 		self.task = Task::ready(());
 		self.writing.update(cx, |writing, cx| writing.clear(cx));
 		self.column.set_offset(point(px(0.), px(0.)));
+		self.settle_box(cx);
 		cx.notify();
 	}
 
@@ -242,7 +244,8 @@ impl LessonPage {
 	pub(super) fn passage(&mut self, number: Option<usize>, text: &str, cx: &mut Context<Self>) -> Block {
 		let reveal = reveal_in(self.column.clone());
 		let text = cx.new(|cx| TeacherText::new(text, Some(reveal), cx));
-		self.sources.push(cx.subscribe(&text, |page, _, SourceOpened(source): &SourceOpened, cx| page.go(Place::Outside(source.clone().into()), cx)));
+		self.heard.push(cx.subscribe(&text, |page, _, SourceOpened(source): &SourceOpened, cx| page.go(Place::Outside(source.clone().into()), cx)));
+		self.heard.push(cx.subscribe(&text, |page, _, _: &FoundAgain, cx| page.count_found(cx)));
 		Block::Passage { number, text }
 	}
 
@@ -275,6 +278,23 @@ impl LessonPage {
 			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() && !self.busy() },
 		};
 		lesson_box(teacher, self.busy(), typed, turn)
+	}
+
+	/// The writing box's placeholder, and whether its words are math, for what waits and the
+	/// teacher's work now. It is set once the work at hand is over, as the teacher's name is read
+	/// from the frame, which may be what called.
+	pub(super) fn settle_box(&mut self, cx: &mut Context<Self>) {
+		let page = cx.weak_entity();
+		cx.defer(move |cx| {
+			// The page is gone only once its window has closed, and the box with it.
+			page.update(cx, |page, cx| {
+				let teacher = page.frame.upgrade().map(|frame| frame.read(cx).feed().read(cx).data().teacher_name()).unwrap_or_default();
+				let math = matches!(&page.waits, Waits::Asking(asking) if asking.question == Question::Typed && asking.sent.is_none());
+				let placeholder = SharedString::from(page.box_view(&teacher, cx).placeholder);
+				page.writing.update(cx, |writing, cx| writing.set_state(placeholder, math, cx));
+			})
+			.unwrap_or_default();
+		});
 	}
 
 	/// Enter in the box presses what the state table says.
@@ -325,7 +345,7 @@ impl LessonPage {
 		}
 		let (answer, right, reasoning) = match (asking.question, asking.picked) {
 			(Question::Choice, Some(at)) => (Answer::Picked(at), at == CHOICE.right, (!typed.is_empty()).then_some(typed)),
-			(Question::Typed, _) if !typed.is_empty() => (Answer::Typed(typed.clone()), TYPED.takes(&typed), None),
+			(Question::Typed, _) if !typed.is_empty() => (Answer::Typed(TypedMath::new(typed.clone())), TYPED.takes(&typed), None),
 			_ => return,
 		};
 		self.send_answer(answer, if right { Verdict::Right } else { Verdict::Wrong }, reasoning, cx);
@@ -348,6 +368,7 @@ impl LessonPage {
 		self.blocks.extend(reasoning.map(Block::Plate));
 		self.blocks.push(Block::Answered { question, answer, verdict: None });
 		self.writing.update(cx, |writing, cx| writing.clear(cx));
+		self.settle_box(cx);
 		self.play(Turn::Answer { second: question == Question::Typed, right: verdict == Verdict::Right }, cx);
 	}
 
@@ -387,9 +408,10 @@ impl LessonPage {
 		}
 	}
 
-	pub(super) fn waits_now(&mut self, waits: Waits, cx: &App) {
+	pub(super) fn waits_now(&mut self, waits: Waits, cx: &mut Context<Self>) {
 		self.waits = waits;
 		self.waits_changed = Some(Moment::now(cx));
+		self.settle_box(cx);
 	}
 
 	/// The reading column shows its end, where the newest words are, and keeps it in sight.
@@ -439,14 +461,28 @@ impl LessonPage {
 		let mut places = Vec::new();
 		for (at, block) in self.blocks.iter().enumerate() {
 			if let Block::Passage { text, .. } = block {
-				let count = text.update(cx, |text, cx| text.mark(word, cx));
-				places.extend((0..count).map(|place| (at, place)));
+				text.update(cx, |text, cx| text.mark(word, cx));
+				places.extend((0..text.read(cx).found()).map(|place| (at, place)));
 			}
 		}
 		if let Some(find) = &mut self.find {
 			(find.at, find.places) = ((!places.is_empty()).then_some(0), places);
 		}
 		self.show_found(cx);
+	}
+
+	/// A passage found its places again as its words grew: Find's count follows, still on the place
+	/// it showed, and nothing scrolls.
+	fn count_found(&mut self, cx: &mut Context<Self>) {
+		let Some(find) = &mut self.find else { return };
+		let shown = find.at.and_then(|at| find.places.get(at)).copied();
+		let counts = self.blocks.iter().enumerate().filter_map(|(at, block)| match block {
+			Block::Passage { text, .. } => Some((at, text.read(cx).found())),
+			_ => None,
+		});
+		find.places = counts.flat_map(|(at, count)| (0..count).map(move |place| (at, place))).collect();
+		find.at = shown.and_then(|shown| find.places.iter().position(|place| *place == shown));
+		cx.notify();
 	}
 
 	/// The next place found, or the one before; past the last it starts again.

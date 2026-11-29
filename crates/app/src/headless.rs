@@ -33,7 +33,7 @@ pub(crate) fn open<V: Render>(
 /// A drawn frame and how many of its pixels make one point.
 pub(crate) struct Picture {
 	pub(crate) image: RgbaImage,
-	scale: f32,
+	pub(crate) scale: f32,
 }
 
 /// Draws `window` and keeps the picture as `<name>.png` in the test's temporary folder, so a person

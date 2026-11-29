@@ -80,6 +80,11 @@ impl LessonPage {
 			Event::End => self.end(turn, cx),
 			Event::Next => self.next(turn, cx),
 		}
+		// The wait and the words grow with each event, and a column that follows keeps its end in sight.
+		if self.following {
+			self.column.scroll_to_bottom();
+		}
+		self.settle_box(cx);
 		self.show_work(cx);
 		cx.notify();
 	}
@@ -165,6 +170,7 @@ impl LessonPage {
 			Some(Turn::Next) => self.waits_now(Waits::Nothing(Some(NextKey::Continue)), cx),
 			Some(Turn::Ask) | None => {}
 		}
+		self.settle_box(cx);
 		self.show_work(cx);
 		cx.notify();
 	}

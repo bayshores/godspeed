@@ -105,7 +105,7 @@ fn starting((title, said): (&'static str, Option<&'static str>), keys: Div, cx: 
 
 fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let color_index = model.space.color_index;
-	let (check, strike) = done_share(deadline.done, model.ticked.get(&deadline.id), window, cx);
+	let (check, strike) = done_share(deadline.done, model.ticks.moment(&deadline.id).as_ref(), window, cx);
 	let tokens = &cx.look().tokens;
 	let ink = tokens.text.one.interpolate(&tokens.text.three, strike);
 	let name = |named: bool| {

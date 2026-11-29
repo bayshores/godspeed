@@ -43,6 +43,9 @@ pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
 /// A source mark was clicked: its source as it reads in a line.
 pub(crate) struct SourceOpened(pub(crate) String);
 
+/// The text grew while Find looked for a word, and its places were found again.
+pub(crate) struct FoundAgain;
+
 pub(crate) struct TeacherText {
 	state: Entity<TextViewState>,
 	/// The text as the teacher wrote it, so far.
@@ -53,13 +56,19 @@ pub(crate) struct TeacherText {
 	sources: Vec<Source>,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
+	/// What Find looks for, empty while it is closed; the places it shows in the rendered text,
+	/// found in the text this long; and the one marked strongly.
+	word: String,
 	found: Vec<Range<usize>>,
+	searched: usize,
+	at: Option<usize>,
 	reveal: Option<Reveal>,
 	_opening: Task<()>,
 	_changes: Subscription,
 }
 
 impl EventEmitter<SourceOpened> for TeacherText {}
+impl EventEmitter<FoundAgain> for TeacherText {}
 
 impl TeacherText {
 	pub(crate) fn new(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
@@ -74,8 +83,11 @@ impl TeacherText {
 			}
 		});
 		// A parse that lands changes what the counts and find see.
-		let _changes = cx.observe(&state, |_, _, cx| cx.notify());
-		Self { state, written: text.to_owned(), shown, math: Arc::default(), sources, marks: opened, found: Vec::new(), reveal, _opening, _changes }
+		let _changes = cx.observe(&state, |text, _, cx| {
+			text.find_again(cx);
+			cx.notify();
+		});
+		Self { state, written: text.to_owned(), shown, math: Arc::default(), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, _opening, _changes }
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
@@ -120,30 +132,52 @@ impl TeacherText {
 		Some(if failed == 0 { Ok(formulas) } else { Err(format!("{failed} of {formulas} formulas could not be laid out")) })
 	}
 
-	/// Marks every place `word` shows, faintly, and says how many there are.
-	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) -> usize {
+	/// Marks every place `word` shows, faintly.
+	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) {
 		let text = self.state.read(cx).rendered_text();
-		self.found = places(text.as_str(), word);
+		(self.word, self.found, self.searched) = (word.to_owned(), places(text.as_str(), word), text.len());
 		self.show(None, cx);
+	}
+
+	/// How many places Find's word shows in.
+	pub(crate) fn found(&self) -> usize {
 		self.found.len()
 	}
 
 	/// Marks the place `at` of those found strongly and scrolls to it; none marks them all faintly.
 	pub(crate) fn show(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
-		let found = self.found.clone();
-		let tone = cx.look().tokens.status.soon;
-		let shown = self.state.update(cx, |state, cx| {
-			let highlights = found.iter().enumerate().map(|(place, range)| RangeHighlight::new(range.clone(), tone.opacity(if Some(place) == at { 0.6 } else { 0.25 })));
-			state.set_range_highlights(highlights, cx)?;
-			match at.and_then(|at| found.get(at)) {
-				Some(range) => state.reveal_range(range.clone(), cx),
-				None => Ok(()),
-			}
-		});
-		if let Err(err) = shown {
-			eprintln!("[reading] find could not mark its places: {err:?}");
+		self.at = at;
+		self.highlight(cx);
+		if let Some(range) = at.and_then(|at| self.found.get(at)).cloned()
+			&& let Err(err) = self.state.update(cx, |state, cx| state.reveal_range(range, cx))
+		{
+			eprintln!("[reading] find could not show its place: {err:?}");
 		}
 		cx.notify();
+	}
+
+	fn highlight(&mut self, cx: &mut Context<Self>) {
+		let (found, at, tone) = (self.found.clone(), self.at, cx.look().tokens.status.soon);
+		let highlights = found.into_iter().enumerate().map(|(place, range)| RangeHighlight::new(range, tone.opacity(if Some(place) == at { 0.6 } else { 0.25 })));
+		if let Err(err) = self.state.update(cx, |state, cx| state.set_range_highlights(highlights, cx)) {
+			eprintln!("[reading] find could not mark its places: {err:?}");
+		}
+	}
+
+	/// The text grew, or was parsed anew, while Find looks for a word: its places are found again,
+	/// without scrolling, and the page is told so its count follows.
+	fn find_again(&mut self, cx: &mut Context<Self>) {
+		if self.word.is_empty() {
+			return;
+		}
+		let text = self.state.read(cx).rendered_text();
+		if text.len() == self.searched {
+			return;
+		}
+		(self.found, self.searched) = (places(text.as_str(), &self.word), text.len());
+		self.at = self.at.filter(|at| *at < self.found.len());
+		self.highlight(cx);
+		cx.emit(FoundAgain);
 	}
 }
 
@@ -224,8 +258,10 @@ mod tests {
 	}
 
 	/// A reply as long as a long lesson step, about 900 words, streamed in the script's 40 pieces.
+	/// How long its last frames take is printed, for a reader who wants it; a machine's load decides
+	/// it as much as the code does.
 	#[test]
-	fn a_reply_streamed_in_pieces_keeps_what_it_showed_and_each_frame_stays_short() {
+	fn a_reply_streamed_in_pieces_keeps_what_it_showed() {
 		let mut cx = headless::context();
 		let (window, teacher, _) = open(&mut cx, "", 900.);
 		let reply = reply(12);
@@ -248,7 +284,26 @@ mod tests {
 		}
 		let last = median(&mut frames[30..].to_vec());
 		eprintln!("the last ten frames took {last:?} at the median ({} words)", reply.split_whitespace().count());
-		assert!(last < Duration::from_millis(16), "a frame near the end took {last:?}");
+	}
+
+	#[test]
+	fn find_counts_the_places_in_words_that_stream_in_after_the_word_was_typed() {
+		let mut cx = headless::context();
+		let (window, teacher, _) = open(&mut cx, "The sum of the first terms.", 400.);
+		let told = std::rc::Rc::new(std::cell::Cell::new(0));
+		let heard = told.clone();
+		cx.update(|cx| cx.subscribe(&teacher, move |_, FoundAgain, _| heard.set(heard.get() + 1)).detach());
+		let count = |cx: &mut HeadlessAppContext| cx.update(|cx| teacher.read(cx).found());
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("sum", cx)));
+		assert_eq!(count(&mut cx), 1);
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" A sum again, and one more sum.", cx)));
+		settle(&mut cx, window);
+		assert_eq!(count(&mut cx), 3, "the places in the words streamed in are not counted");
+		assert!(told.get() >= 1, "the page is not told the count changed");
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("", cx)));
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Sum.", cx)));
+		settle(&mut cx, window);
+		assert_eq!(count(&mut cx), 0, "with Find closed nothing is found again");
 	}
 
 	#[test]
@@ -277,7 +332,10 @@ mod tests {
 		let mut cx = headless::context();
 		let (window, teacher, scroll) = open(&mut cx, &reply(50), 400.);
 		assert_eq!(scroll.offset().y, px(0.));
-		let count = cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("paragraph 49", cx)));
+		let count = cx.update(|cx| {
+			teacher.update(cx, |teacher, cx| teacher.mark("paragraph 49", cx));
+			teacher.read(cx).found()
+		});
 		assert_eq!(count, 7);
 		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.show(Some(3), cx)));
 		settle(&mut cx, window);

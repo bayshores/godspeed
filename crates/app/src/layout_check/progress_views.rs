@@ -111,6 +111,14 @@ pub(super) fn progress_full(now: i64) -> Snapshot {
 	data
 }
 
+/// The full feed with the linear algebra space holding the same record as the probability space,
+/// so both pages are long and have confidence bars.
+pub(super) fn two_full(now: i64) -> Snapshot {
+	let mut data = progress_full(now);
+	data.progress.insert(SPARSE.into(), Read::Ready(full(now)));
+	data
+}
+
 /// Home's feed with the linear algebra space's progress `payload` and its deadline taken away.
 fn sparse(now: i64, progress: SpaceProgress) -> Snapshot {
 	let mut data = with_data(now);

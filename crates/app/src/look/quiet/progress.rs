@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -18,10 +18,10 @@ use super::progress_side::{SECTIONS, sections};
 use super::sparse;
 use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{self, Key};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::reg;
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::motion::Travel;
@@ -106,7 +106,7 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let tokens = &cx.look().tokens;
 	let (side, section) = (tokens.space.page_side.at(room.width), tokens.space.section);
 	let inner = room.size.width - side * 2.;
-	let scroll = window.use_keyed_state("progress:scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+	let scroll = model.scroll.clone();
 	let layout = Layout::of(room.width, (inner, room.size.height), scroll.clone());
 	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
 		Some(match shown.form {
@@ -227,15 +227,8 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 /// A way to start, as Home's starter rows: its icon in the space's color, its name and its line.
 fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, SharedString, &'static str), width: Pixels, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(PAGE, thing), KeyKind::Flat)
-		.w(width)
-		.min_w_0()
-		.h(tokens.size.starter_row)
-		.px(px(12.))
-		.gap(px(12.))
-		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tokens.spaces[model.space.color_index].fill))
-		.child(Words::new(name, Role::Body, tokens.text.one).named(PAGE, thing))
-		.child(div().flex_1().min_w_0().flex().justify_end().child(Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).cut()))
+	let line = Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).into_any_element();
+	keys::starter_row(PAGE, thing, (icon, tokens.spaces[model.space.color_index].fill), (name, line), width, cx)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, TestSupportExt as _, Window, div, px};
 
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -51,7 +51,7 @@ fn column(page: &str, bar: &Bar, filled: f32, cx: &App) -> AnyElement {
 		.overflow_hidden()
 		.rounded(tokens.radius.block)
 		.bg(tokens.surface.hover)
-		.child(div().absolute().left_0().right_0().bottom_0().h(px(BAR_HEIGHT * filled.clamp(0., 1.))).bg(fill))
+		.child(div().id(ElementId::Name(format!("bar-fill:{page}:{}", bar.level).into())).absolute().left_0().right_0().bottom_0().h(px(BAR_HEIGHT * filled.clamp(0., 1.))).bg(fill).test_support())
 		.child(div().absolute().left_0().right_0().bottom(px((BAR_HEIGHT * bar.target - TICK / 2.).clamp(0., BAR_HEIGHT - TICK))).h(px(TICK)).bg(tokens.text.one))
 		.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 	let level = Words::new(bar.level.to_string(), Role::Ui, tokens.text.three).named(page, &format!("level-{}", bar.level));

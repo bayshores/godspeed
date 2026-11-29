@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
 use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, starters};
@@ -17,7 +17,8 @@ use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::records::Read;
-use crate::records::feed::Snapshot;
+use crate::records::feed::{Feed, Snapshot};
+use crate::records::ticks::Ticks;
 use crate::records::progress::{Count, DeadlineProgress, SpaceProgress};
 use crate::records::spaces::Space;
 
@@ -29,10 +30,6 @@ pub(crate) struct HomePage {
 	chosen: Option<SharedString>,
 	/// When "Study" was pressed with nothing typed, which steps the box's fill up for a moment.
 	nudged: Option<Moment>,
-	/// The field takes the keys the next time Home is drawn.
-	wants_focus: bool,
-	/// When each deadline was last marked done or undone here, for its move.
-	ticked: HashMap<SharedString, Moment>,
 	/// The week shows every block, not only the first few of a full day.
 	unfolded: bool,
 	_field: Subscription,
@@ -46,15 +43,7 @@ impl HomePage {
 				page.study(window, cx);
 			}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, wants_focus: true, ticked: HashMap::new(), unfolded: false, _field }
-	}
-
-	/// "Mark done", or with `done` false "Undo", held in memory by the feed.
-	pub(crate) fn set_done(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
-		let Some(feed) = self.frame.upgrade().map(|frame| frame.read(cx).feed().clone()) else { return };
-		feed.update(cx, |feed, cx| feed.set_done(&id, done, cx));
-		self.ticked.insert(id, Moment::now(cx));
-		cx.notify();
+		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, _field }
 	}
 
 	/// The "+2" under a full day: every block shows, or only the first few again.
@@ -87,19 +76,16 @@ impl HomePage {
 		self.chosen = Some(space);
 		cx.notify();
 	}
+}
 
-	/// Home opened: its field takes the keys when it is next drawn.
-	pub(crate) fn ask_focus(&mut self) {
-		self.wants_focus = true;
-	}
-
-	/// Gives the field the keys if Home was just opened.
-	pub(crate) fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if std::mem::take(&mut self.wants_focus) {
-			let field = self.field.clone();
-			window.defer(cx, move |window, cx| field.update(cx, |field, cx| field.focus(window, cx)));
-		}
-	}
+/// Home opened: its field takes the keys once the work at hand is over, as a window is focused only
+/// outside its own update.
+pub(crate) fn focus_field(home: &Entity<HomePage>, window: AnyWindowHandle, cx: &mut App) {
+	let field = home.read(cx).field.clone();
+	cx.defer(move |cx| {
+		// An error means the window has closed, and nothing is left to focus.
+		window.update(cx, |_, window, cx| field.update(cx, |field, cx| field.focus(window, cx))).unwrap_or_default();
+	});
 }
 
 /// Which composition Home takes.
@@ -119,7 +105,8 @@ pub(crate) struct HomeModel {
 	pub(crate) form: HomeForm,
 	pub(crate) field: Entity<TextareaState>,
 	pub(crate) nudged: Option<Moment>,
-	pub(crate) ticked: HashMap<SharedString, Moment>,
+	/// What the learner ticked, with the moment each tick's move starts from.
+	pub(crate) ticks: Ticks,
 	pub(crate) unfolded: bool,
 	/// The space the box studies in, with two or more open spaces to choose from.
 	pub(crate) chip: Option<SpaceRef>,
@@ -210,7 +197,8 @@ pub(crate) struct SpaceRow {
 
 impl HomeModel {
 	/// `last` is the space whose page was open last, which the box's chip starts on.
-	pub(crate) fn new(data: &Snapshot, now_ms: i64, (frame, page): (Entity<Frame>, Entity<HomePage>), last: Option<&SharedString>, cx: &App) -> HomeModel {
+	pub(crate) fn new(feed: &Feed, now_ms: i64, (frame, page): (Entity<Frame>, Entity<HomePage>), last: Option<&SharedString>, cx: &App) -> HomeModel {
+		let data = feed.data();
 		let open: Vec<&Space> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
 		let refs = open_refs(data);
 		let form = match (&data.spaces, &data.deadlines) {
@@ -225,7 +213,7 @@ impl HomeModel {
 			form,
 			field: state.field.clone(),
 			nudged: state.nudged,
-			ticked: state.ticked.clone(),
+			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
 			chip,
 			starters: starters(data, &refs, now_ms),
