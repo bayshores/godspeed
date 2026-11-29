@@ -1,7 +1,8 @@
 //! godspeed-app: godspeed's screens drawn by gpui, over the services running in this process on a
 //! tokio runtime of their own. No HTTP server starts and no port opens. It runs only as the look
 //! trial, `--trial <root>`, over the samples in that folder. With `--self-test` the window opens
-//! hidden, and a line on stderr gives the result of each check.
+//! hidden, and a line on stderr gives the result of each check. With `--measure` it opens hidden and
+//! walks through the app by itself, a line on stdout at each step, for a reader of its memory.
 
 mod bridge;
 mod browser;
@@ -26,14 +27,18 @@ mod trial;
 mod writing;
 
 use std::process::ExitCode;
+use std::time::Instant;
 
 use gpui_kit::{AppContext as _, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, WindowingRequest, px, size};
 
 use crate::frame::Frame;
 use crate::kit::icons::AppAssets;
+use crate::trial::Mode;
 
 fn main() -> ExitCode {
-	let (root, self_test) = match trial::args(std::env::args().skip(1)) {
+	// The measure run counts its first frame from here.
+	let started = Instant::now();
+	let (root, mode) = match trial::args(std::env::args().skip(1)) {
 		Ok(asked) => asked,
 		Err(usage) => {
 			eprintln!("{usage}");
@@ -56,7 +61,8 @@ fn main() -> ExitCode {
 	};
 	// The app has no menu, so closing its one window is the way to quit.
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::LastWindowClosed);
-	if self_test {
+	let hidden = mode != Mode::Shown;
+	if hidden {
 		// On the Mac this is the Accessory policy: no Dock icon and no menu bar, so nothing on screen changes.
 		application = application.with_windowing(WindowingRequest::Headless);
 	}
@@ -73,18 +79,19 @@ fn main() -> ExitCode {
 				titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
 				window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(820.)), cx))),
 				window_min_size: Some(size(px(640.), px(480.))),
-				show: !self_test,
-				focus: !self_test,
+				show: !hidden,
+				focus: !hidden,
 				..Default::default()
 			};
 			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::new(samples, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
 		});
-		match opened {
+		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.
-			Ok((window, frame)) if self_test => self_test::watch(window, &frame, cx),
-			Ok(_) => {}
-			Err(why) => {
-				if self_test {
+			(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, cx),
+			(Ok((window, frame)), Mode::Measure) => self_test::measure::run(window, &frame, started, cx),
+			(Ok(_), Mode::Shown) => {}
+			(Err(why), _) => {
+				if mode == Mode::SelfTest {
 					self_test::fail(&why);
 				}
 				eprintln!("{why}");

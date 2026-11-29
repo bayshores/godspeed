@@ -14,22 +14,31 @@ use gs_base::{clock, tasks};
 
 use self::samples::{Sample, SampleKind};
 
-pub(crate) const USAGE: &str = "usage: godspeed-app --trial <folder> [--self-test]";
+pub(crate) const USAGE: &str = "usage: godspeed-app --trial <folder> [--self-test | --measure]";
 
 /// The folders a trial root holds besides the samples.
 const SHARED: [&str; 2] = ["home", "tmp"];
 
-/// What the command line asks for: the trial root and whether to run the self-test.
-pub(crate) fn args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, bool), String> {
-	let (mut root, mut self_test) = (None, false);
+/// How the trial runs: in a window the owner sees, or hidden for the self-test or the measure run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+	Shown,
+	SelfTest,
+	Measure,
+}
+
+/// What the command line asks for: the trial root and how to run.
+pub(crate) fn args(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, Mode), String> {
+	let (mut root, mut mode) = (None, Mode::Shown);
 	while let Some(arg) = args.next() {
-		match arg.as_str() {
-			"--trial" => root = args.next().map(PathBuf::from),
-			"--self-test" => self_test = true,
+		match (arg.as_str(), mode) {
+			("--trial", _) => root = args.next().map(PathBuf::from),
+			("--self-test", Mode::Shown) => mode = Mode::SelfTest,
+			("--measure", Mode::Shown) => mode = Mode::Measure,
 			_ => return Err(USAGE.to_owned()),
 		}
 	}
-	root.map(|root| (root, self_test)).ok_or_else(|| USAGE.to_owned())
+	root.map(|root| (root, mode)).ok_or_else(|| USAGE.to_owned())
 }
 
 /// The services' start for each sample of `root`, once the guard has let it through.
@@ -187,11 +196,13 @@ mod tests {
 	}
 
 	#[test]
-	fn the_command_line_needs_a_root_and_may_ask_for_the_self_test() {
+	fn the_command_line_needs_a_root_and_may_ask_for_the_self_test_or_the_measure_run() {
 		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
-		assert_eq!(parse(&["--trial", "/t", "--self-test"]), Ok((PathBuf::from("/t"), true)));
-		assert_eq!(parse(&["--trial", "/t"]), Ok((PathBuf::from("/t"), false)));
-		assert_eq!(parse(&["--self-test"]), Err(USAGE.to_owned()));
-		assert_eq!(parse(&["--other"]), Err(USAGE.to_owned()));
+		assert_eq!(parse(&["--trial", "/t", "--self-test"]), Ok((PathBuf::from("/t"), Mode::SelfTest)));
+		assert_eq!(parse(&["--measure", "--trial", "/t"]), Ok((PathBuf::from("/t"), Mode::Measure)));
+		assert_eq!(parse(&["--trial", "/t"]), Ok((PathBuf::from("/t"), Mode::Shown)));
+		for refused in [&["--self-test"][..], &["--measure"], &["--trial", "/t", "--self-test", "--measure"], &["--other"]] {
+			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
+		}
 	}
 }

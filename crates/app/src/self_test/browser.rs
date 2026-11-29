@@ -19,7 +19,7 @@ pub(super) const DEMO: &str = "a hidden browser window shows the lesson's demo";
 const WATCH: Duration = Duration::from_secs(3);
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// Each step takes well under a second; a step that takes longer fails with its name.
-const STEP: Duration = Duration::from_secs(5);
+pub(super) const STEP: Duration = Duration::from_secs(5);
 
 /// Run in the page by the app: starts a fetch and posts what stopped it, then leaves the page. The
 /// post does not wait for the fetch to end, which on an open network can take any time.
@@ -52,11 +52,11 @@ pub(super) fn check(bar: Entity<LessonBar>, run: Rc<RefCell<Run>>, started: Inst
 }
 
 async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> Result<String, String> {
-	let listed = until(cx, "list of plugins", |cx| bar.read(cx).plugins().cloned()).await??;
+	let listed = until(cx, "list of plugins", STEP, |cx| bar.read(cx).plugins().cloned()).await??;
 	let name = listed.first().ok_or("no lesson plugin is installed")?["manifest"]["name"].str_or_empty().to_owned();
 	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_plugin(0, false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
 	let opened = started.elapsed();
-	until(cx, "handshake and probe report", |cx| {
+	until(cx, "handshake and probe report", STEP, |cx| {
 		let session = session.read(cx);
 		let done = session.logged().iter().any(|log| log["logger"].as_str() == Some("probe-fonts"));
 		match session.handshake() {
@@ -93,7 +93,7 @@ async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) ->
 async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> Result<String, String> {
 	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_demo(false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
 	let opened = started.elapsed();
-	let height = until(cx, "height from the page", |cx| session.read(cx).height()).await?;
+	let height = until(cx, "height from the page", STEP, |cx| session.read(cx).height()).await?;
 	let answered = started.elapsed();
 	let tried = try_to_leave(cx.update(|cx| session.read(cx).page().clone()), cx).await?;
 	cx.background_executor().timer(WATCH).await;
@@ -128,7 +128,7 @@ async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tri
 		})
 	});
 	cx.update(|cx| page.read(cx).run(TRY_TO_LEAVE));
-	until(cx, "post and leave from the page", |_| {
+	until(cx, "post and leave from the page", STEP, |_| {
 		let tried = tried.borrow();
 		(tried.blocked_by.is_some() && tried.left.is_some()).then_some(())
 	})
@@ -140,15 +140,15 @@ fn failed_to_open(bar: &Entity<LessonBar>, cx: &AsyncApp) -> String {
 	cx.update(|cx| bar.read(cx).failed().map_or("the window did not open", |failed| failed.why.as_str()).to_owned())
 }
 
-/// Waits until `ready` gives a value, at most `STEP`; `what` names it in the failure.
-pub(super) async fn until<T>(cx: &mut AsyncApp, what: &str, mut ready: impl FnMut(&mut App) -> Option<T>) -> Result<T, String> {
+/// Waits until `ready` gives a value, at most `within`; `what` names it in the failure.
+pub(super) async fn until<T>(cx: &mut AsyncApp, what: &str, within: Duration, mut ready: impl FnMut(&mut App) -> Option<T>) -> Result<T, String> {
 	let began = Instant::now();
 	loop {
 		if let Some(value) = cx.update(&mut ready) {
 			return Ok(value);
 		}
-		if began.elapsed() > STEP {
-			return Err(format!("no {what} within {} s", STEP.as_secs()));
+		if began.elapsed() > within {
+			return Err(format!("no {what} within {} s", within.as_secs()));
 		}
 		cx.background_executor().timer(LOOK_AGAIN).await;
 	}

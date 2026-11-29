@@ -72,6 +72,13 @@ impl HomePage {
 		frame.update(cx, |frame, cx| frame.study_topic(space, cx));
 	}
 
+	/// `words` typed into the field and "Study" pressed, as a learner does: the measure run's way into
+	/// a lesson.
+	pub(crate) fn type_and_study(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+		self.field.update(cx, |field, cx| field.set_value(words, window, cx));
+		self.study(window, cx);
+	}
+
 	pub(crate) fn choose(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.chosen = Some(space);
 		cx.notify();

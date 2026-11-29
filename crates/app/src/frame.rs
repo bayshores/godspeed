@@ -175,6 +175,10 @@ impl Frame {
 		&self.feed
 	}
 
+	pub(crate) fn home(&self) -> &Entity<HomePage> {
+		&self.home
+	}
+
 	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
 	}

@@ -4,9 +4,10 @@
 //! the window draws a frame after each switch, and the lesson's first plugin and its demo each open
 //! in a hidden browser window. One line on stderr says how each check went, with how long the
 //! frames it drew took, which no check holds to a limit, and the exit code is 0 when all passed,
-//! else 1.
+//! else 1. `measure` is the hidden measure run, which shares its window and its way of waiting.
 
 mod browser;
+pub(crate) mod measure;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -106,7 +107,7 @@ fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>,
 			}
 		};
 		let (mut found, mut drawn) = (Vec::new(), Vec::new());
-		let mut outcome = browser::until(cx, "first read", |cx| read(&frame, cx)).await.and_then(|first| first);
+		let mut outcome = browser::until(cx, "first read", browser::STEP, |cx| read(&frame, cx)).await.and_then(|first| first);
 		for kind in [SampleKind::NewLearner, SampleKind::NoDeadlines, SampleKind::YourData] {
 			if outcome.is_err() {
 				break;
@@ -119,7 +120,7 @@ fn samples(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>,
 				Ok(took) => drawn.push(format!("{} in {}", kind.name(), ms(took))),
 				Err(why) => report(&run, DRAWN, Err(why)),
 			}
-			outcome = browser::until(cx, kind.name(), |cx| read(&frame, cx)).await.and_then(|read| read);
+			outcome = browser::until(cx, kind.name(), browser::STEP, |cx| read(&frame, cx)).await.and_then(|read| read);
 			if let Ok((spaces, deadlines)) = outcome {
 				let count = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
 				found.push(format!("{}: {}, {}", kind.name(), count(spaces, "space"), count(deadlines, "deadline")));
