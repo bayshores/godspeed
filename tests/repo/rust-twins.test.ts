@@ -60,8 +60,9 @@ describe("why a lesson's turn runs", () => {
 });
 
 describe("the Stuck? keys' lines", () => {
-	it("are the lines the server reads as asks, not work on the problem", () => {
-		assert.deepEqual(Object.values(HELP_LINES), strings(rust("session/turn_cause"), "HELP_LINES"));
+	it("are the hint line and the simpler line, which the server reads as their own causes", () => {
+		assert.deepEqual([HELP_LINES.hint], strings(rust("session/turn_cause"), "HINT_LINE"));
+		assert.deepEqual([HELP_LINES.simpler], strings(rust("session/turn_cause"), "SIMPLER_LINE"));
 	});
 
 	it("include the I don't know line, which the server reads as a go-ahead", () => {

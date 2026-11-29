@@ -12,14 +12,14 @@ import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type DeskReading, type LessonWor
  *  name out: the page holds nothing but the teacher's chat. */
 export function deskHead(name: string, work: LessonWork): string | null {
 	if (!work.live) return null;
-	const reading = work.steps.length === 0;
+	const doing = work.steps.length === 0 ? "Reading your message." : "Working on it.";
 	switch (work.cause) {
 		case "first":
 			return `${name} is getting your first step ready.`;
 		case "answer":
 			return `${name} is reading your answer.`;
 		case "message":
-			return `${name} is ${reading ? "reading your message" : "working on it"}.`;
+			return `${name} is ${doing.toLowerCase()}`;
 		case "hint":
 			return `${name} is writing a hint.`;
 		case "simpler":
@@ -29,7 +29,7 @@ export function deskHead(name: string, work: LessonWork): string | null {
 		case "open_problem":
 			return `${name} is getting the problem ready.`;
 		case "talk":
-			return reading ? "Reading your message." : "Working on it.";
+			return doing;
 		case "next":
 		case "job":
 		case null:
