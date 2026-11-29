@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gs_base::text;
 use gs_json::{Json, Obj};
 
-use crate::chunks::{chunk_file, range_point, snippet_of};
+use crate::chunks::{chunk_file, range_span, snippet_of};
 use crate::index::{PassageRef, Search, field, hash_of, keywords_of, rank};
 use crate::table::Table;
 
@@ -29,8 +29,8 @@ fn place(row: &Json, key: &str) -> f64 {
 	}
 }
 
-/// The rows `at` names, by index. A place as the index wrote it wins over the rows around its
-/// point: a transcript's label is rounded, so its number can miss.
+/// The rows `at` names, by index: every row a place's span touches. A place as the index wrote it
+/// wins: a transcript's label is rounded, so its numbers can miss.
 fn picked(rows: &[Arc<Json>], at: &PassageRef) -> Vec<usize> {
 	match at {
 		PassageRef::Passage(id) => (0..rows.len()).filter(|&i| field(&rows[i], "id") == id).collect(),
@@ -40,12 +40,18 @@ fn picked(rows: &[Arc<Json>], at: &PassageRef) -> Vec<usize> {
 			if !exact.is_empty() {
 				return exact;
 			}
-			match range_point(range) {
-				Some(point) => (0..rows.len()).filter(in_file).filter(|&i| place(&rows[i], "from") <= point && point <= place(&rows[i], "to")).collect(),
+			match range_span(range) {
+				Some((from, to)) => (0..rows.len()).filter(in_file).filter(|&i| place(&rows[i], "from") <= to && from <= place(&rows[i], "to")).collect(),
 				None => Vec::new(),
 			}
 		}
 	}
+}
+
+/// Where the rows at `picked` (never empty) are: "p. 2", or "p. 2 to p. 5".
+fn span_label(rows: &[Arc<Json>], picked: &[usize]) -> String {
+	let (first, last) = (field(&rows[picked[0]], "range"), field(&rows[picked[picked.len() - 1]], "range"));
+	if first == last { first.to_owned() } else { format!("{first} to {last}") }
 }
 
 /// A file's passage ids across versions. A passage keeps its id while its place and its piece
@@ -218,21 +224,38 @@ impl Search {
 				}
 			};
 		}
-		let head = &rows[picked[0]];
+		// Whole passages up to the limit, and the first one in any case.
+		let mut size = 0;
+		let fits = picked.iter().take_while(|&&i| {
+			size += text::len16(field(&rows[i], "text")) + 1;
+			size <= READ_LIMIT_CHARS
+		});
+		let (shown, left) = picked.split_at(fits.count().max(1));
+		let head = &rows[shown[0]];
 		let in_file: Vec<usize> = (0..rows.len()).filter(|&i| rows[i]["fileId"] == head["fileId"]).collect();
-		let first = in_file.iter().position(|&i| i == picked[0]).unwrap_or(0);
-		let last = in_file.iter().position(|&i| i == picked[picked.len() - 1]).unwrap_or(0);
+		let first = in_file.iter().position(|&i| i == shown[0]).unwrap_or(0);
+		let last = in_file.iter().position(|&i| i == shown[shown.len() - 1]).unwrap_or(0);
 		let prev = first.checked_sub(1).map(|k| field(&rows[in_file[k]], "id")).filter(|id| !id.is_empty());
 		let next = in_file.get(last + 1).map(|&i| field(&rows[i], "id")).filter(|id| !id.is_empty());
 		let file_id = field(head, "fileId");
 		let name = file_names(files).get(file_id).copied().unwrap_or(file_id).to_owned();
-		let mut body = picked.iter().map(|&i| field(&rows[i], "text")).collect::<Vec<_>>().join("\n");
-		if text::len16(&body) > READ_LIMIT_CHARS {
+		// Text from more than one place says where each part is from, so a source mark can name it.
+		let places = span_label(rows, shown);
+		let several = places != field(head, "range");
+		let part = |&i: &usize| {
+			let text = field(&rows[i], "text");
+			if several { format!("[{} · {}]\n{text}", field(&rows[i], "id"), field(&rows[i], "range")) } else { text.to_owned() }
+		};
+		let mut body = shown.iter().map(part).collect::<Vec<_>>().join("\n");
+		if shown.len() == 1 && text::len16(&body) > READ_LIMIT_CHARS {
 			body = format!("{}\n[cut at {READ_LIMIT_CHARS} characters]", text::slice16(&body, 0, Some(READ_LIMIT_CHARS as i64)));
 		}
-		let ids = if picked.len() == 1 { field(head, "id").to_owned() } else { format!("{} to {}", field(head, "id"), field(&rows[picked[picked.len() - 1]], "id")) };
+		if let Some(&unread) = left.first() {
+			body = format!("{body}\n[Stopped at {READ_LIMIT_CHARS} characters after {}; {} not shown. Read on: read_passage with passage_id \"{}\".]", field(&rows[shown[shown.len() - 1]], "range"), span_label(rows, left), field(&rows[unread], "id"));
+		}
+		let ids = if shown.len() == 1 { field(head, "id").to_owned() } else { format!("{} to {}", field(head, "id"), field(&rows[shown[shown.len() - 1]], "id")) };
 		let steps = [prev.map_or("first passage of the file".to_owned(), |p| format!("previous: {p}")), next.map_or("last passage of the file".to_owned(), |n| format!("next: {n}"))].join(" · ");
-		format!("{name} · {} · {ids}\n({steps})\n\n{body}", field(head, "range"))
+		format!("{name} · {places} · {ids}\n({steps})\n\n{body}")
 	}
 }
 
@@ -412,8 +435,38 @@ mod tests {
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
+	/// A PDF's passages as file f_p, one per page, each page `chars` long.
+	fn pages(s: &Search, count: usize, chars: usize) {
+		let rows: Vec<Arc<Json>> = (1..=count).map(|n| Arc::new(json!({ "id": format!("f_p:{n}"), "fileId": "f_p", "range": format!("p. {n}"), "from": n, "to": n, "text": format!("page {n} {}", "z".repeat(chars)), "hash": n.to_string() }))).collect();
+		let vectors = vec![0f32; rows.len() * DIMS];
+		table::save(&s.passages_file(SPACE), &Table::new(rows, vectors, Obj::new())).unwrap();
+	}
+
 	#[test]
-	fn a_place_as_the_index_wrote_it_wins_over_its_point() {
+	fn a_page_range_reads_every_page_it_names_and_says_where_each_is_from() {
+		let (s, dir) = search("span");
+		pages(&s, 5, 10);
+		let read = |range: &str| s.read_passage(SPACE, &[], &PassageRef::Place { file_id: "f_p".into(), range: range.into() });
+		let some = read("p. 2-4");
+		assert!(some.starts_with("f_p · p. 2 to p. 4 · f_p:2 to f_p:4\n(previous: f_p:1 · next: f_p:5)\n\n[f_p:2 · p. 2]\npage 2 "), "{some}");
+		assert!(some.contains("\n[f_p:4 · p. 4]\npage 4 ") && !some.contains("page 5 ") && !some.contains("Stopped"), "{some}");
+		let one = read("p. 3");
+		assert!(one.starts_with("f_p · p. 3 · f_p:3\n(previous: f_p:2 · next: f_p:4)\n\npage 3 "), "{one}");
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn a_long_range_stops_at_a_whole_page_and_says_how_to_read_on() {
+		let (s, dir) = search("long");
+		pages(&s, 6, 1500);
+		let text = s.read_passage(SPACE, &[], &PassageRef::Place { file_id: "f_p".into(), range: "pages 1 to 6".into() });
+		assert!(text.starts_with("f_p · p. 1 to p. 3 · f_p:1 to f_p:3\n(first passage of the file · next: f_p:4)"), "{text}");
+		assert!(text.ends_with("z\n[Stopped at 6000 characters after p. 3; p. 4 to p. 6 not shown. Read on: read_passage with passage_id \"f_p:4\".]"), "{text}");
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn a_place_as_the_index_wrote_it_wins_over_its_span() {
 		// A transcript's place is rounded down, so its number is before the passage starts.
 		let rows = [
 			Arc::new(json!({ "id": "f_t:1", "fileId": "f_t", "range": "12:30–13:40", "from": 750.5, "to": 820 })),
@@ -423,6 +476,7 @@ mod tests {
 		assert_eq!(place("12:30–13:40"), [0]);
 		assert_eq!(place("13:40"), [0, 1]);
 		assert_eq!(place("12:30"), Vec::<usize>::new());
+		assert_eq!(place("12:00-14:00"), [0, 1]);
 		assert_eq!(picked(&rows, &PassageRef::Passage("f_t:2".into())), [1]);
 		assert_eq!(picked(&rows, &PassageRef::Place { file_id: "f_x".into(), range: "12:30–13:40".into() }), Vec::<usize>::new());
 	}
