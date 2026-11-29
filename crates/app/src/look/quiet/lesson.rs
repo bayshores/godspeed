@@ -12,7 +12,7 @@ use crate::kit::lesson::plan::{PlanAt, plan};
 use crate::kit::lesson::record::{answered, plate};
 use crate::kit::lesson::turn::{TurnParts, above, well};
 use crate::kit::lesson::wait::wait_block;
-use crate::kit::reg;
+use crate::kit::{reg, reg_fills};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
@@ -80,7 +80,10 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 	let color = model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill);
 	let side = tokens.space.page_side.at(room.width);
 	let gutter = px(if room.width == Width::Narrow { GUTTER_NARROW } else { GUTTER });
-	let id = reg(&format!("lesson:{}", room.width.name()));
+	let id = match room.width {
+		Width::Narrow | Width::Medium => reg_fills(&format!("lesson:{}", room.width.name()), "docks Your turn at the foot while the lesson grows"),
+		Width::Wide | Width::VeryWide => reg(&format!("lesson:{}", room.width.name())),
+	};
 	let plan = plan(&model.page, seen.plan, color, window, cx);
 	let column = column(model, &seen, gutter, color, window, cx);
 	match room.width {
@@ -151,7 +154,7 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, window:
 	let mut items = Vec::new();
 	for (at, block) in seen.blocks.iter().enumerate() {
 		let (number, content, apart) = match block {
-			Block::Passage { number, text } => (*number, in_role(Role::Reading, cx.look().tokens.text.one, cx).w_full().child(text.clone()).into_any_element(), if number.is_some() { STEPS_APART } else { BLOCKS_APART }),
+			Block::Passage { number, text } => (*number, in_role(Role::Reading, cx.look().tokens.text.one, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(), if number.is_some() { STEPS_APART } else { BLOCKS_APART }),
 			Block::Figure => (None, figure(&model.page, seen.printed, cx), BLOCKS_APART),
 			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
 			Block::Answered { question, answer, verdict } => (None, answered(*question, answer, *verdict, at, cx), BLOCKS_APART),

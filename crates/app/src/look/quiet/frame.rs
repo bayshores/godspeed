@@ -17,7 +17,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
-use crate::kit::{activity, ctl, reg};
+use crate::kit::{activity, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::derive::studied::Studied;
 use crate::look::compose::{FrameParts, Head, Width};
@@ -68,7 +68,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	});
 	let head = head(&parts, width, nav.is_none(), window, cx);
 	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, room.hides(), window, cx);
-	let page = div().id(reg("page")).size_full().child(parts.page).test_support().into_any_element();
+	let page = div().id(reg_fills("page", "fills the panel height")).size_full().child(parts.page).test_support().into_any_element();
 	let (area, column) = match room {
 		ActivityRoom::TakesPage => (activity::takes_page(page, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
@@ -81,7 +81,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		}
 	};
 	let tokens = &cx.look().tokens;
-	let panel = v_flex().id(reg("panel")).size_full().min_w_0().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(head).child(div().flex_1().min_h_0().child(area)).test_support();
+	let panel = v_flex().id(reg_fills("panel", "fills the window height around the page")).size_full().min_w_0().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(head).child(div().flex_1().min_h_0().child(area)).test_support();
 	let left = if nav.is_some() { px(0.) } else { inset };
 	h_flex()
 		.relative()

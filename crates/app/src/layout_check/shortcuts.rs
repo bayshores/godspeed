@@ -10,6 +10,7 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
+use super::tab_order;
 use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -134,7 +135,7 @@ fn the_list_rises_in_and_leaves() {
 }
 
 #[test]
-fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
+pub(super) fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
 	let shown: Vec<_> = ACTIONS.iter().filter(|action| action.here()).collect();
 	for (width, _) in WIDTHS {
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
@@ -155,7 +156,8 @@ fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
 		// Each row, the title and the two groups' heads.
 		assert_eq!(rows, shown.len() + 3, "the list at {width} has a row no action of the list has: {names:?}");
 		// The dialog covers the page on purpose, so the rules read the card alone.
-		let breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card)].concat();
+		let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+		breaches.extend(tab_order::check_dialog_reach(&mut cx, window, "reg:dialog:shortcuts"));
 		assert!(breaches.is_empty(), "the shortcuts list at {width}:\n{}", breaches.join("\n"));
 		headless::picture(&mut cx, window, &format!("shortcuts-{width}"));
 	}

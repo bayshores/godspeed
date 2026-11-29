@@ -39,7 +39,13 @@ fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) ->
 
 fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| {
-		window.click_at(reg("page"), point(px(12.), px(12.)), cx);
+		let page = window
+			.elements()
+			.into_iter()
+			.filter_map(|el| el.path().last().cloned())
+			.find(|id| matches!(id, ElementId::Name(name) if name == "reg:page" || name.starts_with("reg:page|")))
+			.expect("page region not found");
+		window.click_at(page, point(px(12.), px(12.)), cx);
 	})
 	.unwrap();
 	settle(cx, window);
@@ -373,7 +379,7 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 }
 
 #[test]
-fn all_popups_pass_layout_at_the_four_widths() {
+pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 	for (width, _) in WIDTHS {
 		// 1. App menu at 4 widths.
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);

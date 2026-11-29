@@ -125,7 +125,7 @@ fn every_place_is_reachable_through_the_narrow_sidebar() {
 }
 
 fn nav_shown(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
-	cx.update_window(window, |_, window, _| window.elements().iter().any(|element| element.path().last() == Some(&ElementId::Name("reg:nav".into())))).unwrap()
+	cx.update_window(window, |_, window, _| window.elements().iter().any(|element| element.path().last().is_some_and(|id| rules::is_region(id, "reg:nav")))).unwrap()
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn the_narrow_sidebar_slides_in_over_a_dim_that_slides_it_away() {
 	let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
 	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
 	// The sidebar covers the page on purpose, so only the rules that hold over it are read.
-	let breaches = [rules::inside_the_window(&found, viewport), rules::no_text_cut_off(&found)].concat();
+	let breaches = [rules::inside_the_window(&found, viewport), rules::no_text_cut_off(&found), rules::hollow_boxes(&found)].concat();
 	assert!(breaches.is_empty(), "the narrow sidebar:\n{}", breaches.join("\n"));
 	headless::picture(&mut cx, window, "narrow-sidebar");
 	click_and_settle(&mut cx, window, ElementId::Name("dim".into()));
@@ -168,7 +168,12 @@ fn activity_stays_open_until_the_learner_closes_it() {
 fn activity_opens_by_growing_beside_the_page() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	let width = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|found| f32::from(found.bounds().size.width))).unwrap();
+	let width = |cx: &mut HeadlessAppContext, name: &str| {
+		cx.update_window(window, |_, window, _| {
+			window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|found| f32::from(found.bounds().size.width))
+		})
+		.unwrap()
+	};
 	let page = width(&mut cx, "reg:page").expect("the page is drawn");
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "teacher"), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(140));

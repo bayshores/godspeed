@@ -97,7 +97,7 @@ pub(crate) fn figure(page: &Entity<LessonPage>, printed: bool, cx: &mut App) -> 
 		.selected(printed)
 		.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "as-printed"))
 		.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
-	let shown = div().w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
+	let shown = div().id(reg("lesson:figure-image")).w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full())).test_support();
 	let caption = Words::new(format!("{PAGE_FILE}, p. 12"), Role::Body, tokens.text.two).named("lesson", "figure-caption").wraps();
 	div()
 		.id(reg("lesson:figure"))

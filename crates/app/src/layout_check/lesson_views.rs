@@ -7,7 +7,9 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
 
+use super::screens::{Prepare, Screen};
 use crate::frame::Frame;
+use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
 use crate::pages::lesson_state::BoxAction;
 use crate::trial::recorded::CHOICE;
@@ -15,11 +17,49 @@ use crate::trial::teacher::{self, Event, Turn};
 
 /// The space the lesson frames are opened from.
 pub(super) const SPACE: &str = "spc_prob";
+pub(super) const LESSON_ARMS: usize = 14;
+
+pub(super) const LESSON_STATES: [LessonShows; LESSON_ARMS] = [
+	LessonShows::First, LessonShows::StartAgain, LessonShows::Arrival, LessonShows::Picked, LessonShows::Wait,
+	LessonShows::Writing, LessonShows::Right, LessonShows::Wrong, LessonShows::DidntKnow, LessonShows::TypedBand,
+	LessonShows::Allow, LessonShows::TypedWrong, LessonShows::Continue, LessonShows::End,
+];
+
+pub(super) fn lesson_screen(state: LessonShows) -> (usize, Screen) {
+	macro_rules! prep {
+		($variant:ident) => {
+			|cx, w, f| prepare(LessonShows::$variant, cx, w, f)
+		};
+	}
+	let (arm, prep, animating): (usize, Prepare, bool) = match state {
+		LessonShows::First => (0, prep!(First), true),
+		LessonShows::StartAgain => (1, prep!(StartAgain), false),
+		LessonShows::Arrival => (2, prep!(Arrival), false),
+		LessonShows::Picked => (3, prep!(Picked), false),
+		LessonShows::Wait => (4, prep!(Wait), true),
+		LessonShows::Writing => (5, prep!(Writing), true),
+		LessonShows::Right => (6, prep!(Right), false),
+		LessonShows::Wrong => (7, prep!(Wrong), false),
+		LessonShows::DidntKnow => (8, prep!(DidntKnow), false),
+		LessonShows::TypedBand => (9, prep!(TypedBand), false),
+		LessonShows::Allow => (10, prep!(Allow), true),
+		LessonShows::TypedWrong => (11, prep!(TypedWrong), false),
+		LessonShows::Continue => (12, prep!(Continue), false),
+		LessonShows::End => (13, prep!(End), false),
+	};
+	(arm, Screen::lesson(state.picture(), Place::Lesson(Some(SPACE.into())), prep, animating))
+}
+
+pub(super) fn lesson_screens() -> Vec<Screen> {
+	LESSON_STATES.into_iter().map(|state| lesson_screen(state).1).collect()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum LessonShows {
 	/// A topic typed on Home: the teacher getting the first step ready.
 	First,
+	/// First reply stopped before the first step landed: "Start again".
+	StartAgain,
 	/// The recorded lesson as every key opens it, its first question waiting.
 	Arrival,
 	/// A choice picked, and how sure.
@@ -47,6 +87,7 @@ impl LessonShows {
 	pub(super) fn picture(self) -> &'static str {
 		match self {
 			LessonShows::First => "c-lesson-first",
+			LessonShows::StartAgain => "c-lesson-start-again",
 			LessonShows::Arrival => "c-lesson-arrival",
 			LessonShows::Picked => "c-lesson-picked",
 			LessonShows::Wait => "c-lesson-wait",
@@ -138,6 +179,12 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			cx.update(|cx| frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
 			// Before the first step: the sentence alone.
 			play_for(cx, window, when(Turn::First, |event| matches!(event, Event::Step { .. })) - 100);
+		}
+		LessonShows::StartAgain => {
+			cx.update(|cx| frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
+			play_for(cx, window, 300);
+			cx.update(|cx| page.update(cx, LessonPage::stop));
+			play_for(cx, window, QUIET);
 		}
 		LessonShows::Arrival => play_for(cx, window, 1000),
 		LessonShows::Picked => {

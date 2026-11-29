@@ -106,7 +106,7 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 	};
 	let fill = window.with_element_namespace(ctl("lesson", &thing), |window| motion::to("wash", wash, moves.verdict, Travel::Tone, window, cx));
 	h_flex()
-		.id(ctl("lesson", &thing))
+		.id(reg(&format!("lesson:{thing}")))
 		.w_full()
 		.flex_1()
 		.min_h(px(48.))
@@ -153,7 +153,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 	let block = div().w(px(28.)).h(px(16.)).rounded(px(3.)).bg(fill);
 	let id = ctl("lesson", &format!("sure-{level}"));
 	if asking.sent.is_some() {
-		return div().id(id).child(block).test_support().into_any_element();
+		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
 	}
 	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
 	let key = div().id(id.clone()).cursor_pointer().child(block).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)).on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx))).test_support();

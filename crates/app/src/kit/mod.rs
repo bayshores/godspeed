@@ -3,7 +3,8 @@
 //!
 //! Every control, text and region the layout check reads has a test id: `ctl:<page>:<thing>`,
 //! `txt:<page>:<thing>` (`cut:` for a line the design cuts with an ellipsis) and `reg:<name>`
-//! (`reg:scroll:` for a region that scrolls). `test_support()` adds no layout node.
+//! (`reg:scroll:` for a region that scrolls; `reg_fills` marks a region allowed to stretch past
+//! what it holds, with the reason). `test_support()` adds no layout node.
 
 pub(crate) mod activity;
 pub(crate) mod confidence;
@@ -41,4 +42,11 @@ pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
 
 pub(crate) fn reg(name: &str) -> ElementId {
 	ElementId::Name(format!("reg:{name}").into())
+}
+
+/// A region allowed to stretch past what it holds, with `why` stating the reason, as `data-fills`
+/// does in today's app: the layout check's hollow-box rule lets only these through.
+pub(crate) fn reg_fills(name: &str, why: &'static str) -> ElementId {
+	debug_assert!(!why.trim().is_empty(), "a region allowed to stretch past what it holds must say why");
+	ElementId::Name(format!("reg:{name}|fills={why}").into())
 }

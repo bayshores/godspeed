@@ -4,7 +4,7 @@
 //! takes the content's own height.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div};
 
 use super::{Travel, to};
 use crate::look::ActiveLook as _;
@@ -29,5 +29,5 @@ pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx
 		}
 	});
 	let outer = div().id(id).overflow_hidden();
-	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).into_any_element()
+	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
 }
