@@ -15,8 +15,10 @@ use gs_base::clock;
 
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
-use super::{open, settle};
+use super::screens::{self, Screen};
+use super::{HEIGHT, check_frame_rules, open, settle};
 use crate::kit::ctl;
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::trial::recorded::CHOICE;
 use crate::trial::teacher::{self, Turn};
@@ -110,4 +112,26 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	at_rest(&mut cx, window, "the shortcuts list opening");
 	press(&mut cx, window, "shortcuts", "close");
 	at_rest(&mut cx, window, "the shortcuts list's close key");
+}
+
+/// Opens `screen` with Reduce motion on, checks that no layout rule breaks and no element moves
+/// after opening.
+fn walk_screen_reduced(screen: &Screen) {
+	let width = 1500.;
+	let (mut cx, window, frame) = super::open_in(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(HEIGHT)), screen.data, screen.place.clone());
+	cx.update(|cx| cx.set_reduce_motion(true));
+	(screen.prepare)(&mut cx, window, &frame);
+	if !screen.lesson {
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
+	still(&mut cx, window, !screen.animating, screen.name);
+	let breaches = check_frame_rules(&mut cx, window, Width::of(gpui_kit::px(width)), false);
+	assert!(breaches.is_empty(), "reduced motion on {}:\n{}", screen.name, breaches.join("\n"));
+}
+
+#[test]
+fn under_reduce_motion_every_screen_in_the_list_is_at_rest_and_breaks_no_rule() {
+	for screen in screens::all() {
+		walk_screen_reduced(&screen);
+	}
 }

@@ -144,7 +144,7 @@ jobs:
           mkdir -p /var/cache/debs/partial
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -193,11 +193,19 @@ jobs:
             Linux) xvfb-run -a target/debug/godspeed --self-test ;;
             *) target/debug/godspeed --self-test ;;
           esac
+      # The gpui app's build and lint on Windows and Linux; the Mac runs its tests in the window job.
+      - name: Build and lint the gpui app
+        if: runner.os != 'macOS'
+        timeout-minutes: 15
+        run: |
+          cargo build -p gs-app
+          cargo clippy -p gs-app --all-targets -- -D warnings
+          cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
 
   # The Mac's debug builds in the real app window, beside the release server build in the desktop
   # job instead of after it. The layout walk is the longest step and a runner is too small to walk
   # its parts side by side, so each part has a runner of its own; the last, the shortest, also
-  # runs the shell's tests.
+  # runs the shell's and gpui app's tests.
   window:
     name: App window (mac, part ${{ matrix.part }} of 4)
     needs: changes
@@ -227,6 +235,10 @@ jobs:
         if: matrix.part == 4
         timeout-minutes: 15
         run: cargo test -p gs-shell
+      - name: gpui app tests and layout check
+        if: matrix.part == 4
+        timeout-minutes: 15
+        run: cargo test -p gs-app
       - name: Demo runner self-test in the real app
         if: matrix.part == 4
         run: |

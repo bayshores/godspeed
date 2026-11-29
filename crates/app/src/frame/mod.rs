@@ -202,6 +202,11 @@ impl Frame {
 		&self.home
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn progress(&self) -> &Entity<ProgressPage> {
+		&self.progress
+	}
+
 	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
 	}

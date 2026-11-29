@@ -14,7 +14,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::motion::fill;
@@ -53,7 +53,7 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
-		.id(reg("nav"))
+		.id(reg_fills("nav", "pins the teacher row at the foot"))
 		.w(width)
 		.h_full()
 		.flex_none()

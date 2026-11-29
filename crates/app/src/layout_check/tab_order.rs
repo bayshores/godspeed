@@ -8,6 +8,7 @@ use gs_base::clock;
 
 use super::lesson_views::{self, LessonShows};
 use super::progress_views::{FULL, progress_full};
+use super::rules;
 use super::{click_and_settle, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -31,15 +32,37 @@ fn kit_control(id: &ElementId) -> Option<String> {
 	}
 }
 
-/// Every control the page draws that takes the keys, in the order of the elements, each once,
-/// with where it is.
-fn controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
+/// One control the page draws that takes the keys: its id, its bounds and whether it sits inside a
+/// scrolling region.
+struct Control {
+	name: String,
+	bounds: Bounds<Pixels>,
+	scrolls: bool,
+}
+
+fn in_scroll(path: &[ElementId]) -> bool {
+	path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")))
+}
+
+/// Every non-disabled control the page draws that takes the keys, in the order of the elements,
+/// each once. When `within` is given, only controls inside that region are read.
+fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Option<&str>) -> Vec<Control> {
 	cx.update_window(window, |_, window, _| {
-		let mut found: Vec<(String, Bounds<Pixels>)> = Vec::new();
-		for element in window.elements() {
+		let elements = window.elements();
+		let region = within.and_then(|name| elements.iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|element| element.path().to_vec()));
+		let mut found: Vec<Control> = Vec::new();
+		for element in &elements {
+			if let Some(prefix) = &region
+				&& !element.path().starts_with(prefix)
+			{
+				continue;
+			}
+			if element.disabled() == Some(true) {
+				continue;
+			}
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
-			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|(seen, _)| *seen == name) {
-				found.push((name, element.bounds()));
+			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|seen| seen.name == name) {
+				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()) });
 			}
 		}
 		found
@@ -67,10 +90,13 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 }
 
-/// Presses Tab from the frame's own keys until the first control comes round again, and gives the
-/// controls in the order reached, each with the controls round it.
-fn tab_round(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<Frame>, how_many: usize) -> Vec<(String, Vec<String>)> {
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+/// Presses Tab until the first control comes round again, and gives the controls in the order
+/// reached, each with the controls round it. When `frame` is given, starts from the frame's own
+/// keys; otherwise starts from where the keys already are (inside an open dialog).
+fn tab_round(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<&gpui_kit::Entity<Frame>>, how_many: usize) -> Vec<(String, Vec<String>)> {
+	if let Some(frame) = frame {
+		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+	}
 	let mut reached: Vec<(String, Vec<String>)> = Vec::new();
 	for _ in 0..=how_many {
 		press(cx, window, "tab");
@@ -84,33 +110,83 @@ fn tab_round(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_
 	reached
 }
 
+/// Result of walking Tab once around every control in scope.
+struct TabWalk {
+	controls: Vec<Control>,
+	reached: Vec<String>,
+	own_keys: Vec<String>,
+	breaches: Vec<String>,
+}
+
+/// Walks Tab once around `controls_in`, discovers row-own keys shown while their row has the keys,
+/// and reports any missed or unexpected controls.
+fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<&gpui_kit::Entity<Frame>>, within: Option<&str>) -> TabWalk {
+	let mut controls = controls_in(cx, window, within);
+	if controls.is_empty() {
+		return TabWalk { controls, reached: Vec::new(), own_keys: Vec::new(), breaches: Vec::new() };
+	}
+	let round = tab_round(cx, window, frame, 2 * controls.len() + 4);
+	// A row's own key shows only while the row or the key has the keys, so it is reached right
+	// after its row, inside it, and counts as one of the page's controls.
+	let mut own_keys = Vec::new();
+	for (at, (name, around)) in round.iter().enumerate() {
+		if !controls.iter().any(|seen| seen.name == *name)
+			&& at > 0
+			&& around.contains(&round[at - 1].0)
+			&& let Some(row) = controls.iter().find(|seen| seen.name == round[at - 1].0)
+		{
+			let (bounds, scrolls) = (row.bounds, row.scrolls);
+			controls.push(Control { name: name.clone(), bounds, scrolls });
+			own_keys.push(name.clone());
+		}
+	}
+	let reached: Vec<String> = round.into_iter().map(|(name, _)| name).collect();
+	let names: Vec<&str> = controls.iter().map(|control| control.name.as_str()).collect();
+	let missed: Vec<&&str> = names.iter().filter(|name| !reached.iter().any(|at| at == *name)).collect();
+	let extra: Vec<&String> = reached.iter().filter(|at| !names.contains(&at.as_str())).collect();
+	let mut breaches = Vec::new();
+	if !missed.is_empty() || !extra.is_empty() || reached.len() != names.len() {
+		breaches.push(format!("tab reach: Tab missed {missed:?}, reached {extra:?} that is no control of the page, in {reached:?}"));
+	}
+	TabWalk { controls, reached, own_keys, breaches }
+}
+
+/// Checks Tab reach on the current frame: every non-disabled control takes the keys, and its focus
+/// ring lies inside the window. Returns one breach line per failure.
+pub(super) fn check_reach(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<Frame>) -> Vec<String> {
+	reach_of(cx, window, Some(frame), None)
+}
+
+/// As `check_reach`, for the controls inside an open dialog region such as `"reg:dialog:shortcuts"`.
+pub(super) fn check_dialog_reach(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str) -> Vec<String> {
+	reach_of(cx, window, None, Some(region))
+}
+
+/// Walks Tab once around `controls_in` and checks that every control takes the keys and its focus
+/// ring lies inside the window.
+fn reach_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<&gpui_kit::Entity<Frame>>, within: Option<&str>) -> Vec<String> {
+	let mut walk = walk_controls(cx, window, frame, within);
+	let (outside, viewport) = cx.update_window(window, |_, window, cx| (cx.look().tokens.ring.outside, window.viewport_size())).unwrap();
+	for control in &walk.controls {
+		if let Some(breach) = rules::ring_inside_the_window(&control.name, control.bounds, control.scrolls, outside, viewport) {
+			walk.breaches.push(breach);
+		}
+	}
+	walk.breaches
+}
+
 /// Tab from the top on `place` reaches every control once in reading order, and Shift+Tab from the
 /// last walks the same controls back.
 fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Place, prepare: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &gpui_kit::Entity<Frame>)) {
 	let (mut cx, window, frame) = open(width, |_| data(clock::now_ms()), place.clone());
 	prepare(&mut cx, window, &frame);
 	settle(&mut cx, window);
-	let mut controls = controls(&mut cx, window);
-	let round = tab_round(&mut cx, window, &frame, 2 * controls.len() + 4);
-	// A row's own key shows only while the row or the key has the keys, so it is reached right
-	// after its row, inside it, and counts as one of the page's controls.
-	let mut own_keys = Vec::new();
-	for (at, (name, around)) in round.iter().enumerate() {
-		if !controls.iter().any(|(seen, _)| seen == name) && at > 0 && around.contains(&round[at - 1].0) {
-			let row = controls.iter().find(|(seen, _)| *seen == round[at - 1].0).map(|(_, bounds)| *bounds).unwrap_or_default();
-			controls.push((name.clone(), row));
-			own_keys.push(name.clone());
-		}
-	}
-	let reached: Vec<String> = round.into_iter().map(|(name, _)| name).collect();
-	let names: Vec<&str> = controls.iter().map(|(name, _)| name.as_str()).collect();
-	let missed: Vec<&&str> = names.iter().filter(|name| !reached.iter().any(|at| at == *name)).collect();
-	let extra: Vec<&String> = reached.iter().filter(|at| !names.contains(&at.as_str())).collect();
-	assert!(missed.is_empty() && extra.is_empty() && reached.len() == names.len(), "{place:?}: Tab missed {missed:?}, reached {extra:?} that is no control of the page, in {reached:?}");
+	let walk = walk_controls(&mut cx, window, Some(&frame), None);
+	assert!(walk.breaches.is_empty(), "{place:?}: {}", walk.breaches.join("; "));
 	// Up and to the left at once is out of reading order, inside the sidebar, the head, the page and
 	// Activity alike, and the four come in that order since each is drawn whole before the next.
-	let bounds = |name: &String| controls.iter().find(|(seen, _)| seen == name).map(|(_, bounds)| *bounds).unwrap();
-	for pair in reached.windows(2) {
+	let bounds = |name: &String| walk.controls.iter().find(|seen| seen.name == *name).map(|control| control.bounds).unwrap();
+	for pair in walk.reached.windows(2) {
 		let (from, to) = (bounds(&pair[0]), bounds(&pair[1]));
 		let back = to.top() < from.top() - px(SLACK) && to.left() < from.left() - px(SLACK);
 		let new_region = region(&pair[0]) != region(&pair[1]);
@@ -118,7 +194,7 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	}
 	// The round ended on the first control again, so Shift+Tab goes to the last. Going back, a row
 	// has the keys before its own keys show, so Shift+Tab passes them; Tab reaches them from it.
-	let ahead: Vec<String> = reached.iter().filter(|name| !own_keys.contains(name)).cloned().collect();
+	let ahead: Vec<String> = walk.reached.iter().filter(|name| !walk.own_keys.contains(name)).cloned().collect();
 	let mut back = Vec::new();
 	for _ in 0..ahead.len() {
 		press(&mut cx, window, "shift-tab");
@@ -134,22 +210,22 @@ fn region(name: &str) -> &str {
 }
 
 #[test]
-fn tab_reaches_every_control_of_home_once_in_order() {
+pub(super) fn tab_reaches_every_control_of_home_once_in_order() {
 	walks(1100., views::with_data, Place::Home, |_, _, _| {});
 }
 
 #[test]
-fn tab_reaches_every_control_of_progress_once_in_order() {
+pub(super) fn tab_reaches_every_control_of_progress_once_in_order() {
 	walks(1500., progress_full, Place::Space { id: FULL.into(), page: SpacePage::Progress }, |_, _, _| {});
 }
 
 #[test]
-fn tab_reaches_every_control_of_a_lesson_once_in_order() {
+pub(super) fn tab_reaches_every_control_of_a_lesson_once_in_order() {
 	walks(1500., views::with_data, Place::Lesson(Some(lesson_views::SPACE.into())), |cx, window, frame| lesson_views::prepare(LessonShows::Picked, cx, window, frame));
 }
 
 #[test]
-fn tab_reaches_every_control_of_a_page_not_built_once_in_order() {
+pub(super) fn tab_reaches_every_control_of_a_page_not_built_once_in_order() {
 	walks(720., views::with_data, Place::Settings, |_, _, _| {});
 }
 
@@ -163,7 +239,7 @@ fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &Eleme
 }
 
 #[test]
-fn the_ring_shows_after_tab_and_not_after_a_click() {
+pub(super) fn the_ring_shows_after_tab_and_not_after_a_click() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let key = ctl("nav", "search");

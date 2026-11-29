@@ -10,6 +10,13 @@ use crate::pages::activity::ActivityRoom;
 
 /// Less than this is taken as touching, not as a breach.
 const SLACK: f32 = 0.5;
+/// A region smaller than this is a control or a strip, not a box the hollow-box rule checks.
+const BOX_MIN_WIDTH: f32 = 160.;
+const BOX_MIN_HEIGHT: f32 = 120.;
+/// An empty band between two drawn things is hollow past this height and past this share of its
+/// box, matching today's app (`scripts/layout-page.mjs`).
+const HOLLOW_LEAST: f32 = 160.;
+const HOLLOW_SHARE: f32 = 0.35;
 
 /// One element the rules read: its own id and the ids of the elements around it, outermost first.
 pub(super) struct Found {
@@ -17,22 +24,31 @@ pub(super) struct Found {
 	around: Vec<String>,
 	path: Vec<ElementId>,
 	bounds: Bounds<Pixels>,
-	/// The part of it the scrolling regions around it show: all of it outside one.
+	/// The part of it the clipping regions around it (`reg:scroll:`, `glide:`, `reg:activity`)
+	/// show: all of it outside one.
 	shown: Bounds<Pixels>,
+	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
+	clipped_move: bool,
+}
+
+fn clips_region(id: &ElementId) -> bool {
+	let ElementId::Name(name) = id else { return false };
+	name.starts_with("reg:scroll:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
 }
 
 impl Found {
 	/// The elements of a frame that carry an id of the kit's scheme.
 	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
-		let scrolling: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().and_then(kit_name).is_some_and(|name| name.starts_with("reg:scroll:"))).collect();
+		let clipping: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().is_some_and(clips_region)).collect();
 		elements
 			.iter()
 			.filter_map(|element| {
 				let (own, around) = element.path().split_last()?;
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
-				let shown = scrolling.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
-				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown })
+				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
+				let clipped_move = around.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:")) || is_region(id, "reg:activity"));
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move })
 			})
 			.collect()
 	}
@@ -49,16 +65,34 @@ impl Found {
 		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
 	}
 
+	fn region_base(&self) -> &str {
+		region_base(&self.name)
+	}
+
+	fn fills_reason(&self) -> Option<&str> {
+		self.name.split_once("|fills=").map(|(_, why)| why)
+	}
+
 	fn shows(&self) -> String {
 		let b = self.bounds;
 		format!("{} at x {:.1} to {:.1}, y {:.1} to {:.1}", self.name, f32::from(b.left()), f32::from(b.right()), f32::from(b.top()), f32::from(b.bottom()))
 	}
 }
 
+/// The region's name without any `|fills=<why>` suffix.
+pub(super) fn region_base(name: &str) -> &str {
+	name.split_once("|fills=").map_or(name, |(base, _)| base)
+}
+
+/// Whether `id` names the region `wanted` (for example `"reg:page"`), with or without `|fills=...`.
+pub(super) fn is_region(id: &ElementId, wanted: &str) -> bool {
+	matches!(id, ElementId::Name(name) if region_base(name) == wanted)
+}
+
 /// The region `name` and the elements inside it: what the rules read of a dialog, which covers the
 /// page on purpose.
 pub(super) fn within(found: Vec<Found>, name: &str) -> Vec<Found> {
-	let Some(region) = found.iter().find(|element| element.name == name).map(|region| region.path.clone()) else { return Vec::new() };
+	let Some(region) = found.iter().find(|element| element.region_base() == name).map(|region| region.path.clone()) else { return Vec::new() };
 	found.into_iter().filter(|element| element.path.starts_with(&region)).collect()
 }
 
@@ -83,7 +117,14 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 		.iter()
 		.filter(|element| element.is(CONTROLS_AND_TEXTS))
 		.filter(|element| {
-			let b = element.bounds;
+			let b = if element.clipped_move {
+				if element.shown.size.width <= px(SLACK) || element.shown.size.height <= px(SLACK) {
+					return false;
+				}
+				element.shown
+			} else {
+				element.bounds
+			};
 			let across = f32::from(b.left()) >= -SLACK && f32::from(b.right()) <= width;
 			let down = element.scrolls() || (f32::from(b.top()) >= -SLACK && f32::from(b.bottom()) <= height);
 			!(across && down)
@@ -125,7 +166,10 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
 			let (t, h) = (text.bounds, holder.bounds);
 			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
-			let down = holder.name.starts_with("reg:scroll:") || (t.top() >= h.top() - px(SLACK) && t.bottom() <= h.bottom() + px(SLACK));
+			// Exempt vertical clipping only when a height glide sits strictly between the holder
+			// and this text, never for controls or nested regions inside a glide.
+			let glides_between = text.path[holder.path.len()..].iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:")));
+			let down = holder.name.starts_with("reg:scroll:") || glides_between || (t.top() >= h.top() - px(SLACK) && t.bottom() <= h.bottom() + px(SLACK));
 			(!(across && down)).then(|| format!("rule 3, cut off: {} in {}", text.shows(), holder.shows()))
 		})
 		.collect()
@@ -133,7 +177,15 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 
 /// Rule 8: the choice tiles of one line are all as tall as its tallest.
 pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
-	let tiles: Vec<&Found> = found.iter().filter(|tile| tile.name.strip_prefix("ctl:lesson:choice-").is_some_and(|at| at.parse::<usize>().is_ok())).collect();
+	let tiles: Vec<&Found> = found
+		.iter()
+		.filter(|tile| {
+			tile.name
+				.strip_prefix("ctl:lesson:choice-")
+				.or_else(|| tile.name.strip_prefix("reg:lesson:choice-"))
+				.is_some_and(|at| at.parse::<usize>().is_ok())
+		})
+		.collect();
 	let mut breaches = Vec::new();
 	for (at, tile) in tiles.iter().enumerate() {
 		for other in &tiles[at + 1..] {
@@ -149,7 +201,7 @@ pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
-	let Some(page) = found.iter().find(|element| element.name == "reg:page") else { return vec!["rule 5: no page area".to_owned()] };
+	let Some(page) = found.iter().find(|element| element.region_base() == "reg:page") else { return vec!["rule 5: no page area".to_owned()] };
 	let mut breaches = Vec::new();
 	let drawn = page.bounds.size.width;
 	if (f32::from(drawn) - f32::from(predicted)).abs() > 1. {
@@ -160,7 +212,7 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 	}
 	// A page names the width it was composed for at the end of its region's id.
 	let composed = format!(":{}", class.name());
-	if !found.iter().any(|element| element.is(REGIONS) && element.name.ends_with(&composed) && element.inside(page)) {
+	if !found.iter().any(|element| element.is(REGIONS) && element.region_base().ends_with(&composed) && element.inside(page)) {
 		breaches.push(format!("rule 5, the page was not composed as {}", class.name()));
 	}
 	breaches
@@ -170,7 +222,7 @@ pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<Stri
 /// wide, as `room` says; and "Hide" stands in the close key's place exactly where the room says
 /// the page is squeezed or gone.
 pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixels, taken: Pixels) -> Vec<String> {
-	let named = |name: &str| found.iter().find(|element| element.name == name);
+	let named = |name: &str| found.iter().find(|element| element.region_base() == name);
 	let (activity, page) = (named("reg:activity"), named("reg:page"));
 	let wide = |element: &Found, width: Pixels| (f32::from(element.bounds.size.width) - f32::from(width)).abs() <= 1.;
 	let mut breaches = Vec::new();
@@ -196,4 +248,124 @@ pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixe
 		}
 	}
 	breaches
+}
+
+/// The tallest empty band, top to bottom, between two boxes that none of them crosses, naming the
+/// box above and the box below. Room above the first box and under the last does not count.
+fn empty_band<'a>(boxes: &[(&'a str, f32, f32)]) -> Option<(f32, &'a str, &'a str)> {
+	let mut sorted = boxes.to_vec();
+	sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+	let first = *sorted.first()?;
+	let mut above = first;
+	let mut best: Option<(f32, &'a str, &'a str)> = None;
+	for &(name, top, bottom) in &sorted[1..] {
+		let gap = top - above.2;
+		if gap > 0. && best.is_none_or(|(was, _, _)| gap > was) {
+			best = Some((gap, above.0, name));
+		}
+		if bottom > above.2 {
+			above = (name, top, bottom);
+		}
+	}
+	best
+}
+
+fn is_hollow(band: f32, height: f32) -> bool {
+	band > HOLLOW_LEAST.max(HOLLOW_SHARE * height)
+}
+
+/// Hollow box: a region at least 160 by 120 pt has no empty band taller than 160 pt and than 35%
+/// of its height between two things it draws, unless it explicitly says why with `reg_fills`.
+pub(super) fn hollow_boxes(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for region in found.iter().filter(|element| element.is(REGIONS)) {
+		if region.fills_reason().is_some_and(|why| !why.trim().is_empty()) {
+			continue;
+		}
+		let box_ = region.shown;
+		let (width, height) = (f32::from(box_.size.width), f32::from(box_.size.height));
+		if width < BOX_MIN_WIDTH || height < BOX_MIN_HEIGHT {
+			continue;
+		}
+		let drawn: Vec<(&str, f32, f32)> = found
+			.iter()
+			.filter(|item| {
+				item.inside(region)
+					&& (item.is(CONTROLS_AND_TEXTS)
+						|| (item.is(REGIONS) && !found.iter().any(|child| child.inside(item) && child.is(CONTROLS_AND_TEXTS))))
+			})
+			.filter_map(|item| {
+				let part = item.shown.intersect(&box_);
+				(part.size.width > px(0.) && part.size.height > px(0.)).then(|| (item.name.as_str(), f32::from(part.top()), f32::from(part.bottom())))
+			})
+			.collect();
+		if let Some((band, above, below)) = empty_band(&drawn)
+			&& is_hollow(band, height)
+		{
+			breaches.push(format!("hollow box: {} is {height:.0} pt tall with an empty band of {band:.0} pt ({:.0}%) between {above} and {below}", region.shows(), 100. * band / height));
+		}
+	}
+	breaches
+}
+
+/// Tab reach ring check: a control's focus ring (drawn `outside` beyond its bounds) lies inside
+/// the window across, and down unless the control scrolls.
+pub(super) fn ring_inside_the_window(name: &str, bounds: Bounds<Pixels>, scrolls: bool, outside: Pixels, window: Size<Pixels>) -> Option<String> {
+	let (left, right) = (f32::from(bounds.left() - outside), f32::from(bounds.right() + outside));
+	let (top, bottom) = (f32::from(bounds.top() - outside), f32::from(bounds.bottom() + outside));
+	let across = left >= -SLACK && right <= f32::from(window.width) + SLACK;
+	let down = scrolls || (top >= -SLACK && bottom <= f32::from(window.height) + SLACK);
+	(!(across && down)).then(|| format!("tab reach, focus ring outside the window: {name} ring at x {left:.1} to {right:.1}, y {top:.1} to {bottom:.1}"))
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::{point, size};
+
+	use super::*;
+
+	fn found_item(name: &str, path: &[&str], (x, y, w, h): (f32, f32, f32, f32)) -> Found {
+		let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
+		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
+		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false }
+	}
+
+	#[test]
+	fn hollow_box_catches_stretched_boxes_and_exempts_only_stated_fills() {
+		let card = |name: &str| {
+			vec![
+				found_item(name, &[name], (0., 0., 400., 600.)),
+				found_item("txt:card:title", &[name, "txt:card:title"], (16., 16., 200., 24.)),
+				found_item("ctl:card:ok", &[name, "ctl:card:ok"], (16., 550., 80., 32.)),
+			]
+		};
+		assert_eq!(hollow_boxes(&card("reg:card")).len(), 1, "a tall empty band between title and foot fails");
+		assert!(hollow_boxes(&card("reg:card|fills=keeps actions at the foot")).is_empty(), "a stated fills reason lets it through");
+		assert_eq!(hollow_boxes(&card("reg:card|fills=")).len(), 1, "an empty fills reason is not exempted");
+		assert_eq!(hollow_boxes(&card("reg:card|fills=   ")).len(), 1, "a blank fills reason is not exempted");
+		let compact = vec![
+			found_item("reg:card", &["reg:card"], (0., 0., 400., 220.)),
+			found_item("txt:card:title", &["reg:card", "txt:card:title"], (16., 16., 200., 24.)),
+			found_item("ctl:card:ok", &["reg:card", "ctl:card:ok"], (16., 160., 80., 32.)),
+		];
+		assert!(hollow_boxes(&compact).is_empty(), "a band under 160 pt is not hollow");
+		let one = vec![
+			found_item("reg:card", &["reg:card"], (0., 0., 400., 600.)),
+			found_item("txt:card:only", &["reg:card", "txt:card:only"], (16., 240., 200., 24.)),
+		];
+		assert!(hollow_boxes(&one).is_empty(), "a box with one item has no band between two");
+	}
+
+	#[test]
+	fn ring_inside_the_window_catches_controls_hugging_the_edge() {
+		let window = size(px(800.), px(600.));
+		let inset = Bounds::new(point(px(8.), px(8.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:ok", inset, false, px(2.), window).is_none());
+		let edge = Bounds::new(point(px(0.), px(8.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:edge", edge, false, px(2.), window).is_some(), "a control at x=0 pushes its 2 pt ring outside");
+		let below = Bounds::new(point(px(8.), px(700.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:below", below, false, px(2.), window).is_some());
+		assert!(ring_inside_the_window("ctl:p:below", below, true, px(2.), window).is_none(), "a scrolling control checks across only");
+	}
 }

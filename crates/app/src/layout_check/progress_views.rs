@@ -146,3 +146,13 @@ pub(super) fn new_space(now: i64) -> Snapshot {
 	let record = json!({ "description": "Vectors, matrices and the spaces they span, for the spring course." });
 	sparse(now, SpaceProgress::default().with_record(Some(&record), None))
 }
+
+/// A space whose deadlines are all past, with no path.
+pub(super) fn all_past(now: i64) -> Snapshot {
+	let payload = json!({
+		"overall": { "counts": { "strong": 4, "shaky": 2 } },
+		"files": [{}],
+		"deadlines": [{ "id": "dl_old", "date": local_day(now - 5 * DAY_MS), "daysUntil": -5 }],
+	});
+	sparse(now, SpaceProgress::from_payload(&payload))
+}
