@@ -589,6 +589,12 @@ describe("Home, as a whole page", () => {
 		assert.ok(!html.includes('data-testid="today-work-on-next"'), "a topic to work on needs a space");
 	});
 
+	it("no spaces: a lesson that could not start says why, above the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), lessonError: "The teacher is offline." });
+		assert.match(html, /<p role="alert"[^>]*>The teacher is offline\.<\/p>/);
+		assert.ok(html.indexOf("The teacher is offline.") < html.indexOf('data-testid="today-add-space"'));
+	});
+
 	it("spaces but no deadlines: no card and no week, the sentence, the spaces and Add a deadline", () => {
 		const html = page();
 		assert.ok(!html.includes('data-testid="today-card"'));

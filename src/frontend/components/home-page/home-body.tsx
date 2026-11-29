@@ -95,6 +95,7 @@ export function HomeBody(p: HomeBodyProps) {
 				<LoadingBox data-testid="home-loading" className="h-[320px] bg-panel" />
 			) : p.spaces.length === 0 ? (
 				<div className={cn("flex flex-col gap-(--lh-gap)", waited && "lh-set")}>
+					<ErrorLine error={p.lessonError} className="text-ui text-ans-wrong" />
 					<Pane className="lh-card">
 						<div className="lh-card-head">
 							<h2 className="lh-card-title">Your spaces</h2>
