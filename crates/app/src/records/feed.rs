@@ -79,7 +79,7 @@ impl Feed {
 	}
 
 	/// A feed that holds `data` and reads nothing.
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn fixed(data: Snapshot) -> Feed {
 		Feed::holding(None, data, Task::ready(()))
 	}

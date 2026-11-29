@@ -32,7 +32,7 @@ use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
 use crate::records::feed::Feed;
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
 use crate::trial::recorded::TITLE;
@@ -97,7 +97,7 @@ impl Frame {
 	}
 
 	/// A frame that draws `data` and reads nothing.
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let feed = cx.new(|_| Feed::fixed(data));
 		Frame::holding(None, feed, None, window, cx)
@@ -201,12 +201,12 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn place(&self) -> Place {
 		self.place.shown().clone()
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn activity(&self) -> ActivityState {
 		self.activity
 	}

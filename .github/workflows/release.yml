@@ -61,12 +61,12 @@ jobs:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
           restore-keys: apt-
-      - name: Linux packages for the shell
+      - name: Linux packages for the shell and the gpui app
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev
           sudo chown -R "$USER" ~/apt
       # A cache saved on a tag can never be restored by another run.
       - name: Save the downloaded Linux packages

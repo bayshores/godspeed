@@ -65,7 +65,7 @@ impl WritingBox {
 		Self { input, drawn: None, undrawable: false, math: false, placeholder: SharedString::default(), emptied: false, placeholder_due: false, attached: Vec::new(), redraw: Task::ready(()), _typing }
 	}
 
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn input(&self) -> &Entity<TextareaState> {
 		&self.input
 	}
