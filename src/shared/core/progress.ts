@@ -204,7 +204,8 @@ export interface FileWork {
 
 // ─── lessons + calibration ──────────────────────────────────────────────────
 
-export interface LessonProgress {
+/** An unfinished lesson also says where it stopped (`stop`, `inTopic`). */
+export interface LessonProgress extends Pick<ContinueStudy, "stop" | "inTopic"> {
 	chatId: string;
 	title: string;
 	kind: LessonKind;

@@ -26,12 +26,18 @@ pub fn continue_study_for(deadline_id: &str, sessions: &[Json]) -> Option<Json> 
 	for key in ["done", "total"] {
 		out.insert_present(key, latest.get(key));
 	}
+	insert_stopping_place(&mut out, latest);
+	Some(Json::Obj(out))
+}
+
+/// Copies where a plan state stopped, which a Continue key's words say: `stop` while it waits at
+/// one, else `inTopic`, the topic it is in the middle of.
+pub(crate) fn insert_stopping_place(out: &mut Obj, state: &Json) {
 	for key in ["stop", "inTopic"] {
-		if latest[key].truthy() {
-			out.insert(key, latest[key].clone());
+		if state[key].truthy() {
+			out.insert(key, state[key].clone());
 		}
 	}
-	Some(Json::Obj(out))
 }
 
 /// The deadline's session last worked in: a lesson's `updatedAt` moves only when a message of
