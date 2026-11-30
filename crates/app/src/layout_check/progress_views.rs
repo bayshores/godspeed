@@ -21,28 +21,35 @@ pub(super) const SPARSE: &str = "spc_lin";
 /// The space on a path, with no files, in the feed with no deadlines.
 pub(super) const ON_A_PATH: &str = "spc_span";
 
+/// Steps back by `offset_ms` without crossing local midnight into the previous calendar day.
+fn same_day_earlier(ts: i64, offset_ms: i64) -> i64 {
+	let earlier = ts - offset_ms;
+	if local_day(earlier) == local_day(ts) { earlier } else { ts }
+}
+
 /// A finished lesson worked in `ago` days back, with an answer for each letter of `outcomes`:
 /// right, hinted, wrong, or "I don't know".
 fn finished(id: &str, title: &str, now: i64, ago: i64, outcomes: &str) -> Json {
+	let at = now - ago * DAY_MS;
 	let answers: Vec<Json> = outcomes
 		.chars()
 		.enumerate()
-		.map(|(at, letter)| {
+		.map(|(at_idx, letter)| {
 			let outcome = match letter {
 				'r' => "right",
 				'h' => "hinted",
 				'w' => "wrong",
 				_ => "dontKnow",
 			};
-			json!({ "answeredAt": iso(now - ago * DAY_MS), "outcome": outcome, "question": format!("Question {} of {title}: what does $P(A \\mid B)$ mean here?", at + 1) })
+			json!({ "answeredAt": iso(at), "outcome": outcome, "question": format!("Question {} of {title}: what does $P(A \\mid B)$ mean here?", at_idx + 1) })
 		})
 		.collect();
-	json!({ "chatId": id, "title": title, "kind": "study", "updatedAt": iso(now - ago * DAY_MS - HOUR_MS), "answers": answers })
+	json!({ "chatId": id, "title": title, "kind": "study", "updatedAt": iso(same_day_earlier(at, HOUR_MS)), "answers": answers })
 }
 
 fn unfinished(id: &str, title: &str, now: i64, kind: &str, blocks: (&str, u32, u32)) -> Json {
 	let (key, done, total) = blocks;
-	let mut lesson = json!({ "chatId": id, "title": title, "kind": kind, "updatedAt": iso(now - 2 * HOUR_MS), "unfinished": true, "answers": [] });
+	let mut lesson = json!({ "chatId": id, "title": title, "kind": kind, "updatedAt": iso(same_day_earlier(now, 2 * HOUR_MS)), "unfinished": true, "answers": [] });
 	if let Some(fields) = lesson.as_obj_mut() {
 		fields.insert(key, json!({ "done": done, "total": total }));
 	}
