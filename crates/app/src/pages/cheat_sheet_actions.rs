@@ -11,7 +11,7 @@ use super::cheat_sheet::{CheatSheetPage, SheetApprovalSteer};
 use crate::bridge;
 use crate::derive::cheat_sheet::REMAKE_PROMPT;
 use crate::records::cheat_sheet::{
-	SheetMessageRecord, SheetStudioView, answer_sheet_approval, ask_sheet, print_sheet_pdf, remove_sheet_rule, retry_sheet, reveal_sheet_pdf, stop_sheet,
+	SheetMessageRecord, SheetStudioView, answer_sheet_approval, ask_sheet, remove_sheet_rule, retry_sheet, reveal_sheet_pdf, sheet_pdf_path, stop_sheet,
 };
 use crate::records::lesson_approvals::{ApprovalKind, PlanApprovalItem};
 
@@ -260,8 +260,8 @@ impl CheatSheetPage {
 		.detach();
 	}
 
-	/// Prints the current sheet PDF via the OS print viewer (`Print`).
-	pub(crate) fn print_current(&mut self, cx: &mut Context<Self>) {
+	/// Prints the current sheet PDF via the native PDFKit print sheet (Mac) or OS PDF viewer.
+	pub(crate) fn print_current(&mut self, window: &Window, cx: &mut Context<Self>) {
 		if self.printing {
 			return;
 		}
@@ -269,19 +269,25 @@ impl CheatSheetPage {
 		let Some(current) = view.current() else { return };
 		let Some(app) = self.app.clone() else { return };
 		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone(), current.n);
+		let window_handle = window.window_handle();
 		self.printing = true;
 		self.action_error = None;
 		cx.notify();
 		bridge::read(
 			cx,
 			"cheat-sheet-print",
-			move || print_sheet_pdf(&app, &sp, &dl, n),
+			move || sheet_pdf_path(&app, &sp, &dl, n),
 			move |page, result, cx| {
 				if page.deadline_id.as_ref() != Some(&expected_dl) {
 					return;
 				}
 				page.printing = false;
-				if let Err(why) = result.and_then(|r| r) {
+				let printed = result.and_then(|r| r).and_then(|path| {
+					window_handle
+						.update(cx, |_, window, _| crate::os::print::print_pdf(window, &path))
+						.map_err(|err| format!("The window is no longer open: {err}"))?
+				});
+				if let Err(why) = printed {
 					eprintln!("[cheat-sheet] print failed: {why}");
 					page.action_error = Some(SharedString::from(format!("Couldn't print: {why}")));
 				}

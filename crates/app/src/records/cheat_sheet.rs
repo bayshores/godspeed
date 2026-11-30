@@ -277,10 +277,9 @@ pub(crate) fn reveal_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, dead
 	crate::os::open::show_in_folder(&path)
 }
 
-/// Opens version `n`'s PDF for printing via the system PDF viewer / print sheet.
-pub(crate) fn print_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<(), String> {
-	let path = sheet_pdf_file(app, space_id, deadline_id, n as f64).map_err(stop_text)?;
-	crate::os::open::open_for_print(&path)
+/// Resolves version `n`'s PDF path on disk for printing.
+pub(crate) fn sheet_pdf_path(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<std::path::PathBuf, String> {
+	sheet_pdf_file(app, space_id, deadline_id, n as f64).map(std::path::PathBuf::from).map_err(stop_text)
 }
 
 /// Platform name shown on the top bar's Show-in-folder action.

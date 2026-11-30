@@ -50,7 +50,7 @@ pub(crate) fn cheat_sheet_head(frame: &Entity<Frame>, props: SheetHeadProps<'_>,
 			.px(tokens.space.key_side)
 			.when(props.printing, |k| k.opacity(0.5))
 			.child(Words::new("Print", Role::Ui, tokens.text.two).named(PAGE, "print"))
-			.on_click(move |_, _, cx| print_page.update(cx, |p, cx| p.print_current(cx)));
+			.on_click(move |_, window, cx| print_page.update(cx, |p, cx| p.print_current(window, cx)));
 		h_flex().flex_none().items_center().gap(px(4.)).child(show_btn).child(print_btn)
 	});
 

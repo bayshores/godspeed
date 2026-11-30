@@ -145,6 +145,7 @@ fn main() -> ExitCode {
 	};
 	let app = services.app.clone();
 	let mut instance = services.instance;
+	let mut shell_rx = services.shell_rx;
 	let instance_handle: Arc<Mutex<Option<os::single_instance::InstanceHandle>>> = Arc::new(Mutex::new(None));
 	// On macOS with native menus installed, closing the window keeps the app running until Quit.
 	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
@@ -167,9 +168,22 @@ fn main() -> ExitCode {
 		os::menus::bind_menu_keys(cx);
 		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, cx));
 		if mode == Mode::Shown {
+			#[cfg(target_os = "macos")]
+			if let Err(err) = os::mac::app_icon::restore(&app.paths.settings_file) {
+				eprintln!("[app-icon] {err}");
+			}
 			let menu_app = app.clone();
 			let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, cx));
-			os::menus::install(app.clone(), ensure_window, cx);
+			os::menus::install(app.clone(), ensure_window.clone(), cx);
+			if let Some(rx) = shell_rx.take() {
+				os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
+			}
+			#[cfg(target_os = "macos")]
+			cx.on_app_quit(|_| {
+				os::mac::countdown::remove();
+				async {}
+			})
+			.detach();
 			if let Some(guard) = instance.take() {
 				watch_single_instance(guard, app.clone(), &run_instance, cx);
 			}

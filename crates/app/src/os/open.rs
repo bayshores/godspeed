@@ -85,22 +85,6 @@ pub(crate) fn open_path(target: &str) -> Result<(), String> {
 	}
 }
 
-/// Opens a PDF for printing in Preview on macOS or the system PDF viewer elsewhere.
-pub(crate) fn open_for_print(target: &str) -> Result<(), String> {
-	let path = Path::new(target);
-	if !path.is_absolute() || std::fs::metadata(path).is_err() {
-		return Err("This file is no longer on this computer.".to_owned());
-	}
-	#[cfg(target_os = "macos")]
-	{
-		Command::new("open").args(["-a", "Preview"]).arg(path).spawn().map(|_| ()).map_err(|err| format!("Couldn't open Preview to print: {err}"))
-	}
-	#[cfg(not(target_os = "macos"))]
-	{
-		open_path(target)
-	}
-}
-
 /// Opens an absolute, existing note path in Obsidian via `obsidian://open?path=...`.
 #[cfg_attr(not(test), expect(dead_code, reason = "wired to Settings and Progress vault actions"))]
 pub(crate) fn open_in_obsidian(target: &str) -> Result<(), String> {
