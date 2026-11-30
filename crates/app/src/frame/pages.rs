@@ -167,7 +167,6 @@ impl Frame {
 				container_query(move |size, _, cx| quiet::plugin_tab(&model, Room::of(size), cx)).into_any_element()
 			}
 			Place::Gone(_) => not_built::gone(frame),
-			_ => not_built::page(),
 		}
 	}
 

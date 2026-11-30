@@ -264,9 +264,8 @@ impl LessonPage {
 		let question = match &self.waits {
 			Waits::Asking(asking) => {
 				let options = match &asking.question.kind {
-					QuestionKind::Choice { choices, .. } => choices.iter().map(|c| c.label.to_string()).collect(),
 					QuestionKind::MultiChoice(spec) => spec.choices.iter().map(|c| c.label.to_string()).collect(),
-					_ => Vec::new(),
+					QuestionKind::Written(_) | QuestionKind::Code(_) => Vec::new(),
 				};
 				Some(PluginQuestionInfo { id: asking.question.tool_call_id.to_string(), text: asking.question.question.to_string(), options })
 			}

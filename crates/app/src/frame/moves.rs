@@ -96,6 +96,33 @@ impl Frame {
 		}
 	}
 
+	/// Detaches page listeners and auxiliary windows when navigating away from the current place.
+	fn leave_previous(&mut self, next: &Place, cx: &mut Context<Self>) {
+		if self.place.shown() == next {
+			return;
+		}
+		match self.place.shown() {
+			Place::SavedLesson(_) => {
+				self.lesson.update(cx, LessonPage::leave_chat);
+				if let Some(bar) = &self.bar {
+					bar.update(cx, crate::lesson_bar::LessonBar::close_lesson_windows);
+				}
+			}
+			Place::Plugin { .. } => {
+				if let Some(bar) = &self.bar {
+					bar.update(cx, crate::lesson_bar::LessonBar::close_space_plugin);
+				}
+			}
+			Place::Mock { .. } => self.mock.update(cx, MockPage::leave),
+			Place::CheatSheet(_) => self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet()),
+			Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph) => self.graph.update(cx, |graph, _| graph.leave_graph()),
+			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, _| files.leave()),
+			Place::Space { page: SpacePage::Deadlines, .. } => self.deadlines.update(cx, |deadlines, _| deadlines.leave()),
+			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
+			_ => {}
+		}
+	}
+
 	/// What a page needs as it is reached: the keys for the frame, then a space's page its space,
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
@@ -106,35 +133,7 @@ impl Frame {
 			// An error means the window has closed, and nothing is left to focus.
 			window.update(cx, |_, window, cx| window.focus(&focus, cx)).unwrap_or_default();
 		});
-		if matches!(self.place.shown(), Place::SavedLesson(_)) && self.place.shown() != place {
-			self.lesson.update(cx, LessonPage::leave_chat);
-			if let Some(bar) = &self.bar {
-				bar.update(cx, crate::lesson_bar::LessonBar::close_lesson_windows);
-			}
-		}
-		if matches!(self.place.shown(), Place::Plugin { .. }) && self.place.shown() != place
-			&& let Some(bar) = &self.bar
-		{
-			bar.update(cx, crate::lesson_bar::LessonBar::close_space_plugin);
-		}
-		if matches!(self.place.shown(), Place::Mock { .. }) && self.place.shown() != place {
-			self.mock.update(cx, MockPage::leave);
-		}
-		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.place.shown() != place {
-			self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
-		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && self.place.shown() != place {
-			self.graph.update(cx, |graph, _| graph.leave_graph());
-		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. }) && self.place.shown() != place {
-			self.files.update(cx, |files, _| files.leave());
-		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Deadlines, .. }) && self.place.shown() != place {
-			self.deadlines.update(cx, |deadlines, _| deadlines.leave());
-		}
-		if matches!(self.place.shown(), Place::Deadline(_)) && self.place.shown() != place {
-			self.deadline_detail.update(cx, |detail, _| detail.leave_detail());
-		}
+		self.leave_previous(place, cx);
 		match place {
 			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());

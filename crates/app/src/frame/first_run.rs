@@ -41,7 +41,7 @@ pub(super) struct FirstRunState {
 	updater: Option<UpdaterHandle>,
 	update_snapshot: Option<UpdateSnapshot>,
 	update_later: bool,
-	restart_ask: Option<Open>,
+	pub(super) restart_ask: Option<Open>,
 	_updater_watch: Task<()>,
 }
 

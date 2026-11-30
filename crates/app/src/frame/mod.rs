@@ -45,7 +45,7 @@ use crate::look::quiet;
 use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
