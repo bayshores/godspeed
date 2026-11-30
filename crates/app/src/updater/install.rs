@@ -4,18 +4,27 @@
 //! - Windows: writes the verified `-setup.exe` to temp and launches NSIS in passive mode.
 //! - Linux: atomically replaces `$APPIMAGE` when running as an AppImage, or skips cleanly for `.deb`.
 
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+use std::ffi::OsString;
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use std::io::Cursor;
-use std::path::{Component, Path, PathBuf};
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use flate2::read::GzDecoder;
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use tar::Archive;
 
 /// Unpacks a gzipped tar archive into `dest`, rejecting path traversal (`..`, absolute paths,
-/// or prefixes). When `strip_top` is true, removes the single leading archive folder (such as
-/// `godspeed.app/` inside macOS `.app.tar.gz` bundles).
-#[cfg_attr(not(any(test, target_os = "macos", target_os = "linux")), expect(dead_code, reason = "used on macOS and Linux updater installs and unit tests"))]
+/// prefixes), symlink-ancestor writes, and escaping symlinks or hard links. When `strip_top` is
+/// true, removes the single leading archive folder (such as `godspeed.app/` inside macOS
+/// `.app.tar.gz` bundles).
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 pub(crate) fn unpack_tar_gz(bytes: &[u8], dest: &Path, strip_top: bool) -> Result<Vec<PathBuf>, String> {
 	std::fs::create_dir_all(dest).map_err(|err| format!("couldn't create staging folder: {err}"))?;
+	let canonical_dest = std::fs::canonicalize(dest).map_err(|err| format!("couldn't resolve staging folder: {err}"))?;
 	let decoder = GzDecoder::new(Cursor::new(bytes));
 	let mut archive = Archive::new(decoder);
 	let mut unpacked = Vec::new();
@@ -27,38 +36,116 @@ pub(crate) fn unpack_tar_gz(bytes: &[u8], dest: &Path, strip_top: bool) -> Resul
 		if rel.as_os_str().is_empty() {
 			continue;
 		}
-		let entry_type = entry.header().entry_type();
-		if entry_type.is_symlink() || entry_type.is_hard_link() {
-			let link = entry.link_name().map_err(|err| format!("invalid archive link target: {err}"))?;
-			if let Some(link) = link {
-				check_link_stays_inside(&rel, &link, entry_type.is_hard_link(), strip_top)?;
-			}
-		}
+		reject_symlink_ancestors(dest, &rel)?;
 		let target = dest.join(&rel);
-		if let Some(parent) = target.parent() {
-			std::fs::create_dir_all(parent).map_err(|err| format!("couldn't create parent folder: {err}"))?;
+		if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()) {
+			return Err(format!("refused overwrite through existing symlink in update archive: {}", rel.display()));
 		}
+		let entry_type = entry.header().entry_type();
+		if entry_type.is_symlink() {
+			let link = entry.link_name().map_err(|err| format!("invalid archive link target: {err}"))?.ok_or_else(|| {
+				format!("missing symlink target in update archive: {}", rel.display())
+			})?;
+			check_symlink_stays_inside(dest, &rel, &link)?;
+		}
+		if entry_type.is_hard_link() {
+			let link = entry.link_name().map_err(|err| format!("invalid archive link target: {err}"))?.ok_or_else(|| {
+				format!("missing hard link target in update archive: {}", rel.display())
+			})?;
+			let link_rel = safe_relative_path(&link, strip_top)?;
+			if link_rel.as_os_str().is_empty() {
+				return Err(format!("refused empty hard link target in update archive: {}", rel.display()));
+			}
+			reject_symlink_ancestors(dest, &link_rel)?;
+			let link_source = dest.join(&link_rel);
+			let meta = std::fs::symlink_metadata(&link_source).map_err(|err| format!("couldn't resolve hard link target {}: {err}", link_rel.display()))?;
+			if meta.file_type().is_symlink() {
+				return Err(format!("refused hard link to symlink in update archive: {}", link_rel.display()));
+			}
+			let canonical_source = std::fs::canonicalize(&link_source).map_err(|err| format!("couldn't verify hard link target {}: {err}", link_rel.display()))?;
+			if !canonical_source.starts_with(&canonical_dest) {
+				return Err(format!("refused escaping hard link target in update archive: {}", link.display()));
+			}
+			ensure_safe_parent(&target, &canonical_dest)?;
+			std::fs::hard_link(&link_source, &target).map_err(|err| format!("couldn't create hard link {}: {err}", rel.display()))?;
+			unpacked.push(target);
+			continue;
+		}
+		ensure_safe_parent(&target, &canonical_dest)?;
 		entry.unpack(&target).map_err(|err| format!("couldn't unpack {}: {err}", rel.display()))?;
 		unpacked.push(target);
 	}
 	Ok(unpacked)
 }
 
-fn check_link_stays_inside(entry_rel: &Path, link: &Path, is_hard_link: bool, strip_top: bool) -> Result<(), String> {
-	if is_hard_link {
-		let _ = safe_relative_path(link, strip_top)?;
-		return Ok(());
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn ensure_safe_parent(target: &Path, canonical_dest: &Path) -> Result<(), String> {
+	if let Some(parent) = target.parent() {
+		std::fs::create_dir_all(parent).map_err(|err| format!("couldn't create parent folder: {err}"))?;
+		let canonical_parent = std::fs::canonicalize(parent).map_err(|err| format!("couldn't verify parent folder: {err}"))?;
+		if !canonical_parent.starts_with(canonical_dest) {
+			return Err(format!("refused path escaping staging folder: {}", target.display()));
+		}
 	}
-	let mut depth = entry_rel.parent().map_or(0usize, |p| p.components().filter(|c| matches!(c, Component::Normal(_))).count());
+	Ok(())
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn reject_symlink_ancestors(dest: &Path, rel: &Path) -> Result<(), String> {
+	let Some(parent) = rel.parent() else { return Ok(()) };
+	let mut cur = dest.to_path_buf();
+	for comp in parent.components() {
+		if let Component::Normal(part) = comp {
+			cur.push(part);
+			match std::fs::symlink_metadata(&cur) {
+				Ok(meta) if meta.file_type().is_symlink() => {
+					return Err(format!("refused symlink ancestor in update archive: {}", rel.display()));
+				}
+				Ok(meta) if !meta.is_dir() => {
+					return Err(format!("refused non-directory ancestor in update archive: {}", rel.display()));
+				}
+				Ok(_) => {}
+				Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+				Err(err) => return Err(format!("couldn't inspect ancestor folder {}: {err}", cur.display())),
+			}
+		}
+	}
+	Ok(())
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn check_symlink_stays_inside(dest: &Path, entry_rel: &Path, link: &Path) -> Result<(), String> {
+	let mut resolved: Vec<OsString> = entry_rel
+		.parent()
+		.into_iter()
+		.flat_map(Path::components)
+		.filter_map(|c| match c {
+			Component::Normal(part) => Some(part.to_os_string()),
+			_ => None,
+		})
+		.collect();
+	resolve_symlink_components(dest, &mut resolved, link, 16)
+}
+
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
+fn resolve_symlink_components(dest: &Path, resolved: &mut Vec<OsString>, link: &Path, hops_left: usize) -> Result<(), String> {
 	for comp in link.components() {
 		match comp {
 			Component::CurDir => {}
-			Component::Normal(_) => depth += 1,
 			Component::ParentDir => {
-				let Some(next) = depth.checked_sub(1) else {
+				if resolved.pop().is_none() {
 					return Err(format!("refused escaping link target in update archive: {}", link.display()));
-				};
-				depth = next;
+				}
+			}
+			Component::Normal(part) => {
+				resolved.push(part.to_os_string());
+				let candidate = resolved.iter().fold(dest.to_path_buf(), |acc, p| acc.join(p));
+				if std::fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.file_type().is_symlink()) {
+					let next_hops = hops_left.checked_sub(1).ok_or_else(|| format!("refused symlink loop in update archive: {}", link.display()))?;
+					let nested = std::fs::read_link(&candidate).map_err(|err| format!("couldn't read staged symlink: {err}"))?;
+					resolved.pop();
+					resolve_symlink_components(dest, resolved, &nested, next_hops)?;
+				}
 			}
 			Component::RootDir | Component::Prefix(_) => {
 				return Err(format!("refused absolute link target in update archive: {}", link.display()));
@@ -68,6 +155,7 @@ fn check_link_stays_inside(entry_rel: &Path, link: &Path, is_hard_link: bool, st
 	Ok(())
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "linux"))]
 fn safe_relative_path(raw: &Path, strip_top: bool) -> Result<PathBuf, String> {
 	let mut out = PathBuf::new();
 	let mut skipped = !strip_top;
@@ -150,29 +238,36 @@ fn install_macos(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 	let staging = parent.join(format!(".godspeed-update-staged-{stamp}"));
 	let backup = parent.join(format!(".godspeed-update-backup-{stamp}"));
 
-	// Stage beside the bundle when writable so renames stay on one volume; otherwise stage in temp.
-	let (staged_dir, backup_dir) = if std::fs::create_dir(&staging).is_ok() {
-		(staging, backup)
+	// Stage beside the bundle when writable so renames stay on one volume; otherwise stage in temp
+	// and replace via the administrator prompt (keeping the backup beside the bundle on its volume).
+	let (staged_dir, backup_dir, needs_privileged) = if std::fs::create_dir(&staging).is_ok() {
+		(staging, backup, false)
 	} else {
 		let tmp = std::env::temp_dir();
-		(tmp.join(format!("godspeed-update-staged-{stamp}")), tmp.join(format!("godspeed-update-backup-{stamp}")))
+		(tmp.join(format!("godspeed-update-staged-{stamp}")), backup, true)
 	};
 
 	if let Err(err) = unpack_tar_gz(bytes, &staged_dir, true) {
 		cleanup_dir(&staged_dir, "staged update folder");
 		return Err(err);
 	}
-	std::fs::set_permissions(&staged_dir, std::fs::Permissions::from_mode(0o755)).map_err(|err| format!("couldn't set bundle permissions: {err}"))?;
+	if let Err(err) = std::fs::set_permissions(&staged_dir, std::fs::Permissions::from_mode(0o755)) {
+		cleanup_dir(&staged_dir, "staged update folder");
+		return Err(format!("couldn't set bundle permissions: {err}"));
+	}
 
-	let replaced = replace_dir_with_backup(&bundle, &staged_dir, &backup_dir);
-	match replaced {
-		Ok(()) => {}
-		Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-			install_macos_privileged(&bundle, &staged_dir, &backup_dir)?;
-		}
-		Err(err) => {
-			cleanup_dir(&staged_dir, "staged update folder");
-			return Err(format!("couldn't replace app bundle: {err}"));
+	if needs_privileged {
+		install_macos_privileged(&bundle, &staged_dir, &backup_dir)?;
+	} else {
+		match replace_dir_with_backup(&bundle, &staged_dir, &backup_dir) {
+			Ok(()) => {}
+			Err(err) if matches!(err.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::CrossesDevices) => {
+				install_macos_privileged(&bundle, &staged_dir, &backup_dir)?;
+			}
+			Err(err) => {
+				cleanup_dir(&staged_dir, "staged update folder");
+				return Err(format!("couldn't replace app bundle: {err}"));
+			}
 		}
 	}
 
@@ -247,7 +342,7 @@ fn install_linux(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 	use std::os::unix::fs::PermissionsExt;
 	use std::process::Command;
 
-	let Some(appimage_os) = std::env::var_os("APPIMAGE") else {
+	let Some(appimage_os) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) else {
 		eprintln!("updater: skipping install for {version} (not running from an AppImage)");
 		return Ok(());
 	};
@@ -378,6 +473,77 @@ mod tests {
 		let inside = make_link_archive(tar::EntryType::Symlink, "godspeed.app/Contents/MacOS/helper", "../Resources/helper");
 		assert!(unpack_tar_gz(&inside, &dir, true).is_ok(), "intra-bundle relative symlink should unpack");
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn unpack_tar_gz_rejects_symlink_chain_escape_and_unpacks_intra_bundle_hardlink() {
+		// 1. Chained symlink ancestor escape: `a/b/c -> ../..` (points to dest), then `a/b/c/d -> ../../..`
+		let dir = std::env::temp_dir().join(format!("gs-updater-chain-{}", gs_base::ids::uuid()));
+		let chain_archive = {
+			let gz = GzEncoder::new(Vec::new(), Compression::default());
+			let mut builder = tar::Builder::new(gz);
+			let mut h1 = tar::Header::new_gnu();
+			h1.set_entry_type(tar::EntryType::Symlink);
+			h1.set_size(0);
+			h1.set_mode(0o777);
+			h1.set_cksum();
+			builder.append_link(&mut h1, "a/b/c", "../..").unwrap();
+			let mut h2 = tar::Header::new_gnu();
+			h2.set_entry_type(tar::EntryType::Regular);
+			h2.set_size(4);
+			h2.set_mode(0o644);
+			h2.set_cksum();
+			builder.append_data(&mut h2, "a/b/c/evil.txt", &b"evil"[..]).unwrap();
+			builder.into_inner().unwrap().finish().unwrap()
+		};
+		assert!(unpack_tar_gz(&chain_archive, &dir, false).is_err(), "writing through a symlink ancestor must be rejected");
+		let _ = std::fs::remove_dir_all(&dir);
+
+		// 2. Chained symlink target escape: `a/b/c -> ../..`, then `d/e -> ../a/b/c/../outside`
+		let dir2 = std::env::temp_dir().join(format!("gs-updater-chain2-{}", gs_base::ids::uuid()));
+		let chain_target = {
+			let gz = GzEncoder::new(Vec::new(), Compression::default());
+			let mut builder = tar::Builder::new(gz);
+			let mut h1 = tar::Header::new_gnu();
+			h1.set_entry_type(tar::EntryType::Symlink);
+			h1.set_size(0);
+			h1.set_mode(0o777);
+			h1.set_cksum();
+			builder.append_link(&mut h1, "a/b/c", "../..").unwrap();
+			let mut h2 = tar::Header::new_gnu();
+			h2.set_entry_type(tar::EntryType::Symlink);
+			h2.set_size(0);
+			h2.set_mode(0o777);
+			h2.set_cksum();
+			builder.append_link(&mut h2, "d/e", "../a/b/c/../outside").unwrap();
+			builder.into_inner().unwrap().finish().unwrap()
+		};
+		assert!(unpack_tar_gz(&chain_target, &dir2, false).is_err(), "chained symlink escaping dest must be rejected");
+		let _ = std::fs::remove_dir_all(&dir2);
+
+		// 3. Valid intra-bundle hardlink with strip_top = true creates a real hardlink inside dest.
+		let dir3 = std::env::temp_dir().join(format!("gs-updater-hardlink-{}", gs_base::ids::uuid()));
+		let hardlink_archive = {
+			let gz = GzEncoder::new(Vec::new(), Compression::default());
+			let mut builder = tar::Builder::new(gz);
+			let mut h1 = tar::Header::new_gnu();
+			h1.set_entry_type(tar::EntryType::Regular);
+			h1.set_size(5);
+			h1.set_mode(0o644);
+			h1.set_cksum();
+			builder.append_data(&mut h1, "godspeed.app/Contents/MacOS/orig", &b"hello"[..]).unwrap();
+			let mut h2 = tar::Header::new_gnu();
+			h2.set_entry_type(tar::EntryType::Link);
+			h2.set_size(0);
+			h2.set_mode(0o644);
+			h2.set_cksum();
+			builder.append_link(&mut h2, "godspeed.app/Contents/MacOS/alias", "godspeed.app/Contents/MacOS/orig").unwrap();
+			builder.into_inner().unwrap().finish().unwrap()
+		};
+		unpack_tar_gz(&hardlink_archive, &dir3, true).unwrap();
+		assert_eq!(std::fs::read(dir3.join("Contents/MacOS/alias")).unwrap(), b"hello");
+		let _ = std::fs::remove_dir_all(&dir3);
 	}
 
 	#[test]

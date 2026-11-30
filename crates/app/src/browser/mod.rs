@@ -2,6 +2,7 @@
 //! installed plugin's page and a teacher's demo.
 
 mod demo;
+pub(crate) mod headless_probe;
 mod page_window;
 mod plugin_session;
 mod plugin_talk;

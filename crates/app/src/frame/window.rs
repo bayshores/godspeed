@@ -88,21 +88,34 @@ impl Frame {
 		window.on_window_should_close(cx, move |window, cx| {
 			let bounds = saved_window_of(window.window_bounds());
 			// The frame may already be dropped; closing the window still proceeds.
-			let _ = weak.update(cx, |frame, cx| {
-				if let Some(bar) = frame.bar.clone() {
-					bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
-				}
-				if frame.view_state.has_path() {
-					frame.view_state.set_window(bounds);
-					frame.view_state.flush();
-				}
-			});
+			let _ = weak.update(cx, |frame, cx| frame.finish_window_close(bounds, cx));
 			true
 		});
 		if !self.view_state.has_path() {
 			return None;
 		}
 		Some(cx.observe_window_bounds(window, |frame, window, cx| frame.record_window_bounds(window, cx)))
+	}
+
+	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
+		if let Some(bar) = self.bar.clone() {
+			bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
+		}
+		if let Some(app) = self.app.clone() {
+			let before = std::mem::replace(&mut self._telling, gpui_kit::Task::ready(()));
+			cx.background_executor()
+				.spawn(async move {
+					before.await;
+					if let Err(err) = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await {
+						eprintln!("[frame] couldn't clear the window's page on close: {err}");
+					}
+				})
+				.detach();
+		}
+		if self.view_state.has_path() {
+			self.view_state.set_window(bounds);
+			self.view_state.flush();
+		}
 	}
 
 	fn record_window_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {

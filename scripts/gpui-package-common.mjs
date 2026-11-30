@@ -273,9 +273,37 @@ Function .onInit
     StrCpy $ShouldRelaunch "1"
 FunctionEnd
 
+Function WaitForAppExit
+  StrCpy $R2 0
+wait_loop:
+  IfFileExists "$INSTDIR\\${APP_NAME}.exe" 0 wait_done
+  ClearErrors
+  FileOpen $R3 "$INSTDIR\\${APP_NAME}.exe" a
+  IfErrors wait_retry
+  FileClose $R3
+  IfFileExists "$INSTDIR\\pdfium.dll" 0 wait_done
+  ClearErrors
+  FileOpen $R3 "$INSTDIR\\pdfium.dll" a
+  IfErrors wait_retry
+  FileClose $R3
+  Goto wait_done
+wait_retry:
+  IntOp $R2 $R2 + 1
+  IntCmp $R2 60 wait_done 0 wait_done
+  Sleep 250
+  Goto wait_loop
+wait_done:
+FunctionEnd
+
 Section "Install"
+  StrCmp $IsUpdate "1" update_wait
   !insertmacro NSIS_HOOK_PREINSTALL
+  Goto copy_files
+update_wait:
+  Call WaitForAppExit
+copy_files:
   SetOutPath "$INSTDIR"
+  SetOverwrite on
   File /r "${winPath(stageDir)}\\*"
   CreateDirectory "$SMPROGRAMS\\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk" "$INSTDIR\\${APP_NAME}.exe" "" "$INSTDIR\\icon.ico"

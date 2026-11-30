@@ -62,6 +62,13 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(nsi.includes('ClearErrors\n  ${GetOptions} $R0 "/P" $R1'));
 		assert.ok(nsi.includes('"/UPDATE"'));
 		assert.ok(nsi.includes('"/R"'));
+		assert.ok(nsi.includes('StrCmp $IsUpdate "1" update_wait'));
+		assert.ok(nsi.includes("Function WaitForAppExit"));
+		assert.ok(nsi.includes('FileOpen $R3 "$INSTDIR\\godspeed.exe" a'));
+		assert.ok(nsi.includes('FileOpen $R3 "$INSTDIR\\pdfium.dll" a'));
+		assert.ok(nsi.includes("IntCmp $R2 60 wait_done 0 wait_done"));
+		assert.ok(nsi.includes("Sleep 250"));
+		assert.ok(nsi.includes("Call WaitForAppExit"));
 		assert.ok(nsi.includes("RequestExecutionLevel user"));
 		assert.ok(nsi.includes("godspeed-windows-x64-setup.exe"));
 	});
