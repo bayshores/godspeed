@@ -22,6 +22,7 @@ use super::ticks::Ticks;
 use crate::bridge;
 use crate::derive::search::LessonSummary;
 use crate::motion::moment::Moment;
+use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
 const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
@@ -36,6 +37,8 @@ pub(crate) struct Snapshot {
 	pub(crate) no_space: Read<SpaceProgress>,
 	/// The teacher's name, as the learner set it.
 	pub(crate) teacher: Read<SharedString>,
+	/// Settings -> General's sound switches (`sounds` and `startupSound`).
+	pub(crate) sounds: SoundSettings,
 	/// Every lesson's summary, newest activity first, as `GET /api/chats` returns it.
 	pub(crate) lessons: Read<Vec<LessonSummary>>,
 }
@@ -43,7 +46,7 @@ pub(crate) struct Snapshot {
 impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
-		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since }, lessons: Read::Waiting { since } }
+		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since }, sounds: SoundSettings::default(), lessons: Read::Waiting { since } }
 	}
 
 	/// The teacher's name; the services' usual one while it is read, so no line names nobody.
@@ -75,7 +78,9 @@ pub(crate) struct Feed {
 impl Feed {
 	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
 		let _changes = bridge::on_event(&app.events, CHANGES, cx, |feed, event, cx| feed.changed(event.kind, cx));
-		let mut feed = Feed::holding(Some(app), Snapshot::waiting(cx.background_executor().now()), _changes);
+		let mut initial = Snapshot::waiting(cx.background_executor().now());
+		initial.sounds = read_sound_settings(&app);
+		let mut feed = Feed::holding(Some(app), initial, _changes);
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
 		feed.read_teacher(cx);
@@ -267,11 +272,18 @@ impl Feed {
 		});
 	}
 
-	/// The services give the usual name when the settings cannot be read.
+	/// The services give the usual name and default switches when the settings cannot be read.
 	fn read_teacher(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.reading_teacher = bridge::read(cx, "teacher", move || SharedString::from(gs_services::app::teacher_name(&app)), |feed, read, cx| {
-			feed.data.teacher = read.map_or_else(|why| failed("the teacher's name", why), Read::Ready);
+		let work = move || (SharedString::from(gs_services::app::teacher_name(&app)), read_sound_settings(&app));
+		self.reading_teacher = bridge::read(cx, "teacher", work, |feed, read, cx| {
+			match read {
+				Ok((teacher, sounds)) => {
+					feed.data.teacher = Read::Ready(teacher);
+					feed.data.sounds = sounds;
+				}
+				Err(why) => feed.data.teacher = failed("the teacher's name", why),
+			}
 			cx.notify();
 		});
 	}
@@ -318,6 +330,17 @@ impl Feed {
 			});
 			self.reading_progress.insert(id, task);
 		}
+	}
+}
+
+/// Reads Settings -> General's `sounds` and `startupSound` switches, defaulting both to `true`.
+fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
+	let Ok(settings) = app.stores.settings.effective_settings() else {
+		return SoundSettings::default();
+	};
+	SoundSettings {
+		sounds: settings["general"]["sounds"].as_bool().unwrap_or(true),
+		startup_sound: settings["general"]["startupSound"].as_bool().unwrap_or(true),
 	}
 }
 

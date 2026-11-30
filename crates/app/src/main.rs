@@ -23,6 +23,7 @@ mod reading;
 mod records;
 mod route;
 mod self_test;
+mod sound;
 mod start;
 mod trial;
 mod view_state;
@@ -96,7 +97,8 @@ fn main() -> ExitCode {
 				focus: !hidden,
 				..Default::default()
 			};
-			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
+			let live_audio = mode == Mode::Shown;
+			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_audio, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
 		});
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.

@@ -492,3 +492,11 @@ describe("text size in the gpui app", () => {
 		assert.deepEqual(gpui, shell);
 	});
 });
+
+describe("teacher done sound in the gpui app", () => {
+	it("collapses nearby replies over today's gap", () => {
+		const browser = number(read("src/frontend/components/teacher/done-sound-model.ts"), "DONE_GAP_MS");
+		const gpui = number(read("crates/app/src/sound/done.rs"), "DONE_GAP_MS");
+		assert.equal(gpui, browser);
+	});
+});

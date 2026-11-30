@@ -1,0 +1,49 @@
+//! Sound playback and Noise hooks on `Frame`: startup cue, settled teacher reply cue, Mark done
+//! cue, and the sidebar's Noise toggle.
+
+use gpui_kit::Context;
+use gs_base::clock;
+
+use super::Frame;
+use crate::sound::{Sound, SoundSettings};
+
+impl Frame {
+	/// Syncs Settings -> General's sound switches into the audio controller.
+	pub(super) fn sync_sound_settings(&mut self, settings: SoundSettings) {
+		self.audio.sync_settings(settings);
+	}
+
+	/// Plays the startup cue once when a shown window opens.
+	pub(super) fn play_startup(&mut self) {
+		self.audio.play(Sound::Startup);
+	}
+
+	/// Plays the done cue when a learner ticks a deadline done (not on Undo).
+	pub(super) fn play_done(&mut self) {
+		self.audio.play(Sound::Done);
+	}
+
+	/// Handles a settled teacher reply, playing the done cue only while the window is inactive and
+	/// outside the collapse gap.
+	pub(super) fn turn_settled(&mut self, cx: &mut Context<Self>) {
+		let active = self.window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(true);
+		self.audio.on_turn_settled(active, clock::now_ms());
+	}
+
+	/// Toggles procedural brown Noise from the sidebar's app row.
+	pub(crate) fn toggle_noise(&mut self, cx: &mut Context<Self>) {
+		self.audio.toggle_noise();
+		cx.notify();
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn noise_playing(&self) -> bool {
+		self.audio.noise_playing()
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_sound_settings(&mut self, settings: SoundSettings, cx: &mut Context<Self>) {
+		self.audio.sync_settings(settings);
+		cx.notify();
+	}
+}

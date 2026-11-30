@@ -104,6 +104,10 @@ pub(crate) struct FrameParts {
 	pub(crate) magnifier_zoom: f32,
 	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
 	pub(crate) page_bounds: Rc<Cell<Bounds<Pixels>>>,
+	/// Whether Settings -> General's Sounds switch is on (controls the sidebar Noise icon).
+	pub(crate) sounds_on: bool,
+	/// Whether procedural brown Noise is currently playing.
+	pub(crate) noise_playing: bool,
 }
 
 #[cfg(test)]

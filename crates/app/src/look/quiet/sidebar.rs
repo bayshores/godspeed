@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
@@ -53,8 +54,14 @@ fn nav_words(text: impl Into<SharedString>, thing: &str, picked: bool, cx: &App)
 
 pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let frame = parts.frame.clone();
+	let noise = parts.sounds_on.then(|| {
+		keys::icon("nav", "noise", IconName::AudioLines, "Noise", cx)
+			.selected(parts.noise_playing)
+			.on_click(act(&parts.frame, window, Frame::toggle_noise))
+	});
 	let search = keys::icon("nav", "search", IconName::Search, "Search lessons", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.show_search(window, cx)));
-	let app_row = h_flex().h(px(36.)).flex_none().justify_between().child(app_menu(window, cx)).child(search);
+	let actions = h_flex().gap(px(2.)).children(noise).child(search);
+	let app_row = h_flex().h(px(36.)).flex_none().justify_between().child(app_menu(window, cx)).child(actions);
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
