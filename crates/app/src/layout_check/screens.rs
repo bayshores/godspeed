@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -79,6 +79,7 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// Screens whose dedicated tests stay in `shortcuts.rs` and `tab_order.rs`, named here so every
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
+	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
@@ -264,6 +265,7 @@ fn lesson_state_screen(waits: &Waits) -> &'static str {
 		Waits::Nothing(next) => match next {
 			Some(NextKey::Continue { .. }) => "c-lesson-continue",
 			Some(NextKey::DoneForToday) => "c-lesson-end",
+			Some(NextKey::Start) => "c-lesson-start",
 			Some(NextKey::StartAgain) => "c-lesson-start-again",
 			None => "c-lesson-first",
 		},
@@ -334,6 +336,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 	}
 	let lesson_cases = [
 		(LessonShows::First, "c-lesson-first"),
+		(LessonShows::Start, "c-lesson-start"),
 		(LessonShows::StartAgain, "c-lesson-start-again"),
 		(LessonShows::Arrival, "c-lesson-arrival"),
 		(LessonShows::TypedBand, "c-lesson-typed-band"),

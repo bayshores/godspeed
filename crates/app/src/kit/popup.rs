@@ -155,6 +155,14 @@ pub(crate) fn open(id: &str, window: &mut Window, cx: &mut App) -> bool {
 	true
 }
 
+/// Closes the pop-up `id` from outside its trigger, returning focus where it was.
+pub(crate) fn close(id: &str, window: &mut Window, cx: &mut App) -> bool {
+	let Some((state, parent)) = registered(id, cx) else { return false };
+	state.update(cx, |state, cx| state.close(window, cx));
+	cx.notify(parent);
+	true
+}
+
 /// How far the pop-up moves from its rest place when opening: below its trigger it rises toward the
 /// anchor, above it drops toward the anchor.
 fn travel_offset(anchor: Anchor, travel: Pixels, near: f32) -> Pixels {

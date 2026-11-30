@@ -463,12 +463,20 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(super) fn send_approval(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
+	pub(super) fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			if let Some(work) = &mut self.work {
 				work.approvals.retain(|item| item.id != approval_id);
 			}
-			let step = if allow { SharedString::from("Allowed the request") } else { SharedString::from("Didn't run the request") };
+			let step = if allow && selected_ids.is_some() {
+				SharedString::from("Approved the plan")
+			} else if allow {
+				SharedString::from("Allowed the request")
+			} else if message.is_some() {
+				SharedString::from("Sent an alternative")
+			} else {
+				SharedString::from("Didn't run the request")
+			};
 			self.steps.push(step);
 			self.tell_frame_work(cx);
 			cx.notify();
@@ -483,7 +491,7 @@ impl LessonPage {
 		let _task = bridge::read(
 			cx,
 			"lesson-approval",
-			move || answer_approval(&app, &chat, &id, allow, None, None),
+			move || answer_approval(&app, &chat, &id, allow, message, selected_ids),
 			|_, result, _| {
 				if let Err(why) = result {
 					eprintln!("[lesson] answer_approval failed: {why}");

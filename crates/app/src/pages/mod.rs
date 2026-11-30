@@ -4,6 +4,7 @@ pub(crate) mod activity;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
+mod lesson_approvals;
 mod lesson_drafts;
 mod lesson_find;
 pub(crate) mod lesson_homework;

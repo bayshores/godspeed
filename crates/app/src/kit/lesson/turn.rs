@@ -19,7 +19,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
+use crate::pages::lesson::{Answer, Asking, LessonPage, NextKey, Waits};
 use crate::pages::lesson_state::{BoxAction, BoxView, TRY_ASKING};
 use crate::reading::math_line;
 use crate::records::lesson_sheets::EndNotesData;
@@ -75,9 +75,9 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 		Waits::Asking(asking) => asking_parts(parts, asking, fold_beside, window, cx),
 		Waits::Nothing(next) => {
 			let notes = parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx));
-			let next = next.as_ref().filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
-			let ideas = (!parts.busy).then(|| try_asking(parts.page, cx));
-			notes.into_iter().chain(next).chain(ideas).collect()
+			let next_el = next.as_ref().filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
+			let ideas = (!parts.busy && !matches!(next, Some(NextKey::Start))).then(|| try_asking(parts.page, cx));
+			notes.into_iter().chain(next_el).chain(ideas).collect()
 		}
 	};
 	if let Some(error) = parts.failure.filter(|_| !parts.busy) {

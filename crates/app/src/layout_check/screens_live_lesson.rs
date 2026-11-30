@@ -156,7 +156,7 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 	h.press("lesson", "choice-0");
 	h.press("lesson", "submit");
 	h.until("real approval card to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
-	let subject = h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).work.as_ref().and_then(|w| w.approvals.first()).map(|a| a.subject.to_string()));
+	let subject = h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).work.as_ref().and_then(|w| w.approvals.first()).map(|a| a.subject_text().to_owned()));
 	assert_eq!(subject.as_deref(), Some("ls notes"), "live Bash approval should keep its subject");
 	h.press("lesson", "allow");
 	assert!(!h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).has_approval()), "Allow did not clear the approval card");

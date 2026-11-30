@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke, SharedString};
 
 use crate::frame::Frame;
+use crate::kit::lesson::more::{LESSON_MORE_POPUP, LESSON_STATS_POPUP};
 use crate::kit::{keymap, popup};
+use crate::pages::lesson::Waits;
+use crate::pages::lesson_state::BoxAction;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
@@ -29,6 +32,7 @@ const SELF_TEST_TOPIC: &str = "Two-step equations";
 const SPACES: &str = "Home reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
+const LESSON_UI: &str = "the lesson opens its More menu, stats card, and picks a choice";
 const KEYS: &str = "Open Settings' key, pressed on Home, opens Settings";
 const POPUPS: &str = "the app menu and Search lessons open in the hidden window";
 
@@ -42,7 +46,7 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS, POPUPS], failed: false, lesson_chat: None }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None }));
 	frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
 	let (feed, lesson_entity, bar) = {
 		let frame = frame.read(cx);
@@ -111,7 +115,7 @@ fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<cr
 /// motion. Then Home again, where its field has the keys, and Open Settings' key.
 fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, KEYS, POPUPS];
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, LESSON_UI, KEYS, POPUPS];
 		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
 			return report(&run, MOVES, Err(why));
 		}
@@ -132,6 +136,13 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 			}
 		}
 		report(&run, MOVES, Ok(drawn.join(", ")));
+		let lesson_entity = cx.update(|cx| frame.read(cx).lesson().clone());
+		let ready = browser::until(cx, "waiting choice question after returning to the lesson", RUN_LIMIT, |cx| {
+			matches!(&lesson_entity.read(cx).waits, Waits::Asking(asking) if asking.question.is_choice()).then_some(())
+		})
+		.await;
+		let lesson_ui = ready.and_then(|()| cx.update(|cx| check_lesson_ui(window, &frame, cx)));
+		report(&run, LESSON_UI, lesson_ui);
 		// Home's field takes the keys once the move is over, as it does for a learner.
 		let home = cx.update(|cx| {
 			frame.update(cx, |frame, cx| frame.open_at(Place::Home, cx));
@@ -143,6 +154,42 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 		report(&run, POPUPS, popups);
 	})
 	.detach();
+}
+
+/// Exercises lesson controls in the hidden window: opens the More menu, opens the Lesson stats
+/// pop-up card, closes them, and picks a choice on the waiting quiz.
+fn check_lesson_ui(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) -> Result<String, String> {
+	let more_open = window
+		.update(cx, |_, window, cx| popup::open(LESSON_MORE_POPUP, window, cx) && popup::is_shown(LESSON_MORE_POPUP, cx))
+		.map_err(|why| format!("the window is gone: {why}"))?;
+	if !more_open {
+		return Err("Lesson More menu did not open".to_owned());
+	}
+	let more_took = draw_now(window, cx)?;
+	let stats_open = window
+		.update(cx, |_, window, cx| {
+			popup::close(LESSON_MORE_POPUP, window, cx);
+			popup::open(LESSON_STATS_POPUP, window, cx) && popup::is_shown(LESSON_STATS_POPUP, cx)
+		})
+		.map_err(|why| format!("the window is gone: {why}"))?;
+	if !stats_open {
+		return Err("Lesson stats card did not open".to_owned());
+	}
+	let stats_took = draw_now(window, cx)?;
+	let _ = window.update(cx, |_, window, cx| popup::close(LESSON_STATS_POPUP, window, cx));
+
+	let lesson = frame.read(cx).lesson().clone();
+	let has_choice = matches!(&lesson.read(cx).waits, Waits::Asking(asking) if asking.question.is_choice());
+	if !has_choice {
+		return Err("waiting choice question was not ready on the lesson".to_owned());
+	}
+	lesson.update(cx, |page, cx| page.pick(0, cx));
+	let teacher = frame.read(cx).feed().read(cx).data().teacher_name();
+	if lesson.read(cx).box_view(&teacher, cx).enter != Some(BoxAction::Submit) {
+		return Err("picking choice 0 did not enable Submit".to_owned());
+	}
+	let pick_took = draw_now(window, cx)?;
+	Ok(format!("More in {}, stats in {}, pick in {}", ms(more_took), ms(stats_took), ms(pick_took)))
 }
 
 /// Opens the app menu, draws a frame, then presses Search lessons' key and draws a frame in the
