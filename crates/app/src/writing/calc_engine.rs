@@ -7,13 +7,14 @@
 
 use std::io::Read as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use flate2::read::GzDecoder;
 use gs_json::Json;
 use rquickjs::{Context, Function, Object, Runtime};
+use tokio::sync::oneshot;
 
 use super::calc_parse::{CalcAnswer, Calculation};
 
@@ -31,45 +32,60 @@ struct Job {
 	version: u64,
 	latest: Arc<AtomicU64>,
 	payload: String,
-	reply: mpsc::Sender<Option<CalcAnswer>>,
+	reply: oneshot::Sender<Option<CalcAnswer>>,
 }
 
-struct WorkerHandle {
-	tx: mpsc::Sender<Job>,
+static WORKER: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
+
+fn spawn_worker() -> Option<mpsc::Sender<Job>> {
+	let (tx, rx) = mpsc::channel::<Job>();
+	let built = thread::Builder::new()
+		.name("godspeed-calc".into())
+		.stack_size(WORKER_STACK_SIZE)
+		.spawn(move || worker_loop(rx));
+	match built {
+		Ok(_) => Some(tx),
+		Err(err) => {
+			eprintln!("[calc] failed to start calculator worker thread: {err}");
+			None
+		}
+	}
 }
 
-static WORKER: OnceLock<Option<WorkerHandle>> = OnceLock::new();
-
-fn worker() -> Option<&'static WorkerHandle> {
-	WORKER
-		.get_or_init(|| {
-			let (tx, rx) = mpsc::channel::<Job>();
-			let built = thread::Builder::new()
-				.name("godspeed-calc".into())
-				.stack_size(WORKER_STACK_SIZE)
-				.spawn(move || worker_loop(rx));
-			match built {
-				Ok(_) => Some(WorkerHandle { tx }),
-				Err(err) => {
-					eprintln!("[calc] failed to start calculator worker thread: {err}");
-					None
-				}
+fn send_job(job: Job) -> bool {
+	let mut guard = match WORKER.lock() {
+		Ok(guard) => guard,
+		Err(poisoned) => poisoned.into_inner(),
+	};
+	if guard.is_none() {
+		*guard = spawn_worker();
+	}
+	let Some(tx) = guard.as_ref() else { return false };
+	match tx.send(job) {
+		Ok(()) => true,
+		Err(mpsc::SendError(retry_job)) => {
+			eprintln!("[calc] calculator worker disconnected, respawning");
+			*guard = spawn_worker();
+			let Some(tx) = guard.as_ref() else { return false };
+			if tx.send(retry_job).is_err() {
+				eprintln!("[calc] calculator worker send failed after respawn");
+				return false;
 			}
-		})
-		.as_ref()
+			true
+		}
+	}
 }
 
-/// Evaluates `calc` on the background QuickJS worker. If `latest` advances past `version` before
-/// this job finishes, the superseded job is interrupted and returns `None` without affecting
-/// unrelated callers.
-pub(crate) fn calculate_versioned(calc: &Calculation, version: u64, latest: Arc<AtomicU64>) -> Option<CalcAnswer> {
-	let handle = worker()?;
+/// Evaluates `calc` on the background QuickJS worker without blocking any executor thread. If
+/// `latest` advances past `version` before this job finishes, the superseded job is interrupted
+/// and returns `None` without affecting unrelated callers.
+pub(crate) async fn calculate_versioned(calc: &Calculation, version: u64, latest: Arc<AtomicU64>) -> Option<CalcAnswer> {
 	let payload = gs_json::stringify(&calc.to_engine_json());
-	let (reply_tx, reply_rx) = mpsc::channel();
-	if handle.tx.send(Job { version, latest, payload, reply: reply_tx }).is_err() {
+	let (reply_tx, reply_rx) = oneshot::channel();
+	if !send_job(Job { version, latest, payload, reply: reply_tx }) {
 		return None;
 	}
-	reply_rx.recv().ok().flatten()
+	reply_rx.await.ok().flatten()
 }
 
 struct ActiveJob {
@@ -189,7 +205,7 @@ mod tests {
 
 	fn eval_one(calc: &Calculation) -> Option<CalcAnswer> {
 		let latest = Arc::new(AtomicU64::new(1));
-		calculate_versioned(calc, 1, latest)
+		tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(calculate_versioned(calc, 1, latest))
 	}
 
 	fn answer_latex(text: &str) -> Option<String> {

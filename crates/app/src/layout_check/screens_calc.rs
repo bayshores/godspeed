@@ -100,6 +100,22 @@ pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_width
 			assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "Esc must dismiss preview chip");
 			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "2+3 =");
 
+			// Moving the caret away clears the preview so Tab cannot insert at a stale offset.
+			cx.update_window(window, |_, window, cx| {
+				writing.update(cx, |w, cx| w.clear(cx));
+				window.render_frame(cx);
+				writing.update(cx, |w, cx| w.focus(window, cx));
+				window.input("4+5 =", cx);
+			})
+			.unwrap();
+			wait_for_calc_preview(&mut cx, window, &writing);
+			cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "caret move must clear calc preview");
+			cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "4+5 =", "Tab after caret move must not insert stale calc answer");
+
 			// Symbolic solve preview + screenshot + click-to-keep.
 			cx.update_window(window, |_, window, cx| {
 				writing.update(cx, |w, cx| w.clear(cx));

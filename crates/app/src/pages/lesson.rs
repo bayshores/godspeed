@@ -15,10 +15,11 @@ use super::lesson_panels::LessonPanels;
 use super::{Place, SpacePage};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
+use crate::kit::dialog::Open;
 use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
 use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
-use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
+use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
 use crate::records::lesson_sheets::VisualFigure;
@@ -41,6 +42,7 @@ pub(crate) enum Answer {
 pub(crate) struct AnsweredBlock {
 	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
+	pub(crate) options: Vec<SharedString>,
 	pub(crate) answer_text: Option<SharedString>,
 	pub(crate) typed_answer: Option<TypedMath>,
 	pub(crate) dont_know: bool,
@@ -65,6 +67,7 @@ impl AnsweredBlock {
 		Self {
 			tool_call_id: record.tool_call_id,
 			question: record.question,
+			options: record.options,
 			answer_text,
 			typed_answer,
 			dont_know: record.dont_know,
@@ -210,6 +213,8 @@ pub(crate) struct LessonPage {
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
+	/// Enlarged Mermaid diagram focus modal, kept on `LessonPage` so reloads never dismiss it.
+	pub(crate) enlarged_diagram: Option<(SharedString, Open, ScrollHandle)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
@@ -217,9 +222,9 @@ pub(crate) struct LessonPage {
 	pub(super) _work: Task<()>,
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
-	_writing: Subscription,
-	_code_editor: Subscription,
-	_opened: Vec<Subscription>,
+	pub(super) _writing: Subscription,
+	pub(super) _code_editor: Subscription,
+	pub(super) _opened: Vec<Subscription>,
 }
 
 impl LessonPage {
@@ -274,6 +279,7 @@ impl LessonPage {
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
 			approvals: ApprovalUi::new(),
+			enlarged_diagram: None,
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
@@ -363,6 +369,7 @@ impl LessonPage {
 		self._stream = Task::ready(());
 		self.stream_passage = None;
 		self.stream_chat = None;
+		self.enlarged_diagram = None;
 		self.tell_frame_work(cx);
 	}
 
@@ -392,6 +399,7 @@ impl LessonPage {
 		self.homework.reset();
 		self.panels.reset();
 		self.approvals.reset();
+		self.enlarged_diagram = None;
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -481,13 +489,9 @@ impl LessonPage {
 		}
 		self.sync_writing_box(cx);
 		if let Some(frame) = self.frame.upgrade() {
-			let title = self.title.clone();
 			let plugin_ctx = self.plugin_context(cx);
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| {
-					frame.set_lesson_topic(&title, cx);
-					frame.sync_lesson_plugin_context(plugin_ctx, cx);
-				});
+				frame.update(cx, |frame, cx| frame.sync_lesson_plugin_context(plugin_ctx, cx));
 			});
 		}
 	}
@@ -523,16 +527,6 @@ impl LessonPage {
 		}
 	}
 
-	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks and find updates.
-	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
-		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone())), cx));
-		let opened = cx.subscribe(&passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
-		let found = cx.subscribe(&passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
-		self._opened.push(opened);
-		self._opened.push(found);
-		passage
-	}
-
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let view = self.box_view(&teacher, cx);
@@ -540,7 +534,7 @@ impl LessonPage {
 		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, view.attach, cx));
 	}
 
-	fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
+	pub(super) fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
 		if self.open_source_in_document(source, cx) {
 			return;
 		}

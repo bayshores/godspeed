@@ -266,7 +266,13 @@ fn skip_spaces(tokens: &[Token], i: &mut usize) {
 	}
 }
 
-fn parse_group(tokens: &[Token], i: &mut usize) -> Option<String> {
+/// Maximum nested group / argument recursion depth allowed in `convert`.
+const MAX_PARSE_DEPTH: usize = 32;
+
+fn parse_group(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
+	if nest >= MAX_PARSE_DEPTH {
+		return None;
+	}
 	let mut level = 0_usize;
 	for (j, tok) in tokens.iter().enumerate().skip(*i) {
 		if matches!(tok, Token::Op('(')) {
@@ -274,7 +280,7 @@ fn parse_group(tokens: &[Token], i: &mut usize) -> Option<String> {
 		} else if matches!(tok, Token::Op(')')) {
 			level = level.saturating_sub(1);
 			if level == 0 {
-				let inner = convert(&tokens[*i + 1..j], false)?;
+				let inner = convert_inner(&tokens[*i + 1..j], false, nest + 1)?;
 				*i = j + 1;
 				return Some(inner);
 			}
@@ -283,28 +289,41 @@ fn parse_group(tokens: &[Token], i: &mut usize) -> Option<String> {
 	None
 }
 
-fn parse_argument(tokens: &[Token], i: &mut usize) -> Option<String> {
-	skip_spaces(tokens, i);
+fn parse_argument(tokens: &[Token], i: &mut usize, nest: usize) -> Option<String> {
+	if nest >= MAX_PARSE_DEPTH {
+		return None;
+	}
+	let mut signs = String::new();
+	loop {
+		skip_spaces(tokens, i);
+		match tokens.get(*i) {
+			Some(Token::Op('-' | '−')) => {
+				signs.push('-');
+				*i += 1;
+			}
+			Some(Token::Op('+')) => {
+				*i += 1;
+			}
+			_ => break,
+		}
+	}
 	let tok = tokens.get(*i)?;
-	if matches!(tok, Token::Op('(')) {
-		return parse_group(tokens, i);
-	}
-	if let Token::Op(sign @ ('-' | '−' | '+')) = tok {
+	let body = if matches!(tok, Token::Op('(')) {
+		parse_group(tokens, i, nest + 1)?
+	} else {
 		*i += 1;
-		let rest = parse_argument(tokens, i)?;
-		return Some(if *sign == '+' { rest } else { format!("-{rest}") });
-	}
-	*i += 1;
-	match tok {
-		Token::Num(v) => Some(number_latex(v)),
-		Token::Math(latex) => Some(latex.clone()),
-		Token::Op('π') => Some("\\pi".to_owned()),
-		Token::Word(w) => constant_latex(w).map(str::to_owned).or_else(|| (w.len() == 1).then(|| w.clone())),
-		_ => None,
-	}
+		match tok {
+			Token::Num(v) => number_latex(v),
+			Token::Math(latex) => latex.clone(),
+			Token::Op('π') => "\\pi".to_owned(),
+			Token::Word(w) => constant_latex(w).map(str::to_owned).or_else(|| (w.len() == 1).then(|| w.clone()))?,
+			_ => return None,
+		}
+	};
+	Some(format!("{signs}{body}"))
 }
 
-fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, out: &mut String) -> Option<()> {
+fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, nest: usize, out: &mut String) -> Option<()> {
 	let Token::Word(w) = &tokens[*i] else { return None };
 	if w == "d"
 		&& matches!(tokens.get(*i + 1), Some(Token::Op('/')))
@@ -323,25 +342,25 @@ fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, out: &mut 
 		out.push_str(c);
 		out.push(' ');
 	} else if w == "sqrt" {
-		let arg = parse_argument(tokens, i)?;
+		let arg = parse_argument(tokens, i, nest + 1)?;
 		out.push_str(&format!("\\sqrt{{{arg}}}"));
 	} else if w == "abs" {
 		skip_spaces(tokens, i);
 		if !matches!(tokens.get(*i), Some(Token::Op('('))) {
 			return None;
 		}
-		let inner = parse_group(tokens, i)?;
+		let inner = parse_group(tokens, i, nest + 1)?;
 		out.push_str(&format!("\\left|{inner}\\right|"));
 	} else if w == "int" {
 		*integral = true;
 		if matches!(tokens.get(*i), Some(Token::Op('_'))) {
 			*i += 1;
-			let lower = parse_argument(tokens, i)?;
+			let lower = parse_argument(tokens, i, nest + 1)?;
 			if !matches!(tokens.get(*i), Some(Token::Op('^'))) {
 				return None;
 			}
 			*i += 1;
-			let upper = parse_argument(tokens, i)?;
+			let upper = parse_argument(tokens, i, nest + 1)?;
 			out.push_str(&format!("\\int_{{{lower}}}^{{{upper}}} "));
 		} else {
 			out.push_str("\\int ");
@@ -356,48 +375,59 @@ fn convert_word(tokens: &[Token], i: &mut usize, integral: &mut bool, out: &mut 
 	Some(())
 }
 
-fn convert_op(tokens: &[Token], i: &mut usize, allow_equals: bool, depth: &mut i32, bars: &mut usize, out: &mut String) -> Option<()> {
+struct OpState<'a> {
+	allow_equals: bool,
+	depth: i32,
+	bars: usize,
+	nest: usize,
+	out: &'a mut String,
+}
+
+fn convert_op(tokens: &[Token], i: &mut usize, state: &mut OpState<'_>) -> Option<()> {
 	let Token::Op(op) = tokens[*i] else { return None };
 	*i += 1;
 	match op {
-		'+' | '-' | '!' => out.push(op),
-		'−' => out.push('-'),
-		'*' | '×' | '·' | '⋅' => out.push_str("\\cdot "),
-		'/' | '÷' => out.push('/'),
+		'+' | '-' | '!' => state.out.push(op),
+		'−' => state.out.push('-'),
+		'*' | '×' | '·' | '⋅' => state.out.push_str("\\cdot "),
+		'/' | '÷' => state.out.push('/'),
 		'(' => {
-			*depth += 1;
-			out.push('(');
+			state.depth += 1;
+			if state.depth as usize + state.nest > MAX_PARSE_DEPTH {
+				return None;
+			}
+			state.out.push('(');
 		}
 		')' => {
-			*depth -= 1;
-			if *depth < 0 {
+			state.depth -= 1;
+			if state.depth < 0 {
 				return None;
 			}
-			out.push(')');
+			state.out.push(')');
 		}
 		'|' => {
-			*bars += 1;
-			out.push('|');
+			state.bars += 1;
+			state.out.push('|');
 		}
-		'%' => out.push_str("\\%"),
-		'°' => out.push_str("^{\\circ}"),
-		'²' => out.push_str("^{2}"),
-		'³' => out.push_str("^{3}"),
-		'π' => out.push_str("\\pi "),
-		'∞' => out.push_str("\\infty "),
+		'%' => state.out.push_str("\\%"),
+		'°' => state.out.push_str("^{\\circ}"),
+		'²' => state.out.push_str("^{2}"),
+		'³' => state.out.push_str("^{3}"),
+		'π' => state.out.push_str("\\pi "),
+		'∞' => state.out.push_str("\\infty "),
 		'√' => {
-			let arg = parse_argument(tokens, i)?;
-			out.push_str(&format!("\\sqrt{{{arg}}}"));
+			let arg = parse_argument(tokens, i, state.nest + 1)?;
+			state.out.push_str(&format!("\\sqrt{{{arg}}}"));
 		}
 		'^' => {
-			let arg = parse_argument(tokens, i)?;
-			out.push_str(&format!("^{{{arg}}}"));
+			let arg = parse_argument(tokens, i, state.nest + 1)?;
+			state.out.push_str(&format!("^{{{arg}}}"));
 		}
 		'=' => {
-			if !allow_equals {
+			if !state.allow_equals {
 				return None;
 			}
-			out.push('=');
+			state.out.push('=');
 		}
 		_ => return None,
 	}
@@ -405,9 +435,15 @@ fn convert_op(tokens: &[Token], i: &mut usize, allow_equals: bool, depth: &mut i
 }
 
 fn convert(tokens: &[Token], allow_equals: bool) -> Option<String> {
+	convert_inner(tokens, allow_equals, 0)
+}
+
+fn convert_inner(tokens: &[Token], allow_equals: bool, nest: usize) -> Option<String> {
+	if nest >= MAX_PARSE_DEPTH {
+		return None;
+	}
 	let mut out = String::new();
-	let mut depth = 0_i32;
-	let mut bars = 0_usize;
+	let mut state = OpState { allow_equals, depth: 0, bars: 0, nest, out: &mut out };
 	let mut integral = false;
 	let mut i = 0_usize;
 
@@ -415,24 +451,25 @@ fn convert(tokens: &[Token], allow_equals: bool) -> Option<String> {
 		match &tokens[i] {
 			Token::Other => return None,
 			Token::Space => {
-				out.push(' ');
+				state.out.push(' ');
 				i += 1;
 			}
 			Token::Num(v) => {
-				out.push_str(&number_latex(v));
+				state.out.push_str(&number_latex(v));
 				i += 1;
 			}
 			Token::Math(latex) => {
-				out.push('{');
-				out.push_str(latex);
-				out.push('}');
+				state.out.push('{');
+				state.out.push_str(latex);
+				state.out.push('}');
 				i += 1;
 			}
-			Token::Word(_) => convert_word(tokens, &mut i, &mut integral, &mut out)?,
-			Token::Op(_) => convert_op(tokens, &mut i, allow_equals, &mut depth, &mut bars, &mut out)?,
+			Token::Word(_) => convert_word(tokens, &mut i, &mut integral, state.nest, state.out)?,
+			Token::Op(_) => convert_op(tokens, &mut i, &mut state)?,
 		}
 	}
 
+	let (depth, bars) = (state.depth, state.bars);
 	let latex = out.trim();
 	(depth == 0 && bars.is_multiple_of(2) && !latex.is_empty()).then(|| latex.to_owned())
 }
@@ -575,7 +612,11 @@ pub(crate) fn answer_edit(text: &str, calc: &Calculation, answer: &CalcAnswer) -
 	if calc.in_piece {
 		return AnswerEdit { from: calc.at, insert: answer.latex.clone() };
 	}
-	let space = if text[..calc.at.min(text.len())].chars().next_back().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
+	let mut at = calc.at.min(text.len());
+	while at > 0 && !text.is_char_boundary(at) {
+		at -= 1;
+	}
+	let space = if text[..at].chars().next_back().is_some_and(|c| !c.is_whitespace()) { " " } else { "" };
 	let insert = match calc.kind {
 		CalcKind::Solve => format!("{space}→ ${}$", answer.latex),
 		CalcKind::Value => match &answer.plain {
@@ -583,7 +624,7 @@ pub(crate) fn answer_edit(text: &str, calc: &Calculation, answer: &CalcAnswer) -
 			None => format!("{space}${}$", answer.latex),
 		},
 	};
-	AnswerEdit { from: calc.at, insert }
+	AnswerEdit { from: at, insert }
 }
 
 #[cfg(test)]
@@ -668,5 +709,25 @@ mod tests {
 
 		let piece = at("$3+4=$").unwrap();
 		assert_eq!(answer_edit("$3+4=$", &piece, &CalcAnswer { latex: "7".into(), plain: Some("7".into()) }), AnswerEdit { from: 5, insert: "7".into() });
+	}
+
+	#[test]
+	fn answer_edit_guards_mid_utf8_char_boundary() {
+		// "π→あ" has multibyte chars at bytes 0..2, 2..5, 5..8; stale offset 1 or 4 must not panic.
+		let text = "π→あ";
+		let stale = Calculation { kind: CalcKind::Value, latex: "1".into(), variable: None, defs: vec![], at: 4, in_piece: false };
+		let edit = answer_edit(text, &stale, &CalcAnswer { latex: "1".into(), plain: Some("1".into()) });
+		assert!(text.is_char_boundary(edit.from));
+		assert_eq!(edit.from, 2);
+	}
+
+	#[test]
+	fn caps_nesting_depth_and_parses_long_unary_chains_iteratively() {
+		let deep_parens = format!("{}{}{}", "(".repeat(40), "1+1", ")".repeat(40)) + " =";
+		assert_eq!(at(&deep_parens), None);
+		let deep_sqrt = format!("{}{}{}", "sqrt(".repeat(40), "2", ")".repeat(40)) + " =";
+		assert_eq!(at(&deep_sqrt), None);
+		let many_signs = format!("2^{}1 =", "-".repeat(500));
+		assert!(at(&many_signs).is_some());
 	}
 }

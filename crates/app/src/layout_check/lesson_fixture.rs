@@ -132,6 +132,7 @@ pub(super) fn after_choice_record() -> LessonRecord {
 	record.items.push(RecordItem::Answered(AnsweredRecord {
 		tool_call_id: SharedString::from("q_choice"),
 		question: choice_question().question,
+		options: vec![SharedString::from("About 9%"), SharedString::from("About 50%"), SharedString::from("About 90%")],
 		is_choice: true,
 		given_text: Some(SharedString::from("About 9%")),
 		dont_know: false,

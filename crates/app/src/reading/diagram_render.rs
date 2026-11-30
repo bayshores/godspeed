@@ -2,8 +2,9 @@
 //! `resvg`, themed to Quiet's live `Tokens` palette and cached across frames.
 
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
-use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SharedString};
+use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SharedString, Window};
 use image::{Frame, RgbaImage};
 use merman::diagram_theme::{DiagramTheme, DiagramThemeCompiler, ThemeDesignTokenValueV1, ThemePreset, ThemeRecipeV1, ThemeValueV1};
 use merman::svg::{CssOverridePolicy, SvgOutputPolicy, SvgPipelinePreset, SvgRenderOptions};
@@ -14,6 +15,8 @@ use crate::look::tokens::Tokens;
 
 /// Maximum cached rasterized diagrams kept in memory.
 const MAX_CACHED_DIAGRAMS: usize = 48;
+/// Deadline for `merman` layout/SVG rendering on a background thread.
+const MERMAID_DEADLINE: Duration = Duration::from_secs(5);
 /// Maximum raster width in device pixels for inline vs enlarged modal renders.
 pub(super) const INLINE_MAX_PX: f32 = 1400.;
 pub(super) const FOCUS_MAX_PX: f32 = 2200.;
@@ -94,13 +97,13 @@ pub(crate) fn is_fence_incomplete(raw_source: &str) -> bool {
 	}
 	let mut lines = raw_source.lines();
 	let _opening = lines.next();
-	let Some(last) = lines.last() else { return true };
+	let Some(last) = lines.rev().find(|line| !line.trim().is_empty()) else { return true };
 	let rest = last.trim();
 	!(rest.len() >= open_len && rest.chars().all(|ch| ch == marker))
 }
 
-/// Clean sans-serif and monospace system font database loaded once for Mermaid SVG labels.
-static MERMAID_FONTS: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
+/// Shared system font database loaded once for all `resvg` SVG and Mermaid renders.
+static SVG_FONT_DB: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
 	let mut db = usvg::fontdb::Database::new();
 	db.load_system_fonts();
 	let sans = pick_family(&db, &["SF Pro Text", "Helvetica Neue", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans"]);
@@ -115,6 +118,11 @@ static MERMAID_FONTS: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock
 	}
 	(Arc::new(db), default_family)
 });
+
+/// Returns the shared system font database and preferred default sans family for `resvg`.
+pub(crate) fn shared_svg_fonts() -> &'static (Arc<usvg::fontdb::Database>, String) {
+	&SVG_FONT_DB
+}
 
 fn pick_family(db: &usvg::fontdb::Database, preferred: &[&str]) -> Option<String> {
 	for wanted in preferred {
@@ -160,7 +168,7 @@ pub(crate) fn render_mermaid_svg(source: &str, palette: DiagramPalette) -> Resul
 		..SvgRequest::default()
 	};
 	let output = Renderer::new()
-		.render(RenderRequest::svg(trimmed, OperationControl::new(), request).with_theme(theme))
+		.render(RenderRequest::svg(trimmed, OperationControl::new().with_deadline(MERMAID_DEADLINE), request).with_theme(theme))
 		.map_err(|err| err.to_string())?;
 	match output {
 		RenderOutput::Svg(Some(svg)) => Ok(svg.into_parts().0),
@@ -170,7 +178,7 @@ pub(crate) fn render_mermaid_svg(source: &str, palette: DiagramPalette) -> Resul
 
 /// Rasterizes a `resvg`-safe SVG string into a GPUI `RenderImage` with its natural logical size.
 fn rasterize_diagram(svg: &str, bg: [u8; 3], max_px: f32) -> Result<(Arc<RenderImage>, f32, f32), String> {
-	let (fontdb, default_family) = &*MERMAID_FONTS;
+	let (fontdb, default_family) = shared_svg_fonts();
 	let opts = usvg::Options { font_family: default_family.clone(), font_size: 16.0, languages: vec!["en".to_owned()], fontdb: fontdb.clone(), ..usvg::Options::default() };
 	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
 	let natural = tree.size();
@@ -195,6 +203,13 @@ pub(super) struct RenderedDiagram {
 	pub(super) height: f32,
 }
 
+#[derive(Clone)]
+pub(super) enum DiagramState {
+	Pending,
+	Ready(RenderedDiagram),
+	Failed(SharedString),
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
 	source: SharedString,
@@ -204,41 +219,67 @@ struct CacheKey {
 
 struct CacheEntry {
 	key: CacheKey,
-	outcome: Result<RenderedDiagram, SharedString>,
+	generation: u64,
+	state: DiagramState,
 }
 
 #[derive(Default)]
-struct DiagramCache(Vec<CacheEntry>);
+struct DiagramCache {
+	next_gen: u64,
+	entries: Vec<CacheEntry>,
+}
 
 impl Global for DiagramCache {}
 
-/// Returns a cached rasterized Mermaid diagram (or cached error) for `(source, palette, enlarged)`.
-pub(super) fn cached_diagram(source: &SharedString, palette: DiagramPalette, enlarged: bool, cx: &mut App) -> Result<RenderedDiagram, SharedString> {
-	let cache = cx.default_global::<DiagramCache>();
-	if let Some(entry) = cache.0.iter().find(|entry| &entry.key.source == source && entry.key.palette == palette && entry.key.enlarged == enlarged) {
-		return entry.outcome.clone();
-	}
-	let max_px = if enlarged { FOCUS_MAX_PX } else { INLINE_MAX_PX };
-	let outcome = match render_mermaid_svg(source.as_ref(), palette).and_then(|svg| rasterize_diagram(&svg, palette.page, max_px)) {
-		Ok((image, width, height)) => Ok(RenderedDiagram { image, width, height }),
-		Err(why) => {
-			eprintln!("[reading] mermaid diagram failed to render: {why}");
-			Err(SharedString::from(why))
-		}
-	};
+/// Returns the cached diagram state for `(source, palette, enlarged)`, kicking off an async
+/// background `merman` + `resvg` job on cache miss so layout never blocks the UI thread.
+pub(super) fn request_diagram(source: &SharedString, palette: DiagramPalette, enlarged: bool, window: &Window, cx: &mut App) -> DiagramState {
 	let key = CacheKey { source: source.clone(), palette, enlarged };
 	let cache = cx.default_global::<DiagramCache>();
-	if cache.0.len() >= MAX_CACHED_DIAGRAMS {
-		cache.0.remove(0);
+	if let Some(entry) = cache.entries.iter().find(|entry| entry.key == key) {
+		return entry.state.clone();
 	}
-	cache.0.push(CacheEntry { key, outcome: outcome.clone() });
-	outcome
+	cache.next_gen = cache.next_gen.wrapping_add(1);
+	let generation = cache.next_gen;
+	if cache.entries.len() >= MAX_CACHED_DIAGRAMS {
+		cache.entries.remove(0);
+	}
+	cache.entries.push(CacheEntry { key: key.clone(), generation, state: DiagramState::Pending });
+
+	let max_px = if enlarged { FOCUS_MAX_PX } else { INLINE_MAX_PX };
+	let bg_source = source.clone();
+	let window_handle = window.window_handle();
+	cx.spawn(async move |cx| {
+		let built = cx
+			.background_executor()
+			.spawn(async move {
+				render_mermaid_svg(bg_source.as_ref(), palette).and_then(|svg| rasterize_diagram(&svg, palette.page, max_px))
+			})
+			.await;
+		let state = match built {
+			Ok((image, width, height)) => DiagramState::Ready(RenderedDiagram { image, width, height }),
+			Err(why) => {
+				eprintln!("[reading] mermaid diagram failed to render: {why}");
+				DiagramState::Failed(SharedString::from(why))
+			}
+		};
+		cx.update(|cx| {
+			let cache = cx.default_global::<DiagramCache>();
+			if let Some(entry) = cache.entries.iter_mut().find(|entry| entry.key == key && entry.generation == generation) {
+				entry.state = state;
+			}
+			let _ = window_handle.update(cx, |_, window, _| window.refresh());
+		});
+	})
+	.detach();
+
+	DiagramState::Pending
 }
 
 /// Evicts any cached render for `source` so Retry re-evaluates it cleanly.
 pub(super) fn evict_diagram(source: &SharedString, cx: &mut App) {
 	let cache = cx.default_global::<DiagramCache>();
-	cache.0.retain(|entry| &entry.key.source != source);
+	cache.entries.retain(|entry| &entry.key.source != source);
 }
 
 #[cfg(test)]
@@ -277,6 +318,7 @@ mod tests {
 	fn detects_incomplete_and_closed_fences() {
 		assert!(is_fence_incomplete("```mermaid\nflowchart LR\n  A --> B"));
 		assert!(!is_fence_incomplete("```mermaid\nflowchart LR\n  A --> B\n```"));
+		assert!(!is_fence_incomplete("```mermaid\nflowchart LR\n  A --> B\n```\n   \n\t\n"));
 		assert!(!is_fence_incomplete("~~~~mermaid\nflowchart TD\n  A --> B\n~~~~"));
 		assert!(is_fence_incomplete("````mermaid\nflowchart TD\n  A --> B\n```"));
 	}

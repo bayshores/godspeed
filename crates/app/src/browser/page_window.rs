@@ -111,6 +111,11 @@ impl PageWindow {
 		}
 	}
 
+	/// True when this browser window is currently the active (focused) OS window.
+	pub(crate) fn is_active(&self, cx: &App) -> bool {
+		cx.active_window().is_some_and(|active| active == self.window)
+	}
+
 	/// Raises this browser window to the front if it is still open.
 	pub(crate) fn focus(page: &Entity<Self>, cx: &mut App) {
 		let window = page.read(cx).window;

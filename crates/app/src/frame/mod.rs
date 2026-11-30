@@ -509,7 +509,7 @@ impl Frame {
 
 	pub(crate) fn set_lesson_topic(&mut self, topic: &str, cx: &mut Context<Self>) {
 		if let Some(bar) = &self.bar {
-			bar.update(cx, |bar, _| bar.set_topic(topic));
+			bar.update(cx, |bar, cx| bar.set_topic(topic, cx));
 		}
 	}
 

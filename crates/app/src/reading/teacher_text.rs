@@ -11,16 +11,15 @@ use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, div};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
-use super::diagram::{MermaidDiagram, enlarged_dialog};
+use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
 use super::repair::transform_math_delimiters;
-use crate::kit::dialog::Open;
 use crate::look::ActiveLook as _;
 
 /// How long a streamed piece takes to reach its full color.
@@ -51,12 +50,20 @@ pub(crate) struct SourceOpened(pub(crate) String);
 /// The text grew while Find looked for a word, and its places were found again.
 pub(crate) struct FoundAgain;
 
+/// The learner clicked a Mermaid diagram or its Enlarge button to open the focus modal.
+pub(crate) struct DiagramOpened {
+	pub(crate) source: SharedString,
+	pub(crate) window: AnyWindowHandle,
+}
+
 pub(crate) struct TeacherText {
 	state: Entity<TextViewState>,
 	/// The text as the teacher wrote it, so far.
 	written: String,
 	/// The text as handed to the view, with the source marks numbered.
 	shown: String,
+	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
+	finished: bool,
 	math: Arc<MathTally>,
 	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
 	width: Arc<AtomicU32>,
@@ -70,17 +77,26 @@ pub(crate) struct TeacherText {
 	searched: usize,
 	at: Option<usize>,
 	reveal: Option<Reveal>,
-	/// Enlarged Mermaid diagram focus modal, while open or leaving.
-	enlarged_diagram: Option<(SharedString, Open, ScrollHandle)>,
 	_opening: Task<()>,
 	_changes: Subscription,
 }
 
 impl EventEmitter<SourceOpened> for TeacherText {}
 impl EventEmitter<FoundAgain> for TeacherText {}
+impl EventEmitter<DiagramOpened> for TeacherText {}
 
 impl TeacherText {
 	pub(crate) fn new(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
+		Self::create(text, reveal, true, cx)
+	}
+
+	/// Creates a passage that is still actively streaming (incomplete fences hold a placeholder
+	/// until `finish()` runs).
+	pub(crate) fn streaming(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
+		Self::create(text, reveal, false, cx)
+	}
+
+	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
 		let state = cx.new(|cx| TextViewState::markdown(&shown, cx));
@@ -97,23 +113,12 @@ impl TeacherText {
 			text.find_again(cx);
 			cx.notify();
 		});
-		Self { state, written: text.to_owned(), shown, math: Arc::default(), width: Arc::new(AtomicU32::new(0)), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, enlarged_diagram: None, _opening, _changes }
+		Self { state, written: text.to_owned(), shown, finished, math: Arc::default(), width: Arc::new(AtomicU32::new(0)), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, _opening, _changes }
 	}
 
-	/// Opens the click-to-enlarge Mermaid diagram focus modal for `source`.
-	pub(super) fn open_diagram(&mut self, source: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		let open = Open::new(back_to, window, cx);
-		self.enlarged_diagram = Some((source, open, ScrollHandle::new()));
-		cx.notify();
-	}
-
-	/// Closes the active Mermaid diagram focus modal and restores keyboard focus.
-	pub(super) fn close_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some((_, open, _)) = &mut self.enlarged_diagram {
-			open.close(window, cx);
-			cx.notify();
-		}
+	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
+	pub(super) fn open_diagram(&mut self, source: SharedString, window: AnyWindowHandle, cx: &mut Context<Self>) {
+		cx.emit(DiagramOpened { source, window });
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
@@ -126,6 +131,7 @@ impl TeacherText {
 	/// A streamed piece of a reply, at the text's end. The marks are numbered over the whole text
 	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
+		self.finished = false;
 		self.written.push_str(piece);
 		let whole = whole_marks(&self.written).to_owned();
 		self.show_marked(&whole, cx);
@@ -138,8 +144,10 @@ impl TeacherText {
 
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+		self.finished = true;
 		let written = self.written.clone();
 		self.show_marked(&written, cx);
+		cx.notify();
 	}
 
 	/// Hands `text` to the view with its marks numbered. Text that only adds to what was shown
@@ -214,10 +222,7 @@ impl TeacherText {
 }
 
 impl Render for TeacherText {
-	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		if self.enlarged_diagram.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
-			self.enlarged_diagram = None;
-		}
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let owner = cx.entity_id().as_u64();
 		let view = with_math(
 			TextView::new(&self.state)
@@ -230,16 +235,12 @@ impl Render for TeacherText {
 		);
 		let view = view
 			.plugin(SourceMarks(self.marks.clone()))
-			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone()));
+			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
 			None => view,
 		};
-		let modal = self.enlarged_diagram.as_ref().map(|(source, open, scroll)| {
-			let this = cx.entity();
-			enlarged_dialog(source, open, scroll, move |window, cx| this.update(cx, |text, cx| text.close_diagram(window, cx)), window, cx)
-		});
-		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(modal)
+		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view)
 	}
 }
 
