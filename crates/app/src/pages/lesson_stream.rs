@@ -226,7 +226,7 @@ impl LessonPage {
 				return;
 			}
 			// Prefix diverged: replace with a fresh passage.
-			let fresh = self.new_passage(full, cx);
+			let fresh = self.new_streaming_passage(full, cx);
 			if let Some(Block::Passage { text, .. }) = self.blocks.last_mut() {
 				*text = fresh.clone();
 			} else {
@@ -237,7 +237,7 @@ impl LessonPage {
 			cx.notify();
 			return;
 		}
-		let passage = self.new_passage(full, cx);
+		let passage = self.new_streaming_passage(full, cx);
 		self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		self.stream_passage = Some((passage, full.to_owned()));
 		self.follow_end();
@@ -630,9 +630,11 @@ mod mac_fixtures {
 					} else {
 						None
 					};
+					let options: Vec<SharedString> = asking.question.choices().iter().map(|c| c.label.clone()).collect();
 					self.blocks.push(Block::Answered(AnsweredBlock {
 						tool_call_id: asking.question.tool_call_id.clone(),
 						question: asking.question.question.clone(),
+						options,
 						answer_text,
 						typed_answer,
 						dont_know,

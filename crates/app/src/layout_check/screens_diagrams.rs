@@ -111,13 +111,24 @@ fn check_inline_diagrams_and_enlarge() {
 		}
 	}
 
-	// Click-to-enlarge focus dialog -> Copy source -> screenshot -> Esc closes cleanly.
-	let (mut cx, window, _frame) = open_lesson_with_passage(1500., DIAGRAM_PASSAGE);
+	// Click-to-enlarge focus dialog -> survives RecordChanged reload -> Copy source -> screenshot -> Esc closes cleanly.
+	let (mut cx, window, frame) = open_lesson_with_passage(1500., DIAGRAM_PASSAGE);
 	let expand_keys = find_by_prefix(&mut cx, window, "ctl:reading:mermaid-expand-");
 	assert_eq!(expand_keys.len(), 2, "expected two Enlarge controls");
 	click_in_sight(&mut cx, window, expand_keys[0].clone());
 	settle(&mut cx, window);
+	cx.run_until_parked();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).has_open_modal()), "enlarged diagram must report as open lesson modal");
 	check_overlay(&mut cx, window, "reg:dialog:mermaid-focus", "Enlarged Mermaid diagram dialog");
+
+	// Simulating a RecordChanged reload must not dismiss the enlarged diagram modal.
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let mut reloaded = lesson_fixture::arrival_record();
+	reloaded.items = vec![RecordItem::Teacher(SharedString::from(DIAGRAM_PASSAGE))];
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(reloaded, false, cx)));
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mermaid-focus")).is_some()).unwrap(), "reload must not dismiss enlarged diagram");
 
 	let pic = headless::picture(&mut cx, window, "diagrams-enlarged-1500");
 	let focus_bounds = cx.update_window(window, |_, window, _| window.find(ElementId::Name("reg:scroll:mermaid-focus".into())).bounds()).unwrap();
@@ -136,6 +147,8 @@ fn check_inline_diagrams_and_enlarge() {
 	let open_keys = find_by_prefix(&mut cx, window, "ctl:reading:mermaid-open-");
 	assert_eq!(open_keys.len(), 2, "expected two clickable diagram figures");
 	click_in_sight(&mut cx, window, open_keys[1].clone());
+	settle(&mut cx, window);
+	cx.run_until_parked();
 	settle(&mut cx, window);
 	check_overlay(&mut cx, window, "reg:dialog:mermaid-focus", "Click-to-enlarge sequence diagram dialog");
 	click_and_settle(&mut cx, window, ElementId::Name("ctl:mermaid-focus:done".into()));
@@ -167,12 +180,36 @@ fn check_error_fallback_and_source_toggle() {
 		assert_eq!(retry_keys.len(), 1);
 		click_in_sight(&mut cx, window, retry_keys[0].clone());
 		settle(&mut cx, window);
+		cx.run_until_parked();
+		settle(&mut cx, window);
 		assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-error-").len(), 1, "Retry should keep error card for invalid syntax");
 	}
 }
 
 fn check_streaming_incomplete_fence() {
-	let (mut cx, window, _frame) = open_lesson_with_passage(1100., "Streaming a chart:\n\n```mermaid\nflowchart LR\n  A --> B");
+	let (mut cx, window, frame) = open_in(size(px(1100.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let passage = cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.blocks.clear();
+			let text = page.new_streaming_passage("Streaming a chart:\n\n```mermaid\nflowchart LR\n  A --> B", cx);
+			page.blocks.push(crate::pages::lesson::Block::Passage { label: None, text: text.clone() });
+			cx.notify();
+			text
+		})
+	});
+	settle(&mut cx, window);
+	cx.background_executor.advance_clock(Duration::from_millis(200));
+	cx.run_until_parked();
+	settle(&mut cx, window);
 	assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-loading-").len(), 1, "unclosed streaming mermaid fence should show placeholder");
 	assert!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-error-").is_empty(), "streaming fence must not flash an error");
+
+	// Once streaming finishes, even an unclosed fence renders instead of staying stuck as a placeholder.
+	cx.update(|cx| passage.update(cx, crate::reading::TeacherText::finish));
+	settle(&mut cx, window);
+	cx.run_until_parked();
+	settle(&mut cx, window);
+	assert!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-loading-").is_empty(), "finished unclosed fence must not stay stuck loading");
+	assert_eq!(find_by_prefix(&mut cx, window, "reg:reading:mermaid-").len(), 1, "finished unclosed mermaid fence should render");
 }

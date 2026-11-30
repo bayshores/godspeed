@@ -60,6 +60,7 @@ pub(crate) struct WritingBox {
 	picker: Task<()>,
 	loading: bool,
 	_typing: Subscription,
+	_input_obs: Subscription,
 }
 
 impl EventEmitter<BoxEvent> for WritingBox {}
@@ -79,6 +80,15 @@ impl WritingBox {
 			}
 			InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Focus => {}
 		});
+		let _input_obs = cx.observe(&input, |this, input, cx| {
+			if let Some(preview) = &this.calc_preview {
+				let sel = input.read(cx).selected_range();
+				if !sel.is_empty() || sel.end != preview.caret {
+					this.clear_calc_state();
+					cx.notify();
+				}
+			}
+		});
 		Self {
 			input,
 			drawn: None,
@@ -96,6 +106,7 @@ impl WritingBox {
 			picker: Task::ready(()),
 			loading: false,
 			_typing,
+			_input_obs,
 		}
 	}
 
@@ -233,9 +244,7 @@ impl WritingBox {
 				.ok()
 				.flatten();
 			let Some((text, sel, calc)) = snapshot else { return };
-			let calc_bg = calc.clone();
-			let latest_bg = Arc::clone(&latest);
-			let answer = cx.background_executor().spawn(async move { calculate_versioned(&calc_bg, version, latest_bg) }).await;
+			let answer = calculate_versioned(&calc, version, Arc::clone(&latest)).await;
 			let Some(answer) = answer else { return };
 			let _ = this.update(cx, |this, cx| {
 				if this.calc_version.load(Ordering::Acquire) != version {
@@ -252,10 +261,19 @@ impl WritingBox {
 	}
 
 	fn keep_calc_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let sel = self.input.read(cx).selected_range();
 		let Some(preview) = self.calc_preview.take() else { return };
 		self.calc_version.fetch_add(1, Ordering::AcqRel);
 		self.calc_task = Task::ready(());
+		if !sel.is_empty() || sel.end != preview.caret {
+			cx.notify();
+			return;
+		}
 		let text = self.input.read(cx).value().to_string();
+		if preview.calc.at > text.len() || !text.is_char_boundary(preview.calc.at) {
+			cx.notify();
+			return;
+		}
 		let edit = answer_edit(&text, &preview.calc, &preview.answer);
 		if edit.from > text.len() || !text.is_char_boundary(edit.from) {
 			cx.notify();

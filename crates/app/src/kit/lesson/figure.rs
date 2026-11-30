@@ -5,7 +5,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::v_flex;
@@ -146,21 +146,6 @@ pub(crate) fn reading_row(data: &FigureData, cx: &mut App) -> AnyElement {
 	div().flex().items_center().gap(px(12.)).child(small).child(words).into_any_element()
 }
 
-/// System fonts loaded once for `resvg` text labels inside teacher-drawn figures.
-static SVG_FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-	let mut db = usvg::fontdb::Database::new();
-	db.load_system_fonts();
-	let first_family = db.faces().next().and_then(|face| face.families.first()).map(|(name, _)| name.clone());
-	if let Some(family) = first_family {
-		db.set_serif_family(family.clone());
-		db.set_sans_serif_family(family.clone());
-		db.set_cursive_family(family.clone());
-		db.set_fantasy_family(family.clone());
-		db.set_monospace_family(family);
-	}
-	Arc::new(db)
-});
-
 struct CachedVisual {
 	hash: u64,
 	inks: [Rgb; 4],
@@ -180,7 +165,8 @@ fn hex_of(c: Rgb) -> String {
 }
 
 fn rasterize_svg(svg: &str, bg: Rgb) -> Result<(Arc<RenderImage>, f32, f32), String> {
-	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb: SVG_FONTS.clone(), ..usvg::Options::default() };
+	let fontdb = crate::reading::diagram_render::shared_svg_fonts().0.clone();
+	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb, ..usvg::Options::default() };
 	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
 	let natural = tree.size();
 	let (w, h) = (natural.width().max(1.0), natural.height().max(1.0));

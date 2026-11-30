@@ -70,7 +70,7 @@ impl Frame {
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
 			|| self.study.read(cx).is_picker_open()
-			|| self.lesson.read(cx).panels.dialog.is_some()
+			|| self.lesson.read(cx).has_open_modal()
 			|| self.files.read(cx).browse.confirm.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()

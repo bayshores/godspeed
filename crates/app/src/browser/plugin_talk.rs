@@ -8,6 +8,8 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const HOST_REFUSED: i64 = -32000;
+/// Maximum `notifications/message` log entries kept per plugin session.
+const MAX_LOGGED: usize = 256;
 
 /// A host-backed MCP tool or link call that `PluginSession` runs against `gs_services` or GPUI.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +94,7 @@ impl PluginTalk {
 	/// `read_space`, `ask_agent`) or `ui/open-link` when initialized, returning `Ok(Some(call))` to
 	/// run asynchronously or `Err(reply)` when parameters or manifest permissions fail immediately.
 	pub(crate) fn take_host_call(&self, message: &Json, uses: &[String]) -> Result<Option<HostCall>, Json> {
-		if !self.initialized || message["jsonrpc"].as_str() != Some("2.0") {
+		if matches!(self.handshake, Handshake::Failed(_)) || !self.initialized || message["jsonrpc"].as_str() != Some("2.0") {
 			return Ok(None);
 		}
 		let Some(id) = message.get("id").cloned() else { return Ok(None) };
@@ -163,6 +165,9 @@ impl PluginTalk {
 
 	/// The reply to a request, or None for a notice and for anything that is not JSON-RPC.
 	pub(crate) fn answer(&mut self, message: &Json) -> Option<Json> {
+		if matches!(self.handshake, Handshake::Failed(_)) {
+			return None;
+		}
 		let method = message["method"].as_str().filter(|_| message["jsonrpc"].as_str() == Some("2.0"))?;
 		let params = &message["params"];
 		let Some(id) = message.get("id") else {
@@ -178,7 +183,7 @@ impl PluginTalk {
 	fn notice(&mut self, method: &str, params: &Json) {
 		match method {
 			"ui/notifications/initialized" if self.initialized => self.handshake = Handshake::Ready,
-			"notifications/message" => self.logged.push(params.clone()),
+			"notifications/message" if self.logged.len() < MAX_LOGGED => self.logged.push(params.clone()),
 			_ => {}
 		}
 	}
@@ -191,7 +196,7 @@ impl PluginTalk {
 				self.sent_context = Some(gs_json::stringify(&self.context));
 				Ok(json!({
 					"protocolVersion": PROTOCOL_VERSION,
-					"hostInfo": { "name": "godspeed", "version": env!("CARGO_PKG_VERSION") },
+					"hostInfo": { "name": "godspeed", "version": gs_base::config::VERSION },
 					"hostCapabilities": { "openLinks": {}, "serverTools": {} },
 					"hostContext": { "theme": self.theme, "displayMode": "inline", "availableDisplayModes": ["inline"], "platform": "desktop", "settings": self.values },
 				}))
@@ -207,13 +212,7 @@ impl PluginTalk {
 }
 
 fn is_allowed_link(url: &str) -> bool {
-	if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-		return false;
-	}
-	let Some((scheme, rest)) = url.split_once("://") else {
-		return false;
-	};
-	(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) && !rest.is_empty() && !rest.starts_with('/')
+	reqwest::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
 }
 
 #[cfg(test)]
@@ -277,10 +276,26 @@ mod tests {
 
 		let bad_link = request(3, "ui/open-link", json!({ "url": "javascript:alert(1)" }));
 		assert!(talk.take_host_call(&bad_link, &[]).is_err(), "non-http(s) links must be refused");
+		let malformed = request(31, "ui/open-link", json!({ "url": "https://" }));
+		assert!(talk.take_host_call(&malformed, &[]).is_err(), "hostless URL must be refused");
 		let good_link = request(4, "ui/open-link", json!({ "url": "https://example.com" }));
 		assert_eq!(
 			talk.take_host_call(&good_link, &[]),
 			Ok(Some(HostCall::OpenLink { id: json!(4), url: "https://example.com".to_owned() }))
 		);
+
+		// Once failed (e.g. after navigation), both host calls and ordinary requests are stopped.
+		talk.handshake = Handshake::Failed("left page".to_owned());
+		assert_eq!(talk.take_host_call(&read_space_req, &["space".to_owned()]), Ok(None));
+		assert_eq!(talk.answer(&request(5, "tools/call", json!({ "name": "get_context" }))), None);
+	}
+
+	#[test]
+	fn logged_messages_are_capped_at_max_logged() {
+		let mut talk = PluginTalk::new(json!({}), json!({}), "dark");
+		for i in 0..300 {
+			talk.answer(&json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": { "seq": i } }));
+		}
+		assert_eq!(talk.logged.len(), MAX_LOGGED);
 	}
 }

@@ -98,6 +98,7 @@ impl PluginSession {
 
 	fn fail(&mut self, why: String, cx: &mut Context<Self>) {
 		eprintln!("[plugin] {}: {why}", self.name);
+		self.host_calls.clear();
 		self.talk.handshake = Handshake::Failed(why.clone());
 		cx.emit(PluginSessionEvent::Failed(why));
 		cx.notify();
@@ -112,6 +113,9 @@ impl PluginSession {
 				cx.notify();
 			}
 			PageEvent::Message(message) => {
+				if matches!(self.talk.handshake, Handshake::Failed(_)) {
+					return;
+				}
 				let was_ready = self.talk.handshake == Handshake::Ready;
 				match self.talk.take_host_call(message, &self.uses) {
 					Ok(Some(call)) => self.run_host_call(page, call, cx),
@@ -137,6 +141,10 @@ impl PluginSession {
 		let slot = self.next_call;
 		let (task, progress) = match call {
 			HostCall::OpenLink { id: rpc_id, url } => {
+				if !page.read(cx).is_active(cx) {
+					page.read(cx).post(&PluginTalk::host_refused(&rpc_id, "godspeed opens a link only after a click in the plugin."));
+					return;
+				}
 				cx.open_url(&url);
 				page.read(cx).post(&rpc_ok_empty(&rpc_id));
 				return;

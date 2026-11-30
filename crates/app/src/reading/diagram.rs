@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, ElementId, ImageSource, MouseButton, ScrollHandle, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
 
 use super::code_copy::COPIED_FOR;
-use super::diagram_render::{DiagramPalette, cached_diagram, evict_diagram, is_fence_incomplete};
+use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
 use super::teacher_text::TeacherText;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -35,11 +35,12 @@ pub(super) struct MermaidDiagram {
 	owner: u64,
 	host: WeakEntity<TeacherText>,
 	width: Arc<AtomicU32>,
+	finished: bool,
 }
 
 impl MermaidDiagram {
-	pub(super) fn new(owner: u64, host: WeakEntity<TeacherText>, width: Arc<AtomicU32>) -> Self {
-		Self { owner, host, width }
+	pub(super) fn new(owner: u64, host: WeakEntity<TeacherText>, width: Arc<AtomicU32>, finished: bool) -> Self {
+		Self { owner, host, width, finished }
 	}
 
 	fn column_width(&self, window: &Window) -> f32 {
@@ -78,18 +79,22 @@ impl MarkdownPlugin for MermaidDiagram {
 		let Some(data) = node.data::<MermaidBlock>() else {
 			return div().into_any_element();
 		};
-		if data.incomplete {
+		if data.incomplete && !self.finished {
 			let col = px(self.column_width(window).min(560.));
 			return div().id(reg(&format!("reading:mermaid-loading-{key}"))).w_full().py(px(8.)).child(block(col, px(140.), cx)).test_support().into_any_element();
 		}
 		let palette = DiagramPalette::from_tokens(&cx.look().tokens);
-		match cached_diagram(&data.source, palette, false, cx) {
-			Ok(rendered) => render_inline_diagram(
+		match request_diagram(&data.source, palette, false, window, cx) {
+			DiagramState::Pending => {
+				let col = px(self.column_width(window).min(560.));
+				div().id(reg(&format!("reading:mermaid-loading-{key}"))).w_full().py(px(8.)).child(block(col, px(140.), cx)).test_support().into_any_element()
+			}
+			DiagramState::Ready(rendered) => render_inline_diagram(
 				InlineDiagram { key: &key, source: &data.source, image: rendered.image, natural: (rendered.width, rendered.height), col_w: self.column_width(window), host: self.host.clone() },
 				window,
 				cx,
 			),
-			Err(error) => render_error_card(&key, &data.source, error, window, cx),
+			DiagramState::Failed(error) => render_error_card(&key, &data.source, error, window, cx),
 		}
 	}
 }
@@ -164,7 +169,8 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.child(Words::new("Enlarge", Role::Ui, text_two).named(PAGE, &format!("mermaid-expand-lbl-{key}")))
 		.on_click(move |_, window, cx| {
 			let src = open_src.clone();
-			open_host.update(cx, |text, cx| text.open_diagram(src, window, cx)).unwrap_or_default();
+			let handle = window.window_handle();
+			open_host.update(cx, |text, cx| text.open_diagram(src, handle, cx)).unwrap_or_default();
 		});
 
 	let click_src = source.clone();
@@ -179,7 +185,8 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.child(img(ImageSource::Render(image)).w(px(disp_w)).h(px(disp_h)))
 		.on_click(move |_, window, cx| {
 			let src = click_src.clone();
-			host.update(cx, |text, cx| text.open_diagram(src, window, cx)).unwrap_or_default();
+			let handle = window.window_handle();
+			host.update(cx, |text, cx| text.open_diagram(src, handle, cx)).unwrap_or_default();
 		})
 		.test_support();
 
@@ -282,7 +289,7 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 }
 
 /// Renders the click-to-enlarge Diagram focus modal over the window via `kit::dialog::draw`.
-pub(super) fn enlarged_dialog(
+pub(crate) fn enlarged_dialog(
 	source: &SharedString,
 	open: &Open,
 	scroll: &ScrollHandle,
@@ -291,7 +298,7 @@ pub(super) fn enlarged_dialog(
 	cx: &mut App,
 ) -> AnyElement {
 	let palette = DiagramPalette::from_tokens(&cx.look().tokens);
-	let rendered = cached_diagram(source, palette, true, cx);
+	let state = request_diagram(source, palette, true, window, cx);
 	let card_w = dialog::width(px(1080.), window, cx);
 	let tokens = &cx.look().tokens;
 	let dialog_pad = f32::from(tokens.dialog.padding) * 2.;
@@ -300,8 +307,15 @@ pub(super) fn enlarged_dialog(
 	let inner_h = (max_body_h - 24.).max(180.);
 	let (page_bg, radius, wrong) = (tokens.surface.page, tokens.radius.row, tokens.status.wrong);
 
-	let canvas: AnyElement = match rendered {
-		Ok(diagram) => {
+	let canvas: AnyElement = match state {
+		DiagramState::Pending => div()
+			.w_full()
+			.rounded(radius)
+			.bg(page_bg)
+			.p(px(12.))
+			.child(block(px(inner_w.min(640.)), px(220.), cx))
+			.into_any_element(),
+		DiagramState::Ready(diagram) => {
 			let fit = (inner_w / diagram.width.max(1.)).min(inner_h / diagram.height.max(1.)).clamp(0.25, 2.0);
 			let disp_w = (diagram.width * fit).max(1.);
 			let disp_h = (diagram.height * fit).max(1.);
@@ -318,7 +332,7 @@ pub(super) fn enlarged_dialog(
 				.test_support()
 				.into_any_element()
 		}
-		Err(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
+		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
 	};
 
 	let copy_btn = copy_source_key("focus", "Copy source", source.clone(), window, cx);

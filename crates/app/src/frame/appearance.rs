@@ -120,6 +120,7 @@ impl Frame {
 		[
 			self.space_dialog_drawn(teacher, window, cx),
 			matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, spaces, teacher, window, cx)).flatten(),
+			matches!(shown, Place::SavedLesson(_)).then(|| self.lesson.update(cx, |page, cx| page.diagram_dialog(window, cx))).flatten(),
 			matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten(),
 			drawer_confirm_dialog(&self.file_tree, window, cx),
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),

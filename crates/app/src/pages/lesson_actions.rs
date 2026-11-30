@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, ClipboardItem, Context, SharedString, Task, Window};
+use gpui_kit::{AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ScrollHandle, SharedString, Task, Window};
 use gs_base::fsx::write_atomic;
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
@@ -17,11 +17,71 @@ use crate::derive::lesson::Verdict;
 use crate::kit::dialog::Open;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
+use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_dialog, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
 use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
 
 impl LessonPage {
+	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks,
+	/// enlarged diagram modal requests, and find updates.
+	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone())), cx));
+		self.wire_passage(&passage, cx);
+		passage
+	}
+
+	/// Creates a streaming `TeacherText` passage whose incomplete fences hold a placeholder until `finish()`.
+	pub(crate) fn new_streaming_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let passage = cx.new(|cx| TeacherText::streaming(text, Some(reveal_in(self.column.clone())), cx));
+		self.wire_passage(&passage, cx);
+		passage
+	}
+
+	fn wire_passage(&mut self, passage: &Entity<TeacherText>, cx: &mut Context<Self>) {
+		let opened = cx.subscribe(passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
+		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
+		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
+			let (source, handle, this) = (opened.source.clone(), opened.window, cx.entity());
+			cx.defer(move |cx| {
+				let _ = handle.update(cx, |_, window, cx| this.update(cx, |page, cx| page.open_diagram(source, window, cx)));
+			});
+		});
+		self._opened.push(opened);
+		self._opened.push(found);
+		self._opened.push(diagram);
+	}
+
+	/// True while either a Lesson More dialog or the enlarged Mermaid diagram dialog is open.
+	pub(crate) fn has_open_modal(&self) -> bool {
+		self.panels.dialog.is_some() || self.enlarged_diagram.is_some()
+	}
+
+	/// Opens the click-to-enlarge Mermaid diagram focus modal for `source`.
+	pub(crate) fn open_diagram(&mut self, source: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		self.enlarged_diagram = Some((source, Open::new(back_to, window, cx), ScrollHandle::new()));
+		cx.notify();
+	}
+
+	/// Closes the enlarged Mermaid diagram focus modal and restores keyboard focus.
+	pub(crate) fn close_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some((_, open, _)) = &mut self.enlarged_diagram {
+			open.close(window, cx);
+			cx.notify();
+		}
+	}
+
+	/// Renders the enlarged Mermaid diagram focus modal at the `Frame` overlay layer.
+	pub(crate) fn diagram_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.enlarged_diagram.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
+			self.enlarged_diagram = None;
+		}
+		let (source, open, scroll) = self.enlarged_diagram.as_ref()?;
+		let this = cx.entity();
+		Some(enlarged_dialog(source, open, scroll, move |window, cx| this.update(cx, |page, cx| page.close_diagram(window, cx)), window, cx))
+	}
+
 	/// Opens one of the Lesson More confirmation or Move dialogs.
 	pub(crate) fn open_dialog(&mut self, kind: LessonDialogKind, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
@@ -275,7 +335,7 @@ impl LessonPage {
 			Block::Answered(a) => Some(PluginAnsweredInfo {
 				id: a.tool_call_id.to_string(),
 				text: a.question.to_string(),
-				options: Vec::new(),
+				options: a.options.iter().map(ToString::to_string).collect(),
 				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
 				correct: a.verdict.and_then(|v| match v {
 					Verdict::Right => Some(true),

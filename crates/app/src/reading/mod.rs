@@ -4,7 +4,7 @@
 pub(crate) mod cite;
 mod code_copy;
 mod diagram;
-mod diagram_render;
+pub(crate) mod diagram_render;
 mod find;
 mod highlight;
 mod math_nodes;
@@ -13,6 +13,7 @@ mod spans;
 mod teacher_text;
 mod tex_scan;
 
+pub(crate) use diagram::enlarged_dialog;
 pub(crate) use highlight::install_cpp_highlights;
 pub(crate) use math_nodes::math_line;
-pub(crate) use teacher_text::{FoundAgain, SourceOpened, TeacherText, reveal_in};
+pub(crate) use teacher_text::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, reveal_in};

@@ -71,6 +71,7 @@ pub(crate) struct PendingQuestion {
 pub(crate) struct AnsweredRecord {
 	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
+	pub(crate) options: Vec<SharedString>,
 	pub(crate) is_choice: bool,
 	pub(crate) given_text: Option<SharedString>,
 	pub(crate) dont_know: bool,
@@ -348,13 +349,14 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	} else {
 		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong })
 	};
+	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
 	let right_text = if is_choice {
 		let labels: Vec<&str> = right.into_iter().filter_map(|i| choices.get(i).map(|c| c.label.as_ref())).collect();
 		(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
-	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, is_choice, given_text, dont_know, verdict, right_text })
+	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text })
 }
 
 fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {

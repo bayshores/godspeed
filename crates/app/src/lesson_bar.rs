@@ -270,9 +270,13 @@ impl LessonBar {
 		cx.notify();
 	}
 
-	/// Updates the lesson topic exposed to lesson plugins.
-	pub(crate) fn set_topic(&mut self, topic: &str) {
+	/// Updates the lesson topic exposed to lesson plugins and notifies any open lesson plugin.
+	pub(crate) fn set_topic(&mut self, topic: &str, cx: &mut Context<Self>) {
 		self.lesson_context.set("topic", topic);
+		let next = self.lesson_context.clone();
+		if let Some(open) = &self.plugin {
+			open.session.update(cx, |s, cx| s.set_context(next, cx));
+		}
 	}
 
 	/// Updates the full lesson `get_context` payload and notifies any open lesson plugin window.
@@ -398,6 +402,7 @@ impl LessonBar {
 		if let Some(open) = &self.space_session
 			&& open.plugin_id.as_ref() == plugin_id
 			&& open.space_id.as_ref() == space_id
+			&& !matches!(open.status, PluginWindowStatus::Failed(_))
 		{
 			let page = open.session.read(cx).page().clone();
 			PageWindow::focus(&page, cx);
@@ -414,12 +419,15 @@ impl LessonBar {
 		let key = (shown.id.clone(), SharedString::from(space_id.to_owned()));
 		self.space_errors.remove(&key);
 		let context = build_space_context(space_id, space_name);
-		let opened = PluginSession::open(app, &shown.view, context, show && self.show_windows, cx);
-		let Some(session) = self.keep(&shown.name, opened, cx) else {
-			if let Some(failed) = &self.failed {
-				self.space_errors.insert(key, failed.why.clone().into());
+		let session = match PluginSession::open(app, &shown.view, context, show && self.show_windows, cx) {
+			Ok(session) => session,
+			Err(why) => {
+				eprintln!("[lesson bar] couldn't open {}: {why}", shown.name);
+				self.space_errors.insert(key, why.clone().into());
+				cx.emit(LessonBarNotice { words: format!("{} didn't load: {why}", shown.name).into(), error: true });
+				cx.notify();
+				return;
 			}
-			return;
 		};
 		let initial = match session.read(cx).handshake() {
 			Handshake::Ready => PluginWindowStatus::Open,
@@ -436,11 +444,8 @@ impl LessonBar {
 					}
 				}
 				PluginSessionEvent::Failed(why) => {
-					let msg: SharedString = why.clone().into();
-					bar.space_errors.insert(fail_key.clone(), msg.clone());
-					if let Some(open) = &mut bar.space_session {
-						open.status = PluginWindowStatus::Failed(msg);
-					}
+					bar.space_errors.insert(fail_key.clone(), why.clone().into());
+					bar.close_space_plugin(cx);
 					cx.emit(LessonBarNotice { words: format!("{name} didn't load: {why}").into(), error: true });
 				}
 				PluginSessionEvent::Closed => {
