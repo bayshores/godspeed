@@ -32,7 +32,7 @@ Cost for a lesson with three topics:
 | Per updated topic whose sections are godspeed's | up to 600 in |
 | Per note written | 150 to 300 out |
 | `write_vault_note` schema in the tool list, once per conversation (by reference after) | about 350 in |
-| `search_vault` | none in lessons (MCP only) |
+| `search_vault` | none in lessons (Ask page only) |
 | **Total, three topics** | **about 1,300 to 2,000 in and 700 to 900 out** |
 
 ### The block
@@ -99,11 +99,11 @@ The space record notes that it was written, so a deleted Base is not made again.
 
 ### `write_vault_note`
 
-An MCP tool, and a lesson tool in every lesson started while a folder is picked (a lesson's tool list stays the same for the whole lesson).
+An Ask page tool, and a lesson tool in every lesson started while a folder is picked (a lesson's tool list stays the same for the whole lesson).
 
 | Input | Rule |
 |---|---|
-| `space_id` | MCP only |
+| `space_id` | Ask page only |
 | `topic_id` | Or left out in a lesson, for the current step's topic |
 | `title` | 80 characters; names a new file only |
 | `text` | Markdown, 1,200 characters |
@@ -117,7 +117,7 @@ Answer: `{status: "written" | "updated" | "linked" | "waiting", name, path, conf
 
 ### `search_vault`
 
-MCP only. `{query?, path?, limit (default 8, max 30), space_id?}`.
+Ask page only. `{query?, path?, limit (default 8, max 30), space_id?}`.
 
 - With `query`: `{notes: [{name, path, owner: "you" | "godspeed", class?, confidence?, snippet (200)}], indexed}`.
 - With `path`: the whole note, `{name, path, owner, text}`, cut at 20,000 characters with `cut: true`.

@@ -103,7 +103,7 @@ Read only what the task needs. One topic per file; a README in each docs folder 
 | Reviewing a branch before it lands | `docs/review.md` |
 | Layers, data ownership, chat turn, graph, study, agent boundary | `docs/architecture/README.md` |
 | Rust crates, server process, locks | `docs/rust-server.md` |
-| Desktop shell, `window.lh`, terminals, updates | `docs/tauri-shell/README.md` |
+| Desktop shell, `window.lh`, updates | `docs/tauri-shell/README.md` |
 | Building and releasing the desktop app | `docs/desktop-release.md` |
 | Writing a plugin | `docs/plugins/README.md` |
 | Teaching behavior and prompts | `docs/teaching-methodology.md` |
