@@ -18,6 +18,7 @@ mod reach;
 mod reduced_motion;
 mod rules;
 mod screens;
+mod screens_activity;
 mod screens_fields;
 mod screens_home_live;
 mod screens_lesson_layout;

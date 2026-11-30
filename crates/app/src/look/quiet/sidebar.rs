@@ -17,6 +17,7 @@ use crate::kit::marks::{dot, square};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::not_built;
 use crate::kit::popup;
+use crate::kit::teacher_popover::teacher_popover;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
@@ -172,21 +173,23 @@ pub(super) fn doing_dot(doing: &Doing, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
 	match doing {
 		Doing::Idle => tokens.text.three,
-		Doing::Working(_) => tokens.text.one,
+		Doing::Working(_) | Doing::YourTurn => tokens.text.one,
 		Doing::NeedsYou => tokens.status.soon,
 	}
 }
 
 /// The teacher's status dot and name, then what it is doing in a few words, and the panel icon:
-/// one key that opens and closes Activity. While the teacher does nothing, no words follow its name.
-fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
+/// one key that opens and closes Activity, paired with the compact upward popover trigger whenever
+/// live updates wait (`needs you`, `your turn`, `Go to`, or a last-day deadline).
+fn teacher_row(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let doing = match &parts.doing {
 		Doing::Idle | Doing::Working(None) => None,
 		Doing::Working(Some(step)) => Some(Words::new(step.clone(), Role::Ui, tokens.text.three).named("nav", "teacher-doing").cut()),
+		Doing::YourTurn => Some(Words::new("your turn", Role::Ui, tokens.text.one).named("nav", "teacher-doing").cut()),
 		Doing::NeedsYou => Some(Words::new("needs you", Role::Ui, tokens.status.soon).named("nav", "teacher-doing").cut()),
 	};
-	Key::new(ctl("nav", "teacher"), KeyKind::Nav)
+	let btn = Key::new(ctl("nav", "teacher"), KeyKind::Nav)
 		.h(px(TEACHER_ROW))
 		.min_w_0()
 		.px(px(8.))
@@ -196,8 +199,19 @@ fn teacher_row(parts: &FrameParts, window: &Window, cx: &App) -> AnyElement {
 		.children(doing.map(|doing| div().flex_shrink(1.).min_w_0().child(doing)))
 		.child(div().flex_1())
 		.child(Icon::new(IconName::PanelRight).size(px(16.)).text_color(tokens.text.three))
-		.on_click(act(&parts.frame, window, Frame::toggle_activity))
-		.into_any_element()
+		.on_click(act(&parts.frame, window, Frame::toggle_activity));
+	if parts.teacher_popover.has_items() {
+		h_flex()
+			.w_full()
+			.min_w_0()
+			.items_center()
+			.gap(px(2.))
+			.child(btn.flex_1())
+			.child(teacher_popover(&parts.frame, &parts.teacher_popover, window, cx))
+			.into_any_element()
+	} else {
+		btn.into_any_element()
+	}
 }
 
 /// "godspeed" with its chevron, which opens the app menu. Each row carries its icon, words, and

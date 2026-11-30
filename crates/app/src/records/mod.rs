@@ -2,6 +2,7 @@
 //! structs holding only the fields it shows, made here and nowhere else. A missing field reads as
 //! empty or `None`, never as a panic.
 
+pub(crate) mod activity;
 pub(crate) mod deadlines;
 pub(crate) mod feed;
 pub(crate) mod lesson;

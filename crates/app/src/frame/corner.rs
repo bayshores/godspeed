@@ -62,6 +62,7 @@ impl Frame {
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
+		let failed_line = line;
 		self.corner._ask = bridge::run(
 			cx,
 			"ask teacher",
@@ -75,10 +76,11 @@ impl Frame {
 				let reply = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: prompt, attachments: None, about: None })).await;
 				if reply.ok() { Ok(chat_id) } else { Err(reply.text()) }
 			},
-			|frame, result, cx| match result {
-				Ok(Ok(_chat_id)) => cx.notify(),
+			move |frame, result, cx| match result {
+				Ok(Ok(_chat_id)) => frame.reload_activity(cx),
 				Ok(Err(why)) | Err(why) => {
 					eprintln!("[ask] couldn't ask the teacher: {why}");
+					frame.note_unsent_ask(failed_line, cx);
 					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
 				}
 			},

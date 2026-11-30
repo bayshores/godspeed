@@ -4,7 +4,6 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
-use gs_json::Json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
@@ -59,6 +58,8 @@ impl Frame {
 		self.arrive(&place, cx);
 		if place != *self.place.shown() {
 			self.place.swap_to(place, cx);
+			self.follow_on_navigate();
+			self.reload_activity(cx);
 			self.tell(cx);
 		}
 		cx.notify();
@@ -115,13 +116,6 @@ impl Frame {
 				eprintln!("[frame] couldn't tell the services the window's page: {err}");
 			}
 		});
-	}
-
-	/// An entry of what the teacher did: one marked `open` takes the window to its page.
-	pub(super) fn opened(&mut self, entry: &Json, cx: &mut Context<Self>) {
-		if entry["open"].truthy() {
-			self.go(route::place_of(entry["page"].str_or_empty(), entry["spaceId"].as_str()), cx);
-		}
 	}
 
 	/// Whether a lesson start request is currently in flight.
