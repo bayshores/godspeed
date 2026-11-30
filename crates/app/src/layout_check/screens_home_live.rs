@@ -314,8 +314,8 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	for _ in 0..2 {
 		if shows(&mut h.cx, h.window, ctl("gap-notice", "close-space")) {
 			click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "answer"));
-			h.until("History gap answered via answer_gap", |_, _, _| {
-				!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id)
+			h.until("History gap answered via answer_gap", |cx, window, _| {
+				!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id) && !shows(cx, window, ctl("gap-notice", "close-space"))
 			});
 		} else {
 			click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "update"));

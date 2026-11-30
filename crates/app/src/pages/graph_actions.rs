@@ -1,0 +1,341 @@
+//! Actions on `GraphPage`: Find toggle & Escape cascade, All-facts chain table toggles,
+//! Study topic / fact starts, fact source opening, Delete fact confirmation & service mutation,
+//! and No-space notes import via `kit::files_in`.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui_kit::{AnyWindowHandle, Context, SharedString, Window};
+
+use super::graph::{DeleteNodesModal, GraphPage};
+use crate::bridge;
+use crate::derive::graph::zoomed;
+use crate::kit::dialog;
+use crate::kit::files_in::{self, PickOptions};
+use crate::pages::Place;
+use crate::records::graph::{delete_graph_nodes, import_notes_files, resolve_fact_file, show_file_on_disk};
+
+impl GraphPage {
+	/// Opens or focuses the top-bar Find field (`⌘F` or clicking Find).
+	pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let has_facts = self.data.ready().is_some_and(|d| !d.facts.is_empty());
+		if !has_facts || self.chains_open {
+			return;
+		}
+		if !self.find_open && self.find_query.is_empty() && !self.find_input.read(cx).value().is_empty() {
+			self.find_input.update(cx, |input, cx| input.set_value("", window, cx));
+		}
+		self.find_open = true;
+		self.find_input.update(cx, |input, cx| input.focus(window, cx));
+		cx.notify();
+	}
+
+	/// Clears the Find query and closes the Find field.
+	pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.find_open = false;
+		self.find_query.clear();
+		self.find_input.update(cx, |input, cx| input.set_value("", window, cx));
+		cx.notify();
+	}
+
+	/// Tiered Escape handler for the Graph page:
+	/// 1. Close Find (keeping any open panel)
+	/// 2. Close All-facts chain table
+	/// 3. Fact panel -> back to Topic panel (or close if standalone)
+	/// 4. Topic panel -> close panel and fly back
+	/// 5. Zoomed canvas -> fly to whole space
+	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+		if self.find_open {
+			self.close_find(window, cx);
+			return true;
+		}
+		if self.chains_open {
+			self.close_chains(window, cx);
+			return true;
+		}
+		if self.selected_fact.is_some() && self.selected_topic.is_some() {
+			self.back_to_topic(cx);
+			return true;
+		}
+		if self.selected_fact.is_some() || self.selected_topic.is_some() {
+			self.close_panel(cx);
+			return true;
+		}
+		if self.cam.is_some_and(zoomed) {
+			self.fly_whole(cx);
+			return true;
+		}
+		false
+	}
+
+	/// Opens the All-facts chain table overlay.
+	pub(crate) fn open_chains(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.data.ready().is_some_and(|d| d.snapshot.is_some() && !d.facts.is_empty()) {
+			if self.chain_query.is_empty() && !self.chain_search.read(cx).value().is_empty() {
+				self.chain_search.update(cx, |input, cx| input.set_value("", window, cx));
+			}
+			self.chains_open = true;
+			cx.notify();
+		}
+	}
+
+	/// Closes the All-facts chain table overlay and clears its search query.
+	pub(crate) fn close_chains(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.chains_open = false;
+		self.chain_query.clear();
+		self.chain_search.update(cx, |input, cx| input.set_value("", window, cx));
+		cx.notify();
+	}
+
+	/// Toggles expand/collapse on one birth-source cluster in All-facts.
+	pub(crate) fn toggle_cluster(&mut self, key: String, cx: &mut Context<Self>) {
+		if !self.expanded_clusters.remove(&key) {
+			self.expanded_clusters.insert(key);
+		}
+		cx.notify();
+	}
+
+	/// Toggles expand/collapse on one reasoning chain row in All-facts.
+	pub(crate) fn toggle_chain(&mut self, id: String, cx: &mut Context<Self>) {
+		if !self.expanded_chains.remove(&id) {
+			self.expanded_chains.insert(id);
+		}
+		cx.notify();
+	}
+
+	/// Adds or removes `ids` from the All-facts selection set.
+	pub(crate) fn toggle_chain_nodes(&mut self, ids: Vec<String>, select: bool, cx: &mut Context<Self>) {
+		for id in ids {
+			if select {
+				self.chain_selection.insert(id);
+			} else {
+				self.chain_selection.remove(&id);
+			}
+		}
+		cx.notify();
+	}
+
+	/// Clears all selected facts in the All-facts chain table.
+	pub(crate) fn clear_chain_selection(&mut self, cx: &mut Context<Self>) {
+		self.chain_selection.clear();
+		cx.notify();
+	}
+
+	/// Expands all folded link chips in the open Topic or Fact panel.
+	pub(crate) fn expand_links(&mut self, cx: &mut Context<Self>) {
+		self.links_expanded = true;
+		cx.notify();
+	}
+
+	/// Starts a Study lesson for `topic_id` via `Frame::start_topics_lesson`.
+	pub(crate) fn study_topic(&mut self, topic_id: String, cx: &mut Context<Self>) {
+		let scope = self.scope.clone();
+		let _ = self.frame.update(cx, |frame, cx| frame.start_topics_lesson(scope, vec![topic_id], cx));
+	}
+
+	/// Starts a Study lesson focused on one fact via `Frame::start_fact_lesson`.
+	pub(crate) fn study_fact(&mut self, fact_id: String, name: String, statement: String, cx: &mut Context<Self>) {
+		let scope = self.scope.clone();
+		let _ = self.frame.update(cx, |frame, cx| frame.start_fact_lesson(scope, (fact_id, name, statement), cx));
+	}
+
+	/// Opens a fact's originating lesson in-app, or opens/reveals its source file on disk.
+	pub(crate) fn open_fact_source(&mut self, born: String, file_path: Option<String>, is_lesson: bool, cx: &mut Context<Self>) {
+		self.source_error = None;
+		if is_lesson {
+			let _ = self.frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(SharedString::from(born)), cx));
+			return;
+		}
+		let Some(path_str) = file_path else { return };
+		let Some(app) = self.app.clone() else { return };
+		let scope = self.scope.clone();
+		let scope_owned = scope.as_ref().map(|s| s.to_string());
+		self._source = bridge::read(
+			cx,
+			"open-fact-source",
+			move || {
+				let (resolved, opens) = resolve_fact_file(&app, scope_owned.as_deref(), &born, &path_str)?;
+				show_file_on_disk(&resolved, opens)
+			},
+			move |page, result, cx| {
+				if page.scope != scope {
+					return;
+				}
+				match result {
+					Ok(Ok(())) => page.source_error = None,
+					Ok(Err(why)) | Err(why) => page.source_error = Some(why.into()),
+				}
+				cx.notify();
+			},
+		);
+	}
+
+	/// Opens the `"Delete fact?"` confirmation dialog for `nodes` (`(id, name)` pairs).
+	pub(crate) fn ask_delete_nodes(&mut self, nodes: Vec<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+		if nodes.is_empty() {
+			return;
+		}
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		let open = dialog::Open::new(back_to, window, cx);
+		self.delete_modal = Some(DeleteNodesModal { open: Some(open), nodes, busy: false, error: None });
+		cx.notify();
+	}
+
+	/// Opens the delete confirmation dialog for all facts currently selected in All-facts.
+	pub(crate) fn ask_delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(data) = self.data.ready() else { return };
+		let nodes: Vec<(String, String)> = data
+			.facts
+			.iter()
+			.filter(|f| self.chain_selection.contains(f.id.as_ref()))
+			.map(|f| (f.id.to_string(), f.name.to_string()))
+			.collect();
+		self.ask_delete_nodes(nodes, window, cx);
+	}
+
+	/// Closes the delete confirmation dialog (unless a delete save is in flight).
+	pub(crate) fn cancel_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.delete_modal
+			&& !modal.busy
+		{
+			if let Some(open) = &mut modal.open {
+				open.close(window, cx);
+			}
+			cx.notify();
+		}
+	}
+
+	/// Confirms deleting the nodes listed in `delete_modal` via `gs_services::graph::graph::delete_graph_node`.
+	pub(crate) fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.delete_modal else { return };
+		if modal.busy {
+			return;
+		}
+		let ids: Vec<String> = modal.nodes.iter().map(|(id, _)| id.clone()).collect();
+		let Some(app) = self.app.clone() else {
+			// Fixed test fixture: apply deletion in memory so layout tests verify the full flow.
+			if let Some(data) = self.data.ready().cloned() {
+				let dead: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+				let mut next = data;
+				next.facts.retain(|f| !dead.contains(f.id.as_ref()));
+				for t in &mut next.topics {
+					t.members.retain(|m| !dead.contains(m.as_ref()));
+				}
+				next.topics.retain(|t| !t.members.is_empty());
+				if let Some(snap) = &mut next.snapshot {
+					snap.propositions.retain(|p| !dead.contains(p.id.as_ref()));
+					snap.chains.retain(|c| !dead.contains(c.conclusion.as_ref()) && !c.premises.iter().any(|p| dead.contains(p.as_ref())));
+				}
+				self.apply_data(next, cx);
+			}
+			if let Some(modal) = &mut self.delete_modal
+				&& let Some(open) = &mut modal.open
+			{
+				open.close(window, cx);
+			}
+			cx.notify();
+			return;
+		};
+		modal.busy = true;
+		modal.error = None;
+		cx.notify();
+
+		let scope = self.scope.clone();
+		let scope_owned = scope.as_ref().map(|s| s.to_string());
+		let window_handle = window.window_handle();
+		self._delete = bridge::read(
+			cx,
+			"delete-graph-nodes",
+			move || delete_graph_nodes(&app, scope_owned.as_deref(), &ids),
+			move |page, result, cx| {
+				if page.scope != scope {
+					return;
+				}
+				page.finish_delete(result, window_handle, cx);
+			},
+		);
+	}
+
+	fn finish_delete(&mut self, result: Result<crate::records::graph::DeleteNodesOutcome, String>, window_handle: AnyWindowHandle, cx: &mut Context<Self>) {
+		match result {
+			Ok(outcome) => {
+				for id in &outcome.deleted {
+					self.chain_selection.remove(id);
+					if self.selected_fact.as_deref() == Some(id.as_str()) {
+						self.selected_fact = None;
+					}
+				}
+				if !outcome.deleted.is_empty() {
+					self.reload(cx);
+				}
+				self.settle_delete_modal(outcome.error, window_handle, cx);
+			}
+			Err(why) => self.settle_delete_modal(Some(why), window_handle, cx),
+		}
+		cx.notify();
+	}
+
+	fn settle_delete_modal(&mut self, error: Option<String>, window_handle: AnyWindowHandle, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.delete_modal else { return };
+		modal.busy = false;
+		if let Some(err) = error {
+			modal.error = Some(err.into());
+			return;
+		}
+		let page_entity = cx.entity();
+		cx.defer(move |cx| {
+			let _ = window_handle.update(cx, |_, window, cx| {
+				page_entity.update(cx, |p, cx| p.cancel_delete(window, cx));
+			});
+		});
+	}
+
+	/// Opens the native file picker to import notes files into the No-space graph.
+	pub(crate) fn pick_import_notes(&mut self, cx: &mut Context<Self>) {
+		if self.importing || self.scope.is_some() {
+			return;
+		}
+		let page = cx.entity();
+		let options = PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add notes files".into()) };
+		let on_pick = Rc::new(move |paths: Vec<PathBuf>, cx: &mut gpui_kit::App| {
+			page.update(cx, |p, cx| p.import_notes_paths(paths, cx));
+		});
+		self._import = files_in::pick_paths(options, on_pick, cx);
+	}
+
+	/// Runs notes import on `paths` for the No-space graph.
+	pub(crate) fn import_notes_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		if paths.is_empty() || self.importing || self.scope.is_some() {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		self.importing = true;
+		self.import_errors.clear();
+		cx.notify();
+		let scope = self.scope.clone();
+		self._import = bridge::run(
+			cx,
+			"import-notes",
+			async move { import_notes_files(app, paths).await },
+			move |page, result, cx| {
+				if page.scope != scope {
+					return;
+				}
+				page.importing = false;
+				match result {
+					Ok(outcomes) => {
+						page.import_errors = outcomes
+							.into_iter()
+							.filter_map(|r| r.error.map(|e| SharedString::from(format!("{}: {e}", r.file_name))))
+							.collect();
+						page.reload(cx);
+					}
+					Err(why) => {
+						page.import_errors = vec![SharedString::from(why)];
+					}
+				}
+				cx.notify();
+			},
+		);
+	}
+}

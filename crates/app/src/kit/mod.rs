@@ -25,6 +25,7 @@ pub(crate) mod files_tab;
 pub(crate) mod focus;
 pub(crate) mod fold;
 pub(crate) mod follow_slip;
+pub(crate) mod graph;
 pub(crate) mod home_continue;
 pub(crate) mod home_gap;
 pub(crate) mod home_overdue;

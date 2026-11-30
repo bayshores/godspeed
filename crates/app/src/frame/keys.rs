@@ -1,17 +1,16 @@
 //! The keys of the app's one list (`keymap`) as the frame answers them, today's way: Open Settings,
 //! Go to Graph and Study go where they go in today's app, Back and Forward walk the places
-//! visited, and `?` opens the shortcuts list. A key whose action is not built yet says so at the
-//! window's top; one that belongs to a lesson or to the Graph does that only there, as today's key
-//! does nothing where its page is not open. Esc closes one thing per press, the top one: a dialog,
-//! then a menu or a pop-up (each closes itself), then it leaves a field, then the page's own.
+//! visited, and `?` opens the shortcuts list. A key that belongs to a lesson or to the Graph does
+//! that only there, as today's key does nothing where its page is not open. Esc closes one thing
+//! per press, the top one: a dialog, then a menu or a pop-up (each closes itself), then it leaves
+//! a field, then the page's own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, SharedString, Task, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleThinking};
-use crate::kit::not_built::{SAID_FOR, Said};
 use crate::kit::shortcuts;
 use crate::pages::progress::ProgressPage;
 use crate::pages::{Place, SpacePage};
@@ -39,7 +38,7 @@ impl Frame {
 					let input = frame.files.read(cx).find_input.clone();
 					input.update(cx, |input, cx| input.focus(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
-					frame.say("find", cx);
+					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
@@ -82,25 +81,6 @@ impl Frame {
 		matches!(self.place.shown(), Place::SavedLesson(_))
 	}
 
-	/// Says for a moment that the action `id` is not built yet.
-	fn say(&mut self, id: &str, cx: &mut Context<Self>) {
-		let Some(action) = keymap::action(id) else { return };
-		self.said = Some(Said::new(action.label, cx));
-		self._said = cx.spawn(async move |frame, cx| {
-			cx.background_executor().timer(SAID_FOR).await;
-			// The frame is gone only once its window has closed, and then nothing is left to draw.
-			frame
-				.update(cx, |frame, cx| {
-					if let Some(said) = &mut frame.said {
-						said.leave(cx);
-					}
-					cx.notify();
-				})
-				.unwrap_or_default();
-		});
-		cx.notify();
-	}
-
 	/// The shortcuts list, from `?` or the app menu. A second `?` while it is open leaves it open.
 	pub(crate) fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.shortcuts.as_ref().is_some_and(|open| !open.closing()) {
@@ -129,15 +109,6 @@ impl Frame {
 			});
 		};
 		Some(dialog::draw(open, card, close, window, cx))
-	}
-
-	/// The said tip while it shows, dropped once its leave has ended.
-	pub(super) fn said_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		if self.said.as_ref().is_some_and(|said| said.gone(window, cx)) {
-			self.said = None;
-			self._said = Task::ready(());
-		}
-		Some(self.said.as_ref()?.draw(window, cx))
 	}
 
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
@@ -173,6 +144,12 @@ impl Frame {
 		}
 		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
 			self.cheat_sheet.update(cx, |sheet, cx| sheet.close_approval_steer(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
+			&& self.graph.update(cx, |graph, cx| graph.escape(window, cx))
+		{
+			window.focus(&self.focus, cx);
 			return;
 		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {

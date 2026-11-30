@@ -17,6 +17,7 @@ use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
+use crate::pages::graph::GraphModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -118,41 +119,13 @@ impl Frame {
 				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, folds, cx));
 				container_query(move |size, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
 			}
-			Place::Space { id, page: SpacePage::Files } => {
-				let color_index = feed.data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| &s.id == id)).map_or(0, |s| s.color_index);
-				let teacher = feed.data().teacher_name();
-				let split_width = self.view_state.state().pane_width(SPLIT_WIDTH_KEY, 240., 520.);
-				let split_key = split_width.map(|w| w.round() as i32);
-				let (frame_ref, page_ref, space_id) = (frame.clone(), self.files.clone(), id.clone());
-				let model = self.models.files.of((changes.feed, changes.files, now, Some(id.clone()), split_key), || FilesModel {
-					frame: frame_ref,
-					page: page_ref,
-					space_id: Some(space_id),
-					color_index,
-					teacher,
-					now_ms: now,
-					split_width,
-				});
-				let space = ElementId::Name(format!("space-files:{id}").into());
-				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::files(&model, Room::of(size), window, cx))).into_any_element()
-			}
-			Place::NoSpace(SpacePage::Files) => {
-				let teacher = feed.data().teacher_name();
-				let (frame_ref, page_ref) = (frame.clone(), self.files.clone());
-				let model = self.models.files.of((changes.feed, changes.files, now, None, None), || FilesModel {
-					frame: frame_ref,
-					page: page_ref,
-					space_id: None,
-					color_index: 0,
-					teacher,
-					now_ms: now,
-					split_width: None,
-				});
-				container_query(move |size, window, cx| quiet::files(&model, Room::of(size), window, cx)).into_any_element()
-			}
+			Place::Space { id, page: SpacePage::Files } => self.files_page(Some(id), frame, cx),
+			Place::NoSpace(SpacePage::Files) => self.files_page(None, frame, cx),
 			Place::Space { id, page: SpacePage::Deadlines } => self.deadlines_page(Some(id), frame, cx),
 			Place::NoSpace(SpacePage::Deadlines) => self.deadlines_page(None, frame, cx),
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
+			Place::Space { id, page: SpacePage::Graph } => self.graph_page(Some(id), frame, cx),
+			Place::NoSpace(SpacePage::Graph) => self.graph_page(None, frame, cx),
 			Place::CheatSheet(deadline_id) => {
 				let sheet = self.cheat_sheet.clone();
 				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
@@ -161,6 +134,37 @@ impl Frame {
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
+	}
+
+	fn files_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let color_index = id.and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id)).map_or(0, |s| s.color_index);
+		let teacher = feed.data().teacher_name();
+		let split_width = id.and_then(|_| self.view_state.state().pane_width(SPLIT_WIDTH_KEY, 240., 520.));
+		let split_key = split_width.map(|w| w.round() as i32);
+		let (frame_ref, page_ref, space_id) = (frame.clone(), self.files.clone(), id.cloned());
+		let model = self.models.files.of((changes.feed, changes.files, now, space_id.clone(), split_key), || FilesModel {
+			frame: frame_ref,
+			page: page_ref,
+			space_id,
+			color_index,
+			teacher,
+			now_ms: now,
+			split_width,
+		});
+		if let Some(id) = id {
+			let ns = ElementId::Name(format!("space-files:{id}").into());
+			container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::files(&model, Room::of(size), window, cx))).into_any_element()
+		} else {
+			container_query(move |size, window, cx| quiet::files(&model, Room::of(size), window, cx)).into_any_element()
+		}
+	}
+
+	fn graph_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		let (feed, changes) = (self.feed.read(cx), self.changes);
+		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
+		let model = self.models.graph.of((changes.feed, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
+		container_query(move |size, window, cx| quiet::graph(&model, Room::of(size), window, cx)).into_any_element()
 	}
 
 	fn deadlines_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
@@ -230,6 +234,7 @@ pub(super) struct Changes {
 	pub(super) deadlines: u64,
 	pub(super) deadline_detail: u64,
 	pub(super) cheat_sheet: u64,
+	pub(super) graph: u64,
 }
 
 type HomeKey = (u64, u64, i64, Option<SharedString>, (u64, u64));
@@ -239,6 +244,7 @@ type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
 type DeadlinesKey = (u64, u64, i64, Option<SharedString>);
 type DeadlineDetailKey = (u64, u64, i64, SharedString);
 type CheatSheetKey = (u64, u64, SharedString);
+type GraphKey = (u64, u64, Option<SharedString>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -253,6 +259,7 @@ pub(super) struct Models {
 	deadlines: Kept<DeadlinesKey, DeadlinesModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
+	graph: Kept<GraphKey, GraphModel>,
 }
 
 impl Models {

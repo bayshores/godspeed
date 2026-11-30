@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_fields, screens_files, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_fields, screens_files, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -86,6 +86,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
+	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),
 	("home-live:all", screens_home_live::home_live_screens_pass_layout_at_all_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
@@ -132,14 +133,34 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 			SpacePage::Progress => (4, progress_screens()),
 			SpacePage::Files => (5, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),
 			SpacePage::Deadlines => (6, vec![Screen { name: "space-deadlines", place: sp(SpacePage::Deadlines), data: with_data, prepare: screens_deadlines::prepare_space_deadlines, animating: false, lesson: false }]),
-			SpacePage::Graph => (7, one("space-graph", sp(SpacePage::Graph))),
+			SpacePage::Graph => (
+				7,
+				vec![Screen {
+					name: "space-graph",
+					place: sp(SpacePage::Graph),
+					data: with_data,
+					prepare: screens_graph::prepare_space_graph,
+					animating: false,
+					lesson: false,
+				}],
+			),
 		},
 		Place::Plugin { .. } => (8, one("plugin", Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() })),
 		Place::NoSpace(page) => match page {
 			SpacePage::Progress => (9, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
 			SpacePage::Files => (10, one("no-space-files", Place::NoSpace(SpacePage::Files))),
 			SpacePage::Deadlines => (11, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
-			SpacePage::Graph => (12, one("no-space-graph", Place::NoSpace(SpacePage::Graph))),
+			SpacePage::Graph => (
+				12,
+				vec![Screen {
+					name: "no-space-graph",
+					place: Place::NoSpace(SpacePage::Graph),
+					data: with_data,
+					prepare: screens_graph::prepare_no_space_graph,
+					animating: false,
+					lesson: false,
+				}],
+			),
 		},
 		Place::Deadline(_) => (13, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
 		Place::CheatSheet(_) => (

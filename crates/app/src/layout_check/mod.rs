@@ -25,6 +25,7 @@ mod screens_cheat_sheet;
 mod screens_deadlines;
 mod screens_fields;
 mod screens_files;
+mod screens_graph;
 mod screens_home_live;
 mod screens_lesson_layout;
 mod screens_lesson_panels;
