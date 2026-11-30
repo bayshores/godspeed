@@ -83,7 +83,7 @@ fn row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&ActivityR
 			.gap(px(8.))
 			.child(Words::new(format!("{teacher} replied"), Role::Ui, tokens.text.one).named("activity", &thing))
 			.child(div().flex_1())
-			.child(keys::plain("activity", "read", "Read", cx).on_click(go_to(frame, Place::Ask, window)))
+			.child(keys::plain("activity", "read", "Read", cx).on_click(go_to(frame, Place::Ask(None), window)))
 			.into_any_element(),
 	};
 	div().w_full().opacity(shown).child(line).into_any_element()

@@ -15,6 +15,7 @@ use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
+use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::records::Read;
 use crate::route;
@@ -95,6 +96,10 @@ impl Frame {
 			Place::Study => {
 				let active = self.default_study_space(cx);
 				self.study.update(cx, |study, cx| study.open(active, cx));
+			}
+			Place::Ask(chat_id) => {
+				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
+				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();

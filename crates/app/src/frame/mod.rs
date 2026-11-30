@@ -38,6 +38,7 @@ use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::ask::AskPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
@@ -108,10 +109,11 @@ pub(crate) struct Frame {
 	progress: Entity<ProgressPage>,
 	study: Entity<StudyPage>,
 	lesson: Entity<LessonPage>,
+	ask_page: Entity<AskPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 4],
+	_pages: [Subscription; 5],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -188,7 +190,8 @@ impl Frame {
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
 		let study = cx.new(|cx| StudyPage::new(this.clone(), app.clone(), window, cx));
-		let lesson = cx.new(|cx| LessonPage::new(this, feed.clone(), app.clone(), window, cx));
+		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
+		let ask_page = cx.new(|cx| AskPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
@@ -198,6 +201,10 @@ impl Frame {
 			}),
 			cx.observe(&lesson, |frame, _, cx| {
 				frame.changes.lesson += 1;
+				cx.notify();
+			}),
+			cx.observe(&ask_page, |frame, _, cx| {
+				frame.changes.ask += 1;
 				cx.notify();
 			}),
 		];
@@ -234,6 +241,7 @@ impl Frame {
 			progress,
 			study,
 			lesson,
+			ask_page,
 			bar,
 			_feed,
 			_pages,
@@ -331,6 +339,11 @@ impl Frame {
 
 	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn ask_page(&self) -> &Entity<AskPage> {
+		&self.ask_page
 	}
 
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
@@ -440,7 +453,7 @@ impl Render for Frame {
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
-		let lesson_modal = lesson_dialog(&frame, &self.lesson, &spaces, &teacher, window, cx);
+		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();

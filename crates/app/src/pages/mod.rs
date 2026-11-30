@@ -1,9 +1,12 @@
 //! Page state, with no look in it.
 
 pub(crate) mod activity;
+pub(crate) mod ask;
+mod ask_stream;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
+mod lesson_actions;
 mod lesson_approvals;
 mod lesson_drafts;
 mod lesson_find;
@@ -24,8 +27,8 @@ pub(crate) enum Place {
 	Home,
 	/// The dedicated Study start page (`/new`).
 	Study,
-	/// The teacher's chats, where a question is typed.
-	Ask,
+	/// The teacher's chats, where a question is typed (`None` for a new chat, `Some(id)` for a saved one).
+	Ask(Option<SharedString>),
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
@@ -52,7 +55,7 @@ impl Place {
 		let name = match self {
 			Place::Home => "Home",
 			Place::Study => "Study",
-			Place::Ask => "Ask",
+			Place::Ask(_) => "Ask",
 			Place::Settings => "Settings",
 			Place::Space { page, .. } | Place::NoSpace(page) => page.name(),
 			Place::Plugin { plugin, .. } => return plugin.clone(),

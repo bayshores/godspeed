@@ -19,7 +19,7 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
 		(vec![ctl("nav", "study")], Place::Study),
-		(vec![ctl("nav", "ask")], Place::Ask),
+		(vec![ctl("nav", "ask")], Place::Ask(None)),
 		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::SavedLesson("chat_new".into())),
 		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
 		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
@@ -108,7 +108,7 @@ fn back_and_forward_keys_walk_the_places_visited() {
 	// A space closed since its page was visited.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space("spc_closed"), cx)));
 	click_and_settle(&mut cx, window, ctl("nav", "ask"));
-	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", Place::Ask)] {
+	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", Place::Ask(None))] {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");

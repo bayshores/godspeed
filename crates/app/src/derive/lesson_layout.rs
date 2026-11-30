@@ -1,7 +1,6 @@
 //! Pure layout and projection models for the lesson page, matching `docs/architecture/05.2-the-lesson-page.md`:
 //! - `turn_place`: where Your turn stands (`Left` 58% split, `Pinned`, `Beside`, `Tight`, `Alone`, `Under`)
 //! - `problem_folded` & `fold_room`: pinned problem folding on single-column rooms
-//! - `resting_top` & `whole_line_top`: scroll rest positioning without cutting lines
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
 //! - `themed_figure` & `figure_size`: recoloring teacher-drawn SVG figures into Quiet's palette
@@ -21,10 +20,6 @@ pub(crate) const KEEP_ROOM: f32 = 520.0;
 pub(crate) const LEFT_SHARE: f32 = 0.58;
 /// Three lines of a problem's text: the minimum height a folded pinned problem keeps.
 pub(crate) const FOLD_MIN: f32 = 96.0;
-/// A part this far down Your turn (in windows) rests from its own start rather than the sheet's.
-pub(crate) const PART_DEPTH: f32 = 0.6;
-/// A line cut this far below its top snaps whole; deeper cuts are left alone.
-pub(crate) const SNAP_REACH: f32 = 48.0;
 
 /// Where the turn's task stands on the lesson page (`turn-place.ts`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,66 +84,6 @@ pub(crate) fn problem_folded(sent: bool, whole: Option<bool>) -> bool {
 /// subtracting `rest` (pin chrome, padding, writing row), clamped to at least `FOLD_MIN`.
 pub(crate) fn fold_room(room: f32, rest: f32) -> f32 {
 	((room - rest) / 2.0).floor().max(FOLD_MIN)
-}
-
-/// Vertical padding above what the page rests on and below its last sheet.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Pads {
-	pub(crate) top: f32,
-}
-
-/// The turn's sheet box measured from the page's top (`lesson-scroll-model.ts`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SheetBox {
-	pub(crate) top: f32,
-	pub(crate) beside: bool,
-}
-
-/// One rendered line box measured from the page's top.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LineBox {
-	pub(crate) top: f32,
-	pub(crate) bottom: f32,
-}
-
-/// Inputs for `resting_top`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RestPage {
-	pub(crate) view: f32,
-	pub(crate) pads: Pads,
-	pub(crate) sheet: Option<SheetBox>,
-	pub(crate) part: Option<f32>,
-	pub(crate) reply: Option<f32>,
-}
-
-/// Where the lesson page rests as a scroll offset (`lesson-scroll-model.ts`).
-pub(crate) fn resting_top(end: f32, page: RestPage) -> f32 {
-	let Some(sheet) = page.sheet else {
-		return match page.reply {
-			None => end,
-			Some(reply) => (reply - page.pads.top).min(end).max(0.0),
-		};
-	};
-	if sheet.beside {
-		return end;
-	}
-	let deep_part = page.part.filter(|part| *part > page.view * PART_DEPTH);
-	let start = page.reply.unwrap_or(match deep_part {
-		None => sheet.top,
-		Some(part) => sheet.top + part,
-	});
-	(start - page.pads.top).min(end).max(0.0)
-}
-
-/// Moves `rest` up just enough that the viewport's top edge does not cut a line through its letters.
-pub(crate) fn whole_line_top(rest: f32, lines: &[LineBox]) -> f32 {
-	let mut snapped: Option<f32> = None;
-	for line in lines {
-		if line.top < rest && line.bottom > rest && rest - line.top <= SNAP_REACH {
-			snapped = Some(snapped.map_or(line.top, |best| best.min(line.top)));
-		}
-	}
-	snapped.map_or(rest, |top| top.max(0.0))
 }
 
 /// Whether a sheet's hanging label counts a plan step or a problem.
@@ -393,25 +328,6 @@ mod tests {
 		assert_eq!(fold_room(700., 200.), 250.);
 		assert_eq!(fold_room(240., 200.), FOLD_MIN);
 		assert_eq!(fold_room(100., 200.), FOLD_MIN);
-	}
-
-	#[test]
-	fn resting_top_and_whole_line_top_match_lesson_scroll_model() {
-		let pads = Pads { top: 24. };
-		// No sheet in page: end by default, or start of a long reply.
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: None, part: None, reply: None }), 1200.);
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: None, part: None, reply: Some(400.) }), 376.);
-		// Sheet beside text: always rests at end.
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: Some(SheetBox { top: 500., beside: true }), part: None, reply: None }), 1200.);
-		// Sheet under text: rests on sheet top, or deep part (> 60% of view), or reply start.
-		let under = Some(SheetBox { top: 500., beside: false });
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: under, part: Some(100.), reply: None }), 476.);
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: under, part: Some(420.), reply: None }), 896.);
-		assert_eq!(resting_top(1200., RestPage { view: 600., pads, sheet: under, part: Some(420.), reply: Some(300.) }), 276.);
-		// Whole line snapping: snaps lines cut within SNAP_REACH (48), leaves deeper cuts alone.
-		let lines = [LineBox { top: 80., bottom: 112. }, LineBox { top: 200., bottom: 280. }];
-		assert_eq!(whole_line_top(100., &lines), 80.);
-		assert_eq!(whole_line_top(260., &lines), 260.);
 	}
 
 	#[test]

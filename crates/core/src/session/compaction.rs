@@ -53,6 +53,33 @@ pub fn effective_threshold_tokens(setting_tokens: Option<f64>, context_window_to
 	}
 }
 
+/// Latest completed conversation measurement from persisted messages, matching
+/// `measuredContextTokens` in `src/shared/core/context-usage.ts`. A compaction marker invalidates
+/// every earlier reading, and `totalTokens` is deliberately not used.
+pub fn measured_context_tokens(messages: &[Json]) -> Option<f64> {
+	for message in messages.iter().rev() {
+		if is_custom(message, "compaction") {
+			return None;
+		}
+		if !Role::Assistant.is(message) {
+			continue;
+		}
+		if !matches!(message["stopReason"].as_str(), Some("stop" | "length" | "toolUse")) {
+			continue;
+		}
+		let Some(usage) = message["usage"].as_obj() else { continue };
+		let buckets = ["input", "output", "cacheRead", "cacheWrite"].map(|key| usage.get(key).and_then(Json::as_f64));
+		if buckets.iter().any(|value| !value.is_some_and(|v| v.is_finite() && v >= 0.0)) {
+			continue;
+		}
+		let tokens: f64 = buckets.into_iter().flatten().sum();
+		if tokens > 0.0 {
+			return Some(tokens);
+		}
+	}
+	None
+}
+
 fn len_of(v: &Json) -> f64 {
 	match v {
 		Json::Str(s) => text::len16(s) as f64,
@@ -475,6 +502,18 @@ mod tests {
 		assert!(teach.contains("## The plan dependency tree\nReproduce the session's current plan tree verbatim from the structure below \u{2014} do not drop nodes, edges, or statuses.\n\n- plan\n\n## The current moment"));
 		assert!(teach.ends_with("TRANSCRIPT TO SUMMARIZE:\n\nSPAN"));
 		assert!(build_compaction_prompt("S", None).contains("No plan tree exists in this session (nothing was persisted)."));
+	}
+
+	#[test]
+	fn measured_context_tokens_reads_last_completed_turn_after_compaction() {
+		let turn = |reason: &str, input: u64, output: u64, cache_read: u64, cache_write: u64| {
+			json!({ "role": "assistant", "stopReason": reason, "usage": { "input": input, "output": output, "cacheRead": cache_read, "cacheWrite": cache_write } })
+		};
+		let messages = [turn("stop", 100, 20, 30, 10), turn("aborted", 999, 0, 0, 0), turn("toolUse", 500, 40, 60, 0)];
+		assert_eq!(measured_context_tokens(&messages), Some(600.0));
+		let compacted = [turn("stop", 100, 20, 30, 10), new_compaction_marker("summary", &json!({ "firstKeptMessageId": "m1", "tokensBefore": 160, "at": "now" }))];
+		assert_eq!(measured_context_tokens(&compacted), None, "a compaction marker invalidates earlier measurements");
+		assert_eq!(measured_context_tokens(&[turn("error", 50, 50, 0, 0)]), None);
 	}
 
 	/// Golden outputs from the published pi-coding-agent 1.4.0 findCutPoint and estimateTokens

@@ -11,8 +11,7 @@ use gs_core::messages::native_messages::{active_problem_of, dangling_question_of
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::derive_plan_statuses_lh;
-use gs_core::session::plan_step_bar::step_bar;
-use gs_core::session::question_core::{coerce_correct_answer, parse_options_if_string};
+use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::{Json, parse};
@@ -22,7 +21,7 @@ use gs_services::turns::turn_work::lesson_work;
 
 pub(crate) use super::lesson_approvals::ApprovalItem;
 use super::lesson_approvals::parse_approval;
-use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
+use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question, choice_options_descriptions_and_right};
 use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
 use crate::derive::lesson::Verdict;
 
@@ -51,11 +50,7 @@ pub(crate) struct ChoiceOption {
 /// The form a question takes in Your turn.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum QuestionKind {
-	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
-	Choice { choices: Vec<ChoiceOption>, right: Vec<usize> },
 	MultiChoice(Box<ChoiceSpec>),
-	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
-	Typed { correct_answer: Option<SharedString>, kind_name: &'static str },
 	Written(Box<WrittenSpec>),
 	Code(Box<CodeSpec>),
 }
@@ -212,7 +207,7 @@ pub(crate) fn read_work(app: &Arc<gs_services::App>, chat_id: &str) -> LiveWork 
 /// Parses `lesson_work`'s JSON payload into typed live work.
 pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 	let live = raw["live"].truthy();
-	let cause = raw["cause"].as_str().and_then(parse_cause);
+	let cause = raw["cause"].as_str().and_then(TurnCause::parse);
 	let steps = raw["steps"]
 		.items()
 		.iter()
@@ -221,22 +216,6 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 		.collect();
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
 	LiveWork { live, cause, steps, approvals }
-}
-
-fn parse_cause(raw: &str) -> Option<TurnCause> {
-	match raw {
-		"first" => Some(TurnCause::First),
-		"answer" => Some(TurnCause::Answer),
-		"message" => Some(TurnCause::Message),
-		"hint" => Some(TurnCause::Hint),
-		"simpler" => Some(TurnCause::Simpler),
-		"next" => Some(TurnCause::Next),
-		"open-problem" => Some(TurnCause::OpenProblem),
-		"retry" => Some(TurnCause::Retry),
-		"job" => Some(TurnCause::Job),
-		"talk" => Some(TurnCause::Talk),
-		_ => None,
-	}
 }
 
 /// Projects a raw chat record JSON from `gs_store` into the lesson page's typed view.
@@ -269,52 +248,17 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&s
 	let openers = shown_openers(messages);
 	let opener_nodes: HashMap<String, String> = openers.iter().filter_map(|(id, o)| o["quiz"]["nodeId"].as_str().map(|n| (id.clone(), n.to_owned()))).collect();
 	let statuses = derive_plan_statuses_lh(tree, messages, &opener_nodes);
-	let steps = ordered_nodes(tree);
-	let current = statuses.current.as_deref().and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
-	LessonPlan { steps, done: bar.done, current }
-}
-
-/// Plan nodes in prerequisite order matching `plan_step_bar`, using each node's title or id.
-fn ordered_nodes(tree: &Json) -> Vec<PlanStep> {
 	let nodes = tree["nodes"].items();
-	let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n["id"].str_or_empty(), i)).collect();
-	let mut indegree: HashMap<&str, usize> = nodes.iter().map(|n| (n["id"].str_or_empty(), 0)).collect();
-	let mut next: HashMap<&str, Vec<&str>> = HashMap::new();
-	for edge in tree["edges"].items() {
-		let (Some(from), Some(to)) = (edge["from"].as_str(), edge["to"].as_str()) else { continue };
-		if index.contains_key(from) && index.contains_key(to) {
-			*indegree.entry(to).or_insert(0) += 1;
-			next.entry(from).or_default().push(to);
-		}
-	}
-	let mut ready: Vec<&str> = nodes.iter().map(|n| n["id"].str_or_empty()).filter(|id| indegree[id] == 0).collect();
-	let mut order: Vec<&str> = Vec::new();
-	while !ready.is_empty() {
-		ready.sort_by_key(|id| index[id]);
-		let id = ready.remove(0);
-		order.push(id);
-		for &to in next.get(id).into_iter().flatten() {
-			let deg = indegree.entry(to).or_insert(0);
-			*deg = deg.wrapping_sub(1);
-			if *deg == 0 {
-				ready.push(to);
-			}
-		}
-	}
-	for node in nodes {
-		let id = node["id"].str_or_empty();
-		if !order.contains(&id) {
-			order.push(id);
-		}
-	}
-	order
+	let steps: Vec<PlanStep> = ordered_plan_ids(tree)
 		.into_iter()
 		.filter_map(|id| {
 			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
 			let title = node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id);
 			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()) })
 		})
-		.collect()
+		.collect();
+	let current = statuses.current.as_deref().and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
+	LessonPlan { steps, done: bar.done, current }
 }
 
 fn parse_stop(stop: &Json) -> Option<LessonStop> {
@@ -377,7 +321,8 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	}
 	let question = SharedString::from(args["question"].str_or_empty().to_owned());
 	let dont_know = details["dontKnow"].truthy();
-	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !parsed_options(args).is_empty());
+	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
+	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
 	let given_text = if dont_know {
 		None
 	} else if let Some(answers) = details["answers"].as_arr().filter(|a| !a.is_empty()) {
@@ -396,7 +341,6 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong })
 	};
 	let right_text = if is_choice {
-		let (choices, right) = choice_options_and_right(args);
 		let labels: Vec<&str> = right.into_iter().filter_map(|i| choices.get(i).map(|c| c.label.as_ref())).collect();
 		(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
 	} else {
@@ -407,42 +351,15 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 
 fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {
 	if let Some(dangling) = dangling_question_of(messages) {
-		return Some(question_from_args(&dangling.tool_call_id, None, &dangling.tool, &dangling.input));
+		return Some(build_pending_question(&dangling.tool_call_id, None, &dangling.tool, &dangling.input));
 	}
 	let openers = shown_openers(messages);
 	for (id, opener) in openers.iter() {
 		if opener.get("answer").is_none() {
-			return Some(question_from_args(id, Some(id), "quiz", &opener["quiz"]));
+			return Some(build_pending_question(id, Some(id), "quiz", &opener["quiz"]));
 		}
 	}
 	None
-}
-
-fn question_from_args(tool_call_id: &str, opener_call_id: Option<&str>, tool: &str, args: &Json) -> PendingQuestion {
-	build_pending_question(tool_call_id, opener_call_id, tool, args)
-}
-
-fn parsed_options(args: &Json) -> Vec<Json> {
-	parse_options_if_string(args.get("options")).and_then(|v| v.as_arr().cloned()).unwrap_or_default()
-}
-
-fn choice_options_and_right(args: &Json) -> (Vec<ChoiceOption>, Vec<usize>) {
-	let options = parsed_options(args);
-	let choices: Vec<ChoiceOption> = options
-		.iter()
-		.filter_map(|opt| {
-			let label = opt["label"].as_str()?.trim();
-			if label.is_empty() {
-				return None;
-			}
-			let value = opt["value"].as_str().map(str::trim).filter(|v| !v.is_empty()).unwrap_or(label);
-			Some(ChoiceOption { label: SharedString::from(label.to_owned()), value: SharedString::from(value.to_owned()) })
-		})
-		.collect();
-	let keys: Vec<String> = choices.iter().map(|c| c.value.to_string()).collect();
-	let coerced = coerce_correct_answer(&args["correctAnswer"], &keys);
-	let right = choices.iter().enumerate().filter(|(_, opt)| coerced.iter().any(|want| want == opt.value.as_ref() || want == opt.label.as_ref())).map(|(i, _)| i).collect();
-	(choices, right)
 }
 
 /// Parses one SSE line from `TurnHandle::subscribe` into a `StreamEvent`.

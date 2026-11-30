@@ -90,7 +90,7 @@ fn is_picked_space(place: &Place, id: &SharedString) -> bool {
 fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let home = place_row(parts, "home", "Home", IconName::House, Place::Home, window, cx);
 	let study = place_row(parts, "study", "Study", IconName::Pencil, Place::Study, window, cx);
-	let ask = place_row(parts, "ask", "Ask", IconName::MessageCircle, Place::Ask, window, cx);
+	let ask = place_row(parts, "ask", "Ask", IconName::MessageCircle, Place::Ask(None), window, cx);
 	// While no space exists, the row points at the step Home asks for, a tone brighter.
 	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
 	let add = nav_row("add-space", false, cx)
@@ -102,7 +102,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picked = match &parts.place {
 		Place::Home => Some(0),
 		Place::Study => Some(1),
-		Place::Ask => Some(2),
+		Place::Ask(_) => Some(2),
 		place => parts.spaces.iter().position(|space| is_picked_space(place, &space.id)).map(|at| ROWS_BEFORE_SPACES + at),
 	};
 	let tone = cx.look().tokens.surface.nav_selected;
@@ -110,7 +110,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 fn place_row(parts: &FrameParts, thing: &str, words: &'static str, icon: IconName, place: Place, window: &Window, cx: &App) -> Key {
-	let picked = parts.place == place;
+	let picked = parts.place == place || (matches!(place, Place::Ask(_)) && matches!(parts.place, Place::Ask(_)));
 	let color = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
 	nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(color)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
 }

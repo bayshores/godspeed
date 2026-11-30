@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
 use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson_fixture::{self, CHAT_ID, CHOICE_RIGHT, REPLY_STREAM, SPACE};
+use super::lesson_fixture::{self, CHAT_ID, REPLY_STREAM, SPACE, choice_right};
 use super::screens::{Prepare, Screen};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -179,7 +179,8 @@ fn answer(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) {
 /// Drives the opened lesson to `shows` and lets its moves settle.
 pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	let page = load_arrival(cx, frame);
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let right = choice_right();
+	let wrong = (right + 2) % 4;
 	match shows {
 		LessonShows::First => prepare_first(cx, window, &page),
 		LessonShows::Start => {
@@ -194,7 +195,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 		LessonShows::Picked => {
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
-					page.pick(CHOICE_RIGHT, cx);
+					page.pick(right, cx);
 					page.rate(3, cx);
 				});
 			});
@@ -207,7 +208,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			play_for(cx, window, 300);
 		}
 		LessonShows::Right => {
-			answer(cx, &page, CHOICE_RIGHT);
+			answer(cx, &page, right);
 			cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Right, Some(1), cx)));
 			play_for(cx, window, QUIET);
 		}

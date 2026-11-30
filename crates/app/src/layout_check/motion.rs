@@ -11,7 +11,7 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, CHOICE_RIGHT, REPLY_STREAM};
+use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
@@ -191,7 +191,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let lesson = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let wrong = (choice_right() + 2) % 4;
 	cx.update(|cx| {
 		lesson.update(cx, |page, cx| {
 			page.pick(wrong, cx);

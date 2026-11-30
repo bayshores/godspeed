@@ -67,23 +67,33 @@ fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
 	Ok(Arc::new(RenderImage::new([Frame::new(page)])))
 }
 
-/// Decoded page pieces kept by buffer pointer and ink colors so GPU textures are not rebuilt each frame.
+/// Decoded page pieces kept by `(content hash, byte length, ink colors)` so GPU textures are not
+/// rebuilt each frame and freed buffers cannot alias onto newer ones.
 #[derive(Default)]
-struct Pictures(Vec<(usize, Ink, Arc<RenderImage>)>);
+struct Pictures(Vec<(u64, usize, Ink, Arc<RenderImage>)>);
 
 impl Global for Pictures {}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+	let mut hasher = DefaultHasher::new();
+	bytes.hash(&mut hasher);
+	hasher.finish()
+}
 
 fn picture(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
 	let tokens = &cx.look().tokens;
 	let ink = (!printed).then(|| (rgb(tokens.text.one), rgb(tokens.surface.page)));
-	let key = bytes.as_ptr() as usize;
+	let (hash, len) = (hash_bytes(bytes), bytes.len());
 	let kept = cx.default_global::<Pictures>();
-	if let Some((_, _, picture)) = kept.0.iter().find(|(id, made, _)| *id == key && *made == ink) {
+	if let Some((_, _, _, picture)) = kept.0.iter().find(|(h, n, made, _)| *h == hash && *n == len && *made == ink) {
 		return Some(picture.clone());
 	}
 	match drawn(bytes, ink) {
 		Ok(picture) => {
-			kept.0.push((key, ink, picture.clone()));
+			if kept.0.len() >= 48 {
+				kept.0.remove(0);
+			}
+			kept.0.push((hash, len, ink, picture.clone()));
 			Some(picture)
 		}
 		Err(why) => {
@@ -280,5 +290,15 @@ mod tests {
 		let picture = drawn(&encoded, None).unwrap();
 		let size = picture.size(0);
 		assert_eq!((size.width.0, size.height.0), (12, 6));
+	}
+
+	#[test]
+	fn picture_hash_tracks_content_rather_than_buffer_address() {
+		let first = vec![1_u8, 2, 3, 4];
+		let same = vec![1_u8, 2, 3, 4];
+		let different = vec![1_u8, 2, 3, 5];
+		assert_ne!(first.as_ptr(), same.as_ptr());
+		assert_eq!(hash_bytes(&first), hash_bytes(&same));
+		assert_ne!(hash_bytes(&first), hash_bytes(&different));
 	}
 }

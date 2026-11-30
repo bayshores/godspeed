@@ -10,7 +10,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
 
 use crate::derive::lesson_dock::{lesson_size_label, pages_label, plan_cost_label};
-use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::dialog::{self, AskFirst, CANCEL, Card};
 use crate::kit::keys;
@@ -189,7 +188,7 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 
 /// Draws whichever lesson dialog (`SkipQuestion`, `DiscardProblem`, `MoveSpace`, `DeleteLesson`)
 /// is currently open or leaving, dropping it once its leave finishes.
-pub(crate) fn lesson_dialog(frame: &Entity<Frame>, lesson: &Entity<LessonPage>, spaces: &[Space], teacher: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teacher: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let gone = lesson.read(cx).panels.dialog.as_ref().is_some_and(|modal| modal.open.gone(window, cx));
 	if gone {
 		lesson.update(cx, |page, _| page.panels.dialog = None);
@@ -229,7 +228,6 @@ pub(crate) fn lesson_dialog(frame: &Entity<Frame>, lesson: &Entity<LessonPage>, 
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}
 		LessonDialogKind::MoveSpace { picked } => {
-			let _ = frame;
 			let mut options: Vec<(Option<SharedString>, ChoiceOption)> = spaces
 				.iter()
 				.map(|space| (Some(space.id.clone()), ChoiceOption { id: format!("move-{}", space.id).into(), label: space.name.clone() }))

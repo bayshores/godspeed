@@ -199,6 +199,7 @@ pub(crate) struct LessonPage {
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
 	pub(super) _load: Task<()>,
+	pub(super) _work: Task<()>,
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
 	_writing: Subscription,
@@ -261,6 +262,7 @@ impl LessonPage {
 			stream_chat: None,
 			_events: Task::ready(()),
 			_load: Task::ready(()),
+			_work: Task::ready(()),
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_writing,
@@ -341,6 +343,7 @@ impl LessonPage {
 	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) {
 		self._events = Task::ready(());
 		self._load = Task::ready(());
+		self._work = Task::ready(());
 		self._stream = Task::ready(());
 		self.stream_passage = None;
 		self.stream_chat = None;

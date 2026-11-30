@@ -7,6 +7,7 @@
 //! what it holds, with the reason). `test_support()` adds no layout node.
 
 pub(crate) mod activity;
+pub(crate) mod ask;
 pub(crate) mod choice;
 pub(crate) mod confidence;
 pub(crate) mod countdown;

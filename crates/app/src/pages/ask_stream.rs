@@ -1,0 +1,649 @@
+//! Live `gs_services` talk streaming, turn dispatch, chat creation, model persistence, approvals,
+//! and agent setup actions (`SetupFoot`) for `AskPage`.
+
+use std::sync::Arc;
+
+use gpui_kit::{Context, SharedString, Task};
+use gs_base::events::EventKind;
+use gs_base::ids;
+use gs_core::messages::attachments::ChatAttachment;
+use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::messages::native_messages::new_user_steer;
+use gs_core::session::turn_cause::TurnCause;
+use gs_services::app::agent_folder::set_folder_agent;
+use gs_services::app::agent_health::check_health;
+use gs_services::app::agent_login::{cancel_login, send_login_code, start_login};
+use gs_services::app::agent_update::start_update;
+use gs_services::jobs::steer_live_chat;
+use gs_services::talk::{create_talk_chat, set_talk_model};
+use gs_services::turns::chat_handler::handle_chat_input;
+use gs_services::turns::turn_liveness::is_turn_running;
+use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
+
+use super::ask::{AskPage, AskThreadItem};
+use crate::bridge;
+use crate::derive::talk::SKIP_LINE;
+use crate::reading::TeacherText;
+use crate::records::Read;
+use crate::records::ask::{AskDesk, TalkChatSummary, parse_folder_agent, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
+use crate::records::lesson::{StreamEvent, parse_sse_line};
+use crate::writing::attachments::DraftAttachment;
+
+impl AskPage {
+	/// Subscribes to talk chat, turn, work, and agent-health events for the lifetime of `AskPage`.
+	pub(super) fn watch_events(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let kinds: &'static [EventKind] = &[
+			EventKind::ChatsChanged,
+			EventKind::TurnStarted,
+			EventKind::TurnSettled,
+			EventKind::LessonWork,
+			EventKind::RecordChanged,
+			EventKind::AgentHealth,
+			EventKind::AgentUpdate,
+		];
+		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
+			let event_chat = event.payload["chatId"].as_str();
+			let matches_active = page.chat_id.as_ref().is_some_and(|id| event_chat.is_none() || event_chat == Some(id.as_ref()));
+			match event.kind {
+				EventKind::ChatsChanged => page.reload_chats(cx),
+				EventKind::AgentHealth | EventKind::AgentUpdate => page.reload_health_and_models(cx),
+				EventKind::TurnStarted => {
+					page.reload_chats(cx);
+					if matches_active && let Some(id) = page.chat_id.clone() {
+						page.failure = None;
+						page.running = true;
+						page.sync_writing_box(cx);
+						page.attach_live_stream(id.clone(), cx);
+						page.reload_work(id, cx);
+					}
+				}
+				EventKind::LessonWork => {
+					page.reload_chats(cx);
+					if matches_active && let Some(id) = page.chat_id.clone() {
+						page.reload_work(id, cx);
+					}
+				}
+				EventKind::TurnSettled => {
+					page.reload_chats(cx);
+					if matches_active && let Some(id) = page.chat_id.clone() {
+						page.close_stream(cx);
+						page.stream_chat = None;
+						page._stream = Task::ready(());
+						page.running = false;
+						page.sending = false;
+						page.sync_writing_box(cx);
+						page.reload_chat(id, cx);
+					}
+				}
+				EventKind::RecordChanged => {
+					if matches_active && let Some(id) = page.chat_id.clone() {
+						page.reload_chat(id, cx);
+					}
+				}
+				_ => {}
+			}
+		});
+	}
+
+	pub(super) fn reload_chats(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self._chats_load = bridge::read(
+			cx,
+			"ask-chats",
+			move || read_talk_chats(&app),
+			|page, result, cx| {
+				match result {
+					Ok(list) => page.chats = Read::Ready(list),
+					Err(why) => {
+						eprintln!("[ask] could not list talk chats: {why}");
+						page.chats = Read::Failed(why);
+					}
+				}
+				cx.notify();
+			},
+		);
+	}
+
+	pub(super) fn reload_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		self._chat_load = bridge::read(
+			cx,
+			"ask-chat",
+			move || read_talk_chat(&app, &id),
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				match result {
+					Ok(Ok(load)) => {
+						let running = load.running;
+						page.apply_load(load, cx);
+						if running {
+							page.attach_live_stream(chat_id, cx);
+						}
+					}
+					Ok(Err(why)) | Err(why) => {
+						eprintln!("[ask] could not read {chat_id}: {why}");
+						page.failure = Some(SharedString::from("Couldn't load this chat."));
+						cx.notify();
+					}
+				}
+			},
+		);
+	}
+
+	fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		let task = bridge::read(
+			cx,
+			"ask-work",
+			move || (read_ask_work(&app, &id), is_turn_running(&app, &id)),
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				if let Ok((desk, running)) = result {
+					page.sync_approvals(&desk);
+					page.desk = Some(desk);
+					page.running = running;
+					page.sync_writing_box(cx);
+					cx.notify();
+				}
+			},
+		);
+		task.detach();
+	}
+
+	pub(super) fn reload_health_and_models(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let app_health = app.clone();
+		let notes_task = bridge::read(
+			cx,
+			"ask-health",
+			move || {
+				let health = read_agent_health(&app_health);
+				let settings = app_health.stores.settings.read_settings().ok().flatten();
+				let has_notes = settings.as_ref().and_then(|s| s["vault"]["path"].as_str()).is_some_and(|p| !p.trim().is_empty());
+				(health, has_notes)
+			},
+			|page, result, cx| {
+				if let Ok((health, has_notes)) = result {
+					page.health = health;
+					page.notes_folder = has_notes;
+					cx.notify();
+				}
+			},
+		);
+		notes_task.detach();
+
+		self._models_load = bridge::run(
+			cx,
+			"ask-models",
+			async move { read_agent_models(&app).await },
+			|page, result, cx| {
+				if let Ok((_, models, saved)) = result {
+					page.models = models;
+					page.default_model = saved;
+					cx.notify();
+				}
+			},
+		);
+	}
+
+	/// Sends what is currently typed (and attached) in the Ask writing box.
+	pub(crate) fn submit_box(&mut self, cx: &mut Context<Self>) {
+		if !self.health.askable || self.sending {
+			return;
+		}
+		let text = self.writing.read(cx).text(cx).trim().to_owned();
+		if self.running && self.chat_id.is_some() {
+			// Mid-turn steers carry text only; keep any waiting files untouched instead of sending a new turn.
+			if text.is_empty() || self.writing.read(cx).has_files() {
+				return;
+			}
+			self.writing.update(cx, |box_, cx| box_.set_text(String::new(), cx));
+			self.persist_draft(cx);
+			self.send_steer(SharedString::from(text), cx);
+			return;
+		}
+		let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+		if text.is_empty() && drafts.is_empty() {
+			return;
+		}
+		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		self.persist_draft(cx);
+		self.send_message(text, drafts, cx);
+	}
+
+	/// Sends a canned line (a starter chip, an idea row, or `Skip, start the lesson`).
+	pub(crate) fn send_line(&mut self, line: SharedString, cx: &mut Context<Self>) {
+		if !self.health.askable || self.sending {
+			return;
+		}
+		if self.running && self.chat_id.is_some() {
+			self.send_steer(line, cx);
+			return;
+		}
+		self.send_message(line.to_string(), Vec::new(), cx);
+	}
+
+	/// Sends `Skip, start the lesson` under the teacher's date question.
+	pub(crate) fn skip_date_question(&mut self, cx: &mut Context<Self>) {
+		self.send_line(SharedString::from(SKIP_LINE), cx);
+	}
+
+	fn send_message(&mut self, text: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else {
+			self.apply_local_send(text, drafts, cx);
+			return;
+		};
+		let attachments: Option<Vec<ChatAttachment>> = (!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect());
+		let draft_names: Vec<SharedString> = drafts.iter().map(|d| SharedString::from(d.attachment.name.clone())).collect();
+
+		if let Some(chat_id) = self.chat_id.clone() {
+			self.push_optimistic_user(text.clone(), draft_names);
+			self.dispatch_turn(app, chat_id, ChatInput::Text { text, attachments, about: None }, drafts, cx);
+			return;
+		}
+
+		// New chat: create the talk chat first on the chosen model, then navigate and start Turn 1.
+		let title_seed = if text.is_empty() {
+			drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "New chat".to_owned())
+		} else {
+			text.clone()
+		};
+		let model = self.pre_model.as_deref().map(str::to_owned);
+		self.sending = true;
+		self.failure = None;
+		cx.notify();
+
+		self._send = bridge::read(
+			cx,
+			"ask-create-chat",
+			move || create_talk_chat(&app, &title_seed, model.as_deref()),
+			move |page, result, cx| {
+				page.sending = false;
+				match result {
+					Ok(Ok(created)) => {
+						let new_id = SharedString::from(created["id"].str_or_empty().to_owned());
+						if new_id.is_empty() {
+							page.failure = Some(SharedString::from("Your message didn't go through."));
+							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+							cx.notify();
+							return;
+						}
+						page.chat_id = Some(new_id.clone());
+						page.chat_model = page.pre_model.clone();
+						page.navigate_to_chat(new_id.clone(), cx);
+						page.push_optimistic_user(text.clone(), draft_names);
+						if let Some(app) = page.app.clone() {
+							page.dispatch_turn(app, new_id, ChatInput::Text { text, attachments, about: None }, drafts, cx);
+						}
+					}
+					Ok(Err(why)) | Err(why) => {
+						eprintln!("[ask] could not create talk chat: {why}");
+						page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						page.failure = Some(SharedString::from(why));
+						cx.notify();
+					}
+				}
+			},
+		);
+	}
+
+	fn apply_local_send(&mut self, text: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		let names: Vec<SharedString> = drafts.iter().map(|d| SharedString::from(d.attachment.name.clone())).collect();
+		if self.chat_id.is_none() {
+			let new_id = SharedString::from("talk_local");
+			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
+			if let Read::Ready(list) = &mut self.chats {
+				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent: self.health.agent.clone(), model: self.pre_model.clone(), running: false, asking: false });
+			}
+			self.chat_id = Some(new_id.clone());
+			self.navigate_to_chat(new_id, cx);
+		}
+		self.asks_date = false;
+		self.push_optimistic_user(text, names);
+		self.follow_end();
+		cx.notify();
+	}
+
+	fn push_optimistic_user(&mut self, text: String, attachments: Vec<SharedString>) {
+		self.thread.push(AskThreadItem::You { text: SharedString::from(text), attachments });
+	}
+
+	fn dispatch_turn(&mut self, app: Arc<gs_services::App>, chat_id: SharedString, input: ChatInput, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		self.sending = true;
+		self.running = true;
+		self.asks_date = false;
+		self.failure = None;
+		self.following = true;
+		self.desk = Some(AskDesk { live: true, cause: Some(TurnCause::Talk), steps: Vec::new(), approvals: Vec::new() });
+		self.sync_writing_box(cx);
+		self.follow_end();
+		cx.notify();
+
+		let id = chat_id.to_string();
+		self._send = bridge::run(
+			cx,
+			"ask-send",
+			async move {
+				let reply = handle_chat_input(&app, &id, TurnInput::Chat(input)).await;
+				if reply.ok() { Ok(()) } else { Err(reply.text()) }
+			},
+			move |page, result, cx| {
+				page.sending = false;
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				match result {
+					Ok(Ok(())) => page.attach_live_stream(chat_id, cx),
+					Ok(Err(why)) | Err(why) => {
+						page.running = false;
+						page.desk = None;
+						page.sync_writing_box(cx);
+						if !drafts.is_empty() {
+							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						}
+						page.failure = Some(SharedString::from(why));
+						cx.notify();
+					}
+				}
+			},
+		);
+	}
+
+	fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let steer = new_user_steer(&words, &format!("steer_{}", ids::uuid()));
+		let id = chat_id.to_string();
+		let task = bridge::read(
+			cx,
+			"ask-steer",
+			move || steer_live_chat(&app, &id, steer),
+			|_, result, _| {
+				if let Err(why) = result {
+					eprintln!("[ask] steer failed: {why}");
+				}
+			},
+		);
+		task.detach();
+	}
+
+	pub(crate) fn stop_turn(&mut self, cx: &mut Context<Self>) {
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.running = false;
+		self.sending = false;
+		self.desk = None;
+		self.sync_writing_box(cx);
+		cx.notify();
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		let task = bridge::read(
+			cx,
+			"ask-stop",
+			move || abort_turn(&app, &id),
+			|_, result, _| {
+				if let Err(why) = result {
+					eprintln!("[ask] abort_turn failed: {why}");
+				}
+			},
+		);
+		task.detach();
+	}
+
+	pub(crate) fn retry_turn(&mut self, reload_only: bool, cx: &mut Context<Self>) {
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.failure = None;
+		let Some(app) = self.app.clone() else {
+			cx.notify();
+			return;
+		};
+		clear_turn_failure(&app, &chat_id);
+		if reload_only {
+			self.reload_chat(chat_id, cx);
+			return;
+		}
+		self.dispatch_turn(app, chat_id, ChatInput::Continue, Vec::new(), cx);
+	}
+
+	pub(crate) fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+		if let Some(desk) = &mut self.desk {
+			desk.approvals.retain(|item| item.id != approval_id);
+		}
+		cx.notify();
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
+		let (chat, id) = (chat_id.to_string(), approval_id.to_string());
+		let task = bridge::read(
+			cx,
+			"ask-approval",
+			move || answer_approval(&app, &chat, &id, allow, message, selected_ids),
+			|_, result, _| {
+				if let Err(why) = result {
+					eprintln!("[ask] answer_approval failed: {why}");
+				}
+			},
+		);
+		task.detach();
+	}
+
+	pub(super) fn save_chat_model(&mut self, chat_id: SharedString, model: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let (id, model_str) = (chat_id.to_string(), model.to_string());
+		let task = bridge::read(
+			cx,
+			"ask-set-model",
+			move || set_talk_model(&app, &id, &model_str),
+			|page, result, cx| {
+				if let Ok(Err(why)) | Err(why) = result {
+					eprintln!("[ask] set_talk_model failed: {why}");
+					page.failure = Some(SharedString::from(why));
+					cx.notify();
+				}
+			},
+		);
+		task.detach();
+	}
+
+	/// Attaches to the live `TurnHandle` for `chat_id` and streams assistant text into `TeacherText`.
+	pub(super) fn attach_live_stream(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		if self.stream_chat.as_ref() == Some(&chat_id) {
+			return;
+		}
+		self.stream_chat = Some(chat_id.clone());
+		let id = chat_id.to_string();
+		self._stream = cx.spawn(async move |page, cx| {
+			let handle = match running_turn(&app, &id) {
+				Some(handle) => Some(handle),
+				None => gs_base::tasks::spawn("ask-attach", async move { attach_turn(&app, &id).await }).await.ok().flatten(),
+			};
+			let Some(handle) = handle else {
+				let _ = page.update(cx, |page, _| {
+					if page.stream_chat.as_ref() == Some(&chat_id) {
+						page.stream_chat = None;
+					}
+				});
+				return;
+			};
+			let mut rx = handle.subscribe();
+			while let Some(frame) = rx.recv().await {
+				let Some(event) = parse_sse_line(&frame) else { continue };
+				let keep_going = page
+					.update(cx, |page, cx| {
+						if page.chat_id.as_ref() != Some(&chat_id) {
+							return false;
+						}
+						match event {
+							StreamEvent::MessageUpdate(full) => {
+								page.push_stream_text(&full, cx);
+								true
+							}
+							StreamEvent::MessageEnd(full) => {
+								page.push_stream_text(&full, cx);
+								page.close_stream(cx);
+								true
+							}
+							StreamEvent::Error(why) => {
+								page.failure = Some(SharedString::from(why));
+								page.close_stream(cx);
+								cx.notify();
+								false
+							}
+							StreamEvent::Done => {
+								page.close_stream(cx);
+								false
+							}
+						}
+					})
+					.unwrap_or(false);
+				if !keep_going {
+					break;
+				}
+			}
+			let _ = page.update(cx, |page, cx| {
+				if page.stream_chat.as_ref() == Some(&chat_id) {
+					page.close_stream(cx);
+					page.stream_chat = None;
+				}
+			});
+		});
+	}
+
+	fn push_stream_text(&mut self, full: &str, cx: &mut Context<Self>) {
+		if full.is_empty() {
+			return;
+		}
+		if let Some((passage, prev)) = &mut self.stream_passage {
+			if let Some(delta) = full.strip_prefix(prev.as_str()) {
+				if !delta.is_empty() {
+					passage.update(cx, |text, cx| text.push(delta, cx));
+					prev.push_str(delta);
+				}
+				self.follow_end();
+				cx.notify();
+				return;
+			}
+			let fresh = self.new_passage(full, cx);
+			if let Some(AskThreadItem::Teacher { text }) = self.thread.last_mut() {
+				*text = fresh.clone();
+			} else {
+				self.thread.push(AskThreadItem::Teacher { text: fresh.clone() });
+			}
+			self.stream_passage = Some((fresh, full.to_owned()));
+			self.follow_end();
+			cx.notify();
+			return;
+		}
+		let passage = self.new_passage(full, cx);
+		self.thread.push(AskThreadItem::Teacher { text: passage.clone() });
+		self.stream_passage = Some((passage, full.to_owned()));
+		self.follow_end();
+		cx.notify();
+	}
+
+	pub(super) fn close_stream(&mut self, cx: &mut Context<Self>) {
+		let Some((passage, _)) = self.stream_passage.take() else { return };
+		passage.update(cx, TeacherText::finish);
+	}
+
+	/// `SetupFoot`: starts OAuth sign-in for the picked agent and opens its URL in the browser.
+	pub(crate) fn start_setup_login(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.setup_error = None;
+		self._setup = bridge::run(
+			cx,
+			"ask-login",
+			async move { start_login(&app).await.map_err(|err| err.message().to_owned()) },
+			|page, result, cx| match result {
+				Ok(Ok(url)) => {
+					cx.open_url(&url);
+					page.reload_health_and_models(cx);
+				}
+				Ok(Err(why)) | Err(why) => {
+					page.setup_error = Some(SharedString::from(why));
+					cx.notify();
+				}
+			},
+		);
+	}
+
+	pub(super) fn send_setup_login_code(&mut self, code: String, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.setup_error = None;
+		self._setup = bridge::run(
+			cx,
+			"ask-login-code",
+			async move { send_login_code(&app, &code).await.map_err(|err| err.message().to_owned()) },
+			|page, result, cx| match result {
+				Ok(Ok(())) => page.reload_health_and_models(cx),
+				Ok(Err(why)) | Err(why) => {
+					page.setup_error = Some(SharedString::from(why));
+					cx.notify();
+				}
+			},
+		);
+	}
+
+	pub(crate) fn cancel_setup_login(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self._setup = bridge::run(
+			cx,
+			"ask-login-cancel",
+			async move { cancel_login(&app).await.map_err(|err| err.message().to_owned()) },
+			|page, _, cx| page.reload_health_and_models(cx),
+		);
+	}
+
+	pub(crate) fn start_setup_update(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.setup_error = None;
+		self._setup = bridge::run(
+			cx,
+			"ask-update",
+			async move { start_update(&app).await },
+			|page, result, cx| match result {
+				Ok(Ok(_)) => page.reload_health_and_models(cx),
+				Ok(Err(why)) | Err(why) => {
+					page.setup_error = Some(SharedString::from(why));
+					cx.notify();
+				}
+			},
+		);
+	}
+
+	pub(crate) fn recheck_setup(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.setup_error = None;
+		check_health(&app);
+		self.reload_health_and_models(cx);
+	}
+
+	pub(crate) fn switch_agent(&mut self, agent_name: &'static str, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else {
+			self.health.agent = SharedString::from(agent_name);
+			self.health.askable = true;
+			self.health.title = None;
+			cx.notify();
+			return;
+		};
+		self.setup_error = None;
+		let agent = parse_folder_agent(agent_name);
+		self._setup = bridge::read(
+			cx,
+			"ask-switch-agent",
+			move || set_folder_agent(&app, agent),
+			|page, result, cx| match result {
+				Ok(Ok(_)) => page.reload_health_and_models(cx),
+				Ok(Err(why)) | Err(why) => {
+					page.setup_error = Some(SharedString::from(why));
+					cx.notify();
+				}
+			},
+		);
+	}
+}

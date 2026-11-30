@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -51,7 +51,7 @@ pub(super) struct Screen {
 	pub(super) prepare: Prepare,
 	/// True when the screen holds a live loop at rest (pulsing placeholders or a working teacher).
 	pub(super) animating: bool,
-	/// True for the recorded lesson, where Activity opens after preparation when it takes the page.
+	/// True for a lesson screen, where Activity opens after preparation when it takes the page.
 	pub(super) lesson: bool,
 }
 
@@ -80,6 +80,7 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
 	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
+	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
@@ -101,7 +102,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Study, Place::Ask, Place::Settings,
+		Place::Home, Place::Study, Place::Ask(None), Place::Settings,
 		sp(SpacePage::Progress), sp(SpacePage::Files), sp(SpacePage::Deadlines), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::NoSpace(SpacePage::Progress), Place::NoSpace(SpacePage::Files),
@@ -118,7 +119,7 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	match place {
 		Place::Home => (0, home_screens()),
 		Place::Study => (1, one("study", Place::Study)),
-		Place::Ask => (2, one("ask", Place::Ask)),
+		Place::Ask(_) => (2, one("ask", Place::Ask(None))),
 		Place::Settings => (3, one("settings", Place::Settings)),
 		Place::Space { page, .. } => match page {
 			SpacePage::Progress => (4, progress_screens()),
@@ -261,8 +262,8 @@ fn now_screen_name(now: &Now) -> &'static str {
 fn lesson_state_screen(waits: &Waits) -> &'static str {
 	match waits {
 		Waits::Asking(asking) => match asking.question.kind {
-			QuestionKind::Choice { .. } | QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
-			QuestionKind::Typed { .. } | QuestionKind::Written(_) => "c-lesson-typed-band",
+			QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
+			QuestionKind::Written(_) => "c-lesson-typed-band",
 		},
 		Waits::Nothing(next) => match next {
 			Some(NextKey::Continue { .. }) => "c-lesson-continue",

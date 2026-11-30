@@ -45,8 +45,13 @@ pub(crate) struct CompactionDeps {
 }
 
 /// The token count at which a lesson on `model` is summarized, under the effective settings.
-pub fn summarize_at_tokens(effective: &Json, model: &Json) -> f64 {
+pub(crate) fn summarize_at_tokens(effective: &Json, model: &Json) -> f64 {
 	effective_threshold_tokens(effective["compaction"]["thresholdTokens"].as_f64(), model["contextWindow"].as_f64())
+}
+
+/// The token count at which a lesson on the active agent's default model is summarized.
+pub fn agent_summarize_at_tokens(effective: &Json) -> f64 {
+	summarize_at_tokens(effective, &gs_engine::turn::messages::agent_model())
 }
 
 /// Builds a chat's deps from its record as it is then; none when the chat is gone.

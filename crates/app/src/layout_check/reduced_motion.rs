@@ -13,7 +13,7 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHOICE_RIGHT, REPLY_STREAM};
+use super::lesson_fixture::{REPLY_STREAM, choice_right};
 use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
@@ -93,7 +93,7 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the walk did not reach the lesson");
 	let lesson = load_arrival(&mut cx, &frame);
 	at_rest(&mut cx, window, "lesson loaded");
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let wrong = (choice_right() + 2) % 4;
 	for (page, thing) in [("lesson", "plan".to_owned()), ("lesson", format!("choice-{wrong}")), ("lesson", "sure-3".to_owned())] {
 		press(&mut cx, window, page, &thing);
 		at_rest(&mut cx, window, &format!("{page}'s {thing}"));

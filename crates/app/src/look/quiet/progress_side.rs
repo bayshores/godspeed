@@ -36,8 +36,8 @@ const CONFIDENCE_EXPLAINED: [&str; 2] = ["How sure you were, from 1 (guessing) t
 pub(super) fn sections(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, Vec<AnyElement>) {
 	let note = shown.note.as_ref().map(|note| teacher_note(note, cx));
 	let mut rest = vec![facts(model, &shown.facts, width, window, cx)];
-	rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, window, cx)));
-	rest.extend(shown.path.as_ref().map(|path| path_section(model, path, window, cx)));
+	rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, cx)));
+	rest.extend(shown.path.as_ref().map(|path| path_section(model, path, cx)));
 	rest.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, window, cx)));
 	let (pages, whole) = &shown.notes;
 	if !pages.is_empty() {
@@ -84,7 +84,7 @@ fn facts(model: &ProgressModel, facts: &Facts, width: Pixels, window: &mut Windo
 
 /// The topic most needed on the deadlines ahead and the line naming them; "Study" shows under the
 /// pointer, and the whole row studies it.
-fn most_needed(model: &ProgressModel, needed: &Needed, _window: &mut Window, cx: &App) -> AnyElement {
+fn most_needed(model: &ProgressModel, needed: &Needed, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Body, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.three).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
@@ -102,7 +102,7 @@ fn most_needed(model: &ProgressModel, needed: &Needed, _window: &mut Window, cx:
 
 /// "Path, 3 of 7", the next topic with "Study", the three after it, "Show all" and asking the
 /// teacher to change it.
-fn path_section(model: &ProgressModel, path: &PathSide, _window: &mut Window, cx: &App) -> AnyElement {
+fn path_section(model: &ProgressModel, path: &PathSide, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let next: AnyElement = match &path.next {
 		Some((topic_id, name)) => {

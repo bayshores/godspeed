@@ -7,14 +7,15 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::work_weight::WeightTier;
+use gs_json::json;
 
 use crate::derive::lesson::Verdict;
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, ChoiceOption, FigureData, LessonPlan, LessonRecord, PendingQuestion, PlanStep, QuestionKind, RecordItem};
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonPlan, LessonRecord, PendingQuestion, PlanStep, RecordItem};
 use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
+use crate::records::lesson_questions::build_pending_question;
 
 pub(super) const SPACE: &str = "spc_prob";
 pub(super) const CHAT_ID: &str = "chat_bayes";
-pub(super) const CHOICE_RIGHT: usize = 2;
 
 pub(super) const PAGE_BYTES: &[u8] = include_bytes!("fixtures/page-12.png");
 
@@ -43,25 +44,37 @@ pub(super) fn plan(done: usize, current: Option<usize>) -> LessonPlan {
 }
 
 pub(super) fn choice_question() -> PendingQuestion {
-	let choices = ["About 99%", "About 50%", "About 9%", "About 1%"]
-		.into_iter()
-		.map(|label| ChoiceOption { label: SharedString::from(label), value: SharedString::from(label) })
-		.collect();
-	PendingQuestion {
-		tool_call_id: SharedString::from("q_choice"),
-		opener_call_id: None,
-		question: SharedString::from("With a base rate of $1\\%$ and a $10\\%$ false-positive rate, roughly what is $P(D \\mid +)$?"),
-		kind: QuestionKind::Choice { choices, right: vec![CHOICE_RIGHT] },
-	}
+	build_pending_question(
+		"q_choice",
+		None,
+		"quiz",
+		&json!({
+			"question": "With a base rate of $1\\%$ and a $10\\%$ false-positive rate, roughly what is $P(D \\mid +)$?",
+			"options": [
+				{ "label": "About 99%" },
+				{ "label": "About 50%" },
+				{ "label": "About 9%" },
+				{ "label": "About 1%" }
+			],
+			"correctAnswer": "About 9%",
+		}),
+	)
+}
+
+pub(super) fn choice_right() -> usize {
+	choice_question().right_indices().first().copied().unwrap_or(0)
 }
 
 pub(super) fn typed_question() -> PendingQuestion {
-	PendingQuestion {
-		tool_call_id: SharedString::from("q_typed"),
-		opener_call_id: None,
-		question: SharedString::from("Write $P(D \\mid +)$ as a fraction when 99 sick and 99 healthy people test positive."),
-		kind: QuestionKind::Typed { correct_answer: Some(SharedString::from("\\frac{1}{2}")), kind_name: "explain" },
-	}
+	build_pending_question(
+		"q_typed",
+		None,
+		"explain",
+		&json!({
+			"question": "Write $P(D \\mid +)$ as a fraction when 99 sick and 99 healthy people test positive.",
+			"correctAnswer": "\\frac{1}{2}",
+		}),
+	)
 }
 
 pub(super) fn approval_item() -> ApprovalItem {
