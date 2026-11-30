@@ -52,7 +52,7 @@ pub(crate) fn no_deadlines(model: &HomeModel, window: &mut Window, cx: &mut App)
 		.h(tokens.size.bar_key)
 		.px(px(10.))
 		.child(Words::new(format!("Ask {}", model.teacher), Role::Key, tokens.text.two).named("home", "ask"))
-		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(ASK_FOR_DEADLINES.into(), cx)));
+		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_teacher(ASK_FOR_DEADLINES.into(), cx)));
 	h_flex()
 		.id(reg("home:no-deadlines"))
 		.w_full()

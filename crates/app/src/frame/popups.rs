@@ -224,7 +224,7 @@ impl Frame {
 		}
 	}
 
-	fn reopen_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
+	pub(super) fn reopen_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id_str = space_id.to_string();
 		self._reopen = bridge::read(
@@ -328,8 +328,9 @@ impl Frame {
 	}
 
 	pub(super) fn notices_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		let above = self.corner_cards_drawn(window, cx);
 		let frame = cx.entity();
-		self.notices.draw(move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
+		self.notices.draw_with_above(above, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
 	}
 
 	/// Whether Search lessons is currently open (not closing), for the self-test.

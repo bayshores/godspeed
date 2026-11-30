@@ -44,7 +44,7 @@ pub(crate) fn work_on_next_list(data: &SpaceProgress) -> &[WorkItem] {
 /// topics.
 pub(crate) fn study_page_suggestions(data: &SpaceProgress, shown_deadlines: &[&DeadlineProgress]) -> Vec<Suggestion> {
 	let mut out = Vec::new();
-	let in_rows: HashSet<&str> = shown_deadlines.iter().filter_map(|d| d.continue_chat_id.as_deref()).collect();
+	let in_rows: HashSet<&str> = shown_deadlines.iter().filter_map(|d| d.continue_study_chat_id.as_deref()).collect();
 	if let Some(unfinished) = data.lessons.iter().find(|l| l.unfinished && !in_rows.contains(l.chat_id.as_ref())) {
 		out.push(Suggestion::Continue(unfinished.clone()));
 	}

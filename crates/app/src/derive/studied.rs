@@ -61,7 +61,7 @@ mod tests {
 	}
 
 	fn lesson(chat_id: &str, times: &[i64]) -> LessonRow {
-		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: String::new(), unfinished: false, step: None, problems: None, answers: times.iter().map(|at| Answered { at: Some(*at), outcome: Outcome::Right, question: SharedString::default() }).collect(), deadline_id: None }
+		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: String::new(), unfinished: false, step: None, problems: None, stop_next: None, in_topic: None, answers: times.iter().map(|at| Answered { at: Some(*at), outcome: Outcome::Right, question: SharedString::default() }).collect(), deadline_id: None }
 	}
 
 	fn space(lessons: Vec<LessonRow>) -> SpaceProgress {

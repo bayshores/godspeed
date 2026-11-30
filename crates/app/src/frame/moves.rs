@@ -6,9 +6,6 @@ use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
 use gs_json::Json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
-use gs_services::turns::deadline_lesson::{DeadlineLesson, deadline_lesson};
-use gs_services::turns::files_lesson::files_lesson;
-use gs_services::turns::lessons::{CreateLessonInput, LessonStart, create_lesson};
 
 use super::Frame;
 use crate::bridge;
@@ -18,6 +15,7 @@ use crate::pages::Place;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::records::Read;
+use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::route;
 
 impl Frame {
@@ -80,6 +78,9 @@ impl Frame {
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
 		self.field_waits = matches!(*place, Place::Home | Place::Study);
+		if *place != Place::Home {
+			self.lesson_start.clear_error();
+		}
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {
 			// An error means the window has closed, and nothing is left to focus.
@@ -133,9 +134,28 @@ impl Frame {
 		}
 	}
 
-	/// A topic typed on Home: creates a real lesson through `gs_services` and opens it.
+	/// Whether a lesson start request is currently in flight.
+	pub(crate) fn lesson_start_busy(&self) -> bool {
+		self.lesson_start.busy_on.is_some()
+	}
+
+	/// Clears any inline lesson-start error once the learner edits Home's study field.
+	pub(crate) fn clear_lesson_start_error(&mut self, cx: &mut Context<Self>) {
+		if self.lesson_start.error.is_some() {
+			self.lesson_start.clear_error();
+			cx.notify();
+		}
+	}
+
+	/// A topic typed on Home: creates a real lesson through `gs_services` and opens it, restoring
+	/// the typed text if creation fails.
 	pub(crate) fn study_topic(&mut self, space: Option<SharedString>, topic: String, cx: &mut Context<Self>) {
-		self.study_topic_with(space, topic, Vec::new(), Vec::new(), cx);
+		if topic.trim().is_empty() {
+			return;
+		}
+		let restore = topic.clone();
+		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks: Vec::new() };
+		self.dispatch_lesson_start(req, Some(restore), None, cx);
 	}
 
 	/// A topic typed on Study (or Home) with optional picked graph facts and attached files.
@@ -150,107 +170,81 @@ impl Frame {
 		if topic.trim().is_empty() && picks.is_empty() {
 			return;
 		}
-		let Some(app) = self.app.clone() else {
-			self.open_fixed_lesson(space, cx);
-			return;
-		};
-		let sp = space.as_ref().map(|s| s.to_string());
 		let attachments = (!attachments.is_empty()).then_some(attachments);
-		self._starting = bridge::run(
-			cx,
-			"create-typed-lesson",
-			async move {
-				let start = LessonStart::typed(&app, sp.as_deref(), &topic, picks).await?;
-				let input = CreateLessonInput { space_id: sp, start, for_deadline: None };
-				match create_lesson(&app, input)? {
-					Ok(created) => Ok((created.chat["id"].str_or_empty().to_owned(), created.title)),
-					Err(not_found) => Err(not_found.error.to_owned()),
-				}
-			},
-			move |frame, result, cx| match result {
-				Ok(Ok((chat_id, title))) => {
-					frame.lesson_initial_attachments = attachments;
-					let window = frame.window;
-					let study = frame.study.clone();
-					cx.defer(move |cx| {
-						let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
-					});
-					frame.open_started_lesson(space, chat_id, Some(title), cx);
-				}
-				Ok(Err(why)) | Err(why) => frame.lesson_start_failed(space.as_ref(), why, cx),
-			},
-		);
+		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks };
+		self.dispatch_lesson_start(req, None, attachments, cx);
 	}
 
 	/// Starts a real lesson on one or more topic ids in `space`.
 	pub(crate) fn start_topics_lesson(&mut self, space: Option<SharedString>, topics: Vec<String>, cx: &mut Context<Self>) {
-		self.start_created(space, LessonStart::Topics(topics), cx);
+		self.dispatch_lesson_start(LessonStartRequest::Topics { space_id: space, topic_ids: topics }, None, None, cx);
 	}
 
 	/// Starts a real lesson on a path topic in `space`.
 	pub(crate) fn start_path_lesson(&mut self, space: SharedString, topic_id: String, cx: &mut Context<Self>) {
-		self.start_created(Some(space), LessonStart::PathTopic(topic_id), cx);
+		self.dispatch_lesson_start(LessonStartRequest::PathTopic { space_id: space, topic_id }, None, None, cx);
 	}
 
 	/// Starts or continues a deadline's Study or Work on lesson in `space`.
 	pub(crate) fn start_deadline_lesson(&mut self, space: SharedString, deadline_id: SharedString, homework: bool, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else {
-			self.open_fixed_lesson(Some(space), cx);
-			return;
-		};
-		let (sp, dl) = (space.to_string(), deadline_id.to_string());
-		self._starting = bridge::read(
-			cx,
-			"deadline-lesson",
-			move || deadline_lesson(&app, &sp, &dl, homework),
-			move |frame, result, cx| match result {
-				Ok(Ok(Ok(lesson))) => {
-					let (chat_id, prompt) = deadline_chat_start(lesson);
-					frame.open_started_lesson(Some(space), chat_id, prompt, cx);
-				}
-				Ok(Ok(Err(why))) | Ok(Err(why)) | Err(why) => frame.lesson_start_failed(Some(&space), why, cx),
-			},
-		);
+		self.dispatch_lesson_start(LessonStartRequest::Deadline { space_id: space, deadline_id, homework }, None, None, cx);
 	}
 
 	/// Starts or continues a lesson on files in `space`.
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else {
-			self.open_fixed_lesson(space, cx);
-			return;
-		};
-		let sp = space.as_ref().map(|s| s.to_string());
-		self._starting = bridge::read(
-			cx,
-			"files-lesson",
-			move || files_lesson(&app, sp.as_deref(), &file_ids, deadline_id.as_deref(), None),
-			move |frame, result, cx| match result {
-				Ok(Ok(Ok((found_space, lesson)))) => {
-					let (chat_id, prompt) = deadline_chat_start(lesson);
-					frame.open_started_lesson(Some(found_space.into()), chat_id, prompt, cx);
-				}
-				Ok(Ok(Err(why))) | Ok(Err(why)) | Err(why) => frame.lesson_start_failed(space.as_ref(), why, cx),
-			},
-		);
+		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, None, cx);
 	}
 
-	fn start_created(&mut self, space: Option<SharedString>, start: LessonStart, cx: &mut Context<Self>) {
+	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
+	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired when returning from a lesson's Done for today; tested in layout_check::screens_home_live"))]
+	pub(crate) fn light_home_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
+		self.home.update(cx, |home, cx| home.light_deadline(deadline_id, cx));
+		self.go(Place::Home, cx);
+	}
+
+	fn dispatch_lesson_start(
+		&mut self,
+		request: LessonStartRequest,
+		restore_topic: Option<String>,
+		attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
+		cx: &mut Context<Self>,
+	) {
+		let key = request.busy_key();
+		let space = request.space_id();
+		let from_study = *self.place.shown() == Place::Study;
+		if !self.lesson_start.begin(key) {
+			return;
+		}
 		let Some(app) = self.app.clone() else {
+			self.lesson_start.finish_ok();
 			self.open_fixed_lesson(space, cx);
 			return;
 		};
-		let input = CreateLessonInput { space_id: space.as_ref().map(|s| s.to_string()), start, for_deadline: None };
-		self._starting = bridge::read(
+		cx.notify();
+		self._starting = bridge::run(
 			cx,
-			"create-lesson",
-			move || create_lesson(&app, input),
+			"start lesson",
+			run_start(app, request),
 			move |frame, result, cx| match result {
-				Ok(Ok(Ok(created))) => {
-					let chat_id = created.chat["id"].str_or_empty().to_owned();
-					frame.open_started_lesson(space, chat_id, Some(created.title), cx);
+				Ok(Ok(started)) => {
+					frame.lesson_start.finish_ok();
+					frame.lesson_initial_attachments = attachments;
+					if from_study {
+						let window = frame.window;
+						let study = frame.study.clone();
+						cx.defer(move |cx| {
+							let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
+						});
+					}
+					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.initial_prompt, cx);
 				}
-				Ok(Ok(Err(not_found))) => frame.lesson_start_failed(space.as_ref(), not_found.error.to_owned(), cx),
-				Ok(Err(why)) | Err(why) => frame.lesson_start_failed(space.as_ref(), why, cx),
+				Ok(Err(why)) | Err(why) => {
+					frame.lesson_start.finish_err(why.clone().into());
+					if let Some(topic) = restore_topic {
+						frame.home.update(cx, |home, cx| home.restore_topic(topic, frame.window, cx));
+					}
+					frame.lesson_start_failed(space.as_ref(), why, cx);
+				}
 			},
 		);
 	}
@@ -273,10 +267,12 @@ impl Frame {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
 		self.study.update(cx, |study, cx| study.fail_start(words.clone(), cx));
-		if *self.place.shown() != Place::Study {
-			let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
-			self.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+		// On Home and Study, the page already renders the lesson-start error inline; avoid saying it twice.
+		if matches!(*self.place.shown(), Place::Home | Place::Study) {
+			return;
 		}
+		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
+		self.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 	}
 
 	/// Default open space for `/new`: `last_space` when it is still open, otherwise the first open
@@ -302,13 +298,6 @@ impl Frame {
 	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.last_space = Some(space);
 		self.go(Place::Study, cx);
-	}
-}
-
-fn deadline_chat_start(lesson: DeadlineLesson) -> (String, Option<String>) {
-	match lesson {
-		DeadlineLesson::New { chat_id, title } => (chat_id, Some(title)),
-		DeadlineLesson::Continued { chat_id, .. } => (chat_id, None),
 	}
 }
 

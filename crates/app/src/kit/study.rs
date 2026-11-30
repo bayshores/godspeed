@@ -26,13 +26,19 @@ pub(crate) fn study_key(model: &HomeModel, kind: KeyKind, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let (words, mark) = if kind == KeyKind::Main { (tokens.text.on_main, tokens.text.main_mark) } else { (tokens.text.one, tokens.text.three) };
 	let page = model.page.clone();
-	Key::new(ctl("home", "study"), kind)
+	let busy = model.lesson_busy.is_some();
+	let mut key = Key::new(ctl("home", "study"), kind)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
 		.gap(px(6.))
 		.child(Words::new("Study", Role::Key, words).named("home", "study"))
-		.child(Icon::new(IconName::CornerDownLeft).size(px(14.)).text_color(mark))
-		.on_click(move |_, window, cx| page.update(cx, |page, cx| page.study(window, cx)))
+		.child(Icon::new(IconName::CornerDownLeft).size(px(14.)).text_color(mark));
+	if busy {
+		key = key.opacity(0.5);
+	} else {
+		key = key.on_click(move |_, window, cx| page.update(cx, |page, cx| page.study(window, cx)));
+	}
+	key
 }
 
 /// The space the lesson goes in, with a menu of the open spaces; none with fewer than two.

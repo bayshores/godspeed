@@ -2,8 +2,11 @@
 //! its tests: the newest unfinished lessons and the topics to work on next, each across every open
 //! space, and the words of their starter rows.
 
+use gs_base::time::{MINUTE_MS, parse_date};
+use gs_core::spaces::today_note::local_day;
 use gs_core::study::progress::TopicStatus;
 
+use super::home::month_day;
 use super::spaces::status_word;
 use crate::records::progress::{Count, LessonRow, SpaceProgress, WorkItem};
 
@@ -44,13 +47,74 @@ impl Unfinished<'_> {
 
 /// The newest unfinished lessons across `sources`, newest first, at most three.
 pub(crate) fn unfinished_across<'a>(sources: &[Source<'a>]) -> Vec<Unfinished<'a>> {
+	let mut rows = all_unfinished_across(sources);
+	rows.truncate(ROWS);
+	rows
+}
+
+/// All unfinished lessons across `sources`, newest first, for Home's Continue card.
+pub(crate) fn all_unfinished_across<'a>(sources: &[Source<'a>]) -> Vec<Unfinished<'a>> {
 	let mut rows: Vec<Unfinished<'a>> = sources
 		.iter()
 		.flat_map(|source| source.progress.lessons.iter().filter(|lesson| lesson.unfinished).map(|lesson| Unfinished { lesson, space: source.id, color_index: source.color_index, blocks: lesson.blocks() }))
 		.collect();
 	rows.sort_by(|a, b| b.lesson.updated_at.cmp(&a.lesson.updated_at));
-	rows.truncate(ROWS);
 	rows
+}
+
+/// An unfinished lesson's action label: "Work on it" for homework, else "Continue".
+pub(crate) fn continue_key_label(lesson: &LessonRow) -> &'static str {
+	if lesson.kind == "homework" { "Work on it" } else { "Continue" }
+}
+
+/// A lesson's age matching `lessonAge` in `lessons-model.ts`: "now", "5 minutes ago", "yesterday",
+/// "3 days ago", then its date ("Nov 5", or "Nov 5, 2025" in another year).
+pub(crate) fn lesson_age(iso: &str, now_ms: i64) -> String {
+	let Some(at_ms) = parse_date(iso) else { return String::new() };
+	let ms = now_ms - at_ms;
+	if ms < MINUTE_MS {
+		return "now".to_owned();
+	}
+	let min = ms / MINUTE_MS;
+	if min < 60 {
+		return format!("{min} {} ago", if min == 1 { "minute" } else { "minutes" });
+	}
+	let hours = min / 60;
+	if hours < 24 {
+		return format!("{hours} {} ago", if hours == 1 { "hour" } else { "hours" });
+	}
+	let days = hours / 24;
+	if days == 1 {
+		return "yesterday".to_owned();
+	}
+	if days < 7 {
+		return format!("{days} days ago");
+	}
+	let (day, now) = (local_day(at_ms), local_day(now_ms));
+	if day[..4] == now[..4] { month_day(&day) } else { format!("{}, {}", month_day(&day), &day[..4]) }
+}
+
+/// When an unfinished lesson was last worked in and where it stands, matching `leftWhen` in
+/// `lesson-record-model.ts`: "2 hours ago, in the middle of Recursion", "Yesterday, Recursion is
+/// next", or "Just now".
+pub(crate) fn left_when(lesson: &LessonRow, now_ms: i64) -> String {
+	let age = lesson_age(&lesson.updated_at, now_ms);
+	let when = if age == "now" {
+		"Just now".to_owned()
+	} else {
+		let mut chars = age.chars();
+		chars.next().map_or_else(String::new, |first| format!("{}{}", first.to_uppercase(), chars.as_str()))
+	};
+	let place = lesson
+		.stop_next
+		.as_ref()
+		.map(|next| format!("{next} is next"))
+		.or_else(|| lesson.in_topic.as_ref().map(|topic| format!("in the middle of {topic}")));
+	match (when.is_empty(), place) {
+		(true, Some(place)) => place,
+		(false, Some(place)) => format!("{when}, {place}"),
+		(_, None) => when,
+	}
 }
 
 #[derive(Debug, PartialEq)]
@@ -106,7 +170,7 @@ mod tests {
 
 	fn lesson(chat_id: &str, updated_at: &str, unfinished: bool) -> LessonRow {
 		let step = Some(Count { done: 1, total: 3 });
-		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step, problems: None, answers: vec![], deadline_id: None }
+		LessonRow { chat_id: chat_id.into(), title: chat_id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step, problems: None, stop_next: None, in_topic: None, answers: vec![], deadline_id: None }
 	}
 
 	fn item(id: &str, status: TopicStatus, rate: Option<f64>) -> WorkItem {
@@ -162,8 +226,26 @@ mod tests {
 	#[test]
 	fn an_upcoming_deadline_with_files_gives_its_own_list() {
 		let mut progress = space(vec![], vec![item("whole", TopicStatus::Weak, None)]);
-		let deadline = DeadlineProgress { id: "d".into(), date: String::new(), days_until: 2, done: false, has_files: true, topics: vec![], ready: None, problems: None, continue_study: None, continue_next: None, continue_in: None, continue_chat_id: None, study_ended_today: false, work_on_next: vec![item("ahead", TopicStatus::Shaky, None)] };
+		let deadline = DeadlineProgress { id: "d".into(), date: String::new(), days_until: 2, done: false, has_files: true, topics: vec![], ready: None, problems: None, continue_study: None, continue_study_chat_id: None, continue_homework: None, continue_next: None, continue_in: None, study_ended_today: false, work_on_next: vec![item("ahead", TopicStatus::Shaky, None)] };
 		progress.deadlines.push(deadline);
 		assert_eq!(topics_to_work_on(&[Source { id: None, color_index: Some(1), progress: &progress }])[0].topic.topic_id.as_ref(), "ahead");
+	}
+
+	#[test]
+	fn left_when_and_key_label_format_age_and_stopping_place() {
+		let now = parse_date("2026-11-11T14:00").unwrap();
+		let fresh = lesson("a", "2026-11-11T13:59:40", true);
+		assert_eq!(left_when(&fresh, now), "Just now");
+		assert_eq!(continue_key_label(&fresh), "Continue");
+		let mut stopped = lesson("b", "2026-11-10T10:00", true);
+		stopped.stop_next = Some("Bayes' rule".into());
+		assert_eq!(left_when(&stopped, now), "Yesterday, Bayes' rule is next");
+		let mut mid = lesson("c", "2026-11-11T12:00", true);
+		mid.in_topic = Some("Recursion".into());
+		mid.kind = "homework".into();
+		assert_eq!(left_when(&mid, now), "2 hours ago, in the middle of Recursion");
+		assert_eq!(continue_key_label(&mid), "Work on it");
+		let older = lesson("d", "2026-11-01T12:00", true);
+		assert_eq!(left_when(&older, now), "Nov 1");
 	}
 }

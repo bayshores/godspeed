@@ -37,7 +37,13 @@ pub(super) fn study_box(model: &HomeModel, width: Pixels, window: &mut Window, c
 	let kind = if model.form == HomeForm::NewLearner { KeyKind::OnRaised } else { KeyKind::Main };
 	let row = h_flex().h(px(KEY_ROW)).flex_none().gap(px(8.)).children(space_chip(model, window, cx)).child(div().flex_1()).child(study_key(model, kind, cx));
 	let tokens = &cx.look().tokens;
-	v_flex()
+	let error = model.lesson_error.clone().map(|why| {
+		div()
+			.w(width)
+			.pt(px(8.))
+			.child(Words::new(why, Role::Ui, tokens.status.wrong).named("home", "lesson-error").wraps())
+	});
+	let box_el = v_flex()
 		.id(reg("home:box"))
 		.w(width)
 		.flex_none()
@@ -49,6 +55,9 @@ pub(super) fn study_box(model: &HomeModel, width: Pixels, window: &mut Window, c
 		.bg(fill)
 		.child(div().id(ctl("home", "field")).min_h(tokens.type_.field.line).child(field).test_support())
 		.child(row)
-		.test_support()
-		.into_any_element()
+		.test_support();
+	match error {
+		Some(err) => v_flex().w(width).flex_none().child(box_el).child(err).into_any_element(),
+		None => box_el.into_any_element(),
+	}
 }

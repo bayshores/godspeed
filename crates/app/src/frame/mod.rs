@@ -4,6 +4,7 @@
 //! head, `activity` keeps what Activity lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
+mod corner;
 mod keys;
 mod moves;
 mod pages;
@@ -22,6 +23,7 @@ use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusH
 use gs_base::clock;
 use gs_base::events::EventKind;
 
+use self::corner::CornerState;
 use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use crate::bridge;
@@ -46,6 +48,7 @@ use crate::pages::study::StudyPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
+use crate::records::lesson_start::LessonStartState;
 use crate::records::spaces::Space;
 use crate::sound::Audio;
 #[cfg(all(test, target_os = "macos"))]
@@ -96,6 +99,10 @@ pub(crate) struct Frame {
 	ask: Option<AskModal>,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
+	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
+	corner: CornerState,
+	/// Single in-flight guard and last failure message for starting any lesson.
+	lesson_start: LessonStartState,
 	/// A reopen save started from a Close space notice's Undo key.
 	_reopen: Task<()>,
 	/// The tip a key whose action is not built yet says, while it shows, and its leave.
@@ -232,6 +239,8 @@ impl Frame {
 			search: None,
 			ask: None,
 			notices: NoticeStack::default(),
+			corner: CornerState::default(),
+			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
 			said: None,
 			_said: Task::ready(()),

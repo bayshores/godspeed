@@ -253,9 +253,10 @@ mod tests {
 			ready: None,
 			problems: None,
 			continue_study: None,
+			continue_study_chat_id: None,
+			continue_homework: None,
 			continue_next: None,
 			continue_in: None,
-			continue_chat_id: None,
 			study_ended_today: false,
 			work_on_next: vec![],
 		}
