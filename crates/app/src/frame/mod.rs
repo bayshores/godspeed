@@ -49,6 +49,7 @@ use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
+use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadlines::DeadlinesPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
@@ -145,10 +146,11 @@ pub(crate) struct Frame {
 	mock: Entity<MockPage>,
 	deadlines: Entity<DeadlinesPage>,
 	deadline_detail: Entity<DeadlineDetailPage>,
+	cheat_sheet: Entity<CheatSheetPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 10],
+	_pages: [Subscription; 11],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -236,6 +238,7 @@ impl Frame {
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
 		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this, app.clone(), cx));
+		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, cx| { frame.changes.progress += 1; cx.notify(); }),
@@ -245,14 +248,9 @@ impl Frame {
 			cx.observe(&files, |frame, _, cx| { frame.changes.files += 1; cx.notify(); }),
 			cx.observe(&file_tree, |_, _, cx| cx.notify()),
 			cx.observe(&mock, |_, _, cx| cx.notify()),
-			cx.observe(&deadlines, |frame, _, cx| {
-				frame.changes.deadlines += 1;
-				cx.notify();
-			}),
-			cx.observe(&deadline_detail, |frame, _, cx| {
-				frame.changes.deadline_detail += 1;
-				cx.notify();
-			}),
+			cx.observe(&deadlines, |frame, _, cx| { frame.changes.deadlines += 1; cx.notify(); }),
+			cx.observe(&deadline_detail, |frame, _, cx| { frame.changes.deadline_detail += 1; cx.notify(); }),
+			cx.observe(&cheat_sheet, |frame, _, cx| { frame.changes.cheat_sheet += 1; cx.notify(); }),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -300,6 +298,7 @@ impl Frame {
 			mock,
 			deadlines,
 			deadline_detail,
+			cheat_sheet,
 			bar,
 			_feed,
 			_pages,
@@ -469,6 +468,11 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn activity(&self) -> ActivityState {
 		self.activity
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn cheat_sheet(&self) -> &Entity<CheatSheetPage> {
+		&self.cheat_sheet
 	}
 
 	/// Gives the frame's own keys the keys, as Esc in a field does: where a Tab from the top starts.

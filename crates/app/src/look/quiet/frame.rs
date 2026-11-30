@@ -17,12 +17,13 @@ use super::mock::mock_head;
 use super::sidebar::{doing_dot, sidebar};
 use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
+use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_head};
 use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::words::{Role, Words};
-use crate::kit::{activity, ctl, follow_slip, not_built, reg, reg_fills};
+use crate::kit::{activity, ctl, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head, Width};
 use crate::magnifier;
@@ -84,6 +85,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
+	let page_room = page_without_activity(viewport, nav, inset);
+	let (file_drawer, drawer_takes) = file_drawer_for(&parts, page_room, open, window, cx);
 	let page = div()
 		.id(reg_fills("page", "fills the panel height"))
 		.size_full()
@@ -100,25 +103,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.child(parts.page)
 		.test_support()
 		.into_any_element();
-	let page_room = page_without_activity(viewport, nav, inset);
-	let drawer_takes = page_room < px(820.) || (open && page_room < px(1100.));
-	let file_drawer = quick_file_tree_drawer(
-		DrawerSpec {
-			frame: &parts.frame,
-			drawer: &parts.file_tree,
-			spaces: &parts.spaces,
-			place: &parts.place,
-			saved_width: parts.file_tree_width,
-			takes_page: drawer_takes,
-		},
-		window,
-		cx,
-	);
-	let page_with_drawer = match file_drawer {
-		Some(drawer) if drawer_takes => div().size_full().p(px(8.)).child(drawer).into_any_element(),
-		Some(drawer) => h_flex().size_full().min_w_0().min_h_0().child(div().flex_1().min_w_0().h_full().child(page)).child(div().h_full().p(px(8.)).pl(px(0.)).child(drawer)).into_any_element(),
-		None => page,
-	};
+	let page_with_drawer = wrap_file_drawer(page, file_drawer, drawer_takes);
 	let (area, column) = match room {
 		ActivityRoom::TakesPage => (activity::takes_page(page_with_drawer, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
@@ -153,6 +138,33 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(column)
 		.children(overlay.into_iter().flatten())
 		.into_any_element()
+}
+
+/// Builds the optional space file-tree drawer and reports whether it takes over the whole page.
+fn file_drawer_for(parts: &FrameParts, page_room: Pixels, activity_open: bool, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, bool) {
+	let drawer_takes = page_room < px(820.) || (activity_open && page_room < px(1100.));
+	let drawer = quick_file_tree_drawer(
+		DrawerSpec {
+			frame: &parts.frame,
+			drawer: &parts.file_tree,
+			spaces: &parts.spaces,
+			place: &parts.place,
+			saved_width: parts.file_tree_width,
+			takes_page: drawer_takes,
+		},
+		window,
+		cx,
+	);
+	(drawer, drawer_takes)
+}
+
+/// Wraps the current page beside (or replaced by) the space file-tree drawer when open.
+fn wrap_file_drawer(page: AnyElement, file_drawer: Option<AnyElement>, drawer_takes: bool) -> AnyElement {
+	match file_drawer {
+		Some(drawer) if drawer_takes => div().size_full().p(px(8.)).child(drawer).into_any_element(),
+		Some(drawer) => h_flex().size_full().min_w_0().min_h_0().child(div().flex_1().min_w_0().h_full().child(page)).child(div().h_full().p(px(8.)).pl(px(0.)).child(drawer)).into_any_element(),
+		None => page,
+	}
 }
 
 /// Activity docked at the right as a second panel, with the `shown` share of its width and of the
@@ -193,6 +205,12 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
 			Head::Mock { space, mock } => mock_head(&parts.frame, space.as_ref(), mock, width, window, cx),
 			Head::Deadline(info) => deadline_head(&parts.frame, info, window, cx),
+			Head::CheatSheet { deadline_id, deadline_name, can_export, printing, page } => cheat_sheet_head(
+				&parts.frame,
+				SheetHeadProps { deadline_id, deadline_name, can_export: *can_export, printing: *printing, page },
+				window,
+				cx,
+			),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};

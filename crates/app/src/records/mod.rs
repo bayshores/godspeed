@@ -4,6 +4,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod ask;
+pub(crate) mod cheat_sheet;
 pub(crate) mod deadlines;
 pub(crate) mod deadlines_page;
 pub(crate) mod feed;

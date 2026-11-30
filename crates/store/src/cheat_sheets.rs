@@ -108,6 +108,12 @@ impl CheatSheetStore {
 		std::fs::read(self.version_file(space_id, deadline_id, n).ok()?).ok()
 	}
 
+	/// On-disk path of a version's stored PDF when present.
+	pub fn sheet_pdf_path(&self, space_id: &str, deadline_id: &str, n: f64) -> Option<PathBuf> {
+		let path = self.version_file(space_id, deadline_id, n).ok()?;
+		path.is_file().then_some(path)
+	}
+
 	pub fn remove_sheet_pdfs(&self, space_id: &str, deadline_id: &str, ns: &[f64]) -> Result<(), String> {
 		let _guard = self.locks.lock(LockKey::Space(space_id));
 		for n in ns {

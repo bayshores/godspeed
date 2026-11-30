@@ -338,6 +338,8 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 			total: deadline.problems.len() as u32,
 		}),
 		continue_study: None,
+		continue_study_chat_id: None,
+		continue_homework: None,
 		continue_next: None,
 		continue_in: None,
 		study_ended_today: false,

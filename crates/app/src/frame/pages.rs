@@ -16,6 +16,7 @@ use crate::look::compose::{DeadlineHead, Head, Room};
 use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::ask::AskModel;
+use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -53,6 +54,10 @@ impl Frame {
 				}),
 				None => Head::Named { title: "Deadline".into() },
 			},
+			Place::CheatSheet(_) => {
+				let (deadline_id, deadline_name, can_export, printing) = self.cheat_sheet.read(cx).head_info();
+				Head::CheatSheet { deadline_id, deadline_name, can_export, printing, page: self.cheat_sheet.clone() }
+			}
 			other => Head::Named { title: other.name() },
 		}
 	}
@@ -148,6 +153,11 @@ impl Frame {
 			Place::Space { id, page: SpacePage::Deadlines } => self.deadlines_page(Some(id), frame, cx),
 			Place::NoSpace(SpacePage::Deadlines) => self.deadlines_page(None, frame, cx),
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
+			Place::CheatSheet(deadline_id) => {
+				let sheet = self.cheat_sheet.clone();
+				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
+				container_query(move |size, window, cx| quiet::cheat_sheet(&model, Room::of(size), window, cx)).into_any_element()
+			}
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
@@ -219,6 +229,7 @@ pub(super) struct Changes {
 	pub(super) files: u64,
 	pub(super) deadlines: u64,
 	pub(super) deadline_detail: u64,
+	pub(super) cheat_sheet: u64,
 }
 
 type HomeKey = (u64, u64, i64, Option<SharedString>, (u64, u64));
@@ -227,6 +238,7 @@ type AskKey = (u64, u64, i64, Option<SharedString>, Option<SharedString>);
 type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
 type DeadlinesKey = (u64, u64, i64, Option<SharedString>);
 type DeadlineDetailKey = (u64, u64, i64, SharedString);
+type CheatSheetKey = (u64, u64, SharedString);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -240,6 +252,7 @@ pub(super) struct Models {
 	files: Kept<FilesKey, FilesModel>,
 	deadlines: Kept<DeadlinesKey, DeadlinesModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
+	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 }
 
 impl Models {

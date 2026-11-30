@@ -6,6 +6,7 @@ use gs_base::time::iso_now;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::cheat_sheet::{new_cheat_sheet, sheet_cards};
 use gs_json::{Json, js_number, json};
+use gs_pdf::PageCrop;
 
 use super::context::{Saved, context_for, read_saved};
 use super::files::{extension, is_pdf_name, picture_type};
@@ -94,4 +95,20 @@ pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> O
 		write_atomic(&copy, &bytes, None).map_err(|e| node_error_message(&e, "open", &copy))?;
 	}
 	Ok(copy.to_string_lossy().into_owned())
+}
+
+/// Renders one whole page or normalized crop (`[left, top, right, bottom]`) of a stored cheat
+/// sheet version PDF as PNG bytes via `app.pdf`.
+pub async fn render_sheet_page(app: &App, space_id: &str, deadline_id: &str, n: f64, page: u32, crop: Option<[f64; 4]>, width: u32) -> Outcome<Vec<u8>> {
+	if !has_deadline(app, space_id, deadline_id) {
+		return refuse(404, "No such cheat sheet");
+	}
+	let Some(path) = app.stores.cheat_sheets.sheet_pdf_path(space_id, deadline_id, n) else {
+		return refuse(404, "No such cheat sheet version");
+	};
+	let page_crop = match crop {
+		Some([left, top, right, bottom]) => PageCrop { left, top, right, bottom },
+		None => PageCrop::WHOLE,
+	};
+	app.pdf.render_page_piece(&path, page, page_crop, width.clamp(120, 2400), None).await.map_err(crate::outcome::Stop::Throw)
 }

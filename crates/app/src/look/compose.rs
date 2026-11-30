@@ -11,6 +11,7 @@ use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
+use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
@@ -87,6 +88,8 @@ pub(crate) enum Head {
 	/// A deadline detail page: its space crumb, deadline title, Cheat sheet link (unless interview),
 	/// and Edit deadline key.
 	Deadline(DeadlineHead),
+	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
+	CheatSheet { deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }

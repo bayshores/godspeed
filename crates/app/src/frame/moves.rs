@@ -4,6 +4,7 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
+use gs_json::Json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
@@ -111,6 +112,9 @@ impl Frame {
 		if matches!(self.place.shown(), Place::Mock { .. }) && self.place.shown() != place {
 			self.mock.update(cx, MockPage::leave);
 		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.place.shown() != place {
+			self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
+		}
 		match place {
 			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
@@ -139,6 +143,9 @@ impl Frame {
 			}
 			Place::Deadline(id) => {
 				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
+			}
+			Place::CheatSheet(deadline_id) => {
+				self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
@@ -228,7 +235,7 @@ impl Frame {
 
 	/// Starts a review lesson on one question of a graded mock in `space`.
 	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, None, cx);
 	}
 
 	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
