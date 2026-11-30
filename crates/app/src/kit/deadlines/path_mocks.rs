@@ -27,6 +27,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -81,14 +82,16 @@ pub(crate) fn path_sheet(spec: PathSpec<'_>, window: &mut Window, cx: &mut App) 
 	let mocks_el = kind_takes_mocks(&spec.deadline.kind).then(|| mocks_section(&spec, window, cx));
 
 	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(Some(spec.color_index), cx)
 		.id(reg("deadline:path"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(Words::new("Path", Role::Section, tokens.text.one).named(DETAIL_PAGE, "path-title"))
+		.child(Words::new("Path", Role::Display, tokens.text.one).named(DETAIL_PAGE, "path-title"))
 		.children(ahead.then(|| Words::new(note_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "path-note").wraps()))
 		.children(guide_btn)
 		.children(guide_err)
@@ -282,8 +285,10 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 		.w_full()
 		.p(px(14.))
 		.gap(px(12.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.hover)
+		.rounded(tokens.radius.field)
+		.bg(tokens.surface.page)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.child(q_stepper)
 		.child(v_flex().w_full().gap(px(6.)).child(Words::new("Time", Role::Ui, tokens.text.two).named(DETAIL_PAGE, "mock-time-lbl")).child(time_seg))
 		.children(m_stepper)

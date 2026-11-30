@@ -1,5 +1,5 @@
-//! Shared Quiet controls and helpers for Settings sections (`General`, `Appearance`, and future
-//! P5-2 sections).
+//! Shared controls and helpers for Settings sections (`General`, `Appearance`, `Teaching`,
+//! `Plugins`, and `Teacher`) plus shared `.lh-tabs` and `.lh-page-title` helpers.
 
 pub(crate) mod appearance;
 pub(crate) mod general;
@@ -8,8 +8,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
-use crate::kit::reg;
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord, VaultWaitingRecord};
@@ -45,20 +46,67 @@ pub(crate) fn filter_fonts(query: &str) -> Vec<Option<&'static str>> {
 	out
 }
 
+/// `64 px` (`44 px` below `900 px`) Literata Light page heading matching `.lh-page-title`.
+pub(crate) fn page_title(page: &str, thing: &str, text: impl Into<SharedString>, narrow: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
+	div()
+		.id(gpui_kit::ElementId::Name(format!("txt:{page}:{thing}").into()))
+		.font_family(tokens.fonts.display)
+		.text_size(role.size)
+		.line_height(role.line)
+		.font_weight(role.weight)
+		.text_color(tokens.text.one)
+		.child(text.into())
+		.test_support()
+		.into_any_element()
+}
+
+/// One horizontal `.lh-tabs` bar on its `2 px` bottom rule (`tokens.surface.border`): `17 px`
+/// Literata words, active tab lit with a `2 px` bottom underline sitting cleanly on the rule.
+pub(crate) fn tab_row(id: gpui_kit::ElementId, tabs: Vec<AnyElement>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+	let border = cx.look().tokens.surface.border;
+	div()
+		.id(id)
+		.relative()
+		.w_full()
+		.child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(border))
+		.child(h_flex().relative().w_full().gap(px(6.)).children(tabs))
+}
+
+/// One `.lh-tab` button (`17 px` Literata, `44 px` tall, `14 px` side padding, `2 px` bottom
+/// underline in `spot` when `picked`, no pill fill).
+pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, picked: bool, spot: gpui_kit::Hsla, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let fg = if picked { tokens.text.one } else { tokens.text.two };
+	Key::new(ctl(page, thing), KeyKind::Flat)
+		.h(px(44.))
+		.px(px(14.))
+		.corner(px(0.))
+		.border_b_2()
+		.border_color(if picked { spot } else { tokens.surface.page.opacity(0.) })
+		.child(Words::new(label, Role::Section, fg).named(page, thing))
+}
+
 /// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.
 pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	crate::kit::sheet::sheet(None, cx)
+	let inner = v_flex()
 		.id(reg(&format!("settings:group-{id}")))
+		.w_full()
+		.gap(px(14.))
+		.child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}")))
+		.children(rows)
+		.test_support();
+	crate::kit::sheet::sheet(None, cx)
+		.id(reg_fills(&format!("settings:card-{id}"), "settings cards stretch to match the tallest card in their row"))
 		.flex()
 		.flex_col()
 		.w_full()
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.gap(px(14.))
-		.child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}")))
-		.children(rows)
+		.child(inner)
 		.test_support()
 		.into_any_element()
 }
@@ -82,7 +130,7 @@ pub(crate) fn settings_row(thing: &str, label: impl Into<SharedString>, hint: Op
 				.child(Words::new(label, Role::Body, tokens.text.one).named(PAGE, &format!("lbl-{thing}")))
 				.children(hint_el),
 		)
-		.child(div().flex_none().child(control))
+		.child(div().flex_none().max_w_full().child(control))
 		.into_any_element()
 }
 

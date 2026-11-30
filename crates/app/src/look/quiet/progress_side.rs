@@ -15,6 +15,7 @@ use crate::frame::go_to;
 use crate::kit::confidence::confidence_bars;
 use crate::kit::fact_grid::{fact_grid, overflows};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -23,8 +24,8 @@ use crate::pages::{Place, SpacePage};
 use crate::reading::math_line;
 use crate::records::space_study::NotePage;
 
-/// The space between the side column's sections.
-pub(super) const SECTIONS: f32 = 32.;
+/// The space between the side column's cards (`--lh-gap`).
+pub(super) const SECTIONS: f32 = 24.;
 /// A notes page.
 const NOTE_PAGE: (f32, f32) = (92., 116.);
 const NOTE_GAP: f32 = 8.;
@@ -34,41 +35,56 @@ const CONFIDENCE_EXPLAINED: [&str; 2] = ["How sure you were, from 1 (guessing) t
 /// The teacher's note, then the other sections in their order; on a narrow page the note goes
 /// under Now and the rest under the lessons.
 pub(super) fn sections(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, Vec<AnyElement>) {
-	let note = shown.note.as_ref().map(|note| teacher_note(note, cx));
+	let pad_x = if width < px(320.) { px(16.) } else { px(24.) };
+	let inner_w = (width - pad_x * 2.).max(px(160.));
+	let color_index = model.has_space.then_some(model.space.color_index);
+	let note = shown.note.as_ref().map(|note| teacher_note(note, color_index, pad_x, cx));
 	let mut rest = Vec::new();
 	if model.has_space {
-		rest.push(facts(model, &shown.facts, width, window, cx));
-		rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, cx)));
-		rest.extend(shown.path.as_ref().map(|path| path_section(model, path, cx)));
+		rest.push(facts(model, &shown.facts, color_index, pad_x, inner_w, window, cx));
+		rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, color_index, pad_x, cx)));
+		rest.extend(shown.path.as_ref().map(|path| path_section(model, path, color_index, pad_x, cx)));
 	}
-	rest.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, window, cx)));
+	rest.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, color_index, pad_x, window, cx)));
 	let (pages, whole) = &shown.notes;
 	if model.has_space && !pages.is_empty() {
-		rest.push(notes(model, pages, *whole, width, cx));
+		rest.push(notes(model, pages, *whole, color_index, pad_x, inner_w, cx));
 	}
 	(note, rest)
 }
 
-fn teacher_note(note: &TeacherNote, cx: &App) -> AnyElement {
+fn teacher_note(note: &TeacherNote, color_index: Option<usize>, pad_x: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let by = note.by.clone().map(|by| Words::new(by, Role::Ui, tokens.text.three).named(PAGE, "note-by"));
-	v_flex().id(reg("progress:note")).w_full().gap(px(4.)).child(Words::new(note.text.clone(), Role::Note, tokens.text.one).named(PAGE, "note").wraps()).children(by).test_support().into_any_element()
+	section("note", color_index, pad_x, cx)
+		.gap(px(6.))
+		.child(Words::new(note.text.clone(), Role::Note, tokens.text.one).named(PAGE, "note").wraps())
+		.children(by)
+		.test_support()
+		.into_any_element()
 }
 
-/// A section's label, in the supporting tone.
+/// A card's `.lh-card-title` heading (`28 px` Literata Light).
 fn label(thing: &str, words: impl Into<SharedString>, cx: &App) -> Words {
-	Words::new(words, Role::Body, cx.look().tokens.text.two).named(PAGE, thing)
+	Words::new(words, Role::Display, cx.look().tokens.text.one).named(PAGE, thing).wraps()
 }
 
-fn section(name: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
-	v_flex().id(reg(&format!("progress:{name}"))).w_full().gap(px(12.))
+fn section(name: &str, color_index: Option<usize>, pad_x: Pixels, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+	sheet(color_index, cx)
+		.id(reg(&format!("progress:{name}")))
+		.flex()
+		.flex_col()
+		.w_full()
+		.px(pad_x)
+		.pt(px(20.))
+		.pb(px(24.))
+		.gap(px(12.))
 }
 
 /// "Facts" with how many are studied, the grid and its key; or what to add first.
-fn facts(model: &ProgressModel, facts: &Facts, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+fn facts(model: &ProgressModel, facts: &Facts, color_index: Option<usize>, pad_x: Pixels, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let place = |page| Place::Space { id: model.space.id.clone(), page };
-	let head = h_flex().gap(px(8.)).child(label("facts", "Facts", cx));
 	let body: Vec<AnyElement> = match facts {
 		Facts::NoFiles => vec![
 			Words::new("No study files yet.", Role::Body, tokens.text.two).named(PAGE, "facts-no-files").into_any_element(),
@@ -76,20 +92,25 @@ fn facts(model: &ProgressModel, facts: &Facts, width: Pixels, window: &mut Windo
 		],
 		Facts::NotRead => vec![Words::new("No facts yet. They show up once your agent reads the files.", Role::Body, tokens.text.two).named(PAGE, "facts-none").wraps().into_any_element()],
 		Facts::Grid { cells, studied } => {
-			let count = Words::new(format!("{studied} of {} studied", cells.len()), Role::Body, tokens.text.three).named(PAGE, "facts-count");
+			let count = Words::new(format!("{studied} of {} studied", cells.len()), Role::Count, tokens.text.two).named(PAGE, "facts-count");
 			let all = overflows(cells.len(), width).then(|| h_flex().child(keys::quiet(PAGE, "facts-all", format!("All {} on the Graph", cells.len()), cx).h(tokens.size.bar_key).on_click(go_to(&model.frame, place(SpacePage::Graph), window))));
 			let grid = fact_grid(PAGE, cells, width, go_to(&model.frame, place(SpacePage::Graph), window), window, cx);
-			return section("facts").child(head.child(count)).child(grid).children(all).test_support().into_any_element();
+			return section("facts", color_index, pad_x, cx)
+				.child(v_flex().w_full().gap(px(4.)).child(label("facts", "Facts", cx)).child(count))
+				.child(grid)
+				.children(all)
+				.test_support()
+				.into_any_element();
 		}
 	};
-	section("facts").child(head).children(body).test_support().into_any_element()
+	section("facts", color_index, pad_x, cx).child(label("facts", "Facts", cx)).children(body).test_support().into_any_element()
 }
 
 /// The topic most needed on the deadlines ahead and the line naming them; "Study" shows under the
 /// pointer, and the whole row studies it.
-fn most_needed(model: &ProgressModel, needed: &Needed, cx: &App) -> AnyElement {
+fn most_needed(model: &ProgressModel, needed: &Needed, color_index: Option<usize>, pad_x: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Body, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.three).named(PAGE, "needed-line").wraps());
+	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Section, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.two).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
 	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), needed.topic_id.to_string());
 	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat)
@@ -100,12 +121,12 @@ fn most_needed(model: &ProgressModel, needed: &Needed, cx: &App) -> AnyElement {
 		.child(words)
 		.end(div(), div().flex_none().child(study))
 		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
-	div().id(reg("progress:needed")).w_full().child(key).test_support().into_any_element()
+	section("needed", color_index, pad_x, cx).child(label("needed-head", "Most needed", cx)).child(key).test_support().into_any_element()
 }
 
 /// "Path, 3 of 7", the next topic with "Study", the three after it, "Show all" and asking the
 /// teacher to change it.
-fn path_section(model: &ProgressModel, path: &PathSide, cx: &App) -> AnyElement {
+fn path_section(model: &ProgressModel, path: &PathSide, color_index: Option<usize>, pad_x: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let next: AnyElement = match &path.next {
 		Some((topic_id, name)) => {
@@ -120,7 +141,7 @@ fn path_section(model: &ProgressModel, path: &PathSide, cx: &App) -> AnyElement 
 		None => Words::new(ALL_STRONG, Role::Body, tokens.text.two).named(PAGE, "path-strong").wraps().into_any_element(),
 	};
 	let rows = path.rows.iter().enumerate().map(|(at, name)| {
-		let square = div().size(px(6.)).flex_none().rounded(px(1.5)).bg(tokens.surface.track);
+		let square = div().size(px(6.)).flex_none().rounded(px(0.)).bg(tokens.surface.track);
 		h_flex().w_full().gap(px(8.)).child(square).child(div().flex_1().min_w_0().child(Words::new(name.clone(), Role::Body, tokens.text.two).named(PAGE, &format!("path-row-{at}")).cut()))
 	});
 	let show_all = path.show_all.map(|all| {
@@ -128,16 +149,17 @@ fn path_section(model: &ProgressModel, path: &PathSide, cx: &App) -> AnyElement 
 		keys::quiet(PAGE, "path-show-all", format!("Show all {all}"), cx).h(tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, ProgressPage::show_whole_path))
 	});
 	let keys = h_flex().gap(px(4.)).children(show_all).child(ask_path(model, CHANGE_PATH_LINE, "path-change", cx).h(tokens.size.bar_key));
-	section("path").child(label("path-head", path.head.clone(), cx)).child(next).child(v_flex().w_full().gap(px(6.)).children(rows)).child(keys).test_support().into_any_element()
+	section("path", color_index, pad_x, cx).child(label("path-head", path.head.clone(), cx)).child(next).child(v_flex().w_full().gap(px(6.)).children(rows)).child(keys).test_support().into_any_element()
 }
 
 /// "Can you trust your confidence?", its explaining mark and the takeaway; the five bars; the
 /// questions answered sure and wrong, each opening its lesson.
-fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &mut Window, cx: &mut App) -> AnyElement {
+fn confidence_section(model: &ProgressModel, confidence: &Confidence, color_index: Option<usize>, pad_x: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let info = div()
 		.id(ctl(PAGE, "confidence-info"))
 		.size(px(20.))
+		.flex_none()
 		.flex()
 		.items_center()
 		.justify_center()
@@ -150,7 +172,7 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 			.build(window, cx)
 		})
 		.test_support();
-	let head = h_flex().w_full().gap(px(6.)).child(label("confidence", "Can you trust your confidence?", cx)).child(info);
+	let head = h_flex().w_full().items_start().gap(px(6.)).child(div().flex_1().min_w_0().child(label("confidence", "Can you trust your confidence?", cx))).child(div().pt(px(6.)).child(info));
 	let takeaway = confidence.takeaway.clone().map(|said| Words::new(said, Role::Body, tokens.text.two).named(PAGE, "confidence-takeaway").wraps());
 	let wrong: Vec<AnyElement> = confidence
 		.sure_but_wrong
@@ -164,22 +186,22 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 		})
 		.collect();
 	let bars = confidence_bars(PAGE, &confidence.bars, window, cx);
-	section("confidence").child(head).children(takeaway).child(bars).children((!wrong.is_empty()).then(|| v_flex().w_full().children(wrong))).test_support().into_any_element()
+	section("confidence", color_index, pad_x, cx).child(head).children(takeaway).child(bars).children((!wrong.is_empty()).then(|| v_flex().w_full().children(wrong))).test_support().into_any_element()
 }
 
 /// "Notes" with "All", and one row of pages, weakest topic first; "All" grows the row into a grid.
-fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, width: Pixels, cx: &App) -> AnyElement {
+fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, color_index: Option<usize>, pad_x: Pixels, width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let fits = ((f32::from(width) + NOTE_GAP) / (NOTE_PAGE.0 + NOTE_GAP)).floor().max(1.) as usize;
 	let shown = if whole { pages.len() } else { pages.len().min(fits) };
 	let page_of = |at: usize, note: &NotePage| {
 		let thing = format!("note-page-{at}");
-		let mut key = Key::new(ctl(PAGE, &thing), KeyKind::Plain)
+		let mut key = Key::new(ctl(PAGE, &thing), KeyKind::OnRaised)
 			.w(px(NOTE_PAGE.0))
 			.h(px(NOTE_PAGE.1))
 			.p(px(10.))
 			.items_start()
-			.corner(tokens.radius.block)
+			.corner(px(0.))
 			.child(Words::new(note.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5));
 		if let Some(path) = &note.path {
 			let (page, name, path) = (model.page.clone(), note.name.clone(), path.clone());
@@ -190,6 +212,6 @@ fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, width: Pixels, 
 	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, note)| page_of(at, note)).collect();
 	let page = model.page.clone();
 	let all = (pages.len() > fits).then(|| keys::quiet(PAGE, "notes-all", if whole { "Fewer" } else { "All" }, cx).h(tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, ProgressPage::toggle_notes)));
-	let head = h_flex().w_full().child(label("notes", "Notes", cx)).child(div().flex_1()).children(all);
-	section("notes").child(head).child(h_flex().w_full().flex_wrap().gap(px(NOTE_GAP)).children(shown_pages)).test_support().into_any_element()
+	let head = h_flex().w_full().items_center().child(div().flex_1().min_w_0().child(label("notes", "Notes", cx))).children(all);
+	section("notes", color_index, pad_x, cx).child(head).child(h_flex().w_full().flex_wrap().gap(px(NOTE_GAP)).children(shown_pages)).test_support().into_any_element()
 }

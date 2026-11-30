@@ -14,6 +14,8 @@ use super::PAGE;
 use crate::derive::graph_chain::{ChainSortCol, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::settings::page_title;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -27,7 +29,7 @@ const SORTS: [(ChainSortCol, &str, &str); 3] = [
 ];
 
 /// Renders the All-facts chain table overlay covering the Graph page area.
-pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, pad_x: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, pad_x: Pixels, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let search_box = div().w(px(240.)).max_w_full().child(field(PAGE, "chains-search", &model.chain_search, None, window, cx));
 	let tokens = &cx.look().tokens;
 	let by_id: HashMap<&str, &GraphProposition> = snap.propositions.iter().map(|n| (n.id.as_ref(), n)).collect();
@@ -48,15 +50,15 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 	let header = h_flex()
 		.w_full()
 		.flex_wrap()
-		.items_center()
-		.gap(px(12.))
+		.items_end()
+		.gap(px(16.))
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w_0()
-				.gap(px(2.))
-				.child(Words::new("All facts", Role::Title, tokens.text.one).named(PAGE, "chains-title"))
-				.child(Words::new(count_line(snap.propositions.len(), model.space_name.as_deref()), Role::Ui, tokens.text.two).named(PAGE, "chains-count")),
+				.gap(px(6.))
+				.child(page_title(PAGE, "chains-title", "All facts", narrow, cx))
+				.child(Words::new(count_line(snap.propositions.len(), model.space_name.as_deref()), Role::Count, tokens.text.two).named(PAGE, "chains-count")),
 		)
 		.child(search_box)
 		.child(close_key);
@@ -79,7 +81,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		sort_row = sort_row.child(key);
 	}
 
-	let mut list = v_flex().w_full().p(px(16.)).gap(px(6.)).bg(tokens.surface.raised).rounded(tokens.radius.raised);
+	let mut list = sheet(None, cx).flex().flex_col().w_full().px(px(24.)).py(px(16.)).gap(px(6.));
 	if groups.is_empty() {
 		list = list.child(Words::new("No matching facts.", Role::Ui, tokens.text.two).named(PAGE, "chains-nomatch"));
 	} else {
@@ -99,9 +101,12 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		.child(
 			v_flex()
 				.w_full()
+				.max_w(tokens.size.page_max_w)
+				.mx_auto()
 				.px(pad_x)
-				.py(px(16.))
-				.gap(px(14.))
+				.pt(px(40.))
+				.pb(px(64.))
+				.gap(px(16.))
 				.child(header)
 				.child(Words::new("Picking a file or a fact also picks the facts it builds on.", Role::Ui, tokens.text.two).named(PAGE, "chains-hint").wraps())
 				.child(sort_row)
@@ -128,8 +133,10 @@ fn cluster_block(model: &GraphModel, group: &crate::derive::graph_chain::Cluster
 			.flex_none()
 			.px(px(6.))
 			.py(px(2.))
-			.rounded(px(4.))
-			.bg(tokens.surface.selected)
+			.rounded(tokens.radius.key)
+			.border_1()
+			.border_color(tokens.surface.border)
+			.bg(tokens.surface.page)
 			.child(Words::new("Lesson", Role::Ui, tokens.text.two).named(PAGE, &format!("cluster-tag-{gi}")))
 	});
 
@@ -142,8 +149,8 @@ fn cluster_block(model: &GraphModel, group: &crate::derive::graph_chain::Cluster
 		.child(expander(&format!("cluster-exp-{gi}"), open, move |_, cx| toggle_page.update(cx, |g, cx| g.toggle_cluster(gkey.clone(), cx)), cx))
 		.child(div().flex_1().min_w_0().child(Words::new(display, Role::Body, if group.label.is_some() { tokens.text.one } else { tokens.text.three }).named(PAGE, &format!("cluster-name-{gi}")).cut()))
 		.children(lesson_tag)
-		.child(Words::new(fact_count(group.node_ids.len()), Role::Ui, tokens.text.two).named(PAGE, &format!("cluster-count-{gi}")))
-		.child(Words::new(date, Role::Ui, tokens.text.three).named(PAGE, &format!("cluster-date-{gi}")));
+		.child(Words::new(fact_count(group.node_ids.len()), Role::Count, tokens.text.two).named(PAGE, &format!("cluster-count-{gi}")))
+		.child(Words::new(date, Role::Count, tokens.text.three).named(PAGE, &format!("cluster-date-{gi}")));
 
 	let mut block = v_flex().w_full().gap(px(2.)).child(head_row);
 	if open {
@@ -159,22 +166,29 @@ fn picked_selection_bar(model: &GraphModel, pad_x: Pixels, cx: &App) -> AnyEleme
 	let clear_page = model.page.clone();
 	let del_page = model.page.clone();
 	let n = model.chain_selection.len();
+	let clear_key = Key::new(ctl(PAGE, "chains-clear"), KeyKind::Bar)
+		.h(tokens.size.bar_key)
+		.px(px(12.))
+		.child(Words::new("Clear", Role::Ui, tokens.bar.muted).named(PAGE, "chains-clear-label"))
+		.on_click(move |_, _, cx| clear_page.update(cx, |g, cx| g.clear_chain_selection(cx)));
 	h_flex()
 		.id(reg("graph:picked-bar"))
 		.w_full()
 		.flex_none()
 		.px(pad_x)
 		.py(px(10.))
-		.bg(tokens.surface.overlay)
+		.bg(tokens.bar.fill)
+		.border_t_1()
+		.border_color(tokens.bar.rim)
 		.items_center()
 		.justify_between()
 		.gap(px(12.))
-		.child(Words::new(format!("{} picked", fact_count(n)), Role::Key, tokens.text.one).named(PAGE, "picked-summary"))
+		.child(Words::new(format!("{} picked", fact_count(n)), Role::Count, tokens.bar.ink).named(PAGE, "picked-summary"))
 		.child(
 			h_flex()
 				.items_center()
 				.gap(px(8.))
-				.child(keys::quiet(PAGE, "chains-clear", "Clear", cx).on_click(move |_, _, cx| clear_page.update(cx, |g, cx| g.clear_chain_selection(cx))))
+				.child(clear_key)
 				.child(keys::danger(PAGE, "chains-delete", "Delete", cx).on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_selected(window, cx)))),
 		)
 		.test_support()
@@ -203,8 +217,10 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 			div()
 				.px(px(8.))
 				.py(px(2.))
-				.rounded(px(5.))
-				.bg(tokens.surface.hover)
+				.rounded(tokens.radius.key)
+				.border_1()
+				.border_color(tokens.surface.border)
+				.bg(tokens.surface.page)
 				.child(Words::new(name, Role::Ui, tokens.text.one).named(PAGE, &format!("chain-chip-{gi}-{ci}-{i}")).wraps()),
 		);
 	}
@@ -219,8 +235,8 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 		.child(tick_box(&format!("chain-tick-{gi}-{ci}"), mark, move |_, cx| tick_page.update(cx, |g, cx| g.toggle_chain_nodes(tick_ids.clone(), next_select, cx)), cx))
 		.child(expander(&format!("chain-exp-{gi}-{ci}"), open, move |_, cx| exp_page.update(cx, |g, cx| g.toggle_chain(cid.clone(), cx)), cx))
 		.child(chips)
-		.child(Words::new(fact_count(ids.len()), Role::Ui, tokens.text.two).named(PAGE, &format!("chain-cnt-{gi}-{ci}")))
-		.child(Words::new(date, Role::Ui, tokens.text.three).named(PAGE, &format!("chain-dt-{gi}-{ci}")));
+		.child(Words::new(fact_count(ids.len()), Role::Count, tokens.text.two).named(PAGE, &format!("chain-cnt-{gi}-{ci}")))
+		.child(Words::new(date, Role::Count, tokens.text.three).named(PAGE, &format!("chain-dt-{gi}-{ci}")));
 
 	let mut out = v_flex().w_full().child(row);
 	if open {
@@ -271,7 +287,7 @@ fn tick_box(slug: &str, mark: TickMark, on_click: impl Fn(&mut Window, &mut App)
 	Key::new(ctl(PAGE, slug), KeyKind::Flat)
 		.size(px(20.))
 		.justify_center()
-		.child(div().size(px(16.)).rounded(px(4.)).bg(bg).flex().items_center().justify_center().children(inner))
+		.child(div().size(px(16.)).rounded(tokens.radius.key).border_1().border_color(tokens.surface.border).bg(bg).flex().items_center().justify_center().children(inner))
 		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }

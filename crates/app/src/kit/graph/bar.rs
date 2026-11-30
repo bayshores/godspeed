@@ -23,7 +23,7 @@ pub(crate) fn top_strip(model: &GraphModel, has_facts: bool, pad_x: gpui_kit::Pi
 	}
 	let find_box = (has_facts && model.find_open).then(|| div().w(px(260.)).max_w_full().child(field(PAGE, "find-field", &model.find_input, None, window, cx)));
 	let tokens = &cx.look().tokens;
-	let mut row = h_flex().id(reg("graph:bar")).w_full().min_h(px(36.)).px(pad_x).pt(px(8.)).pb(px(4.)).items_center().justify_end().gap(px(8.)).test_support();
+	let mut row = h_flex().id(reg("graph:bar")).w_full().max_w(tokens.size.page_max_w).mx_auto().min_h(px(36.)).px(pad_x).pt(px(12.)).pb(px(4.)).items_center().justify_end().gap(px(8.)).test_support();
 
 	if has_facts {
 		if let Some(box_el) = find_box {
@@ -99,7 +99,7 @@ pub(crate) fn foot_bar(
 			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.fly_whole(cx)))
 	};
 
-	let mut bar = h_flex().id(reg("graph:foot")).w_full().flex_none().h(px(44.)).px(pad_x).items_center().gap(px(16.)).test_support();
+	let mut bar = h_flex().id(reg("graph:foot")).w_full().max_w(tokens.size.page_max_w).mx_auto().flex_none().h(px(48.)).px(pad_x).items_center().gap(px(20.)).test_support();
 
 	if let Some(matches) = &model.matches {
 		bar = bar.child(find_status(matches, topic_count, cx));
@@ -152,9 +152,9 @@ fn in_view_counts(iv: &InView, cx: &App) -> AnyElement {
 				h_flex()
 					.items_center()
 					.gap(px(5.))
-					.child(Words::new(format!("{}", iv.lit), Role::Key, tokens.text.one).named(PAGE, "in-view-lit"))
+					.child(Words::new(format!("{}", iv.lit), Role::Count, tokens.text.one).named(PAGE, "in-view-lit"))
 					.child(Words::new("of", Role::Ui, tokens.text.two).named(PAGE, "in-view-of"))
-					.child(Words::new(format!("{}", iv.facts), Role::Key, tokens.text.one).named(PAGE, "in-view-total"))
+					.child(Words::new(format!("{}", iv.facts), Role::Count, tokens.text.one).named(PAGE, "in-view-total"))
 					.child(Words::new("lit", Role::Ui, tokens.text.two).named(PAGE, "in-view-lit-word")),
 			)
 			.into_any_element()
@@ -174,7 +174,7 @@ fn count_pair(n: usize, singular: &str, name: &str, cx: &App) -> AnyElement {
 	h_flex()
 		.items_center()
 		.gap(px(6.))
-		.child(Words::new(format!("{n}"), Role::Key, tokens.text.one).named(PAGE, &format!("{name}-n")))
+		.child(Words::new(format!("{n}"), Role::Count, tokens.text.one).named(PAGE, &format!("{name}-n")))
 		.child(Words::new(word, Role::Ui, tokens.text.two).named(PAGE, &format!("{name}-w")))
 		.into_any_element()
 }

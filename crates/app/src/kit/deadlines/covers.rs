@@ -13,6 +13,7 @@ use super::model::{DETAIL_PAGE, month_day};
 use crate::frame::{Frame, go_to};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::deadline_detail::DeadlineDetailPage;
@@ -24,6 +25,7 @@ pub(crate) struct CoversSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) page: &'a Entity<DeadlineDetailPage>,
 	pub(crate) space_id: &'a SharedString,
+	pub(crate) color_index: usize,
 	pub(crate) deadline: &'a SpaceDeadlineRecord,
 	pub(crate) material: &'a DeadlineMaterial,
 	pub(crate) teacher_name: &'a str,
@@ -63,20 +65,23 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, window: &mut Window, cx: &mut A
 	let tokens = &cx.look().tokens;
 	let req_line = spec.request_line.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "covers-req-line").wraps());
 
-	v_flex()
+	sheet(Some(spec.color_index), cx)
 		.id(reg("deadline:covers"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			h_flex()
 				.w_full()
+				.min_h(px(48.))
 				.items_center()
 				.justify_between()
 				.gap(px(8.))
-				.child(Words::new("What's on it", Role::Section, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
+				.child(Words::new("What's on it", Role::Display, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
 				.child(pick_btn),
 		)
 		.child(Words::new(summary, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "covers-summary").wraps())
@@ -109,14 +114,16 @@ fn empty_covers_card(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(RequestKind::Coverage, cx)));
 	}
 	let pick_btn = keys::plain(DETAIL_PAGE, "covers-pick", "Pick files", cx).on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
-	v_flex()
+	sheet(Some(spec.color_index), cx)
 		.id(reg("deadline:covers"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(Words::new("What's on it", Role::Section, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
+		.child(Words::new("What's on it", Role::Display, tokens.text.one).named(DETAIL_PAGE, "covers-title"))
 		.children(message)
 		.child(h_flex().flex_wrap().gap(px(8.)).child(ask_btn).child(pick_btn))
 		.test_support()
@@ -179,8 +186,10 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.w_full()
 		.p(px(12.))
 		.gap(px(8.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.hover)
+		.rounded(tokens.radius.field)
+		.bg(tokens.surface.page)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.child(
 			h_flex()
 				.w_full()
@@ -225,7 +234,7 @@ fn day_group(label: &str, days: &[MaterialDay], cx: &App) -> AnyElement {
 
 fn day_row(day: &MaterialDay, open: bool, actions: Option<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let date_el = day.date.as_deref().map(|d| div().w(px(54.)).flex_none().child(Words::new(month_day(d), Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("dd-{}", day.key))));
+	let date_el = day.date.as_deref().map(|d| div().w(px(62.)).flex_none().child(Words::new(month_day(d), Role::Count, tokens.text.two).named(DETAIL_PAGE, &format!("dd-{}", day.key))));
 	let parts_text = if day.state == DayState::Failed {
 		DayState::Failed.word().to_owned()
 	} else if day.state == DayState::Info && day.parts.is_empty() {

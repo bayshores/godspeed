@@ -14,10 +14,9 @@ use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
-use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
-use crate::kit::words::{Role, Words};
-use crate::kit::{activity, ctl, follow_slip, reg, reg_fills};
+use crate::kit::settings::{tab_key, tab_row};
+use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
 use crate::motion::{self, Travel};
@@ -183,43 +182,16 @@ fn space_tabs_bar(
 		.map(|&tab| {
 			let thing = format!("tab-{}", tab.name().to_lowercase());
 			let picked = page == Some(tab);
-			let words = Words::new(tab.name(), Role::Section, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
 			let place = Place::Space { id: space.id.clone(), page: tab };
-			Key::new(ctl("head", &thing), KeyKind::Flat)
-				.h(px(44.))
-				.px(px(14.))
-				.corner(px(0.))
-				.border_b_2()
-				.border_color(if picked { spot } else { tokens.surface.page.opacity(0.) })
-				.child(words)
-				.on_click(go_to(frame, place, window))
-				.into_any_element()
+			tab_key("head", &thing, tab.name(), picked, spot, cx).on_click(go_to(frame, place, window)).into_any_element()
 		})
 		.collect();
 	for (idx, plugin) in plugins.iter().enumerate() {
 		let thing = format!("tab-plugin-{idx}");
 		let picked = active_plugin == Some(&plugin.id);
-		let words = Words::new(plugin.label.clone(), Role::Section, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
 		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
-		tabs.push(
-			Key::new(ctl("head", &thing), KeyKind::Flat)
-				.h(px(44.))
-				.px(px(14.))
-				.corner(px(0.))
-				.border_b_2()
-				.border_color(if picked { spot } else { tokens.surface.page.opacity(0.) })
-				.child(words)
-				.on_click(go_to(frame, place, window))
-				.into_any_element(),
-		);
+		tabs.push(tab_key("head", &thing, plugin.label.clone(), picked, spot, cx).on_click(go_to(frame, place, window)).into_any_element());
 	}
-	let row = h_flex()
-		.w_full()
-		.max_w(tokens.size.page_max_w)
-		.mx_auto()
-		.gap(px(6.))
-		.border_b_2()
-		.border_color(tokens.surface.border)
-		.children(tabs);
-	div().id(reg("head")).w_full().flex_none().pt(px(12.)).px(side).child(row).test_support().into_any_element()
+	let row = tab_row(reg("head:tabs"), tabs, cx).max_w(tokens.size.page_max_w).mx_auto();
+	div().id(reg("head")).w_full().flex_none().pt(px(16.)).px(side).child(row).test_support().into_any_element()
 }

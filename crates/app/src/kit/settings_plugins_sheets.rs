@@ -9,6 +9,7 @@ use super::settings_plugins::PAGE;
 use crate::derive::settings_agent::{addable_plugins, plugin_line};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::settings_plugins::SettingsPluginsPage;
@@ -17,14 +18,16 @@ use crate::records::settings_plugins::{InstalledPluginRecord, ListedPluginRecord
 pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let add_page = page.clone();
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-plugins:empty"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(28.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
-		.child(Words::new("No plugins yet.", Role::Section, tokens.text.one).named(PAGE, "empty-title"))
+		.child(Words::new("No plugins yet.", Role::Display, tokens.text.one).named(PAGE, "empty-title"))
 		.child(Words::new("Add a plugin from godspeed's reviewed list or from a folder on your computer.", Role::Body, tokens.text.two).named(PAGE, "empty-body").wraps())
 		.child(h_flex().pt(px(4.)).child(keys::plain(PAGE, "empty-add", "Add a plugin", cx).on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add))))
 		.test_support()
@@ -95,14 +98,16 @@ pub(super) fn draw_broken_sheet(
 		h_flex().w_full().justify_end().gap(px(8.)).child(show_btn).child(rm_btn).into_any_element()
 	};
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "broken-action-error").wraps());
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-plugins:broken"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(22.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
-		.child(Words::new(plugin.id.clone(), Role::Section, tokens.text.one).named(PAGE, "broken-title"))
+		.child(Words::new(plugin.id.clone(), Role::Display, tokens.text.one).named(PAGE, "broken-title"))
 		.child(Words::new("This plugin couldn't load.", Role::Body, tokens.status.wrong).named(PAGE, "broken-label"))
 		.child(Words::new(load_err.to_owned(), Role::Code, tokens.text.two).named(PAGE, "broken-reason").wraps())
 		.children(err_el)
@@ -143,6 +148,8 @@ pub(super) fn draw_add_sheet(
 				.gap(px(14.))
 				.p(px(12.))
 				.rounded(tokens.radius.row)
+				.border_1()
+				.border_color(tokens.surface.border)
 				.bg(tokens.surface.page)
 				.child(
 					v_flex()
@@ -172,18 +179,20 @@ pub(super) fn draw_add_sheet(
 	}
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "add-error").wraps());
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-plugins:add"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(22.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(16.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
 		.child(
 			v_flex()
 				.w_full()
 				.gap(px(4.))
-				.child(Words::new("Add a plugin", Role::Section, tokens.text.one).named(PAGE, "add-title"))
+				.child(Words::new("Add a plugin", Role::Display, tokens.text.one).named(PAGE, "add-title"))
 				.child(Words::new("Checked by godspeed.", Role::Ui, tokens.text.two).named(PAGE, "add-subtitle")),
 		)
 		.child(catalog_body)
@@ -193,7 +202,7 @@ pub(super) fn draw_add_sheet(
 				.w_full()
 				.pt(px(12.))
 				.gap(px(10.))
-				.child(div().w_full().h(px(1.)).bg(tokens.surface.track))
+				.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
 				.child(
 					h_flex()
 						.w_full()

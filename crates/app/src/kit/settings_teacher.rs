@@ -9,6 +9,7 @@ use crate::kit::agent_card::draw_agent_card;
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 #[cfg(all(test, target_os = "macos"))]
@@ -56,29 +57,28 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, window: &mut Wind
 	let card_inner = draw_agent_card(&setup, Some(foot), window, cx);
 	let tokens = &cx.look().tokens;
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-teacher:card"))
+		.flex()
+		.flex_col()
 		.w_full()
+		.max_w(px(720.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(16.))
 		.child(
 			v_flex()
 				.w_full()
 				.gap(px(4.))
-				.child(Words::new("Your teacher", Role::Section, tokens.text.one).named(PAGE, "heading"))
+				.child(Words::new("Your teacher", Role::Display, tokens.text.one).named(PAGE, "heading"))
 				.child(
 					Words::new("Which agent runs your lessons, what you call it, and where godspeed keeps its folder.", Role::Ui, tokens.text.two)
 						.named(PAGE, "about")
 						.wraps(),
 				),
 		)
-		.child(
-			v_flex()
-				.w_full()
-				.p(px(20.))
-				.rounded(tokens.radius.raised)
-				.bg(tokens.surface.hover)
-				.child(card_inner),
-		)
+		.child(card_inner)
 		.test_support()
 		.into_any_element()
 }

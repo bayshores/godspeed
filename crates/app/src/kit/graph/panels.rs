@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 use super::{PAGE, moon_element, topic_mark};
 use crate::derive::graph::{answer_line, fact_links, same_words, share_links, sure_miss_note, topic_count_line, topic_neighbors};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -81,8 +82,8 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 		.flex_1()
 		.min_w_0()
 		.gap(px(10.))
-		.child(Words::new(topic.name.clone(), Role::Title, tokens.text.one).named(PAGE, "topic-name").wraps())
-		.child(Words::new(topic_count_line(facts.len(), topic), Role::Ui, tokens.text.two).named(PAGE, "topic-score"));
+		.child(Words::new(topic.name.clone(), Role::Display, tokens.text.one).named(PAGE, "topic-name").wraps())
+		.child(Words::new(topic_count_line(facts.len(), topic), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
 
 	if !moons.is_empty() {
 		mid = mid.child(h_flex().flex_wrap().gap(px(6.)).children(moons));
@@ -140,13 +141,13 @@ pub(crate) fn fact_pane(
 
 	let moon_size = if stacked { 54. } else { 72. };
 	let moon = moon_element(fact, moon_size);
-	let answers = Words::new(answer_line(fact), Role::Ui, tokens.text.two).named(PAGE, "fact-answers").wraps();
+	let answers = Words::new(answer_line(fact), Role::Count, tokens.text.two).named(PAGE, "fact-answers").wraps();
 
 	let mut words_col = v_flex()
 		.flex_1()
 		.min_w_0()
 		.gap(px(8.))
-		.child(Words::new(fact.name.clone(), Role::Title, tokens.text.one).named(PAGE, "fact-name").wraps());
+		.child(Words::new(fact.name.clone(), Role::Display, tokens.text.one).named(PAGE, "fact-name").wraps());
 
 	if let Some(stmt_entity) = stmt_entity {
 		words_col = words_col.child(div().w_full().max_w(px(640.)).child(stmt_entity));
@@ -227,16 +228,14 @@ pub(crate) fn fact_pane(
 }
 
 fn panel_card(name: &str, alone: bool, inner: AnyElement, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	div()
+	sheet(None, cx)
 		.id(reg(&format!("{PAGE}:{name}")))
 		.w_full()
 		.max_h(px(if alone { 640. } else { 320. }))
 		.overflow_y_scroll()
-		.p(px(20.))
-		.bg(tokens.surface.raised)
-		.rounded(tokens.radius.raised)
-		.shadow(tokens.shadow.raised.clone())
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.child(inner)
 		.test_support()
 		.into_any_element()

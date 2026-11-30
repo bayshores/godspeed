@@ -9,13 +9,14 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, rgb};
 
-use super::model::{DETAIL_PAGE, count_block_parts, is_due_soon, is_overdue};
+use super::model::{DETAIL_PAGE, count_block_parts, is_overdue};
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -26,70 +27,122 @@ use crate::records::deadlines_page::{DeadlineAboutData, FileProblemRecord, Space
 use crate::records::files::SpaceFile;
 use crate::records::progress::LessonRow;
 
-/// Size variant for `deadline_block`.
+/// Size variant for `count_block` / `done_block` / `deadline_block`, matching `count-block.tsx`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockSize {
 	List,
+	Card,
+	Band,
 	Head,
 }
 
-/// Quiet countdown block on a deadline row or Deadline detail head: time left in the space's
-/// color (or pale when more than a week out), "Done" stamp, or "was due" once overdue.
-pub(crate) fn deadline_block(page: &'static str, d: &SpaceDeadlineRecord, color_index: usize, now_ms: i64, size: BlockSize, pale: bool, cx: &App) -> AnyElement {
-	let id = d.id.as_ref();
+impl BlockSize {
+	fn dims(self) -> (Pixels, Pixels, Pixels, Pixels) {
+		match self {
+			BlockSize::List => (px(96.), px(84.), px(32.), px(36.)),
+			BlockSize::Card => (px(112.), px(96.), px(48.), px(52.)),
+			BlockSize::Band => (px(116.), px(96.), px(48.), px(52.)),
+			BlockSize::Head => (px(120.), px(120.), px(64.), px(68.)),
+		}
+	}
+}
+
+/// Grey surface for done / overdue blocks (`color-mix(in srgb, var(--border) 50%, var(--card))`).
+fn grey_block_bg(cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
-	let (w, min_h) = match size {
-		BlockSize::List => (px(88.), px(78.)),
-		BlockSize::Head => (px(112.), px(108.)),
-	};
-	if d.done {
-		return v_flex()
-			.w(w)
-			.min_h(min_h)
-			.flex_none()
-			.items_center()
-			.justify_center()
-			.gap(px(4.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.hover)
-			.child(Icon::new(IconName::Check).size(px(16.)).text_color(tokens.spaces[color_index].fill))
-			.child(Words::new("Done", Role::Key, tokens.text.two).named(page, &format!("blk-done-{id}")))
-			.into_any_element();
-	}
-	if is_overdue(d, now_ms) {
-		return v_flex()
-			.w(w)
-			.min_h(min_h)
-			.flex_none()
-			.items_center()
-			.justify_center()
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.hover)
-			.child(Words::new("was due", Role::Key, tokens.status.wrong).named(page, &format!("blk-due-{id}")))
-			.into_any_element();
-	}
-	let (num, unit) = d.due_ms.map(|due| count_block_parts(due, now_ms)).unwrap_or_else(|| ("—".to_owned(), String::new()));
-	let soon = d.due_ms.is_some_and(|due| is_due_soon(due, now_ms));
-	let (bg, fg, unit_fg) = if pale {
-		(tokens.surface.hover, tokens.text.one, tokens.text.two)
-	} else if soon {
-		(tokens.status.soon, tokens.text.on_main, tokens.text.on_main)
-	} else {
-		(tokens.spaces[color_index].fill, tokens.text.on_main, tokens.text.on_main)
-	};
-	let num_role = if size == BlockSize::Head { Role::Display } else { Role::Title };
+	tokens.surface.sheet.blend(tokens.surface.border.opacity(0.50))
+}
+
+/// Washed space color for rows due more than a week out (`57%` space color over `--lh-space-wash`).
+fn pale_space_bg(color: Hsla, cx: &App) -> Hsla {
+	let wash: Hsla = if cx.look().tokens.is_light { rgb(0xffffff).into() } else { rgb(0x000000).into() };
+	wash.blend(color.opacity(0.57))
+}
+
+/// Solid space-color DotGothic16 count block flush on a sheet's edge (`CountBlock` in `v0.6.83`).
+pub(crate) fn count_block(
+	page: &'static str,
+	(num_thing, unit_thing): (&str, &str),
+	(num, unit): (SharedString, SharedString),
+	(bg, fg): (Hsla, Hsla),
+	size: BlockSize,
+	cx: &App,
+) -> gpui_kit::Div {
+	let tokens = &cx.look().tokens;
+	let (w, min_h, num_size, num_line) = size.dims();
+	let num_el = div()
+		.id(ElementId::Name(format!("txt:{page}:{num_thing}").into()))
+		.font_family(tokens.fonts.pixel)
+		.text_size(num_size)
+		.line_height(num_line)
+		.text_color(fg)
+		.whitespace_nowrap()
+		.child(num)
+		.test_support();
+	let unit_el = (!unit.is_empty()).then(|| Words::new(unit, Role::Count, fg).named(page, unit_thing));
 	v_flex()
 		.w(w)
 		.min_h(min_h)
 		.flex_none()
 		.items_center()
 		.justify_center()
+		.px(px(6.))
+		.py(px(10.))
 		.gap(px(2.))
-		.rounded(tokens.radius.row)
 		.bg(bg)
-		.child(Words::new(num, num_role, fg).named(page, &format!("blk-num-{id}")))
-		.child(Words::new(unit, Role::Ui, unit_fg).named(page, &format!("blk-unit-{id}")))
-		.into_any_element()
+		.child(num_el)
+		.children(unit_el)
+}
+
+/// Red rubber-stamp `Done` block on grey (`DoneBlock` / `Stamp` in `v0.6.83`).
+pub(crate) fn done_block(page: &'static str, thing: &str, size: BlockSize, cx: &App) -> gpui_kit::Div {
+	let tokens = &cx.look().tokens;
+	let (w, min_h, _, _) = size.dims();
+	let stamp = div()
+		.border_2()
+		.border_color(tokens.surface.stamp)
+		.rounded(tokens.radius.block)
+		.px(px(10.))
+		.py(px(4.))
+		.child(Words::new("Done", Role::Section, tokens.surface.stamp).named(page, thing));
+	v_flex()
+		.w(w)
+		.min_h(min_h)
+		.flex_none()
+		.items_center()
+		.justify_center()
+		.bg(grey_block_bg(cx))
+		.child(stamp)
+}
+
+/// `v0.6.83` countdown block on a deadline row or Deadline detail head: DotGothic16 time left on
+/// the space's color (or pale when more than a week out), red `Done` stamp, or `was due` on grey.
+pub(crate) fn deadline_block(page: &'static str, d: &SpaceDeadlineRecord, color_index: usize, now_ms: i64, size: BlockSize, pale: bool, cx: &App) -> AnyElement {
+	let id = d.id.as_ref();
+	let tokens = &cx.look().tokens;
+	if d.done {
+		return done_block(page, &format!("blk-done-{id}"), size, cx).into_any_element();
+	}
+	if is_overdue(d, now_ms) {
+		let (w, min_h, _, _) = size.dims();
+		return v_flex()
+			.w(w)
+			.min_h(min_h)
+			.flex_none()
+			.items_center()
+			.justify_center()
+			.bg(grey_block_bg(cx))
+			.child(Words::new("was due", Role::Count, tokens.text.one).named(page, &format!("blk-due-{id}")))
+			.into_any_element();
+	}
+	let (num, unit) = d.due_ms.map(|due| count_block_parts(due, now_ms)).unwrap_or_else(|| ("—".to_owned(), String::new()));
+	let space_fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
+	let (bg, fg) = if pale {
+		(pale_space_bg(space_fill, cx), tokens.text.one)
+	} else {
+		(space_fill, tokens.text.on_space)
+	};
+	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg), size, cx).into_any_element()
 }
 
 /// Homework / project problems card with numbered chips, Mark done, and Assignment file selector.
@@ -97,6 +150,7 @@ pub(crate) fn homework_card(
 	page: &Entity<DeadlineDetailPage>,
 	deadline: &SpaceDeadlineRecord,
 	files: &[SpaceFile],
+	color_index: usize,
 	saving: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -145,20 +199,23 @@ pub(crate) fn homework_card(
 	});
 
 	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(Some(color_index), cx)
 		.id(reg("deadline:homework"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			h_flex()
 				.w_full()
+				.min_h(px(48.))
 				.items_center()
 				.justify_between()
 				.gap(px(8.))
-				.child(Words::new("Problems", Role::Section, tokens.text.one).named(DETAIL_PAGE, "hw-title"))
+				.child(Words::new("Problems", Role::Display, tokens.text.one).named(DETAIL_PAGE, "hw-title"))
 				.child(done_btn),
 		)
 		.child(problems_el)
@@ -181,9 +238,9 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 	let (badge_bg, badge_fg) = if problem.done {
 		(tokens.text.one, tokens.text.on_main)
 	} else if is_next {
-		(tokens.surface.selected, tokens.text.one)
+		(tokens.surface.highlight, tokens.text.one)
 	} else {
-		(tokens.surface.hover, tokens.text.one)
+		(tokens.surface.page, tokens.text.one)
 	};
 	let title_fg = if problem.done { tokens.text.two } else { tokens.text.one };
 	let check = problem.done.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one));
@@ -198,12 +255,12 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 				.min_w(px(38.))
 				.px(px(6.))
 				.flex_none()
-				.rounded(px(6.))
+				.rounded(tokens.radius.block)
 				.bg(badge_bg)
 				.flex()
 				.items_center()
 				.justify_center()
-				.child(Words::new(problem.number.clone(), Role::Key, badge_fg).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
+				.child(Words::new(problem.number.clone(), Role::Count, badge_fg).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
 		)
 		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Body, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
 		.children(check)
@@ -215,9 +272,9 @@ pub(crate) fn about_sheet(
 	page: &Entity<DeadlineDetailPage>,
 	about: &DeadlineAboutData,
 	md_view: Option<Entity<TeacherText>>,
+	color_index: usize,
 	teacher_name: &str,
-	requesting: bool,
-	request_line: Option<String>,
+	(requesting, request_line): (bool, Option<String>),
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -232,14 +289,16 @@ pub(crate) fn about_sheet(
 		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(gs_core::spaces::deadline_requests::RequestKind::About, cx)));
 	}
 	let line_el = request_line.map(|l| Words::new(l, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "about-req-line").wraps());
-	v_flex()
+	sheet(Some(color_index), cx)
 		.id(reg("deadline:about"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(Words::new("What it's like", Role::Section, tokens.text.one).named(DETAIL_PAGE, "about-title"))
+		.child(Words::new("What it's like", Role::Display, tokens.text.one).named(DETAIL_PAGE, "about-title"))
 		.child(body)
 		.child(h_flex().child(ask_btn))
 		.children(line_el)
@@ -275,14 +334,16 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 		.collect();
 	let tokens = &cx.look().tokens;
 	Some(
-		v_flex()
+		sheet(Some(color_index), cx)
 			.id(reg("deadline:lessons"))
+			.flex()
+			.flex_col()
 			.w_full()
-			.p(px(18.))
-			.gap(px(10.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
-			.child(Words::new("Lessons", Role::Section, tokens.text.one).named(DETAIL_PAGE, "lessons-title"))
+			.px(px(24.))
+			.pt(px(20.))
+			.pb(px(24.))
+			.gap(px(12.))
+			.child(Words::new("Lessons", Role::Display, tokens.text.one).named(DETAIL_PAGE, "lessons-title"))
 			.children(rows)
 			.test_support()
 			.into_any_element(),

@@ -30,9 +30,11 @@ use crate::kit::files_tab::preview::{file_inspector, page_tree_callbacks};
 use crate::kit::files_tab::rows::{PAGE, RowContext, file_group_card};
 use crate::kit::files_tab::tree::{TreeViewSpec, file_tree};
 use crate::kit::files_tab::tree_model::tree_node_key;
+use crate::kit::deadlines::cards::{BlockSize, count_block};
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::placeholder::block;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -123,13 +125,14 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 	};
 
 	let foot = record_read.ready().and_then(|record| picked_bar(&model.page, &record.files, cx));
+	let max_w = cx.look().tokens.size.page_max_w;
 	let scroll_col = v_flex()
 		.id(reg(&format!("scroll:files:{}", room.width.name())))
 		.flex_1()
 		.min_h_0()
 		.w_full()
 		.overflow_y_scroll()
-		.child(v_flex().w_full().px(side).pt(px(12.)).pb(px(36.)).gap(px(16.)).child(body))
+		.child(v_flex().w_full().max_w(max_w).mx_auto().px(side).pt(px(24.)).pb(px(64.)).gap(px(24.)).child(body))
 		.test_support();
 	let inner = v_flex().size_full().min_h_0().child(scroll_col).children(foot);
 	let p_drop = model.page.clone();
@@ -175,7 +178,7 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 	v_flex()
 		.w_full()
 		.min_w_0()
-		.gap(px(16.))
+		.gap(px(24.))
 		.child(toolbar)
 		.children(summary)
 		.children(err_el)
@@ -253,19 +256,10 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 	}
 	let tokens = &cx.look().tokens;
 	let count = record.files.len();
-	let count_block = (count > 0).then(|| {
-		let accent = tokens.spaces[model.color_index].fill;
-		v_flex()
-			.w(px(76.))
-			.flex_none()
-			.py(px(10.))
-			.px(px(12.))
-			.rounded(tokens.radius.row)
-			.bg(accent)
-			.items_center()
-			.justify_center()
-			.child(Words::new(count.to_string(), Role::Title, tokens.text.on_main).named(PAGE, "count-num"))
-			.child(Words::new(if count == 1 { "file" } else { "files" }, Role::Ui, tokens.text.on_main).named(PAGE, "count-unit"))
+	let count_el = (count > 0).then(|| {
+		let accent = tokens.spaces[model.color_index % tokens.spaces.len()].fill;
+		let unit = if count == 1 { "file" } else { "files" };
+		count_block(PAGE, ("count-num", "count-unit"), (count.to_string().into(), unit.into()), (accent, tokens.text.on_space), BlockSize::Card, cx)
 	});
 
 	let mut summary_text = files_summary(&record.files);
@@ -281,7 +275,7 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 		}
 		summary_text.push_str(&removed);
 	}
-	let summary_el = (!summary_text.is_empty()).then(|| Words::new(summary_text, Role::Section, tokens.text.one).named(PAGE, "summary").wraps());
+	let summary_el = (!summary_text.is_empty()).then(|| Words::new(summary_text, Role::Title, tokens.text.one).named(PAGE, "summary").wraps());
 	let status_el = record.linked_folder.as_deref().map(|path| folder_status_row(path, &record.folder_status, model.now_ms, cx));
 
 	let shortcuts_btn = record.shortcuts_dir.clone().map(|dir| {
@@ -302,18 +296,26 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 	});
 
 	Some(
-		h_flex()
+		sheet(Some(model.color_index), cx)
 			.id(reg("files:head"))
+			.flex()
+			.flex_row()
+			.items_stretch()
 			.w_full()
-			.flex_wrap()
-			.items_center()
-			.gap(px(14.))
-			.p(px(16.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
-			.children(count_block)
-			.child(v_flex().flex_1().min_w(px(200.)).gap(px(6.)).children(summary_el).children(status_el))
-			.child(h_flex().flex_wrap().items_center().gap(px(8.)).children(shortcuts_btn).children(pick_btn))
+			.overflow_hidden()
+			.children(count_el)
+			.child(
+				h_flex()
+					.flex_1()
+					.min_w_0()
+					.flex_wrap()
+					.items_center()
+					.gap(px(16.))
+					.px(px(24.))
+					.py(px(16.))
+					.child(v_flex().flex_1().min_w(px(200.)).gap(px(6.)).children(summary_el).children(status_el))
+					.child(h_flex().flex_wrap().items_center().gap(px(8.)).children(shortcuts_btn).children(pick_btn)),
+			)
 			.test_support()
 			.into_any_element(),
 	)
@@ -322,14 +324,16 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	if record.files.is_empty() {
 		let tokens = &cx.look().tokens;
-		return v_flex()
+		return sheet(Some(model.color_index), cx)
 			.id(reg("files:empty"))
+			.flex()
+			.flex_col()
 			.w_full()
-			.p(px(20.))
+			.px(px(24.))
+			.pt(px(20.))
+			.pb(px(24.))
 			.gap(px(6.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
-			.child(Words::new("Add notes, readings, recordings or a syllabus, or drop them here.", Role::Body, tokens.text.one).named(PAGE, "empty-title").wraps())
+			.child(Words::new("Add notes, readings, recordings or a syllabus, or drop them here.", Role::Section, tokens.text.one).named(PAGE, "empty-title").wraps())
 			.child(Words::new("PDF, Markdown, text, VTT/SRT, audio, video", Role::Ui, tokens.text.two).named(PAGE, "empty-types").wraps())
 			.test_support()
 			.into_any_element();
@@ -342,16 +346,17 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 		let frame_ask = model.frame.clone();
 		let ask_line = ask_inside_line(&snap.find_query);
 		let tokens = &cx.look().tokens;
-		let no_match_card = h_flex()
+		let no_match_card = sheet(Some(model.color_index), cx)
 			.id(reg("files:no-match"))
+			.flex()
+			.flex_row()
 			.w_full()
 			.flex_wrap()
 			.items_center()
 			.justify_between()
 			.gap(px(12.))
-			.p(px(16.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
+			.px(px(24.))
+			.py(px(20.))
 			.child(div().flex_1().min_w(px(180.)).child(Words::new(format!("No file names have \"{}\".", snap.find_query.trim()), Role::Body, tokens.text.two).named(PAGE, "no-match").wraps()))
 			.child(
 				h_flex()
@@ -367,7 +372,7 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 			)
 			.test_support();
 		let results = snap.search_inside.as_ref().map(|res| search_inside_card(&model.page, res, cx));
-		return v_flex().w_full().gap(px(12.)).child(no_match_card).children(results).into_any_element();
+		return v_flex().w_full().gap(px(24.)).child(no_match_card).children(results).into_any_element();
 	}
 
 	let changes = recent_changes(&record.files, &record.removed_files, model.now_ms);
@@ -386,9 +391,9 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 		h_flex()
 			.w_full()
 			.items_start()
-			.gap(px(16.))
+			.gap(px(24.))
 			.child(v_flex().flex_1().min_w_0().gap(px(12.)).children(group_cards))
-			.child(div().w(px(360.)).flex_none().children(recent_el))
+			.child(div().w(px(400.)).flex_none().children(recent_el))
 			.into_any_element()
 	} else {
 		v_flex().w_full().gap(px(12.)).children(recent_el).children(group_cards).into_any_element()
@@ -441,14 +446,13 @@ fn folders_split(model: &FilesModel, record: &SpaceFilesData, tree_read: &Read<S
 				window,
 				cx,
 			);
-			let tokens = &cx.look().tokens;
-			let tree_card = v_flex()
+			let tree_card = sheet(Some(model.color_index), cx)
 				.id(reg("files:tree-pane"))
+				.flex()
+				.flex_col()
 				.w_full()
 				.h(px(520.))
 				.p(px(12.))
-				.rounded(tokens.radius.raised)
-				.bg(tokens.surface.raised)
 				.overflow_hidden()
 				.child(tree_el)
 				.test_support();

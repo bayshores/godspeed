@@ -18,6 +18,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select, switch};
 use crate::kit::error_line::error_line;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -75,8 +76,8 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 		}
 	};
 
-	let nav = draw_plugin_list(page, &installed, picked_id.as_deref(), show_add, wide, cx);
-	let sheet: AnyElement = if show_add {
+	let nav = draw_plugin_list(page, &installed, picked_id.as_deref(), show_add, cx);
+	let detail: AnyElement = if show_add {
 		draw_add_sheet(page, &installed, &listed, &teacher, busy.as_deref(), error, cx)
 	} else if let Some(plugin) = picked_id.as_deref().and_then(|id| installed.iter().find(|p| p.id == id)) {
 		match &plugin.state {
@@ -93,23 +94,23 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(div().w(px(250.)).flex_none().child(nav))
-			.child(div().flex_1().min_w_0().child(sheet))
+			.child(div().w(px(260.)).flex_none().child(nav))
+			.child(div().flex_1().min_w_0().child(detail))
 			.test_support()
 			.into_any_element()
 	} else {
 		v_flex()
 			.id(reg("settings-plugins:stack"))
 			.w_full()
-			.gap(px(18.))
+			.gap(px(24.))
 			.child(nav)
-			.child(sheet)
+			.child(detail)
 			.test_support()
 			.into_any_element()
 	}
 }
 
-fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPluginRecord], picked_id: Option<&str>, show_add: bool, wide: bool, cx: &App) -> AnyElement {
+fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPluginRecord], picked_id: Option<&str>, show_add: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let rows: Vec<AnyElement> = installed
 		.iter()
@@ -119,47 +120,49 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 			let click_page = page.clone();
 			let id = plugin.id.clone();
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
-				Some(("Broken", tokens.status.wrong))
+				Some(("Broken", if active { tokens.text.one } else { tokens.status.wrong }))
 			} else if plugin.is_disabled() {
-				Some(("Off", tokens.text.three))
+				Some(("Off", if active { tokens.text.one } else { tokens.text.three }))
 			} else {
 				None
 			};
 			let color = if active { tokens.text.one } else { tokens.text.two };
-			Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Flat)
+			let mut row = Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Flat)
 				.selected(active)
 				.w_full()
-				.h(px(36.))
-				.px(px(10.))
+				.h(tokens.size.nav_row)
+				.px(px(12.))
 				.justify_between()
 				.gap(px(8.))
 				.child(div().flex_1().min_w_0().flex().child(Words::new(plugin.display_name().to_owned(), Role::Body, color).named(PAGE, &format!("plugin-name-{i}")).cut()))
 				.children(badge.map(|(label, tint)| Words::new(label, Role::Ui, tint).named(PAGE, &format!("plugin-badge-{i}"))))
-				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)))
-				.into_any_element()
+				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)));
+			if active {
+				row = row.fill(tokens.surface.highlight);
+			}
+			row.into_any_element()
 		})
 		.collect();
 
 	let add_page = page.clone();
-	let add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
+	let mut add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
 		.selected(show_add)
 		.w_full()
-		.h(px(36.))
-		.px(px(10.))
+		.h(tokens.size.nav_row)
+		.px(px(12.))
 		.gap(px(8.))
 		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(if show_add { tokens.text.one } else { tokens.text.two }))
 		.child(Words::new("Add", Role::Body, if show_add { tokens.text.one } else { tokens.text.two }).named(PAGE, "add-tab-label"))
 		.on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add));
+	if show_add {
+		add_row = add_row.fill(tokens.surface.highlight);
+	}
 
-	let mut list = v_flex().w_full().gap(px(2.)).children(rows);
+	let mut list = sheet(None, cx).flex().flex_col().w_full().p(px(8.)).gap(px(2.)).children(rows);
 	if !installed.is_empty() {
-		list = list.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.track)));
+		list = list.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)));
 	}
-	list = list.child(add_row);
-	if !wide {
-		list = list.p(px(10.)).rounded(tokens.radius.raised).bg(tokens.surface.hover);
-	}
-	list.into_any_element()
+	list.child(add_row).into_any_element()
 }
 
 fn draw_plugin_sheet(
@@ -205,13 +208,15 @@ fn draw_plugin_sheet(
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "sheet-error").wraps());
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-plugins:sheet"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(22.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(18.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
 		.child(
 			v_flex()
 				.w_full()
@@ -222,7 +227,7 @@ fn draw_plugin_sheet(
 						.items_center()
 						.justify_between()
 						.gap(px(12.))
-						.child(Words::new(loaded.name.clone(), Role::Section, tokens.text.one).named(PAGE, "sheet-title"))
+						.child(Words::new(loaded.name.clone(), Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
 						.child(enable_sw),
 				)
 				.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps()),
@@ -373,14 +378,14 @@ fn draw_plugin_footer(
 		.w_full()
 		.pt(px(12.))
 		.gap(px(10.))
-		.child(div().w_full().h(px(1.)).bg(tokens.surface.track))
+		.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
 		.child(
 			h_flex()
 				.w_full()
 				.items_center()
 				.justify_between()
 				.gap(px(12.))
-				.child(Words::new(meta, Role::Ui, tokens.text.three).named(PAGE, "plugin-meta"))
+				.child(Words::new(meta, Role::Count, tokens.text.three).named(PAGE, "plugin-meta"))
 				.child(h_flex().flex_none().items_center().gap(px(8.)).children(update_btn).child(show_btn).child(remove_btn)),
 		)
 		.into_any_element()

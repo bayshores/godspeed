@@ -19,6 +19,7 @@ use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::popup;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -54,8 +55,16 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 			.child(Words::new("Study something new", Role::Key, tokens.text.two).named(PAGE, "study-new"))
 			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx)))
 	});
-	let count = (lessons.count > 0).then(|| Words::new(lessons.count.to_string(), Role::Body, tokens.text.three).named(PAGE, "lessons-count"));
-	let label = h_flex().w_full().gap(px(8.)).child(Words::new("Lessons", Role::Body, tokens.text.two).named(PAGE, "lessons")).children(count).child(div().flex_1()).children(new);
+	let count = (lessons.count > 0).then(|| Words::new(lessons.count.to_string(), Role::Count, tokens.text.three).named(PAGE, "lessons-count"));
+	let label = h_flex()
+		.w_full()
+		.min_h(px(48.))
+		.items_center()
+		.gap(px(10.))
+		.child(Words::new("Lessons", Role::Display, tokens.text.one).named(PAGE, "lessons"))
+		.children(count)
+		.child(div().flex_1())
+		.children(new);
 	let body: Vec<AnyElement> = if lessons.groups.is_empty() {
 		if lessons.total_count == 0 {
 			let empty_words = if model.has_space { "No lessons in this space yet." } else { "No finished lessons without a space yet." };
@@ -66,7 +75,19 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 	} else {
 		lessons.groups.iter().map(|shown| group(model, shown, window, cx)).collect()
 	};
-	v_flex().id(reg("progress:lessons")).w_full().gap(px(8.)).child(label).children(body).test_support().into_any_element()
+	sheet(model.has_space.then_some(model.space.color_index), cx)
+		.id(reg("progress:lessons"))
+		.flex()
+		.flex_col()
+		.w_full()
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.gap(px(12.))
+		.child(label)
+		.children(body)
+		.test_support()
+		.into_any_element()
 }
 
 fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -300,7 +321,14 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		.child(Words::new(detail.line.clone(), Role::Body, tokens.text.two).named(PAGE, "detail-line"))
 		.child(v_flex().w_full().gap(px(10.)).children(questions))
 		.child(keys.pt(px(8.)));
-	let detail = div().id(reg("progress:detail")).w_full().when(beside.is_some(), |el| el.pb(px(140.))).child(body).test_support();
+	let detail = sheet(model.has_space.then_some(model.space.color_index), cx)
+		.id(reg("progress:detail"))
+		.w_full()
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.child(body)
+		.test_support();
 	match beside {
 		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).test_support().into_any_element(),
 		None => detail.into_any_element(),

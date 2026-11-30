@@ -61,13 +61,12 @@ pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, 
 	let body = drawer_body(spec.drawer, space_id.is_some(), selected.as_ref(), window, cx);
 	let quick_bar = selected.zip(selected_full).map(|(node, full)| drawer_quick_bar(spec.drawer, &node, full, cx));
 
-	let tokens = &cx.look().tokens;
-	let inner = v_flex()
+	let inner = crate::kit::sheet::sheet(None, cx)
 		.id(reg_fills("file-drawer", "quick file tree drawer fills the panel height"))
+		.flex()
+		.flex_col()
 		.size_full()
 		.min_h_0()
-		.bg(tokens.surface.raised)
-		.rounded(tokens.radius.panel)
 		.overflow_hidden()
 		.child(header)
 		.children(space_picker)
@@ -226,7 +225,9 @@ fn drawer_quick_bar(drawer: &Entity<FileTreeDrawerPage>, node: &crate::records::
 		.flex_none()
 		.p(px(12.))
 		.gap(px(8.))
-		.bg(tokens.surface.hover)
+		.bg(tokens.surface.page)
+		.border_t_1()
+		.border_color(tokens.surface.border)
 		.child(Words::new(rel_display, Role::Ui, tokens.text.one).named(DRAWER_PAGE, "sel-path").cut())
 		.child(
 			h_flex()

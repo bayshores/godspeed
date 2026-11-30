@@ -140,7 +140,7 @@ fn entry_section(entry: &ChangelogEntryRecord, idx: usize, single: bool, cx: &Ap
 				.w_full()
 				.items_start()
 				.gap(px(10.))
-				.child(div().mt(px(8.)).size(px(5.)).flex_none().rounded(px(2.5)).bg(tokens.text.one))
+				.child(div().mt(px(8.)).size(px(5.)).flex_none().rounded(tokens.radius.square).bg(tokens.text.one))
 				.child(div().flex_1().min_w_0().child(Words::new(change.clone(), Role::Body, tokens.text.one).named(DIALOG_NAME, &format!("chg-{idx}-{i}")).wraps()))
 				.into_any_element()
 		})
@@ -148,7 +148,7 @@ fn entry_section(entry: &ChangelogEntryRecord, idx: usize, single: bool, cx: &Ap
 	v_flex()
 		.w_full()
 		.gap(px(10.))
-		.child(Words::new(head, Role::Ui, tokens.text.two).named(DIALOG_NAME, &format!("date-{idx}")))
+		.child(Words::new(head, Role::Count, tokens.text.two).named(DIALOG_NAME, &format!("date-{idx}")))
 		.children(items)
 		.into_any_element()
 }

@@ -2,7 +2,6 @@
 //! inline delete confirmation, and the full-page Instructions editor (`← Teaching`).
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -11,6 +10,8 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, TestSupportExt as _, Win
 use crate::derive::settings_agent::{area_parts, comma_number, part_display_name, saved_day_label, tavily_usage_line, teaching_areas};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::settings::{page_title, tab_key, tab_row};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -72,6 +73,8 @@ fn draw_tavily_key_card(
 			.p(px(14.))
 			.gap(px(8.))
 			.rounded(tokens.radius.row)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.bg(tokens.surface.page)
 			.child(Words::new("Tavily key", Role::Ui, tokens.text.three).named(PAGE, "tavily-key-title"))
 			.child(Words::new(format!("tvly-...{end}"), Role::Code, tokens.text.one).named(PAGE, "tavily-key-end"))
@@ -106,6 +109,8 @@ fn draw_tavily_key_card(
 		.p(px(14.))
 		.gap(px(8.))
 		.rounded(tokens.radius.row)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.bg(tokens.surface.page)
 		.child(Words::new("Tavily API key", Role::Ui, tokens.text.two).named(PAGE, "tavily-key-title"))
 		.child(input_el)
@@ -122,9 +127,11 @@ fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchReco
 			.p(px(14.))
 			.gap(px(4.))
 			.rounded(tokens.radius.row)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.bg(tokens.surface.page)
 			.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
-			.child(Words::new(comma_number(used), Role::Title, tokens.text.one).named(PAGE, "tavily-used"))
+			.child(Words::new(comma_number(used), Role::Count, tokens.text.one).named(PAGE, "tavily-used"))
 			.child(Words::new(tavily_usage_line(record.limit), Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-line").wraps())
 			.into_any_element();
 	}
@@ -141,6 +148,8 @@ fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchReco
 		.p(px(14.))
 		.gap(px(4.))
 		.rounded(tokens.radius.row)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.bg(tokens.surface.page)
 		.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
 		.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-note").wraps())
@@ -168,18 +177,20 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 		}
 	};
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "notes-action-error").wraps());
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-teaching:remembered"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(22.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(16.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
 		.child(
 			v_flex()
 				.w_full()
 				.gap(px(4.))
-				.child(Words::new("Remembered", Role::Section, tokens.text.one).named(PAGE, "remembered-title"))
+				.child(Words::new("Remembered", Role::Display, tokens.text.one).named(PAGE, "remembered-title"))
 				.child(Words::new(format!("Things {teacher} remembered about how you learn."), Role::Ui, tokens.text.two).named(PAGE, "remembered-about").wraps()),
 		)
 		.child(body)
@@ -245,6 +256,8 @@ fn draw_remembered_row(
 		.gap(px(12.))
 		.p(px(12.))
 		.rounded(tokens.radius.row)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.bg(tokens.surface.page)
 		.child(
 			v_flex()
@@ -291,33 +304,17 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 		.child(Words::new("Teaching", Role::Key, tokens.text.two).named(PAGE, "instructions-back-label"))
 		.on_click(move |_, _, cx| back_page.update(cx, SettingsTeachingPage::request_close_instructions));
 
-	let tabs: Vec<AnyElement> = parts
-		.iter()
-		.enumerate()
-		.map(|(i, part)| {
-			let selected = part.path == active_part;
-			let path = part.path.clone();
-			let switch_page = page.clone();
-			let changed = part.override_text.is_some();
-			Key::new(ctl(PAGE, &format!("part-tab-{i}")), KeyKind::Flat)
-				.selected(selected)
-				.h(px(32.))
-				.px(px(10.))
-				.gap(px(6.))
-				.child(Words::new(part_display_name(&part.path).to_owned(), Role::Key, if selected { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("part-label-{i}")))
-				.children(changed.then(|| Words::new("changed", Role::Ui, tokens.status.soon).named(PAGE, &format!("part-changed-{i}"))))
-				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)))
-				.into_any_element()
-		})
-		.collect();
+	let tabs = draw_part_tabs(page, &parts, &active_part, cx);
 
 	let editor = div()
 		.id(ctl(PAGE, "instructions-editor"))
 		.w_full()
-		.h(px(320.))
+		.h(px(360.))
 		.p(px(12.))
 		.rounded(tokens.radius.field)
-		.bg(if focused { tokens.field.focused } else { tokens.field.fill })
+		.border_1()
+		.border_color(if focused { tokens.text.one } else { tokens.surface.edge })
+		.bg(if focused { tokens.field.focused } else { tokens.surface.page })
 		.child(
 			Textarea::new(&input)
 				.appearance(false)
@@ -331,6 +328,19 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 
 	let footer = draw_instructions_footer(page, has_override, dirty, ask, busy, cx);
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "instructions-error").wraps());
+	let narrow = room.size.width < px(900.);
+	let page_max_w = tokens.size.page_max_w;
+	let editor_sheet = sheet(None, cx)
+		.flex()
+		.flex_col()
+		.w_full()
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.gap(px(16.))
+		.child(editor)
+		.children(err_el)
+		.child(footer);
 
 	v_flex()
 		.id(reg(&format!("scroll:settings-instructions:{}", room.width.name())))
@@ -340,22 +350,47 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.px(side)
-		.py(px(24.))
+		.pt(px(40.))
+		.pb(px(64.))
 		.items_center()
 		.child(
 			v_flex()
 				.w_full()
-				.max_w(px(820.))
-				.gap(px(16.))
+				.max_w(page_max_w)
+				.gap(px(20.))
 				.child(h_flex().w_full().items_center().justify_between().child(back_btn))
-				.child(Words::new(area.label, Role::Title, tokens.text.one).named(PAGE, "instructions-title"))
-				.child(h_flex().w_full().flex_wrap().gap(px(6.)).children(tabs))
-				.child(editor)
-				.children(err_el)
-				.child(footer),
+				.child(page_title(PAGE, "instructions-title", area.label, narrow, cx))
+				.child(tab_row(reg("settings-teaching:parts"), tabs, cx))
+				.child(editor_sheet),
 		)
 		.test_support()
 		.into_any_element()
+}
+
+fn draw_part_tabs(
+	page: &Entity<SettingsTeachingPage>,
+	parts: &[&crate::records::settings_agent::PromptSegmentRecord],
+	active_part: &str,
+	cx: &App,
+) -> Vec<AnyElement> {
+	let spot = cx.look().tokens.text.one;
+	parts
+		.iter()
+		.enumerate()
+		.map(|(i, part)| {
+			let selected = part.path == active_part;
+			let path = part.path.clone();
+			let switch_page = page.clone();
+			let label = if part.override_text.is_some() {
+				format!("{} *", part_display_name(&part.path))
+			} else {
+				part_display_name(&part.path).to_owned()
+			};
+			tab_key(PAGE, &format!("part-tab-{i}"), label, selected, spot, cx)
+				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)))
+				.into_any_element()
+		})
+		.collect()
 }
 
 fn draw_instructions_footer(page: &Entity<SettingsTeachingPage>, has_override: bool, dirty: bool, ask: Option<InstructionsAsk>, busy: bool, cx: &App) -> AnyElement {
