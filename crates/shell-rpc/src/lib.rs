@@ -1,6 +1,7 @@
 //! The line protocol between the desktop shell and godspeed-server: one JSON object per line on
 //! the server's stdin (shell to server) and stdout (server to shell), `t` naming the message.
 
+pub mod demo;
 mod lines;
 mod link;
 mod login;

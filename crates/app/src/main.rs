@@ -105,27 +105,25 @@ impl RunLocks {
 }
 
 fn watch_single_instance(
-	guard: os::single_instance::InstanceGuard,
 	app: Arc<gs_services::App>,
 	updater: Option<UpdaterHandle>,
 	locks: &Arc<RunLocks>,
 	cx: &mut App,
 ) {
 	let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-	let handle = guard.watch(move || {
-		let _ = tx.send(());
-	});
-	if let Ok(mut slot) = locks.instance.lock() {
-		*slot = Some(handle);
+	let attached = if let Ok(slot) = locks.instance.lock()
+		&& let Some(handle) = slot.as_ref()
+	{
+		handle.attach(move || {
+			let _ = tx.send(());
+		});
+		true
+	} else {
+		false
+	};
+	if !attached {
+		return;
 	}
-	let quit_locks = locks.clone();
-	cx.on_app_quit(move |_| {
-		if let Ok(mut slot) = quit_locks.instance.lock() {
-			slot.take();
-		}
-		async {}
-	})
-	.detach();
 	cx.spawn(async move |cx| {
 		while rx.recv().await.is_some() {
 			cx.update(|cx| {
@@ -140,7 +138,6 @@ fn install_shown_services(
 	app: &Arc<gs_services::App>,
 	updater: &Option<UpdaterHandle>,
 	shell_rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>>,
-	instance: &mut Option<os::single_instance::InstanceGuard>,
 	locks: &Arc<RunLocks>,
 	cx: &mut App,
 ) {
@@ -155,26 +152,27 @@ fn install_shown_services(
 	if let Some(rx) = shell_rx.take() {
 		os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
 	}
-	#[cfg(target_os = "macos")]
-	cx.on_app_quit(|_| {
+	watch_single_instance(app.clone(), updater.clone(), locks, cx);
+	let quit_app = app.clone();
+	let quit_locks = locks.clone();
+	let quit_updater = updater.clone();
+	cx.on_app_quit(move |_| {
+		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
-		async {}
+		let app = quit_app.clone();
+		let locks = quit_locks.clone();
+		let updater = quit_updater.clone();
+		async move {
+			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
+			// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
+			locks.release_all();
+			if let Some(updater) = updater {
+				let restart = updater.should_restart_on_quit();
+				updater.install_on_quit(restart);
+			}
+		}
 	})
 	.detach();
-	if let Some(guard) = instance.take() {
-		watch_single_instance(guard, app.clone(), updater.clone(), locks, cx);
-	}
-	if let Some(quit_updater) = updater.clone() {
-		let quit_locks = locks.clone();
-		cx.on_app_quit(move |_| {
-			// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
-			quit_locks.release_all();
-			let restart = quit_updater.should_restart_on_quit();
-			quit_updater.install_on_quit(restart);
-			async {}
-		})
-		.detach();
-	}
 }
 
 fn main() -> ExitCode {
@@ -204,10 +202,9 @@ fn main() -> ExitCode {
 		}
 	};
 	let app = services.app.clone();
-	let mut instance = services.instance;
 	let mut shell_rx = services.shell_rx;
 	let updater = (mode == Mode::Shown).then(|| UpdaterHandle::start(&app.paths.data));
-	let locks = Arc::new(RunLocks { instance: Mutex::new(None), data_lock: Mutex::new(services.data_lock) });
+	let locks = Arc::new(RunLocks { instance: Mutex::new(services.instance), data_lock: Mutex::new(services.data_lock) });
 	// On macOS with native menus installed, closing the window keeps the app running until Quit.
 	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(quit_mode);
@@ -231,7 +228,7 @@ fn main() -> ExitCode {
 		os::menus::bind_menu_keys(cx);
 		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, run_updater.clone(), cx));
 		if mode == Mode::Shown {
-			install_shown_services(&app, &run_updater, &mut shell_rx, &mut instance, &run_locks, cx);
+			install_shown_services(&app, &run_updater, &mut shell_rx, &run_locks, cx);
 		}
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.

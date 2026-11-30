@@ -253,11 +253,10 @@ fn reopen_and_run<A: Action>(
 /// Opens the configured godspeed folder off the main thread via `os::open::open_path`.
 pub(crate) fn open_godspeed_folder(app: Arc<gs_services::App>) {
 	std::thread::spawn(move || {
-		let folder = gs_services::app::agent_folder::agent_folder_view(&app)["folder"].str_or_empty().to_owned();
-		if folder.is_empty() {
+		let Some(folder) = gs_services::app::agent_folder::set_up_folder(&app) else {
 			eprintln!("[menu] the godspeed folder is not set up yet");
 			return;
-		}
+		};
 		if let Err(err) = open::open_path(&folder) {
 			eprintln!("[menu] cannot open the godspeed folder: {err}");
 		}

@@ -15,7 +15,7 @@ use gs_base::{clock, data_lock, tasks};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::os::shell_bridge;
-use crate::os::single_instance::{self, InstanceGuard, InstanceRole};
+use crate::os::single_instance::{self, InstanceHandle};
 
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
@@ -44,7 +44,7 @@ pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 /// folder can be locked.
 pub(crate) struct Started {
 	pub(crate) app: Arc<gs_services::App>,
-	pub(crate) instance: Option<InstanceGuard>,
+	pub(crate) instance: Option<InstanceHandle>,
 	pub(crate) shell_rx: Option<UnboundedReceiver<Vec<u8>>>,
 	pub(crate) data_lock: Option<File>,
 }
@@ -70,21 +70,34 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 		}
 	}
 	guard(&paths.data, "its data folder", &homes)?;
-	let instance = if mode == Mode::Shown {
-		match single_instance::acquire(&paths.data)? {
-			InstanceRole::Primary(guard) => Some(guard),
-			InstanceRole::HandedOff => return Ok(StartOutcome::HandedOff),
-		}
-	} else {
-		None
-	};
+	// Fast-path read-only probe so a second launch wakes a running primary immediately without
+	// waiting on `data_lock` and without ever unlinking or overwriting the primary's socket.
+	if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
+		return Ok(StartOutcome::HandedOff);
+	}
 	let lock = match data_lock::lock(&paths).await {
 		Ok(Some(lock)) => Some(lock),
 		Ok(None) => {
 			eprintln!("[start] {} cannot be locked, so it is open without its lock", paths.data.display());
 			None
 		}
-		Err(data_lock::HeldElsewhere) => return Err(format!("another godspeed is using {}", paths.data.display())),
+		Err(data_lock::HeldElsewhere) => {
+			// Another launch may have been binding while our initial probe ran; retry handoff
+			// read-only before reporting the folder in use.
+			if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
+				return Ok(StartOutcome::HandedOff);
+			}
+			return Err(format!("another godspeed is using {}", paths.data.display()));
+		}
+	};
+	let instance = if mode == Mode::Shown {
+		// On platforms without directory locks (Windows), check handoff once more before binding.
+		if lock.is_none() && single_instance::try_handoff(&paths.data) {
+			return Ok(StartOutcome::HandedOff);
+		}
+		Some(single_instance::bind(&paths.data)?)
+	} else {
+		None
 	};
 	gs_services::app::old_talk::back_up_talk(&paths);
 	let (shell, shell_rx) = if mode == Mode::Shown {

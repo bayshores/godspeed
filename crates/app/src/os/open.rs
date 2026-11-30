@@ -103,12 +103,27 @@ pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
 	launch_url(trimmed)
 }
 
+/// Formats Explorer's `/select,"<path>"` raw argument so paths containing spaces are quoted after
+/// the `/select,` switch rather than around it. Rejects embedded double quotes.
+#[cfg(any(test, target_os = "windows"))]
+fn explorer_select_arg(path: &Path) -> Result<String, String> {
+	let raw = path.to_string_lossy();
+	if raw.contains('"') {
+		return Err("Couldn't reveal file: path contains a double quote.".to_owned());
+	}
+	Ok(format!("/select,\"{raw}\""))
+}
+
 fn reveal_existing(path: &Path) -> Result<(), String> {
 	let clean = strip_verbatim_drive(path);
 	#[cfg(target_os = "macos")]
 	let spawned = Command::new("open").arg("-R").arg(&clean).spawn();
 	#[cfg(target_os = "windows")]
-	let spawned = Command::new("explorer").arg(format!("/select,{}", clean.display())).spawn();
+	let spawned = {
+		use std::os::windows::process::CommandExt as _;
+		let arg = explorer_select_arg(&clean)?;
+		Command::new("explorer").raw_arg(arg).spawn()
+	};
 	#[cfg(all(unix, not(target_os = "macos")))]
 	let spawned = Command::new("xdg-open").arg(clean.parent().unwrap_or(&clean)).spawn();
 	spawned.map(|_| ()).map_err(|err| format!("Couldn't reveal file: {err}"))
@@ -197,5 +212,14 @@ mod tests {
 		gs_base::fsx::write_text_atomic(&note, "echo hi").unwrap();
 		assert_eq!(open_path(note.to_str().unwrap()), Ok(()));
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn explorer_select_arg_quotes_spaces_and_rejects_embedded_quotes() {
+		assert_eq!(
+			explorer_select_arg(Path::new(r"C:\Users\me\My File.pdf")).unwrap(),
+			r#"/select,"C:\Users\me\My File.pdf""#
+		);
+		assert!(explorer_select_arg(Path::new(r#"C:\Users\me\bad"file.pdf"#)).is_err());
 	}
 }
