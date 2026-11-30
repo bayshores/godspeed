@@ -1,0 +1,137 @@
+//! Shared Quiet controls and helpers for Settings sections (`General`, `Appearance`, and future
+//! P5-2 sections).
+
+pub(crate) mod appearance;
+pub(crate) mod general;
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
+
+use crate::kit::reg;
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::look::derive_theme::DEFAULT_READING_FONT;
+use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord};
+
+pub(crate) const PAGE: &str = "settings";
+
+/// Curated reading fonts offered alongside the Quiet default (`Mona Sans`).
+pub(crate) const CURATED_FONTS: [&str; 10] = [
+	"Arial",
+	"CMU Serif",
+	"Courier New",
+	"Georgia",
+	"Helvetica",
+	"Helvetica Neue",
+	"Menlo",
+	"Times New Roman",
+	"Trebuchet MS",
+	"Verdana",
+];
+
+/// Filters the default reading font (`None`) and `CURATED_FONTS` by case-insensitive substring.
+pub(crate) fn filter_fonts(query: &str) -> Vec<Option<&'static str>> {
+	let q = query.trim().to_lowercase();
+	let mut out = Vec::new();
+	if q.is_empty() || DEFAULT_READING_FONT.to_lowercase().contains(&q) || "default".contains(&q) {
+		out.push(None);
+	}
+	for &name in &CURATED_FONTS {
+		if q.is_empty() || name.to_lowercase().contains(&q) {
+			out.push(Some(name));
+		}
+	}
+	out
+}
+
+/// One Quiet Settings group card: raised surface with section title and stacked rows.
+pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	v_flex()
+		.id(reg(&format!("settings:group-{id}")))
+		.w_full()
+		.p(px(18.))
+		.gap(px(14.))
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.raised)
+		.child(Words::new(title, Role::Section, tokens.text.one).named(PAGE, &format!("grp-{id}")))
+		.children(rows)
+		.test_support()
+		.into_any_element()
+}
+
+/// One horizontal row inside a Settings group: label + optional hint on the left, control on the right.
+pub(crate) fn settings_row(thing: &str, label: impl Into<SharedString>, hint: Option<SharedString>, control: AnyElement, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let hint_el = hint.map(|h| Words::new(h, Role::Ui, tokens.text.two).named(PAGE, &format!("hint-{thing}")).wraps());
+	h_flex()
+		.w_full()
+		.min_w_0()
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.child(
+			v_flex()
+				.flex_1()
+				.min_w(px(180.))
+				.gap(px(3.))
+				.child(Words::new(label, Role::Body, tokens.text.one).named(PAGE, &format!("lbl-{thing}")))
+				.children(hint_el),
+		)
+		.child(div().flex_none().child(control))
+		.into_any_element()
+}
+
+/// Group heading for the Notes folder card: "Obsidian" when an Obsidian vault is linked or detected.
+pub(crate) fn vault_head(status: &VaultStatusRecord) -> &'static str {
+	if status.obsidian || (status.state == VaultState::None && !status.vaults.is_empty()) {
+		"Obsidian"
+	} else {
+		"Notes folder"
+	}
+}
+
+pub(crate) fn pick_line(status: &VaultStatusRecord) -> &'static str {
+	if !status.vaults.is_empty() {
+		"Pick the vault godspeed writes notes in."
+	} else {
+		"Pick the folder godspeed writes notes in."
+	}
+}
+
+pub(crate) fn folder_title(folder: &VaultFolderRecord, obsidian: bool) -> SharedString {
+	if obsidian { folder.name.clone() } else { folder.short.clone() }
+}
+
+pub(crate) fn open_label(obsidian: bool, browser: &str) -> String {
+	if obsidian { "Open in Obsidian".to_owned() } else { format!("Show in {browser}") }
+}
+
+pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
+	if let Some(msg) = &status.message {
+		return msg.to_string();
+	}
+	let notes = if status.notes == 1 { "1 note".to_owned() } else { format!("{} notes", status.notes) };
+	let capped = if status.capped { " That is as many as godspeed reads, so the rest are not searched." } else { "" };
+	if status.obsidian {
+		let parent = status.folder.as_ref().map_or("", |f| f.parent.as_ref());
+		format!("In {parent}, {notes}.{capped} Each space gets a folder in it.")
+	} else {
+		format!("{notes}.{capped} It is not an Obsidian vault, so notes open in {browser}.")
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn font_filter_matches_default_and_curated_families() {
+		assert_eq!(filter_fonts("").len(), CURATED_FONTS.len() + 1);
+		assert_eq!(filter_fonts("default"), vec![None]);
+		assert_eq!(filter_fonts("georgia"), vec![Some("Georgia")]);
+		assert!(filter_fonts("nonexistent-font").is_empty());
+	}
+}

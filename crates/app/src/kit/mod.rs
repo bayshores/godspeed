@@ -36,10 +36,12 @@ pub(crate) mod placeholder;
 pub(crate) mod popup;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
+pub(crate) mod settings;
 pub(crate) mod shortcuts;
 pub(crate) mod study;
 pub(crate) mod week;
 pub(crate) mod week_card;
+pub(crate) mod whats_new;
 pub(crate) mod words;
 
 use gpui_kit::ElementId;

@@ -2,7 +2,7 @@
 //! `Tokens` in its `tokens.rs`, and kit code reads them. A field joins when something draws with
 //! it.
 
-use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, point, px, rgb, rgba};
+use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, SharedString, point, px, rgb, rgba};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
@@ -116,12 +116,12 @@ pub(crate) struct SpaceColors {
 	pub(crate) fill: Hsla,
 }
 
-/// Family names as the bundled files give them.
+/// Family names as the bundled files give them (reading may carry a saved user family).
 pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
 	/// The face of the largest words, such as Home's wordmark.
 	pub(crate) display: &'static str,
-	pub(crate) reading: &'static str,
+	pub(crate) reading: SharedString,
 	pub(crate) mono: &'static str,
 }
 

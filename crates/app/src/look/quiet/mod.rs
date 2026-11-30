@@ -14,6 +14,7 @@ mod progress;
 mod progress_lessons;
 mod progress_now;
 mod progress_side;
+mod settings;
 mod sidebar;
 mod tokens;
 
@@ -31,6 +32,7 @@ pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;
 pub(crate) use self::progress::progress;
+pub(crate) use self::settings::{SettingsModel, settings};
 pub(crate) use self::tokens::{moves, tokens};
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its

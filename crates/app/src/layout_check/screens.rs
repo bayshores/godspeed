@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_deadlines, screens_fields, screens_files, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_deadlines, screens_fields, screens_files, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_settings, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -88,6 +88,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("questions:all", screens_questions::question_screens_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
+	("settings:all", screens_settings::settings_general_appearance_and_whats_new_pass_at_all_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
@@ -118,7 +119,7 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	match place {
 		Place::Home => (0, home_screens()),
 		Place::Ask => (1, one("ask", Place::Ask)),
-		Place::Settings => (2, one("settings", Place::Settings)),
+		Place::Settings => (2, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
 		Place::Space { page, .. } => match page {
 			SpacePage::Progress => (3, progress_screens()),
 			SpacePage::Files => (4, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),

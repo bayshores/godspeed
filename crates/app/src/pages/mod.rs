@@ -19,6 +19,7 @@ mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod progress;
 mod progress_parts;
+pub(crate) mod settings;
 
 use gpui_kit::SharedString;
 

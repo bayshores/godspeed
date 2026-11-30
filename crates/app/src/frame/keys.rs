@@ -55,7 +55,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.search.is_some() || frame.ask.is_some() {
+				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.search.is_some() || frame.ask.is_some() || frame.whats_new.is_some() {
 					return;
 				}
 				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
@@ -179,6 +179,11 @@ impl Frame {
 					detail.close_mock_box(cx);
 				}
 			}),
+			Place::Settings => {
+				self.settings.update(cx, |page, cx| {
+					let _ = page.close_popovers(cx);
+				});
+			}
 			_ => {}
 		}
 	}

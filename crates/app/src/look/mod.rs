@@ -3,6 +3,7 @@
 
 pub(crate) mod compose;
 pub(crate) mod controls;
+pub(crate) mod derive_theme;
 mod fonts;
 pub(crate) mod moves;
 pub(crate) mod quiet;
@@ -11,6 +12,7 @@ pub(crate) mod tokens;
 
 use gpui_kit::{App, Global};
 
+use self::derive_theme::{AppearanceSpec, derive_quiet_tokens};
 use self::moves::Moves;
 use self::tokens::Tokens;
 
@@ -38,9 +40,16 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	fonts::register(cx)?;
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
-	theme::apply(&tokens, cx);
+	theme::apply(&tokens, false, cx);
 	cx.set_global(Look { tokens, moves: quiet::moves() });
 	Ok(())
+}
+
+/// Re-derives Quiet's tokens and GPUI Kit's theme for `spec` and refreshes active views.
+pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
+	let tokens = derive_quiet_tokens(spec);
+	theme::apply(&tokens, spec.is_light(), cx);
+	cx.set_global(Look { tokens, moves: quiet::moves() });
 }
 
 #[cfg(all(test, target_os = "macos"))]

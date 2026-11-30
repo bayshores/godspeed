@@ -13,7 +13,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{DeadlineHead, Head, Room};
-use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel};
+use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel, SettingsModel};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
@@ -114,6 +114,13 @@ impl Frame {
 			Place::Space { id, page: SpacePage::Deadlines } => self.deadlines_page(Some(id), frame, cx),
 			Place::NoSpace(SpacePage::Deadlines) => self.deadlines_page(None, frame, cx),
 			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
+			Place::Settings => {
+				let text_size = self.view_state.state().text_size;
+				let size_key = (text_size * 100.0).round() as i32;
+				let (frame_ref, page_ref) = (frame.clone(), self.settings.clone());
+				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size });
+				container_query(move |size, window, cx| quiet::settings(&model, Room::of(size), window, cx)).into_any_element()
+			}
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
@@ -183,6 +190,7 @@ pub(super) struct Changes {
 	pub(super) files: u64,
 	pub(super) deadlines: u64,
 	pub(super) deadline_detail: u64,
+	pub(super) settings: u64,
 }
 
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
@@ -200,6 +208,7 @@ pub(super) struct Models {
 	files: Kept<FilesKey, FilesModel>,
 	deadlines: Kept<DeadlinesKey, DeadlinesModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
+	settings: Kept<(u64, i32), SettingsModel>,
 }
 
 impl Models {

@@ -101,6 +101,9 @@ impl Frame {
 			Place::Deadline(id) => {
 				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
 			}
+			Place::Settings => {
+				self.settings.update(cx, crate::pages::settings::SettingsPage::open);
+			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();

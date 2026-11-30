@@ -34,6 +34,7 @@ use crate::kit::files_tab::cards::files_confirm_dialog;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
+use crate::kit::whats_new::{WhatsNewModal, entries_since, release_notes_for, whats_new_overlay};
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
@@ -49,9 +50,11 @@ use crate::pages::files::FilesPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
+use crate::pages::settings::SettingsPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
+use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::records::spaces::Space;
 use crate::sound::Audio;
 #[cfg(all(test, target_os = "macos"))]
@@ -98,6 +101,10 @@ pub(crate) struct Frame {
 	search: Option<SearchModal>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
 	ask: Option<AskModal>,
+	/// The "What's new" release notes dialog, while open or leaving.
+	whats_new: Option<WhatsNewModal>,
+	/// Active appearance choices combined with `view_state.text_size` to derive Quiet's live look.
+	appearance: AppearanceSettingsRecord,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
 	/// A reopen save started from a Close space notice's Undo key.
@@ -116,11 +123,13 @@ pub(crate) struct Frame {
 	file_tree: Entity<FileTreeDrawerPage>,
 	deadlines: Entity<DeadlinesPage>,
 	deadline_detail: Entity<DeadlineDetailPage>,
+	settings: Entity<SettingsPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 7],
+	_pages: [Subscription; 8],
 	_clock: Task<()>,
+	_boot: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
@@ -159,9 +168,30 @@ impl Frame {
 		frame.startup_due = live_audio;
 		frame._opened = opened;
 		frame._settled = settled;
-		frame._activity_events = frame.watch_activity_events(app, cx);
+		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
+		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
+	}
+
+	fn finish_boot(&mut self, result: Result<(Option<String>, AppearanceSettingsRecord), String>, cx: &mut Context<Self>) {
+		let (whats_new_since, appearance) = match result {
+			Ok(data) => data,
+			Err(why) => {
+				eprintln!("[frame] boot launch read failed: {why}");
+				return;
+			}
+		};
+		self.apply_appearance(appearance, cx);
+		let Some(since) = whats_new_since else { return };
+		let entries = entries_since(&since, gs_base::config::VERSION);
+		if entries.is_empty() {
+			return;
+		}
+		let (window, entity) = (self.window, cx.entity());
+		cx.defer(move |cx| {
+			let _ = window.update(cx, |_, window, cx| entity.update(cx, |frame, cx| frame.open_whats_new_entries(entries, window, cx)));
+		});
 	}
 
 	/// Opens on Home with the services' data and an in-memory view state, for tests.
@@ -199,27 +229,17 @@ impl Frame {
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
 		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
-		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this, app.clone(), cx));
+		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
+		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
-			cx.observe(&lesson, |frame, _, cx| {
-				frame.changes.lesson += 1;
-				cx.notify();
-			}),
-			cx.observe(&files, |frame, _, cx| {
-				frame.changes.files += 1;
-				cx.notify();
-			}),
+			cx.observe(&lesson, |frame, _, cx| { frame.changes.lesson += 1; cx.notify(); }),
+			cx.observe(&files, |frame, _, cx| { frame.changes.files += 1; cx.notify(); }),
 			cx.observe(&file_tree, |_, _, cx| cx.notify()),
-			cx.observe(&deadlines, |frame, _, cx| {
-				frame.changes.deadlines += 1;
-				cx.notify();
-			}),
-			cx.observe(&deadline_detail, |frame, _, cx| {
-				frame.changes.deadline_detail += 1;
-				cx.notify();
-			}),
+			cx.observe(&deadlines, |frame, _, cx| { frame.changes.deadlines += 1; cx.notify(); }),
+			cx.observe(&deadline_detail, |frame, _, cx| { frame.changes.deadline_detail += 1; cx.notify(); }),
+			cx.observe(&settings, |frame, _, cx| { frame.changes.settings += 1; cx.notify(); }),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -243,6 +263,8 @@ impl Frame {
 			shortcuts: None,
 			search: None,
 			ask: None,
+			whats_new: None,
+			appearance: AppearanceSettingsRecord::default(),
 			notices: NoticeStack::default(),
 			_reopen: Task::ready(()),
 			said: None,
@@ -256,10 +278,12 @@ impl Frame {
 			file_tree,
 			deadlines,
 			deadline_detail,
+			settings,
 			bar,
 			_feed,
 			_pages,
 			_clock: Task::ready(()),
+			_boot: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
 			_activity_events: Task::ready(()),
@@ -276,6 +300,9 @@ impl Frame {
 			_settled: Task::ready(()),
 		};
 		frame._bounds = frame.watch_window_state(window, cx);
+		if (frame.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
+			frame.apply_appearance(AppearanceSettingsRecord::default(), cx);
+		}
 		frame.tick(cx);
 		frame
 	}
@@ -358,6 +385,48 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn deadline_detail(&self) -> &Entity<DeadlineDetailPage> {
 		&self.deadline_detail
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn settings(&self) -> &Entity<SettingsPage> {
+		&self.settings
+	}
+
+	/// Applies saved appearance choices alongside the current `view_state.text_size` to Quiet's look.
+	pub(crate) fn apply_appearance(&mut self, appearance: AppearanceSettingsRecord, cx: &mut Context<Self>) {
+		self.appearance = appearance;
+		let spec = self.appearance.to_spec(self.view_state.state().text_size);
+		crate::look::apply_appearance(&spec, cx);
+		cx.notify();
+	}
+
+	/// Persists a new text size rung in `view_state` and re-derives Quiet's look live.
+	pub(crate) fn set_text_size(&mut self, size: f32, cx: &mut Context<Self>) {
+		self.view_state.set_text_size(size);
+		let spec = self.appearance.to_spec(self.view_state.state().text_size);
+		crate::look::apply_appearance(&spec, cx);
+		self.changes.settings += 1;
+		cx.notify();
+	}
+
+	/// Opens the "What's new" dialog for entries since `since`, or this version's release notes.
+	pub(crate) fn show_whats_new(&mut self, since: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+		let entries = match since {
+			Some(s) => entries_since(&s, gs_base::config::VERSION),
+			None => release_notes_for(gs_base::config::VERSION),
+		};
+		if !entries.is_empty() {
+			self.open_whats_new_entries(entries, window, cx);
+		}
+	}
+
+	fn open_whats_new_entries(&mut self, entries: Vec<crate::kit::whats_new::ChangelogEntryRecord>, window: &mut Window, cx: &mut Context<Self>) {
+		if self.whats_new.as_ref().is_some_and(|m| m.open.as_ref().is_some_and(|o| !o.closing())) {
+			return;
+		}
+		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+		self.whats_new = Some(WhatsNewModal { open: Some(Open::new(back_to, window, cx)), entries });
+		cx.notify();
 	}
 
 	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
@@ -514,6 +583,22 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
 		};
+		let frame_wn = frame.clone();
+		let whats_new_modal = whats_new_overlay(
+			&mut self.whats_new,
+			move |window, cx| {
+				frame_wn.update(cx, |frame, cx| {
+					if let Some(modal) = &mut frame.whats_new
+						&& let Some(open) = &mut modal.open
+					{
+						open.close(window, cx);
+					}
+					cx.notify();
+				});
+			},
+			window,
+			cx,
+		);
 		let (said, notices, shortcuts, search, ask) = (self.said_drawn(window, cx), self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))
@@ -527,5 +612,6 @@ impl Render for Frame {
 			.children(drawer_modal)
 			.children(deadlines_modal)
 			.children(deadline_detail_modal)
+			.children(whats_new_modal)
 	}
 }
