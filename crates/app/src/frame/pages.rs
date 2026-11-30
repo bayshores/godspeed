@@ -10,9 +10,11 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window, contain
 use super::Frame;
 use crate::derive::home::date_words;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
+use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{Head, Room};
 use crate::look::{ActiveLook as _, quiet};
+use crate::look::quiet::FilesModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -67,6 +69,38 @@ impl Frame {
 				let space = ElementId::Name(format!("space:{id}").into());
 				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
 			}
+			Place::Space { id, page: SpacePage::Files } => {
+				let color_index = feed.data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| &s.id == id)).map_or(0, |s| s.color_index);
+				let teacher = feed.data().teacher_name();
+				let split_width = self.view_state.state().pane_width(SPLIT_WIDTH_KEY, 240., 520.);
+				let split_key = split_width.map(|w| w.round() as i32);
+				let (frame_ref, page_ref, space_id) = (frame.clone(), self.files.clone(), id.clone());
+				let model = self.models.files.of((changes.feed, changes.files, now, Some(id.clone()), split_key), || FilesModel {
+					frame: frame_ref,
+					page: page_ref,
+					space_id: Some(space_id),
+					color_index,
+					teacher,
+					now_ms: now,
+					split_width,
+				});
+				let space = ElementId::Name(format!("space-files:{id}").into());
+				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::files(&model, Room::of(size), window, cx))).into_any_element()
+			}
+			Place::NoSpace(SpacePage::Files) => {
+				let teacher = feed.data().teacher_name();
+				let (frame_ref, page_ref) = (frame.clone(), self.files.clone());
+				let model = self.models.files.of((changes.feed, changes.files, now, None, None), || FilesModel {
+					frame: frame_ref,
+					page: page_ref,
+					space_id: None,
+					color_index: 0,
+					teacher,
+					now_ms: now,
+					split_width: None,
+				});
+				container_query(move |size, window, cx| quiet::files(&model, Room::of(size), window, cx)).into_any_element()
+			}
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
@@ -88,9 +122,11 @@ pub(super) struct Changes {
 	pub(super) home: u64,
 	pub(super) progress: u64,
 	pub(super) lesson: u64,
+	pub(super) files: u64,
 }
 
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
+type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -99,6 +135,7 @@ pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
 	lesson: Kept<LessonKey, LessonModel>,
+	files: Kept<FilesKey, FilesModel>,
 }
 
 impl Models {

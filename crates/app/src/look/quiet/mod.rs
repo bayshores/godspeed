@@ -1,6 +1,7 @@
 //! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
 //! tone, no lines anywhere.
 
+mod files;
 mod frame;
 mod home;
 mod home_box;
@@ -21,6 +22,7 @@ use crate::look::ActiveLook as _;
 
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
+pub(crate) use self::files::{FilesModel, files};
 pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;

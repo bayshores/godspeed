@@ -14,7 +14,7 @@ use super::Frame;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::lesson::LessonPage;
 use crate::records::Read;
 use crate::route;
@@ -88,9 +88,13 @@ impl Frame {
 			self.lesson.update(cx, LessonPage::leave_chat);
 		}
 		match place {
-			Place::Space { id, .. } => {
+			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
+				if *page == SpacePage::Files {
+					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
+				}
+				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
@@ -183,7 +187,6 @@ impl Frame {
 	}
 
 	/// Starts or continues a lesson on files in `space`.
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired by the Files tab next; tested by live lesson integration tests"))]
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			self.open_fixed_lesson(space, cx);

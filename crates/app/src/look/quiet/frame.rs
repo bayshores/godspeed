@@ -14,6 +14,7 @@ use super::lesson_head::lesson_head;
 use super::sidebar::{doing_dot, sidebar};
 use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
+use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::not_built;
@@ -85,15 +86,34 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.child(parts.page)
 		.test_support()
 		.into_any_element();
+	let page_room = page_without_activity(viewport, nav, inset);
+	let drawer_takes = page_room < px(820.) || (open && page_room < px(1100.));
+	let file_drawer = quick_file_tree_drawer(
+		DrawerSpec {
+			frame: &parts.frame,
+			drawer: &parts.file_tree,
+			spaces: &parts.spaces,
+			place: &parts.place,
+			saved_width: parts.file_tree_width,
+			takes_page: drawer_takes,
+		},
+		window,
+		cx,
+	);
+	let page_with_drawer = match file_drawer {
+		Some(drawer) if drawer_takes => div().size_full().p(px(8.)).child(drawer).into_any_element(),
+		Some(drawer) => h_flex().size_full().min_w_0().min_h_0().child(div().flex_1().min_w_0().h_full().child(page)).child(div().h_full().p(px(8.)).pl(px(0.)).child(drawer)).into_any_element(),
+		None => page,
+	};
 	let (area, column) = match room {
-		ActivityRoom::TakesPage => (activity::takes_page(page, content, open, parts.activity_changed, window, cx), None),
+		ActivityRoom::TakesPage => (activity::takes_page(page_with_drawer, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
 			// The contents fade in as it opens; closing, they go with its width.
 			let contents = match parts.activity_changed {
 				Some(changed) if open => moves.from + (1. - moves.from) * changed.at(moves.contents, moves.after, Travel::Tone, window, cx),
 				_ => 1.,
 			};
-			(page, (shown > 0.).then(|| docked_activity(content, beside, shown, inset, contents, cx)))
+			(page_with_drawer, (shown > 0.).then(|| docked_activity(content, beside, shown, inset, contents, cx)))
 		}
 	};
 	let tokens = &cx.look().tokens;
@@ -145,6 +165,12 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			.child(Words::new(label, Role::Ui, tokens.text.two).named("head", "zoom"))
 			.on_click(act(&parts.frame, window, Frame::reset_magnifier))
 	});
+	let tree_open = parts.file_tree.read(cx).open;
+	let tree_key = (!parts.spaces.is_empty()).then(|| {
+		keys::icon("head", "file-tree", IconName::FolderOpen, "File Tree", cx)
+			.selected(tree_open)
+			.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
+	});
 	let teacher = narrow.then(|| {
 		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
 		key.child(dot(doing_dot(&parts.doing, cx))).on_click(act(&parts.frame, window, Frame::toggle_activity))
@@ -160,6 +186,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 		.children(sidebar_key)
 		.child(h_flex().flex_1().min_w_0().child(content))
 		.children(zoom_key)
+		.children(tree_key)
 		.children(teacher)
 		.test_support()
 		.into_any_element()

@@ -4,6 +4,8 @@
 
 pub(crate) mod deadlines;
 pub(crate) mod feed;
+pub(crate) mod files;
+pub(crate) mod files_ops;
 pub(crate) mod lesson;
 pub(crate) mod lesson_panels;
 pub(crate) mod lesson_questions;
