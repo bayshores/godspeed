@@ -50,9 +50,6 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 indexmap = "2.14"
 jiff = "0.2.42"
 markdown = "=1.0.0"
-# The account's own home folder, which the look trial guards besides $HOME; the version os_info
-# and zip already bring.
-nix = { version = "=0.31.3", default-features = false }
 notify = "8"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }

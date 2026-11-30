@@ -89,6 +89,44 @@ export function resolveBinary(explicitPath, { platform, arch, root = REPO_ROOT }
 	return found;
 }
 
+/** Resolves the main checkout root when `root` is a linked git worktree, or `null` otherwise. */
+function resolveMainRepoRoot(root) {
+	const dotGit = path.join(root, ".git");
+	if (!fs.existsSync(dotGit) || !fs.statSync(dotGit).isFile()) return null;
+	const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"));
+	if (!match) return null;
+	const gitDir = path.resolve(root, match[1].trim());
+	const commonDirFile = path.join(gitDir, "commondir");
+	let commonGitDir = null;
+	if (fs.existsSync(commonDirFile) && fs.statSync(commonDirFile).isFile()) {
+		commonGitDir = path.resolve(gitDir, fs.readFileSync(commonDirFile, "utf8").trim());
+	} else if (path.basename(path.dirname(gitDir)) === "worktrees") {
+		commonGitDir = path.dirname(path.dirname(gitDir));
+	}
+	if (!commonGitDir || path.basename(commonGitDir) !== ".git") return null;
+	const mainRoot = path.dirname(commonGitDir);
+	return mainRoot === root ? null : mainRoot;
+}
+
+/**
+ * Finds a bundled native library by checking `.stage`, `.dev-resources`, and (for linked git
+ * worktrees) the main checkout's `.dev-resources`.
+ */
+export function resolveNativeLib(name, root = REPO_ROOT) {
+	if (!name) return null;
+	const mainRepoRoot = resolveMainRepoRoot(root);
+	const dirs = [
+		path.join(root, ".stage"),
+		path.join(root, ".dev-resources"),
+		...(mainRepoRoot ? [path.join(mainRepoRoot, ".dev-resources")] : []),
+	];
+	for (const dir of dirs) {
+		const candidate = path.join(dir, name);
+		if (fs.existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
 /**
  * Stages bundled runtime resources (`models/`, `agent/claude-helper.mjs`, and platform native
  * libraries `pdfium` / `onnxruntime`) into `resourcesDir` (and optional separate `frameworksDir`).
@@ -109,13 +147,12 @@ export async function stageSharedResources(
 	fs.mkdirSync(path.dirname(helperOut), { recursive: true });
 	await buildClaudeHelper(helperOut);
 
-	const stageDir = path.join(root, ".stage");
 	const copyLib = (name, required) => {
 		if (!name) return false;
-		const src = path.join(stageDir, name);
-		if (!fs.existsSync(src)) {
+		const src = resolveNativeLib(name, root);
+		if (!src) {
 			if (required) throw new Error(`.stage/${name} is missing; run the matching scripts/fetch-*.mjs first`);
-			console.log(`[gpui-package] note: .stage/${name} not present locally; skipping`);
+			console.log(`[gpui-package] note: ${name} not present in .stage or .dev-resources; skipping`);
 			return false;
 		}
 		fs.mkdirSync(frameworksDir, { recursive: true });

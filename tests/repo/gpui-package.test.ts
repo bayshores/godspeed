@@ -14,6 +14,7 @@ import {
 	renderEntitlementsPlist,
 	renderInfoPlist,
 	renderNsisScript,
+	resolveNativeLib,
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
 import { resolveSmokeTarget } from "../../scripts/gpui-smoke.mjs";
@@ -129,6 +130,38 @@ describe("standalone GPUI packaging templates and naming", () => {
 			const linux = resolveSmokeTarget(linuxBin);
 			assert.equal(linux.binary, linuxBin);
 			assert.equal(linux.resourcesDir, path.join(tmp, "usr", "lib", "godspeed"));
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-native-lib-"));
+		try {
+			const mainRepo = path.join(tmp, "main");
+			const worktree = path.join(tmp, "wt");
+			const worktreeGitDir = path.join(mainRepo, ".git", "worktrees", "wt");
+			fs.mkdirSync(worktreeGitDir, { recursive: true });
+			fs.writeFileSync(path.join(worktreeGitDir, "commondir"), "../..\n");
+			fs.mkdirSync(worktree, { recursive: true });
+			fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
+
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), null);
+
+			const mainDevLib = path.join(mainRepo, ".dev-resources", "libpdfium.dylib");
+			fs.mkdirSync(path.dirname(mainDevLib), { recursive: true });
+			fs.writeFileSync(mainDevLib, "main-dev");
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), mainDevLib);
+
+			const wtDevLib = path.join(worktree, ".dev-resources", "libpdfium.dylib");
+			fs.mkdirSync(path.dirname(wtDevLib), { recursive: true });
+			fs.writeFileSync(wtDevLib, "wt-dev");
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), wtDevLib);
+
+			const wtStageLib = path.join(worktree, ".stage", "libpdfium.dylib");
+			fs.mkdirSync(path.dirname(wtStageLib), { recursive: true });
+			fs.writeFileSync(wtStageLib, "wt-stage");
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), wtStageLib);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

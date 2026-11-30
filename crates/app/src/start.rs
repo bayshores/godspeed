@@ -1,10 +1,8 @@
-//! How godspeed-app starts: on the data folder the server would use (`LH_DATA_DIR`, else `data`
-//! in the working folder), in a window the learner sees, or hidden for the self-test or the
-//! measure run. Until the app takes over from today's, it refuses a data folder or a godspeed
-//! folder that is, holds or lies inside the owner's own, under `$HOME` or under the account's own
-//! home folder, so a made-up `HOME` cannot hide the real folders. Live lesson turns run safely on
-//! copies because `gs_runtime` strips all `GODSPEED_*` variables and talks to the agent only over
-//! in-band stdin/stdout pipes.
+//! How godspeed-app starts: on the data folder the server would use (`LH_DATA_DIR`, the OS
+//! application data folder when running as a packaged bundle, or `data` in the working folder), in
+//! a window the learner sees, or hidden for the self-test or the measure run. Live lesson turns
+//! run safely because `gs_runtime` strips all `GODSPEED_*` variables and talks to the agent only
+//! over in-band stdin/stdout pipes.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -56,20 +54,28 @@ pub(crate) enum StartOutcome {
 	HandedOff,
 }
 
-/// The services' start on the data folder, once the guard has let it through.
+/// Starts the services on the resolved data folder, handing off to an already-running instance when shown.
 pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
-	let mut homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().collect();
-	homes.extend(account_home()?);
+	let env_path = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
 	let mut paths = Paths::from_env();
 	if let Ok(exe) = std::env::current_exe() {
-		let appdir = std::env::var_os("APPDIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+		let appdir = env_path("APPDIR");
 		if let Some(packaged) = resolve_packaged_resources(&exe, std::env::consts::OS, appdir.as_deref()) {
-			paths.resources = packaged;
+			let has_explicit_data_dir = env_path("LH_DATA_DIR").is_some();
+			let appdata = env_path("APPDATA");
+			let xdg_config_home = env_path("XDG_CONFIG_HOME");
+			paths = packaged_paths(
+				paths,
+				packaged,
+				std::env::consts::OS,
+				has_explicit_data_dir,
+				appdata.as_deref(),
+				xdg_config_home.as_deref(),
+			);
 		}
 	}
-	guard(&paths.data, "its data folder", &homes)?;
 	// Fast-path read-only probe so a second launch wakes a running primary immediately without
 	// waiting on `data_lock` and without ever unlinking or overwriting the primary's socket.
 	if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
@@ -107,8 +113,6 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 		(None, None)
 	};
 	let app = gs_services::App::new(paths, shell);
-	let folder = gs_services::app::agent_folder::agent_folder_view(&app)["folder"].str_or_empty().to_owned();
-	guard(Path::new(&folder), "its godspeed folder", &homes)?;
 	if mode == Mode::Shown {
 		gs_services::app::menu_bar_countdown::start_menu_bar_countdown(&app);
 		gs_services::app::deadline_reminder::start_deadline_reminders(&app);
@@ -120,6 +124,35 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
 	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
+}
+
+/// Returns the OS application data folder a packaged build opens by default, matching the Tauri
+/// desktop shell's release paths on macOS, Windows, and Linux.
+fn packaged_data_dir(os: &str, home: &Path, appdata: Option<&Path>, xdg_config_home: Option<&Path>) -> PathBuf {
+	let config_dir = match os {
+		"macos" => home.join("Library").join("Application Support"),
+		"windows" => appdata.map(Path::to_path_buf).unwrap_or_else(|| home.join("AppData").join("Roaming")),
+		_ => xdg_config_home.map(Path::to_path_buf).unwrap_or_else(|| home.join(".config")),
+	};
+	config_dir.join("godspeed").join("data")
+}
+
+/// Rebuilds `paths` for a packaged bundle, using the OS data folder unless `LH_DATA_DIR` was set
+/// and keeping `default_agent_folder` at `<home>/godspeed`.
+fn packaged_paths(
+	paths: Paths,
+	packaged: PathBuf,
+	os: &str,
+	has_explicit_data_dir: bool,
+	appdata: Option<&Path>,
+	xdg_config_home: Option<&Path>,
+) -> Paths {
+	let data = if has_explicit_data_dir {
+		paths.data
+	} else {
+		packaged_data_dir(os, &paths.home, appdata, xdg_config_home)
+	};
+	Paths::new(data, paths.home, paths.tmp, packaged)
 }
 
 /// Resolves the bundled resource folder relative to a packaged executable, returning `None` for
@@ -162,52 +195,6 @@ fn has_bundled_resources(dir: &Path) -> bool {
 	dir.join("models").is_dir() || dir.join("agent/claude-helper.mjs").is_file()
 }
 
-/// The home folder the account itself names, whatever `HOME` says.
-#[cfg(unix)]
-fn account_home() -> Result<Option<PathBuf>, String> {
-	let user = nix::unistd::User::from_uid(nix::unistd::getuid()).map_err(|err| format!("cannot read this account's home folder: {err}"))?;
-	user.map(|user| Some(user.dir)).ok_or_else(|| "this account has no home folder".to_owned())
-}
-
-/// Only `HOME` is guarded where no account names its home folder this way.
-#[cfg(not(unix))]
-fn account_home() -> Result<Option<PathBuf>, String> {
-	Ok(None)
-}
-
-/// Err when `folder` (the app's `what`) is, holds or lies inside
-/// `<home>/Library/Application Support/godspeed` or `<home>/godspeed` of any of `homes`. Paths are
-/// compared part by part after following links as far as they exist, so a name that only begins
-/// with the same letters passes.
-fn guard(folder: &Path, what: &str, homes: &[PathBuf]) -> Result<(), String> {
-	if homes.is_empty() {
-		return Err("there is no home folder to guard: HOME is not set".to_owned());
-	}
-	let folder = whole_where_it_exists(folder);
-	for real in homes.iter().flat_map(|home| [home.join("Library/Application Support/godspeed"), home.join("godspeed")]) {
-		let real = whole_where_it_exists(&real);
-		if folder.starts_with(&real) || real.starts_with(&folder) {
-			return Err(format!("godspeed-app will not open {}, {what}: it is, holds or lies in the owner's {}. Until it takes over from today's app, it runs on a copy (LH_DATA_DIR) with a HOME of its own.", folder.display(), real.display()));
-		}
-	}
-	Ok(())
-}
-
-/// `path` with its links followed as far as it exists, and the rest as written: a folder that is
-/// not there yet is still compared by where it would be.
-fn whole_where_it_exists(path: &Path) -> PathBuf {
-	let mut missing = Vec::new();
-	let mut at = path;
-	loop {
-		if let Ok(whole) = std::fs::canonicalize(at) {
-			return missing.iter().rev().fold(whole, |whole, part| whole.join(part));
-		}
-		let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else { return path.to_path_buf() };
-		missing.push(name);
-		at = parent;
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::fs;
@@ -216,77 +203,13 @@ mod tests {
 
 	use super::*;
 
-	/// A made-up home folder under the temp folder, removed when the test ends.
-	struct FakeHome(PathBuf);
+	/// A temporary folder removed when the test ends.
+	struct TempDir(PathBuf);
 
-	impl Drop for FakeHome {
+	impl Drop for TempDir {
 		fn drop(&mut self) {
 			let _ = fs::remove_dir_all(&self.0);
 		}
-	}
-
-	fn fake_home() -> FakeHome {
-		let home = FakeHome(std::env::temp_dir().join(format!("gs-start-{}", ids::uuid())));
-		fs::create_dir_all(home.0.join("Library/Application Support/godspeed")).unwrap();
-		fs::create_dir_all(home.0.join("godspeed")).unwrap();
-		home
-	}
-
-	fn refused(folder: &Path, homes: &[PathBuf]) -> bool {
-		guard(folder, "its data folder", homes).is_err()
-	}
-
-	#[test]
-	fn a_folder_beside_the_real_one_with_the_same_first_letters_is_let_through() {
-		let home = fake_home();
-		let beside = home.0.join("Library/Application Support/godspeed-gpui-trial");
-		fs::create_dir_all(&beside).unwrap();
-		assert!(!refused(&beside, std::slice::from_ref(&home.0)));
-		assert!(!refused(&home.0.join("copy/godspeed"), std::slice::from_ref(&home.0)), "a copy named godspeed elsewhere, not there yet");
-	}
-
-	#[test]
-	fn the_real_folders_and_a_folder_inside_or_around_them_are_refused() {
-		let home = fake_home();
-		let homes = std::slice::from_ref(&home.0);
-		assert!(refused(&home.0.join("Library/Application Support/godspeed"), homes), "the data folder itself");
-		assert!(refused(&home.0.join("godspeed/trial"), homes), "a folder inside ~/godspeed, not there yet");
-		assert!(refused(&home.0.join("Library"), homes), "a folder that holds the data folder");
-		assert!(guard(&home.0.join("godspeed"), "its godspeed folder", homes).is_err_and(|why| why.contains("its godspeed folder")), "the godspeed folder, named");
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn a_link_into_a_real_folder_is_refused() {
-		let home = fake_home();
-		let link = home.0.join("link");
-		std::os::unix::fs::symlink(home.0.join("godspeed"), &link).unwrap();
-		assert!(refused(&link.join("data"), std::slice::from_ref(&home.0)));
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn a_real_folder_that_is_not_there_yet_is_found_through_a_link_in_the_home_path() {
-		let home = fake_home();
-		fs::remove_dir_all(home.0.join("Library/Application Support/godspeed")).unwrap();
-		let linked = FakeHome(std::env::temp_dir().join(format!("gs-start-link-{}", ids::uuid())));
-		std::os::unix::fs::symlink(&home.0, &linked.0).unwrap();
-		assert!(refused(&home.0.join("Library"), std::slice::from_ref(&linked.0)), "a folder that holds where the data folder would be");
-	}
-
-	#[test]
-	fn a_made_up_home_does_not_hide_the_real_folders_of_the_other() {
-		let (made_up, real) = (fake_home(), fake_home());
-		let folder = real.0.join("godspeed/data");
-		assert!(!refused(&folder, std::slice::from_ref(&made_up.0)), "the made-up home alone lets it through");
-		assert!(refused(&folder, &[made_up.0.clone(), real.0.clone()]), "the account's home refuses it");
-		assert!(refused(&folder, &[]), "no home at all is refused");
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn the_account_names_a_home_folder() {
-		assert!(account_home().is_ok_and(|home| home.is_some_and(|home| home.is_absolute())));
 	}
 
 	#[test]
@@ -301,8 +224,47 @@ mod tests {
 	}
 
 	#[test]
+	fn packaged_data_dir_matches_os_application_data_folders() {
+		let home = Path::new("/home/ada");
+		assert_eq!(packaged_data_dir("macos", home, None, None), Path::new("/home/ada/Library/Application Support/godspeed/data"));
+		assert_eq!(
+			packaged_data_dir("windows", home, Some(Path::new("/roaming")), None),
+			Path::new("/roaming/godspeed/data")
+		);
+		assert_eq!(packaged_data_dir("windows", home, None, None), Path::new("/home/ada/AppData/Roaming/godspeed/data"));
+		assert_eq!(
+			packaged_data_dir("linux", home, None, Some(Path::new("/xdg-cfg"))),
+			Path::new("/xdg-cfg/godspeed/data")
+		);
+		assert_eq!(packaged_data_dir("linux", home, None, None), Path::new("/home/ada/.config/godspeed/data"));
+	}
+
+	#[test]
+	fn packaged_paths_uses_os_data_dir_unless_lh_data_dir_is_set() {
+		let mut base = Paths::new(PathBuf::from("/repo/data"), PathBuf::from("/Users/ada"), PathBuf::from("/tmp"), PathBuf::from("/repo"));
+		base.default_agent_folder = base.data.join("godspeed-folder");
+		let resources = PathBuf::from("/Applications/godspeed.app/Contents/Resources");
+
+		let default_pkg = packaged_paths(base.clone(), resources.clone(), "macos", false, None, None);
+		assert_eq!(default_pkg.data, Path::new("/Users/ada/Library/Application Support/godspeed/data"));
+		assert_eq!(default_pkg.chats, Path::new("/Users/ada/Library/Application Support/godspeed/data/chats"));
+		assert_eq!(default_pkg.settings_file, Path::new("/Users/ada/Library/Application Support/godspeed/data/settings.json"));
+		assert_eq!(default_pkg.resources, resources);
+		assert_eq!(default_pkg.default_agent_folder, Path::new("/Users/ada/godspeed"));
+
+		let mut override_base = Paths::new(PathBuf::from("/tmp/trial-data"), PathBuf::from("/tmp/trial-home"), PathBuf::from("/tmp"), PathBuf::from("/repo"));
+		override_base.default_agent_folder = override_base.data.join("godspeed-folder");
+		let explicit_pkg = packaged_paths(override_base, resources.clone(), "macos", true, None, None);
+		assert_eq!(explicit_pkg.data, Path::new("/tmp/trial-data"));
+		assert_eq!(explicit_pkg.chats, Path::new("/tmp/trial-data/chats"));
+		assert_eq!(explicit_pkg.settings_file, Path::new("/tmp/trial-data/settings.json"));
+		assert_eq!(explicit_pkg.resources, resources);
+		assert_eq!(explicit_pkg.default_agent_folder, Path::new("/tmp/trial-home/godspeed"));
+	}
+
+	#[test]
 	fn packaged_resources_resolve_per_os_and_fall_back_in_dev() {
-		let root = FakeHome(std::env::temp_dir().join(format!("gs-start-pkg-{}", ids::uuid())));
+		let root = TempDir(std::env::temp_dir().join(format!("gs-start-pkg-{}", ids::uuid())));
 
 		// macOS .app bundle
 		let mac_exe = root.0.join("godspeed.app/Contents/MacOS/godspeed");
