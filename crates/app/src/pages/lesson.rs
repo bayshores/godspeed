@@ -9,14 +9,17 @@ use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE, TurnCause
 
 use super::activity::Doing;
 use super::lesson_find::Find;
+use super::lesson_homework::LessonHomework;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
 use super::{Place, SpacePage};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
+use crate::derive::lesson_layout::problem_message;
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
+use crate::records::lesson_sheets::VisualFigure;
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
 /// The answer the learner sent to a waiting question, kept until the next record reload lands.
@@ -30,6 +33,7 @@ pub(crate) enum Answer {
 /// An answered question drawn in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AnsweredBlock {
+	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
 	pub(crate) answer_text: Option<SharedString>,
 	pub(crate) typed_answer: Option<TypedMath>,
@@ -51,15 +55,16 @@ impl AnsweredBlock {
 		} else {
 			(None, record.right_text.map(TypedMath::new))
 		};
-		Self { question: record.question, answer_text, typed_answer, dont_know: record.dont_know, verdict: record.verdict, right_text, typed_right }
+		Self { tool_call_id: record.tool_call_id, question: record.question, answer_text, typed_answer, dont_know: record.dont_know, verdict: record.verdict, right_text, typed_right }
 	}
 }
 
 /// What sits in the reading column, in order.
 #[derive(Clone)]
 pub(crate) enum Block {
-	Passage { number: Option<usize>, text: Entity<TeacherText> },
+	Passage { label: Option<SharedString>, text: Entity<TeacherText> },
 	Figure(FigureData),
+	Visual(VisualFigure),
 	Plate(SharedString),
 	Answered(AnsweredBlock),
 }
@@ -154,6 +159,7 @@ pub(crate) struct LessonPage {
 	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
 	pub(crate) find: Option<Find>,
+	pub(crate) homework: LessonHomework,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
@@ -197,6 +203,7 @@ impl LessonPage {
 			turn_scroll: ScrollHandle::new(),
 			following: true,
 			find: None,
+			homework: LessonHomework::new(),
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
@@ -291,6 +298,7 @@ impl LessonPage {
 		self.sending = false;
 		self.following = true;
 		self.find = None;
+		self.homework.reset();
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -308,6 +316,7 @@ impl LessonPage {
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
+		self.apply_extras(load.extras, cx);
 		self.apply_work(load.work, load.running, cx);
 		self.refresh_frame(cx);
 		cx.notify();
@@ -315,6 +324,7 @@ impl LessonPage {
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
 		let prev_done = self.done;
+		let prev_turn = self.in_turn_id().cloned();
 		self.title = record.title;
 		if record.space_id.is_some() {
 			self.space = record.space_id;
@@ -329,21 +339,23 @@ impl LessonPage {
 		// a turn is still actively streaming text into it).
 		self._opened.clear();
 		self.blocks.clear();
-		let mut step_num: usize = 0;
+		let mut passage_idx: usize = 0;
 		for item in record.items {
 			match item {
 				RecordItem::Teacher(text) => {
 					let passage = self.new_passage(&text, cx);
-					step_num += 1;
-					self.blocks.push(Block::Passage { number: Some(step_num), text: passage });
+					let label = record.sheet_labels.get(&passage_idx).cloned();
+					passage_idx += 1;
+					self.blocks.push(Block::Passage { label, text: passage });
 				}
 				RecordItem::Learner(text) => self.blocks.push(Block::Plate(text)),
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
+				RecordItem::Visual(visual) => self.blocks.push(Block::Visual(visual)),
 			}
 		}
 		if running && let Some((passage, _)) = &self.stream_passage {
-			self.blocks.push(Block::Passage { number: None, text: passage.clone() });
+			self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
 		let next_waits = derive_waits(record.pending, record.stop, record.has_teacher_words, running);
 		let same_question = match (&self.waits, &next_waits) {
@@ -351,6 +363,11 @@ impl LessonPage {
 			_ => false,
 		};
 		if !same_question {
+			let next_turn = match &next_waits {
+				Waits::Asking(asking) => Some(asking.question.tool_call_id.clone()),
+				Waits::Nothing(_) => None,
+			};
+			self.note_released_task(prev_turn, next_turn.as_ref(), cx);
 			self.waits = next_waits;
 			self.waits_changed = Some(Moment::now(cx));
 		}
@@ -470,7 +487,8 @@ impl LessonPage {
 			Waits::Asking(_) => BoxTurn::Ask { next_key: false },
 			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() },
 		};
-		let typed = !self.writing.read(cx).text(cx).trim().is_empty();
+		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+		let typed = !self.writing.read(cx).text(cx).trim().is_empty() || has_problem_picks;
 		lesson_box(teacher, self.busy() || self.sending, typed, turn)
 	}
 
@@ -482,7 +500,7 @@ impl LessonPage {
 	}
 
 	/// Presses a key of the writing box: Submit sends the waiting question's answer; Send sends
-	/// a question, side question, or mid-turn steer.
+	/// a question, side question, picked homework problem choices, or mid-turn steer.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
 		if self.sending {
 			return;
@@ -490,11 +508,20 @@ impl LessonPage {
 		match action {
 			BoxAction::Submit => self.submit_answer(cx),
 			BoxAction::Send => {
-				let words: SharedString = self.writing.read(cx).text(cx).trim().to_owned().into();
+				let raw = self.writing.read(cx).text(cx);
+				let use_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+				let words: SharedString = if use_picks {
+					problem_message(&self.homework.problem_picked, &raw).into()
+				} else {
+					raw.trim().to_owned().into()
+				};
 				if words.is_empty() {
 					return;
 				}
 				self.writing.update(cx, |box_, cx| box_.clear(cx));
+				if use_picks {
+					self.homework.problem_picked.clear();
+				}
 				if self.busy() {
 					self.send_steer(words, cx);
 				} else {

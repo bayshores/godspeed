@@ -4233,6 +4233,7 @@ dependencies = [
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
+ "resvg 0.47.0",
  "rodio",
  "tokio",
  "ttf-parser",

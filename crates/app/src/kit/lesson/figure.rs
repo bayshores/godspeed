@@ -3,19 +3,25 @@
 //! "As printed", which shows it as printed, white paper and all, and back. The wait shows it small
 //! beside the file's name while the teacher reads it.
 
-use std::sync::Arc;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::Selectable as _;
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, div, img, px};
 use image::{Frame, ImageFormat, RgbaImage};
+use resvg::{tiny_skia, usvg};
 
+use crate::derive::lesson_layout::{figure_size, themed_figure};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::FigureData;
+use crate::records::lesson_sheets::VisualFigure;
 
 /// The piece's width over its height.
 const SHAPE: f32 = 1200. / 640.;
@@ -87,6 +93,11 @@ fn picture(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>
 	}
 }
 
+/// Decodes `bytes` into a cached `RenderImage`, either as printed or recolored in Quiet's ink.
+pub(crate) fn inked_image(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
+	picture(bytes, printed, cx)
+}
+
 /// The page piece in the reading column, `printed` or in the look's ink, with its key and caption.
 pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool, cx: &mut App) -> AnyElement {
 	let picture = picture(&data.bytes, printed, cx);
@@ -124,6 +135,126 @@ pub(crate) fn reading_row(data: &FigureData, cx: &mut App) -> AnyElement {
 		.child(Words::new(data.file.clone(), Role::Body, tokens.text.two).named("lesson", "reading-file").cut())
 		.child(Words::new(data.page_label.clone(), Role::Ui, tokens.text.three).named("lesson", "reading-page"));
 	div().flex().items_center().gap(px(12.)).child(small).child(words).into_any_element()
+}
+
+/// System fonts loaded once for `resvg` text labels inside teacher-drawn figures.
+static SVG_FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
+	let mut db = usvg::fontdb::Database::new();
+	db.load_system_fonts();
+	let first_family = db.faces().next().and_then(|face| face.families.first()).map(|(name, _)| name.clone());
+	if let Some(family) = first_family {
+		db.set_serif_family(family.clone());
+		db.set_sans_serif_family(family.clone());
+		db.set_cursive_family(family.clone());
+		db.set_fantasy_family(family.clone());
+		db.set_monospace_family(family);
+	}
+	Arc::new(db)
+});
+
+struct CachedVisual {
+	hash: u64,
+	inks: [Rgb; 4],
+	image: Arc<RenderImage>,
+	width: f32,
+	height: f32,
+}
+
+/// Rasterized SVG figures cached by `(svg hash, background/ink colors)` to avoid re-rasterizing each frame.
+#[derive(Default)]
+struct VisualCache(Vec<CachedVisual>);
+
+impl Global for VisualCache {}
+
+fn hex_of(c: Rgb) -> String {
+	format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+fn rasterize_svg(svg: &str, bg: Rgb) -> Result<(Arc<RenderImage>, f32, f32), String> {
+	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb: SVG_FONTS.clone(), ..usvg::Options::default() };
+	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
+	let natural = tree.size();
+	let (w, h) = (natural.width().max(1.0), natural.height().max(1.0));
+	// Rasterize at 2x up to 1280px wide so strokes and labels stay crisp on Retina screens.
+	let scale = (2.0_f32).min(1280.0 / w).max(1.0);
+	let px_w = (w * scale).round().clamp(1.0, 2048.0) as u32;
+	let px_h = (h * scale).round().clamp(1.0, 2048.0) as u32;
+	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or("zero-sized figure")?;
+	pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
+	let transform = tiny_skia::Transform::from_scale(px_w as f32 / w, px_h as f32 / h);
+	resvg::render(&tree, transform, &mut pixmap.as_mut());
+	// All pixels are opaque over `bg`, so premultiplied RGBA swaps directly to GPUI BGRA.
+	let bgra: Vec<u8> = pixmap.data().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+	let image = RgbaImage::from_raw(px_w, px_h, bgra).ok_or("figure buffer size mismatch")?;
+	Ok((Arc::new(RenderImage::new([Frame::new(image)])), w, h))
+}
+
+fn cached_visual(svg: &str, inks: [Rgb; 4], cx: &mut App) -> Option<(Arc<RenderImage>, f32, f32)> {
+	let mut hasher = DefaultHasher::new();
+	svg.hash(&mut hasher);
+	let hash = hasher.finish();
+	let cache = cx.default_global::<VisualCache>();
+	if let Some(entry) = cache.0.iter().find(|entry| entry.hash == hash && entry.inks == inks) {
+		return Some((entry.image.clone(), entry.width, entry.height));
+	}
+	let hexes = [hex_of(inks[0]), hex_of(inks[1]), hex_of(inks[2]), hex_of(inks[3])];
+	let themed = themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]);
+	let (shown, bg) = match &themed {
+		Some(recolored) => (recolored.as_str(), inks[3]),
+		None => (svg, [255, 255, 255]),
+	};
+	match rasterize_svg(shown, bg) {
+		Ok((image, width, height)) => {
+			let cache = cx.default_global::<VisualCache>();
+			if cache.0.len() >= 48 {
+				cache.0.remove(0);
+			}
+			cache.0.push(CachedVisual { hash, inks, image: image.clone(), width, height });
+			Some((image, width, height))
+		}
+		Err(why) => {
+			eprintln!("[lesson] teacher visual could not be drawn: {why}");
+			None
+		}
+	}
+}
+
+/// A teacher-drawn `visual` SVG figure rendered in Quiet's colors, or a quiet notice if it failed.
+pub(crate) fn visual_figure(fig: &VisualFigure, at: usize, accent: Hsla, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	if let Some(reason) = &fig.failed {
+		return v_flex()
+			.id(reg(&format!("lesson:visual-failed-{at}")))
+			.w_full()
+			.p(px(14.))
+			.gap(px(4.))
+			.rounded(tokens.radius.row)
+			.bg(tokens.surface.raised)
+			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.status.wrong).named("lesson", &format!("visual-failed-head-{at}")))
+			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("visual-failed-body-{at}")).wraps())
+			.test_support()
+			.into_any_element();
+	}
+	let (inks, radius_row) = {
+		let tokens = &cx.look().tokens;
+		([rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.page)], tokens.radius.row)
+	};
+	let Some((rendered, nat_w, nat_h)) = cached_visual(&fig.svg, inks, cx) else {
+		return div().into_any_element();
+	};
+	let (disp_w, aspect) = match figure_size(&fig.svg) {
+		Some((w, Some(h))) if h > 0.0 => (w.min(640.0), w / h),
+		Some((w, None)) => (w.min(640.0), nat_w / nat_h),
+		_ => (nat_w.min(640.0), nat_w / nat_h),
+	};
+	div()
+		.id(reg(&format!("lesson:visual-{at}")))
+		.w_full()
+		.flex()
+		.justify_center()
+		.child(div().id(reg(&format!("lesson:visual-image-{at}"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support())
+		.test_support()
+		.into_any_element()
 }
 
 #[cfg(test)]

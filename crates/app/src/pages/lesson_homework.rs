@@ -1,0 +1,239 @@
+//! Homework problem state, PDF page piece loading, filed-card transitions, scroll-rest tracking,
+//! and end-of-lesson vault notes for `LessonPage`.
+
+use std::collections::HashMap;
+
+use gpui_kit::{Context, ScrollHandle, SharedString, Task, point, px};
+
+use super::lesson::{LessonPage, Waits};
+use crate::bridge;
+use crate::derive::lesson_layout::{LineBox, Pads, RestPage, SheetBox, problem_folded, resting_top, whole_line_top};
+use crate::motion::moment::Moment;
+use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, ProblemListItem, fetch_problem_piece_png};
+
+/// Homework, problem-list, vault-notes, filed-card, and scroll-rest state held by `LessonPage`.
+pub(crate) struct LessonHomework {
+	pub(crate) open_problem: Option<OpenProblem>,
+	pub(crate) problem_list: Vec<ProblemListItem>,
+	/// Learner's explicit Whole problem (`Some(true)`) / Less (`Some(false)`) toggle for the
+	/// current problem; resets to `None` when the next problem opens.
+	pub(crate) problem_whole: Option<bool>,
+	/// Choice indices picked on an open problem that carries choices.
+	pub(crate) problem_picked: Vec<usize>,
+	/// Internal scroll handle for the open problem plate in `Left` or `Pinned`.
+	pub(crate) problem_scroll: ScrollHandle,
+	/// End-of-lesson vault note cards and status line when at the last topic.
+	pub(crate) end_notes: Option<EndNotesData>,
+	/// When each task id was released from Your turn into the reading column, for 220 ms glide.
+	pub(crate) filed_moments: HashMap<SharedString, Moment>,
+	/// True while the learner is scrolled above rest, showing the Quiet jump-to-end key.
+	pub(crate) scrolled_up: bool,
+	/// In-flight rendered PDF piece fetch for the active printed problem.
+	pub(super) _piece_load: Task<()>,
+}
+
+impl LessonHomework {
+	pub(crate) fn new() -> Self {
+		Self {
+			open_problem: None,
+			problem_list: Vec::new(),
+			problem_whole: None,
+			problem_picked: Vec::new(),
+			problem_scroll: ScrollHandle::new(),
+			end_notes: None,
+			filed_moments: HashMap::new(),
+			scrolled_up: false,
+			_piece_load: Task::ready(()),
+		}
+	}
+
+	pub(crate) fn reset(&mut self) {
+		self.open_problem = None;
+		self.problem_list.clear();
+		self.problem_whole = None;
+		self.problem_picked.clear();
+		self.end_notes = None;
+		self.filed_moments.clear();
+		self.scrolled_up = false;
+		self._piece_load = Task::ready(());
+	}
+
+	/// Whether an open problem is pinned (no waiting question overrides it).
+	pub(crate) fn has_pinned_problem(&self, waits: &Waits) -> bool {
+		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
+	}
+
+	/// Whether the open problem is shown as a printed PDF piece with loaded bytes.
+	pub(crate) fn has_printed_problem(&self) -> bool {
+		self.open_problem.as_ref().and_then(|p| p.piece.as_ref()).and_then(|p| p.bytes.as_ref()).is_some()
+	}
+
+	/// Whether the pinned problem is currently folded on single-column rooms.
+	pub(crate) fn is_problem_folded(&self) -> bool {
+		let Some(problem) = &self.open_problem else { return false };
+		if problem.choices.is_some() {
+			return false;
+		}
+		problem_folded(problem.sent_after_open, self.problem_whole)
+	}
+}
+
+impl LessonPage {
+	/// Applies supplemental homework problem, problem list, and end-of-lesson vault notes.
+	pub(super) fn apply_extras(&mut self, mut extras: LessonExtras, cx: &mut Context<Self>) {
+		let prev_id = self.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone());
+		let next_id = extras.open_problem.as_ref().map(|p| p.tool_call_id.clone());
+		if prev_id != next_id {
+			self.homework.problem_whole = None;
+			self.homework.problem_picked.clear();
+		} else if let (Some(prev), Some(next)) = (&self.homework.open_problem, &mut extras.open_problem)
+			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
+			&& next_piece.bytes.is_none()
+			&& prev_piece.file_id == next_piece.file_id
+			&& prev_piece.page == next_piece.page
+		{
+			next_piece.bytes = prev_piece.bytes.clone();
+		}
+		self.homework.open_problem = extras.open_problem;
+		self.homework.problem_list = extras.problem_list;
+		self.homework.end_notes = extras.end_notes;
+		self.maybe_load_problem_piece(cx);
+	}
+
+	/// Fetches rendered PNG bytes for a printed open problem when not yet loaded.
+	fn maybe_load_problem_piece(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let Some(problem) = &self.homework.open_problem else { return };
+		let Some(piece) = &problem.piece else { return };
+		if piece.bytes.is_some() {
+			return;
+		}
+		let call_id = problem.tool_call_id.clone();
+		let piece_req = piece.clone();
+		self.homework._piece_load = bridge::run(
+			cx,
+			"lesson-problem-piece",
+			async move { fetch_problem_piece_png(&app, &piece_req).await },
+			move |page, result, cx| match result {
+				Ok(Ok(bytes)) => {
+					if let Some(open) = &mut page.homework.open_problem
+						&& open.tool_call_id == call_id
+						&& let Some(piece) = &mut open.piece
+					{
+						piece.bytes = Some(bytes);
+						cx.notify();
+					}
+				}
+				Ok(Err(why)) | Err(why) => {
+					eprintln!("[lesson] could not render printed problem piece: {why}");
+				}
+			},
+		);
+	}
+
+	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.
+	pub(crate) fn toggle_problem_whole(&mut self, cx: &mut Context<Self>) {
+		let folded = self.homework.is_problem_folded();
+		self.homework.problem_whole = Some(folded);
+		cx.notify();
+	}
+
+	/// Picks or toggles a choice on the open problem plate.
+	pub(crate) fn pick_problem_choice(&mut self, at: usize, cx: &mut Context<Self>) {
+		let Some(choices) = self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()) else { return };
+		if at >= choices.labels.len() {
+			return;
+		}
+		if choices.multi_select {
+			if let Some(pos) = self.homework.problem_picked.iter().position(|&i| i == at) {
+				self.homework.problem_picked.remove(pos);
+			} else {
+				self.homework.problem_picked.push(at);
+			}
+		} else if self.homework.problem_picked == [at] {
+			self.homework.problem_picked.clear();
+		} else {
+			self.homework.problem_picked = vec![at];
+		}
+		self.sync_writing_box(cx);
+		cx.notify();
+	}
+
+	/// Scrolls the lesson reading column back to its resting position and hides the jump key.
+	pub(crate) fn jump_to_end(&mut self, cx: &mut Context<Self>) {
+		self.following = true;
+		self.homework.scrolled_up = false;
+		self.scroll_to_rest();
+		cx.notify();
+	}
+
+	/// Places the reading column at the offset `resting_top` and `whole_line_top` prescribe.
+	pub(crate) fn scroll_to_rest(&self) {
+		let end = f32::from(self.column.max_offset().y);
+		if end <= 0.0 {
+			self.column.scroll_to_bottom();
+			return;
+		}
+		let view = f32::from(self.column.bounds().size.height);
+		let sheet = matches!(self.waits, Waits::Asking(_)).then_some(SheetBox { top: end, beside: true });
+		let lines: [LineBox; 0] = [];
+		let rest = whole_line_top(resting_top(end, RestPage { view, pads: Pads { top: 16.0 }, sheet, part: None, reply: None }), &lines);
+		self.column.set_offset(point(px(0.), px(-rest)));
+	}
+
+	/// Updates whether the learner is scrolled above the resting end.
+	pub(crate) fn set_scrolled_up(&mut self, up: bool, cx: &mut Context<Self>) {
+		if self.homework.scrolled_up != up || (up && self.following) {
+			if up {
+				self.following = false;
+			}
+			self.homework.scrolled_up = up;
+			cx.notify();
+		}
+	}
+
+	/// Records a task id that just left Your turn so its card glides open in the reading column.
+	pub(super) fn note_released_task(&mut self, prev: Option<SharedString>, next: Option<&SharedString>, cx: &mut Context<Self>) {
+		if let Some(released) = prev
+			&& Some(&released) != next
+		{
+			self.homework.filed_moments.insert(released, Moment::now(cx));
+		}
+	}
+
+	/// Tool call id currently held in Your turn (excluded from the reading column until released).
+	pub(crate) fn in_turn_id(&self) -> Option<&SharedString> {
+		match &self.waits {
+			Waits::Asking(asking) => Some(&asking.question.tool_call_id),
+			Waits::Nothing(_) => None,
+		}
+	}
+
+	/// Test-only helper: sets an open homework problem directly for headless layout checks.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_open_problem(&mut self, problem: Option<OpenProblem>, cx: &mut Context<Self>) {
+		self.homework.open_problem = problem;
+		self.homework.problem_whole = None;
+		self.homework.problem_picked.clear();
+		if self.homework.open_problem.is_some() {
+			self.waits = Waits::Nothing(None);
+		}
+		self.sync_writing_box(cx);
+		cx.notify();
+	}
+
+	/// Test-only helper: sets end-of-lesson vault notes directly for headless layout checks.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_end_notes(&mut self, notes: Option<EndNotesData>, cx: &mut Context<Self>) {
+		self.homework.end_notes = notes;
+		cx.notify();
+	}
+
+	/// Test-only helper: toggles the jump-to-end key visibility for headless layout checks.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_scrolled_up(&mut self, up: bool, cx: &mut Context<Self>) {
+		self.following = !up;
+		self.homework.scrolled_up = up;
+		cx.notify();
+	}
+}

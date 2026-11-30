@@ -26,17 +26,24 @@ use crate::records::lesson::ApprovalItem;
 /// One sweep of the light across the sentence.
 const SWEEP: Duration = Duration::from_millis(2400);
 
+/// Controls which parts of the wait block appear inline vs in Activity / open problem pane.
+#[derive(Clone, Copy)]
+pub(crate) struct WaitShow {
+	pub(crate) steps_here: bool,
+	pub(crate) show_reading: bool,
+}
+
 /// The wait for `work`, with `steps` listed unless Activity lists them. Folded to nothing once the
-/// teacher is done.
-pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, steps_here: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// teacher is done. `show_reading` is false while an open problem stands in `Left` or `Pinned`.
+pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: &[SharedString], teacher: &str, show: WaitShow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let content = work.map(|work| {
 		let moves = cx.look().moves.lesson;
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
 		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
 		let sentence = (gone < 1.).then(|| div().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, !steps.is_empty()), cx)));
-		let steps = (steps_here && !steps.is_empty()).then(|| step_rows(steps, cx));
-		let reading = work.reading.as_ref().filter(|_| steps_here).map(|figure| reading_row(figure, cx));
+		let steps = (show.steps_here && !steps.is_empty()).then(|| step_rows(steps, cx));
+		let reading = work.reading.as_ref().filter(|_| show.steps_here && show.show_reading).map(|figure| reading_row(figure, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, cx)).collect();
 		v_flex()
 			.id(reg("lesson:wait"))

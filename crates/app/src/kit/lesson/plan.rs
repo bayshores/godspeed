@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -28,6 +29,8 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
 	pub(crate) open: bool,
+	/// Show `"As printed"` at the end of the step line while a printed homework problem is open.
+	pub(crate) printed_toggle: Option<bool>,
 }
 
 /// How lit the step marked done last is, 0 to 1: in, held, then out.
@@ -80,13 +83,25 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(4.)).rounded(px(2.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		});
 		// With every step done, the last one keeps its name in the row.
-		let name = at.current.or(at.done.checked_sub(1)).and_then(|step| at.steps.get(step)).map(|name| Words::new(name.clone(), Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
-		h_flex().min_w_0().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(segments)).children(name).into_any_element()
+		let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);
+		let name = at.steps.get(active_index).map(|name| Words::new(name.clone(), Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
+		let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Ui, tokens.text.three).named("lesson", "plan-count");
+		h_flex().w_full().min_w_0().gap(px(12.)).items_center().child(h_flex().flex_none().gap(px(4.)).children(segments)).children(name).child(div().flex_1()).child(count).into_any_element()
 	};
 	// Folded, the whole row lights, since its one name is the current step's.
 	let fill = lit.filter(|_| !at.open).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
-	let page = page.clone();
+	let plan_page = page.clone();
 	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content);
-	let key = Key::new(ctl("lesson", "plan"), KeyKind::Flat).w_full().min_w_0().child(lit_row).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_plan));
-	Some(glide("lesson:plan", key, window, cx))
+	let key = Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan));
+	let printed_key = at.printed_toggle.map(|printed| {
+		let page = page.clone();
+		Key::new(ctl("lesson", "piece-printed"), KeyKind::Plain)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.selected(printed)
+			.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "piece-printed"))
+			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed))
+	});
+	let row = h_flex().w_full().min_w_0().gap(px(8.)).items_center().child(key).children(printed_key);
+	Some(glide("lesson:plan", row, window, cx))
 }
