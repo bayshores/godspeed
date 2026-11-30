@@ -78,8 +78,7 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 	let in_space = |page: SpacePage| Some(space.clone().map_or(Place::NoSpace(page), |id| Place::Space { id, page }));
 	match route {
 		Route::Home | Route::Study => Some(Place::Home),
-		// Ask's page holds no chat, so an address with a chat's id leads to Ask itself.
-		Route::Ask => Some(Place::Ask),
+		Route::Ask => Some(Place::Ask(part(0))),
 		Route::Settings => Some(Place::Settings),
 		Route::Graph => in_space(SpacePage::Graph),
 		Route::Progress => in_space(SpacePage::Progress),
@@ -103,7 +102,7 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	};
 	match place {
 		Place::Home => (fill(Route::Home, &[]), None),
-		Place::Ask => (fill(Route::Ask, &[]), None),
+		Place::Ask(id) => (fill(Route::Ask, &id.iter().collect::<Vec<_>>()), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
 		Place::NoSpace(tab) => (fill(page(*tab), &[]), None),
@@ -145,7 +144,8 @@ mod tests {
 		let id = |text: &str| SharedString::from(text.to_owned());
 		let places = [
 			Place::Home,
-			Place::Ask,
+			Place::Ask(None),
+			Place::Ask(Some(id("chat_1"))),
 			Place::Settings,
 			Place::Space { id: id("s1"), page: SpacePage::Progress },
 			Place::Space { id: id("s1"), page: SpacePage::Files },
@@ -166,8 +166,9 @@ mod tests {
 		}
 		assert_eq!(path_of(&Place::Mock { space: id("s1"), mock: id("m1") }).0, "/space/mock/s1/m1");
 		assert_eq!(path_of(&Place::CheatSheet(id("dl1"))).0, "/space/deadline/dl1/cheat-sheet");
-		assert_eq!(path_of(&Place::Ask).0, "/ask");
-		assert_eq!(place_of("/ask/chat_1", None), Place::Ask);
+		assert_eq!(path_of(&Place::Ask(None)).0, "/ask");
+		assert_eq!(path_of(&Place::Ask(Some(id("chat_1")))).0, "/ask/chat_1");
+		assert_eq!(place_of("/ask/chat_1", None), Place::Ask(Some(id("chat_1"))));
 	}
 
 	#[test]

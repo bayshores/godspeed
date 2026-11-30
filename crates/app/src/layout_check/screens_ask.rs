@@ -1,0 +1,323 @@
+//! Layout, interaction, and live-service checks for the Ask page (`/ask` and `/ask/:id`):
+//! NewChat with `Try asking` and `"All ideas"` fold, active Ask chat with `ask_deadline_date`
+//! Skip key and `ModelKey`/`Ideas` popups, interactive `propose_plan` approval steering,
+//! unhealthy `SetupFoot` dimming, narrow `< Chats` navigation, and real `gs_services` talk chat
+//! round-trip.
+
+use std::path::Path;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, HeadlessAppContext, px, size};
+use gs_base::clock;
+use gs_base::config::Paths;
+use gs_core::session::turn_cause::TurnCause;
+use gs_services::talk::{create_talk_chat, set_talk_model};
+
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::derive::talk::{EarlierWord, SKIP_LINE, Speaker, TalkLine};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::ctl;
+use crate::pages::Place;
+use crate::pages::ask::AskFixture;
+use crate::records::ask::{
+	AgentHealthSummary, AgentModelOption, ApprovalCardKind, AskApproval, AskChatLoad, AskDesk, PlanApprovalItem, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats,
+};
+
+const SCREENSHOT_DIR: &str = "/Users/seane/.gemini/antigravity-cli/brain/c2b43244-e91e-4077-a4c0-8b11c0536169";
+
+fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
+	vec![
+		TalkChatSummary {
+			id: "talk_midterm".into(),
+			title: "Prepare me for the Probability midterm".into(),
+			updated_at: now - 4 * 60_000,
+			agent: "claude".into(),
+			model: Some("claude-sonnet-4-5".into()),
+			running: false,
+			asking: false,
+		},
+		TalkChatSummary {
+			id: "talk_hw".into(),
+			title: "Update CSE 21 deadlines from the syllabus".into(),
+			updated_at: now - 55 * 60_000,
+			agent: "claude".into(),
+			model: Some("claude-opus-4-5".into()),
+			running: true,
+			asking: true,
+		},
+		TalkChatSummary {
+			id: "talk_notes".into(),
+			title: "Summarize Eigenvalues lecture notes".into(),
+			updated_at: now - 2 * 86_400_000,
+			agent: "codex".into(),
+			model: None,
+			running: false,
+			asking: false,
+		},
+	]
+}
+
+fn sample_models() -> Vec<AgentModelOption> {
+	vec![
+		AgentModelOption { id: "claude-sonnet-4-5".into(), label: "Sonnet 4.5".into(), default: true },
+		AgentModelOption { id: "claude-opus-4-5".into(), label: "Opus 4.5".into(), default: false },
+		AgentModelOption { id: "claude-haiku-4-5".into(), label: "Haiku 4.5".into(), default: false },
+	]
+}
+
+fn unhealthy_setup() -> AgentHealthSummary {
+	AgentHealthSummary {
+		agent: "claude".into(),
+		checking: false,
+		askable: false,
+		title: Some("Sign in to Claude Code to ask.".into()),
+		detail: Some("Your session expired. Sign in again to continue asking Quigley.".into()),
+		fix: Some(SetupFix::SignIn),
+		login_url: None,
+		login_takes_code: false,
+		login_failed: None,
+		updating: false,
+		update_line: None,
+		update_failed: None,
+	}
+}
+
+fn active_date_chat() -> AskChatLoad {
+	AskChatLoad {
+		model: Some("claude-sonnet-4-5".into()),
+		lines: vec![
+			TalkLine {
+				key: "u1".into(),
+				who: Speaker::You,
+				text: "Help me get ready for my Probability midterm on conditional expectation and Bayes' rule.".into(),
+				attachments: vec!["midterm-review.pdf".into()],
+			},
+			TalkLine {
+				key: "a1".into(),
+				who: Speaker::Teacher,
+				text: "I can start a focused study lesson on **conditional expectation** and **Bayes' rule** ($P(A \\mid B) = \\frac{P(B \\mid A)P(A)}{P(B)}$).\n\nWhen is your midterm? Give me a date so I can add it to your schedule, or skip straight into the lesson.".into(),
+				attachments: Vec::new(),
+			},
+		],
+		asks_date: true,
+		running: false,
+		failure: None,
+		desk: AskDesk::default(),
+	}
+}
+
+fn active_plan_chat() -> AskChatLoad {
+	AskChatLoad {
+		model: Some("claude-opus-4-5".into()),
+		lines: vec![TalkLine {
+			key: "u1".into(),
+			who: Speaker::You,
+			text: "Check my syllabus and add the upcoming homework deadlines to Probability.".into(),
+			attachments: Vec::new(),
+		}],
+		asks_date: false,
+		running: true,
+		failure: None,
+		desk: AskDesk {
+			live: true,
+			cause: Some(TurnCause::Talk),
+			steps: vec!["Read Syllabus.pdf".into(), "Checked existing deadlines in Probability".into()],
+			approvals: vec![AskApproval {
+				id: "plan_1".into(),
+				kind: ApprovalCardKind::Plan {
+					title: "Update Probability deadlines".into(),
+					summary: "Add two homework deadlines and link the syllabus reading for Week 6.".into(),
+					tier: "medium".into(),
+					scope: "2 files, ~8k tokens".into(),
+					items: vec![
+						PlanApprovalItem { id: "hw7".into(), label: "Add Homework 7".into(), detail: Some("Due Friday at 11:59 PM".into()) },
+						PlanApprovalItem { id: "syl".into(), label: "Link Week 6 Syllabus notes".into(), detail: Some("Covers Bayes' rule and total probability".into()) },
+					],
+				},
+			}],
+		},
+	}
+}
+
+fn save_png(cx: &mut HeadlessAppContext, window: AnyWindowHandle, file_name: &str) {
+	let target = Path::new(SCREENSHOT_DIR).join(file_name);
+	if let Some(parent) = target.parent()
+		&& parent.is_dir()
+	{
+		let shot = headless::picture(cx, window, file_name.trim_end_matches(".png"));
+		let _ = shot.image.save(&target);
+	}
+}
+
+fn open_ask(width: f32, place: Place, fixture: AskFixture) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<Frame>) {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), place);
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |page, cx| page.set_fixture(fixture, cx));
+	});
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+fn check_state_across_widths(label: &str, place: Place, make_fixture: impl Fn(i64) -> AskFixture, animating: bool) {
+	let now = clock::now_ms();
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_ask(width, place.clone(), make_fixture(now));
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		if !animating {
+			cx.background_executor.advance_clock(Duration::from_secs(4));
+			cx.run_until_parked();
+			settle(&mut cx, window);
+			let asked = frames_asked_at_rest(&mut cx, window);
+			if asked > 0 {
+				breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
+			}
+		}
+		assert!(breaches.is_empty(), "{label} in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
+	}
+}
+
+#[test]
+pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
+	// 1. Healthy NewChat across all four widths.
+	check_state_across_widths(
+		"ask-new",
+		Place::Ask(None),
+		|now| AskFixture { chats: sample_chats(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
+		false,
+	);
+
+	// 2. Active chat with earlier words, TeacherText, and ask_deadline_date Skip key across all four widths.
+	check_state_across_widths(
+		"ask-active-date",
+		Place::Ask(Some("talk_midterm".into())),
+		|now| AskFixture {
+			chats: sample_chats(now),
+			active_id: Some("talk_midterm".into()),
+			active: Some(active_date_chat()),
+			models: sample_models(),
+			health: AgentHealthSummary::default(),
+			earlier: vec![EarlierWord { who: Speaker::You, text: "Can we plan my review for next week?".into() }],
+		},
+		false,
+	);
+
+	// 3. Active chat with interactive Plan Card approval + unhealthy SetupFoot across all four widths.
+	check_state_across_widths(
+		"ask-plan-setup",
+		Place::Ask(Some("talk_hw".into())),
+		|now| AskFixture {
+			chats: sample_chats(now),
+			active_id: Some("talk_hw".into()),
+			active: Some(active_plan_chat()),
+			models: sample_models(),
+			health: unhealthy_setup(),
+			earlier: Vec::new(),
+		},
+		true,
+	);
+
+	// 4. Interactive checks + 1500x900 Quiet screenshots.
+	let now = clock::now_ms();
+
+	// Screenshot 1: New Ask page with All ideas expanded.
+	let (mut cx, window, _) = open_ask(
+		1500.,
+		Place::Ask(None),
+		AskFixture { chats: sample_chats(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
+	);
+	click_and_settle(&mut cx, window, ctl("ask", "all-ideas"));
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(breaches.is_empty(), "ask-new all-ideas breaches:\n{}", breaches.join("\n"));
+	save_png(&mut cx, window, "ask-new-chat-1500.png");
+
+	// Screenshot 2: Active Ask chat with ask_deadline_date Skip key, ModelKey, and Ideas popup.
+	let (mut cx, window, frame) = open_ask(
+		1500.,
+		Place::Ask(Some("talk_midterm".into())),
+		AskFixture {
+			chats: sample_chats(now),
+			active_id: Some("talk_midterm".into()),
+			active: Some(active_date_chat()),
+			models: sample_models(),
+			health: AgentHealthSummary::default(),
+			earlier: vec![EarlierWord { who: Speaker::You, text: "Can we plan my review for next week?".into() }],
+		},
+	);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "skip-date")).is_some()).unwrap(), "Skip key should render for ask_deadline_date");
+	save_png(&mut cx, window, "ask-active-date-skip-1500.png");
+
+	// Open ModelKey upward and switch to Opus 4.5.
+	click_and_settle(&mut cx, window, ctl("ask", "model"));
+	click_and_settle(&mut cx, window, ctl("menu", "ask-model-1"));
+	// Click Skip, start the lesson and verify it appends the exact SKIP_LINE learner plate.
+	click_and_settle(&mut cx, window, ctl("ask", "skip-date"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "skip-date")).is_none()).unwrap(), "Skip key hides after sending");
+	let sent_skip = cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().read(cx);
+		ask.thread_items().iter().any(|item| matches!(item, crate::pages::ask::AskThreadItem::You { text, .. } if text.as_ref() == SKIP_LINE))
+	});
+	assert!(sent_skip, "Skip key did not send SKIP_LINE");
+
+	// Screenshot 3: Active chat with Plan Card approval + SetupFoot unhealthy notice (Stop sits beside Send while running).
+	let (mut cx, window, frame) = open_ask(
+		1500.,
+		Place::Ask(Some("talk_hw".into())),
+		AskFixture {
+			chats: sample_chats(now),
+			active_id: Some("talk_hw".into()),
+			active: Some(active_plan_chat()),
+			models: sample_models(),
+			health: unhealthy_setup(),
+			earlier: Vec::new(),
+		},
+	);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "stop")).is_some() && window.try_find(ctl("ask", "send")).is_some()).unwrap(), "Stop should appear beside Send while running");
+	save_png(&mut cx, window, "ask-plan-approval-setup-1500.png");
+
+	// Toggle one plan item off -> checked count drops from 2 to 1, then open inline steering.
+	click_and_settle(&mut cx, window, ctl("ask", "plan-item-0-0"));
+	let checked = cx.update(|cx| frame.read(cx).ask_page().read(cx).plan_checked_count("plan_1"));
+	assert_eq!(checked, 1, "unchecking a plan item did not update selection");
+	click_and_settle(&mut cx, window, ctl("ask", "plan-instead-0"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "steer-input-0")).is_some()).unwrap(), "steering box did not open");
+
+	// Narrow `< Chats` back navigation returns from `/ask/talk_midterm` to `/ask`.
+	let (mut cx, window, frame) = open_ask(
+		720.,
+		Place::Ask(Some("talk_midterm".into())),
+		AskFixture { chats: sample_chats(now), active_id: Some("talk_midterm".into()), active: Some(active_date_chat()), models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
+	);
+	click_and_settle(&mut cx, window, ctl("ask", "back-chats"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask(None));
+}
+
+#[test]
+fn talk_chat_service_round_trips_create_model_and_read() {
+	let dir = std::env::temp_dir().join(format!("gs-ask-svc-{}", gs_base::ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(dir.join(folder)).unwrap();
+	}
+	let root = std::fs::canonicalize(&dir).unwrap();
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5")).expect("create talk chat");
+	let id = created["id"].str_or_empty().to_owned();
+	assert!(!id.is_empty());
+
+	set_talk_model(&app, &id, "claude-opus-4-5").expect("set talk model");
+	let list = read_talk_chats(&app);
+	assert_eq!(list.len(), 1);
+	assert_eq!(list[0].id.as_ref(), id);
+	assert_eq!(list[0].model.as_deref(), Some("claude-opus-4-5"));
+	assert!(list[0].updated_at > 0, "updatedAt ISO string should parse to epoch ms");
+
+	let loaded = read_talk_chat(&app, &id).expect("read talk chat");
+	assert_eq!(loaded.model.as_deref(), Some("claude-opus-4-5"));
+
+	let _ = std::fs::remove_dir_all(&dir);
+}

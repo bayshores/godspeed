@@ -1,6 +1,8 @@
 //! Page state, with no look in it.
 
 pub(crate) mod activity;
+pub(crate) mod ask;
+mod ask_stream;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
@@ -20,8 +22,8 @@ use gpui_kit::SharedString;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
 	Home,
-	/// The teacher's chats, where a question is typed.
-	Ask,
+	/// The teacher's chats, where a question is typed (`None` for a new chat, `Some(id)` for a saved one).
+	Ask(Option<SharedString>),
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
@@ -47,7 +49,7 @@ impl Place {
 	pub(crate) fn name(&self) -> SharedString {
 		let name = match self {
 			Place::Home => "Home",
-			Place::Ask => "Ask",
+			Place::Ask(_) => "Ask",
 			Place::Settings => "Settings",
 			Place::Space { page, .. } | Place::NoSpace(page) => page.name(),
 			Place::Plugin { plugin, .. } => return plugin.clone(),

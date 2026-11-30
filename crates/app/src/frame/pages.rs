@@ -13,6 +13,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::not_built;
 use crate::look::compose::{Head, Room};
 use crate::look::{ActiveLook as _, quiet};
+use crate::pages::ask::AskModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -48,6 +49,13 @@ impl Frame {
 				let last = self.last_space.clone();
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone()), || HomeModel::new(feed, now, entities, last.as_ref(), cx));
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::Ask(chat_id) => {
+				let (frame_ref, ask, last) = (frame.clone(), self.ask_page.clone(), self.last_space.clone());
+				let model = self.models.ask.of((changes.feed, changes.ask, now, chat_id.clone(), last.clone()), || {
+					AskModel::new(feed, frame_ref, ask, last.as_ref(), now, cx)
+				});
+				container_query(move |size, window, cx| quiet::ask(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
@@ -88,9 +96,11 @@ pub(super) struct Changes {
 	pub(super) home: u64,
 	pub(super) progress: u64,
 	pub(super) lesson: u64,
+	pub(super) ask: u64,
 }
 
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
+type AskKey = (u64, u64, i64, Option<SharedString>, Option<SharedString>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -99,6 +109,7 @@ pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
 	lesson: Kept<LessonKey, LessonModel>,
+	ask: Kept<AskKey, AskModel>,
 }
 
 impl Models {

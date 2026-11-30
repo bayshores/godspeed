@@ -38,6 +38,7 @@ use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::ask::AskPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
@@ -104,10 +105,11 @@ pub(crate) struct Frame {
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonPage>,
+	ask_page: Entity<AskPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 3],
+	_pages: [Subscription; 4],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -183,12 +185,17 @@ impl Frame {
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
-		let lesson = cx.new(|cx| LessonPage::new(this, feed.clone(), app.clone(), window, cx));
+		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
+		let ask_page = cx.new(|cx| AskPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
 			cx.observe(&lesson, |frame, _, cx| {
 				frame.changes.lesson += 1;
+				cx.notify();
+			}),
+			cx.observe(&ask_page, |frame, _, cx| {
+				frame.changes.ask += 1;
 				cx.notify();
 			}),
 		];
@@ -223,6 +230,7 @@ impl Frame {
 			home,
 			progress,
 			lesson,
+			ask_page,
 			bar,
 			_feed,
 			_pages,
@@ -305,6 +313,11 @@ impl Frame {
 
 	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn ask_page(&self) -> &Entity<AskPage> {
+		&self.ask_page
 	}
 
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
