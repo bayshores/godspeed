@@ -25,6 +25,7 @@ mod route;
 mod self_test;
 mod sound;
 mod start;
+mod updater;
 mod view_state;
 mod writing;
 

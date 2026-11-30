@@ -17,20 +17,27 @@ gs-core.workspace = true
 gs-services.workspace = true
 # The grammars give fenced code its colors in the teacher's text.
 gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
+# Unpacks signed macOS and Linux updater archives.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+futures-util.workspace = true
 # Decodes the lesson's printed page, to draw it in the look's ink.
 image.workspace = true
-# Draws the teacher's SVG figures in the look's colors.
-resvg.workspace = true
 # Matches the version gpui-kit's date and time controls expose in their public API.
 jiff = "1"
 # Exact CommonMark+math parser GPUI Kit uses, for protecting literal code spans in display recovery.
 markdown.workspace = true
+# Verifies minisign signatures on downloaded update archives.
+minisign-verify = "0.3.0"
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-types.workspace = true
+reqwest.workspace = true
+# Draws the teacher's SVG figures in the look's colors.
+resvg.workspace = true
 rodio.workspace = true
+tar = "0.4.46"
 tokio.workspace = true
 ttf-parser.workspace = true
 wry.workspace = true

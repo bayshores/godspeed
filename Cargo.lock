@@ -4217,6 +4217,8 @@ dependencies = [
 name = "gs-app"
 version = "0.0.0"
 dependencies = [
+ "flate2",
+ "futures-util",
  "gpui-kit",
  "gpui-pre-apple",
  "gs-base",
@@ -4227,14 +4229,17 @@ dependencies = [
  "image",
  "jiff 1.0.3",
  "markdown",
+ "minisign-verify",
  "nix",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
+ "reqwest",
  "resvg 0.47.0",
  "rodio",
+ "tar",
  "tokio",
  "ttf-parser",
  "wry",
