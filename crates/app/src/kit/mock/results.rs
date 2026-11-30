@@ -10,6 +10,7 @@ use crate::derive::mock::{ResultVerdict, pause_line, spent_text, used_line};
 use crate::kit::fold::{FoldSpec, fold};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -19,11 +20,11 @@ use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody};
 
 const SIDE_BY_SIDE_MIN: f32 = 900.;
 
-/// Draws the graded mock results view in Quiet.
+/// Draws the graded mock results view in `v0.6.83` `.lh-sheet` style with DotGothic16 score block.
 pub(crate) fn mock_results(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
-	teacher: &str,
+	(teacher, space_color): (&str, Option<usize>),
 	lesson_start: &LessonStartState,
 	room: Room,
 	window: &mut Window,
@@ -32,19 +33,19 @@ pub(crate) fn mock_results(
 	let wide = room.size.width >= px(SIDE_BY_SIDE_MIN);
 	let side_pad = cx.look().tokens.space.page_side.at(room.width);
 	let scroll = page.read(cx).page_scroll.clone();
-	let summary = summary_card(view, lesson_start, wide, cx);
-	let list = questions_list(page, view, teacher, lesson_start, window, cx);
+	let summary = summary_card(view, lesson_start, space_color, wide, cx);
+	let list = questions_list(page, view, teacher, lesson_start, space_color, window, cx);
 	let layout: AnyElement = if wide {
 		h_flex()
 			.w_full()
-			.max_w(px(1060.))
+			.max_w(px(1080.))
 			.items_start()
-			.gap(px(28.))
+			.gap(px(24.))
 			.child(div().flex_1().min_w_0().child(list))
 			.child(summary)
 			.into_any_element()
 	} else {
-		v_flex().w_full().gap(px(20.)).child(summary).child(list).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(summary).child(list).into_any_element()
 	};
 	v_flex()
 		.id(reg(&format!("scroll:mock:{}", room.width.name())))
@@ -53,31 +54,39 @@ pub(crate) fn mock_results(
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.px(side_pad)
-		.pt(px(16.))
-		.pb(px(36.))
+		.pt(px(24.))
+		.pb(px(64.))
 		.items_center()
 		.child(layout)
 		.test_support()
 		.into_any_element()
 }
 
-fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bool, cx: &App) -> AnyElement {
+fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, space_color: Option<usize>, wide: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let solved = format!("{} of {} right", mock.solved_count, mock.questions.len());
 	let used = mock.minutes_used.map(|m| Words::new(used_line(m, mock.format_minutes), Role::Ui, tokens.text.two).named("mock", "used"));
 	let pauses = pause_line(mock.pause_count, mock.pause_seconds()).map(|line| Words::new(line, Role::Ui, tokens.text.two).named("mock", "pauses").wraps());
 	let err = lesson_start.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named("mock", "go-over-error").wraps());
-	v_flex()
+	let score_block = div()
+		.id(gpui_kit::ElementId::Name("txt:mock:solved".into()))
+		.w_full()
+		.font_family(tokens.fonts.pixel)
+		.text_size(px(32.))
+		.line_height(px(38.))
+		.text_color(tokens.text.one)
+		.child(solved)
+		.test_support();
+	sheet(space_color, cx)
 		.id(reg("mock:summary"))
-		.when(wide, |el| el.w(px(280.)).flex_none())
+		.when(wide, |el| el.w(px(292.)).flex_none())
 		.when(!wide, |el| el.w_full())
-		.p(px(20.))
+		.flex()
+		.flex_col()
+		.p(px(24.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(Words::new(solved, Role::Display, tokens.text.one).named("mock", "solved").wraps())
+		.child(score_block)
 		.children(used)
 		.children(pauses)
 		.children(err)
@@ -90,6 +99,7 @@ fn questions_list(
 	view: &MockViewRecord,
 	teacher: &str,
 	lesson_start: &LessonStartState,
+	space_color: Option<usize>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -97,26 +107,27 @@ fn questions_list(
 	let mock = &view.mock;
 	let head = h_flex()
 		.w_full()
+		.min_h(px(48.))
 		.flex_wrap()
 		.items_baseline()
 		.justify_between()
 		.gap(px(8.))
-		.child(Words::new(format!("How Mock {} went", mock.n), Role::Title, tokens.text.one).named("mock", "results-title"))
-		.children(mock.ended_day_label.clone().map(|day| Words::new(day, Role::Ui, tokens.text.three).named("mock", "ended-day")));
+		.child(Words::new(format!("How Mock {} went", mock.n), Role::Display, tokens.text.one).named("mock", "results-title"))
+		.children(mock.ended_day_label.clone().map(|day| Words::new(day, Role::Count, tokens.text.two).named("mock", "ended-day")));
 	let cards: Vec<AnyElement> = mock
 		.questions
 		.iter()
 		.enumerate()
-		.map(|(i, q)| question_card(page, view, (q, i + 1), (teacher, lesson_start), window, cx))
+		.map(|(i, q)| question_card(page, view, (q, i + 1), (teacher, lesson_start, space_color), window, cx))
 		.collect();
-	v_flex().id(reg("mock:results")).w_full().gap(px(14.)).child(head).children(cards).test_support().into_any_element()
+	v_flex().id(reg("mock:results")).w_full().gap(px(16.)).child(head).children(cards).test_support().into_any_element()
 }
 
 fn question_card(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
 	(q, number): (&MockQuestion, usize),
-	(teacher, lesson_start): (&str, &LessonStartState),
+	(teacher, lesson_start, space_color): (&str, &LessonStartState, Option<usize>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -136,21 +147,22 @@ fn question_card(
 	};
 	let spent = answer
 		.filter(|a| a.seconds > 0.0)
-		.map(|a| Words::new(spent_text(a.seconds), Role::Ui, tokens.text.three).named("mock", &format!("spent-{}", q.id)));
+		.map(|a| Words::new(spent_text(a.seconds), Role::Count, tokens.text.two).named("mock", &format!("spent-{}", q.id)));
 	let badge = div()
-		.size(px(28.))
+		.size(px(32.))
 		.flex_none()
-		.rounded(tokens.radius.key)
-		.bg(tokens.surface.selected)
+		.rounded(tokens.radius.block)
+		.border_2()
+		.border_color(tokens.text.one)
 		.flex()
 		.items_center()
 		.justify_center()
-		.child(Words::new(format!("{number}"), Role::Key, tokens.text.one).named("mock", &format!("num-{}", q.id)));
+		.child(Words::new(format!("{number}"), Role::Count, tokens.text.one).named("mock", &format!("num-{}", q.id)));
 	let header = h_flex()
 		.w_full()
 		.flex_wrap()
 		.items_center()
-		.gap(px(10.))
+		.gap(px(12.))
 		.child(badge)
 		.child(div().flex_1().min_w(px(140.)).child(Words::new(q.title.clone(), Role::Section, tokens.text.one).named("mock", &format!("title-{}", q.id)).wraps()))
 		.child(Words::new(verdict.word(), Role::Key, verdict_color).named("mock", &format!("verdict-{}", q.id)))
@@ -165,9 +177,9 @@ fn question_card(
 			_ => SharedString::from("What you wrote"),
 		};
 		let is_code = matches!(q.body, QuestionBody::Code { .. });
-		let (block_radius, frame_bg, text_one) = {
+		let (block_radius, well_bg, border, text_one) = {
 			let tokens = &cx.look().tokens;
-			(tokens.radius.block, tokens.surface.frame, tokens.text.one)
+			(tokens.radius.block, tokens.surface.page, tokens.surface.border, tokens.text.one)
 		};
 		let body = div()
 			.w_full()
@@ -175,7 +187,9 @@ fn question_card(
 			.px(px(12.))
 			.py(px(10.))
 			.rounded(block_radius)
-			.bg(frame_bg)
+			.bg(well_bg)
+			.border_1()
+			.border_color(border)
 			.child(Words::new(a.text.clone(), if is_code { Role::Code } else { Role::Body }, text_one).named("mock", &format!("wrote-body-{}", q.id)).wraps());
 		let toggle_page = page.clone();
 		let qid = q.id.clone();
@@ -200,14 +214,13 @@ fn question_card(
 	} else {
 		go_key = go_key.on_click(move |_, _, cx| go_page.update(cx, |m, cx| m.go_over(qid.clone(), cx)));
 	}
-	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(space_color, cx)
 		.id(reg(&format!("mock:result-{}", q.id)))
 		.w_full()
-		.p(px(18.))
+		.flex()
+		.flex_col()
+		.p(px(20.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(header)
 		.children(feedback)
 		.children(wrote)

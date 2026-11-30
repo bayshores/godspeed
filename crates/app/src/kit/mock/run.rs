@@ -16,6 +16,7 @@ use gs_core::mocks::mock_run::run_file;
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -27,7 +28,7 @@ const SPLIT_MIN_WIDTH: f32 = 840.;
 const CODE_EDITOR_HEIGHT: f32 = 250.;
 
 /// Draws the paused mock veil with "Resume".
-pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &App) -> AnyElement {
+pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (busy, error) = {
 		let state = page.read(cx);
@@ -41,16 +42,15 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 		resume = resume.on_click(move |_, _, cx| resume_page.update(cx, MockPage::toggle_pause));
 	}
 	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "paused-error").wraps());
-	v_flex()
+	sheet(space_color, cx)
 		.id(reg("mock:paused"))
 		.w_full()
-		.max_w(px(500.))
+		.max_w(px(520.))
+		.flex()
+		.flex_col()
 		.p(px(28.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(Words::new(format!("Mock {} is paused", view.mock.n), Role::Title, tokens.text.one).named("mock", "paused-title").wraps())
+		.child(Words::new(format!("Mock {} is paused", view.mock.n), Role::Display, tokens.text.one).named("mock", "paused-title").wraps())
 		.child(
 			Words::new("The questions are hidden and nothing is saved until you resume.", Role::Body, tokens.text.two)
 				.named("mock", "paused-note")
@@ -62,8 +62,8 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &A
 		.into_any_element()
 }
 
-/// Draws a running mock exam: stepper sub-bar plus responsive Question / Answer workspace.
-pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws a running mock exam: `#000000` exam bar plus responsive `.lh-sheet` Question / Answer workspace.
+pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, space_color: Option<usize>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let split = room.size.width >= px(SPLIT_MIN_WIDTH);
 	let side = cx.look().tokens.space.page_side.at(room.width);
 	let bar = exam_bar(page, view, side, cx);
@@ -74,8 +74,8 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 	let Some((question, work)) = question.zip(work) else {
 		return v_flex().size_full().child(bar).into_any_element();
 	};
-	let q_panel = question_panel(page, &question, at + 1, teacher, split, cx);
-	let a_panel = answer_panel(page, view, (&question, &work), (teacher, split), window, cx);
+	let q_panel = question_panel(page, &question, at + 1, teacher, space_color, split, cx);
+	let a_panel = answer_panel(page, view, (&question, &work), (teacher, space_color, split), window, cx);
 	let body: AnyElement = if split {
 		let left_w = (f32::from(room.size.width) * 0.42).clamp(320., 490.);
 		h_flex()
@@ -83,8 +83,9 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 			.flex_1()
 			.min_h_0()
 			.w_full()
-			.gap(px(20.))
+			.gap(px(24.))
 			.px(side)
+			.pt(px(16.))
 			.pb(px(16.))
 			.child(div().w(px(left_w)).h_full().min_h_0().flex_none().child(q_panel))
 			.child(div().flex_1().min_w_0().h_full().min_h_0().child(a_panel))
@@ -100,6 +101,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 			.overflow_y_scroll()
 			.track_scroll(&scroll)
 			.px(side)
+			.pt(px(16.))
 			.pb(px(28.))
 			.gap(px(20.))
 			.child(q_panel)
@@ -112,6 +114,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 
 fn exam_bar(page: &Entity<MockPage>, view: &MockViewRecord, side: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let (at, busy, submitted_flags) = {
 		let state = page.read(cx);
 		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
@@ -121,23 +124,35 @@ fn exam_bar(page: &Entity<MockPage>, view: &MockViewRecord, side: Pixels, cx: &A
 		let picked = i == at;
 		let done = submitted_flags.get(i).copied().unwrap_or(false);
 		let nav_page = page.clone();
-		let color = if picked { tokens.text.one } else { tokens.text.two };
-		let check = done.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.status.right));
-		Key::new(ctl("mock", &format!("q-{}", i + 1)), KeyKind::Flat)
+		let fg = if picked { bar.fill } else { bar.ink };
+		let check_color = if picked { bar.fill } else { bar.right };
+		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(check_color));
+		let mut key = Key::new(ctl("mock", &format!("q-{}", i + 1)), KeyKind::Bar)
 			.selected(picked)
-			.h(tokens.size.bar_key)
+			.h(px(32.))
 			.min_w(px(32.))
-			.px(px(10.))
+			.px(px(8.))
 			.gap(px(4.))
 			.justify_center()
+			.corner(tokens.radius.block)
+			.border_2()
+			.border_color(bar.ink)
 			.tip(SharedString::from(q.title.clone()))
-			.child(Words::new(format!("{}", i + 1), Role::Key, color).named("mock", &format!("q-{}", i + 1)))
+			.child(Words::new(format!("{}", i + 1), Role::Count, fg).named("mock", &format!("q-{}", i + 1)))
 			.children(check)
-			.on_click(move |_, _, cx| nav_page.update(cx, |m, cx| m.select_question(i, cx)))
+			.on_click(move |_, _, cx| nav_page.update(cx, |m, cx| m.select_question(i, cx)));
+		if picked {
+			key = key.fill(bar.ink);
+		}
+		key
 	});
 	let pause_key = view.mock.format_minutes.is_some().then(|| {
 		let pause_page = page.clone();
-		let mut key = keys::quiet("mock", "pause", "Pause", cx);
+		let mut key = Key::new(ctl("mock", "pause"), KeyKind::Bar)
+			.h(px(36.))
+			.px(px(10.))
+			.corner(px(0.))
+			.child(Words::new("Pause", Role::Ui, bar.ink).named("mock", "pause"));
 		if busy {
 			key = key.opacity(0.5);
 		} else {
@@ -146,7 +161,11 @@ fn exam_bar(page: &Entity<MockPage>, view: &MockViewRecord, side: Pixels, cx: &A
 		key
 	});
 	let end_page = page.clone();
-	let mut end_key = keys::plain("mock", "end", "End mock", cx);
+	let mut end_key = Key::new(ctl("mock", "end"), KeyKind::Bar)
+		.h(px(36.))
+		.px(px(10.))
+		.corner(px(0.))
+		.child(Words::new("End mock", Role::Ui, bar.ink).named("mock", "end"));
 	if busy {
 		end_key = end_key.opacity(0.5);
 	} else {
@@ -161,14 +180,17 @@ fn exam_bar(page: &Entity<MockPage>, view: &MockViewRecord, side: Pixels, cx: &A
 		.justify_between()
 		.gap(px(10.))
 		.px(side)
-		.py(px(12.))
-		.child(h_flex().flex_wrap().items_center().gap(px(4.)).children(pills))
-		.child(h_flex().flex_none().items_center().gap(px(8.)).children(pause_key).child(end_key))
+		.py(px(8.))
+		.bg(bar.fill)
+		.border_b_1()
+		.border_color(bar.border)
+		.child(h_flex().flex_wrap().items_center().gap(px(6.)).children(pills))
+		.child(h_flex().flex_none().items_center().gap(px(4.)).children(pause_key).child(end_key))
 		.test_support()
 		.into_any_element()
 }
 
-fn question_panel(page: &Entity<MockPage>, question: &MockQuestion, number: usize, teacher: &str, split: bool, cx: &App) -> AnyElement {
+fn question_panel(page: &Entity<MockPage>, question: &MockQuestion, number: usize, teacher: &str, space_color: Option<usize>, split: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let statement = page.read(cx).statement_entity(&question.id).cloned();
 	let statement_el = match statement {
@@ -182,7 +204,7 @@ fn question_panel(page: &Entity<MockPage>, question: &MockQuestion, number: usiz
 	let content = v_flex()
 		.w_full()
 		.gap(px(14.))
-		.child(Words::new(format!("Question {number}: {}", question.title), Role::Title, tokens.text.one).named("mock", "question-title").wraps())
+		.child(Words::new(format!("Question {number}: {}", question.title), Role::Display, tokens.text.one).named("mock", "question-title").wraps())
 		.child(statement_el)
 		.children(examples)
 		.child(
@@ -192,25 +214,25 @@ fn question_panel(page: &Entity<MockPage>, question: &MockQuestion, number: usiz
 		);
 	if split {
 		let scroll = page.read(cx).question_scroll.clone();
-		v_flex()
+		sheet(space_color, cx)
 			.id(reg("scroll:mock-question"))
 			.size_full()
 			.min_h_0()
+			.flex()
+			.flex_col()
 			.overflow_y_scroll()
 			.track_scroll(&scroll)
-			.p(px(20.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
+			.p(px(24.))
 			.child(content)
 			.test_support()
 			.into_any_element()
 	} else {
-		v_flex()
+		sheet(space_color, cx)
 			.id(reg("mock:question"))
 			.w_full()
-			.p(px(18.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
+			.flex()
+			.flex_col()
+			.p(px(20.))
 			.child(content)
 			.test_support()
 			.into_any_element()
@@ -230,7 +252,9 @@ fn example_well(fn_spec: &CodeFn, ex: &MockExample, idx: usize, cx: &App) -> Any
 				.px(px(12.))
 				.py(px(8.))
 				.rounded(tokens.radius.block)
-				.bg(tokens.surface.frame)
+				.bg(tokens.surface.page)
+				.border_1()
+				.border_color(tokens.surface.border)
 				.child(Words::new(call, Role::Code, tokens.text.one).named("mock", &format!("example-{}", idx + 1)).wraps()),
 		)
 		.into_any_element()
@@ -240,7 +264,7 @@ fn answer_panel(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
 	(question, work): (&MockQuestion, &crate::derive::mock::Work),
-	(teacher, split): (&str, bool),
+	(teacher, space_color, split): (&str, Option<usize>, bool),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -249,13 +273,12 @@ fn answer_panel(
 		QuestionBody::Text => text_answer(page, split, window, cx),
 	};
 	let foot = answer_footer(page, view.mock.questions.len(), work.submitted, cx);
-	let tokens = &cx.look().tokens;
-	let box_el = v_flex()
+	let box_el = sheet(space_color, cx)
 		.id(reg_fills("mock:answer", "answer column holds the writing or code workspace"))
 		.w_full()
+		.flex()
+		.flex_col()
 		.when(split, |el| el.h_full().min_h_0())
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.overflow_hidden()
 		.child(body)
 		.child(foot)
@@ -267,7 +290,7 @@ fn text_answer(page: &Entity<MockPage>, split: bool, window: &mut Window, cx: &A
 	let tokens = &cx.look().tokens;
 	let input = page.read(cx).text_input.clone();
 	let focused = input.read(cx).focus_handle(cx).is_focused(window);
-	let fill = if focused { tokens.field.focused } else { tokens.field.fill };
+	let border = if focused { tokens.ring.color } else { tokens.surface.edge };
 	let textarea = Textarea::new(&input)
 		.appearance(false)
 		.font_family(tokens.fonts.ui)
@@ -287,7 +310,9 @@ fn text_answer(page: &Entity<MockPage>, split: bool, window: &mut Window, cx: &A
 				.min_h(px(220.))
 				.p(px(12.))
 				.rounded(tokens.radius.field)
-				.bg(fill)
+				.bg(tokens.surface.page)
+				.border_1()
+				.border_color(border)
 				.child(textarea)
 				.test_support(),
 		)
@@ -322,7 +347,9 @@ fn code_answer(
 			div()
 				.w_full()
 				.rounded(tokens.radius.field)
-				.bg(tokens.surface.frame)
+				.bg(tokens.surface.page)
+				.border_1()
+				.border_color(tokens.surface.edge)
 				.p(px(6.))
 				.child(
 					Editor::new(&editor)
@@ -432,7 +459,9 @@ fn examples_panel(
 			.px(px(12.))
 			.py(px(8.))
 			.rounded(tokens.radius.block)
-			.bg(tokens.surface.frame)
+			.bg(tokens.surface.page)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.child(Words::new(msg.clone(), Role::Code, tokens.status.wrong).named("mock", "run-error").wraps())
 	});
 	let rows: Vec<AnyElement> = outcome
@@ -470,7 +499,9 @@ fn examples_panel(
 					.px(px(12.))
 					.py(px(8.))
 					.rounded(tokens.radius.block)
-					.bg(tokens.surface.frame)
+					.bg(tokens.surface.page)
+					.border_1()
+					.border_color(tokens.surface.border)
 					.child(Words::new(text.clone(), Role::Code, tokens.text.one).named("mock", "run-printed").wraps()),
 			)
 	});
@@ -480,7 +511,9 @@ fn examples_panel(
 		.px(px(14.))
 		.py(px(12.))
 		.gap(px(10.))
-		.bg(tokens.surface.page.opacity(0.45))
+		.border_t_1()
+		.border_color(tokens.surface.border)
+		.bg(tokens.surface.sheet)
 		.child(header)
 		.children(err)
 		.children(rows)

@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::lesson_bar::LessonBar;
@@ -22,6 +23,7 @@ struct DemoCardState {
 	is_open: bool,
 	error: Option<SharedString>,
 	can_send: bool,
+	space_color: Option<usize>,
 }
 
 /// Callbacks for a ready `DemoCard`.
@@ -43,10 +45,11 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 		.unwrap_or((false, None));
 	let (bar_open, bar_close, page_send) = (bar.clone(), bar, model.page.clone());
 	let (did, title, html) = (demo.id.clone(), demo.title.clone(), demo.html.clone());
+	let space_color = model.space.as_ref().map(|s| s.color_index);
 	draw_demo_card(
 		demo,
 		at,
-		&DemoCardState { is_open, error, can_send },
+		&DemoCardState { is_open, error, can_send, space_color },
 		DemoCardActions {
 			on_open: Box::new(move |cx| {
 				if let Some(b) = &bar_open {
@@ -68,29 +71,29 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 	)
 }
 
-fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
+fn failed_demo_card(demo: &DemoArtifact, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let note = demo.notes.clone().unwrap_or_else(|| SharedString::from("The demo could not be built."));
-	v_flex()
+	sheet(space_color, cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
+		.flex()
+		.flex_col()
 		.p(px(16.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			h_flex()
 				.w_full()
 				.items_center()
 				.gap(px(8.))
-				.child(Words::new("Interactive demo", Role::Ui, tokens.text.two).named("lesson", &format!("demo-tag-{at}")))
+				.child(Words::new("Interactive demo", Role::Count, tokens.text.two).named("lesson", &format!("demo-tag-{at}")))
 				.child(
 					div()
 						.px(px(7.))
 						.py(px(2.))
-						.rounded(tokens.radius.key)
-						.bg(tokens.surface.hover)
-						.child(Words::new("failed", Role::Ui, tokens.status.wrong).named("lesson", &format!("demo-fail-{at}"))),
+						.rounded(tokens.radius.block)
+						.bg(tokens.status.wrong_wash)
+						.child(Words::new("failed", Role::Small, tokens.status.wrong).named("lesson", &format!("demo-fail-{at}"))),
 				),
 		)
 		.child(Words::new(note, Role::Ui, tokens.text.two).named("lesson", &format!("demo-note-{at}")).wraps())
@@ -126,25 +129,25 @@ fn error_banner(title: &str, msg: &SharedString, at: usize, can_send: bool, on_s
 		.into_any_element()
 }
 
-/// Renders one Quiet inline `DemoCard` in the lesson column.
+/// Renders one `v0.6.83` `.lh-sheet` inline `DemoCard` in the lesson column.
 fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions: DemoCardActions, cx: &App) -> AnyElement {
 	if demo.failed {
-		return failed_demo_card(demo, at, cx);
+		return failed_demo_card(demo, at, state.space_color, cx);
 	}
 	let tokens = &cx.look().tokens;
 	let on_open = actions.on_open;
 	let open_label = if state.is_open { "Focus window" } else { "Open demo" };
 	let open_btn = Key::new(ctl("lesson", &format!("demo-open-{at}")), KeyKind::OnRaised)
-		.h(tokens.size.bar_key)
-		.px(tokens.space.key_side)
+		.h(tokens.size.small_key)
+		.px(px(12.))
 		.child(Words::new(open_label, Role::Key, tokens.text.one).named("lesson", &format!("demo-open-lbl-{at}")))
 		.on_click(move |_, _, cx| on_open(cx));
 	let close_btn = state.is_open.then(|| {
 		let on_close = actions.on_close;
-		keys::quiet("lesson", &format!("demo-close-{at}"), "Close", cx).on_click(move |_, _, cx| on_close(cx))
+		keys::quiet("lesson", &format!("demo-close-{at}"), "Close", cx).h(tokens.size.small_key).on_click(move |_, _, cx| on_close(cx))
 	});
 	let status = state.is_open.then(|| {
-		Words::new("Open in window", Role::Ui, tokens.status.right).named("lesson", &format!("demo-status-{at}"))
+		Words::new("Open in window", Role::Count, tokens.status.right).named("lesson", &format!("demo-status-{at}"))
 	});
 	let header = h_flex()
 		.w_full()
@@ -155,15 +158,15 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 			v_flex()
 				.flex_1()
 				.min_w_0()
-				.gap(px(3.))
+				.gap(px(4.))
+				.child(Words::new(demo.title.clone(), Role::Section, tokens.text.one).named("lesson", &format!("demo-title-{at}")).wraps())
 				.child(
 					h_flex()
 						.items_center()
 						.gap(px(8.))
-						.child(Words::new("Interactive demo", Role::Ui, tokens.text.three).named("lesson", &format!("demo-kind-{at}")))
+						.child(Words::new("Interactive demo", Role::Count, tokens.text.three).named("lesson", &format!("demo-kind-{at}")))
 						.children(status),
-				)
-				.child(Words::new(demo.title.clone(), Role::Section, tokens.text.one).named("lesson", &format!("demo-title-{at}")).wraps()),
+				),
 		)
 		.child(h_flex().flex_none().items_center().gap(px(6.)).children(close_btn).child(open_btn));
 	let note_el = demo.notes.as_ref().map(|notes| {
@@ -171,13 +174,13 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 	});
 	let err_el = state.error.as_ref().map(|msg| error_banner(&demo.title, msg, at, state.can_send, actions.on_send_error, cx));
 
-	v_flex()
+	sheet(state.space_color, cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
+		.flex()
+		.flex_col()
 		.p(px(16.))
 		.gap(px(10.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(header)
 		.children(note_el)
 		.children(err_el)

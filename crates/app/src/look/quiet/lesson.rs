@@ -16,12 +16,12 @@ use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::figure::{figure, visual_figure};
 use crate::kit::lesson::plan::{PlanAt, plan};
 use crate::kit::lesson::problem::{PinnedFold, ProblemPane, left_split_width, open_problem_pane, problem_exceeds_fold};
-use crate::kit::lesson::record::{answered, filed_card, jump_to_end_row, plate, thinking_row};
+use crate::kit::lesson::record::{answered, filed_card, jump_to_end_row, plate, step_block, thinking_row};
 use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
 use crate::kit::lesson::turn::{TurnParts, above, well};
 use crate::kit::lesson::wait::{WaitShow, wait_block};
 use crate::kit::scroll_edges::with_edge_fades;
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::words::{Role, in_role};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
@@ -31,18 +31,13 @@ use crate::pages::lesson_state::BoxView;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem};
 use crate::writing::WritingBox;
 
-const MEASURE: f32 = 680.;
-/// The gutter the step numbers hang in, and a narrow page's.
-const GUTTER: f32 = 48.;
-const GUTTER_NARROW: f32 = 40.;
-/// Your turn's column on a wide page, and on a very wide one.
-const TURN: f32 = 380.;
-const TURN_VERY_WIDE: f32 = 440.;
+const MEASURE: f32 = 760.;
+/// Your turn's open right-page width on wide and very-wide rooms.
+const TURN: f32 = 440.;
+const TURN_VERY_WIDE: f32 = 580.;
 /// Steps apart in the column, and the other blocks of a step.
-const STEPS_APART: f32 = 48.;
-const BLOCKS_APART: f32 = 24.;
-/// A step number's drop from the top of its step's first line, to sit on that line's baseline.
-const NUMBER_DROP: f32 = 5.;
+const STEPS_APART: f32 = 40.;
+const BLOCKS_APART: f32 = 20.;
 
 /// What the page shows this frame, taken from the lesson page in one read.
 struct Seen {
@@ -118,7 +113,7 @@ impl Seen {
 		}
 	}
 
-	fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, accent: Hsla, width: Pixels) -> TurnParts<'a> {
+	fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, (space_color, accent): (Option<usize>, Hsla), width: Pixels) -> TurnParts<'a> {
 		let allow = self.work.as_ref().is_some_and(|work| !work.approvals.is_empty());
 		TurnParts {
 			page,
@@ -128,6 +123,7 @@ impl Seen {
 			allow,
 			failure: self.failure.as_ref(),
 			end_notes: self.end_notes.as_ref(),
+			space_color,
 			accent,
 			view: self.view.clone(),
 			writing: &self.writing,
@@ -142,9 +138,10 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 	let seen = Seen::of(model, cx);
 	let changed = model.page.read(cx).waits_changed;
 	let active_dock = model.page.read(cx).panels.active_dock();
+	let space_color = model.space.as_ref().map(|space| space.color_index);
 	let color = {
 		let tokens = &cx.look().tokens;
-		model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill)
+		space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill)
 	};
 	if let Some(kind) = active_dock {
 		let window_w = f32::from(window.viewport_size().width);
@@ -166,7 +163,7 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 			let mut inner_size = room.size;
 			inner_size.width = (room.size.width - px(used)).max(px(360.));
 			let inner_room = Room::of(inner_size);
-			let body = lesson_body(model, &seen, changed, color, (inner_room, false), window, cx);
+			let body = lesson_body(model, &seen, changed, (space_color, color), (inner_room, false), window, cx);
 			return h_flex()
 				.id(outer_id)
 				.size_full()
@@ -177,15 +174,14 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 				.into_any_element();
 		}
 	}
-	lesson_body(model, &seen, changed, color, (room, true), window, cx)
+	lesson_body(model, &seen, changed, (space_color, color), (room, true), window, cx)
 }
 
-fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, color: Hsla, (room, tag_outer): (Room, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, (space_color, color): (Option<usize>, Hsla), (room, tag_outer): (Room, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
-	let gutter = px(if room.width == Width::Narrow { GUTTER_NARROW } else { GUTTER });
 	let has_plan = !seen.plan_steps.is_empty();
-	let plan_height = if has_plan { 44.0 } else { 0.0 };
+	let plan_height = if has_plan { 56.0 } else { 0.0 };
 	let place = turn_place(TurnPlaceInput {
 		room_width: f32::from(room.size.width),
 		room_height: (f32::from(room.size.height) - plan_height).max(0.0),
@@ -195,11 +191,11 @@ fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, color:
 	});
 	let show_reading_paper = !matches!(place, TurnPlace::Left | TurnPlace::Pinned);
 	let plan_el = plan(&model.page, seen.plan_at(seen.pin_problem), color, window, cx);
-	let items = column(model, seen, gutter, color, show_reading_paper, window, cx);
+	let items = column(model, seen, (space_color, color), show_reading_paper, window, cx);
 	let jump = seen.scrolled_up.then(|| jump_to_end_row(&model.page, side, cx));
 
 	if let Some(problem) = seen.open_problem.as_ref().filter(|_| seen.pin_problem) {
-		let ctx = ProblemCtx { model, seen, problem, plan_el, items, jump, room, side, gutter, accent: color, changed };
+		let ctx = ProblemCtx { model, seen, problem, plan_el, items, jump, room, side, space_color, accent: color, changed };
 		return match place {
 			TurnPlace::Left => left_split(ctx, window, cx),
 			_ => pinned_layout(ctx, window, cx),
@@ -215,28 +211,28 @@ fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, color:
 		Width::Wide | Width::VeryWide => {
 			let wide = room.width == Width::Wide;
 			let turn_width = px(if wide { TURN } else { TURN_VERY_WIDE });
-			let card = card(&seen.turn(&model.page, false, changed, color, turn_width - px(40.)), room.size.height - px(24.), px(20.), false, window, cx);
+			let panel = turn_panel(&seen.turn(&model.page, false, changed, (space_color, color), turn_width - px(16.)), room.size.height - px(32.), px(8.), false, window, cx);
 			let bottom = cx.look().tokens.space.section;
 			let reading = v_flex()
 				.h_full()
 				.min_w_0()
-				.children(plan_el.map(|p| div().pl(side + gutter - px(8.)).pr(side).pt(px(8.)).child(p)))
+				.children(plan_el.map(|p| div().pl(side).pr(side).pt(px(20.)).child(p)))
 				.child(scrolling(&seen.column, &model.page, items, (side, bottom), cx))
 				.children(jump);
-			let turn = div().w(turn_width).flex_none().pt(px(8.)).pb(px(8.)).pr(px(16.)).child(card);
+			let turn = div().w(turn_width).flex_none().pt(px(20.)).pb(px(16.)).pr(side).child(panel);
 			let group = if wide {
-				h_flex().size_full().items_start().child(reading.flex_1()).child(turn)
+				h_flex().size_full().items_start().gap(px(24.)).child(reading.flex_1()).child(turn)
 			} else {
-				// The reading column and Your turn centre together as one group.
-				let reading = reading.w(side * 2. + gutter + px(MEASURE)).flex_none();
-				h_flex().size_full().items_start().justify_center().gap(px(16.)).child(reading).child(turn)
+				// The reading column and Your turn centre together as one open book.
+				let reading = reading.w(side * 2. + px(MEASURE)).flex_none();
+				h_flex().size_full().items_start().justify_center().gap(px(48.)).child(reading).child(turn)
 			};
 			group.id(id).test_support().into_any_element()
 		}
 		Width::Narrow | Width::Medium => {
-			let measure = gutter + px(MEASURE);
+			let measure = px(MEASURE);
 			let centred = |content: AnyElement| div().w_full().max_w(measure).mx_auto().child(content).into_any_element();
-			let plan_row = plan_el.map(|p| div().w_full().px(side).child(centred(div().pl(gutter - px(8.)).pt(px(8.)).child(p).into_any_element())));
+			let plan_row = plan_el.map(|p| div().w_full().px(side).pt(px(20.)).child(centred(p)));
 			let items = items.into_iter().map(centred).collect();
 			let reading = v_flex()
 				.w_full()
@@ -245,10 +241,19 @@ fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, color:
 				.children(plan_row)
 				.child(scrolling(&seen.column, &model.page, items, (side, px(24.)), cx))
 				.children(jump);
-			let padding = px(if room.width == Width::Narrow { 16. } else { 20. });
-			let dock_width = (room.size.width - px(12.)).min(measure + side * 2.);
-			let card = card(&seen.turn(&model.page, true, changed, color, dock_width - padding * 2.), room.size.height * 0.5, padding, true, window, cx);
-			let dock = div().w_full().flex_none().flex().justify_center().px(px(6.)).child(div().w(dock_width).child(card));
+			let padding = px(if room.width == Width::Narrow { 14. } else { 18. });
+			let dock_width = (room.size.width - side * 2.).min(measure);
+			let panel = turn_panel(&seen.turn(&model.page, true, changed, (space_color, color), dock_width - padding * 2.), room.size.height * 0.5, padding, true, window, cx);
+			let dock = div()
+				.w_full()
+				.flex_none()
+				.flex()
+				.justify_center()
+				.px(side)
+				.border_t_2()
+				.border_color(cx.look().tokens.surface.border)
+				.bg(cx.look().tokens.surface.page)
+				.child(div().w(dock_width).child(panel));
 			v_flex().id(id).size_full().child(reading).child(dock).test_support().into_any_element()
 		}
 	}
@@ -263,16 +268,16 @@ struct ProblemCtx<'a> {
 	jump: Option<AnyElement>,
 	room: Room,
 	side: Pixels,
-	gutter: Pixels,
+	space_color: Option<usize>,
 	accent: Hsla,
 	changed: Option<Moment>,
 }
 
-/// Wide (`>= 1000` pt) open homework problem: 58% left split beside the reading column + writing row.
+/// Wide (`>= 1000` pt) open homework problem: 58% left `.lh-sheet` split beside the open reading column + pinned writing row.
 fn left_split(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let printed_in_step_line = ctx.plan_el.is_some();
-	let gap = px(16.);
-	let inner_w = (ctx.room.size.width - px(32.)).max(px(640.));
+	let gap = px(24.);
+	let inner_w = (ctx.room.size.width - ctx.side * 2.).max(px(640.));
 	let left_w = left_split_width(inner_w, gap);
 	let right_w = (inner_w - left_w - gap).max(px(300.));
 	let pane = open_problem_pane(
@@ -283,30 +288,30 @@ fn left_split(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElem
 			printed: ctx.seen.printed,
 			printed_in_step_line,
 			picked: &ctx.seen.problem_picked,
-			accent: ctx.accent,
+			space_color: ctx.space_color,
 			pinned_fold: None,
 		},
 		window,
 		cx,
 	);
-	let foot_card = card(&ctx.seen.turn(&ctx.model.page, false, ctx.changed, ctx.accent, right_w - px(32.)), ctx.room.size.height * 0.42, px(16.), false, window, cx);
+	let foot_panel = turn_panel(&ctx.seen.turn(&ctx.model.page, false, ctx.changed, (ctx.space_color, ctx.accent), right_w - px(16.)), ctx.room.size.height * 0.42, px(8.), false, window, cx);
 	let right = v_flex()
 		.flex_1()
 		.min_w_0()
 		.h_full()
 		.min_h_0()
 		.gap(px(8.))
-		.child(scrolling(&ctx.seen.column, &ctx.model.page, ctx.items, (px(8.), px(16.)), cx))
+		.child(scrolling(&ctx.seen.column, &ctx.model.page, ctx.items, (px(4.), px(16.)), cx))
 		.children(ctx.jump)
-		.child(div().w_full().flex_none().child(foot_card));
+		.child(div().w_full().flex_none().child(foot_panel));
 	let split = h_flex()
 		.id(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column"))
 		.w_full()
 		.flex_1()
 		.min_h_0()
-		.px(px(16.))
-		.pb(px(12.))
-		.pt(px(8.))
+		.px(ctx.side)
+		.pb(px(16.))
+		.pt(px(20.))
 		.gap(gap)
 		.child(div().w(left_w).h_full().min_h_0().flex_none().child(pane))
 		.child(right)
@@ -314,7 +319,7 @@ fn left_split(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElem
 	v_flex()
 		.id(reg_fills(&format!("lesson:{}", ctx.room.width.name()), "splits the wide room into a 58% open problem column and the reading column"))
 		.size_full()
-		.children(ctx.plan_el.map(|p| div().w_full().px(ctx.side).pt(px(8.)).child(p)))
+		.children(ctx.plan_el.map(|p| div().w_full().px(ctx.side).pt(px(20.)).child(p)))
 		.child(split)
 		.test_support()
 		.into_any_element()
@@ -323,9 +328,9 @@ fn left_split(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElem
 /// Single-column (`< 1000` pt) open homework problem: pinned under step line with Whole problem/Less.
 fn pinned_layout(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let printed_in_step_line = ctx.plan_el.is_some();
-	let measure = ctx.gutter + px(MEASURE);
+	let measure = px(MEASURE);
 	let centred = |content: AnyElement| div().w_full().max_w(measure).mx_auto().child(content).into_any_element();
-	let room_h = f32::from(ctx.room.size.height) - if ctx.plan_el.is_some() { 44.0 } else { 0.0 };
+	let room_h = f32::from(ctx.room.size.height) - if ctx.plan_el.is_some() { 56.0 } else { 0.0 };
 	let fold_height = fold_room(room_h, 240.0);
 	let open_height = (room_h * 0.36).max(FOLD_MIN + 60.0);
 	let overflows = problem_exceeds_fold(ctx.problem, fold_height);
@@ -337,14 +342,14 @@ fn pinned_layout(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyE
 			printed: ctx.seen.printed,
 			printed_in_step_line,
 			picked: &ctx.seen.problem_picked,
-			accent: ctx.accent,
+			space_color: ctx.space_color,
 			pinned_fold: Some(PinnedFold { folded: ctx.seen.problem_folded, fold_height, open_height, overflows }),
 		},
 		window,
 		cx,
 	);
-	let plan_row = ctx.plan_el.map(|p| div().w_full().px(ctx.side).pt(px(8.)).child(centred(p)));
-	let pin_row = div().w_full().flex_none().px(ctx.side).pt(px(8.)).child(centred(pane));
+	let plan_row = ctx.plan_el.map(|p| div().w_full().px(ctx.side).pt(px(20.)).child(centred(p)));
+	let pin_row = div().w_full().flex_none().px(ctx.side).pt(px(12.)).child(centred(pane));
 	let items = ctx.items.into_iter().map(centred).collect();
 	let reading = v_flex()
 		.w_full()
@@ -353,10 +358,19 @@ fn pinned_layout(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyE
 		.overflow_hidden()
 		.child(scrolling(&ctx.seen.column, &ctx.model.page, items, (ctx.side, px(16.)), cx))
 		.children(ctx.jump);
-	let padding = px(if ctx.room.width == Width::Narrow { 16. } else { 20. });
-	let dock_width = (ctx.room.size.width - px(12.)).min(measure + ctx.side * 2.);
-	let dock_card = card(&ctx.seen.turn(&ctx.model.page, true, ctx.changed, ctx.accent, dock_width - padding * 2.), ctx.room.size.height * 0.36, padding, true, window, cx);
-	let dock = div().w_full().flex_none().flex().justify_center().px(px(6.)).child(div().w(dock_width).child(dock_card));
+	let padding = px(if ctx.room.width == Width::Narrow { 14. } else { 18. });
+	let dock_width = (ctx.room.size.width - ctx.side * 2.).min(measure);
+	let dock_panel = turn_panel(&ctx.seen.turn(&ctx.model.page, true, ctx.changed, (ctx.space_color, ctx.accent), dock_width - padding * 2.), ctx.room.size.height * 0.36, padding, true, window, cx);
+	let dock = div()
+		.w_full()
+		.flex_none()
+		.flex()
+		.justify_center()
+		.px(ctx.side)
+		.border_t_2()
+		.border_color(cx.look().tokens.surface.border)
+		.bg(cx.look().tokens.surface.page)
+		.child(div().w(dock_width).child(dock_panel));
 	v_flex()
 		.id(reg_fills(&format!("lesson:{}", ctx.room.width.name()), "pins the open problem under the step line and docks the writing row at the foot"))
 		.size_full()
@@ -382,7 +396,7 @@ fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyEle
 		.flex()
 		.flex_col()
 		.px(side)
-		.pt(px(16.))
+		.pt(px(24.))
 		.pb(bottom)
 		.overflow_y_scroll()
 		.track_scroll(handle)
@@ -404,12 +418,9 @@ fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyEle
 }
 
 /// The blocks of the lesson, then the wait while the teacher works.
-fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, show_reading_paper: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-	let newest: Option<SharedString> = seen
-		.work
-		.as_ref()
-		.and_then(|work| work.number.map(|n| SharedString::from(n.to_string())))
-		.or_else(|| seen.blocks.iter().rev().find_map(|block| if let Block::Passage { label, .. } = block { label.clone() } else { None }));
+fn column(model: &LessonModel, seen: &Seen, (space_color, color): (Option<usize>, Hsla), show_reading_paper: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	let labeled_steps = seen.blocks.iter().filter(|b| matches!(b, Block::Passage { label: Some(_), .. })).count() + usize::from(seen.work.as_ref().and_then(|w| w.number).is_some());
+	let show_step_heads = labeled_steps > 1;
 	let mut items = Vec::new();
 	for (at, block) in seen.blocks.iter().enumerate() {
 		// Deduplicate the task currently held in Your turn from the reading column (`inTurn`).
@@ -427,52 +438,41 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, show_re
 			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
 			Block::Visual(fig) => (None, visual_figure(fig, at, color, cx), BLOCKS_APART),
 			Block::Demo(demo) => (None, demo_block(model, demo, at, seen.work.is_none(), cx), BLOCKS_APART),
-			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
+			Block::Plate(words) => (None, plate(words, at, space_color, cx), BLOCKS_APART),
 			Block::Answered(block) => {
 				let released = seen.filed_moments.get(&block.tool_call_id).copied();
-				let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, cx), window, cx);
+				let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, space_color, cx), window, cx);
 				(None, card, BLOCKS_APART)
 			}
 			Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, true, false, cx), BLOCKS_APART),
 		};
 		let apart = if items.is_empty() { 0. } else { apart };
-		items.push(hanging(label.as_ref(), newest.as_ref(), content, gutter, color, cx).pt(px(apart)).into_any_element());
+		let head_label = show_step_heads.then_some(label).flatten();
+		items.push(step_block(head_label.as_ref(), &seen.plan_steps, content, (MEASURE, color), cx).pt(px(apart)).into_any_element());
 	}
 	// The wait stands where the step it writes will be, so it takes that step's room above it.
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, WaitShow { steps_here: !model.activity_open, show_reading: show_reading_paper }, window, cx);
-	items.push(hanging(wait_label.as_ref(), newest.as_ref(), wait, gutter, color, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	let wait_head = show_step_heads.then_some(wait_label).flatten();
+	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, (MEASURE, color), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	items
 }
 
-/// `content` beside the gutter, with its step's `label` hanging there: the newest in the space's
-/// color, the others quieter.
-fn hanging(label: Option<&SharedString>, newest: Option<&SharedString>, content: AnyElement, gutter: Pixels, color: Hsla, cx: &App) -> gpui_kit::Div {
-	let tokens = &cx.look().tokens;
-	let numeral = label.map(|label| {
-		let tone = if Some(label) == newest { color } else { tokens.text.three };
-		div().pt(px(NUMBER_DROP)).child(Words::new(label.clone(), Role::Key, tone).named("lesson", &format!("step-number-{label}")))
-	});
-	h_flex().w_full().items_start().child(div().w(gutter).flex_none().children(numeral)).child(div().flex_1().min_w_0().max_w(px(MEASURE)).child(content))
-}
-
-/// Your turn as a raised card, `max_height` at most: what waits scrolls inside it while the well
-/// stays at its foot. Docked, its top corners are round and it sits on the panel's foot.
-fn card(parts: &TurnParts, max_height: Pixels, padding: Pixels, docked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Your turn on the open page: what waits scrolls above the pinned `.lh-well` writing row.
+fn turn_panel(parts: &TurnParts, max_height: Pixels, padding: Pixels, docked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let above = above(parts, window, cx);
 	let well = well(parts, cx);
 	let tokens = &cx.look().tokens;
-	let card = v_flex()
+	let panel = v_flex()
 		.id(reg("lesson:turn"))
 		.w_full()
 		.max_h(max_height)
-		.p(padding)
+		.py(padding)
+		.when(!docked, |el| el.px(padding))
 		.gap(px(16.))
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(with_edge_fades(div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support(), parts.scroll, tokens.surface.raised).flex_shrink(1.))
+		.bg(tokens.surface.page)
+		.child(with_edge_fades(div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support(), parts.scroll, tokens.surface.page).flex_shrink(1.))
 		.child(well);
-	let card = if docked { card.rounded_t(tokens.radius.raised) } else { card.rounded(tokens.radius.raised) };
-	card.test_support().into_any_element()
+	panel.test_support().into_any_element()
 }

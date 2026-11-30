@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportE
 
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -25,37 +26,42 @@ use crate::writing::TypedMath;
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
 
-/// The learner's words, `at` in the column, as wide as they need up to 80 % of it.
-pub(crate) fn plate(words: &SharedString, at: usize, cx: &App) -> AnyElement {
+/// The learner's words, `at` in the column, as wide as they need up to 82 % of it, on a `.lh-sheet` plate.
+pub(crate) fn plate(words: &SharedString, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let plate = div()
+	let plate = sheet(space_color, cx)
 		.id(reg(&format!("lesson:plate-{at}")))
-		.max_w(relative(0.8))
+		.max_w(relative(0.82))
 		.px(px(16.))
-		.py(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(Words::new(words.clone(), Role::Talk, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps())
+		.py(px(10.))
+		.child(Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps())
 		.test_support();
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }
 
-/// An answered question: its first line, the answer with the verdict's word beside it, under a
-/// wrong one the right answer with a check, and any saved learner thinking behind a Quiet toggle.
-pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, cx: &App) -> AnyElement {
+/// An answered question on a `.lh-sheet` card: its verdict tag, question line, given answer, right
+/// answer when missed, and any saved learner thinking behind a collapsible toggle.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let line = in_role(Role::Talk, tokens.text.two, cx).w_full().child(math_line(("lesson-asked", at), block.question.clone()));
 	let word = block.verdict.map(|verdict| {
-		let color = match verdict {
-			Verdict::Right => tokens.status.right,
-			Verdict::Wrong => tokens.status.wrong,
-			Verdict::DidntKnow => tokens.text.two,
+		let (bg, fg) = match verdict {
+			Verdict::Right => (tokens.status.right_wash, tokens.status.right),
+			Verdict::Wrong => (tokens.status.wrong_wash, tokens.status.wrong),
+			Verdict::DidntKnow => (tokens.surface.selected, tokens.text.two),
 		};
-		Words::new(verdict.word(), Role::Key, color).named("lesson", &format!("answered-{at}-verdict"))
+		div()
+			.h(tokens.size.chip)
+			.px(px(8.))
+			.flex()
+			.items_center()
+			.rounded(tokens.radius.block)
+			.bg(bg)
+			.child(Words::new(verdict.word(), Role::Small, fg).named("lesson", &format!("answered-{at}-verdict")).medium())
 	});
 	// Once judged, "I don't know" is said by its verdict, "Didn't know", alone.
 	let shown = (!(block.dont_know && block.verdict.is_some())).then(|| shown_answer(block, at, cx)).flatten();
-	let given = h_flex().gap(px(12.)).children(shown).children(word);
+	let given = h_flex().items_center().flex_wrap().gap(px(10.)).children(word).children(shown);
 	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
 			Words::new(text.clone(), Role::Talk, tokens.text.one).named("lesson", &format!("answered-{at}-right")).into_any_element()
@@ -64,16 +70,20 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		} else {
 			return None;
 		};
-		Some(h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(right_el))
+		Some(h_flex().items_center().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(right_el))
 	});
 	let thinking = block
 		.thinking
 		.as_ref()
 		.map(|text| thinking_row(page, &block.tool_call_id, &format!("answered-thinking-{at}"), text, false, true, cx));
-	v_flex()
+	sheet(space_color, cx)
 		.id(reg(&format!("lesson:answered-{at}")))
 		.w_full()
-		.gap(px(6.))
+		.flex()
+		.flex_col()
+		.px(px(16.))
+		.py(px(12.))
+		.gap(px(8.))
 		.child(line)
 		.child(given)
 		.children(right)
@@ -130,7 +140,13 @@ pub(crate) fn thinking_row(
 
 	let mut box_el = v_flex().id(reg(&format!("lesson:{thing}"))).w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).children(body);
 	if !in_card {
-		box_el = box_el.px(px(14.)).py(px(10.)).rounded(tokens.radius.row).bg(tokens.surface.raised);
+		box_el = box_el
+			.px(px(14.))
+			.py(px(10.))
+			.rounded(tokens.radius.row)
+			.bg(tokens.surface.sheet)
+			.border_1()
+			.border_color(tokens.surface.border);
 	}
 	box_el.test_support().into_any_element()
 }
@@ -165,6 +181,34 @@ pub(crate) fn drawn(typed: &TypedMath, color: Hsla) -> AnyElement {
 		Some(laid) => div().flex_none().child(Formula::new(laid.clone(), px(MATH_SIZE), color)).into_any_element(),
 		None => div().flex_none().text_color(color).child(typed.source.clone()).into_any_element(),
 	}
+}
+
+/// One open-page step block (`max_w 760px`), optionally headed by its number on a solid space-color
+/// block (`#6f9a7e` etc. + `#0c0c0c` ink) and step name (`docs/ui-rules.md`).
+pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedString], content: AnyElement, (measure, color): (f32, Hsla), cx: &App) -> gpui_kit::Div {
+	let tokens = &cx.look().tokens;
+	let heading = label.map(|label| {
+		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
+		let block = div()
+			.h(px(28.))
+			.min_w(px(36.))
+			.px(px(8.))
+			.flex_none()
+			.rounded(tokens.radius.block)
+			.bg(color)
+			.flex()
+			.items_center()
+			.justify_center()
+			.child(Words::new(label.clone(), Role::Count, tokens.text.on_space).named("lesson", &format!("step-number-{label}")));
+		h_flex()
+			.w_full()
+			.items_center()
+			.gap(px(12.))
+			.pb(px(12.))
+			.child(block)
+			.children(step_name.map(|name| div().flex_1().min_w_0().child(Words::new(name, Role::Section, tokens.text.two).named("lesson", &format!("step-name-{label}")).wraps())))
+	});
+	v_flex().w_full().max_w(px(measure)).children(heading).child(content)
 }
 
 /// Quiet's jump-to-end key shown cleanly at the foot of the reading column when scrolled above rest.

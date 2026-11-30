@@ -17,6 +17,7 @@ use super::teacher_text::TeacherText;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::placeholder::block;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -151,9 +152,9 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let InlineDiagram { key, source, image, natural: (nat_w, nat_h), col_w, host } = spec;
 	let tokens = &cx.look().tokens;
 	let radius = tokens.radius.row;
-	let page_bg = tokens.surface.page;
+	let sheet_bg = tokens.surface.sheet;
 	let text_two = tokens.text.two;
-	let max_w = (col_w - 8.).max(180.);
+	let max_w = (col_w - 36.).max(180.);
 	// Never stretch a small diagram wider than its natural 16px-font width; shrink wide ones to fit.
 	let disp_w = nat_w.min(max_w).max(1.);
 	let disp_h = (disp_w * (nat_h / nat_w.max(1.))).max(1.);
@@ -179,7 +180,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.w(px(disp_w))
 		.h(px(disp_h))
 		.rounded(radius)
-		.bg(page_bg)
+		.bg(sheet_bg)
 		.overflow_hidden()
 		.cursor_pointer()
 		.child(img(ImageSource::Render(image)).w(px(disp_w)).h(px(disp_h)))
@@ -198,14 +199,21 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.child(copy_btn)
 		.child(expand_btn);
 
-	v_flex()
-		.id(reg(&format!("reading:mermaid-{key}")))
+	div()
 		.w_full()
 		.py(px(8.))
-		.gap(px(6.))
-		.child(bar)
-		.child(div().w_full().flex().justify_center().child(figure))
-		.test_support()
+		.child(
+			sheet(None, cx)
+				.id(reg(&format!("reading:mermaid-{key}")))
+				.w_full()
+				.flex()
+				.flex_col()
+				.p(px(14.))
+				.gap(px(8.))
+				.child(bar)
+				.child(div().w_full().flex().justify_center().child(figure))
+				.test_support(),
+		)
 		.into_any_element()
 }
 
@@ -218,9 +226,8 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 	let state = window.use_keyed_state(format!("mermaid-err-{key}"), cx, |_, _| ErrorViewState { show_source: false, attempts: 0 });
 	let show_source = state.read(cx).show_source;
 	let tokens = &cx.look().tokens;
-	let (raised, hover, wrong, text_one, text_two, radius, mono, body_size, body_line) = (
-		tokens.surface.raised,
-		tokens.surface.hover,
+	let (hover, wrong, text_one, text_two, radius, mono, body_size, body_line) = (
+		tokens.surface.page,
 		tokens.status.wrong,
 		tokens.text.one,
 		tokens.text.two,
@@ -264,27 +271,31 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 			.test_support()
 	});
 
-	v_flex()
-		.id(reg(&format!("reading:mermaid-error-{key}")))
+	div()
 		.w_full()
-		.my(px(8.))
-		.p(px(14.))
-		.gap(px(8.))
-		.rounded(radius)
-		.bg(raised)
-		.child(Words::new("Diagram failed to render", Role::Key, wrong).named(PAGE, &format!("mermaid-err-head-{key}")))
+		.py(px(8.))
 		.child(
-			div()
+			sheet(None, cx)
+				.id(reg(&format!("reading:mermaid-error-{key}")))
 				.w_full()
-				.font_family(mono)
-				.text_size(body_size)
-				.line_height(body_line)
-				.text_color(text_two)
-				.child(error),
+				.flex()
+				.flex_col()
+				.p(px(16.))
+				.gap(px(8.))
+				.child(Words::new("Diagram failed to render", Role::Key, wrong).named(PAGE, &format!("mermaid-err-head-{key}")))
+				.child(
+					div()
+						.w_full()
+						.font_family(mono)
+						.text_size(body_size)
+						.line_height(body_line)
+						.text_color(text_two)
+						.child(error),
+				)
+				.children(source_well)
+				.child(h_flex().w_full().gap(px(8.)).pt(px(2.)).child(toggle_btn).child(retry_btn))
+				.test_support(),
 		)
-		.children(source_well)
-		.child(h_flex().w_full().gap(px(8.)).pt(px(2.)).child(toggle_btn).child(retry_btn))
-		.test_support()
 		.into_any_element()
 }
 
@@ -305,13 +316,15 @@ pub(crate) fn enlarged_dialog(
 	let max_body_h = (f32::from(window.viewport_size().height) - 210.).max(220.);
 	let inner_w = (f32::from(card_w) - dialog_pad - 24.).max(200.);
 	let inner_h = (max_body_h - 24.).max(180.);
-	let (page_bg, radius, wrong) = (tokens.surface.page, tokens.radius.row, tokens.status.wrong);
+	let (sheet_bg, border, radius, wrong) = (tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.status.wrong);
 
 	let canvas: AnyElement = match state {
 		DiagramState::Pending => div()
 			.w_full()
 			.rounded(radius)
-			.bg(page_bg)
+			.bg(sheet_bg)
+			.border_1()
+			.border_color(border)
 			.p(px(12.))
 			.child(block(px(inner_w.min(640.)), px(220.), cx))
 			.into_any_element(),
@@ -326,7 +339,9 @@ pub(crate) fn enlarged_dialog(
 				.overflow_y_scroll()
 				.track_scroll(scroll)
 				.rounded(radius)
-				.bg(page_bg)
+				.bg(sheet_bg)
+				.border_1()
+				.border_color(border)
 				.p(px(12.))
 				.child(div().w_full().flex().justify_center().child(img(ImageSource::Render(diagram.image)).w(px(disp_w)).h(px(disp_h))))
 				.test_support()

@@ -3,7 +3,7 @@
 //! when writing or grading stopped with an error.
 
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 use gs_core::mocks::mock::MockState;
@@ -11,13 +11,14 @@ use gs_core::mocks::mock::MockState;
 use crate::derive::mock::{ended_by_time, format_line};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::mock::MockPage;
 use crate::records::mock::MockViewRecord;
 
-/// Draws `Writing`, `Ready`, or `Grading` inside a centered Quiet card.
-pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, cx: &App) -> AnyElement {
+/// Draws `Writing`, `Ready`, or `Grading` inside a centered `.lh-sheet` card.
+pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, space_color: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let (busy, action_error, confirm_remove) = {
@@ -31,15 +32,14 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 		_ => Vec::new(),
 	};
 	let err = action_error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "waiting-error").wraps());
-	v_flex()
+	sheet(space_color, cx)
 		.id(reg("mock:waiting"))
 		.w_full()
-		.max_w(px(520.))
+		.max_w(px(540.))
+		.flex()
+		.flex_col()
 		.p(px(28.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
 		.children(card_body)
 		.children(err)
 		.test_support()
@@ -49,7 +49,7 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, busy: bool, confirm_remove: bool, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
-	let title = Words::new(format!("Mock {} is ready", mock.n), Role::Title, tokens.text.one).named("mock", "ready-title").wraps();
+	let title = Words::new(format!("Mock {} is ready", mock.n), Role::Display, tokens.text.one).named("mock", "ready-title").wraps();
 	let format = Words::new(format_line(mock.questions.len(), mock.format_minutes), Role::Body, tokens.text.two).named("mock", "ready-format").wraps();
 	let rule_text = if mock.format_minutes.is_some() {
 		format!("You can pause while it runs. {teacher} stays quiet until it ends.")

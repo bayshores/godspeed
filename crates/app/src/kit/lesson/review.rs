@@ -10,6 +10,7 @@ use gs_json::Json;
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
@@ -161,18 +162,26 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
 		Verdict::DidntKnow => (tokens.text.two, tokens.surface.page),
 	};
-	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Ui, tokens.text.three).named("lesson", "review-sure"));
+	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Count, tokens.text.two).named("lesson", "review-sure"));
 	let has_why = row.explanation.is_some();
 	let why_btn = has_why.then(|| {
 		let page = page.clone();
 		let label = if why_open { "Hide why" } else { "Why?" };
-		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
+		keys::quiet("lesson", "review-why", label, cx).h(tokens.size.small_key).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_review_why))
 	});
+	let verdict_chip = div()
+		.h(tokens.size.chip)
+		.px(px(8.))
+		.rounded(tokens.radius.block)
+		.bg(wash)
+		.flex()
+		.items_center()
+		.child(Words::new(row.verdict.word(), Role::Small, tone).named("lesson", "review-verdict").medium());
 	let head = h_flex()
 		.w_full()
 		.items_center()
 		.gap(px(8.))
-		.child(Words::new(row.verdict.word(), Role::Key, tone).named("lesson", "review-verdict"))
+		.child(verdict_chip)
 		.child(div().flex_1().min_w_0().child(Words::new(row.topic.clone(), Role::Body, tokens.text.one).named("lesson", "review-card-topic").cut()))
 		.children(sure)
 		.children(why_btn);
@@ -192,22 +201,22 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		let source = kept.source_label.as_ref().map(|src| Words::new(src.clone(), Role::Ui, tokens.text.three).named("lesson", "review-kept-source"));
 		v_flex()
 			.w_full()
-			.pt(px(6.))
+			.pt(px(8.))
 			.gap(px(4.))
-			.border_t_1()
-			.border_color(tokens.surface.track)
+			.border_t_2()
+			.border_color(tokens.surface.border)
 			.child(math_or_words("review-kept-text", kept.text.clone(), Role::Body, tokens.text.one, cx))
 			.children(phrase)
 			.children(source)
 	});
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("lesson:review-card"))
 		.w_full()
-		.p(px(12.))
+		.flex()
+		.flex_col()
+		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.row)
-		.bg(wash)
 		.child(head)
 		.children(missed_line)
 		.children(why_body)

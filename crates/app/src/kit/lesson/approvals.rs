@@ -15,6 +15,7 @@ use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -120,15 +121,13 @@ pub(crate) fn approval_card_with(
 			plan_body(page_name, item, title, summary.as_ref(), *weight_tier, weight_label.as_ref(), items, &state.checked, &suffix, state.steering.as_ref(), &actions, window, cx)
 		}
 	};
-	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(None, cx)
 		.id(reg(&format!("{page_name}:allow{suffix}")))
 		.w_full()
+		.flex()
+		.flex_col()
 		.p(px(16.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
 		.children(inner)
 		.test_support()
 		.into_any_element()
@@ -268,7 +267,16 @@ fn plan_item_row(
 	} else {
 		(tokens.surface.track, None)
 	};
-	let checkbox = div().size(px(18.)).mt(px(2.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).bg(box_fill).children(box_mark);
+	let checkbox = div()
+		.size(px(18.))
+		.mt(px(2.))
+		.flex_none()
+		.flex()
+		.items_center()
+		.justify_center()
+		.rounded(tokens.radius.block)
+		.bg(box_fill)
+		.children(box_mark);
 	let label_color = if checked { tokens.text.one } else { tokens.text.two };
 	let detail = step.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-detail-{}{suffix}", step.id)).wraps());
 	let text_col = v_flex()

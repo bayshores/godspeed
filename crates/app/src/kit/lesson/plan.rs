@@ -52,18 +52,37 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 	let tokens = &cx.look().tokens;
 	let tone = |step: usize| {
 		if step < at.done {
-			tokens.text.three
+			tokens.text.one
 		} else if Some(step) == at.current {
 			color
 		} else {
-			tokens.surface.track
+			tokens.surface.border
 		}
 	};
 	let content = if at.open {
 		let cells = at.steps.iter().enumerate().map(|(step, name)| {
+			let is_current = Some(step) == at.current;
 			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
-			let check = (step < at.done).then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three));
-			let head = h_flex().gap(px(6.)).child(Words::new((step + 1).to_string(), Role::Ui, tokens.text.three).named("lesson", &format!("plan-{step}-number"))).children(check);
+			let check = (step < at.done).then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.two));
+			let num_el: AnyElement = if is_current {
+				div()
+					.h(px(22.))
+					.min_w(px(26.))
+					.px(px(6.))
+					.rounded(tokens.radius.block)
+					.bg(color)
+					.flex()
+					.items_center()
+					.justify_center()
+					.child(Words::new((step + 1).to_string(), Role::Count, tokens.text.on_space).named("lesson", &format!("plan-{step}-number")))
+					.into_any_element()
+			} else {
+				Words::new((step + 1).to_string(), Role::Count, tokens.text.two)
+					.named("lesson", &format!("plan-{step}-number"))
+					.into_any_element()
+			};
+			let head = h_flex().items_center().gap(px(6.)).children(check).child(num_el);
+			let name_color = if is_current { tokens.text.one } else { tokens.text.two };
 			v_flex()
 				.min_w(px(150.))
 				.max_w(px(260.))
@@ -73,20 +92,43 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 				.rounded(tokens.radius.row)
 				.bg(fill)
 				.child(head)
-				.child(Words::new(name.clone(), Role::Body, tokens.text.one).named("lesson", &format!("plan-{step}")).wraps())
-				.child(div().h(px(4.)).w_full().rounded(px(2.)).bg(tone(step)))
+				.child(Words::new(name.clone(), Role::Ui, name_color).named("lesson", &format!("plan-{step}")).wraps())
+				.child(div().h(px(6.)).w_full().bg(tone(step)))
 		});
 		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
 	} else {
 		let segments = at.steps.iter().enumerate().map(|(step, name)| {
 			let tip = name.to_string();
-			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(4.)).rounded(px(2.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(8.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		});
 		// With every step done, the last one keeps its name in the row.
 		let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);
-		let name = at.steps.get(active_index).map(|name| Words::new(name.clone(), Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
-		let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Ui, tokens.text.three).named("lesson", "plan-count");
-		h_flex().w_full().min_w_0().gap(px(12.)).items_center().child(h_flex().flex_none().gap(px(4.)).children(segments)).children(name).child(div().flex_1()).child(count).into_any_element()
+		let step_badge = div()
+			.h(px(24.))
+			.min_w(px(28.))
+			.px(px(6.))
+			.flex_none()
+			.rounded(tokens.radius.block)
+			.bg(color)
+			.flex()
+			.items_center()
+			.justify_center()
+			.child(Words::new((active_index + 1).to_string(), Role::Count, tokens.text.on_space).named("lesson", "plan-step-num"));
+		let name = at.steps.get(active_index).map(|name| Words::new(name.clone(), Role::Ui, tokens.text.two).named("lesson", "plan-current").cut());
+		let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Count, tokens.text.two).named("lesson", "plan-count");
+		let chevron = Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.two);
+		h_flex()
+			.w_full()
+			.min_w_0()
+			.gap(px(10.))
+			.items_center()
+			.child(h_flex().flex_none().gap(px(4.)).children(segments))
+			.child(step_badge)
+			.children(name)
+			.child(div().flex_1())
+			.child(count)
+			.child(chevron)
+			.into_any_element()
 	};
 	// Folded, the whole row lights, since its one name is the current step's.
 	let fill = lit.filter(|_| !at.open).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
