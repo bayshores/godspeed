@@ -2,6 +2,8 @@
 //! draft file attachments (pictures and PDFs), and writing-row helpers.
 
 pub(crate) mod attachments;
+pub(crate) mod calc_engine;
+pub(crate) mod calc_parse;
 pub(crate) mod row;
 mod writing_box;
 
