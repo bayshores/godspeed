@@ -4,7 +4,7 @@
 //! has the keys from the keyboard, so after Tab and never after a click, and fades in and out with
 //! the look's focus move.
 
-use gpui_kit::{App, ElementId, FocusHandle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Styled, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Styled, Window, div};
 
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -20,15 +20,25 @@ pub(crate) fn within(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
 	handle.contains_focused(window, cx) && window.last_input_was_keyboard()
 }
 
+/// Quiet's keyboard focus ring around `corner`, fading in while `shown` is true.
+pub(crate) fn ring(shown: bool, id: &ElementId, corner: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let share = window.with_element_namespace(id.clone(), |window| motion::to("ring", if shown { 1. } else { 0. }, cx.look().moves.focus, Travel::Tone, window, cx));
+	let ring = cx.look().tokens.ring;
+	(share > 0.).then(|| {
+		div().absolute().top(-ring.outside).left(-ring.outside).right(-ring.outside).bottom(-ring.outside).rounded(corner + ring.outside).border(ring.width).border_color(ring.color.opacity(share)).into_any_element()
+	})
+}
+
+/// The control `control`, named `id`, taking the keys with `keys`, and showing Quiet's ring round
+/// its `corner` while it has them from the keyboard.
+pub(crate) fn take_with<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, keys: &FocusHandle, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
+	let drawn = ring(keys.is_focused(window) && window.last_input_was_keyboard(), id, corner, window, cx);
+	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
+}
+
 /// The control `control`, named `id`, taking the keys, with the ring round its `corner` while it
 /// has them from the keyboard.
 pub(crate) fn take<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
 	let keys = handle(id, window, cx);
-	let shown = keys.is_focused(window) && window.last_input_was_keyboard();
-	let share = window.with_element_namespace(id.clone(), |window| motion::to("ring", if shown { 1. } else { 0. }, cx.look().moves.focus, Travel::Tone, window, cx));
-	let ring = cx.look().tokens.ring;
-	let drawn = (share > 0.).then(|| {
-		div().absolute().top(-ring.outside).left(-ring.outside).right(-ring.outside).bottom(-ring.outside).rounded(corner + ring.outside).border(ring.width).border_color(ring.color.opacity(share)).into_any_element()
-	});
-	control.relative().track_focus(&keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
+	take_with(control, id, &keys, corner, window, cx)
 }

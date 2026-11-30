@@ -26,6 +26,8 @@ use crate::pages::home::SpaceRef;
 pub(crate) enum MenuLead {
 	Icon(IconName),
 	Square(usize),
+	/// Empty icon-sized spacer so unchecked rows in a select list line up with the checked row.
+	Blank,
 }
 
 /// One row of a menu.
@@ -143,6 +145,7 @@ fn menu_row(
 	let lead = match item.lead {
 		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
 		MenuLead::Square(color_index) => square(color_index, cx).into_any_element(),
+		MenuLead::Blank => div().size(px(15.)).flex_none().into_any_element(),
 	};
 	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Ui, tokens.text.three).named("menu", &format!("{}-key", item.id))));
 	let cursor = cursor.clone();

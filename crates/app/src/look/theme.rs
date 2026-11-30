@@ -14,6 +14,7 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 		theme.muted_foreground = tokens.text.two;
 		// The look draws no lines between things.
 		theme.border = transparent_black();
+		theme.input = transparent_black();
 		theme.accent = tokens.keys.flat.hover;
 		theme.list_hover = tokens.keys.flat.hover;
 		theme.list_active = tokens.surface.selected;

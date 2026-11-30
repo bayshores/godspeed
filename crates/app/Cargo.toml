@@ -19,6 +19,8 @@ gs-services.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
 # Decodes the lesson's printed page, to draw it in the look's ink.
 image.workspace = true
+# Matches the version gpui-kit's date and time controls expose in their public API.
+jiff = "1"
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true

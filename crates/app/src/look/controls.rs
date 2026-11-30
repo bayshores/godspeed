@@ -1,8 +1,7 @@
-//! The looks of the controls no page draws yet, filled from Quiet's design file with the rest of its
-//! tokens, so each control reads its look from one place: menus, pop-up cards, notices, fields with
-//! their error line, switches, segmented choices, select lists, folds, pane edges and file drops.
-//! Nothing here is a line: a control's shape comes from a tone step.
-#![expect(dead_code, reason = "a control's look is read once its control is drawn; this fails once every field here is read")]
+//! The looks of the controls filled from Quiet's design file with the rest of its tokens, so each
+//! control reads its look from one place: menus, pop-up cards, notices, fields with their error
+//! line, switches, segmented choices, select lists, folds, pane edges and file drops. Nothing here
+//! is a line: a control's shape comes from a tone step.
 
 use gpui_kit::{Hsla, Pixels};
 

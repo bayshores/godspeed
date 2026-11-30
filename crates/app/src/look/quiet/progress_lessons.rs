@@ -5,35 +5,29 @@
 //! unfinished lesson opens on a click; a finished one opens its detail beside the list, or in the
 //! column's place on a narrow page.
 
-use std::f32::consts::FRAC_PI_2;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Entity, Hsla, Pixels, Radians, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress::PAGE;
 use crate::frame::go_to;
+use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::not_built;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::glide::glide;
-use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::progress::{Detail, Group, Lessons, Marks, ProgressModel, ProgressPage, Row};
 use crate::records::progress::Count;
 use crate::reading::math_line;
 use crate::records::space_study::Outcome;
 
-const HEAD: f32 = 32.;
 const ROW: f32 = 44.;
 /// A row's title starts this far in from its group's chevron.
 const TITLE_IN: f32 = 28.;
-/// A row's sides, and its group head's.
-const SIDE: f32 = 8.;
 /// The narrowest a row's title is.
 const TITLE_LEAST: f32 = 200.;
 /// A step or problem block, and an answer's square.
@@ -69,28 +63,22 @@ fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App
 	// A group is named in ids by its name, which no other group has: "group-last-week". Its moves
 	// are kept by its key, which stays with its lessons when the day turns.
 	let at = group.name.to_lowercase().replace(' ', "-");
-	let turn = window.with_element_namespace(ElementId::Name(format!("group:{}", group.key).into()), |window| motion::to("chevron", if group.open { FRAC_PI_2 } else { 0. }, cx.look().moves.turn, Travel::Place, window, cx));
-	let tokens = &cx.look().tokens;
 	let (page, key) = (model.page.clone(), group.key.clone());
-	let head = Key::new(ctl(PAGE, &format!("group-{at}")), KeyKind::Flat)
-		.w_full()
-		.h(px(HEAD))
-		.px(px(SIDE))
-		.gap(px(6.))
-		.corner(tokens.radius.block)
-		.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.three).rotate(Radians(turn)))
-		.child(Words::new(group.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("group-{at}")))
-		.child(Words::new(group.count.to_string(), Role::Ui, tokens.text.three).named(PAGE, &format!("group-{at}-count")))
-		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.fold(key.clone(), cx)));
-	// The head's own fill at rest, under the key's clear one.
-	let head = div().w_full().rounded(tokens.radius.block).bg(tokens.surface.hover).child(head);
 	let rows: Vec<AnyElement> = if group.open { group.rows.iter().map(|row| lesson_row(model, row, window, cx)).collect() } else { Vec::new() };
 	let show_all = group.show_all.filter(|_| group.open).map(|all| {
 		let (page, key) = (model.page.clone(), group.key.clone());
 		keys::quiet(PAGE, &format!("show-all-{at}"), format!("Show all {all}"), cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, |page, cx| page.show_whole(key.clone(), cx)))
 	});
 	let body = v_flex().w_full().children(rows).children(show_all);
-	v_flex().w_full().gap(px(2.)).child(head).child(glide(&format!("progress:group:{}", group.key), body, window, cx)).into_any_element()
+	let spec = FoldSpec {
+		page: PAGE,
+		thing: format!("group-{at}").into(),
+		motion_key: format!("progress:group:{}", group.key).into(),
+		title: group.name.clone(),
+		count: Some(group.count.to_string().into()),
+		open: group.open,
+	};
+	fold::fold(spec, body, move |_, _, cx| page.update(cx, |page, cx| page.fold(key.clone(), cx)), window, cx)
 }
 
 fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -> AnyElement {
@@ -101,7 +89,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &App) -
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
 		.w_full()
 		.h(px(ROW))
-		.px(px(SIDE))
+		.px(px(fold::HEAD_SIDE))
 		.gap(px(12.))
 		.corner(tokens.radius.row)
 		.selected(row.picked)

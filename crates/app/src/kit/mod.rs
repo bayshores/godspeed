@@ -7,13 +7,18 @@
 //! what it holds, with the reason). `test_support()` adds no layout node.
 
 pub(crate) mod activity;
+pub(crate) mod choice;
 pub(crate) mod confidence;
 pub(crate) mod countdown;
+pub(crate) mod date;
 pub(crate) mod deadline_keys;
 pub(crate) mod dialog;
 pub(crate) mod error_line;
 pub(crate) mod fact_grid;
+pub(crate) mod field;
+pub(crate) mod files_in;
 pub(crate) mod focus;
+pub(crate) mod fold;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keymap;
@@ -24,6 +29,7 @@ pub(crate) mod menu;
 pub(crate) mod meters;
 pub(crate) mod not_built;
 pub(crate) mod notice;
+pub(crate) mod pane;
 pub(crate) mod placeholder;
 pub(crate) mod popup;
 pub(crate) mod scroll_edges;

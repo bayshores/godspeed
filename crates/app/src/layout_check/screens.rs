@@ -21,7 +21,7 @@ use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 
 use super::lesson_views::{self, LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_popups, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_fields, screens_popups, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -77,6 +77,7 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// Screens whose dedicated tests stay in `shortcuts.rs` and `tab_order.rs`, named here so every
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
+	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),

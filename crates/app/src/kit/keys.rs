@@ -12,7 +12,7 @@ use gpui_kit::base::{Interpolate as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
@@ -65,12 +65,21 @@ pub(crate) struct Key {
 	corner: Option<Pixels>,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
+	/// Caller-owned focus handle when a parent control moves focus between its child keys directly.
+	focus: Option<FocusHandle>,
 }
 
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, keep_end: false, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, keep_end: false, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None, focus: None }
+	}
+
+	/// Uses `handle` instead of creating a separate keyed focus handle inside `Key::render`.
+	#[cfg_attr(not(test), expect(dead_code, reason = "used by segmented choices and layout_check::screens_fields"))]
+	pub(crate) fn with_focus(mut self, handle: FocusHandle) -> Key {
+		self.focus = Some(handle);
+		self
 	}
 
 	/// Rounds it by `corner` in place of the look's key corner.
@@ -176,7 +185,7 @@ impl RenderOnce for Key {
 		let radius = self.corner.unwrap_or(tokens.radius.key);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = *pointer.read(cx);
-		let keys = focus::handle(&self.id, window, cx);
+		let keys = self.focus.unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = over || focus::within(&keys, window, cx);
 		let (fill, sink) = window.with_element_namespace(self.id.clone(), |window| {
 			// A spring may pass its end; the content never rises above its place.
@@ -230,7 +239,7 @@ impl RenderOnce for Key {
 		if let Some(tip) = self.tip {
 			key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 		}
-		focus::take(key.test_support(), &id, radius, window, cx)
+		focus::take_with(key.test_support(), &id, &keys, radius, window, cx)
 	}
 }
 

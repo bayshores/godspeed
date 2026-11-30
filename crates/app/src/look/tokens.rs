@@ -27,19 +27,12 @@ pub(crate) struct Tokens {
 	pub(crate) menu: MenuLook,
 	pub(crate) card: CardLook,
 	pub(crate) notice: NoticeLook,
-	#[expect(dead_code, reason = "the fields' package reads it, and takes this line off")]
 	pub(crate) field: FieldLook,
-	#[expect(dead_code, reason = "the switches' package reads it, and takes this line off")]
 	pub(crate) switch: SwitchLook,
-	#[expect(dead_code, reason = "the segmented choices' package reads it, and takes this line off")]
 	pub(crate) choice: ChoiceLook,
-	#[expect(dead_code, reason = "the select lists' package reads it, and takes this line off")]
 	pub(crate) select: SelectLook,
-	#[expect(dead_code, reason = "the folds' package reads it, and takes this line off")]
 	pub(crate) fold: FoldLook,
-	#[expect(dead_code, reason = "the panes' package reads it, and takes this line off")]
 	pub(crate) pane_edge: PaneEdgeLook,
-	#[expect(dead_code, reason = "the file drops' package reads it, and takes this line off")]
 	pub(crate) drop: DropLook,
 }
 
