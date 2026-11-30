@@ -9,7 +9,7 @@ use crate::sound::{Sound, SoundSettings};
 
 impl Frame {
 	/// Syncs Settings -> General's sound switches into the audio controller.
-	pub(super) fn sync_sound_settings(&mut self, settings: SoundSettings) {
+	pub(crate) fn sync_sound_settings(&mut self, settings: SoundSettings) {
 		self.audio.sync_settings(settings);
 	}
 
@@ -21,6 +21,11 @@ impl Frame {
 	/// Plays the done cue when a learner ticks a deadline done (not on Undo).
 	pub(crate) fn play_done(&mut self) {
 		self.audio.play(Sound::Done);
+	}
+
+	/// Plays a one-shot sound cue (such as onboarding's Intro or AllSet cues).
+	pub(crate) fn play_cue(&mut self, cue: Sound) {
+		self.audio.play(cue);
 	}
 
 	/// Handles a settled teacher reply, playing the done cue only while the window is inactive and

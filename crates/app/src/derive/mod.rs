@@ -18,6 +18,7 @@ pub(crate) mod mock;
 pub(crate) mod next;
 pub(crate) mod progress;
 pub(crate) mod search;
+pub(crate) mod settings_agent;
 pub(crate) mod space_dialog;
 pub(crate) mod spaces;
 pub(crate) mod studied;

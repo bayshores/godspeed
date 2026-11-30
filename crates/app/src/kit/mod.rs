@@ -8,6 +8,8 @@
 
 pub(crate) mod activity;
 mod activity_sections;
+pub(crate) mod agent_card;
+mod agent_card_state;
 pub(crate) mod ask;
 pub(crate) mod cheat_sheet;
 pub(crate) mod choice;
@@ -40,19 +42,29 @@ pub(crate) mod meters;
 pub(crate) mod mock;
 pub(crate) mod not_built;
 pub(crate) mod notice;
+pub(crate) mod old_setup_notice;
+pub(crate) mod onboarding;
 pub(crate) mod pane;
 pub(crate) mod placeholder;
 pub(crate) mod popup;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
+pub(crate) mod settings;
+pub(crate) mod settings_plugins;
+mod settings_plugins_sheets;
+pub(crate) mod settings_teacher;
+pub(crate) mod settings_teaching;
+mod settings_teaching_panels;
 pub(crate) mod shortcuts;
 pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
 pub(crate) mod study;
 pub(crate) mod study_page;
 pub(crate) mod teacher_popover;
+pub(crate) mod update_banner;
 pub(crate) mod week;
 pub(crate) mod week_card;
+pub(crate) mod whats_new;
 pub(crate) mod words;
 
 use gpui_kit::ElementId;

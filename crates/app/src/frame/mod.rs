@@ -4,7 +4,9 @@
 //! head, `activity` keeps what Activity lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
+mod appearance;
 mod corner;
+mod first_run;
 mod follow;
 mod keys;
 mod moves;
@@ -26,20 +28,17 @@ use gs_base::events::EventKind;
 
 use self::activity::ActivityLive;
 use self::corner::CornerState;
+use self::first_run::FirstRunState;
 use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
-use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, drawer_confirm_dialog};
+use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
-use crate::kit::files_tab::cards::files_confirm_dialog;
-use crate::kit::graph::graph_dialog;
-use crate::kit::lesson::more::lesson_dialog;
-use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
+use crate::kit::whats_new::WhatsNewModal;
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
@@ -59,14 +58,17 @@ use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
+use crate::pages::settings::SettingsPage;
 use crate::pages::space_dialog::SpaceDialogState;
 use crate::pages::study::StudyPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
 use crate::records::lesson_start::LessonStartState;
+use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::records::spaces::Space;
 use crate::sound::Audio;
+use crate::updater::UpdaterHandle;
 #[cfg(all(test, target_os = "macos"))]
 use crate::view_state::ViewState;
 use crate::view_state::{ViewStateStore, progress_fold_key};
@@ -109,6 +111,8 @@ pub(crate) struct Frame {
 	field_waits: bool,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
+	/// The About godspeed card, while open or leaving.
+	about: Option<Open>,
 	/// The Search lessons palette, while it is open or leaving.
 	search: Option<SearchModal>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
@@ -116,10 +120,16 @@ pub(crate) struct Frame {
 	/// The Add space / Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
+	/// The "What's new" release notes dialog, while open or leaving.
+	whats_new: Option<WhatsNewModal>,
+	/// Active appearance choices combined with `view_state.text_size` to derive Quiet's live look.
+	appearance: AppearanceSettingsRecord,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
 	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
 	corner: CornerState,
+	/// First-run onboarding, retired old-setup notice, and auto-updater UI state.
+	first_run: FirstRunState,
 	/// Live 4-section Activity data, background abort state, and ready lessons.
 	activity_live: ActivityLive,
 	/// Follow engine, visit tour queue, Follow slip state, and full-border lit targets.
@@ -146,11 +156,13 @@ pub(crate) struct Frame {
 	deadline_detail: Entity<DeadlineDetailPage>,
 	cheat_sheet: Entity<CheatSheetPage>,
 	graph: Entity<GraphPage>,
+	settings: Entity<SettingsPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
 	_pages: Vec<Subscription>,
 	_clock: Task<()>,
+	_boot: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
@@ -179,7 +191,14 @@ pub(crate) struct Frame {
 
 impl Frame {
 	/// Opens on Home with the services' data and `view_state`.
-	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, live_audio: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn launch(
+		app: Arc<gs_services::App>,
+		view_state: ViewStateStore,
+		live_shown: bool,
+		updater: Option<UpdaterHandle>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
@@ -188,12 +207,17 @@ impl Frame {
 				frame.push_space_check(check, cx);
 			}
 		});
-		let audio = if live_audio { Audio::live() } else { Audio::silent() };
+		let audio = if live_shown { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
-		frame.startup_due = live_audio;
+		frame.startup_due = live_shown;
+		frame.first_run.allow_onboarding = live_shown;
+		if let Some(updater) = updater {
+			frame.attach_updater(updater, cx);
+		}
 		frame._settled = settled;
 		frame._space_checked = space_checked;
-		frame._activity_events = frame.watch_activity_events(app, cx);
+		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
+		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
 	}
@@ -201,7 +225,7 @@ impl Frame {
 	/// Opens on Home with the services' data and an in-memory view state, for tests.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		Frame::launch(app, ViewStateStore::in_memory(), false, window, cx)
+		Frame::launch(app, ViewStateStore::in_memory(), false, None, window, cx)
 	}
 
 	/// A frame that draws `data` and reads nothing.
@@ -238,7 +262,8 @@ impl Frame {
 		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
 		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
-		let graph = cx.new(|cx| GraphPage::new(this, app.clone(), window, cx));
+		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
+		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let mut history = History::new();
 		history.push(Place::Home);
 		let mut frame = Frame {
@@ -260,12 +285,16 @@ impl Frame {
 			focus: cx.focus_handle(),
 			field_waits: true,
 			shortcuts: None,
+			about: None,
 			search: None,
 			ask: None,
 			space_dialog: None,
 			_space_dialog_sub: None,
+			whats_new: None,
+			appearance: AppearanceSettingsRecord::default(),
 			notices: NoticeStack::default(),
 			corner: CornerState::default(),
+			first_run: FirstRunState::default(),
 			activity_live: ActivityLive::default(),
 			follow: FollowEngine::default(),
 			lesson_start: LessonStartState::default(),
@@ -285,10 +314,12 @@ impl Frame {
 			deadline_detail,
 			cheat_sheet,
 			graph,
+			settings,
 			bar,
 			_feed,
 			_pages: Vec::new(),
 			_clock: Task::ready(()),
+			_boot: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
 			_activity_events: Task::ready(()),
@@ -306,6 +337,9 @@ impl Frame {
 		};
 		frame._pages = frame.observe_pages(cx);
 		frame._bounds = frame.watch_window_state(window, cx);
+		if (frame.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
+			frame.apply_appearance(AppearanceSettingsRecord::default(), cx);
+		}
 		frame.tick(cx);
 		frame
 	}
@@ -324,6 +358,7 @@ impl Frame {
 			cx.observe(&self.deadline_detail, |frame, _, cx| { frame.changes.deadline_detail += 1; cx.notify(); }),
 			cx.observe(&self.cheat_sheet, |frame, _, cx| { frame.changes.cheat_sheet += 1; cx.notify(); }),
 			cx.observe(&self.graph, |frame, _, cx| { frame.changes.graph += 1; cx.notify(); }),
+			cx.observe(&self.settings, |frame, _, cx| { frame.changes.settings += 1; cx.notify(); }),
 		]
 	}
 
@@ -443,6 +478,11 @@ impl Frame {
 		&self.deadline_detail
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn settings(&self) -> &Entity<SettingsPage> {
+		&self.settings
+	}
+
 	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
 	pub(crate) fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
 		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| !s.closed).map(|s| s.id.clone()));
@@ -499,6 +539,18 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn view_state(&self) -> &ViewState {
 		self.view_state.state()
+	}
+
+	/// Steps the saved text-size zoom factor up (`dir > 0`) or down (`dir < 0`).
+	pub(crate) fn step_text_size(&mut self, dir: i32, cx: &mut Context<Self>) {
+		let next = crate::view_state::step_text_size(self.view_state.state().text_size, dir);
+		self.set_text_size(next, cx);
+	}
+
+	/// Resets both the saved text-size zoom factor and any page magnifier back to 100%.
+	pub(crate) fn reset_text_size(&mut self, cx: &mut Context<Self>) {
+		self.set_text_size(crate::view_state::DEFAULT_TEXT_SIZE, cx);
+		self.reset_magnifier(cx);
 	}
 
 	/// Switches Activity's Follow on or off and saves it to the view-state file.
@@ -565,6 +617,10 @@ pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame,
 
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let teacher = self.feed.read(cx).data().teacher_name();
+		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
+			return div().size_full().track_focus(&self.focus).child(onboarding);
+		}
 		let frame = cx.entity();
 		let all_spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
 		let spaces: Vec<Space> = all_spaces.iter().filter(|space| !space.closed).cloned().collect();
@@ -579,36 +635,7 @@ impl Render for Frame {
 			self.field_waits = false;
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
-		let shown = self.place.shown().clone();
-		let teacher = self.feed.read(cx).data().teacher_name();
-		let lesson_modal = matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, &spaces, &teacher, window, cx)).flatten();
-		let files_modal = matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten();
-		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
-		let space_modal = self.space_dialog_drawn(&teacher, window, cx);
-		let mock_modal = matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, &teacher, window, cx)).flatten();
-		let deadlines_modal = if matches!(shown, Place::Space { page: SpacePage::Deadlines, .. }) {
-			let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
-			let rendered = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
-			if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
-				self.deadlines.update(cx, |p, _| p.dialog = None);
-			}
-			rendered
-		} else {
-			None
-		};
-		let deadline_detail_modal = if matches!(shown, Place::Deadline(_)) {
-			let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
-			let rendered = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
-			if dl_detail_dialog.is_none() && self.deadline_detail.read(cx).dialog.is_some() {
-				self.deadline_detail.update(cx, |p, _| p.dialog = None);
-			}
-			rendered
-		} else {
-			None
-		};
-		let graph_modal = matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
-			.then(|| graph_dialog(&self.graph, window, cx))
-			.flatten();
+		let page_modals = self.page_modals_drawn(&frame, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.teacher_doing(cx);
@@ -645,20 +672,20 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
 		};
-		let (notices, shortcuts, search, ask) = (self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
+		let (notices, shortcuts, about, search, ask) = (
+			self.notices_drawn(window, cx),
+			self.shortcuts_drawn(window, cx),
+			self.about_drawn(window, cx),
+			self.search_drawn(window, cx),
+			self.ask_drawn(window, cx),
+		);
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))
 			.children(notices)
 			.children(shortcuts)
+			.children(about)
 			.children(search)
 			.children(ask)
-			.children(space_modal)
-			.children(lesson_modal)
-			.children(files_modal)
-			.children(drawer_modal)
-			.children(mock_modal)
-			.children(deadlines_modal)
-			.children(deadline_detail_modal)
-			.children(graph_modal)
+			.children(page_modals)
 	}
 }

@@ -10,7 +10,7 @@ use gs_core::messages::attachments::ChatAttachment;
 use gs_json::Json;
 use gs_services::cheat_sheets::{AskInput, ask, cheat_sheet_file, cheat_sheet_view, remove_rule, render_sheet_page, retry, sheet_pdf_file, stop};
 use gs_services::jobs::asks::{AskedOn, answer_job_ask};
-use super::files_ops::{reveal_or_open_path, stop_text};
+use super::files_ops::stop_text;
 use gs_services::spaces::deadline_with_space;
 
 use crate::derive::cheat_sheet::{SheetPageSize, SheetRegion};
@@ -268,13 +268,12 @@ pub(crate) fn answer_sheet_approval(app: &Arc<gs_services::App>, deadline_id: &s
 /// Reveals version `n`'s PDF in the OS file browser via `sheet_pdf_file`.
 pub(crate) fn reveal_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<(), String> {
 	let path = sheet_pdf_file(app, space_id, deadline_id, n as f64).map_err(stop_text)?;
-	reveal_or_open_path(&path, true)
+	crate::os::open::show_in_folder(&path)
 }
 
-/// Opens version `n`'s PDF for printing via the system PDF viewer / print sheet.
-pub(crate) fn print_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<(), String> {
-	let path = sheet_pdf_file(app, space_id, deadline_id, n as f64).map_err(stop_text)?;
-	reveal_or_open_path(&path, false)
+/// Resolves version `n`'s PDF path on disk for printing.
+pub(crate) fn sheet_pdf_path(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<std::path::PathBuf, String> {
+	sheet_pdf_file(app, space_id, deadline_id, n as f64).map(std::path::PathBuf::from).map_err(stop_text)
 }
 
 /// Platform name shown on the top bar's Show-in-folder action.

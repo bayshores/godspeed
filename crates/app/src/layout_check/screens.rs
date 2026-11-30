@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_os_menus, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -82,20 +82,25 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("activity:all", screens_activity::activity_follow_and_popover_pass_layout_at_all_four_widths),
 	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
 	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
+	("calc:all", screens_calc::inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_widths),
 	("cheat-sheet:all", screens_cheat_sheet::cheat_sheet_studio_screens_and_interactions_pass_at_all_four_widths),
 	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
 	("diagrams:all", screens_diagrams::mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
+	("first-run:all", screens_first_run::first_run_onboarding_settings_and_banners_pass_at_all_four_widths),
 	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),
 	("home-live:all", screens_home_live::home_live_screens_pass_layout_at_all_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
 	("mock:all", screens_mock::mock_screens_and_live_flows_pass_at_all_four_widths),
+	("os-menus:all", screens_os_menus::os_menu_actions_route_places_zoom_and_about_dialog_cleanly),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("questions:all", screens_questions::question_screens_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
+	("settings:all", screens_settings::settings_general_appearance_and_whats_new_pass_at_all_four_widths),
+	("settings-agent:all", screens_settings_agent::settings_agent_screens_pass_at_all_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
 	("space_dialogs:all", screens_space_dialogs::space_dialogs_and_progress_completion_pass_at_all_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
@@ -129,7 +134,7 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 		Place::Home => (0, home_screens()),
 		Place::Study => (1, one("study", Place::Study)),
 		Place::Ask(_) => (2, one("ask", Place::Ask(None))),
-		Place::Settings => (3, one("settings", Place::Settings)),
+		Place::Settings => (3, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
 		Place::Space { page, .. } => match page {
 			SpacePage::Progress => (4, progress_screens()),
 			SpacePage::Files => (5, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),

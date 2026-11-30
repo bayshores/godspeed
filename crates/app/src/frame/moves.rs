@@ -164,6 +164,9 @@ impl Frame {
 			Place::CheatSheet(deadline_id) => {
 				self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
 			}
+			Place::Settings => {
+				self.settings.update(cx, crate::pages::settings::SettingsPage::open);
+			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();

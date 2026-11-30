@@ -28,9 +28,14 @@ mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod mock;
 mod mock_actions;
+pub(crate) mod onboarding;
 pub(crate) mod progress;
 pub(crate) mod progress_actions;
 mod progress_parts;
+pub(crate) mod settings;
+pub(crate) mod settings_plugins;
+pub(crate) mod settings_teacher;
+pub(crate) mod settings_teaching;
 pub(crate) mod space_dialog;
 pub(crate) mod study;
 

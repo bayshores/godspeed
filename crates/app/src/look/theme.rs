@@ -6,8 +6,8 @@ use gpui_kit::{App, transparent_black};
 
 use super::tokens::Tokens;
 
-pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
-	Theme::change(ThemeMode::Dark, None, cx);
+pub(super) fn apply(tokens: &Tokens, is_light: bool, cx: &mut App) {
+	Theme::change(if is_light { ThemeMode::Light } else { ThemeMode::Dark }, None, cx);
 	Theme::update(cx, |theme| {
 		theme.background = tokens.surface.page;
 		theme.foreground = tokens.text.one;

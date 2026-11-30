@@ -1,0 +1,228 @@
+//! Single persistent background worker thread running the bundled `@cortex-js/compute-engine`
+//! + `src/frontend/lib/calculate.ts` script inside QuickJS (`rquickjs`).
+//!
+//! Rebuild `calc_bundle.js.gz` from the repo root with:
+//! `esbuild --bundle --format=iife --global-name=GodspeedCalc --platform=neutral --main-fields=module,main --minify --loader=ts`
+//! wrapping `ComputeEngine` + `calculate`, piped through `gzip -9 -n`.
+
+use std::io::Read as _;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use flate2::read::GzDecoder;
+use gs_json::Json;
+use rquickjs::{Context, Function, Object, Runtime};
+
+use super::calc_parse::{CalcAnswer, Calculation};
+
+const BUNDLE_GZ: &[u8] = include_bytes!("calc_bundle.js.gz");
+/// Maximum memory allowed for the QuickJS calculator runtime (128 MiB).
+const MEMORY_LIMIT: usize = 128 * 1024 * 1024;
+/// Maximum JS call-stack size inside QuickJS (4 MiB; thread stack is 8 MiB).
+const MAX_STACK_SIZE: usize = 4 * 1024 * 1024;
+const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// First load parses the bundle and constructs `ComputeEngine`; each calculation caps at 2 s.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+const WORK_TIMEOUT: Duration = Duration::from_secs(2);
+
+struct Job {
+	version: u64,
+	latest: Arc<AtomicU64>,
+	payload: String,
+	reply: mpsc::Sender<Option<CalcAnswer>>,
+}
+
+struct WorkerHandle {
+	tx: mpsc::Sender<Job>,
+}
+
+static WORKER: OnceLock<Option<WorkerHandle>> = OnceLock::new();
+
+fn worker() -> Option<&'static WorkerHandle> {
+	WORKER
+		.get_or_init(|| {
+			let (tx, rx) = mpsc::channel::<Job>();
+			let built = thread::Builder::new()
+				.name("godspeed-calc".into())
+				.stack_size(WORKER_STACK_SIZE)
+				.spawn(move || worker_loop(rx));
+			match built {
+				Ok(_) => Some(WorkerHandle { tx }),
+				Err(err) => {
+					eprintln!("[calc] failed to start calculator worker thread: {err}");
+					None
+				}
+			}
+		})
+		.as_ref()
+}
+
+/// Evaluates `calc` on the background QuickJS worker. If `latest` advances past `version` before
+/// this job finishes, the superseded job is interrupted and returns `None` without affecting
+/// unrelated callers.
+pub(crate) fn calculate_versioned(calc: &Calculation, version: u64, latest: Arc<AtomicU64>) -> Option<CalcAnswer> {
+	let handle = worker()?;
+	let payload = gs_json::stringify(&calc.to_engine_json());
+	let (reply_tx, reply_rx) = mpsc::channel();
+	if handle.tx.send(Job { version, latest, payload, reply: reply_tx }).is_err() {
+		return None;
+	}
+	reply_rx.recv().ok().flatten()
+}
+
+struct ActiveJob {
+	version: u64,
+	latest: Arc<AtomicU64>,
+	deadline: Instant,
+}
+
+struct JsEngine {
+	_runtime: Runtime,
+	context: Context,
+	active: Arc<Mutex<Option<ActiveJob>>>,
+}
+
+impl JsEngine {
+	fn start() -> Result<Self, String> {
+		let mut script = String::new();
+		GzDecoder::new(BUNDLE_GZ)
+			.read_to_string(&mut script)
+			.map_err(|err| format!("decompress calc bundle: {err}"))?;
+
+		let runtime = Runtime::new().map_err(|err| format!("init quickjs runtime: {err}"))?;
+		runtime.set_memory_limit(MEMORY_LIMIT);
+		runtime.set_max_stack_size(MAX_STACK_SIZE);
+
+		let load_deadline = Instant::now() + LOAD_TIMEOUT;
+		let active: Arc<Mutex<Option<ActiveJob>>> = Arc::new(Mutex::new(Some(ActiveJob {
+			version: 0,
+			latest: Arc::new(AtomicU64::new(0)),
+			deadline: load_deadline,
+		})));
+		let check = Arc::clone(&active);
+		runtime.set_interrupt_handler(Some(Box::new(move || {
+			check.lock().ok().and_then(|g| {
+				let job = g.as_ref()?;
+				Some(job.latest.load(Ordering::Acquire) > job.version || Instant::now() >= job.deadline)
+			}).unwrap_or(false)
+		})));
+
+		let context = Context::full(&runtime).map_err(|err| format!("init quickjs context: {err}"))?;
+		let load_res = context.with(|ctx| ctx.eval::<(), _>(script.into_bytes()).map_err(|err| format!("load calc bundle: {err}")));
+		if let Ok(mut guard) = active.lock() {
+			*guard = None;
+		}
+		load_res?;
+		Ok(Self { _runtime: runtime, context, active })
+	}
+
+	fn eval(&self, version: u64, latest: Arc<AtomicU64>, payload: &str) -> Result<Option<CalcAnswer>, String> {
+		if let Ok(mut guard) = self.active.lock() {
+			*guard = Some(ActiveJob { version, latest, deadline: Instant::now() + WORK_TIMEOUT });
+		}
+		let out = self.context.with(|ctx| {
+			let calc_ns: Object = ctx.globals().get("GodspeedCalc").map_err(|err| format!("missing GodspeedCalc: {err}"))?;
+			let run: Function = calc_ns.get("runCalc").map_err(|err| format!("missing runCalc: {err}"))?;
+			let raw: String = run.call((payload,)).map_err(|err| format!("runCalc failed: {err}"))?;
+			Ok::<String, String>(raw)
+		});
+		if let Ok(mut guard) = self.active.lock() {
+			*guard = None;
+		}
+		let raw = out?;
+		Ok(parse_answer_json(&raw))
+	}
+}
+
+fn parse_answer_json(raw: &str) -> Option<CalcAnswer> {
+	let value: Json = gs_json::parse(raw).ok()?;
+	if value.is_null() {
+		return None;
+	}
+	let latex = value["latex"].as_str()?.to_owned();
+	let plain = value["plain"].as_str().map(str::to_owned);
+	Some(CalcAnswer { latex, plain })
+}
+
+fn worker_loop(rx: mpsc::Receiver<Job>) {
+	let mut engine: Option<JsEngine> = None;
+	while let Ok(job) = rx.recv() {
+		if job.latest.load(Ordering::Acquire) > job.version {
+			let _ = job.reply.send(None);
+			continue;
+		}
+		if engine.is_none() {
+			match JsEngine::start() {
+				Ok(started) => engine = Some(started),
+				Err(err) => {
+					eprintln!("[calc] {err}");
+					let _ = job.reply.send(None);
+					continue;
+				}
+			}
+		}
+		let answer = if let Some(js) = &engine {
+			match js.eval(job.version, Arc::clone(&job.latest), &job.payload) {
+				Ok(ans) => ans,
+				Err(err) => {
+					// Superseded or timed-out evaluations reset the engine cleanly for the next job.
+					if job.latest.load(Ordering::Acquire) <= job.version {
+						eprintln!("[calc] {err}");
+					}
+					engine = None;
+					None
+				}
+			}
+		} else {
+			None
+		};
+		let _ = job.reply.send(answer);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::writing::calc_parse::find_calculation;
+
+	fn eval_one(calc: &Calculation) -> Option<CalcAnswer> {
+		let latest = Arc::new(AtomicU64::new(1));
+		calculate_versioned(calc, 1, latest)
+	}
+
+	fn answer_latex(text: &str) -> Option<String> {
+		let calc = find_calculation(text, text.len()).expect("expected calculation");
+		eval_one(&calc).map(|a| a.latex)
+	}
+
+	#[test]
+	fn matches_compute_engine_golden_suite() {
+		let simple = find_calculation("2+3 =", 5).unwrap();
+		assert_eq!(eval_one(&simple), Some(CalcAnswer { latex: "5".into(), plain: Some("5".into()) }));
+		assert_eq!(answer_latex("5! =").as_deref(), Some("120"));
+		assert_eq!(answer_latex("2^10 =").as_deref(), Some("1024"));
+		assert_eq!(answer_latex("abs(-4) =").as_deref(), Some("4"));
+		assert_eq!(answer_latex("0.1+0.2 =").as_deref(), Some("0.3"));
+
+		assert_eq!(answer_latex("1/3 + 1/6 =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
+		assert_eq!(answer_latex("sqrt(2) =").as_deref(), Some("\\sqrt{2}\\approx 1.414213562"));
+		assert_eq!(answer_latex("sin(30°) =").as_deref(), Some("\\frac{1}{2}\\approx 0.5"));
+		assert_eq!(answer_latex("2^100 =").as_deref(), Some("\\approx 1.2676506\\times10^{30}"));
+		assert_eq!(answer_latex("sqrt(-1) =").as_deref(), Some("i"));
+
+		assert_eq!(answer_latex("x = 3\nx^2 + 2x =").as_deref(), Some("15"));
+		assert_eq!(answer_latex("(x+1)^2 =").as_deref(), Some("x^2+2x+1"));
+		assert_eq!(answer_latex("d/dx x^3 =").as_deref(), Some("3x^2"));
+		assert_eq!(answer_latex("int x^2 dx =").as_deref(), Some("\\frac{x^3}{3}+C"));
+		assert_eq!(answer_latex("int_0^1 x^2 dx =").as_deref(), Some("\\frac{1}{3}\\approx 0.3333333333"));
+
+		assert_eq!(answer_latex("solve 2x + 3 = 11").as_deref(), Some("x=4"));
+		assert_eq!(answer_latex("solve x^2 = 4").as_deref(), Some("x=2\\text{ or }x=-2"));
+
+		assert_eq!(answer_latex("12 ="), None);
+		assert_eq!(answer_latex("1+2x ="), None);
+		assert_eq!(answer_latex("1/0 ="), None);
+	}
+}

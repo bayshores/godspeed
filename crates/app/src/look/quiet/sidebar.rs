@@ -35,8 +35,8 @@ const MENU: [(&str, IconName, Option<&str>, bool); 5] = [
 	("Settings", IconName::Settings, Some("open-settings"), true),
 	("Search lessons", IconName::Search, Some("sessions-search"), true),
 	("Keyboard shortcuts", IconName::Keyboard, Some("shortcuts"), true),
-	("Release notes", IconName::FileText, None, false),
-	("Report a bug", IconName::Bug, None, false),
+	("Release notes", IconName::FileText, None, true),
+	("Report a bug", IconName::Bug, None, true),
 ];
 /// The rows under the sliding fill before the spaces: Home, Study, Ask and the room between.
 const ROWS_BEFORE_SPACES: usize = 4;
@@ -62,7 +62,7 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 	});
 	let search = keys::icon("nav", "search", IconName::Search, "Search lessons", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.show_search(window, cx)));
 	let actions = h_flex().gap(px(2.)).children(noise).child(search);
-	let app_row = h_flex().h(px(36.)).flex_none().justify_between().child(app_menu(window, cx)).child(actions);
+	let app_row = h_flex().h(px(36.)).flex_none().justify_between().child(app_menu(&parts.frame, window, cx)).child(actions);
 	let rows = rows(parts, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()
@@ -265,7 +265,7 @@ fn teacher_row(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElem
 
 /// "godspeed" with its chevron, which opens the app menu. Each row carries its icon, words, and
 /// shortcut hint from the app's one list.
-fn app_menu(window: &mut Window, cx: &mut App) -> AnyElement {
+fn app_menu(frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl("nav", "app"), KeyKind::Nav)
 		.h(tokens.size.bar_key)
@@ -278,6 +278,7 @@ fn app_menu(window: &mut Window, cx: &mut App) -> AnyElement {
 		.map(|(name, icon, id, built)| {
 			let thing = name.to_lowercase().replace(' ', "-");
 			let fired = id.and_then(keymap::action).and_then(|action| action.fired());
+			let frame = frame.clone();
 			MenuItem {
 				id: thing.into(),
 				lead: MenuLead::Icon(icon),
@@ -288,6 +289,10 @@ fn app_menu(window: &mut Window, cx: &mut App) -> AnyElement {
 				on_pick: Rc::new(move |window, cx| {
 					if let Some(action) = &fired {
 						window.dispatch_action(action.boxed_clone(), cx);
+					} else if name == "Release notes" {
+						frame.update(cx, |frame, cx| frame.show_whats_new(None, window, cx));
+					} else if name == "Report a bug" {
+						cx.open_url("https://github.com/bayshores/godspeed/issues/new");
 					}
 				}),
 			}

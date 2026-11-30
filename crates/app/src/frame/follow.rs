@@ -62,9 +62,13 @@ impl Frame {
 
 	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {
 		self.shortcuts.is_some()
+			|| self.about.is_some()
 			|| self.search.is_some()
 			|| self.ask.is_some()
 			|| self.space_dialog.is_some()
+			|| self.whats_new.is_some()
+			|| self.first_run.onboarding.is_some()
+			|| self.first_run.restart_ask.is_some()
 			|| self.study.read(cx).is_picker_open()
 			|| self.lesson.read(cx).panels.dialog.is_some()
 			|| self.files.read(cx).browse.confirm.is_some()

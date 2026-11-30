@@ -23,6 +23,7 @@ mod progress_dialogs;
 mod progress_lessons;
 mod progress_now;
 mod progress_side;
+mod settings;
 mod sidebar;
 mod study;
 mod tokens;
@@ -45,6 +46,7 @@ pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;
 pub(crate) use self::mock::mock;
 pub(crate) use self::progress::progress;
+pub(crate) use self::settings::{SettingsModel, settings};
 pub(crate) use self::study::study;
 pub(crate) use self::tokens::{moves, tokens};
 

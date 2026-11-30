@@ -1,0 +1,12 @@
+//! Native OS integrations for `godspeed-app` (menus, safe openers, bug report URL, single
+//! instance handoff, focus-aware notifications, native printing, and in-process `ShellLink`).
+
+pub(crate) mod bug_report;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac;
+pub(crate) mod menus;
+pub(crate) mod notify;
+pub(crate) mod open;
+pub(crate) mod print;
+pub(crate) mod shell_bridge;
+pub(crate) mod single_instance;

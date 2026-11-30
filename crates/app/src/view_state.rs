@@ -271,6 +271,18 @@ impl ViewStateStore {
 		self.save();
 	}
 
+	/// Updates the saved text-size zoom factor (snapped to `TEXT_SIZES`) and writes immediately.
+	pub(crate) fn set_text_size(&mut self, value: f32) -> f32 {
+		let snapped = snap_text_size(value);
+		if (self.state.text_size - snapped).abs() < 0.001 {
+			return snapped;
+		}
+		self.state.text_size = snapped;
+		self.dirty = true;
+		self.save();
+		snapped
+	}
+
 	/// Updates one fold key and writes the file immediately.
 	pub(crate) fn set_fold(&mut self, key: String, open: bool) {
 		if self.state.folds.get(&key) == Some(&open) {
@@ -328,7 +340,6 @@ pub(crate) fn snap_text_size(value: f32) -> f32 {
 }
 
 /// Moves one rung up (`dir > 0`) or down (`dir < 0`) along `TEXT_SIZES`, stopping at the ends.
-#[cfg_attr(not(test), expect(dead_code, reason = "text-size controls and keys call this when wired"))]
 pub(crate) fn step_text_size(from: f32, dir: i32) -> f32 {
 	let at = text_size_index(snap_text_size(from));
 	let next = match dir.cmp(&0) {

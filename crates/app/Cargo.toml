@@ -15,30 +15,53 @@ gs-json.workspace = true
 gs-base.workspace = true
 gs-core.workspace = true
 gs-services.workspace = true
+gs-shell-rpc.workspace = true
 # The grammars give fenced code its colors in the teacher's text.
 gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
+# Unpacks signed update archives and decompresses the bundled compute-engine script.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+futures-util.workspace = true
 # Decodes the lesson's printed page, to draw it in the look's ink.
 image.workspace = true
-# Draws the teacher's SVG figures in the look's colors.
-resvg.workspace = true
 # Matches the version gpui-kit's date and time controls expose in their public API.
 jiff = "1"
+# Runs the bundled @cortex-js/compute-engine calculator on a background worker thread.
+rquickjs = "0.15.0"
 # Exact CommonMark+math parser GPUI Kit uses, for protecting literal code spans in display recovery.
 markdown.workspace = true
 # Headless pure-Rust Mermaid -> SVG renderer (MIT/Apache-2.0; omits ELK/EPL-2.0).
 merman = { version = "0.11.0", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
+# Verifies minisign signatures on downloaded update archives.
+minisign-verify = "0.3.0"
+os_info.workspace = true
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-types.workspace = true
+reqwest.workspace = true
+# Draws the teacher's SVG figures in the look's colors.
+resvg.workspace = true
 rodio.workspace = true
+tar = "0.4.46"
 tokio.workspace = true
 ttf-parser.workspace = true
 wry.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["user"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSButton", "NSCell", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { workspace = true, features = ["NSData", "NSError", "NSGeometry", "NSObjCRuntime", "NSString", "NSURL", "block2"] }
+objc2-pdf-kit = { workspace = true, features = ["PDFDocument", "PDFPage", "objc2-app-kit"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
+raw-window-handle = "0.6.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
@@ -47,6 +70,7 @@ gs-services = { workspace = true, features = ["stand-in"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { workspace = true, features = ["font-kit"] }
+objc2-app-kit = { workspace = true, features = ["NSPDFInfo"] }
 
 [lints]
 workspace = true
