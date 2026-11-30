@@ -366,8 +366,8 @@ impl Frame {
 	/// Builds the compact bottom-left sidebar teacher popover model.
 	pub(super) fn teacher_popover_model(&self, teacher: SharedString, cx: &Context<Self>) -> TeacherPopoverModel {
 		let snap = &self.activity_live.snapshot;
-		let waits_at = if let Some(_id) = snap.waiting_talks.first() {
-			Some(Place::Ask)
+		let waits_at = if let Some(id) = snap.waiting_talks.first() {
+			Some(Place::Ask(Some(id.clone())))
 		} else {
 			snap.waiting_lessons.first().map(|id| Place::SavedLesson(id.clone()))
 		};

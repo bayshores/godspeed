@@ -1,24 +1,31 @@
 //! Corner upkeep cards (`GapCard` and `OverdueCard`) and live `ask_teacher`: owns the per-window
 //! dismissed-gap set, multi-overdue tick selection, single-send save guards, and error lines.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::{AnyElement, Context, SharedString, Task, Window, px};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_services::outcome::Stop;
 use gs_services::spaces::deadline_requests::not_yet;
 use gs_services::spaces::gaps::answer_gap as save_answer_gap;
+use gs_services::spaces::space_checks::undo_check;
 use gs_services::talk::create_talk_chat;
 use gs_services::turns::chat_handler::handle_chat_input;
 
 use super::Frame;
 use crate::bridge;
 use crate::derive::gap_card::{corner_cards_held, gap_to_show, overdue_to_ask, update_line};
+use crate::derive::space_dialog::{SpaceCheckCard, add_check, change_is_progress, undone_words};
 use crate::kit::home_gap::{GapCardModel, gap_card};
 use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::popup::OnAction;
-use crate::pages::Place;
+use crate::kit::space_check::{SpaceCheckMode, SpaceCheckView, space_check_card};
+use crate::pages::{Place, SpacePage};
+
+const CHECK_UNDONE_LEAVE: Duration = Duration::from_secs(3);
 
 /// Window-scoped state for the persistent corner cards above `NoticeStack`.
 pub(super) struct CornerState {
@@ -31,11 +38,14 @@ pub(super) struct CornerState {
 	pub(super) overdue_ticked: HashSet<SharedString>,
 	pub(super) overdue_busy: bool,
 	pub(super) overdue_error: Option<SharedString>,
+	/// Active background space upkeep check cards (`EventKind::SpaceChecked`), keyed by space id.
+	pub(super) space_checks: Vec<(SpaceCheckCard, SpaceCheckMode)>,
 	/// Monotonic change count so cached Home models rebuild when overdue state changes.
 	pub(super) version: u64,
 	_gap_save: Task<()>,
 	_overdue_save: Task<()>,
 	_ask: Task<()>,
+	_check_undo: HashMap<SharedString, Task<()>>,
 }
 
 impl Default for CornerState {
@@ -47,10 +57,12 @@ impl Default for CornerState {
 			overdue_ticked: HashSet::new(),
 			overdue_busy: false,
 			overdue_error: None,
+			space_checks: Vec::new(),
 			version: 0,
 			_gap_save: Task::ready(()),
 			_overdue_save: Task::ready(()),
 			_ask: Task::ready(()),
+			_check_undo: HashMap::new(),
 		}
 	}
 }
@@ -257,15 +269,109 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Builds at most one persistent corner upkeep card (`GapCard`, or `OverdueCard` on non-Home
-	/// pages when no gap waits) stacked directly above `NoticeStack`. Showing one quiet card at a
-	/// time keeps the bottom of the page clear; answering it surfaces the next one immediately.
+	/// Records an upkeep check card (`EventKind::SpaceChecked`), replacing any earlier card for
+	/// the same space.
+	pub(crate) fn push_space_check(&mut self, check: SpaceCheckCard, cx: &mut Context<Self>) {
+		let mut cards: Vec<SpaceCheckCard> = self.corner.space_checks.iter().map(|(c, _)| c.clone()).collect();
+		let prev_modes: HashMap<SharedString, SpaceCheckMode> = self.corner.space_checks.drain(..).map(|(c, m)| (c.run, m)).collect();
+		add_check(&mut cards, check.clone());
+		self.corner.space_checks = cards
+			.into_iter()
+			.map(|c| {
+				let mode = if c.run == check.run { SpaceCheckMode::Ready } else { prev_modes.get(&c.run).cloned().unwrap_or(SpaceCheckMode::Ready) };
+				(c, mode)
+			})
+			.collect();
+		cx.notify();
+	}
+
+	/// Removes one SpaceCheck card permanently from the corner stack.
+	pub(crate) fn dismiss_space_check(&mut self, run: &SharedString, cx: &mut Context<Self>) {
+		self.corner.space_checks.retain(|(c, _)| &c.run != run);
+		self.corner._check_undo.remove(run);
+		cx.notify();
+	}
+
+	/// Undoes a SpaceCheck run via `gs_services::spaces::space_checks::undo_check`.
+	pub(crate) fn undo_space_check(&mut self, space_id: SharedString, run: SharedString, cx: &mut Context<Self>) {
+		let Some((_, mode)) = self.corner.space_checks.iter_mut().find(|(c, _)| c.run == run) else { return };
+		if matches!(mode, SpaceCheckMode::Busy | SpaceCheckMode::Undone { .. }) {
+			return;
+		}
+		*mode = SpaceCheckMode::Busy;
+		let Some(app) = self.app.clone() else {
+			*mode = SpaceCheckMode::Undone { title: "Undone".into(), left: None };
+			cx.notify();
+			return;
+		};
+		let (sp, run_str, run_key) = (space_id.to_string(), run.to_string(), run.clone());
+		let task = bridge::read(
+			cx,
+			"undo-space-check",
+			move || match undo_check(&app, &sp, &run_str) {
+				Ok(answer) => Ok(answer),
+				Err(Stop::Refuse(_, msg) | Stop::Throw(msg)) => Err(msg),
+			},
+			move |frame, result, cx| {
+				frame.corner._check_undo.remove(&run_key);
+				let Some((_, mode)) = frame.corner.space_checks.iter_mut().find(|(c, _)| c.run == run_key) else { return };
+				match result.and_then(|r| r) {
+					Ok(answer) => {
+						let (title, left) = undone_words(&answer);
+						*mode = SpaceCheckMode::Undone { title, left };
+						let dismiss_run = run_key.clone();
+						let timer = cx.spawn(async move |frame, cx| {
+							cx.background_executor().timer(CHECK_UNDONE_LEAVE).await;
+							frame.update(cx, |frame, cx| frame.dismiss_space_check(&dismiss_run, cx)).unwrap_or_default();
+						});
+						frame.corner._check_undo.insert(run_key, timer);
+					}
+					Err(why) => {
+						eprintln!("[space-check] couldn't undo {run_key}: {why}");
+						*mode = SpaceCheckMode::Error(SharedString::from(why));
+					}
+				}
+				cx.notify();
+			},
+		);
+		self.corner._check_undo.insert(run, task);
+		cx.notify();
+	}
+
+	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, `GapCard`, or `OverdueCard`
+	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
-		if corner_cards_held(place) {
+		let graph_bar = matches!(place, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && !self.graph.read(cx).chain_selection.is_empty();
+		if corner_cards_held(place) || (matches!(place, Place::Space { page: SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) || graph_bar {
 			return Vec::new();
 		}
 		let data = self.feed.read(cx).data();
+		if let Some((check, mode)) = self.corner.space_checks.first() {
+			let space_name = data
+				.spaces
+				.ready()
+				.and_then(|spaces| spaces.iter().find(|s| s.id == check.space_id))
+				.map_or_else(|| SharedString::from("a space"), |s| s.name.clone());
+			let (open_frame, open_space, to_progress) = (cx.entity(), check.space_id.clone(), change_is_progress(&check.lines));
+			let (undo_frame, undo_space, undo_run) = (cx.entity(), check.space_id.clone(), check.run.clone());
+			let (close_frame, close_run) = (cx.entity(), check.run.clone());
+			return vec![space_check_card(
+				SpaceCheckView {
+					check: check.clone(),
+					teacher: data.teacher_name(),
+					space_name,
+					mode: mode.clone(),
+					on_open: Rc::new(move |_, cx| {
+						let page = if to_progress { SpacePage::Progress } else { SpacePage::Deadlines };
+						open_frame.update(cx, |frame, cx| frame.go(Place::Space { id: open_space.clone(), page }, cx));
+					}),
+					on_undo: Rc::new(move |_, cx| undo_frame.update(cx, |frame, cx| frame.undo_space_check(undo_space.clone(), undo_run.clone(), cx))),
+					on_close: Rc::new(move |_, cx| close_frame.update(cx, |frame, cx| frame.dismiss_space_check(&close_run, cx))),
+				},
+				cx,
+			)];
+		}
 		let (Some(spaces), Some(deadlines)) = (data.spaces.ready(), data.deadlines.ready()) else {
 			return Vec::new();
 		};

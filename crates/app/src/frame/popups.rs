@@ -13,7 +13,9 @@ use crate::kit::dialog::{self, AskFirst, Open};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::popup::OnAction;
 use crate::kit::search::{self, OnMove, OnPick, OnRetry, SearchView};
-use crate::pages::Place;
+use crate::kit::space_dialogs;
+use crate::pages::space_dialog::{SpaceDialogMode, SpaceDialogState};
+use crate::pages::{Place, SpacePage};
 
 /// The Search lessons palette while open or leaving.
 pub(super) struct SearchModal {
@@ -224,20 +226,80 @@ impl Frame {
 		}
 	}
 
-	pub(super) fn reopen_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
+	pub(crate) fn reopen_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
+		self.run_reopen_space(space_id, false, cx);
+	}
+
+	/// Reopens a closed space from the sidebar "+ Add a space" menu and navigates straight to it.
+	pub(crate) fn reopen_and_open_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
+		self.run_reopen_space(space_id, true, cx);
+	}
+
+	fn run_reopen_space(&mut self, space_id: SharedString, navigate: bool, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else {
+			if navigate {
+				self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+			}
+			return;
+		};
 		let id_str = space_id.to_string();
 		self._reopen = bridge::read(
 			cx,
 			"reopen space",
 			move || gs_services::spaces::update_space(&app, &id_str, &gs_json::json!({ "closed": false })).map(|_| ()).map_err(|failure| failure.error),
-			move |frame, result, cx| {
-				if let Err(err) = result.and_then(|saved| saved) {
+			move |frame, result, cx| match result.and_then(|saved| saved) {
+				Ok(()) => {
+					if navigate {
+						frame.open_when_space_ready(space_id, cx);
+					}
+				}
+				Err(err) => {
 					eprintln!("[space] couldn't reopen {space_id}: {err}");
 					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reopen that space. Try again.".into(), error: true, undo: None }, cx);
 				}
 			},
 		);
+	}
+
+	/// Opens the "Add a space" dialog from the sidebar "+ Add a space" control.
+	pub(crate) fn open_add_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.open_space_dialog(SpaceDialogMode::Create, window, cx);
+	}
+
+	/// Opens the "Edit space" dialog from a space header's pencil button.
+	pub(crate) fn open_edit_space(&mut self, space_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		self.open_space_dialog(SpaceDialogMode::Edit { space_id }, window, cx);
+	}
+
+	fn open_space_dialog(&mut self, mode: SpaceDialogMode, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+		let open = Open::new(back_to, window, cx);
+		let this = cx.weak_entity();
+		let app = self.app.clone();
+		let fallback = match &mode {
+			SpaceDialogMode::Edit { space_id } => self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| &s.id == space_id).cloned()),
+			SpaceDialogMode::Create => None,
+		};
+		let entity = cx.new(|cx| SpaceDialogState::new(this, app, mode, fallback, open, window, cx));
+		let sub = cx.observe(&entity, |_, _, cx| cx.notify());
+		self.space_dialog = Some(entity);
+		self._space_dialog_sub = Some(sub);
+		cx.notify();
+	}
+
+	/// Renders the open Add space / Edit space dialog, dropping it once its leave finishes.
+	pub(super) fn space_dialog_drawn(&mut self, teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.space_dialog.as_ref().is_some_and(|d| d.read(cx).open.gone(window, cx)) {
+			self.space_dialog = None;
+			self._space_dialog_sub = None;
+		}
+		let dialog = self.space_dialog.as_ref()?;
+		Some(space_dialogs::draw(dialog, teacher, window, cx))
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn space_dialog(&self) -> Option<&Entity<SpaceDialogState>> {
+		self.space_dialog.as_ref()
 	}
 
 	fn close_ask(&mut self, cx: &mut Context<Self>) {

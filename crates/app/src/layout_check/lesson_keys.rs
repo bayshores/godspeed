@@ -6,7 +6,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, P
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson_fixture::{self, CHAT_ID, CHOICE_RIGHT, SPACE};
+use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::{open, settle, views};
@@ -133,7 +133,7 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 #[test]
 fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights_the_plan() {
 	let mut lesson = Opened::at(WIDE);
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let wrong = (choice_right() + 2) % 4;
 	lesson.press(&format!("choice-{wrong}"));
 	lesson.press("sure-3");
 	let picked = lesson.read(|page| match &page.waits {
@@ -177,7 +177,7 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 #[test]
 fn words_sent_while_the_teacher_works_steer_it_and_stop_takes_the_answer_back() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press(&format!("choice-{CHOICE_RIGHT}"));
+	lesson.press(&format!("choice-{}", choice_right()));
 	lesson.press("submit");
 	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Use the table");
 	lesson.press("send");

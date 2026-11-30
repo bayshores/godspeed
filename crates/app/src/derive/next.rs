@@ -174,7 +174,7 @@ mod tests {
 	}
 
 	fn item(id: &str, status: TopicStatus, rate: Option<f64>) -> WorkItem {
-		WorkItem { topic_id: id.into(), name: id.into(), status, rate }
+		WorkItem { topic_id: id.into(), name: id.into(), status, rate, right: 0, hinted: 0, answered: 0 }
 	}
 
 	fn space(lessons: Vec<LessonRow>, work_on_next: Vec<WorkItem>) -> SpaceProgress {

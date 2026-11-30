@@ -1,7 +1,16 @@
 //! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
 //! tone, no lines anywhere.
 
+mod ask;
+mod ask_chats;
+mod ask_ideas;
+mod ask_setup;
+mod cheat_sheet;
+mod deadline_detail;
+mod deadlines;
+mod files;
 mod frame;
+mod graph;
 mod home;
 mod home_box;
 mod home_sparse;
@@ -9,10 +18,13 @@ mod lesson;
 mod lesson_head;
 mod mock;
 mod progress;
+mod progress_continue;
+mod progress_dialogs;
 mod progress_lessons;
 mod progress_now;
 mod progress_side;
 mod sidebar;
+mod study;
 mod tokens;
 
 use gpui_kit::prelude::*;
@@ -22,11 +34,18 @@ use crate::look::ActiveLook as _;
 
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
+pub(crate) use self::ask::ask;
+pub(crate) use self::cheat_sheet::cheat_sheet;
+pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
+pub(crate) use self::deadlines::{DeadlinesModel, deadlines};
+pub(crate) use self::files::{FilesModel, files};
 pub(crate) use self::frame::frame;
+pub(crate) use self::graph::graph;
 pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;
 pub(crate) use self::mock::mock;
 pub(crate) use self::progress::progress;
+pub(crate) use self::study::study;
 pub(crate) use self::tokens::{moves, tokens};
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its

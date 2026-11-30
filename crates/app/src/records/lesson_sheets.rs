@@ -246,8 +246,21 @@ pub(crate) async fn fetch_problem_piece_png(app: &Arc<gs_services::App>, piece: 
 
 /// Reads end-of-lesson vault notes and destination status for `chat_id`.
 pub(crate) fn read_end_notes(app: &gs_services::App, chat_id: &str) -> Option<EndNotesData> {
-	let raw = lesson_vault_notes(app, chat_id).ok().flatten()?;
-	let obsidian = vault_status(app).ok().is_some_and(|s| s["obsidian"].truthy());
+	let raw = match lesson_vault_notes(app, chat_id) {
+		Ok(Some(raw)) => raw,
+		Ok(None) => return None,
+		Err(err) => {
+			eprintln!("[lesson-sheets] could not read vault notes for {chat_id}: {err}");
+			return None;
+		}
+	};
+	let obsidian = match vault_status(app) {
+		Ok(status) => status["obsidian"].truthy(),
+		Err(err) => {
+			eprintln!("[lesson-sheets] could not read vault status: {err}");
+			false
+		}
+	};
 	let data = parse_end_notes(&raw, obsidian);
 	(!data.pages.is_empty()).then_some(data)
 }

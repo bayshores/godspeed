@@ -16,6 +16,8 @@ pub(crate) struct SpaceProgress {
 	pub(crate) files: usize,
 	/// The path's next topic, when the space is on a path.
 	pub(crate) next_up: Option<SharedString>,
+	/// Earliest study file not yet studied (from `payload["nextUp"]`), for Study's "Next up".
+	pub(crate) next_up_file: Option<NextUpFile>,
 	/// Newest first.
 	pub(crate) lessons: Vec<LessonRow>,
 	/// The topics the space's Study page offers to work on next, over the whole space.
@@ -29,6 +31,24 @@ pub(crate) struct SpaceProgress {
 	pub(crate) description: Option<SharedString>,
 	pub(crate) note: Option<Note>,
 	pub(crate) notes: Vec<NotePage>,
+}
+
+/// Earliest unstudied study file in the space (`payload["nextUp"]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NextUpFile {
+	pub(crate) file_id: SharedString,
+	pub(crate) display_name: SharedString,
+	pub(crate) facts: u32,
+}
+
+impl NextUpFile {
+	fn from_payload(raw: &Json) -> Option<Self> {
+		let obj = raw.as_obj()?;
+		let file_id = obj.get("fileId")?.as_str().filter(|s| !s.is_empty())?;
+		let display_name = obj.get("displayName").and_then(Json::as_str).filter(|s| !s.is_empty()).unwrap_or(file_id);
+		let facts = obj.get("facts").and_then(Json::as_f64).map_or(0, |n| n.max(0.) as u32);
+		Some(Self { file_id: SharedString::from(file_id.to_owned()), display_name: SharedString::from(display_name.to_owned()), facts })
+	}
 }
 
 /// How many of a space's topics are in each status.
@@ -81,6 +101,9 @@ pub(crate) struct WorkItem {
 	pub(crate) status: TopicStatus,
 	/// Its right rate, 0 to 1; none before its first answer.
 	pub(crate) rate: Option<f64>,
+	pub(crate) right: u32,
+	pub(crate) hinted: u32,
+	pub(crate) answered: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,15 +142,25 @@ impl DeadlineProgress {
 	}
 }
 
-/// Each "Work on next" item, with its rate from the space's `topics`.
+/// Each "Work on next" item, with its rate and counts from the space's `topics`.
 fn work_items(items: &Json, topics: &Json) -> Vec<WorkItem> {
-	let rate_of = |id: &str| topics.items().iter().find(|topic| topic["id"].as_str() == Some(id)).and_then(|topic| topic["rate"].as_f64());
+	let topic_of = |id: &str| topics.items().iter().find(|topic| topic["id"].as_str() == Some(id));
+	let count = |topic: Option<&Json>, key: &str| topic.and_then(|t| t[key].as_f64()).map_or(0, |n| n.max(0.) as u32);
 	items
 		.items()
 		.iter()
 		.map(|item| {
 			let id = item["topicId"].str_or_empty();
-			WorkItem { topic_id: id.to_owned().into(), name: item["name"].str_or_empty().to_owned().into(), status: item["status"].as_str().and_then(TopicStatus::parse).unwrap_or(TopicStatus::Untested), rate: rate_of(id) }
+			let found = topic_of(id);
+			WorkItem {
+				topic_id: id.to_owned().into(),
+				name: item["name"].str_or_empty().to_owned().into(),
+				status: item["status"].as_str().and_then(TopicStatus::parse).unwrap_or(TopicStatus::Untested),
+				rate: found.and_then(|t| t["rate"].as_f64()),
+				right: count(found, "right"),
+				hinted: count(found, "hinted"),
+				answered: count(found, "answered"),
+			}
 		})
 		.collect()
 }
@@ -139,12 +172,14 @@ impl SpaceProgress {
 		let path = &payload["path"];
 		let next_id = path["nextId"].as_str();
 		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| text(&topic["name"]));
+		let next_up_file = NextUpFile::from_payload(&payload["nextUp"]);
 		let topics = &payload["topics"];
 		SpaceProgress {
 			deadlines: payload["deadlines"].items().iter().map(|deadline| DeadlineProgress::from_payload(deadline, topics)).collect(),
 			counts: StatusCounts { strong: count("strong"), shaky: count("shaky"), weak: count("weak"), untested: count("untested") },
 			files: payload["files"].items().len(),
 			next_up,
+			next_up_file,
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
 			work_on_next: work_items(&payload["overall"]["workOnNext"], topics),
 			path: Path::of(path),
@@ -239,7 +274,7 @@ mod tests {
 		assert_eq!((first.continue_study, first.continue_next.as_deref(), first.days_until, first.has_files, first.ready), (Some(time::parse_date("2026-11-26T12:00:00.000Z")), Some("Bayes"), 3, true, Some(0.4)));
 		assert_eq!((first.topics.len(), second.continue_study, second.continue_in.as_deref(), second.study_ended_today), (1, Some(None), Some("Trees"), true));
 		assert_eq!(second.problems, Some(Count { done: 2, total: 7 }));
-		assert_eq!(progress.work_on_next, vec![WorkItem { topic_id: "t1".into(), name: "Sets".into(), status: TopicStatus::Weak, rate: Some(0.25) }]);
+		assert_eq!(progress.work_on_next, vec![WorkItem { topic_id: "t1".into(), name: "Sets".into(), status: TopicStatus::Weak, rate: Some(0.25), right: 0, hinted: 0, answered: 0 }]);
 		let lesson = &progress.lessons[0];
 		assert_eq!((lesson.unfinished, lesson.step, lesson.answers.len(), lesson.deadline_id.as_deref()), (true, Some(Count { done: 2, total: 5 }), 1, Some("dl_1")));
 	}

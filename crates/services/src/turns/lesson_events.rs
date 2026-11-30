@@ -5,11 +5,13 @@
 
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
+use gs_core::messages::input_events::{DismissInput, dismiss_appends};
 use gs_core::messages::lesson_markers::{new_keep_going_marker, new_kept_drop_marker};
 use gs_core::study::kept::{KeptPart, has_kept_part};
 use gs_core::study::topic_end::{has_opener, has_stop};
 use gs_json::json;
 
+use super::dismissal_park::park_dismissal;
 use super::turn_liveness::is_turn_running;
 use crate::App;
 
@@ -69,6 +71,39 @@ pub fn drop_kept_part(app: &App, chat_id: &str, of: &str, part: KeptPart, back: 
 	}
 	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(KeptDrop::Done)
+}
+
+/// How discarding an open problem landed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DismissOutcome {
+	Done,
+	/// A turn was running, so the dismissal is parked until the turn settles.
+	Parked,
+	UnknownLesson,
+	/// The request does not match the open problem; the text says why.
+	Refused(String),
+}
+
+/// Discards the open problem in `chat_id`, parking it when a turn is currently running.
+/// Err: the lesson could not be saved.
+pub fn dismiss_problem(app: &App, chat_id: &str, input: DismissInput) -> Result<DismissOutcome, String> {
+	{
+		let _guard = app.locks.lock(LockKey::Chat(chat_id));
+		let Some(chat) = app.stores.chats.get_chat(chat_id) else { return Ok(DismissOutcome::UnknownLesson) };
+		if is_turn_running(app, chat_id) {
+			park_dismissal(app, chat_id, input);
+			return Ok(DismissOutcome::Parked);
+		}
+		let appends = match dismiss_appends(&chat, &input) {
+			Ok(appends) => appends,
+			Err(err) => return Ok(DismissOutcome::Refused(err.0)),
+		};
+		let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
+		messages.extend(appends);
+		app.stores.chats.save_messages(chat_id, &messages)?;
+	}
+	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+	Ok(DismissOutcome::Done)
 }
 
 #[cfg(test)]
@@ -180,5 +215,26 @@ mod tests {
 		assert_eq!(keep_going(&app, &id, "c9"), Ok(KeepGoing::Kept { opener: false, running: true }));
 		end_turn(&app, &id);
 		assert_eq!(markers(&app, &id), [json!("c9")]);
+	}
+
+	#[test]
+	fn dismiss_problem_writes_when_idle_parks_during_a_turn_and_rejects_unknown_lesson() {
+		let root = scratch_dir("dismiss-problem");
+		let app = test_app(&root);
+		let problem_msgs = vec![
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "number": "1", "question": "Prove it." } }], "timestamp": 1 }),
+			json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "details": { "part": "problem" }, "isError": false, "timestamp": 1 }),
+		];
+		let id = lesson(&app, &problem_msgs);
+		let input = DismissInput { problem_call_id: "p1".to_owned() };
+		assert_eq!(dismiss_problem(&app, "chat_gone", input.clone()), Ok(DismissOutcome::UnknownLesson));
+		assert!(begin_turn(&app, &id));
+		assert_eq!(dismiss_problem(&app, &id, input.clone()), Ok(DismissOutcome::Parked));
+		end_turn(&app, &id);
+		let mut events = app.events.subscribe();
+		assert_eq!(dismiss_problem(&app, &id, input), Ok(DismissOutcome::Done));
+		assert_eq!(events.try_recv().unwrap().kind, EventKind::RecordChanged);
+		let saved = app.stores.chats.get_chat(&id).unwrap();
+		assert!(saved["messages"].items().iter().any(|m| is_custom(m, "problem-dismissed")));
 	}
 }

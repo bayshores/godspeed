@@ -1,9 +1,24 @@
 //! Page state, with no look in it.
 
 pub(crate) mod activity;
+pub(crate) mod ask;
+mod ask_stream;
+pub(crate) mod cheat_sheet;
+mod cheat_sheet_actions;
+pub(crate) mod deadline_detail;
+pub(crate) mod deadline_dialog_state;
+pub(crate) mod deadlines;
+pub(crate) mod file_tree;
+pub(crate) mod files;
+pub(crate) mod files_state;
+mod files_tree;
+pub(crate) mod graph;
+mod graph_actions;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
+mod lesson_actions;
+mod lesson_approvals;
 mod lesson_drafts;
 mod lesson_find;
 pub(crate) mod lesson_homework;
@@ -13,10 +28,13 @@ pub(crate) mod lesson_state;
 pub(crate) mod mock;
 mod mock_actions;
 pub(crate) mod progress;
+pub(crate) mod progress_actions;
 mod progress_parts;
 pub(crate) mod settings_plugins;
 pub(crate) mod settings_teacher;
 pub(crate) mod settings_teaching;
+pub(crate) mod space_dialog;
+pub(crate) mod study;
 
 use gpui_kit::SharedString;
 
@@ -25,8 +43,10 @@ use gpui_kit::SharedString;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
 	Home,
-	/// The teacher's chats, where a question is typed.
-	Ask,
+	/// The dedicated Study start page (`/new`).
+	Study,
+	/// The teacher's chats, where a question is typed (`None` for a new chat, `Some(id)` for a saved one).
+	Ask(Option<SharedString>),
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
@@ -52,7 +72,8 @@ impl Place {
 	pub(crate) fn name(&self) -> SharedString {
 		let name = match self {
 			Place::Home => "Home",
-			Place::Ask => "Ask",
+			Place::Study => "Study",
+			Place::Ask(_) => "Ask",
 			Place::Settings => "Settings",
 			Place::Space { page, .. } | Place::NoSpace(page) => page.name(),
 			Place::Plugin { plugin, .. } => return plugin.clone(),

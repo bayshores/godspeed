@@ -8,6 +8,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString
 use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 
 use super::activity::Doing;
+use super::lesson_approvals::ApprovalUi;
 use super::lesson_find::Find;
 use super::lesson_homework::LessonHomework;
 use super::lesson_panels::LessonPanels;
@@ -120,6 +121,7 @@ impl Asking {
 pub(crate) enum NextKey {
 	Continue { stop_of: Option<SharedString>, next_title: Option<SharedString> },
 	DoneForToday,
+	Start,
 	StartAgain,
 }
 
@@ -128,6 +130,7 @@ impl NextKey {
 		match self {
 			NextKey::Continue { .. } => "Continue",
 			NextKey::DoneForToday => DONE_FOR_TODAY,
+			NextKey::Start => "Start",
 			NextKey::StartAgain => "Start again",
 		}
 	}
@@ -137,7 +140,7 @@ impl NextKey {
 			NextKey::Continue { next_title: Some(title), .. } => Some(stop_line(title)),
 			NextKey::Continue { next_title: None, .. } => None,
 			NextKey::DoneForToday => Some(LAST_TOPIC.to_owned()),
-			NextKey::StartAgain => None,
+			NextKey::Start | NextKey::StartAgain => None,
 		}
 	}
 }
@@ -191,10 +194,12 @@ pub(crate) struct LessonPage {
 	pub(super) saved_draft: Option<LessonDraft>,
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
+	pub(crate) approvals: ApprovalUi,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
 	pub(super) _load: Task<()>,
+	pub(super) _work: Task<()>,
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
 	_writing: Subscription,
@@ -252,10 +257,12 @@ impl LessonPage {
 			saved_draft: None,
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
+			approvals: ApprovalUi::new(),
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
 			_load: Task::ready(()),
+			_work: Task::ready(()),
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_writing,
@@ -310,6 +317,7 @@ impl LessonPage {
 		chat_id: SharedString,
 		space_hint: Option<SharedString>,
 		initial_prompt: Option<String>,
+		initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
 		saved_draft: Option<LessonDraft>,
 		cx: &mut Context<Self>,
 	) {
@@ -322,7 +330,7 @@ impl LessonPage {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
 			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
-				self.start_initial_turn(prompt, cx);
+				self.start_initial_turn(prompt, initial_attachments, cx);
 			} else {
 				self.reload_chat(chat_id.clone(), cx);
 				self.refresh_review(chat_id, cx);
@@ -335,6 +343,7 @@ impl LessonPage {
 	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) {
 		self._events = Task::ready(());
 		self._load = Task::ready(());
+		self._work = Task::ready(());
 		self._stream = Task::ready(());
 		self.stream_passage = None;
 		self.stream_chat = None;
@@ -364,6 +373,7 @@ impl LessonPage {
 		self.saved_draft = None;
 		self.homework.reset();
 		self.panels.reset();
+		self.approvals.reset();
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -424,7 +434,7 @@ impl LessonPage {
 		if running && let Some((passage, _)) = &self.stream_passage {
 			self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
-		let mut next_waits = derive_waits(record.pending, record.stop, record.has_teacher_words, running);
+		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.has_teacher_words, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
 			_ => false,
@@ -461,12 +471,15 @@ impl LessonPage {
 		let live = running || work.live;
 		if !live {
 			self.work = None;
+			self.approvals.reset();
 			if !work.steps.is_empty() {
 				self.steps = work.steps.into_iter().map(|s| s.text).collect();
 			}
 			self.tell_frame_work(cx);
 			return;
 		}
+		let live_ids: Vec<SharedString> = work.approvals.iter().map(|a| a.id.clone()).collect();
+		self.approvals.prune(&live_ids);
 		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
 		let number = self.work.as_ref().and_then(|w| w.number);
 		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
@@ -556,7 +569,7 @@ impl LessonPage {
 	}
 }
 
-fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, has_teacher_words: bool, running: bool) -> Waits {
+fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, unstarted: bool, has_teacher_words: bool, running: bool, has_failure: bool) -> Waits {
 	if let Some(question) = pending {
 		return Waits::Asking(Box::new(Asking::new(question)));
 	}
@@ -568,6 +581,12 @@ fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, has_
 			StopKind::End => Waits::Nothing(Some(NextKey::DoneForToday)),
 			StopKind::Topic | StopKind::Problem => Waits::Nothing(Some(NextKey::Continue { stop_of: Some(stop.stop_of), next_title: stop.next_title })),
 		};
+	}
+	if has_failure {
+		return Waits::Nothing(None);
+	}
+	if unstarted {
+		return Waits::Nothing(Some(NextKey::Start));
 	}
 	if !has_teacher_words {
 		return Waits::Nothing(Some(NextKey::StartAgain));

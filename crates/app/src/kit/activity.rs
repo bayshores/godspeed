@@ -157,8 +157,8 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			}
 			key
 		}
-		AskedState::NeedsYou => keys::main("activity", &format!("open-{}", row.id), "Answer", cx).on_click(go_to(frame, Place::Ask, window)),
-		AskedState::Replied => keys::plain("activity", &format!("open-{}", row.id), "Read", cx).on_click(go_to(frame, Place::Ask, window)),
+		AskedState::NeedsYou => keys::main("activity", &format!("open-{}", row.id), "Answer", cx).on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
+		AskedState::Replied => keys::plain("activity", &format!("open-{}", row.id), "Read", cx).on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {
 		let last_idx = live.round_rows.len().saturating_sub(1);
@@ -244,7 +244,7 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 			.gap(px(8.))
 			.child(Words::new(format!("{teacher} replied"), Role::Ui, tokens.text.one).named("activity", &thing))
 			.child(div().flex_1())
-			.child(keys::plain("activity", "read", "Read", cx).on_click(go_to(frame, Place::Ask, window)))
+			.child(keys::plain("activity", "read", "Read", cx).on_click(go_to(frame, Place::Ask(None), window)))
 			.into_any_element(),
 	};
 	div().w_full().opacity(shown).child(line).into_any_element()

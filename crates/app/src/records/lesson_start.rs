@@ -37,7 +37,6 @@ pub(crate) enum LessonStartRequest {
 		deadline_id: SharedString,
 		homework: bool,
 	},
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired by the Files tab next; tested by live lesson integration tests"))]
 	Files {
 		space_id: Option<SharedString>,
 		file_ids: Vec<String>,

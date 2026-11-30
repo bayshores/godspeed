@@ -40,12 +40,12 @@ fn each_key_goes_where_todays_key_goes() {
 	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), progress(SpacePage::Files));
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph goes to the open space's Graph");
-	press(&mut cx, window, "secondary-f");
-	assert!(shows(&mut cx, window, reg("said")), "Find did not say it is not built yet on Graph");
-	cx.background_executor.advance_clock(Duration::from_secs(2));
-	cx.run_until_parked();
+	press(&mut cx, window, "secondary-b");
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("said")), "the said tip stayed");
+	assert!(cx.update(|cx| frame.read(cx).file_tree().read(cx).open), "ToggleFileTree did not open the File Tree drawer");
+	press(&mut cx, window, "secondary-b");
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).file_tree().read(cx).open), "ToggleFileTree did not close the File Tree drawer");
 	press(&mut cx, window, "secondary-,");
 	assert_eq!(place(&mut cx, &frame), Place::Settings, "Open Settings");
 	press(&mut cx, window, "secondary-shift-f");
@@ -57,21 +57,21 @@ fn each_key_goes_where_todays_key_goes() {
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
 	press(&mut cx, window, "secondary-n");
-	assert_eq!(place(&mut cx, &frame), Place::Home, "Study opens Home's box");
+	assert_eq!(place(&mut cx, &frame), Place::Study, "Study opens the Study page");
 	headless::picture(&mut cx, window, "study-key-chip");
-	// Pressed at once, while the page left fades out, and again once Home's box has the keys: a key
-	// with a modifier is the app's in a field too.
-	for when in ["while the page changes", "in Home's box"] {
+	// Pressed at once, while the page left fades out, and again once Study's box has the keys: a
+	// key with a modifier is the app's in a field too.
+	for when in ["while the page changes", "in Study's box"] {
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);
 		assert!(shows(&mut cx, window, reg("dialog:search")), "Search lessons did not open {when}");
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 	}
-	assert!(cx.update(|cx| frame.read(cx).home().read(cx).typed(cx)).is_empty(), "the key typed in the box");
-	// Rename lesson belongs to a lesson, and does nothing on Home, as today's key.
+	assert!(cx.update(|cx| frame.read(cx).study().read(cx).field.read(cx).value().is_empty()), "the key typed in the box");
+	// Rename lesson belongs to a lesson, and does nothing on Study, as today's key.
 	press(&mut cx, window, "f2");
-	assert!(!shows(&mut cx, window, reg("said")), "Rename lesson said something on Home");
+	assert_eq!(place(&mut cx, &frame), Place::Study, "Rename lesson moved away from Study");
 	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Graph), "with no space, Go to Graph opens the Graph of the lessons with no space");

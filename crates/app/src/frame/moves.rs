@@ -4,15 +4,17 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
+use gs_json::{Json, json};
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
+use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
+use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::route;
@@ -30,11 +32,28 @@ impl Frame {
 	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
 	/// slid in over a narrow page slides away.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.pending_space = None;
 		self.nav_out = false;
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
 		self.travel(place, cx);
+	}
+
+	/// Navigates to `space_id`'s Progress once `Feed` lists it open, avoiding a race where a stale
+	/// space list bounces a newly created or reopened space back to Home.
+	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
+		if self.app.is_none() || self.space_is_open(&space_id, cx) {
+			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+		} else {
+			self.pending_space = Some(space_id);
+			cx.notify();
+		}
+	}
+
+	/// Whether `Feed` already lists `id` among the currently open spaces.
+	pub(super) fn space_is_open(&self, id: &SharedString, cx: &App) -> bool {
+		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && !space.closed))
 	}
 
 	/// The place before this one that is still there.
@@ -78,7 +97,7 @@ impl Frame {
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
-		self.field_waits = *place == Place::Home;
+		self.field_waits = matches!(*place, Place::Home | Place::Study);
 		if *place != Place::Home {
 			self.lesson_start.clear_error();
 		}
@@ -93,20 +112,55 @@ impl Frame {
 		if matches!(self.place.shown(), Place::Mock { .. }) && self.place.shown() != place {
 			self.mock.update(cx, MockPage::leave);
 		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.place.shown() != place {
+			self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && self.place.shown() != place {
+			self.graph.update(cx, |graph, _| graph.leave_graph());
+		}
 		match place {
-			Place::Space { id, .. } => {
+			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
-				self.progress.update(cx, |progress, _| progress.open(id));
+				self.progress.update(cx, |progress, _| progress.open(Some(id)));
+				if *page == SpacePage::Files {
+					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
+				} else if *page == SpacePage::Deadlines {
+					self.deadlines.update(cx, |deadlines, cx| deadlines.open_space(id, cx));
+				} else if *page == SpacePage::Graph {
+					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
+				}
+				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
+			}
+			Place::NoSpace(SpacePage::Progress) => {
+				self.progress.update(cx, |progress, _| progress.open(None));
+			}
+			Place::NoSpace(SpacePage::Graph) => {
+				self.graph.update(cx, |graph, cx| graph.open_scope(None, cx));
+			}
+			Place::Study => {
+				let active = self.default_study_space(cx);
+				self.study.update(cx, |study, cx| study.open(active, cx));
+			}
+			Place::Ask(chat_id) => {
+				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
+				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
 			}
 			Place::Mock { space, mock } => {
 				self.last_space = Some(space.clone());
 				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), cx));
 			}
+			Place::Deadline(id) => {
+				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
+			}
+			Place::CheatSheet(deadline_id) => {
+				self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
+			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
+				let attachments = self.lesson_initial_attachments.take();
 				let saved = self.lesson_draft(chat_id);
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, saved, cx));
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, attachments, saved, cx));
 			}
 			_ => {}
 		}
@@ -147,33 +201,57 @@ impl Frame {
 		}
 		let restore = topic.clone();
 		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks: Vec::new() };
-		self.dispatch_lesson_start(req, Some(restore), cx);
+		self.dispatch_lesson_start(req, Some(restore), None, cx);
+	}
+
+	/// A topic typed on Study (or Home) with optional picked graph facts and attached files.
+	pub(crate) fn study_topic_with(
+		&mut self,
+		space: Option<SharedString>,
+		topic: String,
+		picks: Vec<Json>,
+		attachments: Vec<gs_core::messages::attachments::ChatAttachment>,
+		cx: &mut Context<Self>,
+	) {
+		if topic.trim().is_empty() && picks.is_empty() {
+			return;
+		}
+		let attachments = (!attachments.is_empty()).then_some(attachments);
+		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks };
+		self.dispatch_lesson_start(req, None, attachments, cx);
 	}
 
 	/// Starts a real lesson on one or more topic ids in `space`.
 	pub(crate) fn start_topics_lesson(&mut self, space: Option<SharedString>, topics: Vec<String>, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Topics { space_id: space, topic_ids: topics }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Topics { space_id: space, topic_ids: topics }, None, None, cx);
+	}
+
+	/// Starts a real lesson focused on a single picked fact (`id`, `name`, `statement`).
+	pub(crate) fn start_fact_lesson(&mut self, space: Option<SharedString>, fact: (String, String, String), cx: &mut Context<Self>) {
+		let (id, name, statement) = fact;
+		let pick = json!({ "id": id, "name": name, "statement": statement });
+		let req = LessonStartRequest::Typed { space_id: space, title: String::new(), picks: vec![pick] };
+		self.dispatch_lesson_start(req, None, None, cx);
 	}
 
 	/// Starts a real lesson on a path topic in `space`.
 	pub(crate) fn start_path_lesson(&mut self, space: SharedString, topic_id: String, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::PathTopic { space_id: space, topic_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::PathTopic { space_id: space, topic_id }, None, None, cx);
 	}
 
 	/// Starts or continues a deadline's Study or Work on lesson in `space`.
 	pub(crate) fn start_deadline_lesson(&mut self, space: SharedString, deadline_id: SharedString, homework: bool, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Deadline { space_id: space, deadline_id, homework }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Deadline { space_id: space, deadline_id, homework }, None, None, cx);
 	}
 
 	/// Starts or continues a lesson on files in `space`.
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired by the Files tab next; tested by live lesson integration tests"))]
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, None, cx);
 	}
 
 	/// Starts a review lesson on one question of a graded mock in `space`.
 	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, None, cx);
 	}
 
 	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
@@ -183,9 +261,16 @@ impl Frame {
 		self.go(Place::Home, cx);
 	}
 
-	fn dispatch_lesson_start(&mut self, request: LessonStartRequest, restore_topic: Option<String>, cx: &mut Context<Self>) {
+	fn dispatch_lesson_start(
+		&mut self,
+		request: LessonStartRequest,
+		restore_topic: Option<String>,
+		attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
+		cx: &mut Context<Self>,
+	) {
 		let key = request.busy_key();
 		let space = request.space_id();
+		let from_study = *self.place.shown() == Place::Study;
 		if !self.lesson_start.begin(key) {
 			return;
 		}
@@ -202,6 +287,14 @@ impl Frame {
 			move |frame, result, cx| match result {
 				Ok(Ok(started)) => {
 					frame.lesson_start.finish_ok();
+					frame.lesson_initial_attachments = attachments;
+					if from_study {
+						let window = frame.window;
+						let study = frame.study.clone();
+						cx.defer(move |cx| {
+							let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
+						});
+					}
 					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.initial_prompt, cx);
 				}
 				Ok(Err(why)) | Err(why) => {
@@ -231,19 +324,39 @@ impl Frame {
 
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
-		// Home and Mock Results already render `lesson_start.error` inline; avoid saying it twice.
-		if *self.place.shown() == Place::Home || matches!(self.place.shown(), Place::Mock { .. }) {
+		let words: SharedString = why.into();
+		self.study.update(cx, |study, cx| study.fail_start(words.clone(), cx));
+		// On Home, Study, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
+		if matches!(*self.place.shown(), Place::Home | Place::Study | Place::Mock { .. }) {
 			return;
 		}
 		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
-		self.notify_notice(NoticeSpec { space_color, words: why.into(), error: true, undo: None }, cx);
+		self.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 	}
 
-	/// "Study something new" on a space's page: Home opens with that space in its box's chip, and
-	/// the box takes the keys, so there is one place to type a new topic.
+	/// Default open space for `/new`: `last_space` when it is still open, otherwise the first open
+	/// space so fresh launches land on a real space instead of "No space".
+	pub(super) fn default_study_space(&self, cx: &App) -> Option<SharedString> {
+		let open: Vec<_> = self.feed.read(cx).data().spaces.ready()?.iter().filter(|s| !s.closed).collect();
+		if let Some(last) = &self.last_space
+			&& open.iter().any(|s| &s.id == last)
+		{
+			return Some(last.clone());
+		}
+		open.first().map(|s| s.id.clone())
+	}
+
+	/// Updates the active space remembered across Study and global shortcuts.
+	pub(crate) fn set_active_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+		self.last_space = space;
+		cx.notify();
+	}
+
+	/// "Study something new" on a space's page, or `⌘N` with an active space: opens `/new` on that
+	/// space with its topic box ready for input.
 	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.home.update(cx, |home, cx| home.choose(space, cx));
-		self.go(Place::Home, cx);
+		self.last_space = Some(space);
+		self.go(Place::Study, cx);
 	}
 }
 

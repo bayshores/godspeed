@@ -113,7 +113,7 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 				.h(tokens.size.bar_key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Read", Role::Key, tokens.text.one).named("follow-slip", "read"))
-				.on_click(go_to(frame, Place::Ask, window))
+				.on_click(go_to(frame, Place::Ask(Some(cid)), window))
 		} else {
 			let stop_frame = frame.clone();
 			let mut key = Key::new(ctl("follow-slip", "stop"), KeyKind::Flat)

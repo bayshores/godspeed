@@ -8,22 +8,24 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px, relative};
 
 use super::lesson_head::lesson_head;
 use super::mock::mock_head;
 use super::sidebar::{doing_dot, sidebar};
 use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
+use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_head};
+use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::words::{Role, Words};
-use crate::kit::{activity, ctl, follow_slip, not_built, reg, reg_fills};
+use crate::kit::{activity, ctl, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head, Width};
+use crate::look::compose::{DeadlineHead, FrameParts, Head, Width};
 use crate::magnifier;
 use crate::motion::{self, Travel, fill};
 use crate::pages::activity::ActivityRoom;
@@ -83,6 +85,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
+	let page_room = page_without_activity(viewport, nav, inset);
+	let (file_drawer, drawer_takes) = file_drawer_for(&parts, page_room, open, window, cx);
 	let page = div()
 		.id(reg_fills("page", "fills the panel height"))
 		.size_full()
@@ -99,15 +103,16 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.child(parts.page)
 		.test_support()
 		.into_any_element();
+	let page_with_drawer = wrap_file_drawer(page, file_drawer, drawer_takes);
 	let (area, column) = match room {
-		ActivityRoom::TakesPage => (activity::takes_page(page, content, open, parts.activity_changed, window, cx), None),
+		ActivityRoom::TakesPage => (activity::takes_page(page_with_drawer, content, open, parts.activity_changed, window, cx), None),
 		ActivityRoom::Beside { .. } => {
 			// The contents fade in as it opens; closing, they go with its width.
 			let contents = match parts.activity_changed {
 				Some(changed) if open => moves.from + (1. - moves.from) * changed.at(moves.contents, moves.after, Travel::Tone, window, cx),
 				_ => 1.,
 			};
-			(page, (shown > 0.).then(|| docked_activity(&parts.frame, content, (default_beside, beside, shown, inset, contents), window, cx)))
+			(page_with_drawer, (shown > 0.).then(|| docked_activity(&parts.frame, content, (default_beside, beside, shown, inset, contents), window, cx)))
 		}
 	};
 	let slip = parts.follow_slip.as_ref().map(|slip| follow_slip::follow_slip(&parts.frame, slip, window, cx));
@@ -133,6 +138,33 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(column)
 		.children(overlay.into_iter().flatten())
 		.into_any_element()
+}
+
+/// Builds the optional space file-tree drawer and reports whether it takes over the whole page.
+fn file_drawer_for(parts: &FrameParts, page_room: Pixels, activity_open: bool, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, bool) {
+	let drawer_takes = page_room < px(820.) || (activity_open && page_room < px(1100.));
+	let drawer = quick_file_tree_drawer(
+		DrawerSpec {
+			frame: &parts.frame,
+			drawer: &parts.file_tree,
+			spaces: &parts.spaces,
+			place: &parts.place,
+			saved_width: parts.file_tree_width,
+			takes_page: drawer_takes,
+		},
+		window,
+		cx,
+	);
+	(drawer, drawer_takes)
+}
+
+/// Wraps the current page beside (or replaced by) the space file-tree drawer when open.
+fn wrap_file_drawer(page: AnyElement, file_drawer: Option<AnyElement>, drawer_takes: bool) -> AnyElement {
+	match file_drawer {
+		Some(drawer) if drawer_takes => div().size_full().p(px(8.)).child(drawer).into_any_element(),
+		Some(drawer) => h_flex().size_full().min_w_0().min_h_0().child(div().flex_1().min_w_0().h_full().child(page)).child(div().h_full().p(px(8.)).pl(px(0.)).child(drawer)).into_any_element(),
+		None => page,
+	}
 }
 
 /// Activity docked at the right as a second panel, with the `shown` share of its width and of the
@@ -172,6 +204,13 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
 			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
 			Head::Mock { space, mock } => mock_head(&parts.frame, space.as_ref(), mock, width, window, cx),
+			Head::Deadline(info) => deadline_head(&parts.frame, info, window, cx),
+			Head::CheatSheet { deadline_id, deadline_name, can_export, printing, page } => cheat_sheet_head(
+				&parts.frame,
+				SheetHeadProps { deadline_id, deadline_name, can_export: *can_export, printing: *printing, page },
+				window,
+				cx,
+			),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};
@@ -185,6 +224,12 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			.tip("Back to 100%")
 			.child(Words::new(label, Role::Ui, tokens.text.two).named("head", "zoom"))
 			.on_click(act(&parts.frame, window, Frame::reset_magnifier))
+	});
+	let tree_open = parts.file_tree.read(cx).open;
+	let tree_key = (!parts.spaces.is_empty()).then(|| {
+		keys::icon("head", "file-tree", IconName::FolderOpen, "File Tree", cx)
+			.selected(tree_open)
+			.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
 	});
 	let teacher = narrow.then(|| {
 		let key = Key::new(ctl("head", "teacher"), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(parts.teacher.clone()).selected(parts.activity.is_open());
@@ -201,6 +246,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 		.children(sidebar_key)
 		.child(h_flex().flex_1().min_w_0().child(content))
 		.children(zoom_key)
+		.children(tree_key)
 		.children(teacher)
 		.test_support()
 		.into_any_element()
@@ -230,9 +276,58 @@ fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mu
 		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
 	});
 	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
-	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).tip(not_built::tip("Edit space"));
+	let edit_frame = frame.clone();
+	let edit_id = space.id.clone();
+	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx)
+		.on_click(move |_, window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx)));
 	let tone = tokens.surface.selected;
 	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
 	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);
 	h_flex().flex_1().min_w_0().gap(px(16.)).child(name).child(tabs).child(div().flex_1()).child(edit).into_any_element()
+}
+
+/// A deadline detail's crumb `<Space> › <Deadline>`, with Cheat sheet (for non-interviews) and
+/// Edit deadline at the right.
+fn deadline_head(frame: &Entity<Frame>, info: &DeadlineHead, window: &mut Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let crumb = info.space.as_ref().map(|sp| {
+		let place = Place::Space { id: sp.id.clone(), page: SpacePage::Deadlines };
+		h_flex()
+			.min_w_0()
+			.max_w(relative(0.32))
+			.flex_shrink(1.)
+			.items_center()
+			.gap(px(6.))
+			.child(
+				Key::new(ctl("head", "deadline-space"), KeyKind::Flat)
+					.flex_shrink(1.)
+					.min_w_0()
+					.h(tokens.size.bar_key)
+					.px(px(6.))
+					.gap(px(6.))
+					.child(square(sp.color_index, cx))
+					.child(Words::new(sp.name.clone(), Role::Ui, tokens.text.two).named("head", "deadline-space").cut())
+					.on_click(go_to(frame, place, window)),
+			)
+			.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(tokens.text.three))
+	});
+	let sheet_btn = (!info.is_interview).then(|| {
+		keys::quiet("head", "deadline-sheet", "Cheat sheet", cx)
+			.h(tokens.size.bar_key)
+			.on_click(go_to(frame, Place::CheatSheet(info.deadline_id.clone()), window))
+	});
+	let d_edit = info.detail.clone();
+	let edit_btn = keys::plain("head", "edit-deadline", "Edit deadline", cx)
+		.h(tokens.size.bar_key)
+		.on_click(move |_, window, cx| d_edit.update(cx, |d, cx| d.open_edit(window, cx)));
+	h_flex()
+		.flex_1()
+		.min_w_0()
+		.items_center()
+		.gap(px(8.))
+		.children(crumb)
+		.child(div().flex_1().min_w_0().child(Words::new(info.title.clone(), Role::Body, tokens.text.one).named("head", "where").cut()))
+		.children(sheet_btn)
+		.child(edit_btn)
+		.into_any_element()
 }

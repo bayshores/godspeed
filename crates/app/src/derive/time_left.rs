@@ -12,7 +12,7 @@ pub(crate) fn calendar_days(from_ms: i64, to_ms: i64) -> i64 {
 
 /// The count and its unit: whole days left, hours on the last day, minutes in the last hour.
 /// Once it is due, the same count of how late it is ("2", "days late").
-fn count_left(due_ms: i64, now_ms: i64) -> (String, String) {
+pub(crate) fn count_left(due_ms: i64, now_ms: i64) -> (String, String) {
 	let late = due_ms <= now_ms;
 	let (from, to) = if late { (due_ms, now_ms) } else { (now_ms, due_ms) };
 	let gap = to - from;

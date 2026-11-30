@@ -15,13 +15,13 @@ use crate::frame::go_to;
 use crate::kit::confidence::confidence_bars;
 use crate::kit::fact_grid::{fact_grid, overflows};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::not_built;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::progress::{Confidence, Facts, Needed, PathSide, ProgressModel, ProgressPage, Shown, TeacherNote};
 use crate::pages::{Place, SpacePage};
 use crate::reading::math_line;
+use crate::records::space_study::NotePage;
 
 /// The space between the side column's sections.
 pub(super) const SECTIONS: f32 = 32.;
@@ -35,12 +35,15 @@ const CONFIDENCE_EXPLAINED: [&str; 2] = ["How sure you were, from 1 (guessing) t
 /// under Now and the rest under the lessons.
 pub(super) fn sections(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> (Option<AnyElement>, Vec<AnyElement>) {
 	let note = shown.note.as_ref().map(|note| teacher_note(note, cx));
-	let mut rest = vec![facts(model, &shown.facts, width, window, cx)];
-	rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, window, cx)));
-	rest.extend(shown.path.as_ref().map(|path| path_section(model, path, window, cx)));
+	let mut rest = Vec::new();
+	if model.has_space {
+		rest.push(facts(model, &shown.facts, width, window, cx));
+		rest.extend(shown.needed.as_ref().map(|needed| most_needed(model, needed, cx)));
+		rest.extend(shown.path.as_ref().map(|path| path_section(model, path, cx)));
+	}
 	rest.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, window, cx)));
 	let (pages, whole) = &shown.notes;
-	if !pages.is_empty() {
+	if model.has_space && !pages.is_empty() {
 		rest.push(notes(model, pages, *whole, width, cx));
 	}
 	(note, rest)
@@ -84,7 +87,7 @@ fn facts(model: &ProgressModel, facts: &Facts, width: Pixels, window: &mut Windo
 
 /// The topic most needed on the deadlines ahead and the line naming them; "Study" shows under the
 /// pointer, and the whole row studies it.
-fn most_needed(model: &ProgressModel, needed: &Needed, _window: &mut Window, cx: &App) -> AnyElement {
+fn most_needed(model: &ProgressModel, needed: &Needed, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Body, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.three).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
@@ -102,7 +105,7 @@ fn most_needed(model: &ProgressModel, needed: &Needed, _window: &mut Window, cx:
 
 /// "Path, 3 of 7", the next topic with "Study", the three after it, "Show all" and asking the
 /// teacher to change it.
-fn path_section(model: &ProgressModel, path: &PathSide, _window: &mut Window, cx: &App) -> AnyElement {
+fn path_section(model: &ProgressModel, path: &PathSide, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let next: AnyElement = match &path.next {
 		Some((topic_id, name)) => {
@@ -165,23 +168,26 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 }
 
 /// "Notes" with "All", and one row of pages, weakest topic first; "All" grows the row into a grid.
-fn notes(model: &ProgressModel, pages: &[SharedString], whole: bool, width: Pixels, cx: &App) -> AnyElement {
+fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let fits = ((f32::from(width) + NOTE_GAP) / (NOTE_PAGE.0 + NOTE_GAP)).floor().max(1.) as usize;
 	let shown = if whole { pages.len() } else { pages.len().min(fits) };
-	let page_of = |at: usize, name: &SharedString| {
+	let page_of = |at: usize, note: &NotePage| {
 		let thing = format!("note-page-{at}");
-		Key::new(ctl(PAGE, &thing), KeyKind::Plain)
+		let mut key = Key::new(ctl(PAGE, &thing), KeyKind::Plain)
 			.w(px(NOTE_PAGE.0))
 			.h(px(NOTE_PAGE.1))
 			.p(px(10.))
 			.items_start()
 			.corner(tokens.radius.block)
-			.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5))
-			.tip(not_built::tip("Opening a notes page"))
-			.into_any_element()
+			.child(Words::new(note.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5));
+		if let Some(path) = &note.path {
+			let (page, name, path) = (model.page.clone(), note.name.clone(), path.clone());
+			key = key.tip("Open note").on_click(move |_, window, cx| page.update(cx, |p, cx| p.open_note(name.clone(), path.clone(), window, cx)));
+		}
+		key.into_any_element()
 	};
-	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, name)| page_of(at, name)).collect();
+	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, note)| page_of(at, note)).collect();
 	let page = model.page.clone();
 	let all = (pages.len() > fits).then(|| keys::quiet(PAGE, "notes-all", if whole { "Fewer" } else { "All" }, cx).h(tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, ProgressPage::toggle_notes)));
 	let head = h_flex().w_full().child(label("notes", "Notes", cx)).child(div().flex_1()).children(all);

@@ -1,0 +1,349 @@
+//! Quiet's Deadline detail page (`Place::Deadline(id)`):
+//! - Live request banner while the teacher runs a coverage / guide / about request.
+//! - Raised Head Card with countdown / Done / was due block, title, due line, topic readiness
+//!   strip (with status legend) or homework problem blocks, and Study / Continue / Work on it keys.
+//! - Responsive 2-column body (left: AboutSheet, HomeworkCard, CoversSheet; right: PathSheet with
+//!   day-by-day ramp & Mocks + MockBox, plus DeadlineLessonsCard when there are 2+ lessons).
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gs_core::spaces::deadline_requests::RequestKind;
+use gs_core::spaces::today_note::local_day;
+use gs_core::study::homework::has_problems;
+use gs_core::study::progress::{TopicStatus, topic_status};
+
+use crate::frame::{Frame, go_to};
+use crate::kit::deadlines::cards::{BlockSize, about_sheet, deadline_block, deadline_lessons_card, homework_card};
+use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
+use crate::kit::deadlines::material::deadline_material;
+use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, request_doing, request_failed_line, when_line};
+use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
+use crate::kit::keys;
+use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::placeholder::block;
+use crate::kit::words::{Role, Words};
+use crate::kit::{reg, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::look::compose::Room;
+use crate::pages::Place;
+use crate::pages::deadline_detail::DeadlineDetailPage;
+use crate::reading::TeacherText;
+use crate::records::Read;
+use crate::records::deadlines_page::DeadlineDetailData;
+
+/// Everything needed to draw the Deadline detail page for a room.
+pub(crate) struct DeadlineDetailModel {
+	pub(crate) frame: Entity<Frame>,
+	pub(crate) page: Entity<DeadlineDetailPage>,
+	pub(crate) color_index: usize,
+	pub(crate) teacher: SharedString,
+	pub(crate) now_ms: i64,
+}
+
+struct DetailSnap {
+	record: Read<Option<DeadlineDetailData>>,
+	about_md: Option<Entity<TeacherText>>,
+	show_left_out: bool,
+	saving: bool,
+	save_error: Option<SharedString>,
+	request_busy: bool,
+	ask_error: Option<(RequestKind, SharedString)>,
+	mock_box_open: bool,
+}
+
+/// Renders the Deadline detail page.
+pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let side = cx.look().tokens.space.page_side.at(room.width);
+	let snap = {
+		let s = model.page.read(cx);
+		DetailSnap {
+			record: s.record.clone(),
+			about_md: s.about_md_view.clone(),
+			show_left_out: s.show_left_out,
+			saving: s.saving,
+			save_error: s.save_error.clone(),
+			request_busy: s.request_busy,
+			ask_error: s.ask_error.clone(),
+			mock_box_open: s.mock_box_open,
+		}
+	};
+
+	let body: AnyElement = match &snap.record {
+		Read::Waiting { .. } => v_flex()
+			.w_full()
+			.gap(px(16.))
+			.child(block(px(640.), px(148.), cx))
+			.child(block(px(640.), px(220.), cx))
+			.into_any_element(),
+		Read::Failed(_) => {
+			let p = model.page.clone();
+			let text_two = cx.look().tokens.text.two;
+			v_flex()
+				.w_full()
+				.gap(px(12.))
+				.child(Words::new("Couldn't load this deadline.", Role::Body, text_two).named(DETAIL_PAGE, "load-failed"))
+				.child(h_flex().child(keys::plain(DETAIL_PAGE, "retry", "Try again", cx).on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::reload))))
+				.into_any_element()
+		}
+		Read::Ready(None) => {
+			let text_two = cx.look().tokens.text.two;
+			v_flex()
+				.w_full()
+				.gap(px(12.))
+				.child(Words::new("This deadline was removed.", Role::Body, text_two).named(DETAIL_PAGE, "removed"))
+				.child(h_flex().child(keys::plain(DETAIL_PAGE, "back-home", "Back to Home", cx).on_click(go_to(&model.frame, Place::Home, window))))
+				.into_any_element()
+		}
+		Read::Ready(Some(detail)) => ready_detail(model, detail, &snap, room, window, cx),
+	};
+
+	v_flex()
+		.id(reg_fills(&format!("scroll:deadline-detail:{}", room.width.name()), "fills the panel height and scrolls"))
+		.size_full()
+		.min_w_0()
+		.overflow_y_scroll()
+		.px(side)
+		.py(px(24.))
+		.child(div().w_full().max_w(px(1080.)).mx_auto().child(body))
+		.test_support()
+		.into_any_element()
+}
+
+fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: &DetailSnap, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let today = local_day(model.now_ms);
+	let past = is_overdue(&detail.deadline, model.now_ms);
+	let material = deadline_material(&detail.files, &detail.deadline, &detail.all_deadlines, &detail.coverage);
+	let requesting = snap.request_busy || detail.request.running.is_some();
+	let ask_ref = snap.ask_error.as_ref().map(|(k, m)| (*k, m.as_ref()));
+
+	let running_banner = detail.request.running.map(|kind| {
+		let tokens = &cx.look().tokens;
+		h_flex()
+			.id(reg("deadline:request-banner"))
+			.w_full()
+			.items_center()
+			.gap(px(10.))
+			.px(px(14.))
+			.py(px(10.))
+			.rounded(tokens.radius.row)
+			.bg(tokens.surface.selected)
+			.child(div().size(px(8.)).flex_none().rounded(px(4.)).bg(tokens.spaces[model.color_index].fill))
+			.child(
+				Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one)
+					.named(DETAIL_PAGE, "req-running")
+					.wraps(),
+			)
+			.test_support()
+	});
+
+	let save_err_el = snap
+		.save_error
+		.as_ref()
+		.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "save-error").wraps());
+
+	let head_card = detail_head_card(model, detail, snap.mock_box_open, window, cx);
+
+	let about_el = detail.about.as_ref().map(|about| {
+		let line = request_failed_line(&detail.request, ask_ref, RequestKind::About, &model.teacher);
+		about_sheet(&model.page, about, snap.about_md.clone(), &model.teacher, requesting, line, cx)
+	});
+	let homework_el = has_problems(&detail.deadline.kind).then(|| homework_card(&model.page, &detail.deadline, &detail.files, snap.saving, window, cx));
+	let covers_el = covers_sheet(
+		CoversSpec {
+			frame: &model.frame,
+			page: &model.page,
+			space_id: &detail.space_id,
+			deadline: &detail.deadline,
+			material: &material,
+			teacher_name: &model.teacher,
+			show_left_out: snap.show_left_out,
+			saving: snap.saving,
+			requesting,
+			request_line: request_failed_line(&detail.request, ask_ref, RequestKind::Coverage, &model.teacher),
+		},
+		window,
+		cx,
+	);
+
+	let path_el = path_sheet(
+		PathSpec {
+			frame: &model.frame,
+			page: &model.page,
+			space_id: &detail.space_id,
+			color_index: model.color_index,
+			deadline: &detail.deadline,
+			progress: &detail.progress,
+			today: &today,
+			tallies: &detail.topic_tallies,
+			material: &material,
+			past,
+			teacher_name: &model.teacher,
+			requesting,
+			guide_line: request_failed_line(&detail.request, ask_ref, RequestKind::Guide, &model.teacher),
+			has_about: detail.about.is_some(),
+			mocks: &detail.mocks,
+		},
+		window,
+		cx,
+	);
+	let lessons_el = deadline_lessons_card(&model.frame, &detail.lessons, model.color_index, window, cx);
+
+	let left_col = v_flex().flex_1().min_w_0().gap(px(16.)).children(about_el).children(homework_el).child(covers_el);
+	let right_col = v_flex().w_full().min_w_0().gap(px(16.)).child(path_el).children(lessons_el);
+
+	let two_col = room.size.width >= px(900.);
+	let columns: AnyElement = if two_col {
+		h_flex()
+			.id(reg("deadline:body-two"))
+			.w_full()
+			.items_start()
+			.gap(px(18.))
+			.child(left_col)
+			.child(div().w(px(360.)).flex_none().child(right_col))
+			.test_support()
+			.into_any_element()
+	} else {
+		v_flex().id(reg("deadline:body-one")).w_full().gap(px(16.)).child(left_col).child(right_col).test_support().into_any_element()
+	};
+
+	v_flex()
+		.w_full()
+		.gap(px(16.))
+		.children(running_banner)
+		.children(save_err_el)
+		.child(head_card)
+		.child(columns)
+		.into_any_element()
+}
+
+fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, mute_primary: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let block_el = deadline_block(DETAIL_PAGE, &detail.deadline, model.color_index, model.now_ms, BlockSize::Head, false, cx);
+	let strip_el = head_readiness_strip(detail, model.color_index, window, cx);
+	let actions_el = head_actions(model, detail, mute_primary, cx);
+	let tokens = &cx.look().tokens;
+	h_flex()
+		.id(reg("deadline:head"))
+		.w_full()
+		.flex_wrap()
+		.items_center()
+		.gap(px(18.))
+		.p(px(18.))
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.raised)
+		.child(block_el)
+		.child(
+			v_flex()
+				.flex_1()
+				.min_w(px(220.))
+				.gap(px(8.))
+				.child(Words::new(detail.deadline.name.clone(), Role::Title, tokens.text.one).named(DETAIL_PAGE, "title"))
+				.child(Words::new(when_line(&detail.deadline), Role::Ui, tokens.text.two).named(DETAIL_PAGE, "when"))
+				.children(strip_el),
+		)
+		.child(actions_el)
+		.test_support()
+		.into_any_element()
+}
+
+fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let progress = &detail.progress;
+	if let Some(p) = progress.problems
+		&& p.total > 0
+	{
+		let shares: Vec<_> = (0..p.total).map(|i| (1., problem_color(i < p.done, color_index, cx))).collect();
+		let bar = meter(&format!("dl-head-hw:{}", detail.deadline.id), &shares, 1., window, cx);
+		let label = progress_words(progress).unwrap_or_default();
+		let text_two = cx.look().tokens.text.two;
+		return Some(
+			v_flex()
+				.w_full()
+				.max_w(px(360.))
+				.gap(px(6.))
+				.child(bar)
+				.child(Words::new(label, Role::Ui, text_two).named(DETAIL_PAGE, "head-progress"))
+				.into_any_element(),
+		);
+	}
+	if progress.topics.is_empty() {
+		return None;
+	}
+	let mut counts = [0usize; 4];
+	let shares: Vec<_> = progress
+		.topics
+		.iter()
+		.map(|t| {
+			let st = topic_status(t["rate"].as_f64());
+			let idx = match st {
+				TopicStatus::Strong => 0,
+				TopicStatus::Shaky => 1,
+				TopicStatus::Weak => 2,
+				TopicStatus::Untested => 3,
+			};
+			counts[idx] += 1;
+			(1., status_color(st, color_index, cx))
+		})
+		.collect();
+	let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., window, cx);
+	let legend_items = [
+		(TopicStatus::Strong, "strong", counts[0]),
+		(TopicStatus::Shaky, "shaky", counts[1]),
+		(TopicStatus::Weak, "needs work", counts[2]),
+		(TopicStatus::Untested, "not tested", counts[3]),
+	];
+	let legend: Vec<AnyElement> = legend_items
+		.into_iter()
+		.filter(|(_, _, n)| *n > 0)
+		.map(|(st, label, n)| {
+			let dot_c = status_color(st, color_index, cx);
+			let text_two = cx.look().tokens.text.two;
+			h_flex()
+				.items_center()
+				.gap(px(5.))
+				.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_c))
+				.child(Words::new(format!("{n} {label}"), Role::Ui, text_two).named(DETAIL_PAGE, &format!("leg-{}", label.replace(' ', "-"))))
+				.into_any_element()
+		})
+		.collect();
+	let summary = progress_words(progress).unwrap_or_else(|| format!("{} of {} topics strong", counts[0], progress.topics.len()));
+	let text_two = cx.look().tokens.text.two;
+	Some(
+		v_flex()
+			.w_full()
+			.max_w(px(540.))
+			.gap(px(6.))
+			.child(bar)
+			.child(
+				h_flex()
+					.w_full()
+					.flex_wrap()
+					.items_center()
+					.gap(px(12.))
+					.child(Words::new(summary, Role::Ui, text_two).named(DETAIL_PAGE, "head-progress"))
+					.children(legend),
+			)
+			.into_any_element(),
+	)
+}
+
+fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, mute_primary: bool, cx: &App) -> AnyElement {
+	let is_hw = has_problems(&detail.deadline.kind);
+	let has_unfinished = detail.lessons.iter().any(|l| l.unfinished);
+	let f_study = model.frame.clone();
+	let (sp_study, dl_study) = (detail.space_id.clone(), detail.deadline.id.clone());
+
+	if is_hw {
+		let f_work = model.frame.clone();
+		let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
+		let study_btn = keys::plain(DETAIL_PAGE, "study", "Study", cx)
+			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
+		let work_btn = if mute_primary { keys::plain(DETAIL_PAGE, "work", "Work on it", cx) } else { keys::main(DETAIL_PAGE, "work", "Work on it", cx) }
+			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
+		h_flex().flex_none().gap(px(8.)).child(study_btn).child(work_btn).into_any_element()
+	} else {
+		let label = if has_unfinished { "Continue" } else { "Study" };
+		let study_btn = if mute_primary { keys::plain(DETAIL_PAGE, "study", label, cx) } else { keys::main(DETAIL_PAGE, "study", label, cx) }
+			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
+		h_flex().flex_none().child(study_btn).into_any_element()
+	}
+}

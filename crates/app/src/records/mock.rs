@@ -10,7 +10,8 @@ use gs_base::time;
 use gs_core::mocks::mock::{MockLanguage, MockState, minutes_used, mock_state, question_result, solved_count};
 use gs_json::Json;
 use gs_services::mocks::mocks::{MockAction, change_mock, delete_mock, mock_view, run_mock_examples};
-use gs_services::outcome::Stop;
+
+use super::files_ops::stop_text;
 
 use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
 
@@ -238,13 +239,6 @@ pub(crate) fn parse_run_outcome(raw: &Json) -> RunOutcomeRecord {
 	let error = raw["error"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
 	let printed = raw["printed"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
 	RunOutcomeRecord { examples, error, printed }
-}
-
-pub(crate) fn stop_text(stop: Stop) -> String {
-	let raw = match stop {
-		Stop::Refuse(_, msg) | Stop::Throw(msg) => msg,
-	};
-	if raw.trim().is_empty() { "Something went wrong.".to_owned() } else { raw }
 }
 
 /// Reads the mock view from `gs_services` off the UI thread.

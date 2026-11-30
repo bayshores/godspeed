@@ -12,16 +12,15 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
-use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::pages::lesson::{LessonPage, Work};
-use crate::records::lesson::ApprovalItem;
 
 /// One sweep of the light across the sentence.
 const SWEEP: Duration = Duration::from_millis(2400);
@@ -44,7 +43,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 		let sentence = (gone < 1.).then(|| div().opacity(1. - gone).child(sentence(&wait_sentence(teacher, work.cause, !steps.is_empty()), cx)));
 		let steps = (show.steps_here && !steps.is_empty()).then(|| step_rows(steps, cx));
 		let reading = work.reading.as_ref().filter(|_| show.steps_here && show.show_reading).map(|figure| reading_row(figure, cx));
-		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, cx)).collect();
+		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()
 			.id(reg("lesson:wait"))
 			.w_full()
@@ -87,31 +86,5 @@ fn step_rows(steps: &[SharedString], cx: &App) -> AnyElement {
 			let words = Words::new(step.clone(), Role::Ui, if current { tokens.text.one } else { tokens.text.three }).named("lesson", &format!("step-{at}")).wraps();
 			h_flex().gap(px(8.)).child(div().size(px(12.)).flex_none().child(mark)).child(div().flex_1().min_w_0().child(words))
 		}))
-		.into_any_element()
-}
-
-/// One tool approval card: what it is about on a well, then "Deny" and "Allow".
-fn approval_card(page: &Entity<LessonPage>, item: &ApprovalItem, at: usize, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let suffix = if at == 0 { String::new() } else { format!("-{at}") };
-	let deny_name = format!("deny{suffix}");
-	let allow_name = format!("allow{suffix}");
-	let well = (!item.subject.is_empty()).then(|| div().w_full().px(px(12.)).py(px(8.)).rounded(tokens.radius.block).bg(tokens.surface.page).child(Words::new(item.subject.clone(), Role::Code, tokens.text.one).named("lesson", &format!("allow-subject{suffix}")).wraps()));
-	let (deny_page, deny_id) = (page.clone(), item.id.clone());
-	let deny = keys::quiet("lesson", &deny_name, "Deny", cx).on_click(move |_, _, cx| deny_page.update(cx, |page, cx| page.answer_allow(deny_id.clone(), false, cx)));
-	let (allow_page, allow_id) = (page.clone(), item.id.clone());
-	let allow = keys::main("lesson", &allow_name, "Allow", cx).on_click(move |_, _, cx| allow_page.update(cx, |page, cx| page.answer_allow(allow_id.clone(), true, cx)));
-	v_flex()
-		.id(reg(&format!("lesson:allow{suffix}")))
-		.w_full()
-		.p(px(16.))
-		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(Words::new(item.text.clone(), Role::Body, tokens.text.one).named("lesson", &format!("allow-ask{suffix}")).wraps())
-		.children(well)
-		.child(h_flex().w_full().gap(px(8.)).justify_end().child(deny).child(allow))
-		.test_support()
 		.into_any_element()
 }

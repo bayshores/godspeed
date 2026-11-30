@@ -14,7 +14,7 @@ use gs_services::jobs::steer_live_chat;
 use gs_services::turns::chat_handler::handle_chat_input;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::turn_liveness::is_turn_running;
-use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
+use gs_services::turns::turn_runs::{abort_turn, attach_turn, clear_turn_failure, running_turn};
 
 #[cfg(all(test, target_os = "macos"))]
 use super::lesson::AnsweredBlock;
@@ -111,10 +111,10 @@ impl LessonPage {
 		);
 	}
 
-	fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+	pub(super) fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
-		let _task = bridge::read(
+		self._work = bridge::read(
 			cx,
 			"lesson-work",
 			move || (read_work(&app, &id), is_turn_running(&app, &id)),
@@ -122,14 +122,15 @@ impl LessonPage {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
-				if let Ok((work, running)) = read {
-					page.apply_work(work, running, cx);
-					cx.notify();
+				match read {
+					Ok((work, running)) => {
+						page.apply_work(work, running, cx);
+						cx.notify();
+					}
+					Err(why) => eprintln!("[lesson] could not read work for {chat_id}: {why}"),
 				}
 			},
 		);
-		// Let the short work read complete without canceling the main record load.
-		_task.detach();
 	}
 
 	/// Attaches to the chat's active `TurnHandle` and pushes streamed assistant text deltas into
@@ -406,18 +407,31 @@ impl LessonPage {
 		let id = format!("steer_{}", ids::uuid());
 		let message = new_user_steer(&words, &id);
 		let chat = chat_id.to_string();
+		let fallback = words.clone();
 		let _task = bridge::read(
 			cx,
 			"lesson-steer",
 			move || steer_live_chat(&app, &chat, message),
-			|page, result, cx| match result {
-				Ok(true) => {
-					page.steps.push(SharedString::from("Read your note"));
-					page.tell_frame_work(cx);
-					cx.notify();
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
 				}
-				Ok(false) => {}
-				Err(why) => eprintln!("[lesson] steer failed: {why}"),
+				match result {
+					Ok(true) => {
+						page.steps.push(SharedString::from("Read your note"));
+						page.tell_frame_work(cx);
+						cx.notify();
+					}
+					Ok(false) => {
+						// The live turn settled before the steer landed: send as a normal message.
+						page.send_learner_message(fallback, Vec::new(), TurnCause::Message, cx);
+					}
+					Err(why) => {
+						eprintln!("[lesson] steer failed: {why}");
+						page.failure = Some(SharedString::from("Your message didn't go through."));
+						cx.notify();
+					}
+				}
 			},
 		);
 		_task.detach();
@@ -463,36 +477,6 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(super) fn send_approval(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else {
-			if let Some(work) = &mut self.work {
-				work.approvals.retain(|item| item.id != approval_id);
-			}
-			let step = if allow { SharedString::from("Allowed the request") } else { SharedString::from("Didn't run the request") };
-			self.steps.push(step);
-			self.tell_frame_work(cx);
-			cx.notify();
-			return;
-		};
-		let Some(chat_id) = self.chat_id.clone() else { return };
-		if let Some(work) = &mut self.work {
-			work.approvals.retain(|item| item.id != approval_id);
-		}
-		cx.notify();
-		let (chat, id) = (chat_id.to_string(), approval_id.to_string());
-		let _task = bridge::read(
-			cx,
-			"lesson-approval",
-			move || answer_approval(&app, &chat, &id, allow, None, None),
-			|_, result, _| {
-				if let Err(why) = result {
-					eprintln!("[lesson] answer_approval failed: {why}");
-				}
-			},
-		);
-		_task.detach();
-	}
-
 	pub(super) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(TurnCause::Next, cx);
@@ -513,8 +497,17 @@ impl LessonPage {
 						Ok(Ok(KeepGoing::Kept { opener: true, .. })) | Ok(Ok(KeepGoing::Kept { running: true, .. })) => {
 							page.reload_chat(chat_id, cx);
 						}
-						Ok(Ok(_)) => {
-							page.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Next, cx);
+						Ok(Ok(KeepGoing::Kept { opener: false, running: false })) => {
+							page.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx);
+						}
+						Ok(Ok(KeepGoing::UnknownLesson)) => {
+							page.failure = Some(SharedString::from("Couldn't find this lesson."));
+							cx.notify();
+						}
+						Ok(Ok(KeepGoing::NoStop)) => {
+							page.failure = Some(SharedString::from("Nothing is waiting to continue."));
+							page.reload_chat(chat_id, cx);
+							cx.notify();
 						}
 						Ok(Err(why)) | Err(why) => {
 							page.failure = Some(SharedString::from(why));
@@ -525,12 +518,14 @@ impl LessonPage {
 			);
 			return;
 		}
-		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Next, cx);
+		self.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx);
 	}
 
-	/// Sends the opening prompt owed by a newly created lesson so Turn 1 starts immediately.
-	pub(super) fn start_initial_turn(&mut self, prompt: String, cx: &mut Context<Self>) {
-		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments: None, about: None }, Vec::new(), TurnCause::First, cx);
+	/// Sends the opening prompt (and any attachments added on the Study page) owed by a newly
+	/// created lesson so Turn 1 starts immediately.
+	pub(super) fn start_initial_turn(&mut self, prompt: String, attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>, cx: &mut Context<Self>) {
+		let attachments = attachments.filter(|files| !files.is_empty());
+		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, Vec::new(), TurnCause::First, cx);
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {

@@ -11,6 +11,9 @@ use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
+use crate::pages::cheat_sheet::CheatSheetPage;
+use crate::pages::deadline_detail::DeadlineDetailPage;
+use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
@@ -62,6 +65,15 @@ impl Room {
 	}
 }
 
+/// Fields for `Head::Deadline`.
+pub(crate) struct DeadlineHead {
+	pub(crate) space: Option<Space>,
+	pub(crate) title: SharedString,
+	pub(crate) is_interview: bool,
+	pub(crate) deadline_id: SharedString,
+	pub(crate) detail: Entity<DeadlineDetailPage>,
+}
+
 /// What the head along the page says about where you are.
 pub(crate) enum Head {
 	/// Home's date, in full and short for a narrow page, and the days studied once they are read.
@@ -73,6 +85,11 @@ pub(crate) enum Head {
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// A mock exam: its space (for the square), deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
+	/// A deadline detail page: its space crumb, deadline title, Cheat sheet link (unless interview),
+	/// and Edit deadline key.
+	Deadline(DeadlineHead),
+	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
+	CheatSheet { deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }
@@ -84,6 +101,10 @@ pub(crate) struct FrameParts {
 	pub(crate) place: Place,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Vec<Space>,
+	/// Closed spaces, offered inside the "+ Add a space" menu to reopen.
+	pub(crate) closed_spaces: Vec<Space>,
+	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+ Add a space").
+	pub(crate) has_no_space_lessons: bool,
 	/// The spaces were read, and none is open.
 	pub(crate) new_learner: bool,
 	pub(crate) head: Head,
@@ -117,6 +138,10 @@ pub(crate) struct FrameParts {
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,
+	/// Global Quick File Tree drawer entity (`⌘B`).
+	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
+	/// Saved Quick File Tree drawer width when resized; `None` uses default.
+	pub(crate) file_tree_width: Option<f32>,
 }
 
 #[cfg(test)]

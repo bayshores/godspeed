@@ -141,18 +141,22 @@ impl LessonPage {
 				if matches!(&page.waits, Waits::Asking(asking) if !asking.question.is_review()) {
 					return;
 				}
-				if let Ok(Ok(ReviewReply::Next(Some(raw)))) = result
-					&& let Some(question) = review_pending_question(&raw)
-				{
-					let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
-					if !already {
-						let mut asking = Asking::new(question);
-						asking.opened = Some(Moment::now(cx));
-						page.waits = Waits::Asking(Box::new(asking));
-						page.waits_changed = Some(Moment::now(cx));
-						page.sync_writing_box(cx);
-						cx.notify();
+				match result {
+					Ok(Ok(ReviewReply::Next(Some(raw)))) => {
+						if let Some(question) = review_pending_question(&raw) {
+							let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
+							if !already {
+								let mut asking = Asking::new(question);
+								asking.opened = Some(Moment::now(cx));
+								page.waits = Waits::Asking(Box::new(asking));
+								page.waits_changed = Some(Moment::now(cx));
+								page.sync_writing_box(cx);
+								cx.notify();
+							}
+						}
 					}
+					Ok(Ok(_)) => {}
+					Ok(Err(why)) | Err(why) => eprintln!("[lesson] could not load review question for {chat_id}: {why}"),
 				}
 			},
 		);
@@ -480,10 +484,6 @@ impl LessonPage {
 		self.send_stop(cx);
 	}
 
-	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
-		self.send_approval(approval_id, allow, cx);
-	}
-
 	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
 		if self.busy() || self.sending {
 			return;
@@ -500,6 +500,7 @@ impl LessonPage {
 					});
 				}
 			}
+			NextKey::Start => self.start_initial_turn(self.title.to_string(), None, cx),
 			NextKey::StartAgain => self.send_retry(cx),
 			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
 		}

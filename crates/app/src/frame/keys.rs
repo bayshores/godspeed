@@ -1,17 +1,16 @@
 //! The keys of the app's one list (`keymap`) as the frame answers them, today's way: Open Settings,
 //! Go to Graph and Study go where they go in today's app, Back and Forward walk the places
-//! visited, and `?` opens the shortcuts list. A key whose action is not built yet says so at the
-//! window's top; one that belongs to a lesson or to the Graph does that only there, as today's key
-//! does nothing where its page is not open. Esc closes one thing per press, the top one: a dialog,
-//! then a menu or a pop-up (each closes itself), then it leaves a field, then the page's own.
+//! visited, and `?` opens the shortcuts list. A key that belongs to a lesson or to the Graph does
+//! that only there, as today's key does nothing where its page is not open. Esc closes one thing
+//! per press, the top one: a dialog, then a menu or a pop-up (each closes itself), then it leaves
+//! a field, then the page's own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, SharedString, Task, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleThinking};
-use crate::kit::not_built::{SAID_FOR, Said};
 use crate::kit::shortcuts;
 use crate::pages::progress::ProgressPage;
 use crate::pages::{Place, SpacePage};
@@ -28,13 +27,18 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go(route::place_of(GRAPH, frame.active_space(cx).as_deref()), cx)))
 			.on_action(cx.listener(|frame, _: &Study, _, cx| match frame.active_space(cx) {
 				Some(space) => frame.study_in(space, cx),
-				None => frame.go(Place::Home, cx),
+				None => frame.go(Place::Study, cx),
 			}))
-			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
+			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.toggle_file_tree(cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
-			.on_action(cx.listener(|frame, _: &Find, _, cx| {
-				if frame.in_lesson() || matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
-					frame.say("find", cx);
+			.on_action(cx.listener(|frame, _: &Find, window, cx| {
+				if frame.in_lesson() {
+					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
+				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Files, .. }) {
+					let input = frame.files.read(cx).find_input.clone();
+					input.update(cx, |input, cx| input.focus(window, cx));
+				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
+					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
@@ -68,32 +72,13 @@ impl Frame {
 	}
 
 	/// The space whose page is open, or else the one open last, as today's active space.
-	fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
+	pub(super) fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
 		let space = self.place.shown().space().or(self.last_space.as_ref())?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
 
 	fn in_lesson(&self) -> bool {
 		matches!(self.place.shown(), Place::SavedLesson(_))
-	}
-
-	/// Says for a moment that the action `id` is not built yet.
-	fn say(&mut self, id: &str, cx: &mut Context<Self>) {
-		let Some(action) = keymap::action(id) else { return };
-		self.said = Some(Said::new(action.label, cx));
-		self._said = cx.spawn(async move |frame, cx| {
-			cx.background_executor().timer(SAID_FOR).await;
-			// The frame is gone only once its window has closed, and then nothing is left to draw.
-			frame
-				.update(cx, |frame, cx| {
-					if let Some(said) = &mut frame.said {
-						said.leave(cx);
-					}
-					cx.notify();
-				})
-				.unwrap_or_default();
-		});
-		cx.notify();
 	}
 
 	/// The shortcuts list, from `?` or the app menu. A second `?` while it is open leaves it open.
@@ -126,28 +111,86 @@ impl Frame {
 		Some(dialog::draw(open, card, close, window, cx))
 	}
 
-	/// The said tip while it shows, dropped once its leave has ended.
-	pub(super) fn said_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		if self.said.as_ref().is_some_and(|said| said.gone(window, cx)) {
-			self.said = None;
-			self._said = Task::ready(());
-		}
-		Some(self.said.as_ref()?.draw(window, cx))
-	}
-
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(dialog) = self.space_dialog.clone()
+			&& !dialog.read(cx).open.closing()
+		{
+			dialog.update(cx, |s, cx| s.request_close(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress)) {
+			if self.progress.read(cx).has_open_dialog() {
+				self.progress.update(cx, |p, cx| p.close_dialog(window, cx));
+				return;
+			}
+			if self.progress.read(cx).is_renaming() {
+				self.progress.update(cx, ProgressPage::cancel_rename);
+				return;
+			}
+		}
+		if *self.place.shown() == Place::Study && self.study.read(cx).is_picker_open() {
+			self.study.update(cx, |study, cx| study.close_picker(window, cx));
+			return;
+		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
+			return;
+		}
+		if self.in_lesson() && self.lesson.read(cx).is_steering_approval() {
+			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
+			self.cheat_sheet.update(cx, |sheet, cx| sheet.close_approval_steer(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
+			&& self.graph.update(cx, |graph, cx| graph.escape(window, cx))
+		{
+			window.focus(&self.focus, cx);
 			return;
 		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;
 		}
-		if let Place::Space { page: SpacePage::Progress, .. } = self.place.shown() {
-			self.progress.update(cx, ProgressPage::escape);
+		if self.file_tree.read(cx).open {
+			self.file_tree.update(cx, |drawer, cx| {
+				if drawer.browse.creating_in.is_some() || drawer.browse.renaming.is_some() {
+					drawer.browse.cancel_edit();
+					cx.notify();
+				} else {
+					drawer.close(cx);
+				}
+			});
+			return;
+		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).pointing {
+			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
+			return;
+		}
+		match self.place.shown() {
+			Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress) => self.progress.update(cx, ProgressPage::escape),
+			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
+				if files.linking {
+					files.cancel_link_field(cx);
+				} else if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
+					files.browse.cancel_edit();
+					cx.notify();
+				} else if files.boxes_shown() {
+					files.clear_picks(cx);
+				}
+			}),
+			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, cx| {
+				if detail.removing_mock.is_some() {
+					detail.ask_remove_mock(None, cx);
+				} else if detail.mock_box_open {
+					detail.close_mock_box(cx);
+				}
+			}),
+			_ => {}
 		}
 	}
 }

@@ -1,0 +1,204 @@
+//! Quiet layout for the Knowledge Graph page (`SpacePage::Graph` and `Place::NoSpace(SpacePage::Graph)`):
+//! - Waiting / Failed + Retry / Empty (linking to Files tab in a space, or Add files on No space)
+//! - Active: quiet top Find / Add files strip, full-room native GPUI Constellation Canvas with
+//!   optional docked Topic or Fact slip below (or taking the room on small windows), pinned foot
+//!   bar with topic/fact counts + All facts + Whole space, and full-bleed All-facts chain table.
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
+
+use crate::derive::graph::{CamFrame, nothing_grouped, panel_alone, sorts_next_line};
+use crate::derive::graph_figures::figures_of;
+use crate::derive::graph_layout::{fit_picture, star_pitch};
+use crate::frame::go_to;
+use crate::kit::graph::PAGE;
+use crate::kit::graph::bar::{foot_bar, top_strip};
+use crate::kit::graph::canvas::constellation_canvas;
+use crate::kit::graph::chain_table::chain_table_overlay;
+use crate::kit::graph::panels::{fact_pane, topic_pane};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::look::compose::Room;
+use crate::pages::graph::{CachedScene, GraphModel};
+use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::graph::GraphData;
+
+/// Composes the Knowledge Graph page for `room`.
+pub(crate) fn graph(model: &GraphModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let pad_x = cx.look().tokens.space.page_side.at(room.width);
+	let root_id = reg_fills(&format!("{PAGE}:{}", room.width.name()), "graph fills the page area");
+
+	match &model.data {
+		Read::Waiting { .. } => {
+			let tokens = &cx.look().tokens;
+			v_flex()
+				.id(root_id)
+				.size_full()
+				.items_center()
+				.justify_center()
+				.child(Words::new("Loading your graph…", Role::Body, tokens.text.two).named(PAGE, "loading"))
+				.test_support()
+				.into_any_element()
+		}
+		Read::Failed(why) => {
+			let retry_page = model.page.clone();
+			let retry = keys::plain(PAGE, "load-retry", "Try again", cx).on_click(move |_, _, cx| retry_page.update(cx, |g, cx| g.reload(cx)));
+			let tokens = &cx.look().tokens;
+			v_flex()
+				.id(root_id)
+				.size_full()
+				.px(pad_x)
+				.py(px(24.))
+				.gap(px(12.))
+				.child(Words::new("Couldn't load your graph.", Role::Body, tokens.status.wrong).named(PAGE, "load-failed").wraps())
+				.child(Words::new(why.clone(), Role::Ui, tokens.text.two).named(PAGE, "load-failed-detail").wraps())
+				.child(h_flex().child(retry))
+				.test_support()
+				.into_any_element()
+		}
+		Read::Ready(data) => ready_graph(model, data, room, pad_x, root_id, window, cx),
+	}
+}
+
+fn ready_graph(
+	model: &GraphModel,
+	data: &GraphData,
+	room: Room,
+	pad_x: gpui_kit::Pixels,
+	root_id: gpui_kit::ElementId,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	if model.chains_open
+		&& let Some(snap) = &data.snapshot
+	{
+		return div()
+			.id(root_id)
+			.size_full()
+			.child(chain_table_overlay(model, snap, pad_x, window, cx))
+			.test_support()
+			.into_any_element();
+	}
+
+	let has_facts = !data.facts.is_empty();
+	let top = top_strip(model, has_facts, pad_x, window, cx);
+
+	if data.topics.is_empty() || !has_facts {
+		return v_flex()
+			.id(root_id)
+			.size_full()
+			.children(top)
+			.child(empty_graph(model, pad_x, window, cx))
+			.test_support()
+			.into_any_element();
+	}
+
+	let room_w = f32::from(room.size.width).max(320.);
+	let room_h = f32::from(room.size.height).max(240.);
+	let stacked = room_w < 760.;
+	let selected_topic = model.selected_topic.as_deref().and_then(|id| data.topics.iter().find(|t| t.id.as_ref() == id));
+	let selected_fact = model.selected_fact.as_deref().and_then(|id| data.facts.iter().find(|f| f.id.as_ref() == id));
+	let has_panel = selected_fact.is_some() || selected_topic.is_some();
+	let alone = has_panel && panel_alone(room_w, room_h);
+
+	let top_h = if top.is_some() { 44. } else { 0. };
+	let foot_h = 44.;
+	let panel_est_h = if has_panel && !alone { (room_h * 0.36).clamp(180., 280.) } else { 0. };
+	let canvas_w = (room_w - f32::from(pad_x) * 2.).max(240.);
+	let canvas_h = (room_h - top_h - foot_h - panel_est_h).max(160.);
+
+	let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
+	let nn = star_pitch(&sky);
+	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
+	let figures = figures_of(&sky, chains, nn);
+	let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
+	let scene = CachedScene { sky: sky.clone(), frame: cam_frame, nn, figures: figures.clone() };
+	*model.page.read(cx).last_scene.borrow_mut() = Some(scene.clone());
+
+	let cam = model.page.update(cx, |g, cx| g.current_cam(&scene, window, cx));
+	let in_view = if alone { None } else { model.page.read(cx).in_view(&sky, cam_frame, cam, nn, &figures) };
+
+	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
+
+	let panel_el = if let Some(fact) = selected_fact {
+		Some(fact_pane(model, data, fact, selected_topic, stacked, alone, cx))
+	} else {
+		selected_topic.map(|topic| topic_pane(model, data, topic, stacked, alone, cx))
+	};
+
+	let body = if alone {
+		v_flex()
+			.flex_1()
+			.min_h_0()
+			.w_full()
+			.px(pad_x)
+			.py(px(8.))
+			.children(panel_el)
+			.into_any_element()
+	} else {
+		let picture = div()
+			.flex_1()
+			.min_h_0()
+			.w_full()
+			.px(pad_x)
+			.child(constellation_canvas(model, data, scene, cam, note, cx));
+		let slip = panel_el.map(|p| div().flex_none().w_full().px(pad_x).pt(px(8.)).child(p));
+		v_flex().flex_1().min_h_0().w_full().child(picture).children(slip).into_any_element()
+	};
+
+	let topic_count = data.topics.iter().filter(|t| !t.ungrouped).count();
+	let foot = foot_bar(model, topic_count, data.facts.len(), in_view.as_ref(), data.snapshot.is_some(), pad_x, cx);
+
+	v_flex()
+		.id(root_id)
+		.size_full()
+		.min_h_0()
+		.children(top)
+		.child(body)
+		.child(foot)
+		.test_support()
+		.into_any_element()
+}
+
+fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let action = if let Some(space_id) = &model.scope {
+		let target = Place::Space { id: space_id.clone(), page: SpacePage::Files };
+		Key::new(ctl(PAGE, "empty-add-files"), KeyKind::Plain)
+			.h(tokens.size.key)
+			.px(px(14.))
+			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-add-files-label"))
+			.on_click(go_to(&model.frame, target, window))
+			.into_any_element()
+	} else {
+		let import_page = model.page.clone();
+		Key::new(ctl(PAGE, "empty-import-notes"), KeyKind::Plain)
+			.h(tokens.size.key)
+			.px(px(14.))
+			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-import-notes-label"))
+			.on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)))
+			.into_any_element()
+	};
+	let card = v_flex()
+		.max_w(px(460.))
+		.p(px(28.))
+		.gap(px(14.))
+		.items_center()
+		.bg(tokens.surface.raised)
+		.rounded(tokens.radius.raised)
+		.child(Words::new("Start a lesson or add files to build your graph.", Role::Body, tokens.text.two).named(PAGE, "empty-message").wraps())
+		.child(action);
+	v_flex()
+		.flex_1()
+		.min_h_0()
+		.w_full()
+		.px(pad_x)
+		.items_center()
+		.justify_center()
+		.child(card)
+		.into_any_element()
+}

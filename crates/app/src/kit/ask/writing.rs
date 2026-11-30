@@ -1,0 +1,143 @@
+//! The Ask page's raised writing row: `WritingBox` (text + attachments), optional Ideas pop-up
+//! trigger, upward `ModelKey` picker, Stop / Send primary key, and inline error row with retry.
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::PAGE;
+use crate::derive::talk::{TalkRetry, talk_error};
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::pages::ask::AskModel;
+
+/// Renders the Ask writing row with an optional leading slot (used for the Ideas popup in active
+/// chats), the upward model menu, Stop/Send, and any failure banner above it.
+pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let error_row = model.failure.as_ref().map(|raw| {
+		let (sentence, retry) = talk_error(raw);
+		let retry_key = retry.map(|kind| {
+			let label = match kind {
+				TalkRetry::Again => "Try again",
+				TalkRetry::Read => "Reload",
+			};
+			let reload_only = kind == TalkRetry::Read;
+			let ask = model.ask.clone();
+			let tokens = &cx.look().tokens;
+			Key::new(ctl(PAGE, "retry"), KeyKind::Plain)
+				.h(px(28.))
+				.px(px(10.))
+				.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "retry"))
+				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.retry_turn(reload_only, cx)))
+		});
+		let tokens = &cx.look().tokens;
+		h_flex()
+			.id(reg("ask:error"))
+			.w_full()
+			.items_center()
+			.gap(px(10.))
+			.child(div().flex_1().min_w_0().child(Words::new(sentence, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps()))
+			.children(retry_key)
+			.test_support()
+	});
+
+	let model_picker = model_key(model, window, cx);
+	let stop_btn = model.running.then(|| {
+		let ask = model.ask.clone();
+		let tokens = &cx.look().tokens;
+		Key::new(ctl(PAGE, "stop"), KeyKind::OnRaised)
+			.h(tokens.size.key)
+			.px(tokens.space.key_side)
+			.child(Words::new("Stop", Role::Key, tokens.text.one).named(PAGE, "stop"))
+			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.stop_turn(cx)))
+	});
+	let send_btn = {
+		let ask = model.ask.clone();
+		let enabled = model.can_send;
+		let tokens = &cx.look().tokens;
+		Key::new(ctl(PAGE, "send"), KeyKind::Main)
+			.h(tokens.size.key)
+			.px(tokens.space.key_side)
+			.when(!enabled, |k| k.opacity(0.45))
+			.child(Words::new("Send", Role::Key, tokens.text.on_main).named(PAGE, "send"))
+			.on_click(move |_, _, cx| {
+				if enabled {
+					ask.update(cx, |page, cx| page.submit_box(cx));
+				}
+			})
+	};
+
+	let controls = h_flex()
+		.w_full()
+		.h(px(36.))
+		.flex_none()
+		.items_center()
+		.gap(px(8.))
+		.children(leading)
+		.child(div().flex_1())
+		.children(model_picker)
+		.children(stop_btn)
+		.child(send_btn);
+
+	let tokens = &cx.look().tokens;
+	let box_card = v_flex()
+		.id(reg("ask:writing"))
+		.w_full()
+		.flex_none()
+		.pt(px(14.))
+		.px(px(16.))
+		.pb(px(10.))
+		.gap(px(8.))
+		.rounded(tokens.radius.field)
+		.shadow(tokens.shadow.raised.clone())
+		.bg(tokens.surface.raised)
+		.when(!model.health.askable, |el| el.opacity(0.6))
+		.child(div().id(ctl(PAGE, "writing")).w_full().child(model.writing.clone()).test_support())
+		.child(controls)
+		.test_support();
+
+	v_flex().w_full().gap(px(8.)).children(error_row).child(box_card).into_any_element()
+}
+
+/// Model picker button opening upward above the writing row (`Anchor::BottomRight`).
+fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if model.models.is_empty() {
+		return None;
+	}
+	let label = model.current_model_label.clone().unwrap_or_else(|| "Model".into());
+	let tokens = &cx.look().tokens;
+	let trigger = Key::new(ctl(PAGE, "model"), KeyKind::Flat)
+		.h(tokens.size.key)
+		.px(px(8.))
+		.gap(px(4.))
+		.child(Words::new(label, Role::Ui, tokens.text.two).named(PAGE, "model").cut())
+		.child(Icon::new(IconName::ChevronUp).size(px(13.)).text_color(tokens.text.three));
+
+	let active_id = model.current_model_id.as_deref();
+	let items: Vec<MenuItem> = model
+		.models
+		.iter()
+		.enumerate()
+		.map(|(at, option)| {
+			let picked = active_id.map_or(option.default, |id| id == option.id.as_ref());
+			let (ask, next_id) = (model.ask.clone(), option.id.clone());
+			MenuItem {
+				id: SharedString::from(format!("ask-model-{at}")),
+				lead: if picked { MenuLead::Icon(IconName::Check) } else { MenuLead::Blank },
+				label: option.label.clone(),
+				hint: None,
+				tip: None,
+				danger: false,
+				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_model(next_id.clone(), cx))),
+			}
+		})
+		.collect();
+
+	Some(menu::menu("ask-model", trigger, Anchor::BottomRight, items, window, cx))
+}

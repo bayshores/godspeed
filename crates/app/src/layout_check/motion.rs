@@ -11,7 +11,7 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 
-use super::lesson_fixture::{CHAT_ID, CHOICE_RIGHT, REPLY_STREAM};
+use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
@@ -191,7 +191,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let lesson = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let wrong = (choice_right() + 2) % 4;
 	cx.update(|cx| {
 		lesson.update(cx, |page, cx| {
 			page.pick(wrong, cx);
@@ -219,21 +219,23 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	assert_eq!(asked, 0, "lesson at rest after verdict and lit_out asked for {asked} frames");
 }
 
-/// Covers `pop` (`Said` tip enter, travel and leave) and `dialog` (shortcuts card enter and leave).
+/// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).
 #[test]
 fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
 	settle(&mut cx, window);
-	press_key(&mut cx, window, "secondary-f");
+	click(&mut cx, window, ctl("nav", "app"));
 	draw(&mut cx, window);
-	check_overlay(&mut cx, window, Some("reg:said"), "pop enter (start)");
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (start)");
 	step_draw(&mut cx, window, 70);
-	check_overlay(&mut cx, window, Some("reg:said"), "pop enter (middle)");
-	// Advance to `SAID_FOR` (1600 ms total) so the leave timer fires and starts `pop.leave`.
-	step_draw(&mut cx, window, 1530);
-	check_overlay(&mut cx, window, Some("reg:said"), "pop leave (start)");
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (middle)");
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (end)");
+	press_key(&mut cx, window, "escape");
+	draw(&mut cx, window);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop leave (start)");
 	step_draw(&mut cx, window, 45);
-	check_overlay(&mut cx, window, Some("reg:said"), "pop leave (middle)");
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop leave (middle)");
 	step_draw(&mut cx, window, 150);
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "pop at rest asked for frames");

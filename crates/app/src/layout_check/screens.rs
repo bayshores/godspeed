@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_fields, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_settings_agent, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_fields, screens_files, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -36,9 +36,9 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 17;
+const PLACE_ARMS: usize = 18;
 const HOME_ARMS: usize = 5;
-const PROGRESS_ARMS: usize = 5;
+const PROGRESS_ARMS: usize = 6;
 
 /// Drives an opened screen into the state its layout check tests.
 pub(super) type Prepare = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>);
@@ -51,7 +51,7 @@ pub(super) struct Screen {
 	pub(super) prepare: Prepare,
 	/// True when the screen holds a live loop at rest (pulsing placeholders or a working teacher).
 	pub(super) animating: bool,
-	/// True for the recorded lesson, where Activity opens after preparation when it takes the page.
+	/// True for a lesson screen, where Activity opens after preparation when it takes the page.
 	pub(super) lesson: bool,
 }
 
@@ -80,7 +80,13 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
 	("activity:all", screens_activity::activity_follow_and_popover_pass_layout_at_all_four_widths),
+	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
+	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
+	("cheat-sheet:all", screens_cheat_sheet::cheat_sheet_studio_screens_and_interactions_pass_at_all_four_widths),
+	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
+	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
+	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),
 	("home-live:all", screens_home_live::home_live_screens_pass_layout_at_all_four_widths),
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
@@ -91,7 +97,9 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
 	("settings-agent:all", screens_settings_agent::settings_agent_screens_pass_at_all_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
+	("space_dialogs:all", screens_space_dialogs::space_dialogs_and_progress_completion_pass_at_all_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
+	("study:all", screens_study::study_page_screens_pass_at_all_four_widths),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
@@ -103,7 +111,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Ask, Place::Settings,
+		Place::Home, Place::Study, Place::Ask(None), Place::Settings,
 		sp(SpacePage::Progress), sp(SpacePage::Files), sp(SpacePage::Deadlines), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::NoSpace(SpacePage::Progress), Place::NoSpace(SpacePage::Files),
@@ -119,26 +127,57 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	match place {
 		Place::Home => (0, home_screens()),
-		Place::Ask => (1, one("ask", Place::Ask)),
-		Place::Settings => (2, one("settings", Place::Settings)),
+		Place::Study => (1, one("study", Place::Study)),
+		Place::Ask(_) => (2, one("ask", Place::Ask(None))),
+		Place::Settings => (3, one("settings", Place::Settings)),
 		Place::Space { page, .. } => match page {
-			SpacePage::Progress => (3, progress_screens()),
-			SpacePage::Files => (4, one("space-files", sp(SpacePage::Files))),
-			SpacePage::Deadlines => (5, one("space-deadlines", sp(SpacePage::Deadlines))),
-			SpacePage::Graph => (6, one("space-graph", sp(SpacePage::Graph))),
+			SpacePage::Progress => (4, progress_screens()),
+			SpacePage::Files => (5, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),
+			SpacePage::Deadlines => (6, vec![Screen { name: "space-deadlines", place: sp(SpacePage::Deadlines), data: with_data, prepare: screens_deadlines::prepare_space_deadlines, animating: false, lesson: false }]),
+			SpacePage::Graph => (
+				7,
+				vec![Screen {
+					name: "space-graph",
+					place: sp(SpacePage::Graph),
+					data: with_data,
+					prepare: screens_graph::prepare_space_graph,
+					animating: false,
+					lesson: false,
+				}],
+			),
 		},
-		Place::Plugin { .. } => (7, one("plugin", Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() })),
+		Place::Plugin { .. } => (8, one("plugin", Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() })),
 		Place::NoSpace(page) => match page {
-			SpacePage::Progress => (8, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
-			SpacePage::Files => (9, one("no-space-files", Place::NoSpace(SpacePage::Files))),
-			SpacePage::Deadlines => (10, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
-			SpacePage::Graph => (11, one("no-space-graph", Place::NoSpace(SpacePage::Graph))),
+			SpacePage::Progress => (9, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
+			SpacePage::Files => (10, one("no-space-files", Place::NoSpace(SpacePage::Files))),
+			SpacePage::Deadlines => (11, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
+			SpacePage::Graph => (
+				12,
+				vec![Screen {
+					name: "no-space-graph",
+					place: Place::NoSpace(SpacePage::Graph),
+					data: with_data,
+					prepare: screens_graph::prepare_no_space_graph,
+					animating: false,
+					lesson: false,
+				}],
+			),
 		},
-		Place::Deadline(_) => (12, one("deadline", Place::Deadline("dl_mid".into()))),
-		Place::CheatSheet(_) => (13, one("cheat-sheet", Place::CheatSheet("dl_mid".into()))),
-		Place::Mock { .. } => (14, screens_mock::mock_screens()),
-		Place::SavedLesson(_) => (15, lesson_screens()),
-		Place::Gone(_) => (16, one("gone", Place::Gone("/missing".into()))),
+		Place::Deadline(_) => (13, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
+		Place::CheatSheet(_) => (
+			14,
+			vec![Screen {
+				name: "cheat-sheet",
+				place: Place::CheatSheet("dl_mid".into()),
+				data: with_data,
+				prepare: screens_cheat_sheet::prepare_studio,
+				animating: false,
+				lesson: false,
+			}],
+		),
+		Place::Mock { .. } => (15, screens_mock::mock_screens()),
+		Place::SavedLesson(_) => (16, lesson_screens()),
+		Place::Gone(_) => (17, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 
@@ -163,7 +202,7 @@ fn home_screen(state: Read<HomeForm>) -> (usize, Screen) {
 }
 
 fn progress_states() -> [Read<ProgressForm>; PROGRESS_ARMS] {
-	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath)]
+	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath), Read::Ready(ProgressForm::NoSpace)]
 }
 
 fn progress_screens() -> Vec<Screen> {
@@ -183,6 +222,7 @@ fn progress_read_screens(state: Read<ProgressForm>) -> (usize, Vec<Screen>) {
 				p("progress-no-topics", progress_views::SPARSE, |_| progress_views::no_topics(clock::now_ms())),
 				p("progress-all-past", progress_views::SPARSE, |_| progress_views::all_past(clock::now_ms())),
 			]),
+			ProgressForm::NoSpace => (5, vec![Screen::plain("progress-no-space", Place::NoSpace(SpacePage::Progress), with_data)]),
 		},
 	}
 }
@@ -262,12 +302,13 @@ fn now_screen_name(now: &Now) -> &'static str {
 fn lesson_state_screen(waits: &Waits) -> &'static str {
 	match waits {
 		Waits::Asking(asking) => match asking.question.kind {
-			QuestionKind::Choice { .. } | QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
-			QuestionKind::Typed { .. } | QuestionKind::Written(_) => "c-lesson-typed-band",
+			QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
+			QuestionKind::Written(_) => "c-lesson-typed-band",
 		},
 		Waits::Nothing(next) => match next {
 			Some(NextKey::Continue { .. }) => "c-lesson-continue",
 			Some(NextKey::DoneForToday) => "c-lesson-end",
+			Some(NextKey::Start) => "c-lesson-start",
 			Some(NextKey::StartAgain) => "c-lesson-start-again",
 			None => "c-lesson-first",
 		},
@@ -331,13 +372,14 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 			let feed = frame.read(cx).feed().read(cx);
 			let progress = frame.read(cx).progress().clone();
 			let folds = &frame.read(cx).view_state().folds;
-			let model = crate::pages::progress::ProgressModel::new(feed, &space.into(), now_ms, (frame.clone(), progress), folds, cx);
+			let model = crate::pages::progress::ProgressModel::new(feed, Some(&space.into()), now_ms, (frame.clone(), progress), folds, cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");
 	}
 	let lesson_cases = [
 		(LessonShows::First, "c-lesson-first"),
+		(LessonShows::Start, "c-lesson-start"),
 		(LessonShows::StartAgain, "c-lesson-start-again"),
 		(LessonShows::Arrival, "c-lesson-arrival"),
 		(LessonShows::TypedBand, "c-lesson-typed-band"),

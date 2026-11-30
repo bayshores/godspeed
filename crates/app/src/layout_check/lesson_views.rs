@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
 use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson_fixture::{self, CHAT_ID, CHOICE_RIGHT, REPLY_STREAM, SPACE};
+use super::lesson_fixture::{self, CHAT_ID, REPLY_STREAM, SPACE, choice_right};
 use super::screens::{Prepare, Screen};
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -17,10 +17,11 @@ use crate::pages::Place;
 use crate::pages::lesson::{LessonPage, NextKey, Waits, Work};
 use crate::pages::lesson_state::BoxAction;
 
-pub(super) const LESSON_ARMS: usize = 15;
+pub(super) const LESSON_ARMS: usize = 16;
 
 pub(super) const LESSON_STATES: [LessonShows; LESSON_ARMS] = [
 	LessonShows::First,
+	LessonShows::Start,
 	LessonShows::StartAgain,
 	LessonShows::Arrival,
 	LessonShows::Picked,
@@ -45,20 +46,21 @@ pub(super) fn lesson_screen(state: LessonShows) -> (usize, Screen) {
 	}
 	let (arm, prep, animating): (usize, Prepare, bool) = match state {
 		LessonShows::First => (0, prep!(First), true),
-		LessonShows::StartAgain => (1, prep!(StartAgain), false),
-		LessonShows::Arrival => (2, prep!(Arrival), false),
-		LessonShows::Picked => (3, prep!(Picked), false),
-		LessonShows::Wait => (4, prep!(Wait), true),
-		LessonShows::Writing => (5, prep!(Writing), true),
-		LessonShows::Right => (6, prep!(Right), false),
-		LessonShows::Wrong => (7, prep!(Wrong), false),
-		LessonShows::DidntKnow => (8, prep!(DidntKnow), false),
-		LessonShows::TypedBand => (9, prep!(TypedBand), false),
-		LessonShows::Allow => (10, prep!(Allow), true),
-		LessonShows::TypedWrong => (11, prep!(TypedWrong), false),
-		LessonShows::Continue => (12, prep!(Continue), false),
-		LessonShows::End => (13, prep!(End), false),
-		LessonShows::Error => (14, prep!(Error), false),
+		LessonShows::Start => (1, prep!(Start), false),
+		LessonShows::StartAgain => (2, prep!(StartAgain), false),
+		LessonShows::Arrival => (3, prep!(Arrival), false),
+		LessonShows::Picked => (4, prep!(Picked), false),
+		LessonShows::Wait => (5, prep!(Wait), true),
+		LessonShows::Writing => (6, prep!(Writing), true),
+		LessonShows::Right => (7, prep!(Right), false),
+		LessonShows::Wrong => (8, prep!(Wrong), false),
+		LessonShows::DidntKnow => (9, prep!(DidntKnow), false),
+		LessonShows::TypedBand => (10, prep!(TypedBand), false),
+		LessonShows::Allow => (11, prep!(Allow), true),
+		LessonShows::TypedWrong => (12, prep!(TypedWrong), false),
+		LessonShows::Continue => (13, prep!(Continue), false),
+		LessonShows::End => (14, prep!(End), false),
+		LessonShows::Error => (15, prep!(Error), false),
 	};
 	(arm, Screen::lesson(state.picture(), Place::SavedLesson(CHAT_ID.into()), prep, animating))
 }
@@ -71,6 +73,8 @@ pub(super) fn lesson_screens() -> Vec<Screen> {
 pub(super) enum LessonShows {
 	/// First turn waiting for the teacher's first step.
 	First,
+	/// Never-started lesson with no messages yet: "Start" without "Try asking".
+	Start,
 	/// First reply stopped before the first step landed: "Start again".
 	StartAgain,
 	/// Loaded lesson with its first choice question waiting.
@@ -102,6 +106,7 @@ impl LessonShows {
 	pub(super) fn picture(self) -> &'static str {
 		match self {
 			LessonShows::First => "c-lesson-first",
+			LessonShows::Start => "c-lesson-start",
 			LessonShows::StartAgain => "c-lesson-start-again",
 			LessonShows::Arrival => "c-lesson-arrival",
 			LessonShows::Picked => "c-lesson-picked",
@@ -174,9 +179,14 @@ fn answer(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) {
 /// Drives the opened lesson to `shows` and lets its moves settle.
 pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	let page = load_arrival(cx, frame);
-	let wrong = (CHOICE_RIGHT + 2) % 4;
+	let right = choice_right();
+	let wrong = (right + 2) % 4;
 	match shows {
 		LessonShows::First => prepare_first(cx, window, &page),
+		LessonShows::Start => {
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::unstarted_record(), false, cx)));
+			play_for(cx, window, QUIET);
+		}
 		LessonShows::StartAgain => {
 			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::empty_record(), false, cx)));
 			play_for(cx, window, QUIET);
@@ -185,7 +195,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 		LessonShows::Picked => {
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
-					page.pick(CHOICE_RIGHT, cx);
+					page.pick(right, cx);
 					page.rate(3, cx);
 				});
 			});
@@ -198,7 +208,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			play_for(cx, window, 300);
 		}
 		LessonShows::Right => {
-			answer(cx, &page, CHOICE_RIGHT);
+			answer(cx, &page, right);
 			cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Right, Some(1), cx)));
 			play_for(cx, window, QUIET);
 		}

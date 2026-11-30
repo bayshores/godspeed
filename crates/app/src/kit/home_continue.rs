@@ -53,7 +53,7 @@ pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, w
 			.children(newest.color_index.map(|color| square(color, cx)))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(meta_text, Role::Ui, tokens.text.two).named("home", "continue-left").cut()))
 	});
-	let progress = newest.blocks.map(|blocks| step_blocks(blocks, newest.color_index, newest.is_homework, cx));
+	let progress = newest.blocks.map(|blocks| step_blocks("home", blocks, newest.color_index, newest.is_homework, cx));
 	let action = keys::plain("home", "continue-key", newest.key_label, cx)
 		.on_click(go_to(frame, Place::SavedLesson(newest.chat_id.clone()), window));
 	let hero = h_flex()
@@ -98,7 +98,8 @@ pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, w
 	)
 }
 
-fn step_blocks(blocks: Count, color_index: Option<usize>, is_homework: bool, cx: &App) -> AnyElement {
+/// Renders the step/problem progress blocks and count label for a Continue card.
+pub(crate) fn step_blocks(page: &str, blocks: Count, color_index: Option<usize>, is_homework: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let current = color_index.map_or(tokens.text.one, |color| tokens.spaces[color].fill);
 	let bars = (0..blocks.total.min(12)).map(|at| {
@@ -115,7 +116,7 @@ fn step_blocks(blocks: Count, color_index: Option<usize>, is_homework: bool, cx:
 		.gap(px(10.))
 		.pt(px(2.))
 		.child(h_flex().flex_none().gap(px(STEP_GAP)).children(bars))
-		.child(Words::new(count, Role::Ui, tokens.text.three).named("home", "continue-count"))
+		.child(Words::new(count, Role::Ui, tokens.text.three).named(page, "continue-count"))
 		.into_any_element()
 }
 

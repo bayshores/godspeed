@@ -9,7 +9,7 @@ use gs_services::plugins::{
 	install_from_folder, install_from_list, installed_manifest, list_plugins, listed_plugins, plugin_view, remove_plugin, set_state,
 };
 
-use crate::records::mock::stop_text;
+use crate::records::files_ops::stop_text;
 
 /// One manifest-declared plugin setting specification.
 #[derive(Clone, Debug, PartialEq)]

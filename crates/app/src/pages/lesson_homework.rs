@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Context, ScrollHandle, SharedString, Task, point, px};
+use gpui_kit::{Context, ScrollHandle, SharedString, Task};
 
 use super::lesson::{LessonPage, Waits};
 use crate::bridge;
-use crate::derive::lesson_layout::{LineBox, Pads, RestPage, SheetBox, problem_folded, resting_top, whole_line_top};
+use crate::derive::lesson_layout::problem_folded;
 use crate::motion::moment::Moment;
 use crate::records::lesson_sheets::{EndNotesData, LessonExtras, OpenProblem, ProblemListItem, fetch_problem_piece_png};
 
@@ -159,26 +159,12 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Scrolls the lesson reading column back to its resting position and hides the jump key.
+	/// Scrolls the lesson reading column back to its end and hides the jump key.
 	pub(crate) fn jump_to_end(&mut self, cx: &mut Context<Self>) {
 		self.following = true;
 		self.homework.scrolled_up = false;
-		self.scroll_to_rest();
+		self.column.scroll_to_bottom();
 		cx.notify();
-	}
-
-	/// Places the reading column at the offset `resting_top` and `whole_line_top` prescribe.
-	pub(crate) fn scroll_to_rest(&self) {
-		let end = f32::from(self.column.max_offset().y);
-		if end <= 0.0 {
-			self.column.scroll_to_bottom();
-			return;
-		}
-		let view = f32::from(self.column.bounds().size.height);
-		let sheet = matches!(self.waits, Waits::Asking(_)).then_some(SheetBox { top: end, beside: true });
-		let lines: [LineBox; 0] = [];
-		let rest = whole_line_top(resting_top(end, RestPage { view, pads: Pads { top: 16.0 }, sheet, part: None, reply: None }), &lines);
-		self.column.set_offset(point(px(0.), px(-rest)));
 	}
 
 	/// Updates whether the learner is scrolled above the resting end.

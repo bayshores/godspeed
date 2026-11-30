@@ -1,0 +1,393 @@
+//! Sheet chat column for Cheat Sheet Studio (`sheet-chat.tsx`): collapsible rules chips with
+//! remove `✕`, learner message plates (pointed region note + image thumbnails / file chips),
+//! agent `TeacherText` replies with clickable `"Made version N · Show"` and saved-rule lines,
+//! live working indicator + `Stop`, `AskedOn::Sheet` Permission/Plan approval cards, failure +
+//! `Try again`, and the foot `WritingBox` with `PointedChip` and `"Ask <teacher>"`.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px};
+
+use super::PAGE;
+use super::approvals::sheet_approval_card;
+use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::lesson::figure::inked_image;
+use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::pages::cheat_sheet::CheatSheetModel;
+use crate::records::cheat_sheet::{SheetFileRef, SheetMessageRecord, SheetRuleRecord, SheetStudioView};
+
+const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
+
+/// Bare writing box shown inline inside the centered empty studio before anything is asked.
+pub(crate) fn bare_sheet_box(model: &CheatSheetModel, view: &SheetStudioView, cx: &mut App) -> AnyElement {
+	let notes = box_notes(model, view, cx);
+	let box_card = writing_card(model, view, cx);
+	v_flex().id(reg("cheat-sheet:bare-box")).w_full().gap(px(10.)).children(notes).child(box_card).test_support().into_any_element()
+}
+
+/// Full side/bottom chat panel once the sheet has any version, message, or rule.
+pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, window: &mut Window, cx: &mut App) -> AnyElement {
+	let rules = (!view.rules.is_empty()).then(|| rules_section(model, &view.rules, cx));
+	let empty_line = (view.current().is_some() && view.messages.is_empty()).then(|| {
+		Words::new(empty_chat_line(true), Role::Ui, cx.look().tokens.text.two).named(PAGE, "chat-empty").wraps()
+	});
+
+	let current_n = view.current().map(|v| v.n);
+	let messages: Vec<AnyElement> = view
+		.messages
+		.iter()
+		.enumerate()
+		.map(|(idx, msg)| match msg {
+			SheetMessageRecord::You { text, files, region, .. } => learner_message(model, view, idx, text, files, region.as_ref(), cx),
+			SheetMessageRecord::Agent { id, text, version, rules } => {
+				let can_show = version.is_some_and(|n| view.version(n).is_some());
+				agent_message(model, idx, id, text, *version, current_n, can_show, rules, cx)
+			}
+		})
+		.collect();
+
+	let live = live_status(model, view, window, cx);
+	let tokens = &cx.look().tokens;
+	let surface = tokens.surface.page;
+
+	let thread = v_flex()
+		.id(reg("scroll:cheat-sheet:thread"))
+		.w_full()
+		.flex_1()
+		.min_h_0()
+		.gap(px(14.))
+		.px(px(18.))
+		.pt(px(16.))
+		.pb(px(16.))
+		.overflow_y_scroll()
+		.track_scroll(&model.chat_scroll)
+		.children(rules)
+		.children(empty_line)
+		.children(messages)
+		.children(live)
+		.test_support();
+
+	let notes = box_notes(model, view, cx);
+	let box_card = writing_card(model, view, cx);
+	let foot = v_flex().w_full().flex_none().gap(px(8.)).px(px(18.)).pt(px(8.)).pb(px(16.)).children(notes).child(box_card);
+
+	v_flex()
+		.id(reg_fills("cheat-sheet:panel", "a chat log fills its column"))
+		.size_full()
+		.min_w_0()
+		.min_h_0()
+		.rounded(cx.look().tokens.radius.panel)
+		.bg(surface)
+		.overflow_hidden()
+		.child(with_edge_fades(thread, &model.chat_scroll, surface).flex_1().min_h_0())
+		.child(foot)
+		.test_support()
+		.into_any_element()
+}
+
+fn rules_section(model: &CheatSheetModel, rules: &[SheetRuleRecord], cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let chevron = if model.rules_open { IconName::ChevronDown } else { IconName::ChevronRight };
+	let toggle_page = model.page.clone();
+	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
+		.h(tokens.size.bar_key)
+		.px(px(6.))
+		.gap(px(6.))
+		.child(Icon::new(chevron).size(px(12.)).text_color(tokens.text.two))
+		.child(Words::new(format!("This sheet's rules ({})", rules.len()), Role::Ui, tokens.text.two).named(PAGE, "rules-toggle"))
+		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_rules(cx)));
+
+	let chips = model.rules_open.then(|| {
+		let items = rules.iter().enumerate().map(|(i, rule)| rule_chip(model, i, rule, cx));
+		v_flex().w_full().gap(px(6.)).children(items)
+	});
+
+	v_flex().id(reg("cheat-sheet:rules")).w_full().flex_none().gap(px(8.)).child(h_flex().child(toggle)).children(chips).test_support().into_any_element()
+}
+
+fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let rm_page = model.page.clone();
+	let text_to_remove = rule.text.clone();
+	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Flat)
+		.size(px(22.))
+		.justify_center()
+		.tip("Remove rule")
+		.child(Icon::new(IconName::Close).size(px(12.)).text_color(tokens.text.three))
+		.on_click(move |_, _, cx| rm_page.update(cx, |p, cx| p.remove_rule(text_to_remove.clone(), cx)));
+
+	h_flex()
+		.id(reg(&format!("cheat-sheet:rule-{idx}")))
+		.max_w_full()
+		.items_center()
+		.gap(px(6.))
+		.pl(px(10.))
+		.pr(px(4.))
+		.py(px(4.))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.raised)
+		.child(div().flex_1().min_w_0().child(Words::new(rule.text.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-{idx}")).wraps()))
+		.child(remove)
+		.test_support()
+		.into_any_element()
+}
+
+fn learner_message(
+	model: &CheatSheetModel,
+	view: &SheetStudioView,
+	idx: usize,
+	text: &SharedString,
+	files: &[SheetFileRef],
+	region: Option<&crate::derive::cheat_sheet::SheetRegion>,
+	cx: &mut App,
+) -> AnyElement {
+	let pointed_line = region.map(|r| {
+		let label = format!("Pointed at {}", pointed_label(r, view.pages_of(r.n)));
+		Words::new(label, Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("msg-pointed-{idx}")).wraps()
+	});
+	let body = (!text.trim().is_empty()).then(|| Words::new(text.clone(), Role::Body, cx.look().tokens.text.one).named(PAGE, &format!("msg-you-{idx}")).wraps());
+	let files_row = (!files.is_empty()).then(|| learner_files(model, idx, files, cx));
+
+	let tokens = &cx.look().tokens;
+	v_flex()
+		.id(reg(&format!("cheat-sheet:msg-{idx}")))
+		.w_full()
+		.p(px(12.))
+		.gap(px(6.))
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.raised)
+		.children(pointed_line)
+		.children(body)
+		.children(files_row)
+		.test_support()
+		.into_any_element()
+}
+
+fn learner_files(model: &CheatSheetModel, msg_idx: usize, files: &[SheetFileRef], cx: &mut App) -> AnyElement {
+	let items: Vec<AnyElement> = files
+		.iter()
+		.enumerate()
+		.map(|(i, f)| {
+			if !f.is_pdf
+				&& let Some(file_key) = &f.file
+				&& let Some(bytes) = model.chat_pictures.get(file_key)
+				&& let Some(rendered) = inked_image(bytes, true, cx)
+			{
+				let tokens = &cx.look().tokens;
+				return div()
+					.id(reg(&format!("cheat-sheet:pic-{msg_idx}-{i}")))
+					.h(px(96.))
+					.w(px(128.))
+					.rounded(tokens.radius.row)
+					.bg(tokens.surface.page)
+					.overflow_hidden()
+					.child(img(ImageSource::Render(rendered)).size_full())
+					.test_support()
+					.into_any_element();
+			}
+			let tokens = &cx.look().tokens;
+			h_flex()
+				.max_w(px(220.))
+				.px(px(8.))
+				.py(px(4.))
+				.rounded(tokens.radius.row)
+				.bg(tokens.surface.page)
+				.child(Words::new(f.name.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("file-{msg_idx}-{i}")).cut())
+				.into_any_element()
+		})
+		.collect();
+	h_flex().w_full().flex_wrap().items_start().gap(px(8.)).children(items).into_any_element()
+}
+
+#[expect(clippy::too_many_arguments, reason = "renders one agent chat reply with optional version chip and saved rules")]
+fn agent_message(
+	model: &CheatSheetModel,
+	idx: usize,
+	id: &SharedString,
+	text: &SharedString,
+	version: Option<usize>,
+	current_n: Option<usize>,
+	has_versions: bool,
+	saved_rules: &[SharedString],
+	cx: &App,
+) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let body: Option<AnyElement> = if let Some(entity) = model.teacher_texts.get(id) {
+		Some(div().w_full().child(entity.clone()).into_any_element())
+	} else if !text.trim().is_empty() {
+		Some(Words::new(text.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("msg-agent-{idx}")).wraps().into_any_element())
+	} else {
+		None
+	};
+
+	let made = version.map(|n| {
+		let label = if Some(n) == current_n { format!("Made version {n}, the sheet now") } else { format!("Made version {n}") };
+		let show_el = has_versions.then(|| Words::new("Show", Role::Key, tokens.text.two).named(PAGE, &format!("made-show-{idx}")));
+		let page = model.page.clone();
+		Key::new(ctl(PAGE, &format!("made-{idx}")), KeyKind::Plain)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.gap(px(8.))
+			.child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, &format!("made-label-{idx}")).cut())
+			.children(show_el)
+			.on_click(move |_, _, cx| {
+				if has_versions {
+					page.update(cx, |p, cx| p.show_version(n, cx));
+				}
+			})
+	});
+
+	let rule_lines = saved_rules.iter().enumerate().map(|(r_idx, rule)| {
+		Words::new(format!("Saved a rule for this sheet: {rule}"), Role::Ui, tokens.text.two).named(PAGE, &format!("saved-rule-{idx}-{r_idx}")).wraps()
+	});
+
+	v_flex()
+		.id(reg(&format!("cheat-sheet:agent-{idx}")))
+		.w_full()
+		.gap(px(8.))
+		.children(body)
+		.children(made.map(|btn| h_flex().w_full().child(btn)))
+		.children(rule_lines)
+		.test_support()
+		.into_any_element()
+}
+
+fn live_status(model: &CheatSheetModel, view: &SheetStudioView, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	let mut out = Vec::new();
+	if view.running.is_some() {
+		let stop_page = model.page.clone();
+		let stop_btn = keys::quiet(PAGE, "stop", "Stop", cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| stop_page.update(cx, |p, cx| p.stop_run(cx)));
+		let tokens = &cx.look().tokens;
+		out.push(
+			h_flex()
+				.id(reg("cheat-sheet:working"))
+				.w_full()
+				.flex_wrap()
+				.items_center()
+				.gap(px(10.))
+				.child(Words::new(format!("{} is on it", model.teacher), Role::Ui, tokens.text.two).named(PAGE, "working"))
+				.child(stop_btn)
+				.test_support()
+				.into_any_element(),
+		);
+		for (at, approval) in view.approvals.iter().enumerate() {
+			out.push(sheet_approval_card(&model.page, approval, at, window, cx));
+		}
+	} else if let Some(err) = &view.error {
+		let retry_page = model.page.clone();
+		let retry_btn = keys::plain(PAGE, "retry", "Try again", cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| retry_page.update(cx, |p, cx| p.retry_run(cx)));
+		let tokens = &cx.look().tokens;
+		out.push(
+			v_flex()
+				.id(reg("cheat-sheet:failed"))
+				.w_full()
+				.p(px(12.))
+				.gap(px(8.))
+				.rounded(tokens.radius.block)
+				.bg(tokens.surface.raised)
+				.child(Words::new(format!("{} couldn't finish that.", model.teacher), Role::Ui, tokens.status.wrong).named(PAGE, "failed-head").wraps())
+				.child(Words::new(err.clone(), Role::Ui, tokens.text.two).named(PAGE, "failed-body").wraps())
+				.child(h_flex().child(retry_btn))
+				.test_support()
+				.into_any_element(),
+		);
+	}
+	out
+}
+
+fn box_notes(model: &CheatSheetModel, view: &SheetStudioView, cx: &mut App) -> Vec<AnyElement> {
+	let mut out = Vec::new();
+	let err = if view.newer {
+		Some(SharedString::from(NEWER_NOTICE))
+	} else {
+		model.action_error.clone()
+	};
+	if let Some(msg) = err {
+		out.push(Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "error").wraps().into_any_element());
+	}
+	if let Some(pointed) = &model.pointed {
+		out.push(pointed_chip(model, view, pointed, cx));
+	}
+	out
+}
+
+fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &PointedRegion, cx: &mut App) -> AnyElement {
+	let thumb = (!pointed.png.is_empty()).then(|| inked_image(&pointed.png, true, cx)).flatten().map(|picture| {
+		div()
+			.w(px(36.))
+			.h(px(24.))
+			.flex_none()
+			.rounded(px(3.))
+			.bg(gpui_kit::rgb(0xffffff))
+			.overflow_hidden()
+			.child(img(ImageSource::Render(picture)).size_full())
+	});
+	let tokens = &cx.look().tokens;
+	let label = format!("Pointing at {}", pointed_label(&pointed.region, view.pages_of(pointed.region.n)));
+	let clear_page = model.page.clone();
+	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Flat)
+		.size(px(22.))
+		.justify_center()
+		.tip("Don't send the part you pointed at")
+		.child(Icon::new(IconName::Close).size(px(12.)).text_color(tokens.text.two))
+		.on_click(move |_, _, cx| clear_page.update(cx, |p, cx| p.clear_pointed(cx)));
+
+	h_flex()
+		.id(reg("cheat-sheet:pointed-chip"))
+		.max_w_full()
+		.items_center()
+		.gap(px(8.))
+		.px(px(8.))
+		.py(px(5.))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.raised)
+		.children(thumb)
+		.child(div().flex_1().min_w_0().child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "pointed-chip").cut()))
+		.child(clear_btn)
+		.test_support()
+		.into_any_element()
+}
+
+fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let enabled = model.can_send;
+	let ask_label = format!("Ask {}", model.teacher);
+	let has_approval = view.running.is_some() && !view.approvals.is_empty();
+	// Never place a second bright key beside a waiting approval card's Allow / Approve button.
+	let key_kind = if enabled && !has_approval { KeyKind::Main } else { KeyKind::OnRaised };
+	let text_tone = if key_kind == KeyKind::Main { tokens.text.on_main } else { tokens.text.two };
+	let send_page = model.page.clone();
+	let ask_btn = Key::new(ctl(PAGE, "ask"), key_kind)
+		.h(tokens.size.key)
+		.px(tokens.space.key_side)
+		.when(!enabled, |k| k.opacity(0.5))
+		.child(Words::new(ask_label, Role::Key, text_tone).named(PAGE, "ask"))
+		.on_click(move |_, _, cx| {
+			if enabled {
+				send_page.update(cx, |p, cx| p.submit_box(cx));
+			}
+		});
+
+	let blocked = view.running.is_some() || view.newer || model.busy_send;
+	v_flex()
+		.id(reg("cheat-sheet:writing"))
+		.w_full()
+		.flex_none()
+		.pt(px(12.))
+		.px(px(14.))
+		.pb(px(10.))
+		.gap(px(8.))
+		.rounded(tokens.radius.field)
+		.shadow(tokens.shadow.raised.clone())
+		.bg(tokens.surface.raised)
+		.when(blocked, |el| el.opacity(0.65))
+		.child(div().id(ctl(PAGE, "writing")).w_full().child(model.writing.clone()).test_support())
+		.child(h_flex().w_full().justify_end().child(ask_btn))
+		.test_support()
+		.into_any_element()
+}
