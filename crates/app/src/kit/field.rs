@@ -14,7 +14,6 @@ use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
 /// Chrome configuration for Quiet's shared field well.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by text, date, and time fields and layout_check::screens_fields"))]
 pub(crate) struct WellSpec<'a> {
 	pub(crate) page: &'a str,
 	pub(crate) thing: &'a str,
@@ -25,7 +24,6 @@ pub(crate) struct WellSpec<'a> {
 
 /// Quiet's shared field well: `tokens.field` height, padding, corner radius, `moves.focus` fill
 /// glide, and optional error line `error_gap` below.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by text, date, and time fields and layout_check::screens_fields"))]
 pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, spec.thing);
 	let move_focus = cx.look().moves.focus;
@@ -48,7 +46,6 @@ pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Win
 }
 
 /// A Quiet one-line field bound to `state`, with an optional error line below it.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by the pages that draw one-line fields, and by layout_check::screens_fields"))]
 pub(crate) fn field(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;

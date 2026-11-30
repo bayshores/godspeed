@@ -112,7 +112,6 @@ impl ViewState {
 	}
 
 	/// Stores a finite, positive pane width under `key`.
-	#[cfg_attr(not(test), expect(dead_code, reason = "pane drag writers call this once resizable panes land"))]
 	pub(crate) fn set_pane_width(&mut self, key: impl Into<String>, width: f32) {
 		if width.is_finite() && width > 0. {
 			self.panes.insert(key.into(), width);
@@ -249,6 +248,17 @@ impl ViewStateStore {
 		self.state.window = Some(window);
 		self.dirty = true;
 		true
+	}
+
+	/// Updates one pane's dragged width and writes the file immediately.
+	pub(crate) fn set_pane_width(&mut self, key: impl Into<String>, width: f32) {
+		let key = key.into();
+		if self.state.panes.get(&key) == Some(&width) {
+			return;
+		}
+		self.state.set_pane_width(key, width);
+		self.dirty = true;
+		self.save();
 	}
 
 	/// Updates Follow and writes the file immediately.

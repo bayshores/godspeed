@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window, contain
 
 use super::Frame;
 use crate::derive::home::date_words;
+use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::not_built;
 use crate::look::compose::{Head, Room};
 use crate::look::{ActiveLook as _, quiet};
@@ -51,7 +52,10 @@ impl Frame {
 			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
 				let space = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref()).cloned();
-				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open), || LessonModel::new(feed.data(), space.as_ref(), lesson, open));
+				let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
+				let dock_key = dock_width.map(|w| w.round() as i32);
+				let frame_ref = frame.clone();
+				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
 				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
@@ -86,13 +90,15 @@ pub(super) struct Changes {
 	pub(super) lesson: u64,
 }
 
+type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
+
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
 #[derive(Default)]
 pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
-	lesson: Kept<(u64, u64, Option<SharedString>, bool), LessonModel>,
+	lesson: Kept<LessonKey, LessonModel>,
 }
 
 impl Models {

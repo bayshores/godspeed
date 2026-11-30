@@ -10,12 +10,15 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
+use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{FOLD_MIN, TurnPlace, TurnPlaceInput, fold_room, turn_place};
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::figure::{figure, visual_figure};
 use crate::kit::lesson::plan::{PlanAt, plan};
 use crate::kit::lesson::problem::{PinnedFold, ProblemPane, left_split_width, open_problem_pane, problem_exceeds_fold};
 use crate::kit::lesson::record::{answered, filed_card, plate};
+use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
 use crate::kit::lesson::turn::{TurnParts, above, well};
 use crate::kit::lesson::wait::{WaitShow, wait_block};
 use crate::kit::scroll_edges::with_edge_fades;
@@ -139,8 +142,47 @@ impl Seen {
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = Seen::of(model, cx);
 	let changed = model.page.read(cx).waits_changed;
+	let active_dock = model.page.read(cx).panels.active_dock();
+	let color = {
+		let tokens = &cx.look().tokens;
+		model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill)
+	};
+	if let Some(kind) = active_dock {
+		let window_w = f32::from(window.viewport_size().width);
+		let dock = match kind {
+			DockPanelKind::Document => doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w }, window, cx),
+			DockPanelKind::Sheet => sheet_panel(SheetPanelView { frame: &model.frame, page: &model.page, saved_width: model.dock_width, window_w }, window, cx),
+		};
+		if let Some(dock) = dock {
+			let outer_id = reg_fills(&format!("lesson:{}", room.width.name()), "holds the lesson beside its docked panel");
+			if room.size.width < px(820.) {
+				return h_flex().id(outer_id).size_full().justify_center().p(px(8.)).child(dock).test_support().into_any_element();
+			}
+			let max_w = dock_max_width(window_w);
+			let default_w = match kind {
+				DockPanelKind::Document => DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_DEFAULT_W),
+				DockPanelKind::Sheet => DOCK_DEFAULT_W,
+			};
+			let used = dock_width(model.dock_width.unwrap_or(default_w), window_w) + 12.;
+			let mut inner_size = room.size;
+			inner_size.width = (room.size.width - px(used)).max(px(360.));
+			let inner_room = Room::of(inner_size);
+			let body = lesson_body(model, &seen, changed, color, (inner_room, false), window, cx);
+			return h_flex()
+				.id(outer_id)
+				.size_full()
+				.min_w_0()
+				.child(div().flex_1().min_w_0().h_full().child(body))
+				.child(div().flex_none().h_full().py(px(8.)).pr(px(12.)).child(dock))
+				.test_support()
+				.into_any_element();
+		}
+	}
+	lesson_body(model, &seen, changed, color, (room, true), window, cx)
+}
+
+fn lesson_body(model: &LessonModel, seen: &Seen, changed: Option<Moment>, color: Hsla, (room, tag_outer): (Room, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let color = model.space.as_ref().map_or(tokens.text.one, |space| tokens.spaces[space.color_index].fill);
 	let side = tokens.space.page_side.at(room.width);
 	let gutter = px(if room.width == Width::Narrow { GUTTER_NARROW } else { GUTTER });
 	let has_plan = !seen.plan_steps.is_empty();
@@ -154,20 +196,21 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 	});
 	let show_reading_paper = !matches!(place, TurnPlace::Left | TurnPlace::Pinned);
 	let plan_el = plan(&model.page, seen.plan_at(seen.pin_problem), color, window, cx);
-	let items = column(model, &seen, gutter, color, show_reading_paper, window, cx);
+	let items = column(model, seen, gutter, color, show_reading_paper, window, cx);
 	let jump = seen.scrolled_up.then(|| jump_to_end_row(&model.page, side, cx));
 
 	if let Some(problem) = seen.open_problem.as_ref().filter(|_| seen.pin_problem) {
-		let ctx = ProblemCtx { model, seen: &seen, problem, plan_el, items, jump, room, side, gutter, accent: color, changed };
+		let ctx = ProblemCtx { model, seen, problem, plan_el, items, jump, room, side, gutter, accent: color, changed };
 		return match place {
 			TurnPlace::Left => left_split(ctx, window, cx),
 			_ => pinned_layout(ctx, window, cx),
 		};
 	}
 
+	let suffix = if tag_outer { room.width.name() } else { "inner" };
 	let id = match room.width {
-		Width::Narrow | Width::Medium => reg_fills(&format!("lesson:{}", room.width.name()), "docks Your turn at the foot while the lesson grows"),
-		Width::Wide | Width::VeryWide => reg(&format!("lesson:{}", room.width.name())),
+		Width::Narrow | Width::Medium => reg_fills(&format!("lesson:{suffix}"), "docks Your turn at the foot while the lesson grows"),
+		Width::Wide | Width::VeryWide => reg(&format!("lesson:{suffix}")),
 	};
 	match room.width {
 		Width::Wide | Width::VeryWide => {

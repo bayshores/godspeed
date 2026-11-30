@@ -20,6 +20,7 @@ mod rules;
 mod screens;
 mod screens_fields;
 mod screens_lesson_layout;
+mod screens_lesson_panels;
 mod screens_live_lesson;
 mod screens_popups;
 mod screens_questions;

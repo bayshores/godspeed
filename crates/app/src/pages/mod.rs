@@ -7,6 +7,7 @@ pub(crate) mod lesson;
 mod lesson_drafts;
 mod lesson_find;
 pub(crate) mod lesson_homework;
+pub(crate) mod lesson_panels;
 mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod progress;

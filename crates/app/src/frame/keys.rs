@@ -37,7 +37,11 @@ impl Frame {
 					frame.say("find", cx);
 				}
 			}))
-			.on_action(cx.listener(|frame, _: &RenameLesson, _, cx| frame.say_in_lesson("rename-session", cx)))
+			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
+				if frame.in_lesson() {
+					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
+				}
+			}))
 			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, crate::pages::lesson::LessonPage::toggle_thinking);
@@ -71,12 +75,6 @@ impl Frame {
 
 	fn in_lesson(&self) -> bool {
 		matches!(self.place.shown(), Place::SavedLesson(_))
-	}
-
-	fn say_in_lesson(&mut self, id: &str, cx: &mut Context<Self>) {
-		if self.in_lesson() {
-			self.say(id, cx);
-		}
 	}
 
 	/// Says for a moment that the action `id` is not built yet.
@@ -140,6 +138,10 @@ impl Frame {
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
+			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
+			return;
+		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;

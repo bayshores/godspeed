@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
-use gs_core::messages::input_events::{About, ChatInput, TurnInput};
+use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
@@ -19,6 +19,7 @@ use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, cl
 #[cfg(all(test, target_os = "macos"))]
 use super::lesson::AnsweredBlock;
 use super::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
+use super::lesson_drafts::learner_message_input;
 use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
@@ -33,7 +34,15 @@ impl LessonPage {
 	/// updates stay synchronized without polling.
 	pub(super) fn watch_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let kinds: &'static [EventKind] = &[EventKind::TurnStarted, EventKind::TurnSettled, EventKind::LessonWork, EventKind::RecordChanged, EventKind::JobsChanged, EventKind::VaultNotesChanged];
+		let kinds: &'static [EventKind] = &[
+			EventKind::TurnStarted,
+			EventKind::TurnSettled,
+			EventKind::LessonWork,
+			EventKind::RecordChanged,
+			EventKind::JobsChanged,
+			EventKind::VaultNotesChanged,
+			EventKind::CheatSheetChanged,
+		];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
@@ -58,9 +67,14 @@ impl LessonPage {
 					page._stream = Task::ready(());
 					page.sending = false;
 					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id.clone(), cx);
 				}
 				EventKind::RecordChanged | EventKind::VaultNotesChanged => {
 					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id.clone(), cx);
+				}
+				EventKind::CheatSheetChanged => {
+					page.reload_sheet_view(cx);
 				}
 				_ => {}
 			}
@@ -529,7 +543,7 @@ impl LessonPage {
 		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Retry, cx);
 	}
 
-	fn dispatch_turn_input(&mut self, input: ChatInput, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
+	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(cause, cx);
 			return;
@@ -582,105 +596,6 @@ impl LessonPage {
 		self.tell_frame_work(cx);
 		cx.notify();
 	}
-
-	/// Test-only helper for fixed-snapshot layout checks: records a verdict on the waiting
-	/// question, moves it to the reading column, and optionally lights a completed plan step.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn apply_fixture_verdict(&mut self, verdict: Verdict, light_step: Option<usize>, cx: &mut Context<Self>) {
-		self.work = None;
-		if let Waits::Asking(asking) = &mut self.waits {
-			if let Some((answer, saved)) = &mut asking.sent {
-				*saved = verdict;
-				let (answer_text, typed_answer, dont_know) = match answer {
-					Answer::Picked(at) => (asking.question.choices().get(*at).map(|c| c.label.clone()), None, false),
-					Answer::PickedMany(many) => {
-						let labels: Vec<&str> = many.iter().filter_map(|at| asking.question.choices().get(*at).map(|c| c.label.as_ref())).collect();
-						((!labels.is_empty()).then(|| SharedString::from(labels.join(", "))), None, false)
-					}
-					Answer::Typed(typed) => (None, Some(typed.clone()), false),
-					Answer::Code(code) => (Some(code.clone()), None, false),
-					Answer::DontKnow => (None, None, true),
-				};
-				let right_text = if asking.question.is_choice() {
-					let labels: Vec<&str> = asking.question.right_indices().iter().filter_map(|i| asking.question.choices().get(*i).map(|c| c.label.as_ref())).collect();
-					(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
-				} else {
-					None
-				};
-				self.blocks.push(Block::Answered(AnsweredBlock {
-					tool_call_id: asking.question.tool_call_id.clone(),
-					question: asking.question.question.clone(),
-					answer_text,
-					typed_answer,
-					dont_know,
-					verdict: Some(verdict),
-					right_text,
-					typed_right: asking.typed_right.clone(),
-				}));
-			}
-			asking.judged = Some(Moment::now(cx));
-		}
-		if let Some(step) = light_step {
-			self.done = (step + 1).max(self.done);
-			self.lit = Some((step, Moment::now(cx)));
-		}
-		self.tell_frame_work(cx);
-		cx.notify();
-	}
-
-	/// Test-only helper for fixed-snapshot layout checks: sets the lesson's work state directly.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_fixture_work(&mut self, work: Option<Work>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
-		self.following = work.is_some();
-		self.work = work;
-		self.steps = steps;
-		self.follow_end();
-		self.tell_frame_work(cx);
-		cx.notify();
-	}
-
-	/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
-		self.waits = waits;
-		self.waits_changed = Some(Moment::now(cx));
-		cx.notify();
-	}
-
-	/// Test-only helper for fixed-snapshot layout checks: pushes a streamed chunk into the reading column.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn push_fixture_text(&mut self, text: &str, cx: &mut Context<Self>) {
-		self.push_stream_text(text, cx);
-	}
-
-	/// Test-only helper for fixed-snapshot layout checks: sets an error banner.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_fixture_failure(&mut self, message: Option<SharedString>, cx: &mut Context<Self>) {
-		self.failure = message;
-		cx.notify();
-	}
-}
-
-/// Routes an Ask-teacher message according to what currently waits in Your turn:
-/// - open From earlier review -> `ChatInput::Text` with `About::Review { of, picked }`
-/// - open next-topic opener -> `ChatInput::Text` with `About::Opener(topic_done_call_id)`
-/// - pending teacher question tool call -> `ChatInput::Side`
-/// - nothing waiting -> plain `ChatInput::Text` (`about: None`)
-fn learner_message_input(waits: &Waits, text: String, attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>) -> ChatInput {
-	if let Waits::Asking(asking) = waits
-		&& asking.sent.is_none()
-	{
-		if let Some(of) = asking.question.review_of() {
-			let choices = asking.question.choices();
-			let picked = asking.picked_all.iter().filter_map(|&at| choices.get(at).map(|c| c.label.to_string())).collect();
-			return ChatInput::Text { text, attachments, about: Some(About::Review { of: of.clone(), picked }) };
-		}
-		if let Some(opener_id) = &asking.question.opener_call_id {
-			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
-		}
-		return ChatInput::Side { text, attachments };
-	}
-	ChatInput::Text { text, attachments, about: None }
 }
 
 fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<gs_core::messages::attachments::ChatAttachment>> {
@@ -692,56 +607,81 @@ async fn send_chat_input(app: &Arc<gs_services::App>, chat_id: &str, input: Chat
 	if reply.ok() { Ok(()) } else { Err(reply.text().to_owned()) }
 }
 
-#[cfg(test)]
-mod tests {
-	use gs_json::json;
-
+#[cfg(all(test, target_os = "macos"))]
+mod mac_fixtures {
 	use super::*;
-	use crate::pages::lesson::Asking;
-	use crate::records::lesson_questions::{build_pending_question, review_pending_question};
 
-	#[test]
-	fn learner_message_input_routes_opener_review_side_and_plain_text() {
-		let quiz_args = json!({
-			"question": "What is P(D|+)?",
-			"options": [{ "label": "About 9%", "value": "9" }, { "label": "About 50%", "value": "50" }],
-			"correctAnswer": "9"
-		});
-		let opener = build_pending_question("td_1", Some("td_1"), "quiz", &quiz_args);
-		let opener_waits = Waits::Asking(Box::new(Asking::new(opener)));
-		assert_eq!(
-			learner_message_input(&opener_waits, "Explain priors".to_owned(), None),
-			ChatInput::Text { text: "Explain priors".to_owned(), attachments: None, about: Some(About::Opener("td_1".to_owned())) }
-		);
-
-		let review_raw = json!({
-			"of": { "chatId": "c1", "toolCallId": "q1" },
-			"topic": "Bayes",
-			"quiz": quiz_args
-		});
-		let mut review_asking = Asking::new(review_pending_question(&review_raw).unwrap());
-		review_asking.picked_all = vec![0];
-		let first_label = review_asking.question.choices()[0].label.to_string();
-		let review_waits = Waits::Asking(Box::new(review_asking));
-		assert_eq!(
-			learner_message_input(&review_waits, "Why?".to_owned(), None),
-			ChatInput::Text {
-				text: "Why?".to_owned(),
-				attachments: None,
-				about: Some(About::Review { of: json!({ "chatId": "c1", "toolCallId": "q1" }), picked: vec![first_label] }),
+	impl LessonPage {
+		/// Test-only helper for fixed-snapshot layout checks: records a verdict on the waiting
+		/// question, moves it to the reading column, and optionally lights a completed plan step.
+		pub(crate) fn apply_fixture_verdict(&mut self, verdict: Verdict, light_step: Option<usize>, cx: &mut Context<Self>) {
+			self.work = None;
+			if let Waits::Asking(asking) = &mut self.waits {
+				if let Some((answer, saved)) = &mut asking.sent {
+					*saved = verdict;
+					let (answer_text, typed_answer, dont_know) = match answer {
+						Answer::Picked(at) => (asking.question.choices().get(*at).map(|c| c.label.clone()), None, false),
+						Answer::PickedMany(many) => {
+							let labels: Vec<&str> = many.iter().filter_map(|at| asking.question.choices().get(*at).map(|c| c.label.as_ref())).collect();
+							((!labels.is_empty()).then(|| SharedString::from(labels.join(", "))), None, false)
+						}
+						Answer::Typed(typed) => (None, Some(typed.clone()), false),
+						Answer::Code(code) => (Some(code.clone()), None, false),
+						Answer::DontKnow => (None, None, true),
+					};
+					let right_text = if asking.question.is_choice() {
+						let labels: Vec<&str> = asking.question.right_indices().iter().filter_map(|i| asking.question.choices().get(*i).map(|c| c.label.as_ref())).collect();
+						(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
+					} else {
+						None
+					};
+					self.blocks.push(Block::Answered(AnsweredBlock {
+						tool_call_id: asking.question.tool_call_id.clone(),
+						question: asking.question.question.clone(),
+						answer_text,
+						typed_answer,
+						dont_know,
+						verdict: Some(verdict),
+						right_text,
+						typed_right: asking.typed_right.clone(),
+					}));
+				}
+				asking.judged = Some(Moment::now(cx));
 			}
-		);
+			if let Some(step) = light_step {
+				self.done = (step + 1).max(self.done);
+				self.lit = Some((step, Moment::now(cx)));
+			}
+			self.tell_frame_work(cx);
+			cx.notify();
+		}
 
-		let regular = build_pending_question("q2", None, "quiz", &quiz_args);
-		let side_waits = Waits::Asking(Box::new(Asking::new(regular)));
-		assert_eq!(
-			learner_message_input(&side_waits, "Hint?".to_owned(), None),
-			ChatInput::Side { text: "Hint?".to_owned(), attachments: None }
-		);
+		/// Test-only helper for fixed-snapshot layout checks: sets the lesson's work state directly.
+		pub(crate) fn set_fixture_work(&mut self, work: Option<Work>, steps: Vec<SharedString>, cx: &mut Context<Self>) {
+			self.following = work.is_some();
+			self.work = work;
+			self.steps = steps;
+			self.follow_end();
+			self.tell_frame_work(cx);
+			cx.notify();
+		}
 
-		assert_eq!(
-			learner_message_input(&Waits::Nothing(None), "Next topic?".to_owned(), None),
-			ChatInput::Text { text: "Next topic?".to_owned(), attachments: None, about: None }
-		);
+		/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
+		pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
+			self.waits = waits;
+			self.waits_changed = Some(Moment::now(cx));
+			cx.notify();
+		}
+
+		/// Test-only helper for fixed-snapshot layout checks: pushes a streamed chunk into the reading column.
+		pub(crate) fn push_fixture_text(&mut self, text: &str, cx: &mut Context<Self>) {
+			self.push_stream_text(text, cx);
+		}
+
+		/// Test-only helper for fixed-snapshot layout checks: sets an error banner.
+		pub(crate) fn set_fixture_failure(&mut self, message: Option<SharedString>, cx: &mut Context<Self>) {
+			self.failure = message;
+			cx.notify();
+		}
 	}
 }

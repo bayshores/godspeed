@@ -10,6 +10,7 @@ use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 use super::activity::Doing;
 use super::lesson_find::Find;
 use super::lesson_homework::LessonHomework;
+use super::lesson_panels::LessonPanels;
 use super::{Place, SpacePage};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
@@ -189,6 +190,7 @@ pub(crate) struct LessonPage {
 	pub(crate) find: Option<Find>,
 	pub(super) saved_draft: Option<LessonDraft>,
 	pub(crate) homework: LessonHomework,
+	pub(crate) panels: LessonPanels,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
@@ -249,6 +251,7 @@ impl LessonPage {
 			find: None,
 			saved_draft: None,
 			homework: LessonHomework::new(),
+			panels: LessonPanels::new(),
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
@@ -317,6 +320,7 @@ impl LessonPage {
 		self.apply_saved_draft(saved_draft, cx);
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
+			self.reload_panels(chat_id.clone(), cx);
 			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
 				self.start_initial_turn(prompt, cx);
 			} else {
@@ -359,6 +363,7 @@ impl LessonPage {
 		self.find = None;
 		self.saved_draft = None;
 		self.homework.reset();
+		self.panels.reset();
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -497,7 +502,10 @@ impl LessonPage {
 		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, view.attach, cx));
 	}
 
-	fn open_source(&self, source: &str, cx: &mut Context<Self>) {
+	fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
+		if self.open_source_in_document(source, cx) {
+			return;
+		}
 		match self.space.clone() {
 			Some(space) => {
 				if let Some(frame) = self.frame.upgrade() {
@@ -569,15 +577,17 @@ fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, has_
 
 /// What the look draws the lesson page from.
 pub(crate) struct LessonModel {
+	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<LessonPage>,
 	pub(crate) teacher: SharedString,
 	pub(crate) space: Option<crate::pages::home::SpaceRef>,
 	pub(crate) activity_open: bool,
+	pub(crate) dock_width: Option<f32>,
 }
 
 impl LessonModel {
-	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, page: Entity<LessonPage>, activity_open: bool) -> LessonModel {
+	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, activity_open: bool, dock_width: Option<f32>) -> LessonModel {
 		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
-		LessonModel { page, teacher: data.teacher_name(), space, activity_open }
+		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width }
 	}
 }

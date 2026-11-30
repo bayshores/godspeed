@@ -2,6 +2,8 @@
 //! answering, and skipping (`gs_services::turns::review`) for `LessonPage`.
 
 use gpui_kit::{App, Context, SharedString, Window};
+use gs_core::messages::attachments::ChatAttachment;
+use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
@@ -15,6 +17,7 @@ use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::kit::lesson::review::from_earlier_row;
 use crate::motion::moment::Moment;
+use crate::records::lesson_panels::build_skip_input;
 use crate::records::lesson_questions::review_pending_question;
 use crate::view_state::{LessonDraft, QuestionDraft};
 
@@ -508,6 +511,47 @@ impl LessonPage {
 		}
 		self.send_retry(cx);
 	}
+
+	/// Skips the waiting question without recording a graded miss (`dismissed: true`,
+	/// `OpenerAnswer { answer: None }`, or `skip_review`), stopping any in-flight reply first.
+	pub(super) fn send_skip_question(&mut self, cx: &mut Context<Self>) {
+		if matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none() && asking.question.is_review()) {
+			self.skip_review(cx);
+			return;
+		}
+		let input = match &self.waits {
+			Waits::Asking(asking) if asking.sent.is_none() => build_skip_input(&asking.question),
+			_ => return,
+		};
+		if self.busy() {
+			self.send_stop(cx);
+		}
+		self.waits = Waits::Nothing(None);
+		self.waits_changed = Some(Moment::now(cx));
+		self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
+	}
+}
+
+/// Routes an Ask-teacher message according to what currently waits in Your turn:
+/// - open From earlier review -> `ChatInput::Text` with `About::Review { of, picked }`
+/// - open next-topic opener -> `ChatInput::Text` with `About::Opener(topic_done_call_id)`
+/// - pending teacher question tool call -> `ChatInput::Side`
+/// - nothing waiting -> plain `ChatInput::Text` (`about: None`)
+pub(super) fn learner_message_input(waits: &Waits, text: String, attachments: Option<Vec<ChatAttachment>>) -> ChatInput {
+	if let Waits::Asking(asking) = waits
+		&& asking.sent.is_none()
+	{
+		if let Some(of) = asking.question.review_of() {
+			let choices = asking.question.choices();
+			let picked = asking.picked_all.iter().filter_map(|&at| choices.get(at).map(|c| c.label.to_string())).collect();
+			return ChatInput::Text { text, attachments, about: Some(About::Review { of: of.clone(), picked }) };
+		}
+		if let Some(opener_id) = &asking.question.opener_call_id {
+			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
+		}
+		return ChatInput::Side { text, attachments };
+	}
+	ChatInput::Text { text, attachments, about: None }
 }
 
 #[cfg(test)]
@@ -517,7 +561,52 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-	use crate::records::lesson_questions::build_pending_question;
+	use crate::records::lesson_questions::{build_pending_question, review_pending_question};
+
+	#[test]
+	fn learner_message_input_routes_opener_review_side_and_plain_text() {
+		let quiz_args = json!({
+			"question": "What is P(D|+)?",
+			"options": [{ "label": "About 9%", "value": "9" }, { "label": "About 50%", "value": "50" }],
+			"correctAnswer": "9"
+		});
+		let opener = build_pending_question("td_1", Some("td_1"), "quiz", &quiz_args);
+		let opener_waits = Waits::Asking(Box::new(Asking::new(opener)));
+		assert_eq!(
+			learner_message_input(&opener_waits, "Explain priors".to_owned(), None),
+			ChatInput::Text { text: "Explain priors".to_owned(), attachments: None, about: Some(About::Opener("td_1".to_owned())) }
+		);
+
+		let review_raw = json!({
+			"of": { "chatId": "c1", "toolCallId": "q1" },
+			"topic": "Bayes",
+			"quiz": quiz_args
+		});
+		let mut review_asking = Asking::new(review_pending_question(&review_raw).unwrap());
+		review_asking.picked_all = vec![0];
+		let first_label = review_asking.question.choices()[0].label.to_string();
+		let review_waits = Waits::Asking(Box::new(review_asking));
+		assert_eq!(
+			learner_message_input(&review_waits, "Why?".to_owned(), None),
+			ChatInput::Text {
+				text: "Why?".to_owned(),
+				attachments: None,
+				about: Some(About::Review { of: json!({ "chatId": "c1", "toolCallId": "q1" }), picked: vec![first_label] }),
+			}
+		);
+
+		let regular = build_pending_question("q2", None, "quiz", &quiz_args);
+		let side_waits = Waits::Asking(Box::new(Asking::new(regular)));
+		assert_eq!(
+			learner_message_input(&side_waits, "Hint?".to_owned(), None),
+			ChatInput::Side { text: "Hint?".to_owned(), attachments: None }
+		);
+
+		assert_eq!(
+			learner_message_input(&Waits::Nothing(None), "Next topic?".to_owned(), None),
+			ChatInput::Text { text: "Next topic?".to_owned(), attachments: None, about: None }
+		);
+	}
 
 	#[test]
 	fn merge_draft_persists_picks_confidence_and_modified_code_and_prunes_empty() {
