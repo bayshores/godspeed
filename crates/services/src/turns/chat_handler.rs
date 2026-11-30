@@ -44,7 +44,7 @@ use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesso
 use super::reply_nudges::{add_notes, call_refusal, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
-use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
+use super::turn_runs::{Unstarted, clear_turn_failure, register_turn, remember_turn_failure, unregister_turn};
 use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
@@ -393,13 +393,21 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let extracts = extracts_facts(kind.as_deref()) && effective["graph"]["enabled"].truthy();
 	let chunk_tokens = effective["graph"]["extractionChunkTokens"].as_f64().unwrap_or_default();
 	let turn_usage_id = ids::uuid();
+	// The last turn's failure belongs to that turn; this one reports its own.
+	clear_turn_failure(app, chat_id);
 	let handle = run_pi_turn(TurnSpec {
 		turn,
 		on_error: Box::new({
 			let chat_id = chat_id.to_owned();
+			let app = Arc::downgrade(app);
 			move |err| {
 				eprintln!("[chat {chat_id}] turn error: {err}");
-				"An error occurred.".to_owned()
+				let text = "An error occurred.".to_owned();
+				// Remembered so a view that attaches after the turn ended still shows it.
+				if let Some(app) = app.upgrade() {
+					remember_turn_failure(&app, &chat_id, &text);
+				}
+				text
 			}
 		}),
 		on_settle_error: Box::new(settlement_error_text),
