@@ -23,6 +23,7 @@ use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::lesson::{StreamEvent, build_quiz_answer, build_typed_answer, parse_sse_line, read_lesson, read_work};
+use crate::records::lesson_panels::build_skip_input;
 use crate::writing::TypedMath;
 
 impl LessonPage {
@@ -30,7 +31,15 @@ impl LessonPage {
 	/// updates stay synchronized without polling.
 	pub(super) fn watch_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let kinds: &'static [EventKind] = &[EventKind::TurnStarted, EventKind::TurnSettled, EventKind::LessonWork, EventKind::RecordChanged, EventKind::JobsChanged, EventKind::VaultNotesChanged];
+		let kinds: &'static [EventKind] = &[
+			EventKind::TurnStarted,
+			EventKind::TurnSettled,
+			EventKind::LessonWork,
+			EventKind::RecordChanged,
+			EventKind::JobsChanged,
+			EventKind::VaultNotesChanged,
+			EventKind::CheatSheetChanged,
+		];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
@@ -55,9 +64,14 @@ impl LessonPage {
 					page._stream = Task::ready(());
 					page.sending = false;
 					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id.clone(), cx);
 				}
 				EventKind::RecordChanged | EventKind::VaultNotesChanged => {
 					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id.clone(), cx);
+				}
+				EventKind::CheatSheetChanged => {
+					page.reload_sheet_view(cx);
 				}
 				_ => {}
 			}
@@ -283,6 +297,21 @@ impl LessonPage {
 			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
 			None => ChatInput::Answer { tool_call_id: tool_call_id.to_string(), answer: payload, attachments: None },
 		};
+		self.dispatch_turn_input(input, TurnCause::Answer, cx);
+	}
+
+	/// Skips the waiting question without recording a graded miss (`dismissed: true` or
+	/// `OpenerAnswer { answer: None }`), stopping any in-flight reply first.
+	pub(super) fn send_skip_question(&mut self, cx: &mut Context<Self>) {
+		let input = match &self.waits {
+			Waits::Asking(asking) if asking.sent.is_none() => build_skip_input(&asking.question),
+			_ => return,
+		};
+		if self.busy() {
+			self.send_stop(cx);
+		}
+		self.waits = Waits::Nothing(None);
+		self.waits_changed = Some(Moment::now(cx));
 		self.dispatch_turn_input(input, TurnCause::Answer, cx);
 	}
 

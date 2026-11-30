@@ -36,7 +36,11 @@ impl Frame {
 					frame.say("find", cx);
 				}
 			}))
-			.on_action(cx.listener(|frame, _: &RenameLesson, _, cx| frame.say_in_lesson("rename-session", cx)))
+			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
+				if frame.in_lesson() {
+					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
+				}
+			}))
 			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| frame.say_in_lesson("toggle-user-thinking", cx)))
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
@@ -121,6 +125,10 @@ impl Frame {
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
+			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
+			return;
+		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;

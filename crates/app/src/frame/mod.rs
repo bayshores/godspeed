@@ -27,6 +27,7 @@ use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
+use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
@@ -352,6 +353,13 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Persists a resizable pane's dragged width in `view_state`.
+	pub(crate) fn set_pane_width(&mut self, key: impl Into<String>, width: f32, cx: &mut Context<Self>) {
+		self.view_state.set_pane_width(key, width);
+		self.changes.lesson += 1;
+		cx.notify();
+	}
+
 	/// Toggles one day group's fold on `space`'s Progress page and saves it to the view-state file.
 	pub(crate) fn toggle_progress_fold(&mut self, space: &str, group: &str, cx: &mut Context<Self>) {
 		let key = progress_fold_key(space, group);
@@ -393,6 +401,7 @@ impl Render for Frame {
 			focus_field(&self.home, self.window, cx);
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
+		let lesson_modal = lesson_dialog(&frame, &self.lesson, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
@@ -426,5 +435,6 @@ impl Render for Frame {
 			.children(shortcuts)
 			.children(search)
 			.children(ask)
+			.children(lesson_modal)
 	}
 }

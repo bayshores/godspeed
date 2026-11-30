@@ -1,0 +1,286 @@
+//! Pure models for the lesson's docked panels, Document viewer, citation jumps and Lesson stats,
+//! matching `lesson-dock-model.ts`, `document-model.ts`, and `usage-format.ts`.
+
+use std::collections::HashMap;
+
+use gpui_kit::SharedString;
+
+/// The panels a lesson can dock beside its page, one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DockPanelKind {
+	Sheet,
+	Document,
+}
+
+/// Minimum width of a docked panel beside a lesson.
+pub(crate) const DOCK_MIN_W: f32 = 320.0;
+/// Default width of the Cheat sheet dock before dragging.
+pub(crate) const DOCK_DEFAULT_W: f32 = 340.0;
+/// Default width of the Document dock so letter pages read near printed size.
+pub(crate) const DOCUMENT_DEFAULT_W: f32 = 520.0;
+/// Minimum room the lesson page keeps beside a docked panel.
+pub(crate) const SESSION_MIN_W: f32 = 1000.0;
+/// Key under which dragged lesson-dock width is stored in `view_state.rs`.
+pub(crate) const DOCK_WIDTH_KEY: &str = "lesson-dock";
+
+/// A page is counted as in view once its top passes this share of the viewport height.
+const READ_LINE: f32 = 0.4;
+/// Room left above a page or highlighted box when scrolling to it.
+const MARGIN: f32 = 16.0;
+/// Roughly 375 words per printed page so lesson sizes read in pages rather than raw tokens.
+const TOKENS_PER_PAGE: f64 = 500.0;
+
+/// The panel currently open: `asked` while the lesson has that panel's content, else `None`.
+pub(crate) fn open_panel(asked: Option<DockPanelKind>, has_sheet: bool, has_doc: bool) -> Option<DockPanelKind> {
+	match asked {
+		Some(DockPanelKind::Sheet) if has_sheet => Some(DockPanelKind::Sheet),
+		Some(DockPanelKind::Document) if has_doc => Some(DockPanelKind::Document),
+		_ => None,
+	}
+}
+
+/// Maximum width the docked panel may reach inside a window of `window_w` pt.
+pub(crate) fn dock_max_width(window_w: f32) -> f32 {
+	(window_w - SESSION_MIN_W).max(DOCK_MIN_W)
+}
+
+/// Clamps `wanted` into `[DOCK_MIN_W, window_w - SESSION_MIN_W]`, rounded to whole points.
+pub(crate) fn dock_width(wanted: f32, window_w: f32) -> f32 {
+	wanted.min(window_w - SESSION_MIN_W).max(DOCK_MIN_W).round()
+}
+
+/// One file listed for the lesson's Document panel.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LessonDocument {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) path: Option<SharedString>,
+	pub(crate) pdf: bool,
+	pub(crate) pages: Option<usize>,
+	pub(crate) aspect: Option<f32>,
+}
+
+/// One cropped stretch of an open problem printed in a PDF.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PieceBox {
+	pub(crate) file_id: SharedString,
+	pub(crate) page: usize,
+	pub(crate) aspect: f32,
+	pub(crate) crop: [f32; 4],
+}
+
+/// A highlighted box on a PDF page, as fractions `[0, 1]` of the page.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PageBox {
+	pub(crate) page: usize,
+	pub(crate) aspect: f32,
+	pub(crate) x: f32,
+	pub(crate) y: f32,
+	pub(crate) w: f32,
+	pub(crate) h: f32,
+}
+
+/// Where the open problem sits in one of the lesson's documents.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ProblemPlace {
+	pub(crate) file_id: SharedString,
+	pub(crate) page: usize,
+	pub(crate) boxes: Vec<PageBox>,
+}
+
+/// The PDF files available in the Document panel's picker, in list order.
+pub(crate) fn document_choices(documents: &[LessonDocument]) -> Vec<&LessonDocument> {
+	documents.iter().filter(|doc| doc.pdf).collect()
+}
+
+/// The PDF currently shown: `picked` while it is still present, else the first PDF, else `None`.
+pub(crate) fn shown_document<'a>(documents: &'a [LessonDocument], picked: Option<&str>) -> Option<&'a LessonDocument> {
+	let pdfs = document_choices(documents);
+	picked.and_then(|id| pdfs.iter().copied().find(|doc| doc.id.as_ref() == id)).or_else(|| pdfs.first().copied())
+}
+
+/// Where the open problem sits: its printed piece's box when available, else its page in the list file.
+pub(crate) fn problem_place(piece: Option<&PieceBox>, page: Option<usize>, list_file_id: Option<&str>) -> Option<ProblemPlace> {
+	if let Some(piece) = piece {
+		let [left, top, right, bottom] = piece.crop;
+		return Some(ProblemPlace {
+			file_id: piece.file_id.clone(),
+			page: piece.page,
+			boxes: vec![PageBox {
+				page: piece.page,
+				aspect: piece.aspect,
+				x: left,
+				y: top,
+				w: (right - left).max(0.0),
+				h: (bottom - top).max(0.0),
+			}],
+		});
+	}
+	match (page, list_file_id) {
+		(Some(page), Some(file_id)) => Some(ProblemPlace { file_id: SharedString::from(file_id.to_owned()), page, boxes: Vec::new() }),
+		_ => None,
+	}
+}
+
+/// Aspect ratio (width over height) for each page of `file_id`: pages holding a problem box use
+/// their own aspect, and every other page uses `aspect`.
+pub(crate) fn page_aspects(pages: usize, aspect: f32, place: Option<&ProblemPlace>, file_id: &str) -> Vec<f32> {
+	let mut own = HashMap::new();
+	if let Some(place) = place
+		&& place.file_id.as_ref() == file_id
+	{
+		for box_ in &place.boxes {
+			own.insert(box_.page, box_.aspect);
+		}
+	}
+	(1..=pages).map(|page| own.get(&page).copied().unwrap_or(aspect)).collect()
+}
+
+/// The 1-based page in view: the last page whose top sits at or above the viewport reading line.
+pub(crate) fn page_at(tops: &[f32], scroll_top: f32, view_h: f32) -> usize {
+	if tops.is_empty() {
+		return 1;
+	}
+	let line = scroll_top + view_h * READ_LINE;
+	let mut at = 0usize;
+	for (i, &top) in tops.iter().enumerate() {
+		if top <= line {
+			at = i;
+		}
+	}
+	(at + 1).min(tops.len())
+}
+
+/// Scroll offset that reveals a page (or a highlighted box on it with a third of spare room above).
+pub(crate) fn scroll_target(page_top: f32, page_height: f32, box_: Option<&PageBox>, view_h: f32, room: f32) -> f32 {
+	let goal = match box_ {
+		Some(box_) => {
+			let top = page_top + box_.y * page_height;
+			let height = box_.h * page_height;
+			if height + 2.0 * MARGIN <= view_h {
+				top - (view_h - height) / 3.0
+			} else {
+				top - MARGIN
+			}
+		}
+		None => page_top - MARGIN,
+	};
+	goal.min(room).max(0.0).round()
+}
+
+/// Parses a `TeacherText` source label (`"Week 6 slides.pdf, p. 12"` or `"Notes.pdf, pp. 4-6"`)
+/// into `(file_name, start_page)`. Returns `None` for web URLs or labels without a page number.
+pub(crate) fn parse_source_citation(label: &str) -> Option<(String, usize)> {
+	let (name, range) = label.rsplit_once(", ")?;
+	let trimmed = range.trim();
+	let rest = trimmed
+		.strip_prefix("pp.")
+		.or_else(|| trimmed.strip_prefix("p."))
+		.or_else(|| trimmed.strip_prefix("pages"))
+		.or_else(|| trimmed.strip_prefix("page"))?
+		.trim_start();
+	let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+	let page = digits.parse::<usize>().ok().filter(|&p| p > 0)?;
+	Some((name.trim().to_owned(), page))
+}
+
+fn page_count(tokens: f64) -> usize {
+	((tokens / TOKENS_PER_PAGE).round().max(1.0)) as usize
+}
+
+/// `"about 80 pages"` or `"about 1 page"` for a token count.
+pub(crate) fn pages_label(tokens: f64) -> String {
+	let pages = page_count(tokens);
+	if pages == 1 { "about 1 page".to_owned() } else { format!("about {pages} pages") }
+}
+
+/// Lesson size against where earlier turns get summarized (`"about 79 of 80 pages"` / `"about 79 pages"`).
+pub(crate) fn lesson_size_label(tokens: Option<f64>, summarize_at: Option<f64>) -> Option<String> {
+	let tokens = tokens?;
+	match summarize_at {
+		Some(limit) if limit > 0.0 => Some(format!("about {} of {} pages", page_count(tokens), page_count(limit))),
+		_ => Some(pages_label(tokens)),
+	}
+}
+
+/// Joins unique plan labels with `" + "`, or `"–"` when none are known.
+pub(crate) fn plan_cost_label(providers: &[String]) -> String {
+	let mut seen = Vec::new();
+	for label in providers {
+		if !label.is_empty() && !seen.contains(label) {
+			seen.push(label.clone());
+		}
+	}
+	if seen.is_empty() { "–".to_owned() } else { seen.join(" + ") }
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn doc(id: &str, name: &str, pdf: bool) -> LessonDocument {
+		LessonDocument { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()), path: None, pdf, pages: pdf.then_some(4), aspect: pdf.then_some(0.75) }
+	}
+
+	#[test]
+	fn open_panel_and_dock_width_match_lesson_dock_model() {
+		assert_eq!(open_panel(Some(DockPanelKind::Document), true, false), None);
+		assert_eq!(open_panel(Some(DockPanelKind::Document), false, true), Some(DockPanelKind::Document));
+		assert_eq!(open_panel(Some(DockPanelKind::Sheet), false, true), None);
+		assert_eq!(open_panel(Some(DockPanelKind::Sheet), true, false), Some(DockPanelKind::Sheet));
+		assert_eq!(open_panel(None, true, true), None);
+
+		assert_eq!(dock_width(400.0, 1500.0), 400.0);
+		assert_eq!(dock_width(600.0, 1500.0), 500.0);
+		assert_eq!(dock_width(200.0, 1500.0), DOCK_MIN_W);
+		assert_eq!(dock_width(400.0, 1200.0), DOCK_MIN_W);
+	}
+
+	#[test]
+	fn document_choices_shown_document_place_and_aspects_match_document_model() {
+		let docs = vec![doc("f_notes", "Notes", false), doc("f_hw", "HW 1", true), doc("f_key", "Key", true)];
+		let pdfs = document_choices(&docs);
+		assert_eq!(pdfs.len(), 2);
+		assert_eq!(pdfs[0].id.as_ref(), "f_hw");
+		assert_eq!(shown_document(&docs, Some("f_key")).map(|d| d.id.as_ref()), Some("f_key"));
+		assert_eq!(shown_document(&docs, Some("f_gone")).map(|d| d.id.as_ref()), Some("f_hw"));
+		assert_eq!(shown_document(&[doc("f_notes", "Notes", false)], None), None);
+
+		let piece = PieceBox { file_id: SharedString::from("f_hw"), page: 2, aspect: 1.2, crop: [0.1, 0.2, 0.9, 0.6] };
+		let place = problem_place(Some(&piece), Some(1), Some("f_hw")).expect("piece place");
+		assert_eq!(place.page, 2);
+		assert_eq!(place.boxes.len(), 1);
+		assert!((place.boxes[0].w - 0.8).abs() < 1e-5);
+		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_hw"), vec![0.75, 1.2, 0.75]);
+		assert_eq!(page_aspects(3, 0.75, Some(&place), "f_key"), vec![0.75, 0.75, 0.75]);
+
+		let fallback = problem_place(None, Some(3), Some("f_hw")).expect("list fallback");
+		assert_eq!(fallback.page, 3);
+		assert!(fallback.boxes.is_empty());
+	}
+
+	#[test]
+	fn page_at_scroll_target_citations_and_usage_labels() {
+		let tops = [0.0, 600.0, 1200.0];
+		assert_eq!(page_at(&tops, 0.0, 500.0), 1);
+		assert_eq!(page_at(&tops, 400.0, 500.0), 2);
+		assert_eq!(page_at(&tops, 1100.0, 500.0), 3);
+
+		assert_eq!(scroll_target(600.0, 800.0, None, 500.0, 1800.0), 584.0);
+		let box_ = PageBox { page: 2, aspect: 0.75, x: 0.0, y: 0.25, w: 1.0, h: 0.25 };
+		// box top = 800, box height = 200; 200 + 32 <= 500 -> 800 - (500 - 200)/3 = 700
+		assert_eq!(scroll_target(600.0, 800.0, Some(&box_), 500.0, 1800.0), 700.0);
+
+		assert_eq!(parse_source_citation("Week 6 slides.pdf, p. 12"), Some(("Week 6 slides.pdf".to_owned(), 12)));
+		assert_eq!(parse_source_citation("Notes.pdf, pp. 4-6"), Some(("Notes.pdf".to_owned(), 4)));
+		assert_eq!(parse_source_citation("https://example.com"), None);
+
+		assert_eq!(pages_label(40_000.0), "about 80 pages");
+		assert_eq!(pages_label(400.0), "about 1 page");
+		assert_eq!(lesson_size_label(Some(39_500.0), Some(40_000.0)).as_deref(), Some("about 79 of 80 pages"));
+		assert_eq!(lesson_size_label(Some(39_500.0), None).as_deref(), Some("about 79 pages"));
+		assert_eq!(lesson_size_label(None, Some(40_000.0)), None);
+		assert_eq!(plan_cost_label(&[]), "–");
+		assert_eq!(plan_cost_label(&["Claude Pro".to_owned(), "Claude Pro".to_owned(), "Codex".to_owned()]), "Claude Pro + Codex");
+	}
+}

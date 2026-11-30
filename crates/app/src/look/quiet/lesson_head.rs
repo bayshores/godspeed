@@ -1,22 +1,22 @@
-//! The lesson's head: its space's square and name, which lead to the space's Progress, a slash and
-//! the lesson's own title, at most half the head; at the right the words of the plugins that show
-//! in lessons, after a line naming the window that last could not be opened, Find and More. Find puts a field in the title's place, with how many places it found
-//! and keys to step through them.
+//! The lesson's head: its space's square and name, a slash, and the live lesson title (click or
+//! `F2` turns it into an inline Quiet field); at the right, optional Document and Cheat sheet dock
+//! toggles, lesson plugin words, Find and the Lesson More menu (plus its Lesson stats card).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::h_flex;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px, relative};
 
+use crate::derive::lesson_dock::DockPanelKind;
 use crate::frame::{Frame, go_to};
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
-use crate::kit::not_built;
-use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
+use crate::kit::field::field;
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::lesson::more::lesson_more;
+use crate::kit::marks::square;
+use crate::kit::words::{Role, Words};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
@@ -24,39 +24,121 @@ use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
-pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Option<&Space>, &Entity<LessonPage>, Option<&Entity<LessonBar>>), width: Width, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn lesson_head(
+	frame: &Entity<Frame>,
+	(space, lesson, plugins): (Option<&Space>, &Entity<LessonPage>, Option<&Entity<LessonBar>>),
+	width: Width,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let narrow = width == Width::Narrow;
 	let place = space.map(|space| {
 		let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 		let name = Words::new(space.name.clone(), Role::Body, tokens.text.two).named("head", "space").cut();
-		let link = Key::new(ctl("head", "space"), KeyKind::Flat).flex_shrink(1.).min_w_0().h(tokens.size.bar_key).px(px(6.)).gap(px(8.)).child(square(space.color_index, cx)).child(name).on_click(go_to(frame, progress, window));
-		h_flex().min_w_0().max_w(relative(0.4)).flex_shrink(1.).gap(px(4.)).child(link).child(Words::new("/", Role::Body, tokens.text.four).named("head", "slash"))
+		let link = Key::new(ctl("head", "space"), KeyKind::Flat)
+			.flex_shrink(1.)
+			.min_w_0()
+			.h(tokens.size.bar_key)
+			.px(px(6.))
+			.gap(px(8.))
+			.child(square(space.color_index, cx))
+			.child(name)
+			.on_click(go_to(frame, progress, window));
+		h_flex()
+			.min_w_0()
+			.max_w(relative(if narrow { 0.30 } else { 0.36 }))
+			.flex_shrink(1.)
+			.gap(px(4.))
+			.child(link)
+			.child(Words::new("/", Role::Body, tokens.text.four).named("head", "slash"))
 	});
-	let (lesson_title, finding) = {
+	let (lesson_title, finding, renaming, has_docs, has_sheets, active_dock) = {
 		let state = lesson.read(cx);
-		(state.title().clone(), state.find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at)))
+		(
+			state.title().clone(),
+			state.find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at)),
+			state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())),
+			state.panels.has_documents(),
+			state.panels.has_sheets(),
+			state.panels.active_dock(),
+		)
 	};
-	let middle = match &finding {
-		Some((field, count, at)) => find_row(lesson, field, *count, *at, cx),
-		None => {
-			let tip_title = lesson_title.clone();
-			let title = Words::new(lesson_title, Role::Body, tokens.text.one).named("head", "where").medium().cut();
-			div().id("lesson-title").min_w_0().max_w(relative(0.5)).px(px(6.)).child(title).tooltip(move |window, cx| Tooltip::new(tip_title.clone()).build(window, cx)).into_any_element()
-		}
+	let middle = if let Some((find_field, count, at)) = &finding {
+		find_row(lesson, find_field, *count, *at, cx)
+	} else if let Some((rename_field, error)) = &renaming {
+		let box_w = if narrow { px(180.) } else { px(260.) };
+		div().w(box_w).min_w_0().child(field("head", "rename-field", rename_field, error.clone(), window, cx)).into_any_element()
+	} else {
+		let tip_title = lesson_title.clone();
+		let rename_page = lesson.clone();
+		let tokens = &cx.look().tokens;
+		let title = Words::new(lesson_title, Role::Body, tokens.text.one).named("head", "where").medium().cut();
+		Key::new(ctl("head", "title"), KeyKind::Flat)
+			.min_w_0()
+			.max_w(relative(if narrow { 0.34 } else { 0.44 }))
+			.h(tokens.size.bar_key)
+			.px(px(6.))
+			.tip(tip_title)
+			.child(title)
+			.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)))
+			.into_any_element()
 	};
-	let plugins = plugins.filter(|_| width != Width::Narrow).map(|plugins| plugin_words(plugins, cx));
+	let doc_key = has_docs.then(|| {
+		let page = lesson.clone();
+		let tokens = &cx.look().tokens;
+		Key::new(ctl("head", "document"), KeyKind::Flat)
+			.h(tokens.size.bar_key)
+			.px(px(8.))
+			.selected(active_dock == Some(DockPanelKind::Document))
+			.child(Words::new("Document", Role::Ui, tokens.text.two).named("head", "document"))
+			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Document, cx)))
+	});
+	let sheet_key = has_sheets.then(|| {
+		let page = lesson.clone();
+		let tokens = &cx.look().tokens;
+		Key::new(ctl("head", "cheat-sheet"), KeyKind::Flat)
+			.h(tokens.size.bar_key)
+			.px(px(8.))
+			.selected(active_dock == Some(DockPanelKind::Sheet))
+			.child(Words::new("Cheat sheet", Role::Ui, tokens.text.two).named("head", "cheat-sheet"))
+			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
+	});
+	let plugins = plugins.filter(|_| !narrow).map(|plugins| plugin_words(plugins, cx));
 	let find = {
 		let lesson = lesson.clone();
-		keys::icon("head", "find", IconName::Search, "Find", cx).selected(finding.is_some()).on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
+		keys::icon("head", "find", IconName::Search, "Find", cx)
+			.selected(finding.is_some())
+			.on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
-	let more = keys::icon("head", "more", IconName::Ellipsis, "More", cx).tip(not_built::tip("The lesson's menu"));
-	h_flex().flex_1().min_w_0().gap(px(4.)).children(place).child(middle).child(div().flex_1()).children(plugins).child(find).child(more).into_any_element()
+	let more = lesson_more(lesson, window, cx);
+	h_flex()
+		.flex_1()
+		.min_w_0()
+		.gap(px(4.))
+		.children(place)
+		.child(middle)
+		.child(div().flex_1())
+		.children(doc_key)
+		.children(sheet_key)
+		.children(plugins)
+		.child(find)
+		.child(more)
+		.into_any_element()
 }
 
 /// The find field in the title's place, "3 of 12", and the keys to the place before and after.
 fn find_row(lesson: &Entity<LessonPage>, field: &Entity<gpui_kit::component::input::InputState>, count: usize, at: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let well = div().w(px(220.)).h(tokens.size.bar_key).px(px(8.)).flex().items_center().rounded(tokens.radius.key).bg(tokens.surface.raised).child(Input::new(field).appearance(false).text_size(tokens.type_.ui.size));
+	let well = div()
+		.w(px(220.))
+		.h(tokens.size.bar_key)
+		.px(px(8.))
+		.flex()
+		.items_center()
+		.rounded(tokens.radius.key)
+		.bg(tokens.surface.raised)
+		.child(Input::new(field).appearance(false).text_size(tokens.type_.ui.size));
 	let said = if field.read(cx).value().is_empty() {
 		None
 	} else if count == 0 {

@@ -66,6 +66,7 @@ impl OpenProblem {
 pub(crate) struct ProblemListItem {
 	pub(crate) number: SharedString,
 	pub(crate) done: bool,
+	pub(crate) page: Option<usize>,
 }
 
 /// A figure drawn by the teacher's `visual` tool.
@@ -295,7 +296,8 @@ fn parse_problem_list(raw: &Json) -> Vec<ProblemListItem> {
 		.iter()
 		.filter_map(|p| {
 			let number = p["number"].as_str().filter(|s| !s.is_empty())?;
-			Some(ProblemListItem { number: SharedString::from(number.to_owned()), done: p["done"].truthy() })
+			let page = p["page"].as_f64().filter(|n| *n >= 1.0).map(|n| n as usize);
+			Some(ProblemListItem { number: SharedString::from(number.to_owned()), done: p["done"].truthy(), page })
 		})
 		.collect()
 }

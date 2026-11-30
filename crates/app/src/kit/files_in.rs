@@ -15,11 +15,9 @@ use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
 /// Callback invoked when files are picked or dropped.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by file pickers, drop zones, and layout_check::screens_fields"))]
 pub(crate) type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 
 /// Options for opening the native file or folder picker.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
 pub(crate) struct PickOptions {
 	pub(crate) files: bool,
 	pub(crate) directories: bool,
@@ -29,7 +27,6 @@ pub(crate) struct PickOptions {
 
 /// Opens the native path picker and calls `on_pick` with the chosen paths when confirmed.
 /// Platform errors are logged on stderr with `[files-in]`.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
 pub(crate) fn pick_paths(options: PickOptions, on_pick: OnPaths, cx: &mut App) -> Task<()> {
 	let receiver = cx.prompt_for_paths(PathPromptOptions {
 		files: options.files,
