@@ -95,7 +95,7 @@ export function TeacherProvider({ children }: { children: ReactNode }) {
 	const lessonRef = useRef(lesson);
 	lessonRef.current = lesson;
 
-	const { recent, add, offer, held, setHeld } = useRecentActions(followOn, pathname);
+	const { recent, add, offer, held, setHeld } = useRecentActions(followOn, pathname, spaces.active);
 
 	// ── the chats and the panel ──
 	const chats = useTalkChats();
@@ -115,19 +115,25 @@ export function TeacherProvider({ children }: { children: ReactNode }) {
 		if (panelWhole) setPanelOpen(false);
 	}, [panelWhole, setPanelOpen]);
 
-	const { take, go, pause, lit, clearLit } = useTour({ followRef, dispatchFollow, lessonRef, setHeld, stepAside });
+	const { take, go, pause, lit, clearLit, returnTo, goBack, clearReturn } = useTour({ followRef, dispatchFollow, lessonRef, setHeld, stepAside });
 
 	// ── the round of work and Follow's slip ──
 	const work = useTeacherWork();
 	const timeline = useMemo(() => roundTimeline(work, recent), [work, recent]);
 	const since = work?.since ?? null;
 	useEffect(() => {
-		if (since) clearLit();
-	}, [since, clearLit]);
+		if (!since) return;
+		clearLit();
+		clearReturn();
+	}, [since, clearLit, clearReturn]);
 	// While Follow waits, the slip offers the change it waits to show, or else an open the window held.
 	const slipPause = useMemo(() => (pause ? { why: pause.why, waiting: pause.waiting ?? held } : null), [pause, held]);
 	// The open panel lists the round's steps itself.
-	const slip = useFollowSlip({ follow: followOn, work, timeline, pause: slipPause, path: pathname, panelShut: !panelOpen });
+	const slip = useFollowSlip({ work, recent, pause: slipPause, offer: held ?? offer, path: pathname, panelShut: !panelOpen });
+	const slipUp = slip !== null;
+	useEffect(() => {
+		if (!slipUp) clearReturn();
+	}, [slipUp, clearReturn]);
 
 	// ── what it's doing ──
 	// While the slip is up it says what the teacher does, and the other places say only "Working".
@@ -179,12 +185,14 @@ export function TeacherProvider({ children }: { children: ReactNode }) {
 			working,
 			setLesson,
 			go,
+			returnTo,
+			goBack,
 			slip,
 			offer: held ?? offer,
 			held: !!held,
 			spaceNameOf,
 		}),
-		[name, followOn, setFollow, panelOpen, setPanelOpen, chats, waiting, canAsk, ask, asked, recent, doing, working, setLesson, go, slip, held, offer, spaceNameOf],
+		[name, followOn, setFollow, panelOpen, setPanelOpen, chats, waiting, canAsk, ask, asked, recent, doing, working, setLesson, go, returnTo, goBack, slip, held, offer, spaceNameOf],
 	);
 	const marks = useMemo(() => litRules(lit, CSS.escape), [lit]);
 

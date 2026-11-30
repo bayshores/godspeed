@@ -8,17 +8,15 @@ import { FOLLOW_DEFAULT, FOLLOW_KEY, followReducer, parseFollow, type FollowEven
 import { dialogOpen } from "./dom";
 
 export function useFollow() {
+	// Read browser storage synchronously so the first paint matches the learner's choice.
+	const [followOn, setFollowOn] = useState(() => parseFollow(readStorage(FOLLOW_KEY)));
 	// The tour reads the state between renders, so it lives in a ref.
-	const followRef = useRef<FollowState>(FOLLOW_DEFAULT);
-	const [followOn, setFollowOn] = useState(FOLLOW_DEFAULT.on);
+	const followRef = useRef<FollowState>({ ...FOLLOW_DEFAULT, on: followOn });
 	const dispatchFollow = useCallback((e: FollowEvent) => {
 		const next = followReducer(followRef.current, e);
 		followRef.current = next;
 		setFollowOn(next.on);
 	}, []);
-	useEffect(() => {
-		if (!parseFollow(readStorage(FOLLOW_KEY))) dispatchFollow({ type: "toggle", on: false });
-	}, [dispatchFollow]);
 	const setFollow = useCallback(
 		(on: boolean) => {
 			writeStorage(FOLLOW_KEY, on ? "1" : "0");
@@ -26,17 +24,25 @@ export function useFollow() {
 		},
 		[dispatchFollow],
 	);
-	// While Follow is on, note when the learner types or has a dialog open.
+	// While Follow is on, note when the learner types or opens/closes a dialog.
 	useEffect(() => {
 		if (!followOn) return;
 		const typed = () => dispatchFollow({ type: "busy", at: Date.now(), why: "type" });
 		document.addEventListener("input", typed, true);
-		const t = setInterval(() => {
-			if (dialogOpen()) dispatchFollow({ type: "busy", at: Date.now(), why: "dialog" });
-		}, 250);
+		let wasOpen = dialogOpen();
+		if (wasOpen) dispatchFollow({ type: "busy", at: Date.now(), why: "dialog" });
+		const observer =
+			typeof MutationObserver === "function" && document.body
+				? new MutationObserver(() => {
+						const nowOpen = dialogOpen();
+						if (nowOpen || wasOpen) dispatchFollow({ type: "busy", at: Date.now(), why: "dialog" });
+						wasOpen = nowOpen;
+					})
+				: null;
+		observer?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role"] });
 		return () => {
 			document.removeEventListener("input", typed, true);
-			clearInterval(t);
+			observer?.disconnect();
 		};
 	}, [followOn, dispatchFollow]);
 	return { followRef, followOn, dispatchFollow, setFollow };

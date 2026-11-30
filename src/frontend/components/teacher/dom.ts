@@ -48,10 +48,33 @@ export async function waitForTarget(target: AgentAction["target"], timeoutMs: nu
 	}
 }
 
-/** The part of the window an element can be seen in: the viewport cut by
+function rootPx(name: string): number {
+	if (typeof document === "undefined" || typeof getComputedStyle !== "function") return 0;
+	const rootStyle = getComputedStyle(document.documentElement);
+	const raw = rootStyle.getPropertyValue(name).trim();
+	const n = Number.parseFloat(raw);
+	if (!Number.isFinite(n)) return 0;
+	if (raw.endsWith("rem")) {
+		const base = Number.parseFloat(rootStyle.fontSize);
+		return n * (Number.isFinite(base) && base > 0 ? base : 16);
+	}
+	return n;
+}
+
+/** The part of the window an element can be seen in: the viewport inset by
+ *  fixed chrome (top bar, strip, docked panel, Follow's slip) and cut by
  *  every scrolling ancestor. */
 function visibleRegion(el: HTMLElement): Box {
-	let box: Box = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+	const barH = document.querySelector(".lh-app-bar")?.getBoundingClientRect().height ?? 0;
+	const topInset = barH > 0 ? barH : rootPx("--lh-bar-h");
+	const rightInset = rootPx("--lh-strip") + rootPx("--lh-dock-push");
+	const bottomInset = rootPx("--lh-follow-push");
+	let box: Box = {
+		left: 0,
+		top: topInset,
+		width: Math.max(0, window.innerWidth - rightInset),
+		height: Math.max(0, window.innerHeight - topInset - bottomInset),
+	};
 	for (let p = el.parentElement; p; p = p.parentElement) {
 		const style = getComputedStyle(p);
 		if (!/(auto|scroll|hidden)/.test(style.overflow + style.overflowY + style.overflowX)) continue;

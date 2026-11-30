@@ -11,6 +11,12 @@ export function hasOwnBox(path: string): boolean {
 	return /^\/chat\//.test(path) || /^\/space\/deadline\/[^/]+\/cheat-sheet/.test(path) || isAskPage(path);
 }
 
+/** Focused workspaces (lessons, mocks, cheat sheets, and the Ask page): Follow's slip stays hidden
+ *  here and automatic Follow edits wait as a "Go to" offer instead of pulling the learner away. */
+export function isFocusedPage(path: string): boolean {
+	return hasOwnBox(path) || path.startsWith("/space/mock/");
+}
+
 /** The panel's width: the learner drags its left edge. It opens as wide as a list of short rows needs. */
 export const PANEL_WIDTH: PaneBounds = { initial: 420, min: 360, max: 900 };
 /** Below this the panel takes the whole width. */

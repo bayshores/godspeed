@@ -35,9 +35,10 @@ export function dropLeft(lit: Lit): Lit {
 	return [...lit.values()].some((m) => m.leaving) ? new Map([...lit].filter(([, m]) => !m.leaving)) : lit;
 }
 
-/** The 2-point edge, then the tint over the whole face. Both are inset shadows, which lie over a
- *  face drawn as background images (a sheet) as well as a plain one, and ease where colors would not. */
-const MARK = "inset 2px 0 0 var(--lh-tint),inset 0 0 0 100vmax color-mix(in srgb, var(--lh-tint) 16%, transparent)";
+/** A full 2-point perimeter edge, then the tint over the whole face. Both are inset shadows,
+ *  which lie over a face drawn as background images (a sheet) as well as a plain one, stay
+ *  visible even when a count block covers a card's left edge, and ease where colors would not. */
+const MARK = "inset 0 0 0 2px var(--lh-tint),inset 0 0 0 100vmax color-mix(in srgb, var(--lh-tint) 14%, transparent)";
 
 /** One rule per mark, the selector's value passed through `escape` (CSS.escape in the page): a lit
  *  one has the edge and the tint and fades them in; a leaving one fades back to its own look. */

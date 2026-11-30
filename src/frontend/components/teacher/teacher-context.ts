@@ -7,6 +7,7 @@ import type { AskedRow } from "./asked-model";
 import type { AgentDoing } from "./follow-status";
 import type { TimelineRow } from "./timeline-model";
 import type { FollowSlip } from "./use-follow-slip";
+import type { ReturnPlace } from "./use-tour";
 
 export interface LessonPresence {
 	/** A turn is in flight. */
@@ -50,9 +51,13 @@ export interface TeacherApi {
 	working: boolean;
 	/** A lesson screen reports itself (null when it leaves). */
 	setLesson: (p: LessonPresence | null) => void;
-	/** Go to a change (the peek's or the slip's "Go to", a row of the slip's list): its page now,
-	 *  whatever Follow waits for, then its item lit. */
+	/** Go to a change (the peek's or the slip's "Go to", a row of the slip's list or Recent): its
+	 *  page now, whatever Follow waits for, then its item lit. */
 	go: (action: AgentAction) => void;
+	/** Where the learner was before Follow auto-moved the window; null if not moved. */
+	returnTo: ReturnPlace | null;
+	/** Return to `returnTo` and clear it. */
+	goBack: () => void;
 	/** Follow's slip at the page's foot while the teacher works; null while it does not show. */
 	slip: FollowSlip | null;
 	/** What "Go to" offers: a page the agent opened while the window held,

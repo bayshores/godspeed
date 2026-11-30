@@ -188,7 +188,7 @@ describe("the teacher's Activity", () => {
 	it("Recent hides when there is nothing yet", () => {
 		assert.ok(mount(list({ recent: [] })).querySelector("[data-testid='activity-recent']") === null);
 	});
-	it("Recent is a log: label, space and how long ago, with nothing to click", () => {
+	it("Recent shows label, space and how long ago, and rows jump to their change when onGo is given", () => {
 		const el = mount(list());
 		assert.match(el.textContent ?? "", /Recent/);
 		const rows = [...el.querySelectorAll("[data-testid='activity-recent-row']")];
@@ -196,6 +196,14 @@ describe("the teacher's Activity", () => {
 		assert.match(rows[0]!.textContent ?? "", /Added Lab 4CSE 29/);
 		assert.match(rows[0]!.querySelector("[data-testid='activity-recent-time']")?.textContent ?? "", /^(Oct 2[89]|\d+ (min|hours?|days)|yesterday)$/);
 		assert.ok(el.querySelector("[data-testid='activity-recent'] button, [data-testid='activity-recent'] svg") === null);
+		act(() => root?.unmount());
+
+		const jumped: string[] = [];
+		const clickable = mount(list({ onGo: (a) => jumped.push(a.id) }));
+		const buttons = [...clickable.querySelectorAll<HTMLButtonElement>("[data-testid='activity-recent'] button[data-testid='activity-recent-row']")];
+		assert.equal(buttons.length, 1, "only rows with a safe app page become buttons");
+		act(() => buttons[0]!.click());
+		assert.deepEqual(jumped, [ACTIONS[0]!.id]);
 	});
 	it("Recent lists every change the server sent, scrolling inside the list", () => {
 		const many = Array.from({ length: 12 }, (_, i) => ({ ...ACTIONS[0]!, id: `a${i}`, label: `Adding Lab ${i}` }));

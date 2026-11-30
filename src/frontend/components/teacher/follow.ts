@@ -2,18 +2,18 @@
  * Follow mode. Pure.
  *
  * With Follow on (the default), the window goes to the page of each
- * change. The Follow key in the teacher's panel turns it off and on. While
+ * change on normal pages (Home, Progress, Files, Deadlines, Graph). While
  * you type or a dialog is open it waits, and catches up RESUME_MS after you
- * stop; the slip says why it waits. It never leaves a lesson where you have
- * unsent text, or a mock, unless you asked to go.
- * With Follow off, a fresh change on another page offers a "Go to" button.
- * A page the agent opens goes there with Follow off too, unless the window
- * holds; then it waits as a "Go to" button with Follow on or off.
- * On the Ask page the window stays with the chat: a change on another page
- * waits as a "Go to" there, and only a page the agent opens is gone to.
+ * stop; the slip says why it waits. On focused pages (a lesson, a mock,
+ * a cheat sheet, or the Ask page), automatic edits stay held as a "Go to"
+ * offer instead of pulling you away.
+ * With Follow off, a fresh agent change on another page offers a "Go to"
+ * button on Follow's slip and the strip's peek.
+ * A page the agent opens explicitly (`open_page` / `start_lesson`) goes there
+ * with Follow off too, unless a mock, dialog, or unsent lesson text holds it.
  */
 import { isAgentEntry, type AgentAction } from "@/shared/core";
-import { isAskPage } from "./ask-place";
+import { isFocusedPage } from "./dock-model";
 
 export const RESUME_MS = 3000;
 /** localStorage key (the learner's choice, remembered across restarts). */
@@ -54,8 +54,14 @@ export function followPause(s: FollowState, dialogNow: boolean, now: number): Fo
 
 /** Pages that show one space (the window's space must match first). A
  *  lesson belongs to its space too. */
-function spaceScopedPage(page: string): boolean {
+export function spaceScopedPage(page: string): boolean {
 	return page === "/space" || page.startsWith("/space/") || page === "/graph" || page.startsWith("/chat/");
+}
+
+/** True when `here` is already showing `target`'s page and (for space-scoped pages) space. */
+export function samePlace(target: { page: string; spaceId: string | null }, here: { path: string; activeSpace: string | null }): boolean {
+	if (target.page !== here.path) return false;
+	return !spaceScopedPage(target.page) || target.spaceId === here.activeSpace;
 }
 
 /** The window stays where it is: on a mock, or on a lesson with unsent text. */
@@ -71,10 +77,16 @@ export function openWaits(here: { path: string; lessonDraft: boolean; dialog: bo
 }
 
 /** A move to a change's page waits as a held "Go to" where a page the agent
- *  opens would, and on the Ask page, where the window stays with the chat:
- *  from there it goes only to a page the agent opened (`opened`). */
+ *  opens would, and on any focused page (lessons, mocks, cheat sheets,
+ *  Ask): from those pages it goes automatically only to a page the agent
+ *  explicitly opened (`opened`). */
 export function moveWaits(here: Parameters<typeof openWaits>[0], opened: boolean): boolean {
-	return openWaits(here) || (!opened && isAskPage(here.path));
+	return openWaits(here) || (!opened && isFocusedPage(here.path));
+}
+
+/** Hover tooltip for the Follow toggle in both the panel head and Follow's slip. */
+export function followTitle(following: boolean, name: string): string {
+	return following ? `Following ${name} to pages it changes. Click to stay put.` : `Follow ${name} to pages it changes.`;
 }
 
 /** Whether the window goes to a change by itself: only to the teacher's own, never to a
@@ -100,21 +112,24 @@ export function followMoves(
  *  open too. */
 export const GO_OFFER_MS = 10 * 60_000;
 
-/** A held open stays offered until its page is reached or it is
+/** A held open stays offered until its page (and space) is reached or it is
  *  GO_OFFER_MS old; a newer one replaces it. */
-export function heldStill(held: { page: string; at: string }, here: { path: string; now: number }): boolean {
-	return held.page !== here.path && here.now - Date.parse(held.at) < GO_OFFER_MS;
+export function heldStill(held: { page: string; spaceId: string | null; at: string }, here: { path: string; activeSpace: string | null; now: number }): boolean {
+	return !samePlace(held, here) && here.now - Date.parse(held.at) < GO_OFFER_MS;
 }
 
-/** The change to offer "Go to" for while Follow is off: the newest one
- *  that is not a background check's (its notice card is the tell), while
- *  it is fresh and its page isn't the one you're on. `recent` is newest
- *  first. */
-export function goOffer<A extends { page: string; at: string; background?: true }>(recent: readonly A[], here: { follow: boolean; path: string; now: number }): A | null {
-	const newest = recent.find((a) => !a.background);
+/** The change to offer "Go to" for while Follow is off: the newest agent
+ *  change that is not a background check's (its notice card is the tell),
+ *  while it is fresh and its place isn't the one you're on. `recent` is
+ *  newest first. */
+export function goOffer<A extends { agent: string; page: string; spaceId: string | null; at: string; background?: true }>(
+	recent: readonly A[],
+	here: { follow: boolean; path: string; activeSpace: string | null; now: number },
+): A | null {
+	const newest = recent.find((a) => isAgentEntry(a) && !a.background);
 	if (!newest || here.follow) return null;
 	const page = safePage(newest.page);
-	if (!page || page === here.path) return null;
+	if (!page || samePlace({ page, spaceId: newest.spaceId }, here)) return null;
 	return here.now - Date.parse(newest.at) < GO_OFFER_MS ? newest : null;
 }
 

@@ -41,7 +41,7 @@ const APP_SOURCE = "godspeed";
 const LEARNER_SOURCE = "you";
 
 /** The teacher's entry: the only kind Follow and the teacher go to. */
-export function isAgentEntry(action: AgentAction): boolean {
+export function isAgentEntry(action: Pick<AgentAction, "agent">): boolean {
 	return action.agent !== APP_SOURCE && action.agent !== LEARNER_SOURCE;
 }
 

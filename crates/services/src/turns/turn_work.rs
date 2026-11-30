@@ -32,6 +32,8 @@ pub(super) struct TurnWork {
 	cause: TurnCause,
 	/// When the turn began.
 	since: i64,
+	/// The assistant has started streaming text after its latest step.
+	writing: bool,
 	plan: Option<Json>,
 	/// Oldest first.
 	steps: VecDeque<Step>,
@@ -64,7 +66,7 @@ fn update(app: &App, chat_id: &str, change: impl FnOnce(&mut TurnWork) -> bool) 
 
 /// The turn began, for `cause`.
 pub(super) fn begin(app: &App, chat_id: &str, cause: TurnCause) {
-	app.turns.work.lock().insert(chat_id.to_owned(), TurnWork { cause, since: clock::now_ms(), plan: None, steps: VecDeque::new(), approvals: Vec::new() });
+	app.turns.work.lock().insert(chat_id.to_owned(), TurnWork { cause, since: clock::now_ms(), writing: false, plan: None, steps: VecDeque::new(), approvals: Vec::new() });
 	lesson_work_changed(app, chat_id);
 	if cause == TurnCause::Talk {
 		round_changed(app);
@@ -92,11 +94,35 @@ fn note_step(app: &App, chat_id: &str, step: TeacherStep, call: Option<&str>, re
 	desk.insert("reads", reads);
 	let mut talk = false;
 	update(app, chat_id, |work| {
+		work.writing = false;
 		keep_step(&mut work.steps, Step { desk: Json::Obj(desk), link: step.link });
 		talk = work.cause == TurnCause::Talk;
 		true
 	});
 	if talk {
+		round_changed(app);
+	}
+}
+
+/// True when the assistant's latest content block is visible reply text (not a tool call).
+fn writing_reply_text(msg: &Json) -> Option<bool> {
+	if msg["role"].as_str() != Some("assistant") {
+		return None;
+	}
+	let last = msg["content"].items().last()?;
+	Some(last["type"].as_str() == Some("text") && !last["text"].str_or_empty().trim().is_empty())
+}
+
+/// Switches `writing` for a talk round and tells the window only when it changes.
+fn set_writing(app: &App, chat_id: &str, writing: bool) {
+	let changed = app.turns.work.lock().get_mut(chat_id).is_some_and(|work| {
+		if work.cause != TurnCause::Talk || work.writing == writing {
+			return false;
+		}
+		work.writing = writing;
+		true
+	});
+	if changed {
 		round_changed(app);
 	}
 }
@@ -109,18 +135,28 @@ pub(super) type DeskCalls = fn(&str, &Json, Option<&str>, &dyn StepNames) -> Opt
 pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>, calls: DeskCalls) -> Listener {
 	let (app, chat_id, space_id) = (Arc::downgrade(app), chat_id.to_owned(), space_id.map(str::to_owned));
 	Arc::new(move |event: &AgentEvent| {
-		let AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } = event else { return };
 		let Some(app) = app.upgrade() else { return };
-		match calls(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
-			Some(LessonCall::Plan(plan)) => update(&app, &chat_id, |work| {
-				work.plan = Some(plan);
-				true
-			}),
-			Some(LessonCall::Step(step)) => {
-				let reads = step_reading(&app, tool_name, args, space_id.as_deref());
-				note_step(&app, &chat_id, step, Some(tool_call_id), reads);
+		match event {
+			AgentEvent::MessageStart(msg) | AgentEvent::MessageUpdate(msg) => {
+				if let Some(writing) = writing_reply_text(msg) {
+					set_writing(&app, &chat_id, writing);
+				}
 			}
-			Some(LessonCall::Quiet) | None => {}
+			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => match calls(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
+				Some(LessonCall::Plan(plan)) => {
+					set_writing(&app, &chat_id, false);
+					update(&app, &chat_id, |work| {
+						work.plan = Some(plan);
+						true
+					});
+				}
+				Some(LessonCall::Step(step)) => {
+					let reads = step_reading(&app, tool_name, args, space_id.as_deref());
+					note_step(&app, &chat_id, step, Some(tool_call_id), reads);
+				}
+				Some(LessonCall::Quiet) | None => set_writing(&app, &chat_id, false),
+			},
+			_ => {}
 		}
 	})
 }
@@ -195,13 +231,13 @@ fn round_step(step: &Step) -> Json {
 	Json::Obj(out)
 }
 
-/// GET /api/teacher-work, the teacher's round of work: `{live, since, chatId, steps: [{id, at,
+/// GET /api/teacher-work, the teacher's round of work: `{live, since, chatId, writing, steps: [{id, at,
 /// text, link?}]}`, the running turn of an Ask page chat, the newest begun when several run.
 pub fn teacher_work(app: &App) -> Json {
 	let turns = app.turns.work.lock();
 	match turns.iter().filter(|(_, work)| work.cause == TurnCause::Talk).max_by_key(|(chat_id, work)| (work.since, chat_id.as_str())) {
-		Some((chat_id, work)) => json!({ "live": true, "since": time::iso(work.since), "chatId": chat_id.as_str(), "steps": work.steps.iter().map(round_step).collect::<Vec<_>>() }),
-		None => json!({ "live": false, "since": null, "steps": [] }),
+		Some((chat_id, work)) => json!({ "live": true, "since": time::iso(work.since), "chatId": chat_id.as_str(), "writing": work.writing, "steps": work.steps.iter().map(round_step).collect::<Vec<_>>() }),
+		None => json!({ "live": false, "since": null, "writing": false, "steps": [] }),
 	}
 }
 
@@ -265,7 +301,7 @@ mod tests {
 		let root = scratch_dir("turn-work-round");
 		let app = test_app(&root);
 		let mut events = app.events.subscribe();
-		let none = json!({ "live": false, "since": null, "steps": [] });
+		let none = json!({ "live": false, "since": null, "writing": false, "steps": [] });
 		begin(&app, "chat_lesson", TurnCause::First);
 		note_step(&app, "chat_lesson", step("Looking at CSE 29"), None, None);
 		assert_eq!(teacher_work(&app), none, "a lesson's turn is no round");
@@ -276,7 +312,7 @@ mod tests {
 		let link = json!({ "spaceId": "spc_1", "fileId": "f_1", "name": "HW7.pdf", "range": "p. 1" });
 		note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf, page 1".to_owned(), link: Some(link.clone()) }, Some("agent_1"), None);
 		let round = teacher_work(&app);
-		assert_eq!((&round["live"], &round["chatId"]), (&json!(true), &json!("chat_talk")));
+		assert_eq!((&round["live"], &round["chatId"], &round["writing"]), (&json!(true), &json!("chat_talk"), &json!(false)));
 		assert!(round["since"].as_str().is_some_and(|since| since >= time::iso(began).as_str()), "{round:?}");
 		let on_desk = app.turns.work.lock()["chat_talk"].steps[0].desk.clone();
 		assert_eq!(round["steps"], json!([{ "id": on_desk["id"].clone(), "at": on_desk["at"].clone(), "text": "Reading HW7.pdf, page 1", "link": link }]), "the desk's step, with its link");
@@ -288,9 +324,21 @@ mod tests {
 		let kept = teacher_work(&app)["steps"].clone();
 		assert_eq!((kept.items().len(), kept[0]["text"].as_str(), kept[0].get("link")), (STEPS_MAX, Some("Step 4"), None), "the last forty");
 
+		let listen = listener(&app, "chat_talk", None, gs_core::session::lesson_steps::talk_call);
+		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "   " }] })));
+		assert_eq!(teacher_work(&app)["writing"], json!(false), "blank text does not mark writing");
+		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is what changed." }] })));
+		assert_eq!(teacher_work(&app)["writing"], json!(true), "one-chunk assistant MessageStart marks writing");
+		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is what changed." }, { "type": "toolCall", "id": "c_next" }] })));
+		assert_eq!(teacher_work(&app)["writing"], json!(false), "a trailing tool call clears writing even when earlier text stays in content");
+		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Done!" }] })));
+		assert_eq!(teacher_work(&app)["writing"], json!(true));
+		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_next".to_owned(), tool_name: "list_spaces".to_owned(), args: json!({}) });
+		assert_eq!(teacher_work(&app)["writing"], json!(false), "a new tool call clears writing");
+
 		end(&app, "chat_talk");
 		assert_eq!(teacher_work(&app), none);
-		assert_eq!(round_told(&mut events), STEPS_MAX + 4 + 3, "began, each step, ended");
+		assert_eq!(round_told(&mut events), STEPS_MAX + 4 + 3 + 4, "began, each step, writing on, trailing toolCall off, writing on, next step (clears writing), ended");
 		end(&app, "chat_lesson");
 		assert_eq!(round_told(&mut events), 0, "a lesson's end is no news of the round");
 	}

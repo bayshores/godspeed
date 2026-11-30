@@ -1,4 +1,5 @@
 import { barWord } from "@/frontend/components/top-bar/bar-look";
+import { followTitle } from "./follow";
 import { useTeacher } from "./teacher-context";
 
 /**
@@ -21,7 +22,14 @@ export function PanelHead({ name }: { name: string }) {
 				</span>
 			</span>
 			{teacher && (
-				<button type="button" data-testid={teacher.follow ? "follow-stop" : "follow-start"} aria-pressed={teacher.follow} onClick={() => teacher.setFollow(!teacher.follow)} className={barWord(teacher.follow)}>
+				<button
+					type="button"
+					data-testid={teacher.follow ? "follow-stop" : "follow-start"}
+					aria-pressed={teacher.follow}
+					title={followTitle(teacher.follow, name)}
+					onClick={() => teacher.setFollow(!teacher.follow)}
+					className={barWord(teacher.follow)}
+				>
 					{teacher.follow ? "Following" : "Follow"}
 				</button>
 			)}

@@ -23,6 +23,8 @@ export interface TeacherWork {
 	since: string | null;
 	/** The Ask page chat whose turn the round is; null with no round. */
 	chatId: string | null;
+	/** The assistant has started streaming text after its latest step. */
+	writing: boolean;
 	/** Oldest first. */
 	steps: TeacherStep[];
 }
@@ -36,11 +38,11 @@ function readLink(raw: unknown): StepLink | undefined {
 
 /** The answer made safe to use: no round when it is not one. */
 export function readTeacherWork(raw: unknown): TeacherWork {
-	if (!isRecord(raw) || raw.live !== true || !isText(raw.since) || !isText(raw.chatId) || !Array.isArray(raw.steps)) return { live: false, since: null, chatId: null, steps: [] };
+	if (!isRecord(raw) || raw.live !== true || !isText(raw.since) || !isText(raw.chatId) || !Array.isArray(raw.steps)) return { live: false, since: null, chatId: null, writing: false, steps: [] };
 	const steps = raw.steps.flatMap((s): TeacherStep[] => {
 		if (!isRecord(s) || !isText(s.id) || !isText(s.at) || !isText(s.text)) return [];
 		const link = readLink(s.link);
 		return [{ id: s.id, at: s.at, text: s.text, ...(link ? { link } : {}) }];
 	});
-	return { live: true, since: raw.since, chatId: raw.chatId, steps };
+	return { live: true, since: raw.since, chatId: raw.chatId, writing: raw.writing === true, steps };
 }

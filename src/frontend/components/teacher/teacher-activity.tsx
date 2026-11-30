@@ -8,6 +8,7 @@ import { cn } from "@/frontend/lib/utils";
 import { useTeacher, type Asked } from "./teacher-context";
 import { AskedRows } from "./asked-rows";
 import { BackgroundJobs } from "./background-jobs";
+import { safePage } from "./follow";
 import { GraphCosts } from "./graph-costs";
 import { pastLabel } from "./tour";
 import { ACTIVITY_ROW, ACTIVITY_ROWS } from "./activity-look";
@@ -36,6 +37,7 @@ export function TeacherActivity() {
 			graph={costs && costs.runs.length > 0 ? { costs, space: spaces.find((s) => s.id === active)?.name ?? null } : null}
 			recent={teacher?.recent ?? []}
 			spaceNameOf={teacher?.spaceNameOf ?? (() => null)}
+			onGo={teacher?.go}
 			feed={feed}
 			asked={teacher?.asked ?? NONE_ASKED}
 		/>
@@ -47,6 +49,7 @@ export function ActivityList({
 	name,
 	recent,
 	spaceNameOf,
+	onGo,
 	feed,
 	asked,
 	graph,
@@ -54,6 +57,8 @@ export function ActivityList({
 	name: string;
 	recent: readonly AgentAction[];
 	spaceNameOf: (id: string | null) => string | null;
+	/** Jump to a Recent change's page and highlight its target. */
+	onGo?: (action: AgentAction) => void;
 	feed: ActivityFeed;
 	/** What the learner asked the teacher that no page on screen shows. */
 	asked: Asked;
@@ -62,7 +67,7 @@ export function ActivityList({
 }) {
 	const now = useNow(recent.length > 0); // "2 min" stays true
 	// A space's own row doesn't repeat its name.
-	const rows = recentRows(recent.map((a) => ({ id: a.id, label: pastLabel(a.label), space: a.target?.kind === "space" ? null : spaceNameOf(a.spaceId), at: a.at })));
+	const rows = recentRows(recent.map((a) => ({ id: a.id, label: pastLabel(a.label), space: a.target?.kind === "space" ? null : spaceNameOf(a.spaceId), at: a.at, action: a })));
 	const jobs = feed.jobs.length > 0 || feed.extractions.length > 0 || (feed.failed?.length ?? 0) > 0;
 	const asks = asked.rows.length > 0 || asked.unsent.length > 0;
 
@@ -82,20 +87,38 @@ export function ActivityList({
 				<section className="flex flex-col gap-3">
 					<h3 className="lh-inner-title">Recent</h3>
 					<div data-testid="activity-recent" className={ACTIVITY_ROWS}>
-						{rows.map((row) => (
-							<div key={row.id} data-testid="activity-recent-row" className={cn(ACTIVITY_ROW, "flex w-full items-baseline gap-3 py-2 text-ui")}>
-								<span className="flex min-w-0 flex-1 items-baseline gap-2">
-									<span className="truncate text-ink" title={row.label}>
-										{row.label}
+						{rows.map((row) => {
+							const action = row.action && safePage(row.action.page) ? row.action : null;
+							const inside = (
+								<>
+									<span className="flex min-w-0 flex-1 items-baseline gap-2">
+										<span className="truncate text-ink" title={row.label}>
+											{row.label}
+										</span>
+										{row.times > 1 && <span className="shrink-0 text-ink-2">{row.times} times</span>}
+										{row.space && <span className="shrink-0 text-ink-2">{row.space}</span>}
 									</span>
-									{row.times > 1 && <span className="shrink-0 text-ink-2">{row.times} times</span>}
-									{row.space && <span className="shrink-0 text-ink-2">{row.space}</span>}
-								</span>
-								<span data-testid="activity-recent-time" className="shrink-0 font-count text-ink-2">
-									{agoLabel(row.at, now)}
-								</span>
-							</div>
-						))}
+									<span data-testid="activity-recent-time" className="shrink-0 font-count text-ink-2">
+										{agoLabel(row.at, now)}
+									</span>
+								</>
+							);
+							return action && onGo ? (
+								<button
+									key={row.id}
+									type="button"
+									data-testid="activity-recent-row"
+									onClick={() => onGo(action)}
+									className={cn(ACTIVITY_ROW, "lh-press lh-row flex w-full items-baseline gap-3 py-2 text-left text-ui hover:bg-tone")}
+								>
+									{inside}
+								</button>
+							) : (
+								<div key={row.id} data-testid="activity-recent-row" className={cn(ACTIVITY_ROW, "flex w-full items-baseline gap-3 py-2 text-ui")}>
+									{inside}
+								</div>
+							);
+						})}
 					</div>
 				</section>
 			)}

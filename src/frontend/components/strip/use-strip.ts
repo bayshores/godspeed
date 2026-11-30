@@ -90,9 +90,9 @@ export function useStrip() {
 		},
 		[leave, navigate],
 	);
-	// While Follow's slip says why it waits, its "Go to" is the one: the peek leaves its own out.
+	// While Follow's slip is already showing a "Go to" button, the peek leaves its own out.
 	const slip = teacher?.slip?.view ?? null;
-	const offered = slip?.paused ? null : (teacher?.offer ?? null);
+	const offered = slip?.paused || slip?.waiting ? null : (teacher?.offer ?? null);
 	const goWords = teacher && goLabel({ following: teacher.follow, offer: offered, held: teacher.held });
 	const go = teacher?.go;
 	const offer = useMemo(

@@ -794,12 +794,20 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		helper: "change",
 		shows: "[data-testid=follow-slip] [data-testid=follow-slip-go]",
 	},
-	// The round ends while its list is open, so "Done" stays until the list shuts. Taking the homework away is a change on Home.
+	// With Follow toggled off, Follow's slip stays up so the learner still watches live steps without auto-jumping.
+	{
+		name: "Follow's slip with Follow off",
+		url: "/space/files",
+		ready: "[data-testid=files-list]",
+		setup: `${whenThere("[data-testid=follow-slip-toggle]")}; document.querySelector("[data-testid=follow-slip-toggle]").click()`,
+		shows: "[data-testid=follow-slip] [data-testid=follow-slip-toggle][aria-pressed=false]",
+	},
+	// The round ends while its list is open, so "Done" stays until the list shuts. Restore Follow on before opening.
 	{
 		name: "Follow's slip, done with its steps open",
-		url: "/",
-		ready: deadlineCard,
-		setup: followListOpened,
+		url: "/space/deadlines",
+		ready: "[data-testid=deadline-open]",
+		setup: `${whenThere("[data-testid=follow-slip-toggle]")}; if (document.querySelector("[data-testid=follow-slip-toggle]").getAttribute("aria-pressed") === "false") document.querySelector("[data-testid=follow-slip-toggle]").click(); ${followListOpened}`,
 		helper: "done",
 		shows: "[data-testid=follow-slip][data-mark=done] [data-testid=follow-slip-list]",
 	},

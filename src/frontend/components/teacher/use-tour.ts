@@ -10,7 +10,7 @@ import { FAST_MS, prefersReducedMotion } from "@/frontend/components/presence";
 import { useSpaces } from "@/frontend/components/space-context";
 import type { LessonPresence } from "./teacher-context";
 import { STEP_MS, nextStep, targetKey } from "./tour";
-import { followMoves, followPause, followVisits, moveWaits, OPEN_SHEET_EVENT, openWaits, safePage, sheetDeadline, type FollowEvent, type FollowPause, type FollowState } from "./follow";
+import { followMoves, followPause, followVisits, moveWaits, OPEN_SHEET_EVENT, openWaits, safePage, samePlace, sheetDeadline, spaceScopedPage, type FollowEvent, type FollowPause, type FollowState } from "./follow";
 import { dialogOpen, isInView, learnerDialogOpen, pickTarget, sleep, targetElements, waitForTarget } from "./dom";
 import { dropLeft, letGo, lightUp, type Lit } from "./lit-model";
 
@@ -18,6 +18,12 @@ import { dropLeft, letGo, lightUp, type Lit } from "./lit-model";
 export interface TourPause {
 	why: FollowPause;
 	waiting: AgentAction | null;
+}
+
+/** Where the learner stood before Follow auto-moved the window. */
+export interface ReturnPlace {
+	path: string;
+	spaceId: string | null;
 }
 
 /** The lit marks: lighting keys on the page shown, and letting marks go (they fade, then leave). */
@@ -33,16 +39,20 @@ function useLit(pathname: string) {
 		const t = setTimeout(() => setLit(dropLeft), prefersReducedMotion() ? 0 : FAST_MS);
 		return () => clearTimeout(t);
 	}, [leaving, lit]);
-	// The pointer over a lit thing lets its mark go: one listener for the page.
+	// Clicking, tapping or focusing a lit thing lets its mark go (hovering never clears it).
 	const any = [...lit.values()].some((m) => !m.leaving);
 	useEffect(() => {
 		if (!any) return;
-		const over = (e: PointerEvent) => {
+		const touch = (e: Event) => {
 			const key = e.target instanceof Element ? e.target.closest("[data-teacher-target]")?.getAttribute("data-teacher-target") : null;
 			if (key) release((k) => k !== key);
 		};
-		document.addEventListener("pointerover", over);
-		return () => document.removeEventListener("pointerover", over);
+		document.addEventListener("pointerdown", touch, true);
+		document.addEventListener("focusin", touch, true);
+		return () => {
+			document.removeEventListener("pointerdown", touch, true);
+			document.removeEventListener("focusin", touch, true);
+		};
 	}, [any, release]);
 	return { lit, light, release };
 }
@@ -80,6 +90,31 @@ export function useTour({
 
 	const { lit, light, release } = useLit(pathname);
 	const [pause, setPause] = useState<TourPause | null>(null);
+	const [returnTo, setReturnToState] = useState<ReturnPlace | null>(null);
+	const returnToRef = useRef<ReturnPlace | null>(null);
+	const tourMovingRef = useRef(false);
+	const lastTourPlaceRef = useRef<ReturnPlace | null>(null);
+	const hopCountRef = useRef(0);
+	const setReturnTo = useCallback((next: ReturnPlace | null) => {
+		returnToRef.current = next;
+		setReturnToState(next);
+	}, []);
+	const clearReturn = useCallback(() => {
+		setReturnTo(null);
+		lastTourPlaceRef.current = null;
+		hopCountRef.current = 0;
+	}, [setReturnTo]);
+
+	// Manual navigation clears the saved return place so Back only refers to the latest tour move.
+	useEffect(() => {
+		if (tourMovingRef.current) return;
+		const saved = returnToRef.current;
+		if (!saved) return;
+		const hereNow = { path: pathname, activeSpace: spaces.active };
+		const backHome = samePlace({ page: saved.path, spaceId: saved.spaceId }, hereNow);
+		const leftTour = lastTourPlaceRef.current !== null && !samePlace({ page: lastTourPlaceRef.current.path, spaceId: lastTourPlaceRef.current.spaceId }, hereNow);
+		if (backHome || leftTour) clearReturn();
+	}, [pathname, spaces.active, clearReturn]);
 
 	const queue = useRef<AgentAction[]>([]);
 	// Changes that go to their page whatever Follow says, each with whether
@@ -93,25 +128,40 @@ export function useTour({
 	// False when the window held it, so there is nothing to light up.
 	// opened: the teacher opened the page, or the learner clicked to go there.
 	const showPage = useCallback(
-		async (action: AgentAction, asked: boolean, opened: boolean): Promise<boolean> => {
-			const page = safePage(action.page);
+		async (dest: { page: string; spaceId: string | null }, holdAction: AgentAction | null, asked: boolean, opened: boolean): Promise<boolean> => {
+			const page = safePage(dest.page);
 			if (!page) return true;
 			const { pathname: path, spaces: space, navigate: nav } = live.current;
-			if (!asked && page !== path && moveWaits(here(), opened)) {
-				setHeld(action);
+			const herePlace = { path, activeSpace: space.active };
+			if (!asked && !samePlace({ page, spaceId: dest.spaceId }, herePlace) && moveWaits(here(), opened)) {
+				if (holdAction) setHeld(holdAction);
 				return false;
 			}
-			const moves = followMoves({ page, spaceId: action.spaceId }, { path, activeSpace: space.active, lessonDraft: !!lessonRef.current?.draft, asked });
-			if (moves.switchSpace) space.setActive(moves.switchSpace.to);
-			if (moves.go) {
-				nav(moves.go);
-				const end = Date.now() + 4000;
-				while (live.current.pathname !== moves.go && Date.now() < end && alive.current) await sleep(60);
-				await sleep(200);
+			const moves = followMoves({ page, spaceId: dest.spaceId }, { path, activeSpace: space.active, lessonDraft: !!lessonRef.current?.draft, asked });
+			const moving = !!(moves.switchSpace || moves.go);
+			if (moving && !asked) {
+				if (!returnToRef.current) setReturnTo({ path, spaceId: space.active });
+				tourMovingRef.current = true;
+				lastTourPlaceRef.current = { path: moves.go ?? path, spaceId: moves.switchSpace ? moves.switchSpace.to : space.active };
+			}
+			try {
+				if (moves.switchSpace) space.setActive(moves.switchSpace.to);
+				if (moves.go) {
+					const replace = !asked && hopCountRef.current > 0;
+					nav(moves.go, replace ? { replace: true } : undefined);
+					if (!asked) hopCountRef.current++;
+					const end = Date.now() + 4000;
+					while (live.current.pathname !== moves.go && Date.now() < end && alive.current) await sleep(60);
+					await sleep(200);
+				} else if (moves.switchSpace) {
+					await sleep(120);
+				}
+			} finally {
+				tourMovingRef.current = false;
 			}
 			return true;
 		},
-		[here, lessonRef, setHeld],
+		[here, lessonRef, setHeld, setReturnTo],
 	);
 
 	// The learner clicked to go to a change: it goes at once, whatever Follow waits for.
@@ -122,8 +172,8 @@ export function useTour({
 			const why = followPause(followRef.current, dialog, Date.now());
 			if (!alive.current || why === null || clicked()) break;
 			if (dialog) dispatchFollow({ type: "busy", at: Date.now(), why: "dialog" });
-			const here = live.current.pathname;
-			const waiting = queue.current.find((a) => safePage(a.page) !== null && a.page !== here) ?? null;
+			const herePlace = { path: live.current.pathname, activeSpace: live.current.spaces.active };
+			const waiting = queue.current.find((a) => safePage(a.page) !== null && !samePlace(a, herePlace)) ?? null;
 			setPause((p) => (p?.why === why && p.waiting === waiting ? p : { why, waiting }));
 			await sleep(250);
 		}
@@ -136,7 +186,12 @@ export function useTour({
 			const following = go || followRef.current.on;
 			// The lesson you are reading: the reply is right here.
 			if (!go && action.page.startsWith("/chat/") && action.page === live.current.pathname) return;
-			if (following && !(await showPage(action, asked, go))) return;
+			if (following && !(await showPage(action, action, asked, go))) return;
+			// A removed item is gone from the DOM, so don't stall waiting for it to appear.
+			if (action.removed) {
+				await sleep(STEP_MS);
+				return;
+			}
 			const els = await waitForTarget(action.target, following ? 4000 : 1200, () => alive.current);
 			const el = pickTarget(els);
 			if (el && following && !isInView(el)) {
@@ -149,14 +204,31 @@ export function useTour({
 		[showPage, followRef, light],
 	);
 
-	// Many changes at once: the last one's page, every item lit together.
+	// Many changes at once (or multiple deadlines in one space): one destination page, scrolled and lit together.
 	const burst = useCallback(
-		async (actions: AgentAction[]) => {
-			const last = actions.at(-1);
-			if (followRef.current.on && last) await showPage(last, false, false);
-			await sleep(300);
-			const shown = actions.flatMap((a) => (a.target && targetElements(a.target).length > 0 ? [targetKey(a.target)] : []));
-			light(shown, live.current.pathname);
+		async (actions: AgentAction[], page: string, spaceId: string | null) => {
+			const last = actions.at(-1) ?? null;
+			const holdAction = last ? { ...last, page, spaceId } : null;
+			const following = followRef.current.on;
+			if (following && !(await showPage({ page, spaceId }, holdAction, false, false))) return;
+			const firstTarget = actions.find((a) => a.target && !a.removed)?.target ?? null;
+			if (firstTarget) await waitForTarget(firstTarget, following ? 2500 : 800, () => alive.current);
+			else await sleep(200);
+			const shownKeys: string[] = [];
+			let firstEl: HTMLElement | null = null;
+			for (const a of actions) {
+				if (!a.target || a.removed) continue;
+				const els = targetElements(a.target);
+				if (els.length > 0) {
+					shownKeys.push(targetKey(a.target));
+					if (!firstEl) firstEl = pickTarget(els);
+				}
+			}
+			if (firstEl && following && !isInView(firstEl)) {
+				firstEl.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+				await sleep(prefersReducedMotion() ? 60 : 450);
+			}
+			if (shownKeys.length > 0) light(shownKeys, live.current.pathname);
 			await sleep(STEP_MS * 2);
 		},
 		[showPage, followRef, light],
@@ -184,8 +256,8 @@ export function useTour({
 				const step = nextStep(queue.current);
 				if (step.step === "done") break;
 				if (step.step === "burst") {
-					queue.current = [];
-					await burst(step.actions);
+					queue.current = step.rest;
+					await burst(step.actions, step.page, step.spaceId);
 				} else {
 					queue.current = step.rest;
 					await visit(step.action, false, false);
@@ -225,8 +297,18 @@ export function useTour({
 		[run, stepAside, setHeld],
 	);
 
+	/** Return to where the learner was before Follow moved the window. */
+	const goBack = useCallback(() => {
+		const dest = returnToRef.current;
+		if (!dest) return;
+		clearReturn();
+		const { pathname: path, spaces: space, navigate: nav } = live.current;
+		if (spaceScopedPage(dest.path) && dest.spaceId !== space.active) space.setActive(dest.spaceId);
+		if (dest.path !== path) nav(dest.path);
+	}, [clearReturn]);
+
 	/** A new round of work: every mark goes. */
 	const clearLit = useCallback(() => release(() => false), [release]);
 
-	return { take, go, pause, lit, clearLit };
+	return { take, go, pause, lit, clearLit, returnTo, goBack, clearReturn };
 }

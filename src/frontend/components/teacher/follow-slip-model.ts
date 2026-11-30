@@ -2,21 +2,19 @@
  * Follow's slip at the page's foot: whether it shows and what its one line says while the
  * teacher works. Pure.
  *
- * It shows while Follow is on and the teacher's round of work is live, and for DONE_MS after
- * the round ends ("Done, 6 steps"), longer while its list is open. Never on a lesson, a mock, a
- * cheat sheet or the Ask page (they show their own wait), and never while the teacher's panel is
- * open, whose Activity lists the round's steps.
+ * It shows while the teacher's round of work is live (whether Follow is on or off), and for
+ * DONE_MS after the round ends ("Done, 6 steps"), longer while its list is open. Never on a
+ * lesson, a mock, a cheat sheet or the Ask page (they show their own wait), and never while the
+ * teacher's panel is open, whose Activity lists the round's steps.
  */
 import type { AgentAction } from "@/shared/core";
 import { plural } from "@/frontend/lib/plural";
-import { hasOwnBox } from "./dock-model";
+import { isFocusedPage } from "./dock-model";
 import type { FollowPause } from "./follow";
 import type { TimelineRow } from "./timeline-model";
 
-/** A row's words hold at least this long before the line says "Thinking". */
-export const FRESH_MS = 1200;
-/** An ended round says "Done" this long, then the slip leaves. */
-export const DONE_MS = 3000;
+/** An ended round says "Done" this long, then the slip leaves (unless its list is open). */
+export const DONE_MS = 8000;
 
 /** The mark before the words: the pencil that writes, the pencil at rest, or a check. */
 type SlipMark = "live" | "still" | "done";
@@ -26,7 +24,7 @@ export interface SlipView {
 	mark: SlipMark;
 	/** "4 steps" at the line's end; null when the line says it, or with nothing yet. */
 	count: string | null;
-	/** While Follow waits: the change it waits to show on another page, for "Go to". */
+	/** The change on another page/space to offer "Go to" for (while paused, or with Follow off). */
 	waiting: AgentAction | null;
 	paused: boolean;
 	/** What its list shows, oldest first: every row but the one the line says, each done. */
@@ -42,27 +40,30 @@ const PAUSE_LINE: Record<FollowPause, string> = {
 
 /** The pages the slip may show on: not a lesson, a mock, a cheat sheet or the Ask page. */
 export function slipPlace(path: string): boolean {
-	return !hasOwnBox(path) && !path.startsWith("/space/mock/");
+	return !isFocusedPage(path);
 }
 
 export function slipView(i: {
-	follow: boolean;
 	path: string;
 	/** The teacher's panel is shut. */
 	panelShut: boolean;
 	live: boolean;
+	/** The server reports the teacher started streaming reply text after its latest step. */
+	writing: boolean;
 	rows: readonly TimelineRow[];
 	/** When the round was seen to end; null while it is live. */
 	endedAt: number | null;
 	/** Follow waits for the learner; `waiting` is the change it would show. */
 	pause: { why: FollowPause; waiting: AgentAction | null } | null;
+	/** A fresh agent change on another page/space while Follow is off, or a held open. */
+	offer: AgentAction | null;
 	/** The learner opened its list. */
 	open: boolean;
 	now: number;
 }): SlipView | null {
-	if (!i.follow || !i.panelShut || !slipPlace(i.path)) return null;
+	if (!i.panelShut || !slipPlace(i.path)) return null;
 	const steps = plural(i.rows.length, "step");
-	const base = { past: i.rows, waiting: null, paused: false };
+	const base = { past: i.rows, waiting: i.offer, paused: false };
 	if (!i.live) {
 		const ended = i.endedAt ?? i.now;
 		if (i.rows.length === 0 || (!i.open && i.now - ended >= DONE_MS)) return null;
@@ -70,8 +71,8 @@ export function slipView(i: {
 	}
 	const count = i.rows.length > 0 ? steps : null;
 	if (i.pause) return { ...base, line: PAUSE_LINE[i.pause.why], mark: "still", count, waiting: i.pause.waiting, paused: true, changesAt: null };
+	if (i.writing) return { ...base, line: "Writing reply", mark: "live", count, changesAt: null };
 	const newest = i.rows.at(-1);
-	const freshUntil = newest ? Date.parse(newest.at) + FRESH_MS : 0;
-	if (newest && i.now < freshUntil) return { ...base, line: newest.text, mark: "live", count, past: i.rows.slice(0, -1), changesAt: freshUntil };
+	if (newest) return { ...base, line: newest.text, mark: "live", count, past: i.rows.slice(0, -1), changesAt: null };
 	return { ...base, line: "Thinking", mark: "live", count, changesAt: null };
 }
