@@ -260,7 +260,7 @@ impl Frame {
 	/// time keeps the bottom of the page clear; answering it surfaces the next one immediately.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
-		if corner_cards_held(place) {
+		if corner_cards_held(place) || (matches!(place, Place::Space { page: crate::pages::SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) {
 			return Vec::new();
 		}
 		let data = self.feed.read(cx).data();

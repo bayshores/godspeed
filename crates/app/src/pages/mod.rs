@@ -3,6 +3,10 @@
 pub(crate) mod activity;
 pub(crate) mod ask;
 mod ask_stream;
+pub(crate) mod file_tree;
+pub(crate) mod files;
+pub(crate) mod files_state;
+mod files_tree;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;

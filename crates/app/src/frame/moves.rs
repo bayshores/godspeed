@@ -11,8 +11,8 @@ use super::Frame;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
 use crate::pages::ask::ask_draft_key;
+use crate::pages::{Place, SpacePage};
 use crate::pages::lesson::LessonPage;
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
@@ -90,9 +90,13 @@ impl Frame {
 			self.lesson.update(cx, LessonPage::leave_chat);
 		}
 		match place {
-			Place::Space { id, .. } => {
+			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
+				if *page == SpacePage::Files {
+					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
+				}
+				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
 			}
 			Place::Study => {
 				let active = self.default_study_space(cx);

@@ -11,6 +11,7 @@ use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityRow, ActivityState, Doing};
+use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
@@ -108,6 +109,10 @@ pub(crate) struct FrameParts {
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,
+	/// Global Quick File Tree drawer entity (`⌘B`).
+	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
+	/// Saved Quick File Tree drawer width when resized; `None` uses default.
+	pub(crate) file_tree_width: Option<f32>,
 }
 
 #[cfg(test)]

@@ -30,11 +30,14 @@ impl Frame {
 				Some(space) => frame.study_in(space, cx),
 				None => frame.go(Place::Study, cx),
 			}))
-			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
+			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.toggle_file_tree(cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
+				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Files, .. }) {
+					let input = frame.files.read(cx).find_input.clone();
+					input.update(cx, |input, cx| input.focus(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
 					frame.say("find", cx);
 				}
@@ -70,7 +73,7 @@ impl Frame {
 	}
 
 	/// The space whose page is open, or else the one open last, as today's active space.
-	fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
+	pub(super) fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
 		let space = self.place.shown().space().or(self.last_space.as_ref())?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
@@ -156,8 +159,30 @@ impl Frame {
 			window.focus(&self.focus, cx);
 			return;
 		}
-		if let Place::Space { page: SpacePage::Progress, .. } = self.place.shown() {
-			self.progress.update(cx, ProgressPage::escape);
+		if self.file_tree.read(cx).open {
+			self.file_tree.update(cx, |drawer, cx| {
+				if drawer.browse.creating_in.is_some() || drawer.browse.renaming.is_some() {
+					drawer.browse.cancel_edit();
+					cx.notify();
+				} else {
+					drawer.close(cx);
+				}
+			});
+			return;
+		}
+		match self.place.shown() {
+			Place::Space { page: SpacePage::Progress, .. } => self.progress.update(cx, ProgressPage::escape),
+			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
+				if files.linking {
+					files.cancel_link_field(cx);
+				} else if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
+					files.browse.cancel_edit();
+					cx.notify();
+				} else if files.boxes_shown() {
+					files.clear_picks(cx);
+				}
+			}),
+			_ => {}
 		}
 	}
 }

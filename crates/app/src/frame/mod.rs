@@ -29,6 +29,9 @@ use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
+use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, drawer_confirm_dialog};
+use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
+use crate::kit::files_tab::cards::files_confirm_dialog;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
@@ -41,6 +44,8 @@ use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
+use crate::pages::file_tree::FileTreeDrawerPage;
+use crate::pages::files::FilesPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
@@ -117,10 +122,12 @@ pub(crate) struct Frame {
 	study: Entity<StudyPage>,
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
+	files: Entity<FilesPage>,
+	file_tree: Entity<FileTreeDrawerPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 5],
+	_pages: [Subscription; 7],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -198,7 +205,9 @@ impl Frame {
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
 		let study = cx.new(|cx| StudyPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
-		let ask_page = cx.new(|cx| AskPage::new(this, app.clone(), window, cx));
+		let ask_page = cx.new(|cx| AskPage::new(this.clone(), app.clone(), window, cx));
+		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
+		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
@@ -214,6 +223,11 @@ impl Frame {
 				frame.changes.ask += 1;
 				cx.notify();
 			}),
+			cx.observe(&files, |frame, _, cx| {
+				frame.changes.files += 1;
+				cx.notify();
+			}),
+			cx.observe(&file_tree, |_, _, cx| cx.notify()),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -251,6 +265,8 @@ impl Frame {
 			study,
 			lesson,
 			ask_page,
+			files,
+			file_tree,
 			bar,
 			_feed,
 			_pages,
@@ -355,6 +371,24 @@ impl Frame {
 		&self.ask_page
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn files(&self) -> &Entity<FilesPage> {
+		&self.files
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn file_tree(&self) -> &Entity<FileTreeDrawerPage> {
+		&self.file_tree
+	}
+
+	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
+	pub(crate) fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
+		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| !s.closed).map(|s| s.id.clone()));
+		let default_space = self.active_space(cx).or(fallback);
+		self.file_tree.update(cx, |drawer, cx| drawer.toggle(default_space, cx));
+		cx.notify();
+	}
+
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
 		self.bar.as_ref()
 	}
@@ -405,6 +439,7 @@ impl Frame {
 	pub(crate) fn set_pane_width(&mut self, key: impl Into<String>, width: f32, cx: &mut Context<Self>) {
 		self.view_state.set_pane_width(key, width);
 		self.changes.lesson += 1;
+		self.changes.files += 1;
 		cx.notify();
 	}
 
@@ -463,11 +498,14 @@ impl Render for Frame {
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
+		let files_modal = files_confirm_dialog(&self.files, window, cx);
+		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
 		let follow = self.view_state.state().follow;
 		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
+		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
@@ -487,6 +525,8 @@ impl Render for Frame {
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
+			file_tree: self.file_tree.clone(),
+			file_tree_width,
 		};
 		let (said, notices, shortcuts, search, ask) = (self.said_drawn(window, cx), self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
@@ -497,5 +537,7 @@ impl Render for Frame {
 			.children(search)
 			.children(ask)
 			.children(lesson_modal)
+			.children(files_modal)
+			.children(drawer_modal)
 	}
 }

@@ -21,6 +21,7 @@ mod screens;
 mod screens_approvals;
 mod screens_ask;
 mod screens_fields;
+mod screens_files;
 mod screens_home_live;
 mod screens_lesson_layout;
 mod screens_lesson_panels;
