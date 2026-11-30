@@ -10,7 +10,7 @@ use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::lesson_head::lesson_head;
 use super::mock::mock_head;
@@ -30,6 +30,7 @@ use crate::magnifier;
 use crate::motion::{self, Travel, fill};
 use crate::pages::activity::ActivityRoom;
 use crate::pages::{Place, SpacePage};
+use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
 /// The head's room on its left for the window buttons, when the sidebar is hidden and the head is
@@ -211,7 +212,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 				window,
 				cx,
 			),
-			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
+			Head::Space { space, page, active_plugin, plugins } => space_head(&parts.frame, space, *page, active_plugin.as_ref(), plugins, window, cx),
 		}
 	};
 	let tokens = &cx.look().tokens;
@@ -264,26 +265,55 @@ fn studied_days(studied: &Studied, narrow: bool, cx: &App) -> AnyElement {
 	h_flex().flex_none().gap(px(8.)).pr(px(8.)).child(days).children(count).into_any_element()
 }
 
-/// A space's square and name, its four tabs under one sliding fill, and at the right the Edit
-/// space key.
-fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mut Window, cx: &mut App) -> AnyElement {
+/// A space's square and name, its four built-in tabs plus enabled space plugin tabs under one
+/// sliding fill, and at the right the Edit space key.
+fn space_head(
+	frame: &Entity<Frame>,
+	space: &Space,
+	page: Option<SpacePage>,
+	active_plugin: Option<&SharedString>,
+	plugins: &[ShownPlugin],
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let tabs = SpacePage::ALL.map(|tab| {
-		let thing = format!("tab-{}", tab.name().to_lowercase());
-		let picked = tab == page;
-		let words = Words::new(tab.name(), Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
-		let place = Place::Space { id: space.id.clone(), page: tab };
-		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
-	});
-	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
+	let mut tabs: Vec<AnyElement> = SpacePage::ALL
+		.iter()
+		.map(|&tab| {
+			let thing = format!("tab-{}", tab.name().to_lowercase());
+			let picked = page == Some(tab);
+			let words = Words::new(tab.name(), Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
+			let place = Place::Space { id: space.id.clone(), page: tab };
+			Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window)).into_any_element()
+		})
+		.collect();
+	for (idx, plugin) in plugins.iter().enumerate() {
+		let thing = format!("tab-plugin-{idx}");
+		let picked = active_plugin == Some(&plugin.id);
+		let words = Words::new(plugin.label.clone(), Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named("head", &thing);
+		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
+		tabs.push(
+			Key::new(ctl("head", &thing), KeyKind::Flat)
+				.slid(picked)
+				.h(tokens.size.bar_key)
+				.px(tokens.space.key_side)
+				.child(words)
+				.on_click(go_to(frame, place, window))
+				.into_any_element(),
+		);
+	}
+	let name = h_flex().min_w_0().flex_shrink(1.).gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
 	let edit_frame = frame.clone();
 	let edit_id = space.id.clone();
 	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx)
 		.on_click(move |_, window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx)));
 	let tone = tokens.surface.selected;
-	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
+	let picked = page
+		.and_then(|p| SpacePage::ALL.iter().position(|tab| *tab == p))
+		.or_else(|| active_plugin.and_then(|id| plugins.iter().position(|p| &p.id == id).map(|i| SpacePage::ALL.len() + i)));
 	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);
-	h_flex().flex_1().min_w_0().gap(px(16.)).child(name).child(tabs).child(div().flex_1()).child(edit).into_any_element()
+	let left = h_flex().flex_1().min_w_0().gap(px(12.)).child(name).child(div().flex_none().child(tabs));
+	h_flex().flex_1().min_w_0().gap(px(8.)).child(left).child(edit).into_any_element()
 }
 
 /// A deadline detail's crumb `<Space> › <Deadline>`, with Cheat sheet (for non-interviews) and

@@ -178,7 +178,13 @@ fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
 	let failed = bar.failed().map(|failed| Words::new(format!("{} didn't load.", failed.name), Role::Ui, tokens.text.three).named("head", "plugin-failed"));
 	let words = listed.iter().enumerate().map(|(at, view)| {
 		let thing = format!("plugin-{at}");
-		let label = view["manifest"]["lesson"]["label"].str_or_empty().to_owned();
+		let label = view["manifest"]["lesson"]["label"]
+			.as_str()
+			.filter(|s| !s.is_empty())
+			.or_else(|| view["manifest"]["name"].as_str().filter(|s| !s.is_empty()))
+			.or_else(|| view["id"].as_str())
+			.unwrap_or_default()
+			.to_owned();
 		let plugins = plugins.clone();
 		Key::new(ctl("head", &thing), KeyKind::Flat)
 			.h(tokens.size.bar_key)

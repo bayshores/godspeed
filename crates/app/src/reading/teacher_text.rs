@@ -131,6 +131,11 @@ impl TeacherText {
 		self.show_marked(&whole, cx);
 	}
 
+	/// The text as the teacher wrote it so far, for plugin `get_context`.
+	pub(crate) fn written(&self) -> &str {
+		&self.written
+	}
+
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
 		let written = self.written.clone();

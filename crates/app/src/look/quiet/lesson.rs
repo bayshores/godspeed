@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle,
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{FOLD_MIN, TurnPlace, TurnPlaceInput, fold_room, turn_place};
+use crate::kit::demo_card::demo_block;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::figure::{figure, visual_figure};
@@ -442,6 +443,7 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, show_re
 			),
 			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
 			Block::Visual(fig) => (None, visual_figure(fig, at, color, cx), BLOCKS_APART),
+			Block::Demo(demo) => (None, demo_block(model, demo, at, seen.work.is_none(), cx), BLOCKS_APART),
 			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
 			Block::Answered(block) => {
 				let released = seen.filed_moments.get(&block.tool_call_id).copied();

@@ -111,6 +111,12 @@ impl PageWindow {
 		}
 	}
 
+	/// Raises this browser window to the front if it is still open.
+	pub(crate) fn focus(page: &Entity<Self>, cx: &mut App) {
+		let window = page.read(cx).window;
+		let _ = window.update(cx, |_, window, _| window.activate_window());
+	}
+
 	/// Closes the window showing `page`, unless the learner already has: the web view goes first.
 	pub(crate) fn close(page: &Entity<Self>, cx: &mut App) {
 		let Some(window) = page.update(cx, |this, _| this.view.take().map(|_| this.window)) else { return };

@@ -39,7 +39,7 @@ use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
-use crate::lesson_bar::LessonBar;
+use crate::lesson_bar::{LessonBar, LessonBarNotice};
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
 use crate::magnifier::{self, Camera};
@@ -159,6 +159,7 @@ pub(crate) struct Frame {
 	settings: Entity<SettingsPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
+	_bar_subs: Vec<Subscription>,
 	_feed: Subscription,
 	_pages: Vec<Subscription>,
 	_clock: Task<()>,
@@ -200,7 +201,7 @@ impl Frame {
 		cx: &mut Context<Self>,
 	) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
-		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", cx));
+		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", live_shown, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let space_checked = bridge::on_event(&app.events, &[EventKind::SpaceChecked], cx, |frame: &mut Frame, event, cx| {
 			if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
@@ -264,6 +265,7 @@ impl Frame {
 		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
 		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
 		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
+		let _bar_subs = bar.as_ref().map_or_else(Vec::new, |bar| Self::watch_bar(bar, cx));
 		let mut history = History::new();
 		history.push(Place::Home);
 		let mut frame = Frame {
@@ -316,6 +318,7 @@ impl Frame {
 			graph,
 			settings,
 			bar,
+			_bar_subs,
 			_feed,
 			_pages: Vec::new(),
 			_clock: Task::ready(()),
@@ -491,6 +494,15 @@ impl Frame {
 		cx.notify();
 	}
 
+	fn watch_bar(bar: &Entity<LessonBar>, cx: &mut Context<Self>) -> Vec<Subscription> {
+		vec![
+			cx.observe(bar, |_, _, cx| cx.notify()),
+			cx.subscribe(bar, |frame, _, notice: &LessonBarNotice, cx| {
+				frame.notify_notice(NoticeSpec { space_color: None, words: notice.words.clone(), error: notice.error, undo: None }, cx);
+			}),
+		]
+	}
+
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
 		self.bar.as_ref()
 	}
@@ -499,6 +511,19 @@ impl Frame {
 		if let Some(bar) = &self.bar {
 			bar.update(cx, |bar, _| bar.set_topic(topic));
 		}
+	}
+
+	pub(crate) fn sync_lesson_plugin_context(&mut self, context: gs_json::Json, cx: &mut Context<Self>) {
+		if let Some(bar) = &self.bar {
+			bar.update(cx, |bar, cx| bar.set_lesson_context(context, cx));
+		}
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_bar(&mut self, bar: Entity<LessonBar>, cx: &mut Context<Self>) {
+		self._bar_subs = Self::watch_bar(&bar, cx);
+		self.bar = Some(bar);
+		cx.notify();
 	}
 
 	pub(crate) fn last_space(&self) -> Option<&SharedString> {

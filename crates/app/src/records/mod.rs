@@ -18,6 +18,7 @@ pub(crate) mod lesson_questions;
 pub(crate) mod lesson_sheets;
 pub(crate) mod lesson_start;
 pub(crate) mod mock;
+pub(crate) mod plugins_runtime;
 pub(crate) mod progress;
 pub(crate) mod settings_agent;
 pub(crate) mod settings_page;

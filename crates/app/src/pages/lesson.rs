@@ -22,6 +22,7 @@ use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
 use crate::records::lesson_sheets::VisualFigure;
+use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
@@ -70,6 +71,7 @@ pub(crate) enum Block {
 	Passage { label: Option<SharedString>, text: Entity<TeacherText> },
 	Figure(FigureData),
 	Visual(VisualFigure),
+	Demo(DemoArtifact),
 	Plate(SharedString),
 	Answered(AnsweredBlock),
 }
@@ -433,6 +435,7 @@ impl LessonPage {
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
 				RecordItem::Visual(visual) => self.blocks.push(Block::Visual(visual)),
+				RecordItem::Demo(demo) => self.blocks.push(Block::Demo(demo)),
 			}
 		}
 		if running && let Some((passage, _)) = &self.stream_passage {
@@ -465,8 +468,12 @@ impl LessonPage {
 		self.sync_writing_box(cx);
 		if let Some(frame) = self.frame.upgrade() {
 			let title = self.title.clone();
+			let plugin_ctx = self.plugin_context(cx);
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| frame.set_lesson_topic(&title, cx));
+				frame.update(cx, |frame, cx| {
+					frame.set_lesson_topic(&title, cx);
+					frame.sync_lesson_plugin_context(plugin_ctx, cx);
+				});
 			});
 		}
 	}

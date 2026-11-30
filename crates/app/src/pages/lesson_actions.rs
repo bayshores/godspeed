@@ -9,14 +9,17 @@ use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
 
-use super::lesson::LessonPage;
+use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use super::{Place, SpacePage};
 use crate::bridge;
+use crate::derive::lesson::Verdict;
 use crate::kit::dialog::Open;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
+use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
+use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
 
 impl LessonPage {
 	/// Opens one of the Lesson More confirmation or Move dialogs.
@@ -251,6 +254,49 @@ impl LessonPage {
 				page.panels._export = pick_paths(PickOptions { files: false, directories: true, multiple: false, prompt: Some("Save lesson Markdown".into()) }, on_pick, cx);
 			},
 		);
+	}
+
+	pub(super) fn plugin_context(&self, cx: &App) -> gs_json::Json {
+		let space_pair = self.space.as_ref().and_then(|id| {
+			let name = self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)?.name.to_string();
+			Some((id.to_string(), name))
+		});
+		let question = match &self.waits {
+			Waits::Asking(asking) => {
+				let options = match &asking.question.kind {
+					QuestionKind::Choice { choices, .. } => choices.iter().map(|c| c.label.to_string()).collect(),
+					QuestionKind::MultiChoice(spec) => spec.choices.iter().map(|c| c.label.to_string()).collect(),
+					_ => Vec::new(),
+				};
+				Some(PluginQuestionInfo { id: asking.question.tool_call_id.to_string(), text: asking.question.question.to_string(), options })
+			}
+			Waits::Nothing(_) => None,
+		};
+		let last_answered = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Answered(a) => Some(PluginAnsweredInfo {
+				id: a.tool_call_id.to_string(),
+				text: a.question.to_string(),
+				options: Vec::new(),
+				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
+				correct: a.verdict.and_then(|v| match v {
+					Verdict::Right => Some(true),
+					Verdict::Wrong => Some(false),
+					Verdict::DidntKnow => None,
+				}),
+			}),
+			_ => None,
+		});
+		let teacher_msg = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Passage { text, .. } => Some(text.read(cx).written().to_owned()),
+			_ => None,
+		});
+		build_lesson_context(
+			space_pair.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+			self.title.as_ref(),
+			question.as_ref(),
+			last_answered.as_ref(),
+			teacher_msg.as_deref(),
+		)
 	}
 
 	fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
