@@ -201,7 +201,7 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 			.items_center()
 			.justify_center()
 			.cursor_pointer()
-			.when(is_picked, |el| el.border_2().border_color(tokens.text.one).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_main)))
+			.when(is_picked, |el| el.border_2().border_color(tokens.text.one).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
 			.test_support();
 		if busy {
 			swatch.opacity(0.5).into_any_element()

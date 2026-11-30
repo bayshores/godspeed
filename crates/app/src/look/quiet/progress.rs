@@ -23,6 +23,7 @@ use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -34,16 +35,16 @@ use crate::pages::{Place, SpacePage};
 /// The page part of Progress's ids, which every part of the page names its keys and words with.
 pub(super) const PAGE: &str = "progress";
 /// The side column beside the lessons at each width.
-const SIDE_MEDIUM: f32 = 280.;
-const SIDE: f32 = 320.;
-const SIDE_VERY_WIDE: f32 = 380.;
-/// The main column's most, on a very wide page.
-const MAIN_MOST: f32 = 960.;
-/// Between the main column and the side column.
-const APART_MEDIUM: f32 = 32.;
-const APART: f32 = 48.;
-/// Under the page's head, before Now.
-const TOP: f32 = 8.;
+const SIDE_MEDIUM: f32 = 296.;
+const SIDE: f32 = 340.;
+const SIDE_VERY_WIDE: f32 = 360.;
+/// The main column's most, on a very wide page (`1076 + 24 + 360 = 1460`, matching `--lh-page-w`).
+const MAIN_MOST: f32 = 1076.;
+/// Between the main column and the side column (`--lh-gap`).
+const APART_MEDIUM: f32 = 24.;
+const APART: f32 = 24.;
+/// Under the space tab bar, before the first card (`--lh-gap`).
+const TOP: f32 = 24.;
 /// Scroll room at the page's foot so bottom controls clear any floating corner card.
 const PAGE_END: f32 = 148.;
 /// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
@@ -141,7 +142,7 @@ fn waiting(layout: &Layout, cx: &App) -> Div {
 }
 
 fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let section = cx.look().tokens.space.section;
+	let gap = px(SECTIONS);
 	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
 		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
 		return detail_view(model, detail, None, window, cx);
@@ -152,19 +153,19 @@ fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut W
 	if layout.width == Width::Narrow {
 		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
 		let (note, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(section).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
+		return v_flex().w_full().gap(gap).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
 	}
 	let side = side_column(model, shown, continue_main, layout, window, cx);
 	match layout.width {
-		Width::Medium => v_flex().w_full().gap(section).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
-		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(section).child(now).child(lessons)).child(side).into_any_element(),
+		Width::Medium => v_flex().w_full().gap(gap).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
+		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(gap).child(now).child(lessons)).child(side).into_any_element(),
 	}
 }
 
 /// "Lessons with no space" Progress view: Continue card (bright key since no Now card) + finished
 /// lessons + confidence, or "Pick a space to see how it's going." when no unspaced lessons exist.
 fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let section = cx.look().tokens.space.section;
+	let gap = px(SECTIONS);
 	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
 		return detail_view(model, detail, None, window, cx);
 	}
@@ -179,12 +180,16 @@ fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: 
 				.child(Words::new(sp.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("pick-space-{}", sp.id)))
 				.on_click(go_to(&model.frame, Place::Space { id: sp.id.clone(), page: SpacePage::Progress }, window))
 		});
-		return v_flex()
+		return sheet(None, cx)
 			.id(reg("progress:pick-space"))
+			.flex()
+			.flex_col()
 			.w_full()
 			.max_w(px(COLUMN))
 			.mx_auto()
-			.pt(px(24.))
+			.px(px(24.))
+			.pt(px(20.))
+			.pb(px(24.))
 			.gap(px(16.))
 			.child(Words::new("Pick a space to see how it's going.", Role::Section, tokens.text.one).named(PAGE, "pick-space").wraps())
 			.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(chips))
@@ -195,7 +200,7 @@ fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: 
 	if layout.width == Width::Narrow {
 		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, true, window, cx));
 		let (_, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(section).children(cont).child(lessons_el).children(rest).into_any_element();
+		return v_flex().w_full().gap(gap).children(cont).child(lessons_el).children(rest).into_any_element();
 	}
 	let side = side_column(model, shown, true, layout, window, cx);
 	h_flex().w_full().justify_center().items_start().gap(layout.apart).child(lessons_el).child(side).into_any_element()
@@ -264,13 +269,26 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 	let frame = model.frame.clone();
 	let study = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx));
 	let deadlines = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let rows_width = (width - px(48.)).max(px(220.));
 	let rows = v_flex()
 		.w_full()
 		.pt(px(16.))
-		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[1]), width, cx).on_click(go_to(&model.frame, deadlines, window)))
-		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), width, cx).on_click(ask))
-		.child(start_row(model, ("start-study", IconName::Pencil, "Study something new".into(), START_LINES[3]), width, cx).on_click(study));
-	let group = v_flex().id(reg("progress:start")).w(width).child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps()).children(description).child(add_files).child(rows).test_support();
+		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[1]), rows_width, cx).on_click(go_to(&model.frame, deadlines, window)))
+		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), rows_width, cx).on_click(ask))
+		.child(start_row(model, ("start-study", IconName::Pencil, "Study something new".into(), START_LINES[3]), rows_width, cx).on_click(study));
+	let group = sheet(Some(model.space.color_index), cx)
+		.id(reg("progress:start"))
+		.flex()
+		.flex_col()
+		.w(width)
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps())
+		.children(description)
+		.child(add_files)
+		.child(rows)
+		.test_support();
 	// The column fills the page's room inside its padding, so the group is placed in that height.
 	let column = v_flex().w_full().min_h(room.size.height - px(TOP) - tokens.space.section).items_center();
 	sparse(column, group, px(0.), cx).into_any_element()

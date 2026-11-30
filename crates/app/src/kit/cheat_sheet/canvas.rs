@@ -16,6 +16,7 @@ use crate::derive::cheat_sheet::{SheetPageSize, empty_chat_line, page_caption, p
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::inked_image;
 use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -43,8 +44,10 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, canv
 		.h_full()
 		.min_w_0()
 		.min_h_0()
-		.rounded(tokens.radius.panel)
-		.bg(tokens.surface.raised)
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.page)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.overflow_hidden()
 		.child(versions_bar)
 		.children(point_bar)
@@ -142,7 +145,7 @@ fn page_artboards(model: &CheatSheetModel, version: &SheetVersionRecord, canvas_
 		v_flex().w_full().items_center().gap(px(20.)).children(page_cards).into_any_element()
 	};
 
-	let surface = cx.look().tokens.surface.raised;
+	let surface = cx.look().tokens.surface.page;
 	let scroll_box = v_flex()
 		.id(reg("scroll:cheat-sheet:canvas"))
 		.w_full()
@@ -209,9 +212,10 @@ fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, tota
 		.w(px(draw_w))
 		.h(px(draw_h))
 		.flex_none()
-		.rounded(px(4.))
+		.rounded(tokens.radius.block)
 		.bg(paper_fill)
-		.shadow(tokens.shadow.raised.clone())
+		.border_1()
+		.border_color(tokens.surface.border)
 		.overflow_hidden()
 		.on_prepaint(move |bounds, _, cx| {
 			bounds_entity.update(cx, |p: &mut CheatSheetPage, _| p.record_page_bounds(version_n, page_num, bounds));
@@ -299,7 +303,7 @@ fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &Ap
 		.h(tokens.size.bar_key)
 		.px(px(8.))
 		.tip("Zoom to 100%")
-		.child(Words::new(zoom_label(model.zoom), Role::Ui, tokens.text.one).named(PAGE, "zoom-label"))
+		.child(Words::new(zoom_label(model.zoom), Role::Count, tokens.text.one).named(PAGE, "zoom-label"))
 		.on_click(move |_, _, cx| reset_page.update(cx, |p, cx| p.zoom_reset(cx)));
 
 	let in_page = model.page.clone();
@@ -334,7 +338,9 @@ fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &Ap
 		.gap(px(6.))
 		.px(px(16.))
 		.py(px(10.))
-		.bg(tokens.surface.page)
+		.bg(tokens.surface.sheet)
+		.border_t_1()
+		.border_color(tokens.surface.border)
 		.child(zoom_out)
 		.child(zoom_pct)
 		.child(zoom_in)
@@ -355,9 +361,10 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 			.w(px(220.))
 			.h(px(285.))
 			.flex_none()
-			.rounded(px(4.))
+			.rounded(tokens.radius.block)
 			.bg(rgb(0xfaf8f5))
-			.shadow(tokens.shadow.raised.clone())
+			.border_1()
+			.border_color(tokens.surface.border)
 			.test_support()
 	});
 
@@ -388,7 +395,7 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 		.w_full()
 		.max_w(px(520.))
 		.gap(px(16.))
-		.child(Words::new("What do you want on your cheat sheet?", Role::Title, tokens.text.one).named(PAGE, "empty-heading").wraps())
+		.child(Words::new("What do you want on your cheat sheet?", Role::Display, tokens.text.one).named(PAGE, "empty-heading").wraps())
 		.child(Words::new(empty_chat_line(false), Role::Body, tokens.text.two).named(PAGE, "empty-body").wraps())
 		.children(bare_box)
 		.children(older);
@@ -399,16 +406,16 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 		v_flex().w_full().items_center().justify_center().child(column).into_any_element()
 	};
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg_fills("cheat-sheet:empty", "empty studio centers its blank paper and prompt"))
+		.flex()
+		.flex_col()
 		.flex_1()
 		.min_w_0()
 		.min_h_0()
 		.items_center()
 		.justify_center()
 		.p(px(28.))
-		.rounded(tokens.radius.panel)
-		.bg(tokens.surface.raised)
 		.child(inner)
 		.test_support()
 		.into_any_element()

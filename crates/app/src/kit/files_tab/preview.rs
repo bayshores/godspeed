@@ -21,6 +21,7 @@ use super::preview_body::inline_preview;
 use super::rows::{PAGE, RowContext, RowMeta, file_row};
 use super::tree_model::{find_dir_node, format_file_size, full_path_for, path_breadcrumbs};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -68,18 +69,20 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 
 	let crumbs = (!file.copied).then(|| breadcrumbs(page, env.tree, env.root_label, &file.rel_path, cx));
 	let ext = file_type(&file.name);
-	let badge_bg = if file.space_kind == Some(FileKind::Study) { tokens.surface.selected } else { tokens.surface.hover };
+	let badge_bg = if file.space_kind == Some(FileKind::Study) { tokens.surface.page } else { tokens.surface.hover };
 	let badge = div()
 		.h(px(32.))
 		.min_w(px(44.))
 		.px(px(8.))
 		.flex_none()
-		.rounded(px(6.))
+		.rounded(tokens.radius.block)
 		.bg(badge_bg)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.flex()
 		.items_center()
 		.justify_center()
-		.child(Words::new(if ext.is_empty() { "TXT".to_owned() } else { ext }, Role::Key, tokens.text.one).named(PAGE, "insp-ext"));
+		.child(Words::new(if ext.is_empty() { "TXT".to_owned() } else { ext }, Role::Small, tokens.text.one).named(PAGE, "insp-ext"));
 	let mut meta_parts = vec![format_file_size(file.size)];
 	if let Some(kind) = file.space_kind.filter(|_| file.supported) {
 		meta_parts.push(kind_title(kind).to_owned());
@@ -90,14 +93,16 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 		meta_parts.push(format!("{} of {} facts studied", c.in_lessons, c.facts));
 	}
 
-	v_flex()
+	sheet(Some(env.ctx.color_index), cx)
 		.id(reg("files:inspector"))
+		.flex()
+		.flex_col()
 		.w_full()
 		.min_w_0()
-		.p(px(16.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.children(crumbs)
 		.child(
 			h_flex()
@@ -235,14 +240,16 @@ fn folder_view(env: InspectorEnv<'_>, dir: Option<&TreeDirNode>, window: &mut Wi
 			.wraps()
 	});
 	let heading = dir.map_or_else(|| env.root_label.to_owned(), |d| d.name.to_string());
-	v_flex()
+	sheet(Some(env.ctx.color_index), cx)
 		.id(reg("files:inspector"))
+		.flex()
+		.flex_col()
 		.w_full()
 		.min_w_0()
-		.p(px(16.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			h_flex()
 				.w_full()
@@ -250,7 +257,7 @@ fn folder_view(env: InspectorEnv<'_>, dir: Option<&TreeDirNode>, window: &mut Wi
 				.items_start()
 				.justify_between()
 				.gap(px(10.))
-				.child(v_flex().min_w_0().gap(px(4.)).children(crumbs).child(Words::new(heading, Role::Title, tokens.text.one).named(PAGE, "insp-folder-title").wraps()))
+				.child(v_flex().min_w_0().gap(px(4.)).children(crumbs).child(Words::new(heading, Role::Display, tokens.text.one).named(PAGE, "insp-folder-title").wraps()))
 				.children(folder_actions),
 		)
 		.children(dirs_section)

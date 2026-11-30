@@ -13,10 +13,11 @@ use super::model::{
 use super::rows::PAGE;
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::fold::{self, FoldSpec};
-use crate::kit::keys;
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::popup;
-use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::files::FilesPage;
 use crate::records::Read;
@@ -54,7 +55,7 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 			let tokens = &cx.look().tokens;
 			let (c_pick, c_open, c_unlink) = (control.clone(), control.clone(), control);
 			let (p_pick, p_open, p_unlink, open_path) = (p_pick.clone(), p_open.clone(), p_unlink.clone(), open_path.clone());
-			let mut pick_again = keys::plain("folder-card", "pick-again", "Pick folder again", cx);
+			let mut pick_again = keys::plain("folder-card", "pick-again", "Pick folder again", cx).h(tokens.size.small_key);
 			if !disabled {
 				pick_again = pick_again.on_click(move |_, window, cx| {
 					c_pick.close(window, cx);
@@ -62,16 +63,21 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 				});
 			}
 			let show_btn = (!unreadable).then(|| {
-				keys::plain("folder-card", "open", format!("Show in {}", file_browser_name()), cx).on_click(move |_, window, cx| {
-					c_open.close(window, cx);
-					p_open.update(cx, |p, cx| {
-						if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
-							cx.notify();
-						}
-					});
-				})
+				keys::plain("folder-card", "open", format!("Show in {}", file_browser_name()), cx)
+					.h(tokens.size.small_key)
+					.on_click(move |_, window, cx| {
+						c_open.close(window, cx);
+						p_open.update(cx, |p, cx| {
+							if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
+								cx.notify();
+							}
+						});
+					})
 			});
-			let mut unlink = keys::quiet("folder-card", "unlink", "Unlink", cx);
+			let mut unlink = Key::new(ctl("folder-card", "unlink"), KeyKind::Flat)
+				.h(tokens.size.small_key)
+				.px(px(10.))
+				.child(Words::new("Unlink", Role::Key, tokens.status.wrong).named("folder-card", "unlink"));
 			if !disabled {
 				unlink = unlink.on_click(move |_, window, cx| {
 					c_unlink.close(window, cx);
@@ -119,20 +125,22 @@ pub(crate) fn waiting_files_card(page: &Entity<FilesPage>, proposal: &WaitingFil
 				.into_any_element()
 		})
 		.collect();
-	v_flex()
+	sheet(None, cx)
 		.id(reg("files:waiting-card"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(16.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(10.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			h_flex()
 				.w_full()
 				.flex_wrap()
 				.items_center()
 				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(Words::new(proposal.title.clone(), Role::Section, tokens.text.one).named(PAGE, "waiting-title").wraps()))
+				.child(div().flex_1().min_w_0().child(Words::new(proposal.title.clone(), Role::Display, tokens.text.one).named(PAGE, "waiting-title").wraps()))
 				.child(keep)
 				.child(build),
 		)
@@ -169,7 +177,7 @@ pub(crate) fn recent_changes_card(
 					.gap(px(10.))
 					.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut()))
 					.child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id)))
-					.child(Words::new(day, Role::Ui, tokens.text.three).named(PAGE, &format!("chg-day-{}", c.id)))
+					.child(Words::new(day, Role::Count, tokens.text.three).named(PAGE, &format!("chg-day-{}", c.id)))
 					.into_any_element()
 			})
 			.collect()
@@ -198,8 +206,7 @@ pub(crate) fn recent_changes_card(
 		window,
 		cx,
 	);
-	let tokens = &cx.look().tokens;
-	v_flex().id(reg("files:recent")).w_full().p(px(12.)).rounded(tokens.radius.raised).bg(tokens.surface.raised).child(fold_el).test_support().into_any_element()
+	sheet(None, cx).id(reg("files:recent")).flex().flex_col().w_full().p(px(16.)).child(fold_el).test_support().into_any_element()
 }
 
 /// Results card for "Search inside files" (`gs_services` hybrid passage search).
@@ -230,8 +237,10 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 						.w_full()
 						.p(px(10.))
 						.gap(px(4.))
-						.rounded(tokens.radius.row)
-						.bg(tokens.surface.hover)
+						.rounded(tokens.radius.field)
+						.bg(tokens.surface.page)
+						.border_1()
+						.border_color(tokens.surface.border)
 						.child(
 							h_flex()
 								.w_full()
@@ -252,7 +261,7 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 				.into_any_element()
 		}
 	};
-	v_flex().id(reg("files:search-inside")).w_full().p(px(16.)).rounded(tokens.radius.raised).bg(tokens.surface.raised).child(body).test_support().into_any_element()
+	sheet(None, cx).id(reg("files:search-inside")).flex().flex_col().w_full().px(px(24.)).pt(px(20.)).pb(px(24.)).child(body).test_support().into_any_element()
 }
 
 /// Sticky bottom bar while picking files to study together: picked file names, Clear/Cancel, and
@@ -263,29 +272,39 @@ pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App
 		return None;
 	}
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let line = if state.picked.is_empty() { "No files picked yet".to_owned() } else { picked_names(&state.picked, files) };
 	let clear_label = if state.picked.is_empty() { "Cancel" } else { "Clear" };
 	let can_study = !state.picked.is_empty();
 	let error = state.study_error.clone();
 	let (p_clear, p_study) = (page.clone(), page.clone());
-	let clear = keys::quiet(PAGE, "picked-clear", clear_label, cx).on_click(move |_, _, cx| p_clear.update(cx, FilesPage::clear_picks));
-	let mut study = keys::main(PAGE, "picked-study", "Study", cx);
+	let clear = Key::new(ctl(PAGE, "picked-clear"), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(px(12.))
+		.child(Words::new(clear_label, Role::Key, bar.muted).named(PAGE, "picked-clear"))
+		.on_click(move |_, _, cx| p_clear.update(cx, FilesPage::clear_picks));
+	let mut study = Key::new(ctl(PAGE, "picked-study"), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(tokens.space.key_side)
+		.fill(bar.ink)
+		.child(Words::new("Study", Role::Key, bar.fill).named(PAGE, "picked-study"));
 	if can_study {
 		study = study.on_click(move |_, _, cx| p_study.update(cx, FilesPage::study_picked));
 	} else {
 		study = study.opacity(0.45);
 	}
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "picked-error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "picked-error").wraps());
 	Some(
 		v_flex()
 			.id(reg("files:picked-bar"))
 			.w_full()
 			.flex_none()
-			.px(px(16.))
+			.px(px(24.))
 			.py(px(12.))
 			.gap(px(6.))
-			.bg(tokens.surface.overlay)
-			.shadow(tokens.shadow.float.clone())
+			.bg(bar.fill)
+			.border_t_2()
+			.border_color(bar.rim)
 			.children(err_el)
 			.child(
 				h_flex()
@@ -293,7 +312,7 @@ pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App
 					.min_w_0()
 					.items_center()
 					.gap(px(10.))
-					.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, tokens.text.one).named(PAGE, "picked-names").cut()))
+					.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, bar.ink).named(PAGE, "picked-names").cut()))
 					.child(clear)
 					.child(study),
 			)

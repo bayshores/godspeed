@@ -104,6 +104,7 @@ pub(crate) fn constellation_canvas(
 		.id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room"))
 		.relative()
 		.size_full()
+		.bg(cx.look().tokens.surface.page)
 		.overflow_hidden()
 		.cursor_pointer()
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
@@ -416,7 +417,7 @@ fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixels>, window
 		label = format!("{}…", label.chars().take(43).collect::<String>());
 	}
 	let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
-	let shaped = window.text_system().shape_line(SharedString::from(label.clone()), px(12.5), &[TextRun { len: label.len(), font, color: tokens.text.one, background_color: None, underline: None, strikethrough: None }], None);
+	let shaped = window.text_system().shape_line(SharedString::from(label.clone()), px(12.5), &[TextRun { len: label.len(), font, color: tokens.bar.ink, background_color: None, underline: None, strikethrough: None }], None);
 	let tag_w = f32::from(shaped.width) + 16.;
 	let tag_h = 24.0f32;
 	let w = f32::from(bounds.size.width);
@@ -430,7 +431,9 @@ fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixels>, window
 	};
 	let top = (sy - tag_h / 2.).clamp(8., (h - tag_h - 8.).max(8.));
 	let bg = Bounds::new(bounds.origin + point(px(left), px(top)), size(px(tag_w), px(tag_h)));
-	window.paint_quad(fill(bg, tokens.surface.overlay.opacity(0.96)));
+	let border = Bounds::new(bounds.origin + point(px(left - 1.), px(top - 1.)), size(px(tag_w + 2.), px(tag_h + 2.)));
+	window.paint_quad(fill(border, tokens.bar.rim));
+	window.paint_quad(fill(bg, tokens.bar.fill));
 	let _ = shaped.paint(bounds.origin + point(px(left + 8.), px(top + 4.)), px(16.), TextAlign::Left, None, window, cx);
 }
 

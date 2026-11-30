@@ -18,6 +18,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select};
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::records::settings_agent::AgentModelOption;
@@ -57,7 +58,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 	let model_row = show_model.then(|| draw_model_row(state, &model_list, saved_model.as_deref(), window, cx));
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
-	let foot_box = foot.map(|el| v_flex().w_full().pt(px(14.)).gap(px(12.)).child(div().w_full().h(px(1.)).bg(tokens.surface.track)).child(el));
+	let foot_box = foot.map(|el| v_flex().w_full().pt(px(14.)).gap(px(12.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)).child(el));
 
 	v_flex()
 		.id(reg("agent:card"))
@@ -89,13 +90,14 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "compact-error").wraps());
 
 	Some(
-		v_flex()
+		sheet(None, cx)
 			.id(reg("agent:compact"))
+			.flex()
+			.flex_col()
 			.w_full()
-			.p(px(14.))
+			.px(px(20.))
+			.py(px(16.))
 			.gap(px(10.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.hover)
 			.child(
 				h_flex()
 					.w_full()
@@ -121,14 +123,14 @@ fn draw_mark(mark: RowMark, cx: &App) -> AnyElement {
 		RowMark::Tick => box_el.child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).into_any_element(),
 		RowMark::Busy => {
 			if cx.reduce_motion() {
-				box_el.child(div().size(px(6.)).rounded(px(3.)).bg(tokens.text.three)).into_any_element()
+				box_el.child(div().size(px(6.)).rounded(tokens.radius.square).bg(tokens.text.three)).into_any_element()
 			} else {
 				box_el.child(Spinner::new().color(tokens.text.two).with_size(px(13.))).into_any_element()
 			}
 		}
-		RowMark::Need => box_el.child(div().size(px(7.)).rounded(px(4.)).bg(tokens.status.wrong)).into_any_element(),
-		RowMark::Wait => box_el.child(div().size(px(7.)).rounded(px(4.)).bg(tokens.status.soon)).into_any_element(),
-		RowMark::None => box_el.child(div().size(px(6.)).rounded(px(3.)).bg(tokens.text.four)).into_any_element(),
+		RowMark::Need => box_el.child(div().size(px(7.)).rounded(tokens.radius.square).bg(tokens.status.wrong)).into_any_element(),
+		RowMark::Wait => box_el.child(div().size(px(7.)).rounded(tokens.radius.square).bg(tokens.status.soon)).into_any_element(),
+		RowMark::None => box_el.child(div().size(px(6.)).rounded(tokens.radius.square).bg(tokens.text.four)).into_any_element(),
 	}
 }
 
@@ -241,7 +243,9 @@ fn draw_run_command(state: &Entity<AgentSetupState>, prefix: &str, command: Stri
 				.px(px(10.))
 				.py(px(6.))
 				.rounded(tokens.radius.field)
-				.bg(tokens.surface.frame)
+				.border_1()
+				.border_color(tokens.surface.border)
+				.bg(tokens.surface.page)
 				.child(div().flex_1().min_w_0().child(Words::new(command, Role::Code, tokens.text.one).named(PAGE, &format!("{prefix}-cmd")).cut()))
 				.child(copy_btn),
 		)

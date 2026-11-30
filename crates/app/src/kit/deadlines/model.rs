@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::SharedString;
-use gs_base::time::{DAY_MS, parse_date};
+use gs_base::time::parse_date;
 use gs_core::contracts::space::is_calendar_date;
 use gs_core::mocks::mock::{MockState, takes_mocks};
 use gs_core::spaces::deadline_requests::RequestKind;
@@ -434,11 +434,6 @@ pub(crate) fn mock_day_label(iso: &str) -> String {
 /// "Ask <teacher> to update" starter line for Deadlines tab.
 pub(crate) fn update_deadlines_line(space_name: &str) -> String {
 	format!("Check my files in {space_name} and update its deadlines.")
-}
-
-/// Helper to make `DAY_MS` used only where needed; returns whether a deadline is within 24h.
-pub(crate) fn is_due_soon(due_ms: i64, now_ms: i64) -> bool {
-	due_ms > now_ms && due_ms - now_ms <= DAY_MS
 }
 
 #[cfg(test)]

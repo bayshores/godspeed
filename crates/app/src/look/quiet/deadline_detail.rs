@@ -21,6 +21,7 @@ use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
 use crate::kit::keys;
 use crate::kit::meters::{meter, problem_color, status_color};
 use crate::kit::placeholder::block;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -97,14 +98,16 @@ pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &
 		Read::Ready(Some(detail)) => ready_detail(model, detail, &snap, room, window, cx),
 	};
 
+	let max_w = cx.look().tokens.size.page_max_w;
 	v_flex()
 		.id(reg_fills(&format!("scroll:deadline-detail:{}", room.width.name()), "fills the panel height and scrolls"))
 		.size_full()
 		.min_w_0()
 		.overflow_y_scroll()
 		.px(side)
-		.py(px(24.))
-		.child(div().w_full().max_w(px(1080.)).mx_auto().child(body))
+		.pt(px(40.))
+		.pb(px(64.))
+		.child(div().w_full().max_w(max_w).mx_auto().child(body))
 		.test_support()
 		.into_any_element()
 }
@@ -126,7 +129,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 			.py(px(10.))
 			.rounded(tokens.radius.row)
 			.bg(tokens.surface.selected)
-			.child(div().size(px(8.)).flex_none().rounded(px(4.)).bg(tokens.spaces[model.color_index].fill))
+			.child(div().size(px(8.)).flex_none().rounded(px(0.)).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
 			.child(
 				Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one)
 					.named(DETAIL_PAGE, "req-running")
@@ -140,13 +143,13 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 		.as_ref()
 		.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "save-error").wraps());
 
-	let head_card = detail_head_card(model, detail, past, snap.mock_box_open, window, cx);
+	let head_card = detail_head_card(model, detail, past, snap.saving, snap.mock_box_open, window, cx);
 
 	let about_el = detail.about.as_ref().map(|about| {
 		let line = request_failed_line(&detail.request, ask_ref, RequestKind::About, &model.teacher);
-		about_sheet(&model.page, about, snap.about_md.clone(), &model.teacher, requesting, line, cx)
+		about_sheet(&model.page, about, snap.about_md.clone(), model.color_index, &model.teacher, (requesting, line), cx)
 	});
-	let homework_el = has_problems(&detail.deadline.kind).then(|| homework_card(&model.page, &detail.deadline, &detail.files, snap.saving, window, cx));
+	let homework_el = has_problems(&detail.deadline.kind).then(|| homework_card(&model.page, &detail.deadline, &detail.files, model.color_index, snap.saving, window, cx));
 	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty());
 	let covers_el = show_covers.then(|| {
 		covers_sheet(
@@ -154,6 +157,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 				frame: &model.frame,
 				page: &model.page,
 				space_id: &detail.space_id,
+				color_index: model.color_index,
 				deadline: &detail.deadline,
 				material: &material,
 				teacher_name: &model.teacher,
@@ -190,8 +194,8 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	);
 	let lessons_el = deadline_lessons_card(&model.frame, &detail.lessons, model.color_index, window, cx);
 
-	let left_col = v_flex().flex_1().min_w_0().gap(px(16.)).children(about_el).children(homework_el).children(covers_el);
-	let right_col = v_flex().w_full().min_w_0().gap(px(16.)).child(path_el).children(lessons_el);
+	let left_col = v_flex().flex_1().min_w_0().gap(px(24.)).children(about_el).children(homework_el).children(covers_el);
+	let right_col = v_flex().w_full().min_w_0().gap(px(24.)).child(path_el).children(lessons_el);
 
 	let two_col = room.size.width >= px(900.);
 	let columns: AnyElement = if two_col {
@@ -199,18 +203,18 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 			.id(reg("deadline:body-two"))
 			.w_full()
 			.items_start()
-			.gap(px(18.))
+			.gap(px(24.))
 			.child(left_col)
-			.child(div().w(px(360.)).flex_none().child(right_col))
+			.child(div().w(px(400.)).flex_none().child(right_col))
 			.test_support()
 			.into_any_element()
 	} else {
-		v_flex().id(reg("deadline:body-one")).w_full().gap(px(16.)).child(left_col).child(right_col).test_support().into_any_element()
+		v_flex().id(reg("deadline:body-one")).w_full().gap(px(24.)).child(left_col).child(right_col).test_support().into_any_element()
 	};
 
 	v_flex()
 		.w_full()
-		.gap(px(16.))
+		.gap(px(24.))
 		.children(running_banner)
 		.children(save_err_el)
 		.child(head_card)
@@ -218,31 +222,40 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 		.into_any_element()
 }
 
-fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, mute_primary: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, saving: bool, mute_primary: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let block_el = deadline_block(DETAIL_PAGE, &detail.deadline, model.color_index, model.now_ms, BlockSize::Head, false, cx);
 	let strip_el = head_readiness_strip(detail, model.color_index, window, cx);
-	let actions_el = head_actions(model, detail, past, mute_primary, cx);
+	let actions_el = head_actions(model, detail, past, saving, mute_primary, cx);
 	let tokens = &cx.look().tokens;
-	h_flex()
+	sheet(Some(model.color_index), cx)
 		.id(reg("deadline:head"))
+		.flex()
+		.flex_row()
+		.items_stretch()
 		.w_full()
-		.flex_wrap()
-		.items_center()
-		.gap(px(18.))
-		.p(px(18.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
+		.min_h(px(120.))
+		.overflow_hidden()
 		.child(block_el)
 		.child(
-			v_flex()
+			h_flex()
 				.flex_1()
-				.min_w(px(220.))
-				.gap(px(8.))
-				.child(Words::new(detail.deadline.name.clone(), Role::Title, tokens.text.one).named(DETAIL_PAGE, "title"))
-				.child(Words::new(when_line(&detail.deadline), Role::Ui, tokens.text.two).named(DETAIL_PAGE, "when"))
-				.children(strip_el),
+				.min_w_0()
+				.flex_wrap()
+				.items_center()
+				.gap(px(20.))
+				.px(px(24.))
+				.py(px(16.))
+				.child(
+					v_flex()
+						.flex_1()
+						.min_w(px(220.))
+						.gap(px(8.))
+						.child(Words::new(detail.deadline.name.clone(), Role::Display, tokens.text.one).named(DETAIL_PAGE, "title").wraps())
+						.child(Words::new(when_line(&detail.deadline), Role::Count, tokens.text.two).named(DETAIL_PAGE, "when"))
+						.children(strip_el),
+				)
+				.children(actions_el),
 		)
-		.children(actions_el)
 		.test_support()
 		.into_any_element()
 }
@@ -327,10 +340,18 @@ fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window:
 	)
 }
 
-fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, mute_primary: bool, cx: &App) -> Option<AnyElement> {
+fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, saving: bool, mute_primary: bool, cx: &App) -> Option<AnyElement> {
 	let is_hw = has_problems(&detail.deadline.kind);
+	let p_done = model.page.clone();
+	let next_done = !detail.deadline.done;
+	let mut done_btn = keys::quiet(DETAIL_PAGE, "head-mark-done", if detail.deadline.done { "Undo" } else { "Mark done" }, cx);
+	if saving {
+		done_btn = done_btn.opacity(0.5);
+	} else {
+		done_btn = done_btn.on_click(move |_, _, cx| p_done.update(cx, |p, cx| p.toggle_done(next_done, cx)));
+	}
 	if detail.deadline.done || (!is_hw && past) {
-		return None;
+		return Some(h_flex().flex_none().items_center().gap(px(8.)).child(done_btn).into_any_element());
 	}
 	let f_study = model.frame.clone();
 	let (sp_study, dl_study) = (detail.space_id.clone(), detail.deadline.id.clone());
@@ -340,15 +361,18 @@ fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: 
 		let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
 		let study_btn = (!past).then(|| {
 			keys::plain(DETAIL_PAGE, "study", "Study", cx)
+				.h(px(48.))
 				.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)))
 		});
 		let work_btn = if mute_primary { keys::plain(DETAIL_PAGE, "work", "Work on it", cx) } else { keys::main(DETAIL_PAGE, "work", "Work on it", cx) }
+			.h(px(48.))
 			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
-		Some(h_flex().flex_none().gap(px(8.)).children(study_btn).child(work_btn).into_any_element())
+		Some(h_flex().flex_none().items_center().gap(px(10.)).child(done_btn).children(study_btn).child(work_btn).into_any_element())
 	} else {
 		let label = if detail.progress.continue_study.is_some() { "Continue" } else { "Study" };
 		let study_btn = if mute_primary { keys::plain(DETAIL_PAGE, "study", label, cx) } else { keys::main(DETAIL_PAGE, "study", label, cx) }
+			.h(px(48.))
 			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
-		Some(h_flex().flex_none().child(study_btn).into_any_element())
+		Some(h_flex().flex_none().items_center().gap(px(10.)).child(done_btn).child(study_btn).into_any_element())
 	}
 }

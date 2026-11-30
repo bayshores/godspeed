@@ -2,11 +2,11 @@
 //! teacher changed in a space, links to Progress or Deadlines, and offers Undo and Close.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
-use super::keys::{self, Key, KeyKind};
+use super::keys::{Key, KeyKind};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -33,12 +33,16 @@ pub(crate) struct SpaceCheckView {
 	pub(crate) on_close: OnAction,
 }
 
-/// Renders Quiet's SpaceCheck corner card (`292px` wide, floating above `NoticeStack`).
+/// Renders `v0.6.83` SpaceCheck corner pop-up (`292 px` wide, `.lh-popup` bar-dark surface).
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let on_close = view.on_close.clone();
-	let close_btn = keys::icon("space-notice", "close", IconName::Close, "Close", cx)
+	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
 		.size(px(24.))
+		.justify_center()
+		.tip("Close")
+		.child(Icon::new(IconName::Close).size(px(14.)).text_color(bar.muted))
 		.on_click(move |_, window, cx| on_close(window, cx));
 
 	if let SpaceCheckMode::Undone { title, left } = view.mode {
@@ -47,18 +51,18 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 			.items_center()
 			.justify_between()
 			.gap(px(8.))
-			.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, tokens.text.one).named("space-notice", "title").wraps()))
+			.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, bar.ink).named("space-notice", "title").wraps()))
 			.child(close_btn);
-		let body = left.map(|words| Words::new(words, Role::Ui, tokens.text.two).named("space-notice", "left").wraps());
+		let body = left.map(|words| Words::new(words, Role::Ui, bar.muted).named("space-notice", "left").wraps());
 		return v_flex()
 			.id(reg("space-notice"))
 			.w(px(292.))
 			.p(px(14.))
 			.gap(px(8.))
-			.rounded(tokens.radius.raised)
-			.bg(tokens.surface.raised)
+			.rounded(tokens.radius.menu)
+			.bg(bar.fill)
 			.border_1()
-			.border_color(tokens.surface.border)
+			.border_color(bar.rim)
 			.occlude()
 			.child(head)
 			.children(body)
@@ -72,15 +76,15 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.items_start()
 		.justify_between()
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, tokens.text.one).named("space-notice", "title").wraps()))
+		.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, bar.ink).named("space-notice", "title").wraps()))
 		.child(close_btn);
 
 	let (shown, more) = card_lines(&view.check.lines);
-	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, tokens.text.two).named("space-notice", &format!("line-{at}")).wraps());
-	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, tokens.text.three).named("space-notice", "more"));
-	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, tokens.text.three).named("space-notice", "said").clamped(2));
+	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, bar.muted).named("space-notice", &format!("line-{at}")).wraps());
+	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, bar.muted).named("space-notice", "more"));
+	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, bar.muted).named("space-notice", "said").clamped(2));
 	let on_open = view.on_open.clone();
-	let open_body = Key::new(ctl("space-notice", "open"), KeyKind::Flat)
+	let open_body = Key::new(ctl("space-notice", "open"), KeyKind::Bar)
 		.w_full()
 		.p(px(4.))
 		.items_start()
@@ -89,11 +93,17 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 
 	let busy = matches!(view.mode, SpaceCheckMode::Busy);
 	let err = match &view.mode {
-		SpaceCheckMode::Error(msg) => Some(Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named("space-notice", "error").wraps()),
+		SpaceCheckMode::Error(msg) => Some(Words::new(msg.clone(), Role::Ui, bar.wrong).named("space-notice", "error").wraps()),
 		_ => None,
 	};
 	let on_undo = view.on_undo.clone();
-	let mut undo_btn = keys::plain("space-notice", "undo", "Undo", cx);
+	let mut undo_btn = Key::new(ctl("space-notice", "undo"), KeyKind::Bar)
+		.h(tokens.size.small_key)
+		.px(px(10.))
+		.fill(bar.card)
+		.border_1()
+		.border_color(bar.edge)
+		.child(Words::new("Undo", Role::Key, bar.ink).named("space-notice", "undo"));
 	if busy {
 		undo_btn = undo_btn.opacity(0.5);
 	} else {
@@ -105,10 +115,10 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.w(px(292.))
 		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
+		.rounded(tokens.radius.menu)
+		.bg(bar.fill)
 		.border_1()
-		.border_color(tokens.surface.border)
+		.border_color(bar.rim)
 		.occlude()
 		.child(head)
 		.child(open_body)

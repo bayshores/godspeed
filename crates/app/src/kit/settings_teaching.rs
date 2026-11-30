@@ -16,6 +16,7 @@ use crate::kit::error_line::error_line;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings_teaching_panels::{draw_instructions, draw_remembered, draw_web_search};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -69,8 +70,8 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 	};
 	let segs = segments.ready().cloned().unwrap_or_default();
 	let areas = teaching_areas();
-	let nav = draw_area_list(page, &areas, (&view, &segs), notes_count, &pick, wide, cx);
-	let sheet = if pick == "remembered" {
+	let nav = draw_area_list(page, &areas, (&view, &segs), notes_count, &pick, cx);
+	let detail = if pick == "remembered" {
 		draw_remembered(page, &view.teacher_name, cx)
 	} else {
 		let area = areas.iter().find(|a| a.id == pick).unwrap_or(&areas[0]);
@@ -82,17 +83,17 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(div().w(px(250.)).flex_none().child(nav))
-			.child(div().flex_1().min_w_0().child(sheet))
+			.child(div().w(px(260.)).flex_none().child(nav))
+			.child(div().flex_1().min_w_0().child(detail))
 			.test_support()
 			.into_any_element()
 	} else {
 		v_flex()
 			.id(reg("settings-teaching:stack"))
 			.w_full()
-			.gap(px(18.))
+			.gap(px(24.))
 			.child(nav)
-			.child(sheet)
+			.child(detail)
 			.test_support()
 			.into_any_element()
 	}
@@ -104,7 +105,6 @@ fn draw_area_list(
 	(view, segs): (&TeachingSettingsView, &[PromptSegmentRecord]),
 	notes_count: usize,
 	pick: &str,
-	wide: bool,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -123,43 +123,49 @@ fn draw_area_list(
 			let click_page = page.clone();
 			let id = area.id;
 			let color = if active { tokens.text.one } else { tokens.text.two };
-			Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
+			let mut row = Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
 				.selected(active)
 				.w_full()
-				.h(px(36.))
-				.px(px(10.))
+				.h(tokens.size.nav_row)
+				.px(px(12.))
 				.justify_between()
 				.gap(px(8.))
 				.child(div().flex_1().min_w_0().flex().child(Words::new(area.label, Role::Body, color).named(PAGE, &format!("area-label-{id}")).cut()))
-				.children(hint.map(|h| Words::new(h, Role::Ui, tokens.text.three).named(PAGE, &format!("area-hint-{id}"))))
-				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)))
-				.into_any_element()
+				.children(hint.map(|h| Words::new(h, Role::Count, if active { tokens.text.one } else { tokens.text.three }).named(PAGE, &format!("area-hint-{id}"))))
+				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)));
+			if active {
+				row = row.fill(tokens.surface.highlight);
+			}
+			row.into_any_element()
 		})
 		.collect();
 
 	let rem_active = pick == "remembered";
 	let rem_page = page.clone();
-	let rem_row = Key::new(ctl(PAGE, "area-remembered"), KeyKind::Flat)
+	let mut rem_row = Key::new(ctl(PAGE, "area-remembered"), KeyKind::Flat)
 		.selected(rem_active)
 		.w_full()
-		.h(px(36.))
-		.px(px(10.))
+		.h(tokens.size.nav_row)
+		.px(px(12.))
 		.justify_between()
 		.gap(px(8.))
 		.child(Words::new("Remembered", Role::Body, if rem_active { tokens.text.one } else { tokens.text.two }).named(PAGE, "area-label-remembered"))
-		.children((notes_count > 0).then(|| Words::new(notes_count.to_string(), Role::Ui, tokens.text.three).named(PAGE, "area-hint-remembered")))
+		.children((notes_count > 0).then(|| Words::new(notes_count.to_string(), Role::Count, if rem_active { tokens.text.one } else { tokens.text.three }).named(PAGE, "area-hint-remembered")))
 		.on_click(move |_, _, cx| rem_page.update(cx, |p, cx| p.select_item("remembered", cx)));
+	if rem_active {
+		rem_row = rem_row.fill(tokens.surface.highlight);
+	}
 
-	let mut list = v_flex()
+	sheet(None, cx)
+		.flex()
+		.flex_col()
 		.w_full()
+		.p(px(8.))
 		.gap(px(2.))
 		.children(area_rows)
-		.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.track)))
-		.child(rem_row);
-	if !wide {
-		list = list.p(px(10.)).rounded(tokens.radius.raised).bg(tokens.surface.hover);
-	}
-	list.into_any_element()
+		.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)))
+		.child(rem_row)
+		.into_any_element()
 }
 
 fn draw_area_sheet(
@@ -183,18 +189,20 @@ fn draw_area_sheet(
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("settings-teaching:sheet"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(22.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(20.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
 		.child(
 			v_flex()
 				.w_full()
 				.gap(px(4.))
-				.child(Words::new(area.label, Role::Section, tokens.text.one).named(PAGE, "sheet-title"))
+				.child(Words::new(area.label, Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
 				.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps()),
 		)
 		.children(controls)
@@ -205,7 +213,7 @@ fn draw_area_sheet(
 				.w_full()
 				.pt(px(12.))
 				.gap(px(10.))
-				.child(div().w_full().h(px(1.)).bg(tokens.surface.track))
+				.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
 				.child(
 					h_flex()
 						.w_full()
@@ -412,6 +420,8 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 				.gap(px(6.))
 				.pr(px(4.))
 				.rounded(tokens.radius.row)
+				.border_1()
+				.border_color(tokens.surface.border)
 				.bg(tokens.surface.page)
 				.child(text_btn)
 				.child(rm_btn)

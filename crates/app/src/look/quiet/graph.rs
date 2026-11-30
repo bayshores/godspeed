@@ -18,6 +18,7 @@ use crate::kit::graph::canvas::constellation_canvas;
 use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
@@ -76,10 +77,11 @@ fn ready_graph(
 	if model.chains_open
 		&& let Some(snap) = &data.snapshot
 	{
+		let narrow = room.size.width < px(900.);
 		return div()
 			.id(root_id)
 			.size_full()
-			.child(chain_table_overlay(model, snap, pad_x, window, cx))
+			.child(chain_table_overlay(model, snap, pad_x, narrow, window, cx))
 			.test_support()
 			.into_any_element();
 	}
@@ -202,13 +204,14 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 			.on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)))
 			.into_any_element()
 	};
-	let card = v_flex()
+	let card = sheet(None, cx)
+		.flex()
+		.flex_col()
 		.max_w(px(460.))
-		.p(px(28.))
+		.px(px(28.))
+		.py(px(24.))
 		.gap(px(14.))
 		.items_center()
-		.bg(tokens.surface.raised)
-		.rounded(tokens.radius.raised)
 		.child(Words::new("Start a lesson or add files to build your graph.", Role::Body, tokens.text.two).named(PAGE, "empty-message").wraps())
 		.child(action);
 	v_flex()

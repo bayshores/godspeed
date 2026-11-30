@@ -30,12 +30,12 @@ pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSna
 		h_flex()
 			.w_full()
 			.items_start()
-			.gap(px(18.))
-			.child(v_flex().flex_1().min_w_0().gap(px(16.)).child(bg_card).child(reading_card).children(icon_card))
-			.child(div().w(px(340.)).flex_none().child(preview_card))
+			.gap(px(24.))
+			.child(v_flex().flex_1().min_w_0().gap(px(24.)).child(bg_card).child(reading_card).children(icon_card))
+			.child(div().w(px(380.)).flex_none().child(preview_card))
 			.into_any_element()
 	} else {
-		v_flex().w_full().gap(px(16.)).child(bg_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(bg_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
 	}
 }
 
@@ -105,16 +105,16 @@ fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 
 				.child(
 					v_flex()
 						.w_full()
-						.h(px(48.))
+						.h(px(56.))
 						.p(px(8.))
 						.gap(px(5.))
-						.rounded(tokens.radius.row)
+						.rounded(tokens.radius.block)
 						.bg(fill)
 						.border_2()
 						.border_color(ring)
-						.child(div().h(px(4.)).w(px(28.)).rounded(px(2.)).bg(ink))
-						.child(div().h(px(3.)).w_full().rounded(px(1.5)).bg(bar))
-						.child(div().h(px(3.)).w(px(38.)).rounded(px(1.5)).bg(ink).opacity(0.6)),
+						.child(div().h(px(4.)).w(px(28.)).rounded(px(1.)).bg(ink))
+						.child(div().h(px(3.)).w_full().rounded(px(1.)).bg(bar))
+						.child(div().h(px(3.)).w(px(38.)).rounded(px(1.)).bg(ink).opacity(0.6)),
 				)
 				.child(Words::new(name.to_owned(), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("theme-lbl-{slug}"))),
 		)
@@ -138,8 +138,8 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 				.child(
 					div()
 						.w_full()
-						.h(px(48.))
-						.rounded(tokens.radius.row)
+						.h(px(56.))
+						.rounded(tokens.radius.block)
 						.bg(fill)
 						.border_2()
 						.border_color(ring)
@@ -189,18 +189,18 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 				let (p, chosen) = (page.clone(), fam.map(str::to_owned));
 				let tokens = &cx.look().tokens;
 				let suffix = if fam.is_none() {
-					Some(Words::new("default", Role::Ui, tokens.text.three).named(PAGE, "font-def-tag").into_any_element())
+					Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
 				} else if picked {
-					Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one).into_any_element())
+					Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.bar.ink).into_any_element())
 				} else {
 					None
 				};
-				Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Flat)
+				Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
 					.w_full()
 					.h(px(30.))
 					.px(px(8.))
 					.justify_between()
-					.child(Words::new(label.to_owned(), Role::Ui, tokens.text.one).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
+					.child(Words::new(label.to_owned(), Role::Ui, tokens.bar.ink).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
 					.children(suffix)
 					.on_click(move |_, _, cx| p.update(cx, |p, cx| p.pick_font(chosen.clone(), cx)))
 					.into_any_element()
@@ -211,13 +211,13 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 			let (p, custom) = (page.clone(), trimmed.to_owned());
 			let tokens = &cx.look().tokens;
 			rows.push(
-				Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Flat)
+				Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
 					.w_full()
 					.h(px(30.))
 					.px(px(8.))
 					.justify_between()
-					.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.text.one).named(PAGE, "font-custom-lbl").cut())
-					.child(Words::new("custom", Role::Ui, tokens.text.three).named(PAGE, "font-custom-tag"))
+					.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.bar.ink).named(PAGE, "font-custom-lbl").cut())
+					.child(Words::new("custom", Role::Ui, tokens.bar.muted).named(PAGE, "font-custom-tag"))
 					.on_click(move |_, _, cx| p.update(cx, |p, cx| p.pick_font(Some(custom.clone()), cx)))
 					.into_any_element(),
 			);
@@ -228,7 +228,9 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 			.w_full()
 			.p(px(8.))
 			.gap(px(6.))
-			.rounded(tokens.radius.row)
+			.rounded(tokens.radius.raised)
+			.border_1()
+			.border_color(tokens.bar.rim)
 			.bg(tokens.surface.overlay)
 			.child(search_el)
 			.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(190.)).overflow_y_scroll().gap(px(2.)).children(rows).test_support())
@@ -261,7 +263,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, cx: &App) -> Any
 				.selected(active)
 				.h(px(28.))
 				.px(px(8.))
-				.child(Words::new(label, Role::Ui, fg).named(PAGE, &format!("size-lbl-{i}")))
+				.child(Words::new(label, Role::Count, fg).named(PAGE, &format!("size-lbl-{i}")))
 				.on_click(move |_, _, cx| p.update(cx, |p, cx| p.set_text_size(stop, cx)))
 				.into_any_element()
 		})
@@ -275,7 +277,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, cx: &App) -> Any
 				.w_full()
 				.justify_between()
 				.child(Words::new("Text size", Role::Body, tokens.text.one).named(PAGE, "size-lbl"))
-				.child(Words::new(pct, Role::Ui, tokens.text.two).named(PAGE, "size-val")),
+				.child(Words::new(pct, Role::Count, tokens.text.two).named(PAGE, "size-val")),
 		)
 		.child(h_flex().w_full().flex_wrap().gap(px(6.)).children(stops))
 		.into_any_element()
@@ -302,7 +304,7 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 	let tokens = &cx.look().tokens;
 	let (bg, mark) = match slug {
 		"paper" => (preset_swatch("#c9c7bd").0, preset_swatch("#c9c7bd").2),
-		"classic" => (tokens.spaces[0].fill, tokens.text.on_main),
+		"classic" => (tokens.spaces[0].fill, tokens.text.on_space),
 		_ => (preset_swatch(GRAPHITE_HEX).0, preset_swatch(GRAPHITE_HEX).2),
 	};
 	let ring = if active { tokens.text.one } else { tokens.surface.track };
@@ -318,7 +320,7 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 				.child(
 					div()
 						.size(px(52.))
-						.rounded(px(12.))
+						.rounded(tokens.radius.block)
 						.bg(bg)
 						.border_2()
 						.border_color(ring)

@@ -14,12 +14,13 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use gs_core::spaces::space_gaps::Gap;
 
 use crate::frame::{Frame, go_to};
-use crate::kit::deadlines::cards::{BlockSize, deadline_block};
+use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
 use crate::kit::deadlines::model::{
 	ComingRow, PAGE, coming_rows, deadline_line, deadline_lists, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting,
 };
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::placeholder::block;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -81,14 +82,16 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 		Read::Ready(data) => ready_body(model, data, gap_busy.as_ref(), &gap_errors, room, window, cx),
 	};
 
+	let max_w = cx.look().tokens.size.page_max_w;
 	v_flex()
 		.id(reg_fills(&format!("scroll:deadlines:{}", room.width.name()), "fills the panel height and scrolls"))
 		.size_full()
 		.min_w_0()
 		.overflow_y_scroll()
 		.px(side)
-		.py(px(24.))
-		.child(div().w_full().max_w(px(1080.)).mx_auto().child(body))
+		.pt(px(24.))
+		.pb(px(64.))
+		.child(div().w_full().max_w(max_w).mx_auto().child(body))
 		.test_support()
 		.into_any_element()
 }
@@ -104,14 +107,14 @@ fn ready_body(
 ) -> AnyElement {
 	let (coming, past) = deadline_lists(&data.deadlines, model.now_ms);
 	let rows = coming_rows(&coming, &data.gaps);
-	let two_col = room.size.width >= px(820.);
+	let two_col = room.size.width >= px(1060.);
 
 	let p_ask = model.page.clone();
 	let space_name = if model.space_name.is_empty() { data.space_name.clone() } else { model.space_name.clone() };
 	let ask_btn = keys::quiet(PAGE, "ask-update", format!("Ask {} to update", model.teacher), cx)
 		.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.ask_update(&space_name, cx)));
 	let p_add = model.page.clone();
-	let add_btn = keys::plain(PAGE, "add-deadline", "+ Add a deadline", cx)
+	let add_btn = keys::quiet(PAGE, "add-deadline", "+ Add a deadline", cx)
 		.on_click(move |_, window, cx| p_add.update(cx, |p, cx| p.open_add(None, window, cx)));
 
 	let waiting_el = data.waiting_deadline.as_ref().map(|w| waiting_row(&model.page, w, cx));
@@ -130,7 +133,7 @@ fn ready_body(
 		.collect();
 
 	let coming_content: AnyElement = if coming_cards.is_empty() && data.waiting_deadline.is_none() {
-		Words::new("Nothing coming up yet.", Role::Body, cx.look().tokens.text.two).named(PAGE, "empty-coming").into_any_element()
+		Words::new("Nothing is coming up.", Role::Body, cx.look().tokens.text.two).named(PAGE, "empty-coming").into_any_element()
 	} else {
 		card_grid("deadlines:coming-grid", coming_cards, two_col)
 	};
@@ -148,9 +151,14 @@ fn ready_body(
 		v_flex()
 			.id(reg("deadlines:past"))
 			.w_full()
-			.gap(px(14.))
-			.pt(px(10.))
-			.child(Words::new("Done or past", Role::Section, text_one).named(PAGE, "past-title"))
+			.gap(px(12.))
+			.child(
+				h_flex()
+					.w_full()
+					.min_h(px(48.))
+					.items_center()
+					.child(Words::new("Done or past", Role::Display, text_one).named(PAGE, "past-title")),
+			)
 			.child(card_grid("deadlines:past-grid", past_cards, two_col))
 			.test_support()
 	});
@@ -158,40 +166,46 @@ fn ready_body(
 	let text_one = cx.look().tokens.text.one;
 	v_flex()
 		.w_full()
-		.gap(px(16.))
+		.gap(px(32.))
 		.child(
-			h_flex()
-				.id(reg("deadlines:coming-head"))
+			v_flex()
 				.w_full()
-				.flex_wrap()
-				.items_center()
-				.gap(px(10.))
-				.child(div().flex_1().min_w(px(140.)).child(Words::new("Coming up", Role::Section, text_one).named(PAGE, "coming-title")))
-				.child(ask_btn)
-				.child(add_btn)
-				.test_support(),
+				.gap(px(12.))
+				.child(
+					h_flex()
+						.id(reg("deadlines:coming-head"))
+						.w_full()
+						.min_h(px(48.))
+						.flex_wrap()
+						.items_center()
+						.gap(px(10.))
+						.child(div().flex_1().min_w(px(140.)).child(Words::new("Coming up", Role::Display, text_one).named(PAGE, "coming-title")))
+						.child(ask_btn)
+						.child(add_btn)
+						.test_support(),
+				)
+				.children(waiting_el)
+				.child(coming_content),
 		)
-		.children(waiting_el)
-		.child(coming_content)
 		.children(past_section)
 		.into_any_element()
 }
 
 fn card_grid(name: &'static str, items: Vec<AnyElement>, two_col: bool) -> AnyElement {
 	if !two_col || items.len() <= 1 {
-		return v_flex().id(reg(name)).w_full().gap(px(12.)).children(items).test_support().into_any_element();
+		return v_flex().id(reg(name)).w_full().gap(px(24.)).children(items).test_support().into_any_element();
 	}
 	let mut rows: Vec<AnyElement> = Vec::with_capacity(items.len().div_ceil(2));
 	let mut iter = items.into_iter();
 	while let Some(left) = iter.next() {
 		let right = iter.next();
 		let row = match right {
-			Some(right) => h_flex().w_full().items_stretch().gap(px(12.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0().child(right)),
-			None => h_flex().w_full().items_stretch().gap(px(12.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0()),
+			Some(right) => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0().child(right)),
+			None => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0()),
 		};
 		rows.push(row.into_any_element());
 	}
-	v_flex().id(reg(name)).w_full().gap(px(12.)).children(rows).test_support().into_any_element()
+	v_flex().id(reg(name)).w_full().gap(px(24.)).children(rows).test_support().into_any_element()
 }
 
 fn deadline_row(
@@ -209,59 +223,64 @@ fn deadline_row(
 	let show_sheet = d.kind.as_ref() != "interview" && model.space_id.is_some();
 	let sheet_btn = show_sheet.then(|| {
 		let label = if has_sheet { "Cheat sheet" } else { "Make cheat sheet" };
-		keys::quiet(PAGE, &format!("sheet-{}", d.id), label, cx)
-			.h(px(28.))
-			.on_click(go_to(&model.frame, Place::CheatSheet(d.id.clone()), window))
+		keys::own_press(
+			keys::quiet(PAGE, &format!("sheet-{}", d.id), label, cx)
+				.h(tokens.size.small_key)
+				.on_click(go_to(&model.frame, Place::CheatSheet(d.id.clone()), window)),
+		)
 	});
 	let (p_done, dl_id, next_done) = (model.page.clone(), d.id.clone(), !d.done);
 	let done_busy = model.page.read(cx).done_busy.as_ref() == Some(&d.id);
 	let done_label = if d.done { "Undo" } else { "Mark done" };
-	let mut done_btn = keys::quiet(PAGE, &format!("done-{}", d.id), done_label, cx).h(px(28.));
+	let mut done_btn = keys::quiet(PAGE, &format!("done-{}", d.id), done_label, cx).h(tokens.size.small_key);
 	if done_busy {
 		done_btn = done_btn.opacity(0.45);
 	} else {
 		done_btn = done_btn.on_click(move |_, _, cx| p_done.update(cx, |p, cx| p.toggle_done(dl_id.clone(), next_done, cx)));
 	}
+	let done_btn = keys::own_press(done_btn);
 
+	let name_color = if d.done { tokens.text.three } else { tokens.text.one };
 	let open_key = Key::new(ctl(PAGE, &format!("open-{}", d.id)), KeyKind::Flat)
 		.flex_1()
 		.min_w_0()
-		.h_auto()
-		.p(px(10.))
-		.gap(px(12.))
+		.h_full()
+		.px(px(20.))
+		.py(px(12.))
+		.gap(px(14.))
+		.corner(px(0.))
 		.items_center()
-		.child(block_el)
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w_0()
-				.gap(px(4.))
-				.child(Words::new(d.name.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("name-{}", d.id)).cut())
+				.gap(px(3.))
+				.child(Words::new(d.name.clone(), Role::Title, name_color).named(PAGE, &format!("name-{}", d.id)).cut())
 				.child(Words::new(sub_line, Role::Ui, tokens.text.two).named(PAGE, &format!("sub-{}", d.id)).wraps()),
 		)
-		.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.three))
-		.on_click(go_to(&model.frame, Place::Deadline(d.id.clone()), window));
-
-	v_flex()
-		.id(reg(&format!("deadlines:row-{}", d.id)))
-		.w_full()
-		.h_full()
-		.min_w_0()
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(h_flex().w_full().min_w_0().child(open_key))
 		.child(
 			h_flex()
-				.w_full()
-				.flex_wrap()
+				.flex_none()
 				.items_center()
-				.justify_end()
 				.gap(px(6.))
-				.px(px(10.))
-				.pb(px(10.))
 				.children(sheet_btn)
-				.child(done_btn),
+				.child(done_btn)
+				.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.one)),
 		)
+		.on_click(go_to(&model.frame, Place::Deadline(d.id.clone()), window));
+
+	sheet(Some(model.color_index), cx)
+		.id(reg(&format!("deadlines:row-{}", d.id)))
+		.flex()
+		.flex_row()
+		.items_stretch()
+		.w_full()
+		.h_full()
+		.min_h(px(84.))
+		.min_w_0()
+		.overflow_hidden()
+		.child(block_el)
+		.child(open_key)
 		.test_support()
 		.into_any_element()
 }
@@ -278,16 +297,19 @@ fn waiting_row(page: &Entity<DeadlinesPage>, waiting: &WaitingDeadlineRecord, cx
 		.w_full()
 		.flex_wrap()
 		.items_center()
-		.gap(px(12.))
-		.p(px(14.))
+		.gap(px(14.))
+		.px(px(24.))
+		.py(px(16.))
 		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
+		.border_2()
+		.border_color(tokens.surface.border)
+		.bg(tokens.surface.sheet)
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w(px(200.))
 				.gap(px(4.))
-				.child(Words::new(waiting.name.clone(), Role::Body, tokens.text.one).named(PAGE, "waiting-name"))
+				.child(Words::new(waiting.name.clone(), Role::Title, tokens.text.one).named(PAGE, "waiting-name"))
 				.child(Words::new("Waiting for a date. Add the date when you have it.", Role::Ui, tokens.text.two).named(PAGE, "waiting-reason").wraps()),
 		)
 		.child(add_btn)
@@ -305,31 +327,25 @@ fn gap_row(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let title = gap.name.clone().or_else(|| gap.label.clone()).unwrap_or_else(|| "Missing deadline".to_owned());
-	let when = gap_due_ms(gap).map(|due| {
-		let (n, unit) = crate::kit::deadlines::model::count_block_parts(due, now_ms);
-		(n, unit)
-	});
-	let block_el = v_flex()
-		.w(px(88.))
-		.min_h(px(78.))
-		.flex_none()
-		.items_center()
-		.justify_center()
-		.gap(px(2.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.hover)
-		.child(Words::new(when.as_ref().map_or("?".to_owned(), |(n, _)| n.clone()), Role::Title, tokens.text.two).named(PAGE, &format!("gap-n-{}", gap.key)))
-		.child(Words::new(when.map_or("missing".to_owned(), |(_, u)| u), Role::Ui, tokens.text.three).named(PAGE, &format!("gap-u-{}", gap.key)));
+	let when = gap_due_ms(gap).map(|due| crate::kit::deadlines::model::count_block_parts(due, now_ms));
+	let block_el = count_block(
+		PAGE,
+		(&format!("gap-n-{}", gap.key), &format!("gap-u-{}", gap.key)),
+		(when.as_ref().map_or("?".into(), |(n, _)| n.clone().into()), when.map_or("missing".into(), |(_, u)| u.into())),
+		(tokens.surface.page, tokens.text.one),
+		BlockSize::List,
+		cx,
+	);
 
 	let busy = gap_busy.is_some();
 	let (p_ans, key_ss) = (page.clone(), SharedString::from(gap.key.clone()));
-	let mut answer_btn = keys::quiet(PAGE, &format!("gap-answer-{}", gap.key), gap.answer.clone(), cx).h(px(28.));
+	let mut answer_btn = keys::quiet(PAGE, &format!("gap-answer-{}", gap.key), gap.answer.clone(), cx).h(tokens.size.small_key);
 	if !busy {
 		answer_btn = answer_btn.on_click(move |_, _, cx| p_ans.update(cx, |p, cx| p.answer_gap(key_ss.clone(), cx)));
 	}
 	let p_add = page.clone();
 	let seed = seed_from_gap(gap);
-	let mut add_btn = keys::plain(PAGE, &format!("gap-add-{}", gap.key), "Add it myself", cx).h(px(28.));
+	let mut add_btn = keys::plain(PAGE, &format!("gap-add-{}", gap.key), "Add it myself", cx).h(tokens.size.small_key);
 	if !busy {
 		add_btn = add_btn.on_click(move |_, window, cx| p_add.update(cx, |p, cx| p.open_add(Some(seed.clone()), window, cx)));
 	}
@@ -337,33 +353,37 @@ fn gap_row(
 		.get(gap.key.as_str())
 		.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named(PAGE, &format!("gap-err-{}", gap.key)).wraps());
 
-	v_flex()
+	h_flex()
 		.id(reg(&format!("deadlines:gap-{}", gap.key)))
 		.w_full()
 		.h_full()
+		.min_h(px(84.))
 		.min_w_0()
-		.p(px(12.))
-		.gap(px(10.))
+		.items_stretch()
 		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.hover)
+		.border_2()
+		.border_color(tokens.surface.border)
+		.bg(tokens.surface.sheet)
+		.overflow_hidden()
+		.child(block_el)
 		.child(
-			h_flex()
-				.w_full()
+			v_flex()
+				.flex_1()
 				.min_w_0()
-				.items_center()
-				.gap(px(12.))
-				.child(block_el)
+				.px(px(20.))
+				.py(px(12.))
+				.gap(px(8.))
+				.justify_center()
 				.child(
 					v_flex()
-						.flex_1()
-						.min_w_0()
-						.gap(px(4.))
-						.child(Words::new(title, Role::Body, tokens.text.one).named(PAGE, &format!("gap-title-{}", gap.key)).cut())
+						.w_full()
+						.gap(px(3.))
+						.child(Words::new(title, Role::Title, tokens.text.one).named(PAGE, &format!("gap-title-{}", gap.key)).cut())
 						.child(Words::new(gap.line.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("gap-detail-{}", gap.key)).wraps()),
-				),
+				)
+				.children(err_el)
+				.child(h_flex().w_full().flex_wrap().justify_end().gap(px(6.)).child(answer_btn).child(add_btn)),
 		)
-		.children(err_el)
-		.child(h_flex().w_full().flex_wrap().justify_end().gap(px(6.)).child(answer_btn).child(add_btn))
 		.test_support()
 		.into_any_element()
 }

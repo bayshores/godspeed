@@ -29,11 +29,12 @@ struct VaultUiState<'a> {
 	path_input: &'a Entity<gpui_kit::component::input::InputState>,
 }
 
-/// Renders Settings -> General's stacked Quiet cards.
+/// Renders Settings -> General's `.lh-sheet` cards in a responsive 1/2/3-column grid.
 pub(crate) fn general_section(
 	page: &Entity<SettingsPage>,
 	snap: &SettingsSnapshot,
 	update_snapshot: Option<&UpdateSnapshot>,
+	room_w: f32,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -42,22 +43,36 @@ pub(crate) fn general_section(
 		(s.vault_busy, s.vault_error.clone(), s.vault_typing, s.vault_path_input.clone())
 	};
 
-	let sounds_card = sounds_group(page, snap, window, cx);
-	let reminders_card = reminders_group(page, snap, window, cx);
 	let vault_ui = VaultUiState { busy: vault_busy, error: vault_error.as_ref(), typing: vault_typing, path_input: &vault_input };
-	let vault_card = notes_folder_group(page, snap, &vault_ui, window, cx);
-	let folders_card = folders_group(page, snap, cx);
-	let updates_card = updates_group(page, snap, update_snapshot, window, cx);
+	let mut cards = vec![sounds_group(page, snap, window, cx), reminders_group(page, snap, window, cx)];
+	if let Some(vault_card) = notes_folder_group(page, snap, &vault_ui, window, cx) {
+		cards.push(vault_card);
+	}
+	cards.push(folders_group(page, snap, cx));
+	cards.push(updates_group(page, snap, update_snapshot, window, cx));
 
-	v_flex()
-		.w_full()
-		.gap(px(16.))
-		.child(sounds_card)
-		.child(reminders_card)
-		.children(vault_card)
-		.child(folders_card)
-		.child(updates_card)
-		.into_any_element()
+	let cols = if room_w >= 1280. { 3 } else if room_w >= 960. { 2 } else { 1 };
+	if cols == 1 {
+		return v_flex().w_full().gap(px(24.)).children(cards).into_any_element();
+	}
+	let mut rows = v_flex().w_full().gap(px(24.));
+	let mut iter = cards.into_iter();
+	loop {
+		let chunk: Vec<AnyElement> = iter.by_ref().take(cols).collect();
+		if chunk.is_empty() {
+			break;
+		}
+		let pad = cols - chunk.len();
+		let mut row = h_flex().w_full().items_stretch().gap(px(24.));
+		for card in chunk {
+			row = row.child(div().flex_1().min_w_0().flex().items_stretch().child(card));
+		}
+		for _ in 0..pad {
+			row = row.child(div().flex_1().min_w_0());
+		}
+		rows = rows.child(row);
+	}
+	rows.into_any_element()
 }
 
 fn sounds_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -303,7 +318,7 @@ fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: O
 		btn.into_any_element()
 	};
 
-	let actions = h_flex().flex_wrap().items_center().gap(px(8.)).child(notes_btn).child(bug_btn).child(update_action).into_any_element();
+	let actions = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(notes_btn).child(bug_btn).child(update_action).into_any_element();
 	let version_label = format!("Version {}", if snap.version.is_empty() { "unknown" } else { snap.version.as_ref() });
 	let p_auto = page.clone();
 	let auto_sw = switch(

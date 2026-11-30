@@ -13,6 +13,7 @@ use crate::frame::go_to;
 use crate::kit::field::field;
 use crate::kit::home_continue::step_blocks;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -62,15 +63,15 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, main: bo
 			.on_click(move |_, _, cx| page.update(cx, ProgressPage::show_all_continue))
 	});
 
-	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(color_index, cx)
 		.id(reg("progress:continue"))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(16.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
 		.child(v_flex().w_full().gap(px(4.)).child(title_el).children(when_el))
 		.children(blocks_el)
 		.child(actions)

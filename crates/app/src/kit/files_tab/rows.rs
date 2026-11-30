@@ -18,6 +18,7 @@ use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::meters::meter;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -77,7 +78,7 @@ pub(crate) fn file_group_card(
 					.collect();
 				if let Some(label) = &item.label {
 					let tokens = &cx.look().tokens;
-					let date_el = item.date.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.three).named(PAGE, &format!("item-date-{}", item.key)));
+					let date_el = item.date.as_ref().map(|d| Words::new(d.clone(), Role::Count, tokens.text.three).named(PAGE, &format!("item-date-{}", item.key)));
 					v_flex()
 						.w_full()
 						.gap(px(4.))
@@ -109,8 +110,7 @@ pub(crate) fn file_group_card(
 		window,
 		cx,
 	);
-	let tokens = &cx.look().tokens;
-	v_flex().id(reg(&format!("files:group:{}", group.key))).w_full().p(px(12.)).rounded(tokens.radius.raised).bg(tokens.surface.raised).child(fold_el).test_support().into_any_element()
+	sheet(Some(ctx.color_index), cx).id(reg(&format!("files:group:{}", group.key))).flex().flex_col().w_full().p(px(16.)).child(fold_el).test_support().into_any_element()
 }
 
 /// One file row: optional tick box, extension badge, file name + `.tex` + `New` chip, Study/Info
@@ -124,33 +124,35 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 	let main_btn = {
 		let tokens = &cx.look().tokens;
 		let check = boxes.then(|| {
-			let box_bg = if picked { tokens.spaces[ctx.color_index].fill } else { tokens.surface.track };
-			let mark = picked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(tokens.text.on_main));
-			div().size(px(16.)).flex_none().rounded(px(4.)).bg(box_bg).flex().items_center().justify_center().children(mark)
+			let box_bg = if picked { tokens.spaces[ctx.color_index % tokens.spaces.len()].fill } else { tokens.surface.track };
+			let mark = picked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(tokens.text.on_space));
+			div().size(px(16.)).flex_none().rounded(tokens.radius.block).bg(box_bg).flex().items_center().justify_center().children(mark)
 		});
 		let ext_text = file_type(&file.name);
-		let badge_bg = if file.kind == FileKind::Study { tokens.surface.selected } else { tokens.surface.hover };
+		let badge_bg = if file.kind == FileKind::Study { tokens.surface.page } else { tokens.surface.hover };
 		let badge_fg = if file.kind == FileKind::Study { tokens.text.one } else { tokens.text.three };
 		let badge = div()
 			.h(px(24.))
-			.w(px(40.))
+			.w(px(42.))
 			.flex_none()
-			.rounded(px(5.))
+			.rounded(tokens.radius.block)
 			.bg(badge_bg)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.flex()
 			.items_center()
 			.justify_center()
-			.child(Words::new(if ext_text.is_empty() { "FILE".to_owned() } else { ext_text }, Role::Ui, badge_fg).named(PAGE, &format!("ext-{}", file.id)));
-		let tex_el = entry.has_tex_source.then(|| Words::new(".tex", Role::Ui, tokens.text.three).named(PAGE, &format!("tex-{}", file.id)));
+			.child(Words::new(if ext_text.is_empty() { "FILE".to_owned() } else { ext_text }, Role::Small, badge_fg).named(PAGE, &format!("ext-{}", file.id)));
+		let tex_el = entry.has_tex_source.then(|| Words::new(".tex", Role::Small, tokens.text.three).named(PAGE, &format!("tex-{}", file.id)));
 		let new_el = is_new_folder_file(file, ctx.now_ms).then(|| {
 			div()
 				.h(tokens.size.chip)
 				.px(px(6.))
 				.flex()
 				.items_center()
-				.rounded(px(5.))
-				.bg(tokens.surface.selected)
-				.child(Words::new("New", Role::Ui, tokens.text.one).named(PAGE, &format!("new-{}", file.id)))
+				.rounded(tokens.radius.block)
+				.bg(tokens.surface.highlight)
+				.child(Words::new("New", Role::Small, tokens.text.one).named(PAGE, &format!("new-{}", file.id)))
 		});
 		let kind_label = if file.kind == FileKind::Study { "Study" } else { "Info" };
 		let p_pick = ctx.page.clone();

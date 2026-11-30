@@ -15,6 +15,7 @@ use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::inked_image;
 use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -53,7 +54,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 
 	let live = live_status(model, view, window, cx);
 	let tokens = &cx.look().tokens;
-	let surface = tokens.surface.page;
+	let surface = tokens.surface.sheet;
 
 	let thread = v_flex()
 		.id(reg("scroll:cheat-sheet:thread"))
@@ -76,13 +77,13 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let box_card = writing_card(model, view, cx);
 	let foot = v_flex().w_full().flex_none().gap(px(8.)).px(px(18.)).pt(px(8.)).pb(px(16.)).children(notes).child(box_card);
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg_fills("cheat-sheet:panel", "a chat log fills its column"))
+		.flex()
+		.flex_col()
 		.size_full()
 		.min_w_0()
 		.min_h_0()
-		.rounded(cx.look().tokens.radius.panel)
-		.bg(surface)
 		.overflow_hidden()
 		.child(with_edge_fades(thread, &model.chat_scroll, surface).flex_1().min_h_0())
 		.child(foot)
@@ -160,7 +161,9 @@ fn learner_message(
 		.p(px(12.))
 		.gap(px(6.))
 		.rounded(tokens.radius.block)
-		.bg(tokens.surface.raised)
+		.bg(tokens.surface.page)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.children(pointed_line)
 		.children(body)
 		.children(files_row)
@@ -383,8 +386,9 @@ fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> An
 		.pb(px(10.))
 		.gap(px(8.))
 		.rounded(tokens.radius.field)
-		.shadow(tokens.shadow.raised.clone())
-		.bg(tokens.surface.raised)
+		.bg(tokens.surface.page)
+		.border_1()
+		.border_color(tokens.surface.edge)
 		.when(blocked, |el| el.opacity(0.65))
 		.child(div().id(ctl(PAGE, "writing")).w_full().child(model.writing.clone()).test_support())
 		.child(h_flex().w_full().justify_end().child(ask_btn))
