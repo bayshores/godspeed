@@ -111,32 +111,41 @@ impl CopyFlash {
 	}
 }
 
-fn copy_source_key(key_id: &str, label_idle: &'static str, source: SharedString, window: &mut Window, cx: &mut App) -> Key {
+fn copy_source_key(key_id: &str, label_idle: &'static str, source: SharedString, bar_dark: bool, window: &mut Window, cx: &mut App) -> Key {
 	let state = window.use_keyed_state(format!("mermaid-copy-{key_id}"), cx, |_, _| CopyFlash::new());
 	let copied = state.read(cx).copied;
 	let tokens = &cx.look().tokens;
-	let (icon, label, tone) = if copied { (IconName::Check, "Copied", tokens.status.right) } else { (IconName::Copy, label_idle, tokens.text.two) };
-	Key::new(ctl(PAGE, &format!("mermaid-copy-{key_id}")), KeyKind::OnRaised)
+	let (icon, label, tone) = match (copied, bar_dark) {
+		(true, true) => (IconName::Check, "Copied", tokens.bar.right),
+		(false, true) => (IconName::Copy, label_idle, tokens.bar.muted),
+		(true, false) => (IconName::Check, "Copied", tokens.status.right),
+		(false, false) => (IconName::Copy, label_idle, tokens.text.two),
+	};
+	let kind = if bar_dark { KeyKind::Bar } else { KeyKind::OnRaised };
+	let mut key = Key::new(ctl(PAGE, &format!("mermaid-copy-{key_id}")), kind)
 		.h(px(26.))
 		.px(px(8.))
 		.gap(px(5.))
 		.child(Icon::new(icon).size(px(13.)).text_color(tone))
-		.child(Words::new(label, Role::Ui, tone).named(PAGE, &format!("mermaid-copy-lbl-{key_id}")))
-		.on_click(move |_, _, cx| {
-			cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
-			state.update(cx, |this, cx| {
-				this.copied = true;
-				this._reset = cx.spawn(async move |this, cx| {
-					cx.background_executor().timer(COPIED_FOR).await;
-					this.update(cx, |this, cx| {
-						this.copied = false;
-						cx.notify();
-					})
-					.unwrap_or_default();
-				});
-				cx.notify();
+		.child(Words::new(label, Role::Ui, tone).named(PAGE, &format!("mermaid-copy-lbl-{key_id}")));
+	if bar_dark {
+		key = key.fill(tokens.bar.hover).border_1().border_color(tokens.bar.edge);
+	}
+	key.on_click(move |_, _, cx| {
+		cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
+		state.update(cx, |this, cx| {
+			this.copied = true;
+			this._reset = cx.spawn(async move |this, cx| {
+				cx.background_executor().timer(COPIED_FOR).await;
+				this.update(cx, |this, cx| {
+					this.copied = false;
+					cx.notify();
+				})
+				.unwrap_or_default();
 			});
-		})
+			cx.notify();
+		});
+	})
 }
 
 struct InlineDiagram<'a> {
@@ -159,7 +168,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let disp_w = nat_w.min(max_w).max(1.);
 	let disp_h = (disp_w * (nat_h / nat_w.max(1.))).max(1.);
 
-	let copy_btn = copy_source_key(key, "Copy", source.clone(), window, cx);
+	let copy_btn = copy_source_key(key, "Copy", source.clone(), false, window, cx);
 	let open_host = host.clone();
 	let open_src = source.clone();
 	let expand_btn = Key::new(ctl(PAGE, &format!("mermaid-expand-{key}")), KeyKind::OnRaised)
@@ -316,7 +325,7 @@ pub(crate) fn enlarged_dialog(
 	let max_body_h = (f32::from(window.viewport_size().height) - 210.).max(220.);
 	let inner_w = (f32::from(card_w) - dialog_pad - 24.).max(200.);
 	let inner_h = (max_body_h - 24.).max(180.);
-	let (sheet_bg, border, radius, wrong) = (tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.status.wrong);
+	let (sheet_bg, border, radius, wrong) = (tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.bar.wrong);
 
 	let canvas: AnyElement = match state {
 		DiagramState::Pending => div()
@@ -350,10 +359,10 @@ pub(crate) fn enlarged_dialog(
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
 	};
 
-	let copy_btn = copy_source_key("focus", "Copy source", source.clone(), window, cx);
+	let copy_btn = copy_source_key("focus", "Copy source", source.clone(), true, window, cx);
 	let on_close = std::rc::Rc::new(on_close);
 	let close_done = on_close.clone();
-	let done_btn = keys::plain("mermaid-focus", "done", "Done", cx).on_click(move |_, window, cx| close_done(window, cx));
+	let done_btn = dialog::plain_key("mermaid-focus", "done", "Done", cx).on_click(move |_, window, cx| close_done(window, cx));
 	let foot = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(copy_btn).child(done_btn);
 	let body = v_flex().w_full().gap(px(14.)).child(canvas).child(foot).into_any_element();
 	let card = Card { name: "mermaid-focus", title: SharedString::from("Diagram"), width: card_w, body };

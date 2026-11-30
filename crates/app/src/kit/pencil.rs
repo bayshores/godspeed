@@ -343,6 +343,16 @@ pub(crate) fn print_reveal_step(linear: f32, reduced: bool) -> f32 {
 	((linear * PRINT_STEPS as f32).floor() / PRINT_STEPS as f32).clamp(0., 1.)
 }
 
+/// Quantized `steps(9, end)` top-to-bottom print-reveal fraction in `0.0..=1.0` over `PRINT_DURATION_MS`.
+/// Returns `1.0` immediately under reduced motion or once `elapsed >= PRINT_DURATION_MS`.
+pub(crate) fn print_reveal_share(elapsed: Duration, reduced: bool) -> f32 {
+	if reduced || elapsed >= Duration::from_millis(PRINT_DURATION_MS) {
+		return 1.0;
+	}
+	let linear = elapsed.as_secs_f32() / (PRINT_DURATION_MS as f32 / 1000.0);
+	print_reveal_step(linear, false)
+}
+
 /// Wraps `content` in `.lh-print`: a 9-step (`180ms`, `steps(9, end)`) top-to-bottom clip reveal
 /// when `moment` is fresh, settling to the bare element with zero extra clipping or frames.
 pub(crate) fn print_reveal(id: &str, moment: Option<Moment>, delay_ms: u64, content: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {

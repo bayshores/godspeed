@@ -128,7 +128,7 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 			let tokens = &cx.look().tokens;
 			let (c_pick, c_open, c_unlink) = (control.clone(), control.clone(), control);
 			let (p_pick, p_open, p_unlink, open_path) = (p_pick.clone(), p_open.clone(), p_unlink.clone(), open_path.clone());
-			let mut pick_again = keys::plain("folder-card", "pick-again", "Pick folder again", cx).h(tokens.size.small_key);
+			let mut pick_again = dialog::plain_key("folder-card", "pick-again", "Pick folder again", cx).h(tokens.size.small_key);
 			if !disabled {
 				pick_again = pick_again.on_click(move |_, window, cx| {
 					c_pick.close(window, cx);
@@ -136,7 +136,7 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 				});
 			}
 			let show_btn = (!unreadable).then(|| {
-				keys::plain("folder-card", "open", format!("Show in {}", file_browser_name()), cx)
+				dialog::plain_key("folder-card", "open", format!("Show in {}", file_browser_name()), cx)
 					.h(tokens.size.small_key)
 					.on_click(move |_, window, cx| {
 						c_open.close(window, cx);
@@ -147,23 +147,23 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 						});
 					})
 			});
-			let mut unlink = Key::new(ctl("folder-card", "unlink"), KeyKind::Flat)
+			let mut unlink = Key::new(ctl("folder-card", "unlink"), KeyKind::Bar)
 				.h(tokens.size.small_key)
 				.px(px(10.))
-				.child(Words::new("Unlink", Role::Key, tokens.status.wrong).named("folder-card", "unlink"));
+				.child(Words::new("Unlink", Role::Key, tokens.bar.wrong).named("folder-card", "unlink"));
 			if !disabled {
 				unlink = unlink.on_click(move |_, window, cx| {
 					c_unlink.close(window, cx);
 					p_unlink.update(cx, |p, cx| p.ask_confirm(FileConfirm::Unlink, window, cx));
 				});
 			}
-			let problem_el = problem.map(|p| Words::new(problem_line(p), Role::Ui, tokens.status.wrong).named("folder-card", "problem").wraps());
-			let skipped_el = (!skipped.is_empty()).then(|| Words::new(skipped.join(" "), Role::Ui, tokens.text.two).named("folder-card", "skipped").wraps());
+			let problem_el = problem.map(|p| Words::new(problem_line(p), Role::Ui, tokens.bar.wrong).named("folder-card", "problem").wraps());
+			let skipped_el = (!skipped.is_empty()).then(|| Words::new(skipped.join(" "), Role::Ui, tokens.bar.muted).named("folder-card", "skipped").wraps());
 			v_flex()
 				.w_full()
 				.gap(px(10.))
-				.child(Words::new("Linked folder", Role::Section, tokens.text.one).named("folder-card", "title"))
-				.child(Words::new(path.clone(), Role::Ui, tokens.text.two).named("folder-card", "path").wraps())
+				.child(Words::new("Linked folder", Role::Section, tokens.bar.ink).named("folder-card", "title"))
+				.child(Words::new(path.clone(), Role::Ui, tokens.bar.muted).named("folder-card", "path").wraps())
 				.children(problem_el)
 				.children(skipped_el)
 				.child(h_flex().w_full().flex_wrap().gap(px(8.)).pt(px(4.)).child(pick_again).children(show_btn).child(div().flex_1()).child(unlink))
