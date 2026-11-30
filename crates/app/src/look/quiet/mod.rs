@@ -1,6 +1,8 @@
 //! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
 //! tone, no lines anywhere.
 
+mod deadline_detail;
+mod deadlines;
 mod files;
 mod frame;
 mod home;
@@ -22,6 +24,8 @@ use crate::look::ActiveLook as _;
 
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
+pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
+pub(crate) use self::deadlines::{DeadlinesModel, deadlines};
 pub(crate) use self::files::{FilesModel, files};
 pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;

@@ -12,6 +12,7 @@ pub(crate) mod confidence;
 pub(crate) mod countdown;
 pub(crate) mod date;
 pub(crate) mod deadline_keys;
+pub(crate) mod deadlines;
 pub(crate) mod dialog;
 pub(crate) mod error_line;
 pub(crate) mod fact_grid;

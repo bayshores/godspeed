@@ -93,8 +93,13 @@ impl Frame {
 				self.progress.update(cx, |progress, _| progress.open(id));
 				if *page == SpacePage::Files {
 					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
+				} else if *page == SpacePage::Deadlines {
+					self.deadlines.update(cx, |deadlines, cx| deadlines.open_space(id, cx));
 				}
 				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
+			}
+			Place::Deadline(id) => {
+				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();

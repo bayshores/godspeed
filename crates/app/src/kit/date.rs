@@ -22,25 +22,21 @@ fn tabular_figures() -> FontFeatures {
 }
 
 /// Formats `date` as `YYYY-MM-DD`, matching stored deadline dates.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by date pickers and tests"))]
 pub(crate) fn format_date(date: Date) -> String {
 	format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
 /// Parses a `YYYY-MM-DD` date string into a civil `Date`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by date pickers and tests"))]
 pub(crate) fn parse_date(text: &str) -> Option<Date> {
 	text.trim().parse::<Date>().ok()
 }
 
 /// Formats `time` at `precision` and `hour_cycle`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by time fields and tests"))]
 pub(crate) fn format_time(time: Time, precision: TimePrecision, hour_cycle: HourCycle) -> String {
 	precision.truncate(time).strftime(precision.format(hour_cycle)).to_string()
 }
 
 /// Parses `HH:MM` or `HH:MM:SS` into a civil `Time`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by time fields and tests"))]
 pub(crate) fn parse_time(text: &str) -> Option<Time> {
 	let trimmed = text.trim();
 	let mut parts = trimmed.split(':');
@@ -74,7 +70,6 @@ pub(crate) fn parse_date_time(text: &str) -> Option<DateTime> {
 
 /// A Quiet date (or date-and-time) picker styled with `field::well` and zero trigger border.
 /// Esc closes its calendar pop-up and returns focus to the trigger.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
 pub(crate) fn date_field(
 	page: &str,
 	thing: &str,
@@ -99,7 +94,6 @@ pub(crate) fn date_field(
 
 /// A Quiet segmented time field built on `gpui_kit::base::TimeField` (zero border), using
 /// `field::well`, tabular figures (`tnum`), and `tokens.surface.selected` on the active segment.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
 pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;

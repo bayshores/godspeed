@@ -12,9 +12,9 @@ use crate::derive::home::date_words;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
-use crate::look::compose::{Head, Room};
+use crate::look::compose::{DeadlineHead, Head, Room};
+use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel};
 use crate::look::{ActiveLook as _, quiet};
-use crate::look::quiet::FilesModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -37,6 +37,16 @@ impl Frame {
 				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
 				Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
 			}
+			Place::Deadline(id) => match self.deadline_detail.read(cx).detail() {
+				Some(detail) => Head::Deadline(DeadlineHead {
+					space: spaces.iter().find(|open| open.id == detail.space_id).cloned(),
+					title: detail.deadline.name.clone(),
+					is_interview: detail.deadline.kind.as_ref() == "interview",
+					deadline_id: id.clone(),
+					detail: self.deadline_detail.clone(),
+				}),
+				None => Head::Named { title: "Deadline".into() },
+			},
 			other => Head::Named { title: other.name() },
 		}
 	}
@@ -101,9 +111,57 @@ impl Frame {
 				});
 				container_query(move |size, window, cx| quiet::files(&model, Room::of(size), window, cx)).into_any_element()
 			}
+			Place::Space { id, page: SpacePage::Deadlines } => self.deadlines_page(Some(id), frame, cx),
+			Place::NoSpace(SpacePage::Deadlines) => self.deadlines_page(None, frame, cx),
+			Place::Deadline(id) => self.deadline_detail_page(id, frame, cx),
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
+	}
+
+	fn deadlines_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let teacher = feed.data().teacher_name();
+		let space_info = id.and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id));
+		let color_index = space_info.map_or(0, |s| s.color_index);
+		let space_name = space_info.map(|s| s.name.clone()).unwrap_or_default();
+		let (frame_ref, page_ref, space_id) = (frame.clone(), self.deadlines.clone(), id.cloned());
+		let model = self.models.deadlines.of((changes.feed, changes.deadlines, now, space_id.clone()), || DeadlinesModel {
+			frame: frame_ref,
+			page: page_ref,
+			space_id,
+			space_name,
+			color_index,
+			teacher,
+			now_ms: now,
+		});
+		if let Some(id) = id {
+			let ns = ElementId::Name(format!("space-deadlines:{id}").into());
+			container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadlines(&model, Room::of(size), window, cx))).into_any_element()
+		} else {
+			container_query(move |size, window, cx| quiet::deadlines(&model, Room::of(size), window, cx)).into_any_element()
+		}
+	}
+
+	fn deadline_detail_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let teacher = feed.data().teacher_name();
+		let color_index = self
+			.deadline_detail
+			.read(cx)
+			.detail()
+			.and_then(|d| feed.data().spaces.ready()?.iter().find(|s| s.id == d.space_id))
+			.map_or(0, |s| s.color_index);
+		let (frame_ref, page_ref) = (frame.clone(), self.deadline_detail.clone());
+		let model = self.models.deadline_detail.of((changes.feed, changes.deadline_detail, now, id.clone()), || DeadlineDetailModel {
+			frame: frame_ref,
+			page: page_ref,
+			color_index,
+			teacher,
+			now_ms: now,
+		});
+		let ns = ElementId::Name(format!("deadline-detail:{id}").into());
+		container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadline_detail(&model, Room::of(size), window, cx))).into_any_element()
 	}
 
 	/// The page area: the page left fading out, then the new one fading in as it rises. With it,
@@ -123,10 +181,14 @@ pub(super) struct Changes {
 	pub(super) progress: u64,
 	pub(super) lesson: u64,
 	pub(super) files: u64,
+	pub(super) deadlines: u64,
+	pub(super) deadline_detail: u64,
 }
 
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
 type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
+type DeadlinesKey = (u64, u64, i64, Option<SharedString>);
+type DeadlineDetailKey = (u64, u64, i64, SharedString);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -136,6 +198,8 @@ pub(super) struct Models {
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 	files: Kept<FilesKey, FilesModel>,
+	deadlines: Kept<DeadlinesKey, DeadlinesModel>,
+	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 }
 
 impl Models {

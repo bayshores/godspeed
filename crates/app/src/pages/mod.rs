@@ -1,6 +1,9 @@
 //! Page state, with no look in it.
 
 pub(crate) mod activity;
+pub(crate) mod deadline_detail;
+pub(crate) mod deadline_dialog_state;
+pub(crate) mod deadlines;
 pub(crate) mod file_tree;
 pub(crate) mod files;
 pub(crate) mod files_state;

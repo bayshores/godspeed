@@ -6,9 +6,9 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px, relative};
 
 use super::lesson_head::lesson_head;
 use super::sidebar::{doing_dot, sidebar};
@@ -21,7 +21,7 @@ use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
 use crate::kit::{activity, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head, Width};
+use crate::look::compose::{DeadlineHead, FrameParts, Head, Width};
 use crate::magnifier;
 use crate::motion::{self, Travel, fill};
 use crate::pages::activity::ActivityRoom;
@@ -151,6 +151,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			}
 			Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
 			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
+			Head::Deadline(info) => deadline_head(&parts.frame, info, window, cx),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};
@@ -221,4 +222,50 @@ fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mu
 	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
 	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);
 	h_flex().flex_1().min_w_0().gap(px(16.)).child(name).child(tabs).child(div().flex_1()).child(edit).into_any_element()
+}
+
+/// A deadline detail's crumb `<Space> › <Deadline>`, with Cheat sheet (for non-interviews) and
+/// Edit deadline at the right.
+fn deadline_head(frame: &Entity<Frame>, info: &DeadlineHead, window: &mut Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let crumb = info.space.as_ref().map(|sp| {
+		let place = Place::Space { id: sp.id.clone(), page: SpacePage::Deadlines };
+		h_flex()
+			.min_w_0()
+			.max_w(relative(0.32))
+			.flex_shrink(1.)
+			.items_center()
+			.gap(px(6.))
+			.child(
+				Key::new(ctl("head", "deadline-space"), KeyKind::Flat)
+					.flex_shrink(1.)
+					.min_w_0()
+					.h(tokens.size.bar_key)
+					.px(px(6.))
+					.gap(px(6.))
+					.child(square(sp.color_index, cx))
+					.child(Words::new(sp.name.clone(), Role::Ui, tokens.text.two).named("head", "deadline-space").cut())
+					.on_click(go_to(frame, place, window)),
+			)
+			.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(tokens.text.three))
+	});
+	let sheet_btn = (!info.is_interview).then(|| {
+		keys::quiet("head", "deadline-sheet", "Cheat sheet", cx)
+			.h(tokens.size.bar_key)
+			.on_click(go_to(frame, Place::CheatSheet(info.deadline_id.clone()), window))
+	});
+	let d_edit = info.detail.clone();
+	let edit_btn = keys::plain("head", "edit-deadline", "Edit deadline", cx)
+		.h(tokens.size.bar_key)
+		.on_click(move |_, window, cx| d_edit.update(cx, |d, cx| d.open_edit(window, cx)));
+	h_flex()
+		.flex_1()
+		.min_w_0()
+		.items_center()
+		.gap(px(8.))
+		.children(crumb)
+		.child(div().flex_1().min_w_0().child(Words::new(info.title.clone(), Role::Body, tokens.text.one).named("head", "where").cut()))
+		.children(sheet_btn)
+		.child(edit_btn)
+		.into_any_element()
 }

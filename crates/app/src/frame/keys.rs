@@ -172,6 +172,13 @@ impl Frame {
 					files.clear_picks(cx);
 				}
 			}),
+			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, cx| {
+				if detail.removing_mock.is_some() {
+					detail.ask_remove_mock(None, cx);
+				} else if detail.mock_box_open {
+					detail.close_mock_box(cx);
+				}
+			}),
 			_ => {}
 		}
 	}
