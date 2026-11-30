@@ -2,13 +2,18 @@
 //! while the teacher works and Your turn with its choices. Behaviour and words live here once; the
 //! look places them.
 
+pub(crate) mod answer_box;
 pub(crate) mod approvals;
+pub(crate) mod book;
+mod choice_keys;
 pub(crate) mod choices;
 pub(crate) mod code_question;
 pub(crate) mod doc_panel;
 pub(crate) mod end_notes;
 pub(crate) mod figure;
 pub(crate) mod more;
+#[cfg(all(test, target_os = "macos"))]
+mod p3_tests;
 pub(crate) mod plan;
 pub(crate) mod problem;
 pub(crate) mod record;

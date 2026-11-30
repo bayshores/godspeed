@@ -9,10 +9,11 @@
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::figure::inked_image;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
@@ -67,20 +68,18 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let spot = tokens.spot(pane.space_color);
 	let heading = problem.heading().map(|title| {
 		div()
+			.relative()
 			.px(px(8.))
 			.py(px(2.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.highlight)
+			.child(pixel::notched_backdrop(tokens.surface.highlight, None))
 			.child(Words::new(title, Role::Count, tokens.text.one).named("lesson", "problem-head"))
 	});
 	let part_tag = problem.part.as_ref().map(|part| {
 		div()
+			.relative()
 			.px(px(8.))
 			.py(px(2.))
-			.rounded(tokens.radius.block)
-			.border_1()
-			.border_color(tokens.surface.border)
-			.bg(tokens.surface.page)
+			.child(pixel::notched_backdrop(tokens.surface.well, None))
 			.child(Words::new(format!("Part {part}"), Role::Count, spot).named("lesson", "problem-part"))
 	});
 	let has_printed_piece = problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some();
@@ -218,19 +217,20 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, picked: 
 		let selected = picked.contains(&at);
 		let letter = char::from(b'A' + (at as u8 % 26)).to_string();
 		let page = page.clone();
-		let ink = if selected { tokens.text.on_main } else { tokens.text.one };
-		let mark_ink = if selected { tokens.text.on_main } else { tokens.text.two };
+		let ink = if selected { tokens.surface.page } else { tokens.text.one };
+		let mark_ink = if selected { tokens.surface.page } else { tokens.text.two };
 		let mark = div()
 			.w(px(20.))
 			.flex_none()
 			.child(Words::new(letter, Role::Count, mark_ink).named("lesson", &format!("problem-choice-letter-{at}")));
+		let plate_bg = if selected { tokens.text.one } else { tokens.surface.well };
 		let mut key = Key::new(ctl("lesson", &format!("problem-choice-{at}")), KeyKind::Flat)
 			.w_full()
 			.min_h(px(56.))
 			.px(px(16.))
 			.py(px(14.))
 			.gap(px(12.))
-			.corner(tokens.radius.raised)
+			.corner(tokens.radius.block)
 			.selected(selected)
 			.child(mark)
 			.child(div().flex_1().min_w_0().child(in_role(Role::Talk, ink, cx).child(math_line(("lesson-problem-choice", at), label.clone()))))
@@ -238,18 +238,7 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, picked: 
 		if selected {
 			key = key.fill(tokens.text.one);
 		}
-		div()
-			.w_full()
-			.rounded(tokens.radius.raised)
-			.bg(if selected { tokens.text.one } else { tokens.surface.page })
-			.border_1()
-			.border_color(if selected { tokens.text.one } else { tokens.surface.border })
-			.child(key)
+		div().relative().w_full().child(pixel::notched_backdrop(plate_bg, None)).child(key)
 	});
 	v_flex().id(reg("lesson:problem-choices")).w_full().gap(px(8.)).children(hint).children(rows).test_support().into_any_element()
-}
-
-/// Computes the exact 58% left split width inside `room_width` (leaving `gap` between columns).
-pub(crate) fn left_split_width(room_width: Pixels, gap: Pixels) -> Pixels {
-	px(((f32::from(room_width) - f32::from(gap)) * crate::derive::lesson_layout::LEFT_SHARE).round().max(320.0))
 }

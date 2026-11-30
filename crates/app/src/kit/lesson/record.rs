@@ -1,30 +1,49 @@
 //! What the reading column keeps of the learner's side: their own words as a plate at the right,
-//! and an answered question with the answer given and, once the teacher has said it, the verdict.
-//! A typed math answer is drawn, never shown as its source.
+//! collapsible 1-line `.lh-well` answered cards with inverse green/red flash (`.lh-flash-right`/
+//! `.lh-flash-wrong`), solid verdict chips revealed with 9-step `print_reveal`, and smooth
+//! height-glide thinking rows with rotating `PixelIcon::Chevron`.
 
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::base::Interpolate as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pencil::print_reveal;
+use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
 use crate::math::Formula;
-use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
+use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::reading::math_line;
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
+/// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms (`globals.css:2844-2859`).
+pub(crate) const FLASH_MS: u64 = 220;
+
+/// Inverse flash intensity (`1.0` during first `110ms`, easing to `0.0` by `220ms`, `0.0` under reduced motion).
+pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
+	if reduced || linear >= 1. {
+		return 0.;
+	}
+	if linear <= 0.5 {
+		return 1.;
+	}
+	let settle = ((linear - 0.5) * 2.).clamp(0., 1.);
+	(1. - easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(settle)).clamp(0., 1.)
+}
 
 /// The learner's words, `at` in the column, as wide as they need up to 82 % of it, on a `.lh-sheet` plate.
 pub(crate) fn plate(words: &SharedString, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
@@ -39,81 +58,162 @@ pub(crate) fn plate(words: &SharedString, at: usize, space_color: Option<usize>,
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }
 
-/// An answered question on a `.lh-sheet` card: its verdict tag, question line, given answer, right
-/// answer when missed, and any saved learner thinking behind a collapsible toggle.
-pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let line = in_role(Role::Talk, tokens.text.two, cx).w_full().child(math_line(("lesson-asked", at), block.question.clone()));
-	let word = block.verdict.map(|verdict| {
+/// Collapsible 1-line `.lh-well` answered question card: solid high-contrast verdict chip revealed
+/// with 9-step `print_reveal`, inverse green/red flash on fresh submit, 1-line summary that expands
+/// smoothly via `glide`, and saved learner thinking behind a collapsible toggle.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let open_state = window.use_keyed_state(ElementId::Name(format!("answered-open:{}", block.tool_call_id).into()), cx, |_, _| false);
+	let open = *open_state.read(cx);
+
+	let flash_tone = match block.verdict {
+		Some(Verdict::Right) => Some(cx.look().tokens.status.right),
+		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong),
+		_ => None,
+	};
+	let flash = match (released, flash_tone) {
+		(Some(moment), Some(_)) => {
+			let linear = moment.at(Move::ms(FLASH_MS, Curve::Linear), Duration::ZERO, Travel::Place, window, cx);
+			flash_share(linear, cx.reduce_motion())
+		}
+		_ => 0.,
+	};
+
+	let (page_well, surface_page, text_one, text_two, status_right, status_wrong, selected, on_main, chip_h) = {
+		let t = &cx.look().tokens;
+		(t.surface.page_well, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.wrong, t.surface.selected, t.text.on_main, t.size.chip)
+	};
+	let card_bg = flash_tone.map_or(page_well, |tone| page_well.interpolate(&tone, flash));
+	let q_ink = text_two.interpolate(&surface_page, flash);
+	let a_ink = text_one.interpolate(&surface_page, flash);
+
+	let verdict_chip = block.verdict.map(|verdict| {
 		let (bg, fg) = match verdict {
-			Verdict::Right => (tokens.status.right_wash, tokens.status.right),
-			Verdict::Wrong => (tokens.status.wrong_wash, tokens.status.wrong),
-			Verdict::DidntKnow => (tokens.surface.selected, tokens.text.two),
+			Verdict::Right => (status_right, on_main),
+			Verdict::Wrong => (status_wrong, on_main),
+			Verdict::DidntKnow => (selected, text_two),
 		};
-		div()
-			.h(tokens.size.chip)
+		let chip = div()
+			.relative()
+			.flex_none()
+			.h(chip_h)
 			.px(px(8.))
 			.flex()
 			.items_center()
-			.rounded(tokens.radius.block)
-			.bg(bg)
+			.child(pixel::notched_backdrop(bg, None))
 			.child(Words::new(verdict.word(), Role::Small, fg).named("lesson", &format!("answered-{at}-verdict")).medium())
+			.into_any_element();
+		print_reveal(&format!("answered-verdict-{at}"), released, 0, chip, window, cx)
 	});
-	// Once judged, "I don't know" is said by its verdict, "Didn't know", alone.
-	let shown = (!(block.dont_know && block.verdict.is_some())).then(|| shown_answer(block, at, cx)).flatten();
-	let given = h_flex().items_center().flex_wrap().gap(px(10.)).children(word).children(shown);
-	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
-		let right_el = if let Some(text) = &block.right_text {
-			Words::new(text.clone(), Role::Talk, tokens.text.one).named("lesson", &format!("answered-{at}-right")).into_any_element()
-		} else if let Some(typed) = &block.typed_right {
-			drawn(typed, tokens.text.one)
+
+	let has_math = block.question.contains('$') || block.question.contains("\\(") || block.question.contains("\\[");
+	let summary_question: AnyElement = if open {
+		if has_math {
+			in_role(Role::Talk, q_ink, cx).w_full().child(math_line(("lesson-asked", at), block.question.clone())).into_any_element()
 		} else {
-			return None;
-		};
-		Some(h_flex().items_center().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(right_el))
+			Words::new(block.question.clone(), Role::Talk, q_ink).named("lesson", &format!("answered-{at}-q")).wraps().into_any_element()
+		}
+	} else {
+		Words::new(block.question.clone(), Role::Ui, q_ink).named("lesson", &format!("answered-{at}-q")).cut().into_any_element()
+	};
+
+	let show_given = !(block.dont_know && block.verdict.is_some());
+	let compact_answer = (!open && show_given).then(|| summary_answer_text(block)).flatten().map(|text| {
+		div().max_w(relative(0.42)).min_w_0().child(Words::new(text, Role::Ui, a_ink).named("lesson", &format!("answered-{at}")).cut())
 	});
+
+	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
+	let toggle_state = open_state.clone();
+	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Flat)
+		.size(px(26.))
+		.justify_center()
+		.tip(if open { "Hide details" } else { "Show details" })
+		.child(chevron)
+		.on_click(move |_, _, cx| {
+			toggle_state.update(cx, |v, cx| {
+				*v = !*v;
+				cx.notify();
+			});
+		});
+
+	let head = h_flex()
+		.w_full()
+		.min_w_0()
+		.items_center()
+		.gap(px(10.))
+		.children(verdict_chip)
+		.child(div().flex_1().min_w_0().child(summary_question))
+		.children(compact_answer)
+		.child(toggle_btn);
+
+	let details = open.then(|| answered_details(block, at, show_given, a_ink, status_right, cx));
+	let details_glided = glide(&format!("lesson:answered-details-{at}"), div().w_full().children(details), window, cx);
 	let thinking = block
 		.thinking
 		.as_ref()
-		.map(|text| thinking_row(page, &block.tool_call_id, &format!("answered-thinking-{at}"), text, false, true, cx));
-	sheet(space_color, cx)
+		.map(|text| thinking_row(page, &block.tool_call_id, &format!("answered-thinking-{at}"), text, (false, true), window, cx));
+
+	v_flex()
 		.id(reg(&format!("lesson:answered-{at}")))
+		.relative()
 		.w_full()
-		.flex()
-		.flex_col()
 		.px(px(16.))
-		.py(px(12.))
-		.gap(px(8.))
-		.child(line)
-		.child(given)
-		.children(right)
+		.py(px(10.))
+		.gap(px(4.))
+		.child(pixel::notched_backdrop(card_bg, None))
+		.child(head)
+		.child(details_glided)
 		.children(thinking)
 		.test_support()
 		.into_any_element()
 }
 
+fn answered_details(block: &AnsweredBlock, at: usize, show_given: bool, a_ink: Hsla, status_right: Hsla, cx: &App) -> AnyElement {
+	let given = show_given.then(|| shown_answer(block, at, a_ink, cx)).flatten();
+	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
+		let right_el = if let Some(text) = &block.right_text {
+			Words::new(text.clone(), Role::Talk, a_ink).named("lesson", &format!("answered-{at}-right")).wraps().into_any_element()
+		} else if let Some(typed) = &block.typed_right {
+			drawn(typed, a_ink)
+		} else {
+			return None;
+		};
+		Some(h_flex().items_center().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(status_right)).child(div().flex_1().min_w_0().child(right_el)))
+	});
+	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(given).children(right).into_any_element()
+}
+
+fn summary_answer_text(block: &AnsweredBlock) -> Option<SharedString> {
+	if block.dont_know {
+		return Some(SharedString::from(gs_core::session::turn_cause::DONT_KNOW));
+	}
+	if let Some(typed) = &block.typed_answer {
+		return Some(typed.source.clone());
+	}
+	block.answer_text.clone()
+}
+
 /// Unified Quiet "Your thinking" collapsible row shared across earlier answered turns, standalone
-/// practice-thinking rows, and the active question in Your turn. Per-row clicks toggle this row;
-/// `⌘T` overrides every row in the lesson together.
+/// practice-thinking rows, and the active question in Your turn. Smooth height-glide collapse and
+/// rotating `PixelIcon::Chevron`; `⌘T` overrides every row in the lesson together.
 pub(crate) fn thinking_row(
 	page: &Entity<LessonPage>,
 	key: &SharedString,
 	thing: &str,
 	text: &SharedString,
-	default_open: bool,
-	in_card: bool,
-	cx: &App,
+	(default_open, in_card): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
 ) -> AnyElement {
 	let open = page.read(cx).is_thinking_open(key.as_ref(), default_open);
 	let tokens = &cx.look().tokens;
-	let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 90 } else { 0 }).color(tokens.text.three);
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
 	let trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
 		.h(px(28.))
 		.px(px(6.))
 		.gap(px(6.))
-		.child(Icon::new(chevron).size(px(13.)).text_color(tokens.text.three))
+		.child(chevron)
 		.child(Words::new("Your thinking", Role::Ui, tokens.text.two).named("lesson", &format!("{thing}-label")))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
 
@@ -137,29 +237,34 @@ pub(crate) fn thinking_row(
 			.child(words)
 			.test_support()
 	});
-
-	let mut box_el = v_flex().id(reg(&format!("lesson:{thing}"))).w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).children(body);
-	if !in_card {
-		box_el = box_el
+	let body_glided = glide(&format!("lesson:thinking-glide-{thing}"), div().w_full().children(body), window, cx);
+	let box_el = if in_card {
+		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_glided)
+	} else {
+		let well_bg = cx.look().tokens.surface.page_well;
+		v_flex()
+			.id(reg(&format!("lesson:{thing}")))
+			.relative()
+			.w_full()
 			.px(px(14.))
 			.py(px(10.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.sheet)
-			.border_1()
-			.border_color(tokens.surface.border);
-	}
+			.gap(px(4.))
+			.child(pixel::notched_backdrop(well_bg, None))
+			.child(h_flex().w_full().child(trigger))
+			.child(body_glided)
+	};
 	box_el.test_support().into_any_element()
 }
 
-fn shown_answer(block: &AnsweredBlock, at: usize, cx: &App) -> Option<AnyElement> {
+fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option<AnyElement> {
 	let tokens = &cx.look().tokens;
 	if block.dont_know {
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		return Some(drawn(typed, tokens.text.one));
+		return Some(drawn(typed, ink));
 	}
-	block.answer_text.as_ref().map(|text| Words::new(text.clone(), Role::Talk, tokens.text.one).named("lesson", &format!("answered-{at}")).into_any_element())
+	block.answer_text.as_ref().map(|text| Words::new(text.clone(), Role::Talk, ink).named("lesson", &format!("answered-{at}")).wraps().into_any_element())
 }
 
 /// Wraps a task card released from Your turn into the reading column: glides in over 220 ms
@@ -183,22 +288,22 @@ pub(crate) fn drawn(typed: &TypedMath, color: Hsla) -> AnyElement {
 	}
 }
 
-/// One open-page step block (`max_w 760px`), optionally headed by its number on a solid space-color
+/// One open-page step block (`max_w 760px`), optionally headed by its number on a notched space-color
 /// block (`#6f9a7e` etc. + `#0c0c0c` ink) and step name (`docs/ui-rules.md`).
 pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedString], content: AnyElement, (measure, color): (f32, Hsla), cx: &App) -> gpui_kit::Div {
 	let tokens = &cx.look().tokens;
 	let heading = label.map(|label| {
 		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
 		let block = div()
+			.relative()
 			.h(px(28.))
 			.min_w(px(36.))
 			.px(px(8.))
 			.flex_none()
-			.rounded(tokens.radius.block)
-			.bg(color)
 			.flex()
 			.items_center()
 			.justify_center()
+			.child(pixel::notched_backdrop(color, None))
 			.child(Words::new(label.clone(), Role::Count, tokens.text.on_space).named("lesson", &format!("step-number-{label}")));
 		h_flex()
 			.w_full()
@@ -216,12 +321,25 @@ pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, side: Pixels, cx: &App)
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Plain)
-		.h(tokens.size.bar_key)
-		.px(px(10.))
-		.gap(px(6.))
+		.small()
 		.tip("Jump to latest")
-		.child(Icon::new(IconName::ArrowDown).size(px(14.)).text_color(tokens.text.one))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))
 		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
 		.on_click(move |_, _, cx| page.update(cx, LessonPage::jump_to_end));
 	h_flex().w_full().flex_none().justify_end().px(side).py(px(4.)).child(key).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn inverse_flash_holds_for_110_ms_settles_over_220_ms_and_skips_under_reduced_motion() {
+		assert_eq!(flash_share(0., false), 1.);
+		assert_eq!(flash_share(0.5, false), 1., "holds full inverse through 110 ms");
+		let mid = flash_share(0.75, false);
+		assert!(mid > 0. && mid < 1., "settles smoothly during second half: {mid}");
+		assert_eq!(flash_share(1., false), 0., "settled by 220 ms");
+		assert_eq!(flash_share(0.2, true), 0., "reduced motion skips inverse flash");
+	}
 }

@@ -12,6 +12,8 @@ mod math_nodes;
 mod repair;
 mod spans;
 mod teacher_text;
+#[cfg(all(test, target_os = "macos"))]
+mod teacher_text_tests;
 mod tex_scan;
 
 pub(crate) use diagram::enlarged_dialog;

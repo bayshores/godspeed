@@ -1,6 +1,7 @@
 //! Your turn's content: what waits (a question with its answer control, or "Your turn" with the
-//! "Try asking" lines), the stuck keys, the key that moves the lesson on, any turn failure line
-//! with "Try again", and the writing well with the keys the state table gives it.
+//! "Try asking" lines), the stuck keys, the key that moves the lesson on (with 9-step `print_reveal`
+//! on the lesson-complete line), any turn failure line with "Try again", and the framed
+//! `.lh-answer-box` writing row with its `110ms` frame transition and checkerboard focus shadow.
 
 use std::time::Duration;
 
@@ -10,18 +11,21 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
+pub(crate) use super::answer_box::well;
 use super::choices::choices;
 use super::end_notes::end_notes;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pencil::print_reveal;
+use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, NextKey, Waits};
-use crate::pages::lesson_state::{BoxAction, BoxView, TRY_ASKING};
+use crate::pages::lesson_state::{BoxView, TRY_ASKING};
 use crate::reading::math_line;
 use crate::records::lesson_sheets::EndNotesData;
 use crate::writing::{TypedMath, WritingBox};
@@ -78,7 +82,10 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 		Waits::Asking(asking) => asking_parts(parts, asking, fold_beside, window, cx),
 		Waits::Nothing(next) => {
 			let notes = parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx));
-			let next_el = next.as_ref().filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
+			let next_el = next
+				.as_ref()
+				.filter(|_| !parts.busy)
+				.map(|next| next_row(parts.page, next, parts.changed, window, cx));
 			let ideas = (!parts.busy && !matches!(next, Some(NextKey::Start))).then(|| try_asking(parts.page, cx));
 			notes.into_iter().chain(next_el).chain(ideas).collect()
 		}
@@ -89,22 +96,20 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 	v_flex().w_full().gap(px(16.)).pt(cx.look().moves.lesson.rise * (1. - risen)).opacity(shown).children(head).children(body).into_any_element()
 }
 
-/// The failed-turn error line with its "Try again" key.
+/// The failed-turn error line with its "Try again" key on a notched `.lh-well`.
 fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let retry = keys::main("lesson", "retry", "Try again", cx).h(tokens.size.small_key).on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
+	let retry = keys::main("lesson", "retry", "Try again", cx).small().on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
 	h_flex()
 		.id(reg("lesson:error"))
+		.relative()
 		.w_full()
 		.px(px(14.))
 		.py(px(10.))
 		.gap(px(12.))
 		.items_center()
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page_well)
-		.border_1()
-		.border_color(tokens.surface.border)
+		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
 		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Ui, tokens.status.wrong).named("lesson", "error").wraps()))
 		.child(retry)
 		.test_support()
@@ -112,7 +117,7 @@ fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyEl
 }
 
 /// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
-/// DotGothic16 tag under it, its choices or drawn answer, and the `"Stuck?"` row.
+/// notched tag under it, its choices or drawn answer, and the `"Stuck?"` row.
 fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let short = asking.question.question.len() <= 140;
@@ -137,10 +142,10 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.test_support();
 	let kind_tag = asking.question.tag().map(|tag| {
 		div()
+			.relative()
 			.px(px(8.))
 			.py(px(2.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.highlight)
+			.child(pixel::notched_backdrop(tokens.surface.highlight, None))
 			.child(Words::new(tag, Role::Count, tokens.text.one).named("lesson", "question-kind"))
 	});
 	let question = v_flex()
@@ -159,8 +164,8 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 	[question].into_iter().chain(control).chain(stuck).collect()
 }
 
-/// A typed answer as it was sent, drawn, with the verdict beside it once given and, for a wrong
-/// one, the right answer drawn under it.
+/// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given
+/// and, for a wrong one, the right answer drawn under it.
 fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&TypedMath>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let given = match answer {
@@ -178,16 +183,14 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 	let right = verdict
 		.filter(|verdict| *verdict != Verdict::Right)
 		.and(typed_right)
-		.map(|right| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(right, tokens.text.one)));
+		.map(|right| h_flex().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(tokens.status.right)).child(drawn(right, tokens.text.one)));
 	v_flex()
 		.id(reg("lesson:typed-answer"))
+		.relative()
 		.w_full()
 		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.sheet)
-		.border_1()
-		.border_color(tokens.surface.border)
+		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
 		.child(h_flex().gap(px(12.)).child(given).children(word))
 		.children(right)
 		.test_support()
@@ -198,13 +201,13 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let label = Words::new("Stuck?", Role::Ui, tokens.text.two).named("lesson", "stuck-label");
-	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).h(tokens.size.small_key);
+	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).small();
 	let dont_know = key("dont-know", DONT_KNOW);
 	let hint = (HINT_LINE, key("hint", HINT_LINE));
 	let simpler = (SIMPLER_LINE, key("simpler", SIMPLER_LINE));
 	let keys_row = h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.));
 	let keys_row = if off {
-		keys_row.child(dont_know).child(hint.1).child(simpler.1)
+		keys_row.opacity(0.5).child(dont_know).child(hint.1).child(simpler.1)
 	} else {
 		let said = |line: &'static str| {
 			let page = page.clone();
@@ -216,22 +219,24 @@ fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 			.child(hint.1.on_click(said(hint.0)))
 			.child(simpler.1.on_click(said(simpler.0)))
 	};
-	h_flex()
-		.w_full()
-		.items_baseline()
-		.gap(px(10.))
-		.opacity(if off { 0.5 } else { 1. })
-		.child(label)
-		.child(keys_row)
-		.into_any_element()
+	h_flex().w_full().items_baseline().gap(px(10.)).child(label).child(keys_row).into_any_element()
 }
 
 /// The key that moves the lesson on, at the right, with the line of what comes next before it.
-fn next_row(page: &Entity<LessonPage>, words: &str, line: Option<String>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+/// When the lesson finishes (`DoneForToday`), the completion line prints in 9 steps (`print_reveal`).
+fn next_row(page: &Entity<LessonPage>, next: &NextKey, changed: Option<crate::motion::moment::Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let text_one = cx.look().tokens.text.one;
 	let page = page.clone();
-	let key = keys::main("lesson", "next", words.to_owned(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
-	let line = line.map(|line| div().flex_1().min_w_0().child(Words::new(line, Role::Section, tokens.text.one).named("lesson", "next-line").wraps()));
+	let key = keys::main("lesson", "next", next.words().to_owned(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
+	let line = next.line().map(|line| {
+		let words = Words::new(line, Role::Section, text_one).named("lesson", "next-line").wraps().into_any_element();
+		let shown = if matches!(next, NextKey::DoneForToday) {
+			print_reveal("lesson:complete-line", changed, 0, words, window, cx)
+		} else {
+			words
+		};
+		div().flex_1().min_w_0().child(shown)
+	});
 	h_flex().w_full().items_center().gap(px(12.)).justify_end().children(line).child(key).into_any_element()
 }
 
@@ -242,10 +247,8 @@ fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let keys = TRY_ASKING.iter().zip(icons).enumerate().map(|(at, (line, icon))| {
 		let page = page.clone();
 		let thing = format!("try-{at}");
-		Key::new(ctl("lesson", &thing), KeyKind::Flat)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.gap(px(6.))
+		Key::new(ctl("lesson", &thing), KeyKind::Quiet)
+			.small()
 			.child(Icon::new(icon).size(px(14.)).flex_none().text_color(tokens.text.two))
 			.child(Words::new(*line, Role::Key, tokens.text.two).named("lesson", &thing))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.say(SharedString::from(*line), cx)))
@@ -256,42 +259,5 @@ fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 		.gap(px(10.))
 		.child(Words::new("Try asking", Role::Ui, tokens.text.two).named("lesson", "try-asking"))
 		.child(h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.)).children(keys))
-		.into_any_element()
-}
-
-/// The pinned `.lh-well` writing row: framed answer box (`2px` edge) and action keys.
-pub(crate) fn well(parts: &TurnParts, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let stop = parts.busy.then(|| {
-		let page = parts.page.clone();
-		keys::plain("lesson", "stop", "Stop", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::stop))
-	});
-	let box_keys = parts.view.keys.iter().map(|key| {
-		let thing = match key.action {
-			BoxAction::Submit => "submit",
-			BoxAction::Send if parts.busy => "send",
-			BoxAction::Send => "ask",
-		};
-		let made = if key.bright && !parts.allow { keys::main("lesson", thing, key.label.clone(), cx) } else { keys::plain("lesson", thing, key.label.clone(), cx) };
-		if key.off {
-			return div().opacity(0.5).child(made).into_any_element();
-		}
-		let (page, action) = (parts.page.clone(), key.action);
-		made.on_click(move |_, _, cx| page.update(cx, |page, cx| page.press(action, cx))).into_any_element()
-	});
-	let row = h_flex().w_full().gap(px(8.)).children(stop).child(div().flex_1()).children(box_keys);
-	v_flex()
-		.id(reg("lesson:well"))
-		.w_full()
-		.flex_none()
-		.p(px(12.))
-		.gap(px(10.))
-		.rounded(tokens.radius.field)
-		.bg(tokens.surface.page_well)
-		.border_2()
-		.border_color(tokens.surface.edge)
-		.child(div().id(ctl("lesson", "box")).w_full().child(parts.writing.clone()).test_support())
-		.child(row)
-		.test_support()
 		.into_any_element()
 }
