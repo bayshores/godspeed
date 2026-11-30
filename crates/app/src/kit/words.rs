@@ -47,12 +47,12 @@ impl Role {
 		}
 	}
 
-	fn face(self, tokens: &Tokens) -> &'static str {
+	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Display => tokens.fonts.display,
-			Role::Note | Role::Reading => tokens.fonts.reading,
-			Role::Code => tokens.fonts.mono,
-			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title | Role::Question | Role::Talk => tokens.fonts.ui,
+			Role::Mark { .. } | Role::Display => SharedString::from(tokens.fonts.display),
+			Role::Note | Role::Reading => tokens.fonts.reading.clone(),
+			Role::Code => SharedString::from(tokens.fonts.mono),
+			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title | Role::Question | Role::Talk => SharedString::from(tokens.fonts.ui),
 		}
 	}
 }

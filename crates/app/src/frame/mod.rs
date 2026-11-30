@@ -4,6 +4,7 @@
 //! head, `activity` keeps what Activity lists, and `keys` answers the keys of the app's one list.
 
 mod activity;
+mod appearance;
 mod corner;
 mod follow;
 mod keys;
@@ -31,15 +32,11 @@ use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
-use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, drawer_confirm_dialog};
+use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
-use crate::kit::files_tab::cards::files_confirm_dialog;
-use crate::kit::graph::graph_dialog;
-use crate::kit::lesson::more::lesson_dialog;
-use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
+use crate::kit::whats_new::WhatsNewModal;
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
@@ -59,12 +56,14 @@ use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
+use crate::pages::settings::SettingsPage;
 use crate::pages::space_dialog::SpaceDialogState;
 use crate::pages::study::StudyPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
 use crate::records::lesson_start::LessonStartState;
+use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::records::spaces::Space;
 use crate::sound::Audio;
 #[cfg(all(test, target_os = "macos"))]
@@ -116,6 +115,10 @@ pub(crate) struct Frame {
 	/// The Add space / Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
+	/// The "What's new" release notes dialog, while open or leaving.
+	whats_new: Option<WhatsNewModal>,
+	/// Active appearance choices combined with `view_state.text_size` to derive Quiet's live look.
+	appearance: AppearanceSettingsRecord,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
 	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
@@ -146,11 +149,13 @@ pub(crate) struct Frame {
 	deadline_detail: Entity<DeadlineDetailPage>,
 	cheat_sheet: Entity<CheatSheetPage>,
 	graph: Entity<GraphPage>,
+	settings: Entity<SettingsPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
 	_pages: Vec<Subscription>,
 	_clock: Task<()>,
+	_boot: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
@@ -193,7 +198,8 @@ impl Frame {
 		frame.startup_due = live_audio;
 		frame._settled = settled;
 		frame._space_checked = space_checked;
-		frame._activity_events = frame.watch_activity_events(app, cx);
+		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
+		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
 	}
@@ -238,7 +244,8 @@ impl Frame {
 		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
 		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
-		let graph = cx.new(|cx| GraphPage::new(this, app.clone(), window, cx));
+		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
+		let settings = cx.new(|cx| SettingsPage::new(this, app.clone(), window, cx));
 		let mut history = History::new();
 		history.push(Place::Home);
 		let mut frame = Frame {
@@ -264,6 +271,8 @@ impl Frame {
 			ask: None,
 			space_dialog: None,
 			_space_dialog_sub: None,
+			whats_new: None,
+			appearance: AppearanceSettingsRecord::default(),
 			notices: NoticeStack::default(),
 			corner: CornerState::default(),
 			activity_live: ActivityLive::default(),
@@ -285,10 +294,12 @@ impl Frame {
 			deadline_detail,
 			cheat_sheet,
 			graph,
+			settings,
 			bar,
 			_feed,
 			_pages: Vec::new(),
 			_clock: Task::ready(()),
+			_boot: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
 			_activity_events: Task::ready(()),
@@ -306,6 +317,9 @@ impl Frame {
 		};
 		frame._pages = frame.observe_pages(cx);
 		frame._bounds = frame.watch_window_state(window, cx);
+		if (frame.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
+			frame.apply_appearance(AppearanceSettingsRecord::default(), cx);
+		}
 		frame.tick(cx);
 		frame
 	}
@@ -324,6 +338,7 @@ impl Frame {
 			cx.observe(&self.deadline_detail, |frame, _, cx| { frame.changes.deadline_detail += 1; cx.notify(); }),
 			cx.observe(&self.cheat_sheet, |frame, _, cx| { frame.changes.cheat_sheet += 1; cx.notify(); }),
 			cx.observe(&self.graph, |frame, _, cx| { frame.changes.graph += 1; cx.notify(); }),
+			cx.observe(&self.settings, |frame, _, cx| { frame.changes.settings += 1; cx.notify(); }),
 		]
 	}
 
@@ -441,6 +456,11 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn deadline_detail(&self) -> &Entity<DeadlineDetailPage> {
 		&self.deadline_detail
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn settings(&self) -> &Entity<SettingsPage> {
+		&self.settings
 	}
 
 	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
@@ -580,22 +600,7 @@ impl Render for Frame {
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
-		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
-		let files_modal = files_confirm_dialog(&self.files, window, cx);
-		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
-		let space_modal = self.space_dialog_drawn(&teacher, window, cx);
-		let mock_modal = mock_end_dialog(&self.mock, &teacher, window, cx);
-		let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
-		let deadlines_modal = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
-		if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
-			self.deadlines.update(cx, |p, _| p.dialog = None);
-		}
-		let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
-		let deadline_detail_modal = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
-		if dl_detail_dialog.is_none() && self.deadline_detail.read(cx).dialog.is_some() {
-			self.deadline_detail.update(cx, |p, _| p.dialog = None);
-		}
-		let graph_modal = graph_dialog(&self.graph, window, cx);
+		let page_modals = self.page_modals_drawn(&frame, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.teacher_doing(cx);
@@ -639,13 +644,6 @@ impl Render for Frame {
 			.children(shortcuts)
 			.children(search)
 			.children(ask)
-			.children(space_modal)
-			.children(lesson_modal)
-			.children(files_modal)
-			.children(drawer_modal)
-			.children(mock_modal)
-			.children(deadlines_modal)
-			.children(deadline_detail_modal)
-			.children(graph_modal)
+			.children(page_modals)
 	}
 }

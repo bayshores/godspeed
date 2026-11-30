@@ -6,16 +6,20 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use gpui_kit::component::input::{InputEvent, Paste, TextareaState};
+use gpui_kit::component::input::{Escape, IndentInline, InputEvent, Paste, TextareaState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EventEmitter, SharedString, Subscription, Task, Window, px};
+use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, px};
 
 use super::attachments::{AttachmentTray, DraftAttachment, draw_tray};
+use super::calc_engine::calculate_versioned;
+use super::calc_parse::{answer_edit, find_calculation};
 use super::lay_out_typed;
-use super::row::{draw_input_row, draw_math_band};
+use super::row::{CalcPreview, draw_calc_preview, draw_input_row, draw_math_band};
 use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -23,6 +27,8 @@ use crate::math::Laid;
 
 /// How long typing must pause before the drawing is redone, so it is not redone for every key.
 const REDRAW_AFTER: Duration = Duration::from_millis(60);
+/// How long typing must pause before working out an inline `=` calculation.
+const CALC_AFTER: Duration = Duration::from_millis(120);
 
 /// What the box tells the lesson.
 pub(crate) enum BoxEvent {
@@ -47,6 +53,9 @@ pub(crate) struct WritingBox {
 	pending_text: Option<String>,
 	placeholder_due: bool,
 	tray: AttachmentTray,
+	calc_preview: Option<CalcPreview>,
+	calc_version: Arc<AtomicU64>,
+	calc_task: Task<()>,
 	redraw: Task<()>,
 	picker: Task<()>,
 	loading: bool,
@@ -61,10 +70,14 @@ impl WritingBox {
 		let _typing = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
 			InputEvent::Change if !this.loading => {
 				this.redraw_soon(cx);
+				this.calculate_soon(cx);
 				cx.emit(BoxEvent::Changed);
 			}
 			InputEvent::PressEnter { shift: false, .. } => cx.emit(BoxEvent::Enter),
-			InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
+			InputEvent::Blur => {
+				this.dismiss_calc(cx);
+			}
+			InputEvent::Change | InputEvent::PressEnter { .. } | InputEvent::Focus => {}
 		});
 		Self {
 			input,
@@ -76,6 +89,9 @@ impl WritingBox {
 			pending_text: None,
 			placeholder_due: false,
 			tray: AttachmentTray::default(),
+			calc_preview: None,
+			calc_version: Arc::new(AtomicU64::new(0)),
+			calc_task: Task::ready(()),
 			redraw: Task::ready(()),
 			picker: Task::ready(()),
 			loading: false,
@@ -108,11 +124,17 @@ impl WritingBox {
 		&self.tray
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn has_calc_preview(&self) -> bool {
+		self.calc_preview.is_some()
+	}
+
 	/// Restores saved composer text without firing a synthetic change event.
 	pub(crate) fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
 		self.pending_text = Some(text);
 		self.drawn = None;
 		self.undrawable = false;
+		self.clear_calc_state();
 		cx.notify();
 	}
 
@@ -121,6 +143,7 @@ impl WritingBox {
 		self.pending_text = Some(String::new());
 		self.drawn = None;
 		self.undrawable = false;
+		self.clear_calc_state();
 		self.tray.clear();
 		cx.notify();
 	}
@@ -170,6 +193,97 @@ impl WritingBox {
 		});
 	}
 
+	fn clear_calc_state(&mut self) {
+		self.calc_preview = None;
+		self.calc_version.fetch_add(1, Ordering::AcqRel);
+		self.calc_task = Task::ready(());
+	}
+
+	fn dismiss_calc(&mut self, cx: &mut Context<Self>) {
+		let had = self.calc_preview.is_some();
+		self.clear_calc_state();
+		if had {
+			cx.notify();
+		}
+	}
+
+	fn calculate_soon(&mut self, cx: &mut Context<Self>) {
+		let had = self.calc_preview.take().is_some();
+		let version = self.calc_version.fetch_add(1, Ordering::AcqRel) + 1;
+		let latest = Arc::clone(&self.calc_version);
+		if had {
+			cx.notify();
+		}
+		self.calc_task = cx.spawn(async move |this, cx| {
+			cx.background_executor().timer(CALC_AFTER).await;
+			let snapshot = this
+				.update(cx, |this, cx| {
+					if this.calc_version.load(Ordering::Acquire) != version {
+						return None;
+					}
+					let input = this.input.read(cx);
+					let sel = input.selected_range();
+					if !sel.is_empty() {
+						return None;
+					}
+					let text = input.value().to_string();
+					let calc = find_calculation(&text, sel.end)?;
+					Some((text, sel, calc))
+				})
+				.ok()
+				.flatten();
+			let Some((text, sel, calc)) = snapshot else { return };
+			let calc_bg = calc.clone();
+			let latest_bg = Arc::clone(&latest);
+			let answer = cx.background_executor().spawn(async move { calculate_versioned(&calc_bg, version, latest_bg) }).await;
+			let Some(answer) = answer else { return };
+			let _ = this.update(cx, |this, cx| {
+				if this.calc_version.load(Ordering::Acquire) != version {
+					return;
+				}
+				let input = this.input.read(cx);
+				if input.value().as_ref() != text || input.selected_range() != sel {
+					return;
+				}
+				this.calc_preview = Some(CalcPreview::new(calc, answer, sel.end));
+				cx.notify();
+			});
+		});
+	}
+
+	fn keep_calc_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(preview) = self.calc_preview.take() else { return };
+		self.calc_version.fetch_add(1, Ordering::AcqRel);
+		self.calc_task = Task::ready(());
+		let text = self.input.read(cx).value().to_string();
+		let edit = answer_edit(&text, &preview.calc, &preview.answer);
+		if edit.from > text.len() || !text.is_char_boundary(edit.from) {
+			cx.notify();
+			return;
+		}
+		let replace_end = if preview.calc.in_piece && text.as_bytes().get(edit.from) == Some(&b'$') {
+			edit.from + 1
+		} else {
+			edit.from
+		};
+		let replacement = if replace_end > edit.from {
+			format!("{}$", edit.insert)
+		} else {
+			edit.insert
+		};
+		let utf16_from = text[..edit.from].encode_utf16().count();
+		let utf16_to = text[..replace_end].encode_utf16().count();
+		self.loading = true;
+		self.input.update(cx, |input, cx| {
+			input.replace_text_in_range(Some(utf16_from..utf16_to), &replacement, window, cx);
+			input.focus(window, cx);
+		});
+		self.loading = false;
+		self.redraw_soon(cx);
+		cx.emit(BoxEvent::Changed);
+		cx.notify();
+	}
+
 	pub(crate) fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
 		if paths.is_empty() {
 			return;
@@ -195,6 +309,22 @@ impl WritingBox {
 		self.tray.remove(id);
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
+	}
+
+	/// Tab keeps the shown calculator answer; when none is shown, Tab passes through to focus traversal.
+	fn keep_on_tab(&mut self, _: &IndentInline, window: &mut Window, cx: &mut Context<Self>) {
+		if self.calc_preview.is_some() {
+			cx.stop_propagation();
+			self.keep_calc_answer(window, cx);
+		}
+	}
+
+	/// Esc dismisses the shown calculator answer; when none is shown, Esc passes through normally.
+	fn dismiss_on_escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+		if self.calc_preview.is_some() {
+			cx.stop_propagation();
+			self.dismiss_calc(cx);
+		}
 	}
 
 	/// Files or images on the clipboard are attached. Text goes on to the input as usual.
@@ -234,6 +364,12 @@ impl Render for WritingBox {
 			let placeholder = self.placeholder.clone();
 			self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
 		}
+		if let Some(preview) = &self.calc_preview {
+			let sel = self.input.read(cx).selected_range();
+			if !sel.is_empty() || sel.end != preview.caret {
+				self.calc_preview = None;
+			}
+		}
 
 		let this_remove = cx.weak_entity();
 		let tray = draw_tray(
@@ -254,6 +390,14 @@ impl Render for WritingBox {
 			cx,
 		);
 		let band = draw_math_band(self.drawn.clone(), self.math, self.undrawable, cx);
+		let this_keep = cx.weak_entity();
+		let calc_chip = draw_calc_preview(
+			self.calc_preview.as_ref(),
+			move |window, cx| {
+				let _ = this_keep.update(cx, |box_, cx| box_.keep_calc_answer(window, cx));
+			},
+			cx,
+		);
 		let tokens = &cx.look().tokens;
 		let cannot = (self.math && self.undrawable).then(|| Words::new("Can't draw this yet.", Role::Ui, tokens.text.three).named("lesson", "cannot-draw"));
 
@@ -261,9 +405,12 @@ impl Render for WritingBox {
 			.w_full()
 			.gap(px(10.))
 			.capture_action(cx.listener(Self::paste_files))
+			.capture_action(cx.listener(Self::keep_on_tab))
+			.capture_action(cx.listener(Self::dismiss_on_escape))
 			.children(tray)
 			.children(band)
 			.child(input_row)
+			.children(calc_chip)
 			.children(cannot);
 
 		let this_drop = cx.weak_entity();
@@ -286,7 +433,7 @@ impl Render for WritingBox {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
 	use gpui_kit::test::TestWindowExt as _;
-	use gpui_kit::{AnyWindowHandle, ClipboardItem, EntityInputHandler as _, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, size};
+	use gpui_kit::{AnyWindowHandle, ClipboardItem, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, size};
 	use gs_base::ids;
 
 	use super::*;

@@ -271,6 +271,17 @@ impl ViewStateStore {
 		self.save();
 	}
 
+	/// Updates the snapped text size and writes the file immediately.
+	pub(crate) fn set_text_size(&mut self, size: f32) {
+		let snapped = snap_text_size(size);
+		if (self.state.text_size - snapped).abs() < 0.001 {
+			return;
+		}
+		self.state.text_size = snapped;
+		self.dirty = true;
+		self.save();
+	}
+
 	/// Updates one fold key and writes the file immediately.
 	pub(crate) fn set_fold(&mut self, key: String, open: bool) {
 		if self.state.folds.get(&key) == Some(&open) {

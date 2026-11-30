@@ -13,7 +13,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{DeadlineHead, Head, Room};
-use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel};
+use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel, SettingsModel};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
@@ -131,6 +131,13 @@ impl Frame {
 				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
 				container_query(move |size, window, cx| quiet::cheat_sheet(&model, Room::of(size), window, cx)).into_any_element()
 			}
+			Place::Settings => {
+				let text_size = self.view_state.state().text_size;
+				let size_key = (text_size * 100.0).round() as i32;
+				let (frame_ref, page_ref) = (frame.clone(), self.settings.clone());
+				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size });
+				container_query(move |size, window, cx| quiet::settings(&model, Room::of(size), window, cx)).into_any_element()
+			}
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),
 		}
@@ -235,6 +242,7 @@ pub(super) struct Changes {
 	pub(super) deadline_detail: u64,
 	pub(super) cheat_sheet: u64,
 	pub(super) graph: u64,
+	pub(super) settings: u64,
 }
 
 type HomeKey = (u64, u64, i64, Option<SharedString>, (u64, u64));
@@ -260,6 +268,7 @@ pub(super) struct Models {
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 	graph: Kept<GraphKey, GraphModel>,
+	settings: Kept<(u64, i32), SettingsModel>,
 }
 
 impl Models {

@@ -28,7 +28,7 @@ pub(crate) fn tokens() -> Tokens {
 		text: TextTiers { one: hex(0xededed), two: hex(0xb0b0b0), three: hex(0x939393), four: hex(0x606060), on_main: hex(0x050505), main_mark: hex(0x6b6b6b) },
 		status: Status { right: hex(0x76cf8a), wrong: hex(0xec7b74), soon: hex(0xf2b966), ramp: [hex(0xec7b74), hex(0xee9a6c), hex(0xf2b966), hex(0xb9c97a), hex(0x76cf8a)], right_wash: hex(0x17321e), wrong_wash: hex(0x3e1e1c) },
 		spaces: space_fills([0x7db1dd, 0xcd97c0, 0x84ba8f, 0xdb968e, 0xbeaa6b, 0x64bcbb, 0xa6b274, 0xd59d77]),
-		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans", mono: "Monaspace Neon" },
+		fonts: Fonts { ui: "Mona Sans", display: "Mona Sans Display", reading: "Mona Sans".into(), mono: "Monaspace Neon" },
 		type_: TypeScale {
 			ui: TypeRole { size: px(14.), line: px(20.), weight: FontWeight::NORMAL },
 			body: TypeRole { size: px(15.), line: px(22.), weight: FontWeight::NORMAL },

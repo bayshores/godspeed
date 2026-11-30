@@ -9,7 +9,7 @@ use crate::sound::{Sound, SoundSettings};
 
 impl Frame {
 	/// Syncs Settings -> General's sound switches into the audio controller.
-	pub(super) fn sync_sound_settings(&mut self, settings: SoundSettings) {
+	pub(crate) fn sync_sound_settings(&mut self, settings: SoundSettings) {
 		self.audio.sync_settings(settings);
 	}
 
