@@ -20,6 +20,8 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
 
+pub(crate) use super::lesson_approvals::ApprovalItem;
+use super::lesson_approvals::parse_approval;
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
 use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
 use crate::derive::lesson::Verdict;
@@ -49,10 +51,10 @@ pub(crate) struct ChoiceOption {
 /// The form a question takes in Your turn.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum QuestionKind {
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
+	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
 	Choice { choices: Vec<ChoiceOption>, right: Vec<usize> },
 	MultiChoice(Box<ChoiceSpec>),
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
+	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
 	Typed { correct_answer: Option<SharedString>, kind_name: &'static str },
 	Written(Box<WrittenSpec>),
 	Code(Box<CodeSpec>),
@@ -128,6 +130,8 @@ pub(crate) struct LessonRecord {
 	pub(crate) items: Vec<RecordItem>,
 	pub(crate) pending: Option<PendingQuestion>,
 	pub(crate) stop: Option<LessonStop>,
+	/// True when no user or assistant message has landed yet (only hidden context markers, if any).
+	pub(crate) unstarted: bool,
 	pub(crate) has_teacher_words: bool,
 	pub(crate) open_problem: bool,
 	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).
@@ -140,14 +144,6 @@ pub(crate) struct WorkStep {
 	pub(crate) id: SharedString,
 	pub(crate) text: SharedString,
 	pub(crate) reads: bool,
-}
-
-/// A tool approval waiting for the learner's Allow or Deny press.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ApprovalItem {
-	pub(crate) id: SharedString,
-	pub(crate) text: SharedString,
-	pub(crate) subject: SharedString,
 }
 
 /// Live turn work read from `gs_services::turns::turn_work::lesson_work`.
@@ -223,15 +219,7 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 		.map(|step| WorkStep { id: SharedString::from(step["id"].str_or_empty().to_owned()), text: SharedString::from(step["text"].str_or_empty().to_owned()), reads: step["reads"].truthy() })
 		.filter(|step| !step.text.is_empty())
 		.collect();
-	let approvals = raw["approvals"]
-		.items()
-		.iter()
-		.filter_map(|item| {
-			let id = item["id"].as_str().filter(|id| !id.is_empty())?;
-			let subject = item["subject"]["text"].as_str().or_else(|| item["subject"].as_str()).unwrap_or("");
-			Some(ApprovalItem { id: SharedString::from(id.to_owned()), text: SharedString::from(item["text"].str_or_empty().to_owned()), subject: SharedString::from(subject.to_owned()) })
-		})
-		.collect();
+	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
 	LiveWork { live, cause, steps, approvals }
 }
 
@@ -265,11 +253,12 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let plan = project_plan(tree, messages, finished_node);
 	let stop = stop_json.as_ref().and_then(parse_stop);
 	let failed = failed_output_call_ids(messages);
+	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m));
 	let (items, has_teacher_words) = project_items(messages, &failed);
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, kind, plan, items, pending, stop, has_teacher_words, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {
@@ -546,7 +535,12 @@ mod tests {
 		assert_eq!(work.approvals.len(), 1);
 		assert_eq!(work.approvals[0].id.as_ref(), "appr_1");
 		assert_eq!(work.approvals[0].text.as_ref(), "Run a command?");
-		assert_eq!(work.approvals[0].subject.as_ref(), "ls notes");
+		assert_eq!(
+			work.approvals[0].kind,
+			crate::records::lesson_approvals::ApprovalKind::Permission {
+				subject: Some(crate::records::lesson_approvals::ApprovalSubject { kind: crate::records::lesson_approvals::ApprovalSubjectKind::Command, text: SharedString::from("ls notes") }),
+			}
+		);
 	}
 
 	#[test]

@@ -90,13 +90,7 @@ pub(crate) enum SubjectKind {
 	Other,
 }
 
-/// One checkable step inside an interactive Plan Card (`propose_plan`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PlanApprovalItem {
-	pub(crate) id: SharedString,
-	pub(crate) label: SharedString,
-	pub(crate) detail: Option<SharedString>,
-}
+pub(crate) use super::lesson_approvals::PlanApprovalItem;
 
 /// A permission or interactive plan card waiting on the Ask desk.
 #[derive(Clone, Debug, PartialEq, Eq)]

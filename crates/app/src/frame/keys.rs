@@ -142,6 +142,10 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
 			return;
 		}
+		if self.in_lesson() && self.lesson.read(cx).is_steering_approval() {
+			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
+			return;
+		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;

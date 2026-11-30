@@ -16,14 +16,14 @@ const MIN_FILE_TOKENS: u64 = 1_000;
 const BASE_CHECK_TOKENS: u64 = 2_500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WeightTier {
+pub enum WeightTier {
 	Light,
 	Medium,
 	Heavy,
 }
 
 impl WeightTier {
-	pub(crate) fn parse(text: &str) -> Option<WeightTier> {
+	pub fn parse(text: &str) -> Option<WeightTier> {
 		match text {
 			"light" => Some(WeightTier::Light),
 			"medium" => Some(WeightTier::Medium),

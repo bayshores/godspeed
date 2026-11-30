@@ -6,9 +6,11 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::ChatKind;
+use gs_core::spaces::work_weight::WeightTier;
 
 use crate::derive::lesson::Verdict;
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, ChoiceOption, FigureData, LessonPlan, LessonRecord, PendingQuestion, PlanStep, QuestionKind, RecordItem};
+use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
 
 pub(super) const SPACE: &str = "spc_prob";
 pub(super) const CHAT_ID: &str = "chat_bayes";
@@ -65,8 +67,31 @@ pub(super) fn typed_question() -> PendingQuestion {
 pub(super) fn approval_item() -> ApprovalItem {
 	ApprovalItem {
 		id: SharedString::from("appr_search"),
-		text: SharedString::from("Run a web search to check the medical screening example?"),
-		subject: SharedString::from("bayes medical test screening false positive rate"),
+		text: SharedString::from("Quigley wants to search the web for this."),
+		kind: ApprovalKind::Permission {
+			subject: Some(ApprovalSubject {
+				kind: ApprovalSubjectKind::Search,
+				text: SharedString::from("bayes medical test screening false positive rate"),
+			}),
+		},
+	}
+}
+
+pub(super) fn plan_approval_item() -> ApprovalItem {
+	ApprovalItem {
+		id: SharedString::from("plan_update"),
+		text: SharedString::from("Update Probability notes"),
+		kind: ApprovalKind::Plan {
+			title: SharedString::from("Update Probability notes"),
+			summary: Some(SharedString::from("Review Week 6 slides and sync the upcoming homework deadlines.")),
+			weight_tier: WeightTier::Medium,
+			weight_label: Some(SharedString::from("2 files, ~8k tokens")),
+			items: vec![
+				PlanApprovalItem { id: SharedString::from("hw7"), label: SharedString::from("Add Homework 7"), detail: Some(SharedString::from("Due Friday at 5:00 PM")) },
+				PlanApprovalItem { id: SharedString::from("slides"), label: SharedString::from("Read Week 6 slides.pdf"), detail: Some(SharedString::from("Extract Bayes' rule examples")) },
+				PlanApprovalItem { id: SharedString::from("notes"), label: SharedString::from("Refresh study sheet"), detail: None },
+			],
+		},
 	}
 }
 
@@ -80,6 +105,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 		items: vec![RecordItem::Teacher(SharedString::from(STEP_ONE)), RecordItem::Teacher(SharedString::from(STEP_TWO)), RecordItem::Figure(figure_data())],
 		pending: Some(choice_question()),
 		stop: None,
+		unstarted: false,
 		has_teacher_words: true,
 		open_problem: false,
 		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
@@ -112,8 +138,13 @@ pub(super) fn empty_record() -> LessonRecord {
 		items: Vec::new(),
 		pending: None,
 		stop: None,
+		unstarted: false,
 		has_teacher_words: false,
 		open_problem: false,
 		sheet_labels: HashMap::new(),
 	}
+}
+
+pub(super) fn unstarted_record() -> LessonRecord {
+	LessonRecord { unstarted: true, ..empty_record() }
 }

@@ -480,10 +480,6 @@ impl LessonPage {
 		self.send_stop(cx);
 	}
 
-	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
-		self.send_approval(approval_id, allow, cx);
-	}
-
 	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
 		if self.busy() || self.sending {
 			return;
@@ -500,6 +496,7 @@ impl LessonPage {
 					});
 				}
 			}
+			NextKey::Start => self.start_initial_turn(self.title.to_string(), cx),
 			NextKey::StartAgain => self.send_retry(cx),
 			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
 		}
