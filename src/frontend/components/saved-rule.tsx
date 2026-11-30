@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { RULE_MAX_CHARS, type RuleWhere } from "@/shared/core";
+import { RULE_MAX_CHARS, isImeComposing, type RuleWhere } from "@/shared/core";
 import { jsonInit, send, serverError } from "@/frontend/lib/api";
 
 type Mode = { kind: "saved" } | { kind: "editing"; draft: string } | { kind: "removed" } | { kind: "error"; message: string };
@@ -62,7 +62,7 @@ export function RuleEditBox({ api, draft }: { api: SavedRuleApi; draft: string }
 				data-testid="saved-rule-input"
 				onChange={(e) => api.setDraft(e.target.value)}
 				onKeyDown={(e) => {
-					if (e.key === "Enter") api.save(draft);
+					if (e.key === "Enter" && !isImeComposing(e)) api.save(draft);
 					if (e.key === "Escape") {
 						e.stopPropagation();
 						api.cancel();

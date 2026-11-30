@@ -68,7 +68,7 @@
 	   24px when the page's room (the window less the strip and the teacher's docked panel) is
 	   under 900. The clamp is that step at 900, so no page needs a container to measure its room. */
 	--lh-page-w: 1460px;
-	--lh-page-side: clamp(24px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 32px);
+	--lh-page-side: clamp(24px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - var(--lh-left-dock-push, 0px) - 899px) * 999, 32px);
 	/* One spacing for every page (docs/ui-rules.md): the top bar to a page's title, the title to
 	   what is under it, the gap between cards across and down (also a tab row to the first card),
 	   a card's inset, and the room under the last card. The title steps down with the sides. */
@@ -79,7 +79,7 @@
 	--lh-page-end: 64px;
 	/* The longest line of a sentence or paragraph outside lesson text. */
 	--lh-measure: 75ch;
-	--lh-title: clamp(44px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - 899px) * 999, 64px);
+	--lh-title: clamp(44px, (100vw - var(--lh-strip) - var(--lh-dock-push, 0px) - var(--lh-left-dock-push, 0px) - 899px) * 999, 64px);
 	color-scheme: dark;
 	/* A corner is cut in pixel steps: two of --lh-step on a sheet and a pop-up, and one of 2px
 	   (--lh-notch) on what is small: a field, a chip, a row of a menu. */
@@ -1420,6 +1420,21 @@ body {
  * unlayered author CSS wins regardless of order).
  * ============================================================ */
 
+/* Inline code: two layered backgrounds cut the 2px pixel corners without clip-path, because
+   WebKit can leave a clipped display:inline box unpainted until selected. */
+[data-streamdown="inline-code"] {
+	background-image:
+		linear-gradient(var(--color-tone), var(--color-tone)),
+		linear-gradient(var(--color-tone), var(--color-tone));
+	background-size:
+		calc(100% - 4px) 100%,
+		100% calc(100% - 4px);
+	background-position: center;
+	background-repeat: no-repeat;
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
+}
+
 /* Code blocks: no header bar and no outline, on the well, which differs from what it lies on with
    every background (the sheet's color on the page, the page's on a sheet), as the code editor
    does. (md-blocks renders its own hover copy corner.) */
@@ -2014,6 +2029,23 @@ body:has(.lh-own-bar) .lh-app-bar {
 }
 .lh-dock[data-state="closed"] > .lh-hang-body {
 	animation-name: lh-side-out;
+}
+/* The left-docked file tree slides out from the window's left edge. */
+.lh-dock-left > .lh-hang-body {
+	animation-name: lh-left-side-in;
+}
+.lh-dock-left[data-state="closed"] > .lh-hang-body {
+	animation-name: lh-left-side-out;
+}
+@keyframes lh-left-side-in {
+	from {
+		clip-path: polygon(0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%);
+	}
+}
+@keyframes lh-left-side-out {
+	to {
+		clip-path: polygon(0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%, 0 100%);
+	}
 }
 /* A pop-up grows from an edge to its own cut shape. The shut shape has as many points as the open
    one (five a corner), all on that edge, so the browser can draw every step between the two. */

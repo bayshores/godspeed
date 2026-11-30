@@ -8,6 +8,8 @@ import { Travel } from "@/frontend/components/travel/travel";
 import { pagePlace } from "@/frontend/components/travel/travel-model";
 import { useSpaces } from "@/frontend/components/space-context";
 import { ActiveSpaceRecordProvider } from "@/frontend/components/files/space-record";
+import { FileTreeProvider } from "@/frontend/components/files/file-tree-context";
+import { FileTreeDrawer } from "@/frontend/components/files/file-tree-drawer";
 import { ProgressProvider } from "@/frontend/components/use-progress";
 import { ActiveSpaceSheetsProvider } from "@/frontend/components/cheat-sheet/space-sheets";
 import { TeacherProvider } from "@/frontend/components/teacher/teacher-provider";
@@ -47,36 +49,40 @@ export function AppShell({
 					<ActiveSpaceSheetsProvider>
 						{/* Around the welcome screen and the notices too: they say the teacher's name. */}
 						<TeacherProvider>
-							<Welcome initialOpen={welcome} whatsNewSince={whatsNewSince} />
-							{/* The page puts its own words into the top bar. */}
-							<BarSlotsProvider>
-								<a href="#lh-page" className="lh-btn sr-only focus:not-sr-only focus:fixed focus:top-1.5 focus:left-1.5 focus:z-(--lh-z-dialog)">
-									Skip to the page
-								</a>
-								<MagnifierProvider>
-									<AppBar />
-									{/* The strip keeps the window's right edge, the teacher's open panel pushes the page further left
-									    (teacher-panel.tsx sets the var), and Follow's slip lifts its foot (follow-slip.tsx). */}
-									<main
-										id="lh-page"
-										tabIndex={-1}
-										className="lh-dots min-h-0 min-w-0 flex-1 pr-[calc(var(--lh-dock-push,0px)+var(--lh-strip))] pb-[var(--lh-follow-push,0px)] transition-[padding] duration-(--lh-dur) ease-(--lh-ease-out)"
-									>
-										<MagnifiedPage>
-											<PageTravel>{children}</PageTravel>
-										</MagnifiedPage>
-									</main>
-								</MagnifierProvider>
-							</BarSlotsProvider>
-							<ReadNotice />
-							<SpaceNotice />
-							<RuleNotice />
-							<FilesNotice />
-							<VaultNotice />
-							{/* Outside the page, so a pinch never magnifies it. */}
-							<FollowSlip />
-							{/* Last, so the keyboard goes from it into its peek, which root.tsx draws next. */}
-							<Strip />
+							<FileTreeProvider>
+								<Welcome initialOpen={welcome} whatsNewSince={whatsNewSince} />
+								{/* The page puts its own words into the top bar. */}
+								<BarSlotsProvider>
+									<a href="#lh-page" className="lh-btn sr-only focus:not-sr-only focus:fixed focus:top-1.5 focus:left-1.5 focus:z-(--lh-z-dialog)">
+										Skip to the page
+									</a>
+									<MagnifierProvider>
+										<AppBar />
+										{/* The strip keeps the window's right edge, the teacher's open panel pushes the page further left
+										    (teacher-panel.tsx sets the var), the file tree drawer pushes it right (file-tree-drawer.tsx),
+										    and Follow's slip lifts its foot (follow-slip.tsx). */}
+										<main
+											id="lh-page"
+											tabIndex={-1}
+											className="lh-dots min-h-0 min-w-0 flex-1 pl-[var(--lh-left-dock-push,0px)] pr-[calc(var(--lh-dock-push,0px)+var(--lh-strip))] pb-[var(--lh-follow-push,0px)] transition-[padding] duration-(--lh-dur) ease-(--lh-ease-out)"
+										>
+											<MagnifiedPage>
+												<PageTravel>{children}</PageTravel>
+											</MagnifiedPage>
+										</main>
+									</MagnifierProvider>
+								</BarSlotsProvider>
+								<FileTreeDrawer />
+								<ReadNotice />
+								<SpaceNotice />
+								<RuleNotice />
+								<FilesNotice />
+								<VaultNotice />
+								{/* Outside the page, so a pinch never magnifies it. */}
+								<FollowSlip />
+								{/* Last, so the keyboard goes from it into its peek, which root.tsx draws next. */}
+								<Strip />
+							</FileTreeProvider>
 						</TeacherProvider>
 					</ActiveSpaceSheetsProvider>
 				</ProgressProvider>

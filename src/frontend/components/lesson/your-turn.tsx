@@ -332,7 +332,7 @@ export function YourTurn({
 					Shorten it by {over} characters.
 				</p>
 			)}
-			{(view.help || (turn.kind === "ask" && !busy)) && (
+			{(view.help || (turn.kind === "ask" && !busy && nextKey?.action !== "start")) && (
 				// Keys that wrap line up under the first key, not under the label.
 				<div data-testid="turn-foot" className="flex items-baseline gap-2.5">
 					<span className="mr-1 shrink-0 text-ui text-ink-2">{view.help ? "Stuck?" : "Try asking"}</span>

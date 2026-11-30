@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MathBox } from "@/frontend/components/math-box";
 import { usePresence } from "@/frontend/components/presence";
+import { MENTION_EVENT, appendMentionText, type MentionDetail } from "@/frontend/components/files/mention-bridge";
 import { cn } from "@/frontend/lib/utils";
 import { AttachButton, AttachmentTray, attachmentInputProps, type AttachmentDraft } from "./attachment-tray";
 import type { BoxAction, BoxButton, BoxView } from "./lesson-box-model";
@@ -46,6 +47,18 @@ export function LessonBox({
 	const [attachFirst] = useState(view.attach);
 	const [attachMoved, setAttachMoved] = useState(false);
 	if (!attachMoved && view.attach !== attachFirst) setAttachMoved(true);
+	// Let the File Tree drawer drop a file reference straight into whichever writing box is on screen.
+	useEffect(() => {
+		const onMention = (e: Event) => {
+			const detail = (e as CustomEvent<MentionDetail>).detail;
+			if (!detail?.text) return;
+			e.preventDefault();
+			onChange(appendMentionText(value, detail.text));
+			if (boxRef && typeof boxRef === "object" && "current" in boxRef) boxRef.current?.focus();
+		};
+		window.addEventListener(MENTION_EVENT, onMention);
+		return () => window.removeEventListener(MENTION_EVENT, onMention);
+	}, [value, onChange, boxRef]);
 	const box = (
 		<MathBox
 			ref={boxRef}

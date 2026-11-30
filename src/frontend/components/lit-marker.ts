@@ -69,13 +69,15 @@ export function useLitMarker(row: RefObject<HTMLElement | null>, selector: strin
 		const el = row.current;
 		if (!el) return;
 		const follow = () => put(false);
-		const observer = new ResizeObserver(follow);
-		observer.observe(el);
-		for (const child of el.children) observer.observe(child);
+		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(follow) : null;
+		if (observer) {
+			observer.observe(el);
+			for (const child of el.children) observer.observe(child);
+		}
 		// Scrolling does not bubble: caught on its way down to a strip inside the row.
 		el.addEventListener("scroll", follow, { capture: true, passive: true });
 		return () => {
-			observer.disconnect();
+			observer?.disconnect();
 			el.removeEventListener("scroll", follow, { capture: true });
 		};
 	}, [row, put]);

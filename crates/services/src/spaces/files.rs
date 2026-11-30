@@ -173,13 +173,26 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 	file.insert("addedAt", time::iso_now());
 	if written {
 		file.insert("written", true);
+		file.insert("approvedForFacts", true);
 	}
 	let file = Json::Obj(file);
 	let added = file.clone();
-	mutate_files(app, space_id, move |mut files| {
-		files.push(added);
-		files
-	}, &[]);
+	if mutate_files(
+		app,
+		space_id,
+		move |mut files| {
+			files.push(added);
+			files
+		},
+		&[],
+	)
+	.is_none()
+	{
+		if let Err(err) = std::fs::remove_dir_all(dir.join(&id)) {
+			eprintln!("[spaces] could not remove unsaved copy {}: {err}", dir.join(&id).display());
+		}
+		return fail(500, "save_failed", "Could not save the file list.");
+	}
 	enqueue_file(app, space_id, &id);
 	Ok(file)
 }
@@ -202,7 +215,7 @@ pub(crate) fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str,
 	{
 		return Err(super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(&abs))));
 	}
-	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
+	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("approvedForFacts", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
 	Ok(patched.unwrap_or(file))
 }
@@ -278,7 +291,7 @@ pub fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
 		return fail(404, "not_found", "No such space file");
 	}
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
+	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
 	Ok(())
 }
@@ -413,5 +426,27 @@ mod tests {
 		assert_eq!(node_basename("/a/b/c.txt"), "c.txt");
 		assert_eq!(node_basename("/a/b/"), "b");
 		assert_eq!(node_basename("/"), "");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_file_whose_list_save_fails_leaves_no_copy() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let root = scratch_dir("add-save-fails");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap().to_owned();
+		let space_dir = app.paths.spaces.join(&id);
+		let files_dir = app.stores.spaces.files_dir(&id).unwrap();
+		std::fs::create_dir_all(&files_dir).unwrap();
+		// Read-only space dir: the copy lands in writable files/, then saving space.json fails.
+		std::fs::set_permissions(&space_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+		let result = add_copied_file(&app, &id, "week1.md", b"# Week 1\n");
+		std::fs::set_permissions(&space_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let failure = result.expect_err("a failed list save must fail the add");
+		assert_eq!(failure.status, 500);
+		assert_eq!(failure.code, "save_failed");
+		assert!(std::fs::read_dir(&files_dir).unwrap().next().is_none(), "the unsaved copy is removed");
 	}
 }

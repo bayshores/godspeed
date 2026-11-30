@@ -193,7 +193,7 @@ impl Frame {
 		self._starting = bridge::read(
 			cx,
 			"files-lesson",
-			move || files_lesson(&app, sp.as_deref(), &file_ids, deadline_id.as_deref()),
+			move || files_lesson(&app, sp.as_deref(), &file_ids, deadline_id.as_deref(), None),
 			move |frame, result, cx| match result {
 				Ok(Ok(Ok((found_space, lesson)))) => {
 					let (chat_id, prompt) = deadline_chat_start(lesson);

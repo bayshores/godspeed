@@ -13,7 +13,7 @@ Paths below are relative to the selected **data** directory:
 ```text
 chats/<session-id>.json    Full session: messages, optional plan, usage metadata
 chats/<session-id>/        PDFs the learner attached to that session (messages name their path)
-agent-notes.json          Short notes agents saved about the learner (remember/forget); the learner sees them in Settings → Connection
+agent-notes.json          Short notes agents saved about the learner (remember/forget); the learner sees them in Settings → Teaching → Remembered
 agent-rules.json          Which rules an agent saved: {version: 1, rules: [{where: {area} | {spaceId}, text, at}]}. A rule whose text no longer matches was edited and counts as the learner's
 graph/nodes.jsonl          Proposition assertions; IDs can repeat
 graph/chains.jsonl         Reasoning-chain assertions; logical chains can repeat
@@ -54,7 +54,7 @@ done; an unstamped or version-1 record has neither.
 Only the last valid line counts. Members that are no longer propositions are
 ignored; propositions in no topic are "Ungrouped".
 
-`mcp-token` is the app's access secret: never read or print it. `mcp-endpoint.json`,
+`mcp-token` (legacy access secret from older installs, if present) must never be read or printed. `mcp-endpoint.json`,
 `agent-seen.json`, `agent-folder.json`, `settings.json`, `prompts/`, downloaded models, caches, and
 provider debug logs are not needed to interpret learning history. Imported-note
 paths, research URLs, and artifact references are not automatically followed by

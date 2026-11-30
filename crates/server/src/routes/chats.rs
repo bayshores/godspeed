@@ -43,7 +43,7 @@ use gs_services::turns::lesson_events::{KeepGoing, KeptDrop, drop_kept_part, kee
 use gs_services::turns::lessons::{CreateLessonInput, LessonStart, create_lesson};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 use gs_services::turns::turn_liveness::is_turn_running;
-use gs_services::turns::turn_runs::{answer_approval, attach_turn, settled_turn_frames, turn_failure};
+use gs_services::turns::turn_runs::{attach_turn, settled_turn_frames, turn_failure};
 use gs_services::turns::turn_work::lesson_work;
 
 use crate::http::paths::{param, query};
@@ -55,7 +55,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
 		.route("/api/chat", ApiRoute::new().post(chat).into_route())
 		.route("/api/chats", ApiRoute::new().get(list).post(create).into_route())
 		.route("/api/chats/{id}", ApiRoute::new().get(read).put(rename).patch(set_model).delete(remove).into_route())
-		.route("/api/chats/{id}/approvals/{approval_id}", ApiRoute::new().post(approval).into_route())
+		.route("/api/chats/{id}/approvals/{approval_id}", ApiRoute::new().post(super::approvals::chat_approval).into_route())
 		.route("/api/chats/{id}/artifact-ui", ApiRoute::new().post(artifact_ui).into_route())
 		.route("/api/chats/{id}/space", ApiRoute::new().put(move_space).into_route())
 		.route("/api/chats/{id}/dismiss", ApiRoute::new().post(dismiss).into_route())
@@ -131,31 +131,30 @@ async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unh
 	let deadline_id = body["deadlineId"].as_str();
 	// A lesson on files may go on in an earlier lesson or be its deadline's homework.
 	if let Some(ids) = body["fileIds"].as_arr() {
-		return Ok(match files_lesson(&app, space_id.as_deref(), &strings(ids), deadline_id)? {
+		return Ok(match files_lesson(&app, space_id.as_deref(), &strings(ids), deadline_id, None)? {
 			Ok((_, DeadlineLesson::New { chat_id, title })) => reply::json(200, &json!({ "id": chat_id, "title": title, "continued": false })),
 			Ok((_, DeadlineLesson::Continued { chat_id, title })) => reply::json(200, &json!({ "id": chat_id, "title": title, "continued": true })),
 			Err(refused) => error(400, &refused),
 		});
 	}
-	if body["homework"] == Json::Bool(true) {
+	let created = if body["homework"] == Json::Bool(true) {
 		let (Some(space_id), Some(deadline_id)) = (space_id.as_deref(), deadline_id) else { return Ok(error(400, "homework needs a spaceId and a deadlineId")) };
-		return Ok(match create_homework(&app, space_id, deadline_id)? {
-			Ok(created) => reply::json(200, &json!({ "id": created.chat["id"], "title": created.title })),
-			Err(not_found) => reply::coded(404, not_found.error, not_found.code),
-		});
-	}
-	let start = if let Some(deadline_id) = deadline_id {
-		LessonStart::Deadline(deadline_id.to_owned())
-	} else if let Some((mock_id, question_id)) = mock_question_of(&body["mockQuestion"]) {
-		LessonStart::MockQuestion { mock_id, question_id }
-	} else if let Some(topic_id) = body["pathTopicId"].as_str() {
-		LessonStart::PathTopic(topic_id.to_owned())
-	} else if let Some(ids) = body["topicIds"].as_arr() {
-		LessonStart::Topics(strings(ids))
+		create_homework(&app, space_id, deadline_id)?
 	} else {
-		LessonStart::typed(&app, space_id.as_deref(), title, picks_of(&body["graphContext"])).await?
+		let start = if let Some(deadline_id) = deadline_id {
+			LessonStart::Deadline(deadline_id.to_owned())
+		} else if let Some((mock_id, question_id)) = mock_question_of(&body["mockQuestion"]) {
+			LessonStart::MockQuestion { mock_id, question_id }
+		} else if let Some(topic_id) = body["pathTopicId"].as_str() {
+			LessonStart::PathTopic(topic_id.to_owned())
+		} else if let Some(ids) = body["topicIds"].as_arr() {
+			LessonStart::Topics(strings(ids))
+		} else {
+			LessonStart::typed(&app, space_id.as_deref(), title, picks_of(&body["graphContext"])).await?
+		};
+		create_lesson(&app, CreateLessonInput { space_id, start, for_deadline: None })?
 	};
-	Ok(match create_lesson(&app, CreateLessonInput { space_id, start, for_deadline: None })? {
+	Ok(match created {
 		Ok(created) => reply::json(200, &json!({ "id": created.chat["id"], "title": created.title })),
 		Err(not_found) => reply::coded(404, not_found.error, not_found.code),
 	})
@@ -412,18 +411,6 @@ async fn steer(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) 
 	};
 	if !steer_live_chat(&app, &id, new_user_steer(&input.text, &input.id)) {
 		return error(409, "no live turn to steer");
-	}
-	reply::ok()
-}
-
-/// POST /api/chats/{id}/approvals/{approvalId} `{allow}`: the learner's answer to a permission
-/// question the lesson's agent waits on. 404 when none waits by that id (Stop or the turn's end
-/// already denied it).
-async fn approval(State(app): State<Arc<App>>, Path((id, approval_id)): Path<(String, String)>, body: Body) -> Response {
-	let Some(body) = json_body(body).await else { return error(400, "Invalid JSON body") };
-	let Some(allow) = body["allow"].as_bool() else { return error(400, "allow must be true or false") };
-	if !answer_approval(&app, &id, &approval_id, allow) {
-		return error(404, "no permission question waits by that id");
 	}
 	reply::ok()
 }

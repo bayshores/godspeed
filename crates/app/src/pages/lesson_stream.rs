@@ -469,7 +469,7 @@ impl LessonPage {
 		let _task = bridge::read(
 			cx,
 			"lesson-approval",
-			move || answer_approval(&app, &chat, &id, allow),
+			move || answer_approval(&app, &chat, &id, allow, None, None),
 			|_, result, _| {
 				if let Err(why) = result {
 					eprintln!("[lesson] answer_approval failed: {why}");

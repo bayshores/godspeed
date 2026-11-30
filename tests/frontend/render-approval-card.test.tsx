@@ -6,7 +6,6 @@
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
-import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -16,11 +15,14 @@ import { ChatActionsContext } from "../../src/frontend/components/chat-actions-c
 import { NO_LESSON_WORK, readLessonWork, type LessonWork, type LhViewMessage, type WorkApproval } from "../../src/shared/core/index.ts";
 
 const dom = parseHTML("<!doctype html><html><body></body></html>");
+(dom.document as unknown as { oninput: null }).oninput = null;
 Object.assign(globalThis, {
 	window: dom.window,
 	document: dom.document,
 	Element: dom.window.Element,
 	HTMLElement: dom.window.HTMLElement,
+	HTMLInputElement: dom.window.HTMLInputElement,
+	Event: dom.window.Event,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	ResizeObserver: class {
 		observe() {}
@@ -29,6 +31,7 @@ Object.assign(globalThis, {
 	requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
+const { createRoot } = await import("react-dom/client");
 
 describe("the work's approvals", () => {
 	it("are read as the server words them, and one with no words is left out", () => {
@@ -46,9 +49,9 @@ describe("the work's approvals", () => {
 			],
 		});
 		assert.deepEqual(work.approvals, [
-			{ id: "a1", text: "Claude wants to run this command.", subject: { kind: "command", text: "ls" } },
-			{ id: "a2", text: "Claude wants to change files.", subject: null },
-			{ id: "a3", text: "Claude wants to use this tool.", subject: null },
+			{ id: "a1", kind: "permission", text: "Claude wants to run this command.", subject: { kind: "command", text: "ls" } },
+			{ id: "a2", kind: "permission", text: "Claude wants to change files.", subject: null },
+			{ id: "a3", kind: "permission", text: "Claude wants to use this tool.", subject: null },
 		]);
 		assert.deepEqual(readLessonWork({ live: false, approvals: [{ id: "a1", text: "x", subject: null }] }).approvals, [], "none with no turn");
 	});
@@ -57,7 +60,19 @@ describe("the work's approvals", () => {
 describe("the approval card", () => {
 	const card: LhViewMessage = { id: "card", role: "user", parts: [{ type: "data-space-context", data: { spaceId: "s", name: "Calculus", description: "", files: [] } }] };
 	const first: LhViewMessage = { id: "u1", role: "user", parts: [{ type: "text", text: "Limits" }] };
-	const bash: WorkApproval = { id: "a1", text: "Quigley wants to run this command.", subject: { kind: "command", text: "python3 plot.py" } };
+	const bash: WorkApproval = { id: "a1", kind: "permission", text: "Quigley wants to run this command.", subject: { kind: "command", text: "python3 plot.py" } };
+	const plan: WorkApproval = {
+		id: "p1",
+		kind: "plan",
+		text: "Update CSE 21",
+		title: "Update CSE 21",
+		summary: "Add new deadlines from the syllabus.",
+		weight: { tier: "medium", label: "2 files, ~8k tokens" },
+		items: [
+			{ id: "hw7", label: "Add HW 7", detail: "Due Friday" },
+			{ id: "syl", label: "Link Syllabus.pdf", detail: null },
+		],
+	};
 	const work = (approvals: WorkApproval[], steps: LessonWork["steps"] = []): LessonWork => ({ ...NO_LESSON_WORK, live: true, cause: "message", steps, approvals });
 	type Props = React.ComponentProps<typeof ReadingPane>;
 	const props = (over: Partial<Props> = {}): Props => ({
@@ -202,6 +217,34 @@ describe("the approval card", () => {
 			await draw({ messages: words, work: work([]) });
 			await wait(220);
 			assert.ok(host.querySelector("[data-testid=agent-at-work]") !== null, "answered, the desk stays for the teacher's next words");
+		});
+	});
+
+	it("Instead sends allow false with the learner's alternative instruction", async () => {
+		await page(async (draw, host, posts) => {
+			await draw({ work: work([bash]) });
+			await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=approval-instead]")!.click());
+			const input = host.querySelector<HTMLInputElement>("[data-testid=approval-instead-input]")!;
+			assert.ok(input !== null, "inline input opened");
+			await act(async () => {
+				Object.defineProperty(input, "value", { configurable: true, writable: true, value: "Use matplotlib without writing files" });
+				input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+			});
+			await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=approval-instead-send]")!.click());
+			assert.deepEqual(posts, [{ url: "/api/chats/c%201/approvals/a1", body: { allow: false, message: "Use matplotlib without writing files" } }]);
+		});
+	});
+
+	it("Plan Card lets the learner uncheck items and approve only the checked subset", async () => {
+		await page(async (draw, host, posts) => {
+			await draw({ work: work([plan]) });
+			assert.ok(host.querySelector("[data-testid=plan-approval-card]") !== null);
+			assert.equal(host.querySelector("[data-testid=plan-approval-weight]")?.textContent, "Medium");
+			await act(async () => host.querySelector<HTMLButtonElement>("[data-testid=plan-item-syl]")!.click());
+			const allow = host.querySelector<HTMLButtonElement>("[data-testid=approval-allow]")!;
+			assert.equal(allow.textContent, "Approve 1 of 2");
+			await act(async () => allow.click());
+			assert.deepEqual(posts, [{ url: "/api/chats/c%201/approvals/p1", body: { allow: true, selectedIds: ["hw7"] } }]);
 		});
 	});
 });

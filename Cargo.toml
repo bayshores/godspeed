@@ -53,6 +53,7 @@ markdown = "=1.0.0"
 # The account's own home folder, which the look trial guards besides $HOME; the version os_info
 # and zip already bring.
 nix = { version = "=0.31.3", default-features = false }
+notify = "8"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
@@ -94,6 +95,7 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 tower = { version = "0.5.3", default-features = false }
+trash = "5.2"
 url = "2.5.8"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "io-util", "io-std", "net", "process", "fs"] }
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }

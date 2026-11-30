@@ -23,10 +23,11 @@ function render(md: string): string {
 }
 
 describe("md-blocks — code", () => {
-	it("inline code passes through with the house inline styling", () => {
+	it("inline code passes through with the house inline styling and no clip-path notch", () => {
 		const html = render("a `term` b");
 		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /bg-tone/);
+		assert.ok(!html.includes("lh-notch"), "inline code avoids clip-path so WebKit always paints it");
+		assert.match(html, /font-mono/);
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {

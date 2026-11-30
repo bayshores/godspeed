@@ -288,7 +288,7 @@ async fn an_answer_during_a_turn_lands_before_the_reply_and_reaches_the_agent_on
 	assert_eq!(send(&fx.app, &id, text("Teach me Regularization.", None)).await.0, 200);
 	let approval = fx.approval(&id).await;
 	let question = fx.answer(&id);
-	assert!(answer_approval(&fx.app, &id, &approval, true));
+	assert!(answer_approval(&fx.app, &id, &approval, true, None, None));
 	settled(&fx.app, &id).await;
 	let record = fx.messages(&id);
 	let marker = record.iter().position(|m| is_custom(m, "review")).unwrap();
@@ -338,7 +338,7 @@ async fn ask_teacher_while_the_teachers_question_waits_behind_it_keeps_that_ques
 	assert_eq!(send(&fx.app, &id, text("Study", None)).await.0, 200);
 	let approval = fx.approval(&id).await;
 	let open = fx.next(&id).expect("a question from earlier");
-	assert!(answer_approval(&fx.app, &id, &approval, true));
+	assert!(answer_approval(&fx.app, &id, &approval, true, None, None));
 	settled(&fx.app, &id).await;
 	let teacher = dangling_question_of(&fx.messages(&id)).expect("the teacher's question").tool_call_id;
 

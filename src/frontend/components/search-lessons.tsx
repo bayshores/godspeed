@@ -10,7 +10,7 @@ import { usePresence } from "@/frontend/components/presence";
 import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
-import { kbdEventForAction } from "@/shared/core";
+import { isImeComposing, kbdEventForAction } from "@/shared/core";
 
 /**
  * SEARCH LESSONS: one dialog over the lessons of every space, opened from
@@ -63,7 +63,7 @@ function Results({ onClose }: { onClose: () => void }) {
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault(); // the rows move, not the caret
 			setWalked((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + n) % n);
-		} else if (e.key === "Enter") {
+		} else if (e.key === "Enter" && !isImeComposing(e)) {
 			e.preventDefault();
 			const target = shown?.[Math.min(walked, n - 1)];
 			if (target) openLesson(target.id);

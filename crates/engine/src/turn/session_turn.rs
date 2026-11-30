@@ -244,10 +244,28 @@ impl SessionTurn {
 	}
 
 	/// The learner's answer to a permission question; false when none waits by that id.
-	pub fn answer_approval(&self, id: &str, allow: bool) -> bool {
-		let Some(reply) = self.state.lock().approvals.remove(id) else { return false };
-		let _ = reply.send(Verdict { allow, message: None });
+	/// On Codex, a denial with a custom message steers the live session directly so the agent
+	/// follows the learner's alternative approach without injecting a synthetic transcript message.
+	pub fn answer_approval(&self, id: &str, verdict: Verdict) -> bool {
+		let (reply, session) = {
+			let mut state = self.state.lock();
+			let Some(reply) = state.approvals.remove(id) else { return false };
+			(reply, state.session.clone())
+		};
+		let steer_note = (!verdict.allow && self.folds_steers)
+			.then(|| verdict.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
+			.flatten();
+		let _ = reply.send(verdict);
 		self.tell_desk(DeskEvent::ApprovalDone { id: id.to_owned() });
+		if let Some(note) = steer_note
+			&& let Some(session) = session
+		{
+			tasks::detach("lesson turn", async move {
+				if let Err(err) = session.steer(&[Part::Text(format!("Do not run that. Instead: {note}"))]).await {
+					eprintln!("[lesson turn] approval steer did not reach the agent: {err}");
+				}
+			});
+		}
 		true
 	}
 
@@ -313,7 +331,15 @@ impl SessionTurn {
 	async fn native_turn(self: &Arc<Self>, session: &Arc<Session>, input: &[Part]) -> End {
 		self.state.lock().native = true;
 		let end = match session.send(input).await {
-			Ok(()) => self.drain(session).await,
+			Ok(()) => {
+				// Stop may have arrived before the runtime had a turn id to interrupt.
+				if self.abort.is_aborted()
+					&& let Err(err) = session.interrupt().await
+				{
+					eprintln!("[lesson turn] the agent could not be stopped: {err}");
+				}
+				self.drain(session).await
+			}
 			Err(err) => End::Failed(err),
 		};
 		self.state.lock().native = false;

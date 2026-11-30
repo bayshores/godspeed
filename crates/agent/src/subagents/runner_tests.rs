@@ -289,3 +289,17 @@ fn failure_shapes_per_kind() {
 	assert_eq!(failure_result(JobKind::Demo, Some(&json!({ "title": " T " })), "r")["title"], Json::from(" T "));
 	assert_eq!(failure_result(JobKind::Research, None, "r"), json!({ "brief": "Research failed: r", "sources": [] }));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_finish_save_does_not_deliver() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let host = setup("finish-fail", Vec::new(), no_demo());
+	let id = job(&host, "research", Some(json!({ "question": "Q?" })));
+	let jobs_dir = host.dir.join("data/jobs");
+	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+	create_job_runner(host.clone()).finish_job(&id, json!({ "brief": "Done.", "sources": [] }));
+	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+	assert!(host.delivered.lock().is_empty(), "never deliver a result that failed to save");
+}

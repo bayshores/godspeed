@@ -217,7 +217,7 @@ fn the_fixture_spaces_read_and_write_like_node() {
 		assert_eq!(record["files"].as_arr().unwrap().len(), c["files"].as_i64().unwrap() as usize);
 		assert_eq!(record["removedFiles"].as_arr().map_or(0, Vec::len), c["removedFiles"].as_i64().unwrap() as usize);
 		assert_eq!(stringify(&record["deadlines"]), stringify(&c["deadlines"]));
-		assert_eq!(stringify(&summarize(&record)), stringify(&c["summary"]));
+		assert_eq!(stringify(&summarize(&record, 0)), stringify(&c["summary"]));
 		let written = stringify_pretty(&record, "\t");
 		assert_eq!(sha256_text(&written), s(&c["writtenSha"]));
 		assert_eq!(text::len16(&written) as i64, c["writtenLength"].as_i64().unwrap());

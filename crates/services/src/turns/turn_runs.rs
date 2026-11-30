@@ -3,12 +3,36 @@
 //! learner's answers to permission questions reach the turn through it. A turn whose
 //! settlement failed leaves a small notice here for a view that attaches late.
 
+use std::sync::Arc;
+
 use gs_engine::turn::ui_stream::TurnHandle;
 use gs_json::{json, stringify};
+use gs_runtime::Verdict;
 
-use super::turn_liveness::is_turn_running;
+use super::dismissal_park::log_parked_dismissal;
+use super::turn_liveness::{end_turn, is_turn_running};
+use super::turn_work::{answer_plan_approval, cancel_plan_approvals};
 use crate::App;
 use crate::jobs::asks::{AskedOn, answer_job_ask};
+use crate::jobs::unregister_live_agent;
+
+/// A turn that began but never started, however `start_turn` ends (a panic included): nothing
+/// settles it, so this releases the chat. Left marked, it would refuse every later turn, delete
+/// and move, and a view attaching to it would wait for good.
+pub(super) struct Unstarted<'a> {
+	pub(super) app: &'a Arc<App>,
+	pub(super) chat_id: &'a str,
+}
+
+impl Drop for Unstarted<'_> {
+	fn drop(&mut self) {
+		let (app, chat_id) = (self.app, self.chat_id);
+		log_parked_dismissal(app, chat_id);
+		end_turn(app, chat_id);
+		log_parked_dismissal(app, chat_id);
+		unregister_live_agent(app, chat_id);
+	}
+}
 
 pub fn remember_turn_failure(app: &App, chat_id: &str, error_text: &str) {
 	app.turns.failures.lock().insert(chat_id.to_owned(), error_text.to_owned());
@@ -56,14 +80,20 @@ pub async fn attach_turn(app: &App, chat_id: &str) -> Option<TurnHandle> {
 /// The remote kill. False ("not_running") when no turn runs: nothing to abort.
 pub fn abort_turn(app: &App, chat_id: &str) -> bool {
 	let Some(handle) = running_turn(app, chat_id) else { return false };
+	cancel_plan_approvals(app, chat_id);
 	handle.abort();
 	true
 }
 
-/// The learner's answer to a permission question in the chat's running turn or one of its jobs;
-/// false when none waits by that id.
-pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool) -> bool {
-	running_turn(app, chat_id).is_some_and(|handle| handle.turn().answer_approval(approval_id, allow)) || answer_job_ask(app, &AskedOn::Lesson(chat_id.to_owned()), approval_id, allow)
+/// The learner's answer to a plan card or permission question in the chat's running turn or one of
+/// its jobs; false when none waits by that id.
+pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>) -> bool {
+	if answer_plan_approval(app, chat_id, approval_id, allow, message.clone(), selected_ids) {
+		return true;
+	}
+	let verdict = Verdict { allow, message: message.clone() };
+	running_turn(app, chat_id).is_some_and(|handle| handle.turn().answer_approval(approval_id, verdict))
+		|| answer_job_ask(app, &AskedOn::Lesson(chat_id.to_owned()), approval_id, allow, message)
 }
 
 /// The stream body when no turn runs: a kept failure notice first, then "turn-settled" and the

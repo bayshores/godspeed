@@ -16,13 +16,16 @@
 import { useLocation } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
+import { useFileTreeDrawer } from "@/frontend/components/files/file-tree-context";
 import { NoiseWord } from "@/frontend/components/noise";
 import { AppMenu } from "@/frontend/components/top-bar/app-menu";
+import { barWord } from "@/frontend/components/top-bar/bar-look";
 import { BarZoom } from "@/frontend/components/top-bar/bar-zoom";
 import { SpaceTabs } from "@/frontend/components/top-bar/space-tabs";
 import { useBarHosts } from "@/frontend/components/top-bar/bar-slots";
 import { PageWait } from "@/frontend/components/top-bar/page-wait";
 import { clockText, dateText, selectedTab } from "@/frontend/components/top-bar/top-bar-model";
+import { KeyHint, keyShortcutProps } from "@/frontend/components/ui/key-hint";
 
 export function AppBar() {
 	const { pathname } = useLocation();
@@ -39,9 +42,30 @@ export function AppBar() {
 				<Clock />
 			</div>
 			<BarZoom />
+			<FileTreeWord />
 			<NoiseWord />
 			<AppMenu lit={selected === "menu"} />
 		</header>
+	);
+}
+
+function FileTreeWord() {
+	const drawer = useFileTreeDrawer();
+	if (!drawer) return null;
+	return (
+		<button
+			type="button"
+			data-testid="toggle-file-tree"
+			aria-pressed={drawer.open}
+			{...keyShortcutProps("toggle-file-tree")}
+			onClick={drawer.toggle}
+			className={barWord(drawer.open)}
+		>
+			<span>Files</span>
+			<span className="max-[699px]:hidden">
+				<KeyHint action="toggle-file-tree" />
+			</span>
+		</button>
 	);
 }
 

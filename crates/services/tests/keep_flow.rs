@@ -205,7 +205,7 @@ async fn a_dropped_analogy_reaches_the_teacher_once_and_not_when_brought_back() 
 	fx.send(&chat_id, right(of)).await;
 	let approval = fx.approval(&chat_id).await;
 	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, false), Ok(KeptDrop::Done), "during the turn");
-	assert!(answer_approval(&fx.app, &chat_id, &approval, true));
+	assert!(answer_approval(&fx.app, &chat_id, &approval, true, None, None));
 	fx.settled(&chat_id).await;
 	assert!(fx.lines_sent("[Analogy dropped]").is_empty(), "the drop came after this input");
 

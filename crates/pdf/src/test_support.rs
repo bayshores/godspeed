@@ -14,6 +14,7 @@ pub fn pdfium_dir() -> Option<PathBuf> {
 	if library.is_file() {
 		return library.parent().map(Path::to_path_buf);
 	}
+	assert!(std::env::var_os("CI").is_none(), "pdfium was not found at {} in CI (run node scripts/fetch-pdfium.mjs first)", library.display());
 	eprintln!("skipped: pdfium was not found at {} (set LH_PDFIUM_PATH to the library file)", library.display());
 	None
 }

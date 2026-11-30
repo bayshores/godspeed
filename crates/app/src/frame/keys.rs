@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, Context, Div, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleThinking};
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleThinking};
 use crate::kit::not_built::{SAID_FOR, Said};
 use crate::kit::shortcuts;
 use crate::pages::progress::ProgressPage;
@@ -30,6 +30,7 @@ impl Frame {
 				Some(space) => frame.study_in(space, cx),
 				None => frame.go(Place::Home, cx),
 			}))
+			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, _, cx| {
 				if frame.in_lesson() || matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {

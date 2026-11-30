@@ -1,8 +1,11 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { cn } from "@/frontend/lib/utils";
 import { LoadingBox, useWaited } from "@/frontend/components/loading";
-import type { DeadlineProgress, ProgressPayload, RhythmGap, SpaceSummary } from "@/shared/core";
+import { hasProblems, type DeadlineProgress, type ProgressPayload, type RhythmGap, type SpaceSummary } from "@/shared/core";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
+import { LessonMenuLayer } from "@/frontend/components/overview/lesson-menu-layer";
+import type { LessonSpace } from "@/frontend/components/overview/lesson-rows";
+import { useLessonActions } from "@/frontend/components/overview/use-lesson-actions";
 import { useLeavingList } from "@/frontend/components/presence";
 import { useSheetGlide } from "@/frontend/components/use-sheet-glide";
 import { Pane } from "@/frontend/components/ui/pane";
@@ -81,7 +84,25 @@ export function HomeBody(p: HomeBodyProps) {
 	const shown: WeekPick | null = gap ? { kind: "gap", key: gap.key } : card ? { kind: "deadline", key: card.id } : null;
 	const space = (id: string) => p.spaces.find((s) => s.id === id);
 	const color = (d: OpenDeadline) => space(d.spaceId)?.color;
-	const unfinished = useMemo(() => unfinishedAcross(p.spaces, p.spacesProgress, p.noSpaceProgress), [p.spaces, p.spacesProgress, p.noSpaceProgress]);
+	const cardProgress = card ? p.deadlineProgress.get(card.id) : undefined;
+	// The lesson the top card already continues is not listed again below.
+	const cardContinuing = card && !card.done ? (hasProblems(card.kind) ? cardProgress?.continueHomework : cardProgress?.continueStudy?.chatId) : undefined;
+	const allUnfinished = useMemo(() => unfinishedAcross(p.spaces, p.spacesProgress, p.noSpaceProgress), [p.spaces, p.spacesProgress, p.noSpaceProgress]);
+	const visibleUnfinished = useMemo(() => allUnfinished.filter((u) => u.lesson.chatId !== cardContinuing), [allUnfinished, cardContinuing]);
+	const spaceByChat = useMemo(() => new Map(visibleUnfinished.map((u) => [u.lesson.chatId, u.spaceId])), [visibleUnfinished]);
+	const spaceIdOf = useCallback((chatId: string) => spaceByChat.get(chatId) ?? null, [spaceByChat]);
+	const rawLessons = useMemo(() => visibleUnfinished.map((u) => u.lesson), [visibleUnfinished]);
+	const lessonActions = useLessonActions(rawLessons, spaceIdOf, { keepMoved: true });
+	const lessonSpaces = useMemo(() => {
+		const byId = new Map(p.spaces.map((s) => [s.id, s]));
+		const out = new Map<string, LessonSpace>();
+		for (const u of visibleUnfinished) {
+			const s = u.spaceId ? byId.get(u.spaceId) : undefined;
+			out.set(u.lesson.chatId, { name: s?.name ?? null, color: s?.color });
+		}
+		return out;
+	}, [p.spaces, visibleUnfinished]);
+	const cardHasMain = p.spaces.length === 0 || gap !== null || (card !== null && !card.done);
 	const topics = useMemo(() => topicsToWorkOn(p.spaces, p.spacesProgress), [p.spaces, p.spacesProgress]);
 	const head = p.ready && p.nowMs !== null ? p.nowMs : null;
 	return (
@@ -111,7 +132,7 @@ export function HomeBody(p: HomeBodyProps) {
 					</Pane>
 					{/* Where Unfinished would be, as a space's tile says it couldn't load in place of its line; an earlier read is kept and shown instead. */}
 					<ErrorLine error={p.noSpaceProgress === null && p.noSpaceError !== null ? "Couldn't load your lessons." : null} className="text-ui text-ans-wrong" />
-					<HomeNext unfinished={unfinished} topics={topics} busyOn={p.busyOn} onOpenSpace={p.onOpenSpace} onStudyTopic={p.onStudyTopic} />
+					<HomeNext unfinished={lessonActions.shown ?? []} nowMs={p.nowMs} actions={lessonActions} lessonSpaces={lessonSpaces} continueMain={!cardHasMain} topics={topics} busyOn={p.busyOn} onStudyTopic={p.onStudyTopic} />
 				</div>
 			) : (
 				<>
@@ -145,13 +166,14 @@ export function HomeBody(p: HomeBodyProps) {
 								{picked !== null && (gap || card) ? `Showing ${gap?.label ?? card?.name}` : ""}
 							</p>
 						</div>
-						<HomeNext unfinished={unfinished} topics={topics} busyOn={p.busyOn} onOpenSpace={p.onOpenSpace} onStudyTopic={p.onStudyTopic} />
+						<HomeNext unfinished={lessonActions.shown ?? []} nowMs={p.nowMs} actions={lessonActions} lessonSpaces={lessonSpaces} continueMain={!cardHasMain} topics={topics} busyOn={p.busyOn} onStudyTopic={p.onStudyTopic} />
 						<div className="grid @[1100px]/page:col-start-2 @[1100px]/page:row-start-1">
 							<SpaceList spaces={p.spaces} progress={p.spacesProgress} errors={p.progressErrors} newFiles={p.newFiles} onOpen={p.onOpenSpace} />
 						</div>
 					</div>
 				</>
 			)}
+			<LessonMenuLayer actions={lessonActions} />
 		</div>
 	);
 }

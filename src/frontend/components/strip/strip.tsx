@@ -5,6 +5,7 @@ import { keyboardFocus } from "@/frontend/components/focus-hygiene";
 import { setNoticesOpen } from "@/frontend/components/notice-store";
 import { usePresence } from "@/frontend/components/presence";
 import { announceDelay } from "@/frontend/components/teacher/follow-status";
+import { waitingUpdatesLabel } from "@/frontend/components/proposals/proposals-model";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 import { PEEK_ROWS_ID } from "./peek-sheet";
@@ -40,6 +41,7 @@ export function Strip() {
 	const panelOpen = strip?.panelOpen ?? false;
 	// Beside the open panel the peek lists only what the panel's head does not say.
 	const lists = !!strip && (!panelOpen || strip.view.rows.length > 0 || !!strip.offer || strip.waiting > 0 || !!strip.due);
+	const totalWaiting = (strip?.waiting ?? 0) + (panelOpen ? 0 : (strip?.proposalsWaiting ?? 0));
 	const asked = out || !!strip?.noticesOpen;
 	useEffect(() => {
 		if (out && !lists) tuckPeek();
@@ -116,10 +118,10 @@ export function Strip() {
 								{flag}
 							</span>
 						)}
-						{strip.waiting > 0 && (
-							// A new count is a new box, so it lights once as a notice arrives.
-							<span key={strip.waiting} data-testid="strip-waiting" title={noticeCount(strip.waiting)} className="lh-strip-count font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 leading-none">
-								{strip.waiting}
+						{totalWaiting > 0 && (
+							// A new count is a new box, so it lights once as a notice or proposal arrives.
+							<span key={totalWaiting} data-testid="strip-waiting" title={strip.proposalsWaiting > 0 && strip.waiting === 0 ? waitingUpdatesLabel(strip.proposalsWaiting) : noticeCount(totalWaiting)} className="lh-strip-count font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 leading-none">
+								{totalWaiting}
 							</span>
 						)}
 						{strip.due && (
@@ -179,6 +181,12 @@ function PeekRows({ strip }: { strip: StripState }) {
 						{strip.offer.key}
 					</button>
 				</div>
+			)}
+			{!strip.panelOpen && strip.proposalsWaiting > 0 && (
+				<button type="button" data-testid="peek-proposals" onClick={strip.openProposals} className={ROW_KEY}>
+					<span className="min-w-0 flex-1">{waitingUpdatesLabel(strip.proposalsWaiting)}</span>
+					<span className="shrink-0 text-ui text-ink-2">Review</span>
+				</button>
 			)}
 			{strip.waiting > 0 && (
 				<button type="button" data-testid="peek-notices" aria-expanded={strip.noticesOpen} onClick={() => setNoticesOpen(!strip.noticesOpen)} className={cn(ROW_KEY, strip.noticesOpen && "bg-tone")}>

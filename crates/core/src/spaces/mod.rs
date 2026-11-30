@@ -29,3 +29,4 @@ pub mod space_path;
 pub mod space_record;
 pub mod space_work;
 pub mod tex_source;
+pub mod work_weight;

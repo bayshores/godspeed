@@ -41,7 +41,7 @@ const APP_SOURCE = "godspeed";
 const LEARNER_SOURCE = "you";
 
 /** The teacher's entry: the only kind Follow and the teacher go to. */
-export function isAgentEntry(action: AgentAction): boolean {
+export function isAgentEntry(action: Pick<AgentAction, "agent">): boolean {
 	return action.agent !== APP_SOURCE && action.agent !== LEARNER_SOURCE;
 }
 
@@ -95,6 +95,10 @@ export interface ServerEvents {
 	/** godspeed's own check of a space changed something; `run` is what Undo
 	 *  names, `said` the agent's last line. */
 	"space-checked": { run: string; spaceId: string; agent: string; lines: string[]; said: string | null };
+	/** A space's linked folder changed on disk or through the file tree. */
+	"folder-tree-changed": { spaceId: string };
+	/** Waiting workspace proposals (new study files, pending space checks) changed (GET /api/proposals). */
+	"proposals-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -123,5 +127,7 @@ export const SERVER_EVENT_TYPES = [
 	"lesson-work",
 	"agent-health",
 	"agent-update",
+	"folder-tree-changed",
+	"proposals-changed",
 ] as const satisfies readonly ServerEventType[];
 

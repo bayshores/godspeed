@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
-import { kbdEventForAction, stepSessionMatch } from "@/shared/core";
+import { isImeComposing, kbdEventForAction, stepSessionMatch } from "@/shared/core";
 import {
 	sameSessionRange, sessionFindRanges, sessionRangeIdentity, type SessionRangeIdentity,
 } from "@/frontend/components/session-find-dom";
@@ -184,7 +184,7 @@ export function useSessionFind(scopeRef: RefObject<HTMLDivElement | null>, scrol
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
 		if (event.key === "Enter") {
 			event.stopPropagation(); // NEVER reach question/global Enter submits.
-			if ((event.target as HTMLElement).tagName !== "INPUT" || event.nativeEvent.isComposing) return;
+			if ((event.target as HTMLElement).tagName !== "INPUT" || isImeComposing(event)) return;
 			event.preventDefault();
 			step(event.shiftKey ? -1 : 1);
 		} else if (event.key === "Escape") {

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { cn } from "@/frontend/lib/utils";
 import { LoadingLine, useWaited } from "@/frontend/components/loading";
-import { DEFAULT_TEACHER_NAME, fileGroups, type FileCoverage, type FileWork, type FolderStatus } from "@/shared/core";
+import { DEFAULT_TEACHER_NAME, fileGroups, fullPathFor, type FileCoverage, type FileWork, type FolderStatus } from "@/shared/core";
+import { copyText } from "@/frontend/components/copy-button";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import { useProposals } from "@/frontend/components/proposals/proposals-context";
+import { WaitingFilesCard } from "@/frontend/components/proposals/waiting-proposals";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { LoadFailed } from "@/frontend/components/load-failed";
@@ -10,6 +14,7 @@ import { useListMotion } from "@/frontend/components/presence";
 import { Hint } from "@/frontend/components/ui/hint";
 import { CountBlock } from "@/frontend/components/ui/count-block";
 import { Pane } from "@/frontend/components/ui/pane";
+import { Segmented } from "@/frontend/components/ui/segmented";
 import { spaceColorVar } from "@/frontend/components/space-color";
 import { BarFind } from "@/frontend/components/top-bar/bar-find";
 import { BarActions } from "@/frontend/components/top-bar/bar-slots";
@@ -27,6 +32,7 @@ import {
 	removeSpaceFile,
 	retrySpaceFile,
 	setSpaceFileKind,
+	spaceFilePathOf,
 	unlinkSpaceFolder,
 	uploadSpaceFiles,
 } from "./space-files-api";
@@ -35,6 +41,8 @@ import { useSpaceRecord } from "./space-record";
 import { ConfirmDialog } from "./confirm-dialog";
 import type { FileRowActions, RowPick } from "./file-row";
 import { FileGroupSection } from "./files-sections";
+import { FilesSplitView } from "./files-split-view";
+import { mentionInChat } from "./mention-bridge";
 import { askInsideLine, confirmCopy, dropTitle, entryRows, fileBrowserName, filesSummary, filterGroups, type FileConfirm } from "./files-model";
 import { FULL_LINE, MAX_LESSON_FILES, keepListed, pickedNames, togglePick } from "./files-pick-model";
 import { newSince } from "./folder-status-model";
@@ -73,6 +81,29 @@ export function FilesPage() {
 const NO_FOLDER_STATUS: FolderStatus = { problem: null, checkedAt: null, settling: 0 };
 
 const collapsedKey = (spaceId: string) => `lh:files-collapsed:${spaceId}`;
+const viewModeKey = (spaceId: string) => `lh:files-view:${spaceId}`;
+
+type FilesViewMode = "groups" | "folders";
+
+const VIEW_MODES: readonly { value: FilesViewMode; label: string }[] = [
+	{ value: "groups", label: "Groups" },
+	{ value: "folders", label: "Folders" },
+];
+
+function useFilesViewMode(spaceId: string | null): [FilesViewMode, (next: FilesViewMode) => void] {
+	const [mode, setMode] = useState<FilesViewMode>(() => {
+		if (!spaceId) return "groups";
+		return readStorage(viewModeKey(spaceId)) === "folders" ? "folders" : "groups";
+	});
+	const change = useCallback(
+		(next: FilesViewMode) => {
+			setMode(next);
+			if (spaceId) writeStorage(viewModeKey(spaceId), next);
+		},
+		[spaceId],
+	);
+	return [mode, change];
+}
 
 /** Folded groups, remembered per space in this browser only. */
 function useCollapsed(spaceId: string | null) {
@@ -99,9 +130,11 @@ function useCollapsed(spaceId: string | null) {
 }
 
 function FilesPageBody() {
+	const navigate = useNavigate();
 	const { active, activeSpace } = useSpaces();
 	const color = activeSpace ? spaceColorVar(activeSpace.color) : "var(--border)";
 	const { record, folder, shortcuts, failed, reload } = useSpaceRecord(active);
+	const [viewMode, setViewMode] = useFilesViewMode(active);
 	const waited = useWaited(!!record);
 	const minute = useMinute();
 	const linked = !!record?.linkedFolder;
@@ -113,6 +146,7 @@ function FilesPageBody() {
 		if (linked && prev !== null && minute !== prev) void reload();
 	}, [linked, minute, reload]);
 	const { data } = useProgress();
+	const { buildFileFacts } = useProposals();
 	const teacherApi = useTeacher();
 	const teacher = teacherApi?.name ?? DEFAULT_TEACHER_NAME;
 	const askTeacher = teacherApi?.canAsk ? teacherApi.ask : null;
@@ -190,6 +224,7 @@ function FilesPageBody() {
 		}
 	}, []);
 
+	const linkedRoot = record?.linkedFolder ?? null;
 	const actions = useMemo<FileRowActions | null>(() => {
 		if (!spaceId) return null;
 		const desktop = typeof window !== "undefined" ? window.lh?.showInFolder : undefined;
@@ -199,7 +234,18 @@ function FilesPageBody() {
 				else void run(() => setSpaceFileKind(spaceId, file.id, kind));
 			},
 			onRetry: (fileId) => void run(() => retrySpaceFile(spaceId, fileId)),
+			onBuildFacts: (fileId) => void run(() => buildFileFacts(spaceId, fileId)),
 			onRemove: (file) => setConfirm({ kind: "remove", file }),
+			onCopyPath: (file) => {
+				if (file.origin === "linked" && linkedRoot) {
+					void copyText(fullPathFor(linkedRoot, file.path));
+					return;
+				}
+				void spaceFilePathOf(spaceId, file.id).then((resolved) => {
+					void copyText(resolved ?? file.path);
+				});
+			},
+			onMention: (file) => mentionInChat(file.origin === "linked" ? file.path : file.name, (to) => void navigate(to)),
 			show: desktop && {
 				label: `Show in ${fileBrowserName(window.lh?.platform)}`,
 				run: (fileId) =>
@@ -208,7 +254,7 @@ function FilesPageBody() {
 					}),
 			},
 		};
-	}, [spaceId, run]);
+	}, [spaceId, linkedRoot, run, navigate, buildFileFacts]);
 	const openPath = typeof window !== "undefined" ? window.lh?.openPath : undefined;
 
 	const link = useCallback(
@@ -331,6 +377,11 @@ function FilesPageBody() {
 										)}
 										{record.linkedFolder && <FolderStatusLine path={record.linkedFolder} status={folderStatus} now={minute} />}
 									</div>
+									{(record.files.length > 0 || record.linkedFolder) && (
+										<div data-testid="files-view">
+											<Segmented label="Files view" testid="files-view" options={VIEW_MODES} value={viewMode} disabled={false} onChange={setViewMode} />
+										</div>
+									)}
 									{showInFinder}
 									{record.files.length > 0 && !boxes && (
 										<button type="button" data-testid="files-pick" onClick={() => setPicking(true)} className="lh-btn shrink-0">
@@ -341,57 +392,76 @@ function FilesPageBody() {
 							</Pane>
 						)}
 						<ErrorLine error={error} data-testid="space-files-error" className="text-ui whitespace-pre-wrap text-ans-wrong" />
+						<WaitingFilesCard spaceId={spaceId} />
 						{finderDrag !== null && (
 							<div data-testid="files-drop" className="flex h-[110px] items-center justify-center lh-well lh-notch px-4 text-center text-item font-medium text-ink">
 								{dropTitle(finderDrag)}
 							</div>
 						)}
-						{record.files.length === 0 && finderDrag === null && (
-							<Pane data-testid="files-empty" className="lh-card gap-1.5">
-								<span className="text-item text-ink">Add notes, readings, recordings or a syllabus, or drop them here.</span>
-								<span className="text-ui text-ink-2">PDF, Markdown, text, VTT/SRT, audio, video</span>
-							</Pane>
-						)}
-						{searching && shown.length === 0 && (
-							askTeacher ? (
-								<Pane className="lh-card flex-row flex-wrap items-center justify-end gap-4">
-									<div className="min-w-0 flex-1 basis-[160px]">{noMatch}</div>
-									<Key data-testid="files-ask-inside" onClick={() => askTeacher(askInsideLine(query))} className="shrink-0">
-										Ask {teacher} to look inside
-									</Key>
-								</Pane>
-							) : (
-								noMatch
-							)
-						)}
-						{(showRecent || shown.length > 0) && (
-							// Wide, recent changes take a column beside the files.
-							<div data-testid="files-list" className="grid items-start gap-(--lh-gap) @[1100px]/page:grid-cols-[minmax(0,1fr)_400px]">
-								{showRecent && (
-									<div className="@[1100px]/page:col-start-2 @[1100px]/page:row-start-1">
-										<RecentChanges changes={changes} collapsed={collapsed.has(RECENT_CHANGES_KEY)} onToggle={toggle} />
+						{viewMode === "folders" && spaceId && (record.files.length > 0 || record.linkedFolder) ? (
+							<FilesSplitView
+								spaceId={spaceId}
+								files={record.files}
+								query={query}
+								coverage={coverage}
+								work={work}
+								pickOf={pickOf}
+								onPick={onPick}
+								boxes={boxes}
+								disabled={disabled}
+								teacher={teacher}
+								rowActions={actions}
+							/>
+						) : (
+							<>
+								{record.files.length === 0 && finderDrag === null && (
+									<Pane data-testid="files-empty" className="lh-card gap-1.5">
+										<span className="text-item text-ink">Add notes, readings, recordings or a syllabus, or drop them here.</span>
+										<span className="text-ui text-ink-2">PDF, Markdown, text, VTT/SRT, audio, video</span>
+									</Pane>
+								)}
+								{searching && shown.length === 0 && (
+									askTeacher ? (
+										<Pane className="lh-card flex-row flex-wrap items-center justify-end gap-4">
+											<div className="min-w-0 flex-1 basis-[160px]">{noMatch}</div>
+											<Key data-testid="files-ask-inside" onClick={() => askTeacher(askInsideLine(query))} className="shrink-0">
+												Ask {teacher} to look inside
+											</Key>
+										</Pane>
+									) : (
+										noMatch
+									)
+								)}
+								{(showRecent || shown.length > 0) && (
+									// Wide, recent changes take a column beside the files.
+									<div data-testid="files-list" className="grid items-start gap-(--lh-gap) @[1100px]/page:grid-cols-[minmax(0,1fr)_400px]">
+										{showRecent && (
+											<div className="@[1100px]/page:col-start-2 @[1100px]/page:row-start-1">
+												<RecentChanges changes={changes} collapsed={collapsed.has(RECENT_CHANGES_KEY)} onToggle={toggle} />
+											</div>
+										)}
+										<div className="flex min-w-0 flex-col gap-3 @[1100px]/page:row-start-1">
+											{shown.map((group) => (
+												<FileGroupSection
+													key={group.key}
+													group={group}
+													collapsed={!searching && collapsed.has(group.key)}
+													onToggle={toggle}
+													coverage={coverage}
+													work={work}
+													pickOf={pickOf}
+													onPick={onPick}
+													boxes={boxes}
+													disabled={disabled}
+													teacher={teacher}
+													actions={actions}
+													moves={moves}
+												/>
+											))}
+										</div>
 									</div>
 								)}
-								<div className="flex min-w-0 flex-col gap-3 @[1100px]/page:row-start-1">
-									{shown.map((group) => (
-										<FileGroupSection
-											key={group.key}
-											group={group}
-											collapsed={!searching && collapsed.has(group.key)}
-											onToggle={toggle}
-											coverage={coverage}
-											work={work}
-											pickOf={pickOf}
-											onPick={onPick}
-											boxes={boxes}
-											disabled={disabled}
-											teacher={teacher}
-											actions={actions}
-											moves={moves}
-										/>
-									))}
-								</div>
-							</div>
+							</>
 						)}
 					</>
 				)}

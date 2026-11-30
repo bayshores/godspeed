@@ -34,7 +34,7 @@ To add a row:
 | Delete a space | Edit space | `space-delete` | | learner | |
 | Progress | Progress | `nav-progress` | | learner | `space` |
 | Lessons on Progress | Progress | `lesson-record` | Progress | learner | `chat/:id` |
-| Continue your newest unfinished lesson, large at the top of the side column, with when it was left, where it stopped and the older unfinished ones under it | Progress | `unfinished-key` | Progress, a lesson but no deadline | learner | |
+| Continue your newest unfinished lesson, large at the top of the side column (and under deadlines on Home), with when it was left, where it stopped and the older unfinished ones under it | Progress; Home | `unfinished-key` | Progress, a lesson but no deadline | learner | |
 | Confidence against results | Progress | `overview-confidence` | | learner | |
 | The deadline after the next one, on the next deadline's card | Progress | `next-deadline-next` | Progress with a homework next | learner | |
 | Most needed topic | Progress | `most-needed` | | learner | |
@@ -46,6 +46,8 @@ To add a row:
 | Re-link or unlink a folder | Files, linked folder | `space-unlink-folder` | | learner | `unlink_space_folder` |
 | Show a space's shortcuts in Finder | Files | `files-show-shortcuts` | | learner | |
 | Move, retry, remove or show a file | Files, a file's More menu | `files-list` | Files | learner | `set_space_file_kind` |
+| Browse and organize files in a live folder tree with inline preview | Files | `files-view` | | learner | |
+| Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `toggle-file-tree` | | learner | `toggle-file-tree` |
 | Find a file by name | Files | `files-find` | Files, Find open | learner | |
 | Pick files, then Study | Files | `files-pick` | Files, picking files | learner | |
 | Search inside files | Files | `files-ask-inside` | Files, nothing found | teacher | `search_space_files` |
@@ -78,8 +80,8 @@ To add a row:
 | Cheat sheet beside a lesson | Lesson | `lesson-cheat-sheet` | Lesson with a quiz and the cheat sheet docked | learner | |
 | Write to the teacher in a lesson, in the writing row at the window's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `composer` | | learner | |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `agent-at-work` | Lesson whose first reply the teacher works on | learner | |
-| The teacher's reply, written into the lesson as it comes | Lesson | `composer` | | learner | |
-| Allow or Deny what the teacher wants to run (a command, a file change, a web page), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet | `agent-at-work` | Lesson whose first reply the teacher works on | teacher | |
+| The teacher's reply, written into the lesson as it comes (and a Start key on a never-started lesson) | Lesson | `composer` | | learner | |
+| Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet; Ask | `agent-at-work` | Lesson whose first reply the teacher works on | teacher | `propose_plan` |
 | Stuck keys, over the writing row while a question or problem waits | Lesson | `help-hint` | | learner | |
 | As printed: a problem shown as its PDF page turns into the page's own white paper, at the end of the step line | Lesson | `piece-printed` | Homework lesson with a problem's page as printed | learner | |
 | Whole problem: a long problem pinned over the lesson text in a room under 1000 points wide folds, and one key on its plate opens it and folds it again | Lesson | `turn-whole` | Lesson with a long problem folded over the text | learner | |
@@ -98,10 +100,10 @@ To add a row:
 | Ask page: the teacher's chats, one page for a new chat and for each | Ask, after Home in the top bar | `nav-ask` | | learner | `ask/:id?` |
 | Chat with the teacher outside lessons: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Ask | `talk-try` | Ask, a new chat | learner | |
 | A chat's model, by Send | Ask | `talk-model` | Ask, its model list | learner | |
-| The teacher's panel: Activity on every page, with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `activity-list` | Teacher's panel beside a lesson | learner | |
+| The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `activity-list` | Teacher's panel beside a lesson | learner | |
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `deadlines-update` | Deadlines, the teacher asked to update with the page's key | learner | |
 | Chats list, with New chat | Ask | `ask-chats` | Ask, a chat beside the chats | learner | |
-| Follow: while the panel is shut, its slip at the page's foot saying what the teacher does and listing its steps (its own web searches, file reads and commands too), what it changed staying lit, and the teacher opening pages; while the panel is open Activity lists the steps, and on the Ask page the window stays and a change elsewhere waits as a Go to key | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Ask | `follow-start` | | learner | `open_page` |
+| Follow: while the panel is shut, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, clickable Recent rows in Activity, and Follow holding automatic moves on lessons, mocks, cheat sheets and Ask | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Ask | `follow-start` | | learner | `open_page` |
 | Try asking | Ask | `talk-try` | Ask, a new chat | learner | |
 | Preparing for something dated with no deadline: the teacher asks for the date first, and a Skip key under its question starts the lesson without one | Ask | `talk-try` | Ask, a new chat | learner | `ask_deadline_date` |
 | Everything the teacher can do | Ask | `talk-all-ideas` | Ask, all ideas | learner | |

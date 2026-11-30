@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LoadingLine, useWaitedUntilTyped } from "@/frontend/components/loading";
 import { MENU_ITEM } from "@/frontend/components/menu-shell";
-import { fuzzyScore } from "@/shared/core";
+import { fuzzyScore, isImeComposing } from "@/shared/core";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 
@@ -106,7 +106,7 @@ export function FontMenuList({
 								? Math.min((i ?? -1) + 1, walkable.length - 1)
 								: Math.max((i ?? walkable.length) - 1, 0),
 						);
-					} else if (e.key === "Enter") {
+					} else if (e.key === "Enter" && !isImeComposing(e)) {
 						const chosen = walkable[menuIdx ?? 0];
 						if (chosen !== undefined) {
 							e.preventDefault();

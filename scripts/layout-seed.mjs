@@ -244,6 +244,8 @@ export async function seed(dataDir, helperDir, page, log) {
 		await lessonsIdle();
 	};
 	await settle();
+	// Approve Lab Algebra's locally detected space check so the stand-in links the quiz prep file.
+	await post(page, `/api/proposals/checks/${space.id}/run`, {});
 	// The learner says which part they start; the teacher marks it.
 	await post(page, "/api/chat", { chatId: homeworkOpen, input: { type: "text", text: "I am starting part (b)." } });
 	await post(page, "/api/chat", { chatId: homeworkMany, input: { type: "text", text: "They cross at (2, 7)." } });

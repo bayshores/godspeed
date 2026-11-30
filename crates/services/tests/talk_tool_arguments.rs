@@ -23,7 +23,7 @@ async fn bad_arguments_are_refused_like_the_ts_handler() {
 		let (name, tool) = (case["name"].str_or_empty(), case["tool"].str_or_empty());
 		let answer = match checked_arguments(tool, &case["arguments"]) {
 			Err(refused) => failure(&refused),
-			Ok(args) => run_tool(&ToolCall { app: &app, caller: None }, tool, &args).await,
+			Ok(args) => run_tool(&ToolCall { app: &app, caller: None, chat_id: None }, tool, &args).await,
 		};
 		assert_eq!(answer["isError"], Json::Bool(true), "{name}: refused");
 		assert_eq!(answer["content"][0]["text"], case["refusal"], "{name}: text");

@@ -18,7 +18,7 @@ import { spaceQuery, spaceName } from "../../src/frontend/components/space-conte
 describe("space surfaces", () => {
 	it("a file row says Study or Info, shows Failed + Retry and its studied facts, and always has the More menu", () => {
 		const base = { id: "f_1", name: "notes.md", path: "f_1/notes.md", kind: "study" as const, contentFp: "", addedAt: "" };
-		const actions = { onKind: () => {}, onRetry: () => {}, onRemove: () => {} };
+		const actions = { onKind: () => {}, onRetry: () => {}, onRemove: () => {}, onCopyPath: () => {}, onMention: () => {} };
 		const copied = renderToStaticMarkup(<FileRow file={{ ...base, origin: "copied", status: "failed", error: "boom" }} coverage={undefined} work={undefined} pick="free" onPick={() => {}} boxes={false} teacher="Ada" leaving={false} joined={false} actions={actions} />);
 		assert.ok(copied.includes("Failed"));
 		assert.ok(copied.includes('data-testid="space-file-retry-f_1"'));
@@ -36,7 +36,7 @@ describe("space surfaces", () => {
 	const row = (pick: RowPick, work?: FileWork, boxes = false) =>
 		renderToStaticMarkup(
 			<MemoryRouter>
-				<FileRow file={midterm} coverage={undefined} work={work} pick={pick} onPick={() => {}} boxes={boxes} teacher="Ada" leaving={false} joined={false} actions={{ onKind: () => {}, onRetry: () => {}, onRemove: () => {} }} />
+				<FileRow file={midterm} coverage={undefined} work={work} pick={pick} onPick={() => {}} boxes={boxes} teacher="Ada" leaving={false} joined={false} actions={{ onKind: () => {}, onRetry: () => {}, onRemove: () => {}, onCopyPath: () => {}, onMention: () => {} }} />
 			</MemoryRouter>,
 		);
 
@@ -73,7 +73,7 @@ describe("space surfaces", () => {
 		assert.match(alone, /space-file-status-f_mid[^]*5 of 12 problems done[^]*<\/button>/, "and sit inside the button");
 		const failed = renderToStaticMarkup(
 			<MemoryRouter>
-				<FileRow file={{ ...midterm, status: "failed" }} coverage={undefined} work={{ fileId: "f_mid", problems: { done: 1, total: 2 } }} pick="free" onPick={() => {}} boxes={false} teacher="Ada" leaving={false} joined={false} actions={{ onKind: () => {}, onRetry: () => {}, onRemove: () => {} }} />
+				<FileRow file={{ ...midterm, status: "failed" }} coverage={undefined} work={{ fileId: "f_mid", problems: { done: 1, total: 2 } }} pick="free" onPick={() => {}} boxes={false} teacher="Ada" leaving={false} joined={false} actions={{ onKind: () => {}, onRetry: () => {}, onRemove: () => {}, onCopyPath: () => {}, onMention: () => {} }} />
 			</MemoryRouter>,
 		);
 		assert.match(failed, /<\/button>[^]*space-file-blocks-f_mid[^]*>Failed<[^]*space-file-retry-f_mid/, "a failed file keeps Failed and Retry, after the blocks, beside the button");

@@ -5,7 +5,7 @@ import { useSpaces } from "@/frontend/components/space-context";
 import { spaceColorVar, useSpaceInk } from "@/frontend/components/space-color";
 import { SpaceDialog, type SpaceDialogMode } from "@/frontend/components/space-dialog";
 import { STRIP, useTabStrip } from "@/frontend/components/tab-strip";
-import { ASK_PAGE } from "@/frontend/components/teacher/ask-place";
+import { ASK_PAGE, ASK_RESUME_STATE } from "@/frontend/components/teacher/ask-place";
 import { chip } from "@/frontend/components/ui/chip";
 import { tabWorkTag } from "@/frontend/components/work/work-model";
 import { cn } from "@/frontend/lib/utils";
@@ -52,7 +52,7 @@ export function SpaceTabs({ selected }: { selected: string }) {
 			<Link to="/" data-testid="nav-home" aria-current={selected === "today" ? "page" : undefined} data-lit={selected === "today" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "today"))}>
 				Home
 			</Link>
-			<Link to={ASK_PAGE} data-testid="nav-ask" aria-current={selected === "ask" ? "page" : undefined} data-lit={selected === "ask" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "ask"))}>
+			<Link to={ASK_PAGE} state={selected === "ask" ? undefined : ASK_RESUME_STATE} data-testid="nav-ask" aria-current={selected === "ask" ? "page" : undefined} data-lit={selected === "ask" ? "" : undefined} className={cn(BAR_TAB, "shrink-0", barTabState(selected === "ask"))}>
 				Ask
 			</Link>
 			{/* Too many tabs to fit even squeezed: they scroll, fading out at a cut edge; Home, Ask and the + stay put. */}

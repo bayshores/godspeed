@@ -1,5 +1,7 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useWaited } from "@/frontend/components/loading";
+import { useLastWhileClosing } from "@/frontend/components/presence";
+import { useFold } from "@/frontend/components/use-fold";
 import { useSheetGlide } from "@/frontend/components/use-sheet-glide";
 import { cn } from "@/frontend/lib/utils";
 import type { SpaceNote, DeadlineProgress, ProgressPayload } from "@/shared/core";
@@ -162,7 +164,7 @@ export const OverviewBody = memo(function OverviewBody({
 					</div>
 				)}
 				<div className={cn("flex min-w-0 flex-1 flex-col gap-(--lh-gap)", waited && "lh-set")}>
-					{note && <TeacherNote note={note} nowMs={nowMs} />}
+					<TeacherNoteFold note={note} nowMs={nowMs} />
 					{hasSpace && <NotesCard spaceId={data?.spaceId ?? null} />}
 					<LessonRecord finished={actions.shown ? finished : null} none={actions.shown?.length === 0} nowMs={nowMs} actions={actions} />
 					{hasSpace && data && <SpaceFacts progress={data} />}
@@ -173,3 +175,18 @@ export const OverviewBody = memo(function OverviewBody({
 		</div>
 	);
 });
+
+/** Keeps the teacher note mounted while it folds away after a later exam or quiz ends. */
+function TeacherNoteFold({ note, nowMs }: { note: SpaceNote | undefined; nowMs: number | null }) {
+	const open = note !== undefined;
+	const fold = useFold(open);
+	const { shown } = useLastWhileClosing(open ? note : null);
+	if (!fold.mounted || !shown) return null;
+	return (
+		<div className="lh-collapse" data-state={fold.state}>
+			<div>
+				<TeacherNote note={shown} nowMs={nowMs} />
+			</div>
+		</div>
+	);
+}

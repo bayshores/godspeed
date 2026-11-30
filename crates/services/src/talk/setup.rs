@@ -22,19 +22,20 @@ const BRIEFING_MAX_CHARS: usize = 8_000;
 /// The talk session's instructions and tools on `agent`. No tool ends the turn: the agent ends it
 /// when it has answered. Each tool is godspeed's data tool as the agent calls it; the agent's name
 /// is what the activity log and saved rules show.
-pub(crate) fn talk_setup(app: &Arc<App>, agent: FolderAgent) -> LessonSetup {
+pub(crate) fn talk_setup(app: &Arc<App>, agent: FolderAgent, chat_id: &str) -> LessonSetup {
 	let caller = agent.label();
+	let chat_id = chat_id.to_owned();
 	let tools: Vec<Arc<dyn Tool>> = tool_list()
 		.items()
 		.iter()
 		.map(|tool| {
 			let name = tool["name"].str_or_empty().to_owned();
-			let (app, run_name, check_name) = (Arc::downgrade(app), name.clone(), name.clone());
+			let (app, run_name, check_name, chat_id) = (Arc::downgrade(app), name.clone(), name.clone(), chat_id.clone());
 			FnTool::immediate_async(&name, tool["description"].str_or_empty(), tool["inputSchema"].clone(), move |args| {
-				let (app, name) = (app.clone(), run_name.clone());
+				let (app, name, chat_id) = (app.clone(), run_name.clone(), chat_id.clone());
 				async move {
 					let Some(app) = app.upgrade() else { return failure("godspeed is closing") };
-					run_tool(&ToolCall { app: &app, caller: Some(caller) }, &name, &args).await
+					run_tool(&ToolCall { app: &app, caller: Some(caller), chat_id: Some(&chat_id) }, &name, &args).await
 				}
 			})
 			.prepared(move |args| checked_arguments(&check_name, &args))

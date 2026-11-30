@@ -36,7 +36,7 @@ import {
 	withOpenReview,
 } from "@/shared/core";
 import { problemMessage } from "@/frontend/components/lesson/problem-choices-model";
-import { goAheadLabel, initialPromptOwed, problemPosed, restoreUnsent, sendBlockedReason } from "@/frontend/components/lesson/chat-helpers";
+import { goAheadLabel, initialPromptOwed, problemPosed, restoreUnsent, sendBlockedReason, unstarted } from "@/frontend/components/lesson/chat-helpers";
 import { holdsDraft } from "@/frontend/components/lesson/lesson-drafts-model";
 import { lessonError, retryAction } from "@/frontend/components/lesson/lesson-error-model";
 import { useLessonDrafts } from "@/frontend/components/lesson/use-lesson-drafts";
@@ -476,13 +476,15 @@ export function Chat({
 
 	// With nothing to answer, "Your turn" says what is next and holds the one key that goes on.
 	const { atStop } = lessonStop;
+	const blank = opened && !busy && unstarted(nativeMessages);
 	const goLabel = goAheadLabel({ kind, problemList: problems !== null, startLabel: startLabel ?? null, teacherSpoke, posedAny });
 	const lessonNotes = useLessonNotes(chatId, atStop?.kind === "end");
-	const next = turnNext({ stop: atStop, problemList: problems !== null, goLabel, busy, error: error !== null, nothingWritten: unwritten, notes: lessonNotes.notes, obsidian: lessonNotes.obsidian });
+	const next = turnNext({ stop: atStop, problemList: problems !== null, goLabel, busy, error: error !== null, unstarted: blank, nothingWritten: unwritten, notes: lessonNotes.notes, obsidian: lessonNotes.obsidian });
 	const onNext = (action: NextAction) => {
 		if (action === "keep-going") {
 			if (atStop) keepGoing(atStop.stopOf);
 		} else if (action === "done-for-today") lessonStop.doneForToday();
+		else if (action === "start") void send({ type: "text", text: rename.title });
 		else void send({ type: action === "start-again" ? "continue" : "next" });
 	};
 	const errorLine = error && { text: lessonError(error.message).text, detail: error.message, onRetry: retry };
@@ -567,8 +569,8 @@ export function Chat({
 	const echo = useMemo(() => titleEcho(messages, rename.title), [messages, rename.title]);
 	// With "Your turn" up and nothing drawn in the lesson text (a lesson that opens with a problem), its sheet is left out.
 	const textShows = useMemo(
-		() => busy || stoppedEmpty || messages.length === 0 || messages.some((m, i) => messageShows(m, i === echo, inTurn)),
-		[busy, stoppedEmpty, messages, echo, inTurn],
+		() => busy || stoppedEmpty || blank || messages.some((m, i) => messageShows(m, i === echo, inTurn)),
+		[busy, stoppedEmpty, blank, messages, echo, inTurn],
 	);
 
 	return (
@@ -621,6 +623,7 @@ export function Chat({
 											phases={phases}
 											status={status}
 											busy={busy}
+											blank={blank}
 											stoppedEmpty={stoppedEmpty}
 											work={work}
 											problemSheet={problemShown}

@@ -27,7 +27,14 @@ fn catch_up_lessons(app: &Arc<App>, now: i64) -> Result<(), String> {
 			continue;
 		}
 		let scope = record["spaceId"].as_str();
-		if uncovered_tokens(app, id, scope)? == 0.0 {
+		let uncovered = match uncovered_tokens(app, id, scope) {
+			Ok(tokens) => tokens,
+			Err(err) => {
+				eprintln!("[catch-up] lesson {id} skipped: {err}");
+				continue;
+			}
+		};
+		if uncovered == 0.0 {
 			continue;
 		}
 		let idle_for = time::parse_date(record["updatedAt"].str_or_empty()).map(|at| now - at);
@@ -70,5 +77,24 @@ mod tests {
 		};
 		assert!(handed(), "the start hands the lesson out");
 		assert!(handed(), "and so does the next call, in case the first run failed");
+	}
+
+	#[tokio::test]
+	async fn one_corrupt_space_graph_does_not_stop_later_lessons_from_catching_up() {
+		let root = scratch_dir("catch-up-corrupt");
+		let app = test_app(&root);
+		let bad_space = app.stores.spaces.create_space(&json!({ "name": "Bad" })).unwrap()["id"].str_or_empty().to_owned();
+		let bad_chat = app.stores.chats.create_chat("bad", None, Some(&bad_space), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let ok_chat = app.stores.chats.create_chat("ok", None, None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		let taught = "A limit is the value a function approaches. ".repeat(20);
+		let said = json!({ "id": "msg_a", "role": "assistant", "content": [{ "type": "text", "text": taught }], "stopReason": "stop", "timestamp": 1 });
+		app.stores.chats.save_messages(&bad_chat, std::slice::from_ref(&said)).unwrap();
+		app.stores.chats.save_messages(&ok_chat, &[said]).unwrap();
+		// Corrupt the bad space's graph JSON so reading its uncovered tokens fails.
+		let graph_path = app.paths.data.join("spaces").join(&bad_space).join("graph.json");
+		std::fs::create_dir_all(graph_path.parent().unwrap()).unwrap();
+		gs_base::fsx::write_text_atomic(&graph_path, "{broken json").unwrap();
+		catch_up_lessons(&app, clock::now_ms()).unwrap();
+		assert!(app.turns.leftover_timers.lock().contains_key(&ok_chat), "healthy lesson still catches up");
 	}
 }

@@ -1,5 +1,32 @@
 [
 	{
+		"version": "0.6.83",
+		"date": "2026-11-29",
+		"changes": [
+			"The terminal is gone. godspeed now runs Claude Code or Codex inside the app. Pick one in Settings, Teacher. godspeed checks that it is installed, new enough and signed in, and shows a key for whatever is missing. Claude Code needs 2.1.331 or newer and uses the sign-in you already have. Codex needs 0.169.0 or newer and asks you to sign in once inside godspeed.",
+			"Other MCP apps can no longer connect to godspeed.",
+			"Talking to your teacher has its own page, Ask. Replies appear as they are written, you can attach pictures and PDFs, and you pick the model next to Send. The panel on the right edge now only shows what the teacher is doing.",
+			"When the teacher wants to run a command, change a file or open a web page, a card asks you to Allow, Deny, or steer it with Instead….",
+			"Big workspace updates wait for your approval first. In Ask, the teacher shows a Plan Card with checkable steps and a weight badge where you can Approve, Cancel, or pick Do it differently. New study files and background space checks wait for your say-so before running, and you can stop running background checks or deadline asks.",
+			"The Files page has a Folders view beside Groups so you can browse a space's linked folder with an inline preview for Markdown, text and PDFs, and press ⌘B (or click Files in the top bar) from any page for a quick file tree drawer. You can copy file names or paths, mention files in chat, make folders, rename, drag to move or send to Trash, and the tree updates live as files change on disk.",
+			"With the panel shut, Follow's strip stays at the foot of the page with Back, Following or Follow, and Stop or Read controls, and clearer highlights of what the teacher is pointing at.",
+			"Ask it to get you ready for an exam with no deadline saved and it asks for the date first. A Skip key starts the lesson without one. A date you give during a study lesson is saved and tied to that lesson.",
+			"A space shows your newest unfinished lesson as a large Continue card, with when you left it and where you stopped.",
+			"The next deadline card has Mark done, and Next for the one after it. Overdue deadlines show a clear notice.",
+			"godspeed notices when a space looks to be missing a deadline, like weekly homework with no next one. It shows as a dashed outline, and one key asks the teacher to update the space.",
+			"A new look. Text is set more like a book, each space's color marks its small details, Graphite is darker, and clicks answer at once.",
+			"Lessons are laid out again. The box you type in stays at the bottom with Stop beside Send. In a wide window an open problem takes the left half, and a problem from a PDF is one sheet with your part highlighted.",
+			"While the teacher works, the lesson shows what it is doing and the page it is reading, and the reply is written in as it comes.",
+			"The teacher draws figures itself, under its reply.",
+			"Homework lessons teach before they ask, help gets stronger the more you miss, and the teacher stops repeating the open problem.",
+			"Click Noise in the top bar for soft brown noise while you study.",
+			"You can start a lesson from any page, even before you have made a space, and you can unlink a space's folder.",
+			"Asked to read a range of pages, the teacher now reads all of them instead of only the first, up to a size limit.",
+			"Claude Code's own memory is off inside godspeed, so the notes you can see in Settings are what the teacher remembers about you.",
+			"Windows narrower than before now fit, notices stay off your buttons, math in a line is no longer clipped on Windows, pressing Enter while typing with an IME no longer sends early, and trying a failed reply again no longer sends your message twice."
+		]
+	},
+	{
 		"version": "0.6.82",
 		"date": "2026-11-21",
 		"changes": [

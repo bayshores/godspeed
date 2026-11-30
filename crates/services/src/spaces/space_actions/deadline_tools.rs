@@ -199,7 +199,7 @@ impl SpaceActions {
 			Ok(mocks) => mocks,
 			Err(failure) => return ToolOutcome::Err(failure.error),
 		};
-		let mut removed = change(format!("Removing {removed_name}"), &Json::from(space_id), "deadline", deadline_id, "/");
+		let mut removed = change(format!("Removing {removed_name}"), &Json::from(space_id), "deadline", deadline_id, "/space/deadlines");
 		if let Some(obj) = removed.as_obj_mut() {
 			obj.insert("removed", true);
 		}

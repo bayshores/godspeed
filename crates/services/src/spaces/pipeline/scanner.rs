@@ -37,12 +37,14 @@ pub fn start_space_scanner(app: &Arc<App>) {
 	if app.spaces.scanner_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
 		return;
 	}
+	crate::spaces::folder_watch::sync_folder_watchers(app);
 	let timer = app.clone();
 	detach("spaces", async move {
 		let mut due = clock::now_ms() + SCAN_PERIOD_MS;
 		loop {
 			clock::sleep_until(due).await;
 			due = clock::now_ms() + SCAN_PERIOD_MS;
+			crate::spaces::folder_watch::sync_folder_watchers(&timer);
 			for summary in timer.stores.spaces.list_spaces() {
 				if !summary["closed"].truthy() && summary["linkedFolder"].truthy() {
 					scan_linked_folder(&timer, summary["id"].str_or_empty(), false);
@@ -88,6 +90,8 @@ mod tests {
 		app.stores.spaces.save_files(&id, vec![json!({ "id": "f1", "origin": "copied", "name": "Notes.md", "path": "f1/Notes.md", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" })], &[]).unwrap();
 		app.stores.spaces.add_deadline(&id, &json!({ "kind": "exam", "name": "Final", "date": "2099-03-02" })).unwrap();
 		scan_at_start(&app).await;
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(id.as_str()), "the exam with nothing linked is checked");
+		assert!(app.spaces.requests.running.lock().checking.is_none(), "checks wait for learner approval instead of auto-running");
+		let proposed = crate::spaces::proposals::list_proposals(&app);
+		assert_eq!(proposed["proposals"][0]["spaceId"].as_str(), Some(id.as_str()), "the exam with nothing linked is proposed");
 	}
 }

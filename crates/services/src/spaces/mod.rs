@@ -11,6 +11,7 @@
 pub mod citations;
 pub mod deadline_requests;
 pub mod gaps;
+pub mod proposals;
 pub mod space_actions;
 pub mod space_card;
 pub mod space_checks;
@@ -20,6 +21,9 @@ mod start_lesson;
 mod deadlines;
 mod files;
 mod folder;
+mod folder_ops;
+mod folder_tree;
+mod folder_watch;
 mod kept_pages;
 mod lifecycle;
 mod pipeline;
@@ -32,6 +36,8 @@ pub use deadlines::{add_space_deadline, deadline_about, deadline_with_space, lis
 pub use files::{add_copied_file, remove_file, retry_file, set_file_kind, source_id_for};
 pub(crate) use files::{AGENT_FILE_READING_REFUSAL, add_file_from_path, add_made_file, tie_file_to_lesson, write_agent_file};
 pub use folder::{folder_status_of, link_folder, scan_linked_folder, unlink_folder};
+pub use folder_ops::{create_tree_folder, move_tree_entry, trash_tree_entry, upload_to_tree_folder};
+pub use folder_tree::{space_tree, tree_file_preview, tree_pdf_page};
 pub(crate) use kept_pages::{keep_page, kept_pages_at};
 pub use lifecycle::{close_space_work, delete_space, move_chat_to_space, request_space_scope, update_space};
 pub use pipeline::start_space_scanner;

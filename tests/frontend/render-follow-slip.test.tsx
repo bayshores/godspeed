@@ -31,6 +31,7 @@ Object.assign(globalThis, {
 });
 
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 const { FollowSlip } = await import("../../src/frontend/components/teacher/follow-slip.tsx");
 
@@ -58,22 +59,64 @@ const VIEW: SlipView = {
 };
 
 /** The slip as the provider hands it, its list open or shut as the learner set it. */
-function Harness({ view, gone }: { view: SlipView | null; gone: AgentAction[] }) {
+function Harness({
+	view,
+	chatId = "chat_1",
+	follow = true,
+	returnTo = null,
+	gone,
+	toggled,
+	backed,
+}: {
+	view: SlipView | null;
+	chatId?: string | null;
+	follow?: boolean;
+	returnTo?: TeacherApi["returnTo"];
+	gone: AgentAction[];
+	toggled: boolean[];
+	backed: number[];
+}) {
 	const [open, setOpen] = React.useState(false);
-	const slip: Slip | null = view && { view, still: true, open, setOpen };
-	const api = { slip, go: (a: AgentAction) => gone.push(a) } as unknown as TeacherApi;
+	const slip: Slip | null = view && { view, chatId, still: true, open, setOpen };
+	const api = {
+		name: "Ada",
+		follow,
+		setFollow: (on: boolean) => toggled.push(on),
+		held: false,
+		returnTo,
+		goBack: () => backed.push(1),
+		slip,
+		go: (a: AgentAction) => gone.push(a),
+	} as unknown as TeacherApi;
 	return (
-		<TeacherContext.Provider value={api}>
-			<FollowSlip />
-		</TeacherContext.Provider>
+		<MemoryRouter>
+			<TeacherContext.Provider value={api}>
+				<FollowSlip />
+			</TeacherContext.Provider>
+		</MemoryRouter>
 	);
 }
 
-async function mount(view: SlipView | null, gone: AgentAction[] = []) {
+async function mount(
+	view: SlipView | null,
+	opts: { chatId?: string | null; follow?: boolean; returnTo?: TeacherApi["returnTo"]; gone?: AgentAction[]; toggled?: boolean[]; backed?: number[] } = {},
+) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	root = createRoot(host);
-	await act(async () => root!.render(<Harness view={view} gone={gone} />));
+	await act(async () =>
+		root!.render(
+			<Harness
+				view={view}
+				chatId={opts.chatId}
+				follow={opts.follow}
+				returnTo={opts.returnTo}
+				gone={opts.gone ?? []}
+				toggled={opts.toggled ?? []}
+				backed={opts.backed ?? []}
+			/>,
+		),
+	);
 }
 const q = (id: string) => document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
 const click = (el: HTMLElement | null) => act(async () => el!.click());
@@ -104,7 +147,7 @@ describe("Follow's slip", () => {
 	it("a change row goes to it, a file read opens the source pop-up", async () => {
 		globalThis.fetch = (async () => Response.json({ range: "p. 1", page: null, text: "Problem 1", marks: null })) as typeof fetch;
 		const gone: AgentAction[] = [];
-		await mount(VIEW, gone);
+		await mount(VIEW, { gone });
 		await click(q("follow-slip-line"));
 		const row = (i: number) => [...document.querySelectorAll<HTMLElement>('[data-testid="follow-slip-row"]')][i]!;
 		await click(row(2));
@@ -124,10 +167,44 @@ describe("Follow's slip", () => {
 
 	it("while Follow waits, its Go to key goes to the change it waits to show", async () => {
 		const gone: AgentAction[] = [];
-		await mount({ ...VIEW, line: "Paused while you type", mark: "still", paused: true, waiting: hw7 }, gone);
+		await mount({ ...VIEW, line: "Paused while you type", mark: "still", paused: true, waiting: hw7 }, { gone });
 		const key = q("follow-slip-go")!;
 		assert.equal(key.textContent, "Go to Deadlines");
 		await click(key);
 		assert.ok(gone[0] === hw7);
+	});
+
+	it("exposes inline Follow toggle, contextual Back, Stop while live, and Read once done", async () => {
+		const toggled: boolean[] = [];
+		const backed: number[] = [];
+		const aborted: string[] = [];
+		globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+			aborted.push(`${String(url)}:${String(init?.body ?? "")}`);
+			return Response.json({ ok: true });
+		}) as typeof fetch;
+		await mount(VIEW, { follow: true, returnTo: { path: "/", spaceId: null }, toggled, backed });
+		const toggle = q("follow-slip-toggle")!;
+		assert.equal(toggle.textContent, "Following");
+		assert.equal(toggle.getAttribute("aria-pressed"), "true");
+		await click(toggle);
+		assert.deepEqual(toggled, [false]);
+		const back = q("follow-slip-back")!;
+		assert.equal(back.textContent, "Back");
+		assert.equal(back.getAttribute("title"), "Back to Home");
+		await click(back);
+		assert.equal(backed.length, 1);
+		await click(q("follow-slip-stop"));
+		assert.ok(aborted[0]?.includes("/api/activity/abort"));
+		assert.ok(aborted[0]?.includes("chat_1"));
+		assert.equal(q("follow-slip-read"), null, "Read appears only once done");
+
+		await act(async () => root?.unmount());
+		document.body.innerHTML = "";
+		await mount({ ...VIEW, line: "Done, 3 steps", mark: "done", count: null }, { follow: false });
+		assert.equal(q("follow-slip-toggle")?.textContent, "Follow");
+		assert.equal(q("follow-slip-stop"), null);
+		const read = q("follow-slip-read")!;
+		assert.equal(read.tagName, "A");
+		assert.equal(read.getAttribute("href"), "/ask/chat_1");
 	});
 });

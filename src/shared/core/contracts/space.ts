@@ -30,10 +30,11 @@ type SpaceFileOrigin = "copied" | "linked";
 /** A file's pipeline state, shown as a badge.
  *  - pending: waiting for its turn (or a space-info file: nothing to do)
  *  - extracting: being turned into facts
- *  - ready: facts are in the space graph (or, for info files, readable)
+ *  - waiting-approval: indexed locally for search (0 tokens), waiting for learner approval to build facts
+ *  - ready: facts are in the space graph (or searchable only when factsSkipped is true, or info files)
  *  - failed: the last attempt failed (see `error`)
  *  - needs-whisper: a recording, but whisper.cpp/ffmpeg are not installed */
-type SpaceFileStatus = "pending" | "extracting" | "ready" | "failed" | "needs-whisper";
+type SpaceFileStatus = "pending" | "extracting" | "waiting-approval" | "ready" | "failed" | "needs-whisper";
 
 /** Installs the speech tool recordings need (whisper.cpp and ffmpeg). */
 export const SPEECH_TOOL_INSTALL = "brew install whisper-cpp ffmpeg";
@@ -110,6 +111,8 @@ export interface SpaceFile {
 	 *  file's id. The PDF is read into facts and shown; the .tex is its
 	 *  source. Set by the server whenever the file list changes. */
 	pdfId?: string;
+	/** Learner chose "Keep searchable only" (0 tokens); file stays study material without graph facts. */
+	factsSkipped?: true;
 }
 
 /** A file that left the space (gone from its linked folder, or removed by
@@ -416,4 +419,49 @@ function isTranscriptFile(name: string): boolean {
 export function isRecordingOrCaptions(name: string): boolean {
 	return isRecordingFile(name) || isTranscriptFile(name);
 }
+
+/** One directory in a space's live folder tree (GET /api/spaces/:id/tree). */
+export interface TreeDirNode {
+	kind: "dir";
+	name: string;
+	relPath: string;
+	children: TreeNode[];
+}
+
+/** One file in a space's live folder tree (linked folder file or copied space file). */
+export interface TreeFileNode {
+	kind: "file";
+	name: string;
+	relPath: string;
+	/** Set for copied files; linked files join `linkedRoot` + `relPath`. */
+	fullPath?: string | null;
+	size: number;
+	/** True when tracked by Godspeed as a study or info file. */
+	supported: boolean;
+	copied?: true;
+	fileId?: string;
+	spaceKind?: SpaceFileKind;
+	status?: SpaceFileStatus;
+	addedAt?: string;
+	foundByScan?: true;
+}
+
+export type TreeNode = TreeDirNode | TreeFileNode;
+
+/** GET /api/spaces/:id/tree. */
+export interface SpaceTreeResponse {
+	linkedRoot: string | null;
+	tree: TreeNode[];
+	copiedFiles: TreeFileNode[];
+	truncated: boolean;
+	maxEntries: number;
+	readError?: string;
+}
+
+/** GET /api/spaces/:id/tree/preview. */
+export type TreePreviewResponse =
+	| { kind: "markdown" | "text"; name: string; modifiedAt: string; text: string }
+	| { kind: "pdf"; name: string; modifiedAt: string; pageCount: number; aspect: number }
+	| { kind: "binary"; name: string; modifiedAt: string; reason: string };
+
 

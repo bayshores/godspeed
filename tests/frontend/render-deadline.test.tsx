@@ -359,6 +359,7 @@ describe("a deadline's lessons", () => {
 		renameFailedId: null,
 		deleting: null,
 		moving: null,
+		keepMoved: false,
 		onMenu: none,
 		closeMenu: none,
 		startRename: none,

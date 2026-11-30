@@ -78,9 +78,9 @@ fn take(app: &App, on: &AskedOn, id: &str) -> Option<Waiting> {
 }
 
 /// The learner's answer to a job's question on `on`; false when none waits there by that id.
-pub fn answer_job_ask(app: &App, on: &AskedOn, id: &str, allow: bool) -> bool {
+pub fn answer_job_ask(app: &App, on: &AskedOn, id: &str, allow: bool, message: Option<String>) -> bool {
 	let Some(waiting) = take(app, on, id) else { return false };
-	let _ = waiting.reply.send(Verdict { allow, message: None });
+	let _ = waiting.reply.send(Verdict { allow, message });
 	told(app, on);
 	true
 }
@@ -123,8 +123,8 @@ mod tests {
 		assert!(asks_on(&app, &AskedOn::Sheet("dl_2".to_owned())).is_empty(), "another sheet shows nothing");
 		assert!(asks_on(&app, &AskedOn::Lesson("dl_1".to_owned())).is_empty());
 		let id = asks_on(&app, &sheet)[0]["id"].str_or_empty().to_owned();
-		assert!(!answer_job_ask(&app, &AskedOn::Sheet("dl_2".to_owned()), &id, true), "answered only where it shows");
-		assert!(answer_job_ask(&app, &sheet, &id, true));
+		assert!(!answer_job_ask(&app, &AskedOn::Sheet("dl_2".to_owned()), &id, true, None), "answered only where it shows");
+		assert!(answer_job_ask(&app, &sheet, &id, true, None));
 		assert_eq!(asked.await.unwrap(), Verdict { allow: true, message: None });
 		assert!(asks_on(&app, &sheet).is_empty());
 	}

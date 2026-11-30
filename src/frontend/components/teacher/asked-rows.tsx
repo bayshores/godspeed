@@ -1,13 +1,12 @@
 import { Link } from "react-router";
 import { ErrorLine } from "@/frontend/components/error-line";
-import { useGuardedAction } from "@/frontend/components/use-guarded-action";
-import { jsonInit, send } from "@/frontend/lib/api";
 import { cn } from "@/frontend/lib/utils";
 import { ACTIVITY_ROW, ACTIVITY_ROWS } from "./activity-look";
 import { askHref } from "./ask-place";
 import type { AskedRow } from "./asked-model";
 import { RoundRows, useStepCite } from "./round-rows";
 import type { Asked } from "./teacher-context";
+import { useStopTurn } from "./use-stop-turn";
 
 const STEP = "flex min-h-7 w-full items-center gap-2.5 py-1 text-left";
 
@@ -57,13 +56,7 @@ const SAYS: Record<Exclude<AskedRow["state"], "working">, (name: string) => stri
 };
 
 function Row({ row, name, asked, onLink }: { row: AskedRow; name: string; asked: Asked; onLink: Parameters<typeof RoundRows>[0]["onLink"] }) {
-	const { busy, error, run } = useGuardedAction();
-	const stop = () =>
-		void run(async () => {
-			const { error, status } = await send("/api/activity/abort", jsonInit("POST", { kind: "turn", id: row.id }));
-			// Not found / not running: it already ended, which is what Stop wants.
-			return status === 404 || status === 409 ? null : error;
-		});
+	const { busy, error, stop } = useStopTurn(row.id, row.state === "working");
 	const steps = row.state === "working" && asked.round?.chatId === row.id ? asked.round.rows : [];
 	return (
 		<div data-testid="asked-row" data-state={row.state} className={cn(ACTIVITY_ROW, "lh-rise flex flex-col")}>

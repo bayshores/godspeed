@@ -18,6 +18,8 @@ export function teacherApi(over: Partial<TeacherApi> = {}): TeacherApi {
 		working: false,
 		setLesson: () => {},
 		go: () => {},
+		returnTo: null,
+		goBack: () => {},
 		slip: null,
 		offer: null,
 		held: false,

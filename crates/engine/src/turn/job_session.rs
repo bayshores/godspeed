@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use gs_base::clock;
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict};
 
@@ -84,6 +85,7 @@ pub struct Finished {
 /// What a running job keeps between events.
 struct Run {
 	job: OneOff,
+	folds_steers: bool,
 	calls: usize,
 	text: String,
 	capped: bool,
@@ -101,7 +103,7 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		() = abort.aborted() => return Err(RunError::Aborted),
 		opened = runtime.open(spec) => opened.map_err(RunError::Failed)?,
 	};
-	let mut run = Run { job, calls: 0, text: String::new(), capped: false };
+	let mut run = Run { job, folds_steers: runtime.agent() == FolderAgent::Codex, calls: 0, text: String::new(), capped: false };
 	let mut input = std::mem::take(&mut run.job.input);
 	let mut follow_up = run.job.follow_up.take();
 	loop {
@@ -164,7 +166,15 @@ impl Run {
 						(Some(approve), false) => unless_aborted(&abort, session, approve(ask)).await?,
 						_ => Verdict { allow: false, message: None },
 					};
+					let steer_note = (!verdict.allow && self.folds_steers)
+						.then(|| verdict.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
+						.flatten();
 					let _ = reply.send(verdict);
+					if let Some(note) = steer_note
+						&& let Err(err) = session.steer(&[Part::Text(format!("Do not run that. Instead: {note}"))]).await
+					{
+						eprintln!("[job] approval steer did not reach the agent: {err}");
+					}
 				}
 				SessionEvent::Usage(usage) => self.used(session, usage).await,
 				SessionEvent::Ended(End::Completed) => return Ok(()),

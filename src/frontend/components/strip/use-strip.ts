@@ -6,6 +6,7 @@ import { useAgentSetup } from "@/frontend/components/agent-setup/agent-setup-con
 import { useMinute } from "@/frontend/components/countdown";
 import { noticesAlone, setNoticesOpen, useNotices } from "@/frontend/components/notice-store";
 import { deadlineHref } from "@/frontend/components/overview/overview-model";
+import { useProposals } from "@/frontend/components/proposals/proposals-context";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useOpenInSpace } from "@/frontend/components/use-join-space";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
@@ -27,6 +28,7 @@ export function useStrip() {
 	const openInSpace = useOpenInSpace();
 	const { feed } = useActivity();
 	const { deadlines } = useOpenDeadlines();
+	const { count: proposalsWaiting } = useProposals();
 	const minute = useMinute();
 	const ready = useReadyLessons();
 	const notices = useNotices();
@@ -90,9 +92,9 @@ export function useStrip() {
 		},
 		[leave, navigate],
 	);
-	// While Follow's slip says why it waits, its "Go to" is the one: the peek leaves its own out.
+	// While Follow's slip is already showing a "Go to" button, the peek leaves its own out.
 	const slip = teacher?.slip?.view ?? null;
-	const offered = slip?.paused ? null : (teacher?.offer ?? null);
+	const offered = slip?.paused || slip?.waiting ? null : (teacher?.offer ?? null);
 	const goWords = teacher && goLabel({ following: teacher.follow, offer: offered, held: teacher.held });
 	const go = teacher?.go;
 	const offer = useMemo(
@@ -120,6 +122,11 @@ export function useStrip() {
 		[due, lessonDeadline, leave, openInSpace],
 	);
 
+	const openProposals = useCallback(() => {
+		leave();
+		setPanelOpen?.(true);
+	}, [leave, setPanelOpen]);
+
 	if (!teacher) return null;
 	return {
 		name,
@@ -129,12 +136,14 @@ export function useStrip() {
 		slipLine: slip?.line ?? null,
 		panelOpen,
 		waiting: notices.waiting,
+		proposalsWaiting,
 		noticesOpen: notices.open,
 		offer,
 		due,
 		openDue,
 		click,
 		openLesson,
+		openProposals,
 		inLesson: pathname.startsWith("/chat/"),
 	};
 }

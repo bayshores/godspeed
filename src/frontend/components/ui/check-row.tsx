@@ -42,6 +42,7 @@ export function CheckRow({
 	checked,
 	disabled,
 	radio,
+	wrap = false,
 	onToggle,
 }: {
 	testid?: string;
@@ -50,13 +51,15 @@ export function CheckRow({
 	checked: boolean;
 	disabled: boolean;
 	radio?: string;
+	/** Allow long labels to wrap across lines instead of truncating. */
+	wrap?: boolean;
 	onToggle: () => void;
 }) {
 	return (
-		<label className="flex shrink-0 cursor-pointer items-center gap-2.5 py-1.5">
+		<label className={cn("flex shrink-0 cursor-pointer gap-2.5 py-1.5", wrap ? "items-start" : "items-center")}>
 			<input type={radio ? "radio" : "checkbox"} name={radio} data-testid={testid} checked={checked} disabled={disabled} onChange={onToggle} className="peer sr-only" />
-			<CheckBox mark={checked ? "tick" : null} />
-			<span title={label} className="min-w-0 flex-1 truncate text-ui text-ink">
+			<CheckBox mark={checked ? "tick" : null} className={wrap ? "mt-0.5" : undefined} />
+			<span title={label} className={cn("min-w-0 flex-1 text-ui text-ink", wrap ? "leading-snug" : "truncate")}>
 				{label}
 			</span>
 			{note && <span className="shrink-0 text-ui text-ink-2">{note}</span>}

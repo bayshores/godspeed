@@ -46,11 +46,11 @@ interface SharedDeadlines {
 	/** True once for each tick, however many blocks draw the deadline. */
 	claimDoneSound: (id: string) => boolean;
 	/** Save a deadline's done and read the lists again; `failed` is the
-	 *  notice when the save doesn't work. Settles once the lists are read. */
-	setDone: (d: DeadlineRef, done: boolean, failed: string) => Promise<void>;
+	 *  notice when the save doesn't work. Resolves true when saved. */
+	setDone: (d: DeadlineRef, done: boolean, failed: string) => Promise<boolean>;
 }
 
-const OpenDeadlinesContext = createContext<SharedDeadlines>({ fetched: null, error: null, load: async () => {}, tickedNow: () => false, claimDoneSound: () => false, setDone: async () => {} });
+const OpenDeadlinesContext = createContext<SharedDeadlines>({ fetched: null, error: null, load: async () => {}, tickedNow: () => false, claimDoneSound: () => false, setDone: async () => false });
 
 export function OpenDeadlinesProvider({ children }: { children: React.ReactNode }) {
 	// A failed read keeps what we have; the error only matters before a first list.
@@ -105,8 +105,8 @@ export function OpenDeadlinesProvider({ children }: { children: React.ReactNode 
 	// The deadlines whose save is out: a second click on the same key sends nothing.
 	const saving = useRef(new Set<string>());
 	const setDone = useCallback(
-		async (d: DeadlineRef, done: boolean, failed: string) => {
-			if (saving.current.has(d.id)) return;
+		async (d: DeadlineRef, done: boolean, failed: string): Promise<boolean> => {
+			if (saving.current.has(d.id)) return false;
 			saving.current.add(d.id);
 			try {
 				setNotice(null);
@@ -117,10 +117,11 @@ export function OpenDeadlinesProvider({ children }: { children: React.ReactNode 
 				if (error) {
 					setNotice(failed);
 					unname(d.id);
-					return;
+					return false;
 				}
 				await load();
 				if (done) tick.over = setTimeout(() => unname(d.id), MOMENT_MS);
+				return true;
 			} finally {
 				saving.current.delete(d.id);
 			}
@@ -148,9 +149,9 @@ interface OpenDeadlinesState {
 	gaps: SpaceGap[];
 	/** Why the last read failed; null once one succeeds. */
 	error: string | null;
-	/** Both settle once the save is read back, or at once, sending nothing, while that deadline's save is still out. */
-	markDone: (d: DeadlineRef) => Promise<void>;
-	undo: (d: DeadlineRef) => Promise<void>;
+	/** Both settle once the save is read back (true when saved), or false immediately while that deadline's save is still out. */
+	markDone: (d: DeadlineRef) => Promise<boolean>;
+	undo: (d: DeadlineRef) => Promise<boolean>;
 	/** Wave a space's gap off (its key), then read the lists again; the error line, or null. */
 	answerGap: (gap: Pick<SpaceGap, "spaceId" | "key">) => Promise<WriteResult>;
 	/** Read the lists again now (Try again). */

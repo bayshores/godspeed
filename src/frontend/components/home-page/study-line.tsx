@@ -44,7 +44,7 @@ export function StudyLine({ spaces, busyOn, onStudy }: { spaces: readonly SpaceS
 				value={text}
 				onChange={(e) => setText(e.target.value)}
 				onKeyDown={(e) => {
-					if (isStartKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing })) {
+					if (isStartKey(e)) {
 						e.preventDefault();
 						submit();
 					}

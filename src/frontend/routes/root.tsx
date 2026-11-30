@@ -12,6 +12,7 @@ import { VaultProvider } from "@/frontend/components/vault/vault-context";
 import { AgentFolderProvider } from "@/frontend/components/agent-folder/agent-folder-context";
 import { AgentSetupProvider } from "@/frontend/components/agent-setup/agent-setup-context";
 import { OpenDeadlinesProvider } from "@/frontend/components/use-open-deadlines";
+import { ProposalsProvider } from "@/frontend/components/proposals/proposals-context";
 import { AppShell } from "@/frontend/components/app-shell";
 import { ActivityProvider } from "@/frontend/components/activity-dock";
 import UpdateBanner from "@/frontend/components/update-banner";
@@ -86,7 +87,9 @@ function Providers({ boot, children }: { boot: BootInfo; children: ReactNode }) 
 								<SpaceProvider initialActive={boot.activeSpace} initialSpaces={boot.spaces}>
 									<AppearanceProvider initial={boot.appearance}>
 										<VaultProvider>
-											<OpenDeadlinesProvider>{children}</OpenDeadlinesProvider>
+											<OpenDeadlinesProvider>
+												<ProposalsProvider>{children}</ProposalsProvider>
+											</OpenDeadlinesProvider>
 										</VaultProvider>
 									</AppearanceProvider>
 								</SpaceProvider>

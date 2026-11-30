@@ -75,16 +75,15 @@ export function homeLists(open: readonly OpenDeadline[], doneToday: readonly Ope
 /** An overdue deadline is asked about for this many days after its due day. */
 const OVERDUE_ASK_DAYS = 7;
 
-/** The overdue deadline to ask "Done?" about: the oldest one not done,
- *  past due by at most a week and not answered Not yet. */
-export function overdueToAsk(open: readonly OpenDeadline[], asked: readonly string[], nowMs: number): OpenDeadline | null {
-	let oldest: OpenDeadline | null = null;
-	for (const d of open) {
-		const late = nowMs - dueAtMs(d);
-		if (d.done || late <= 0 || late > OVERDUE_ASK_DAYS * DAY || asked.includes(d.id)) continue;
-		if (!oldest || dueAtMs(d) < dueAtMs(oldest)) oldest = d;
-	}
-	return oldest;
+/** The overdue deadlines to ask about: open, past due by at most a week
+ *  and not answered Not yet, oldest first. */
+export function overdueToAsk(open: readonly OpenDeadline[], asked: readonly string[], nowMs: number): OpenDeadline[] {
+	return open
+		.filter((d) => {
+			const late = nowMs - dueAtMs(d);
+			return !d.done && late > 0 && late <= OVERDUE_ASK_DAYS * DAY && !asked.includes(d.id);
+		})
+		.sort((a, b) => dueAtMs(a) - dueAtMs(b));
 }
 
 /** The count block: whole days left, hours on the last day, minutes in

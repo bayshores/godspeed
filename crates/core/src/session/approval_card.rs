@@ -6,9 +6,13 @@ use gs_base::text;
 use gs_json::{Json, json};
 
 use crate::contracts::space::base_name;
+use crate::spaces::work_weight::WeightTier;
 
 /// Claude Code's tools that change files.
 pub(super) const CHANGE_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+/// The kinds of desk approval cards, in order (mirrored as `APPROVAL_KINDS` in TypeScript).
+const APPROVAL_KINDS: [&str; 2] = ["permission", "plan"];
 
 /// What a card's subject is, by name, in `Subject` order (the window's `APPROVAL_SUBJECTS`).
 const APPROVAL_SUBJECTS: [&str; 6] = ["command", "file", "site", "search", "tool", "words"];
@@ -46,7 +50,41 @@ pub(super) fn own_tool_subject(name: &str, input: &Json) -> Option<(Subject, Str
 /// The card's sentence, and its subject when it has one.
 fn card(text: String, subject: Option<(Subject, &str)>) -> Json {
 	let subject = subject.map(|(kind, words)| json!({ "kind": APPROVAL_SUBJECTS[kind as usize], "text": words }));
-	json!({ "text": text, "subject": subject })
+	json!({ "kind": APPROVAL_KINDS[0], "text": text, "subject": subject })
+}
+
+/// Normalized checkable plan steps shared by `plan_card` and `propose_plan` so the browser and
+/// tool result always compare the exact same step ids.
+pub fn normalized_plan_items(args: &Json) -> Vec<(String, String, Option<String>)> {
+	args["items"]
+		.items()
+		.iter()
+		.enumerate()
+		.filter_map(|(i, item)| {
+			let label = item["label"].as_str().map(str::trim).filter(|v| !v.is_empty())?.to_owned();
+			let id = item["id"].as_str().map(str::trim).filter(|v| !v.is_empty()).map_or_else(|| format!("step_{}", i + 1), str::to_owned);
+			let detail = item["detail"].as_str().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+			Some((id, label, detail))
+		})
+		.collect()
+}
+
+/// Formats an interactive workspace plan proposal card for the Ask page's desk.
+fn plan_card(ask: &Json, teacher: &str) -> Json {
+	let field = |key: &str| ask[key].as_str().map(str::trim).filter(|v| !v.is_empty());
+	let title = field("title").map_or_else(|| format!("{teacher} proposed a plan."), str::to_owned);
+	let summary = field("summary").unwrap_or("").to_owned();
+	let tier = field("weight").and_then(WeightTier::parse).unwrap_or(WeightTier::Medium).as_str();
+	let scope = field("scope").unwrap_or("").to_owned();
+	let items: Vec<Json> = normalized_plan_items(ask).into_iter().map(|(id, label, detail)| json!({ "id": id, "label": label, "detail": detail })).collect();
+	json!({
+		"kind": APPROVAL_KINDS[1],
+		"text": title,
+		"title": title,
+		"summary": summary,
+		"weight": { "tier": tier, "label": scope },
+		"items": items,
+	})
 }
 
 /// One of Claude Code's own tools, by what it does to the learner's computer.
@@ -72,6 +110,7 @@ fn tool_card(teacher: &str, name: &str, input: &Json) -> Json {
 pub fn approval_card(ask: &Json, teacher: &str) -> Json {
 	let field = |key: &str| ask[key].as_str().map(str::trim).filter(|v| !v.is_empty());
 	match ask["kind"].as_str() {
+		Some("plan") => plan_card(ask, teacher),
 		Some("tool") => tool_card(teacher, ask["name"].str_or_empty(), &ask["input"]),
 		Some("command") => card(format!("{teacher} wants to run this command."), field("command").map(|c| (Subject::Command, c))),
 		Some("fileChange") => card(format!("{teacher} wants to change files."), None),
@@ -132,5 +171,29 @@ mod tests {
 		for kind in ["fileChange", "permissions", "question", "elicitation", "launch"] {
 			assert!(!said(json!({ "kind": kind })).0.contains('—'), "{kind}");
 		}
+	}
+
+	#[test]
+	fn a_plan_card_keeps_its_title_weight_and_items() {
+		let card = approval_card(
+			&json!({
+				"kind": "plan",
+				"title": "Update CSE 21",
+				"summary": "Check the syllabus and add new homework deadlines.",
+				"weight": "medium",
+				"scope": "2 files, ~8k tokens",
+				"items": [
+					{ "id": "hw7", "label": "Add HW 7", "detail": "Due Friday" },
+					{ "id": "syl", "label": "Link Syllabus.pdf" }
+				]
+			}),
+			"Claude",
+		);
+		assert_eq!(card["kind"], json!("plan"));
+		assert_eq!(card["title"], json!("Update CSE 21"));
+		assert_eq!(card["text"], json!("Update CSE 21"));
+		assert_eq!(card["weight"], json!({ "tier": "medium", "label": "2 files, ~8k tokens" }));
+		assert_eq!(card["items"].items().len(), 2);
+		assert_eq!(card["items"][0], json!({ "id": "hw7", "label": "Add HW 7", "detail": "Due Friday" }));
 	}
 }

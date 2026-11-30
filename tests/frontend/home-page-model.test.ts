@@ -288,17 +288,23 @@ describe("shownCard: the deadline the card shows", () => {
 describe("overdueToAsk", () => {
 	const open = [d("old", "homework", "2026-11-06"), d("recent", "homework", "2026-11-10"), d("future", "homework", "2026-11-14"), d("ancient", "homework", "2026-10-20"), d("ticked", "homework", "2026-11-08", { done: true })];
 
-	it("is the oldest one past due by at most a week that is not done", () => {
-		assert.equal(overdueToAsk(open, [], NOW)?.id, "old");
+	it("returns all open deadlines past due by at most a week, oldest first", () => {
+		assert.deepEqual(
+			overdueToAsk(open, [], NOW).map((x) => x.id),
+			["old", "recent"],
+		);
 	});
 
-	it("goes on to the next after one is answered Not yet", () => {
-		assert.equal(overdueToAsk(open, ["old"], NOW)?.id, "recent");
-		assert.equal(overdueToAsk(open, ["old", "recent"], NOW), null);
+	it("leaves out ones already answered Not yet", () => {
+		assert.deepEqual(
+			overdueToAsk(open, ["old"], NOW).map((x) => x.id),
+			["recent"],
+		);
+		assert.deepEqual(overdueToAsk(open, ["old", "recent"], NOW), []);
 	});
 
 	it("skips one more than a week late, one not due yet and one with nothing open", () => {
-		assert.equal(overdueToAsk([open[2]!, open[3]!], [], NOW), null);
-		assert.equal(overdueToAsk([], [], NOW), null);
+		assert.deepEqual(overdueToAsk([open[2]!, open[3]!], [], NOW), []);
+		assert.deepEqual(overdueToAsk([], [], NOW), []);
 	});
 });

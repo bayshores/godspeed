@@ -221,7 +221,7 @@ describe("the sheet's chat", () => {
 
 	it("shows what the agent waits to be allowed under the working line, and posts the answer", async () => {
 		const posted: Record<string, unknown>[] = [];
-		const ask = { id: "approval_1", text: "Claude Code wants to run a command.", subject: { kind: "command" as const, text: "latexmk -pdf sheet.tex" } };
+		const ask = { id: "approval_1", kind: "permission" as const, text: "Claude Code wants to run a command.", subject: { kind: "command" as const, text: "latexmk -pdf sheet.tex" } };
 		const props = { spaceId: "cls_1", deadlineId: "ddl_2", act: async (b: Record<string, unknown>) => (posted.push(b), null), agentName: "Claude Code", pointed: null, onClearPointed: () => {}, empty: "" };
 		const el = mount(<SheetChat view={{ ...chatView, running: { messageId: "m3" }, approvals: [ask] }} {...props} />);
 		assert.match(el.querySelector("[data-testid=approval-card]")!.textContent!, /wants to run a command\.latexmk -pdf sheet\.tex/);

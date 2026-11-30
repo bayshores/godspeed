@@ -22,6 +22,7 @@ import {
 	pageName,
 	parseFollow,
 	safePage,
+	samePlace,
 	sheetDeadline,
 	type FollowState,
 } from "../../src/frontend/components/teacher/follow.ts";
@@ -41,13 +42,32 @@ describe("visits", () => {
 		}
 		assert.deepEqual(nextStep([]), { step: "done" });
 	});
-	it("up to 5 waiting still tours; more light up together", () => {
+	it("up to 5 waiting still tours; more light up together on the best page", () => {
 		const five = Array.from({ length: BURST_LIMIT }, (_, i) => action({ id: `a${i}` }));
 		assert.equal(nextStep(five).step, "visit");
-		const eight = Array.from({ length: 8 }, (_, i) => action({ id: `a${i}`, label: `Adding HW ${i}` }));
+		const eight = Array.from({ length: 8 }, (_, i) => action({ id: `a${i}`, label: `Adding HW ${i}`, page: `/space/deadline/d${i}` }));
 		const step = nextStep(eight);
 		assert.equal(step.step, "burst");
-		if (step.step === "burst") assert.equal(step.actions.length, 8);
+		if (step.step === "burst") {
+			assert.equal(step.actions.length, 8);
+			assert.equal(step.page, "/space/deadlines", "multiple deadlines burst onto Deadlines");
+			assert.equal(step.spaceId, "cls_a");
+		}
+	});
+	it("groups 2+ consecutive same-space deadline edits onto /space/deadlines instead of flipping pages", () => {
+		const q = [
+			action({ id: "d1", page: "/space/deadline/d1", target: { kind: "deadline", id: "d1" } }),
+			action({ id: "d2", page: "/space/deadline/d2", target: { kind: "deadline", id: "d2" } }),
+			action({ id: "f1", page: "/space/files", target: { kind: "file", id: "f1" } }),
+		];
+		const step = nextStep(q);
+		assert.equal(step.step, "burst");
+		if (step.step === "burst") {
+			assert.deepEqual(step.actions.map((a) => a.id), ["d1", "d2"]);
+			assert.equal(step.page, "/space/deadlines");
+			assert.equal(step.spaceId, "cls_a");
+			assert.deepEqual(step.rest.map((a) => a.id), ["f1"]);
+		}
 	});
 	it("labels read as done for Recent; targets key their elements", () => {
 		assert.equal(pastLabel("  Reading 06_Counting.pdf"), "Read 06_Counting.pdf");
@@ -109,22 +129,30 @@ describe("follow", () => {
 		for (const p of ["/", "/space", "/space/files", "/space/deadlines", "/space/deadline/ddl_0a1b2c", "/space/deadline/ddl_0a1b2c/cheat-sheet", "/graph", "/chat/c_12-ab"]) assert.equal(safePage(p), p);
 		for (const p of ["javascript:alert(1)", "https://x.example", "//x.example", "/chat/../x", "/settings", "/space/deadline/../x", "/space/deadline/", "/space/deadline/ddl_1/cheat-sheet/x", "/space/mock/a/b", "/space/lessons"]) assert.equal(safePage(p), null);
 	});
-	it("with Follow off, offers 'Go to' for a fresh change on another page", () => {
-		const t = Date.parse("2026-10-29T08:00:00Z");
-		const change = { page: "/chat/c1", at: new Date(t).toISOString() };
-		assert.equal(goOffer([change], { follow: false, path: "/", now: t + 1000 }), change);
-		assert.equal(goOffer([change], { follow: true, path: "/", now: t + 1000 }), null, "Follow on goes there itself");
-		assert.equal(goOffer([change], { follow: false, path: "/chat/c1", now: t + 1000 }), null, "already there");
-		assert.equal(goOffer([change], { follow: false, path: "/", now: t + GO_OFFER_MS }), null, "too old");
-		assert.equal(goOffer([{ page: "/settings", at: change.at }], { follow: false, path: "/", now: t }), null);
-		assert.equal(goOffer([], { follow: false, path: "/", now: t }), null);
+	it("compares both page and space for space-scoped routes", () => {
+		assert.equal(samePlace({ page: "/space/files", spaceId: "cls_a" }, { path: "/space/files", activeSpace: "cls_a" }), true);
+		assert.equal(samePlace({ page: "/space/files", spaceId: "cls_b" }, { path: "/space/files", activeSpace: "cls_a" }), false);
+		assert.equal(samePlace({ page: "/", spaceId: "cls_b" }, { path: "/", activeSpace: "cls_a" }), true, "Home is not space-scoped");
 	});
-	it("never offers a background check's change: its notice card is the tell", () => {
+	it("with Follow off, offers 'Go to' for a fresh agent change on another page or space", () => {
 		const t = Date.parse("2026-10-29T08:00:00Z");
-		const change = { page: "/chat/c1", at: new Date(t).toISOString() };
-		const checked = { page: "/space/deadline/ddl_1", at: new Date(t + 500).toISOString(), background: true as const };
-		assert.equal(goOffer([checked], { follow: false, path: "/", now: t + 1000 }), null);
-		assert.equal(goOffer([checked, change], { follow: false, path: "/", now: t + 1000 }), change, "the newest change of its own");
+		const change = { agent: "Claude Code", page: "/space/files", spaceId: "cls_b", at: new Date(t).toISOString() };
+		assert.equal(goOffer([change], { follow: false, path: "/", activeSpace: "cls_a", now: t + 1000 }), change);
+		assert.equal(goOffer([change], { follow: false, path: "/space/files", activeSpace: "cls_a", now: t + 1000 }), change, "different space on same route");
+		assert.equal(goOffer([change], { follow: false, path: "/space/files", activeSpace: "cls_b", now: t + 1000 }), null, "already in that space and page");
+		assert.equal(goOffer([change], { follow: true, path: "/", activeSpace: "cls_a", now: t + 1000 }), null, "Follow on goes there itself");
+		assert.equal(goOffer([change], { follow: false, path: "/", activeSpace: "cls_a", now: t + GO_OFFER_MS }), null, "too old");
+		assert.equal(goOffer([{ agent: "Claude Code", page: "/settings", spaceId: null, at: change.at }], { follow: false, path: "/", activeSpace: null, now: t }), null);
+		assert.equal(goOffer([], { follow: false, path: "/", activeSpace: null, now: t }), null);
+	});
+	it("never offers the learner's own actions, app entries, or background checks", () => {
+		const t = Date.parse("2026-10-29T08:00:00Z");
+		const change = { agent: "Claude Code", page: "/chat/c1", spaceId: "cls_a", at: new Date(t).toISOString() };
+		const own = { agent: "you", page: "/", spaceId: "cls_a", at: new Date(t + 700).toISOString() };
+		const app = { agent: "godspeed", page: "/space/files", spaceId: "cls_a", at: new Date(t + 600).toISOString() };
+		const checked = { agent: "Claude Code", page: "/space/deadline/ddl_1", spaceId: "cls_a", at: new Date(t + 500).toISOString(), background: true as const };
+		assert.equal(goOffer([own, app, checked], { follow: false, path: "/space/deadlines", activeSpace: "cls_a", now: t + 1000 }), null);
+		assert.equal(goOffer([own, app, checked, change], { follow: false, path: "/", activeSpace: "cls_a", now: t + 1000 }), change, "skips non-agent and background entries");
 	});
 	it("goes to the teacher's own changes, not to a check's or a study lesson's own deadline", () => {
 		assert.equal(followVisits(action()), true);
@@ -159,19 +187,22 @@ describe("a page the agent opens", () => {
 		assert.equal(openWaits({ ...here, path: "/space/mock/cls_a/mock_1" }), true);
 		assert.equal(openWaits({ ...here, dialog: true }), true);
 	});
-	it("a move to a change's page waits where an opened page would, and on the Ask page unless the agent opened the page", () => {
+	it("a move to a change's page waits on focused workspaces (lessons, mocks, cheat sheets, Ask), while explicit opens still go from lessons without drafts, cheat sheets, and Ask", () => {
 		assert.equal(moveWaits(here, false), false);
 		assert.equal(moveWaits({ ...here, dialog: true }, true), true, "a dialog holds an opened page too");
-		for (const path of ["/ask", "/ask/chat_1"]) {
-			assert.equal(moveWaits({ ...here, path }, false), true, `${path}: the window stays with the chat`);
-			assert.equal(moveWaits({ ...here, path }, true), false, `${path}: a page the agent opened is gone to`);
+		for (const path of ["/ask", "/ask/chat_1", "/chat/c1", "/space/deadline/ddl_1/cheat-sheet"]) {
+			assert.equal(moveWaits({ ...here, path }, false), true, `${path}: automatic edits hold`);
+			assert.equal(moveWaits({ ...here, path }, true), false, `${path}: a page the agent explicitly opened is gone to`);
 		}
+		assert.equal(moveWaits({ ...here, path: "/chat/c1", lessonDraft: true }, true), true, "unsent lesson draft holds explicit opens too");
+		assert.equal(moveWaits({ ...here, path: "/space/mock/cls_a/mock_1" }, true), true, "mock holds explicit opens too");
 	});
-	it("a held one stays offered until its page is reached or it is ten minutes old", () => {
+	it("a held one stays offered until its page and space are reached or it is ten minutes old", () => {
 		const t = Date.parse("2026-11-16T10:00:00Z");
-		const held = { page: "/space/deadline/ddl_1/cheat-sheet", at: new Date(t).toISOString() };
-		assert.equal(heldStill(held, { path: "/chat/c1", now: t + 1000 }), true);
-		assert.equal(heldStill(held, { path: held.page, now: t + 1000 }), false, "reached");
-		assert.equal(heldStill(held, { path: "/chat/c1", now: t + GO_OFFER_MS }), false, "stale");
+		const held = { page: "/space/files", spaceId: "cls_b", at: new Date(t).toISOString() };
+		assert.equal(heldStill(held, { path: "/chat/c1", activeSpace: "cls_a", now: t + 1000 }), true);
+		assert.equal(heldStill(held, { path: "/space/files", activeSpace: "cls_a", now: t + 1000 }), true, "same route, different space");
+		assert.equal(heldStill(held, { path: "/space/files", activeSpace: "cls_b", now: t + 1000 }), false, "reached");
+		assert.equal(heldStill(held, { path: "/chat/c1", activeSpace: "cls_a", now: t + GO_OFFER_MS }), false, "stale");
 	});
 });

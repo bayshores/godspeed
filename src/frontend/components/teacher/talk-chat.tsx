@@ -19,6 +19,7 @@ import { visibleQueuedSteers } from "@/frontend/components/session-core";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { useServerResource } from "@/frontend/components/use-server-resource";
 import { goLabel } from "@/frontend/components/top-bar/top-bar-model";
+import { pastLabel } from "./tour";
 import { jsonInit, send } from "@/frontend/lib/api";
 import { cn } from "@/frontend/lib/utils";
 import { ModelKey } from "./model-key";
@@ -297,16 +298,22 @@ function CardAway({ text, onClick }: { text: string; onClick: () => void }) {
 	);
 }
 
-/** The window stays on the Ask page while the teacher works elsewhere: a page it changed is offered here. */
+/** The window stays on the Ask page while the teacher works elsewhere: what changed and a "Go to" key sit here. */
 function GoTo() {
 	const teacher = useTeacher();
 	const offer = teacher?.offer ?? null;
 	const label = teacher && goLabel({ following: teacher.follow, offer, held: teacher.held });
 	if (!teacher || !offer || !label) return null;
+	const summary = pastLabel(offer.label);
 	return (
-		<button type="button" data-testid="talk-go" onClick={() => teacher.go(offer)} className="lh-btn lh-block-in mb-2 self-start">
-			{label}
-		</button>
+		<div data-testid="talk-go-row" className="lh-block-in mb-2 flex max-w-full items-center gap-3 self-start">
+			<span title={summary} className="min-w-0 truncate text-ui text-ink-2">
+				{summary}
+			</span>
+			<button type="button" data-testid="talk-go" onClick={() => teacher.go(offer)} className="lh-btn lh-btn-small shrink-0">
+				{label}
+			</button>
+		</div>
 	);
 }
 

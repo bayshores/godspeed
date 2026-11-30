@@ -122,6 +122,8 @@ async fn a_check_adds_and_links_in_one_run_and_undo_puts_both_back() {
 	let link = call("update_space_deadline", json!({ "space_id": space_id, "deadline_id": exam, "file_ids": ["f_w1", "f_w7"] }));
 	f.agent.push(vec![FakeStep::Calls(vec![add, link]), says("Added HW 5 and linked Week 7 to the midterm.")]);
 	check_spaces_now(&f.app, gs_base::clock::now_ms());
+	assert!(deadline_request_rows(&f.app).is_empty(), "check waits for learner approval");
+	gs_services::spaces::space_checks::run_approved_check(&f.app, &space_id).unwrap();
 	assert_eq!(deadline_request_rows(&f.app)[0]["title"], json!("Check: Wave Optics"));
 
 	let mut checked = None;

@@ -58,7 +58,7 @@ fn copy_given(body: &Json, keys: &[&str], into: &mut Obj) {
 }
 
 /// A refused space action as `{ error, code }`; what the TS threw as an empty 500.
-fn refused(failure: SpaceFailure) -> Result<Response, Unhandled> {
+pub(super) fn refused(failure: SpaceFailure) -> Result<Response, Unhandled> {
 	if failure.is_thrown() {
 		return Err(Unhandled::from(failure.error));
 	}

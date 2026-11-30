@@ -920,7 +920,7 @@
 	{
 		"name": "start_lesson",
 		"title": "Start or continue a lesson",
-		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); the first names it; ids from read_space with files:true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window. A topic for something dated with no deadline yet: ask_deadline_date first.",
+		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); with topic, topic names a new lesson, else the first file names it; ids from read_space with files:true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window. A topic for something dated with no deadline yet: ask_deadline_date first.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -945,7 +945,7 @@
 					"items": {
 						"type": "string"
 					},
-					"description": "Space file ids, first file first: it names the lesson and holds its problem list. 1 to 8."
+					"description": "Space file ids, first file first (it holds the problem list, and names a new lesson unless topic is given). 1 to 8."
 				},
 				"homework": {
 					"type": "boolean",
@@ -1162,6 +1162,88 @@
 		},
 		"annotations": {
 			"readOnlyHint": false,
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "propose_plan",
+		"title": "Propose a workspace plan",
+		"description": "Pause and show the learner an interactive Plan Card before running a multi-step workspace update, batch change, or token-heavy task. Lists checkable items and honest weight/scope. Learner can approve all or selected items, ask to do it differently with a note, or cancel. Read lightly first (read_space) so the plan names real files and deadlines. Skip for read-only lookups or a single explicit edit the learner directly asked for.",
+		"inputSchema": {
+			"type": "object",
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {
+				"title": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100,
+					"description": "Short plain title, e.g. \"Update CSE 21 deadlines\"."
+				},
+				"summary": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 240,
+					"description": "One plain sentence explaining what this plan will do."
+				},
+				"weight": {
+					"type": "string",
+					"enum": [
+						"light",
+						"medium",
+						"heavy"
+					],
+					"description": "Rough token weight: light (<6k), medium (6k-25k), heavy (>25k)."
+				},
+				"scope": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 80,
+					"description": "Concrete scope and rough tokens, e.g. \"3 deadlines, 1 syllabus read, ~4k tokens\"."
+				},
+				"items": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 12,
+					"description": "Checkable steps the learner can keep or uncheck.",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 40
+							},
+							"label": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 140,
+								"description": "Plain description of this step."
+							},
+							"detail": {
+								"type": "string",
+								"maxLength": 140,
+								"description": "Optional short note (e.g. file count or due date)."
+							}
+						},
+						"required": [
+							"id",
+							"label"
+						]
+					}
+				}
+			},
+			"required": [
+				"title",
+				"summary",
+				"weight",
+				"scope",
+				"items"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
 			"destructiveHint": false,
 			"idempotentHint": true,
 			"openWorldHint": false

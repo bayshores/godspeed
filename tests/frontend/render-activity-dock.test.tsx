@@ -198,13 +198,13 @@ describe("background jobs render", () => {
 	});
 
 
-	it("a deadline request is a row by its name, oldest first, with no Stop", () => {
+	it("a deadline request is a row by its name, oldest first, with Stop", () => {
 		const feed = { jobs: [], extractions: [], requests: [{ id: "d1", title: "Deadline: Wave Optics Final", startedAt: NOW - 30_000 }] };
 		assert.deepEqual(toBlobs(feed).map((b) => [b.process, b.title]), [["request", "Deadline: Wave Optics Final"]]);
 		const html = renderToStaticMarkup(<BackgroundJobs feed={feed} />);
 		assert.match(html, /data-testid="activity-blob-request"/);
 		assert.match(html, /Teacher, <span data-testid="activity-blob-elapsed">/);
-		assert.doesNotMatch(html, /activity-abort/);
+		assert.match(html, /activity-abort/);
 	});
 
 	it("shows the plan that pays for the running jobs", () => {

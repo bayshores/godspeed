@@ -7,7 +7,7 @@ import { usePresence } from "@/frontend/components/presence";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { useFold } from "@/frontend/components/use-fold";
 import { cn } from "@/frontend/lib/utils";
-import { ApprovalCards } from "./approval-card";
+import { ApprovalCards, type ApprovalReply } from "./approval-card";
 import type { Arrive } from "@/frontend/components/presence";
 import { PageStage } from "./page-stage";
 import { PencilLine } from "./pencil-line";
@@ -51,7 +51,11 @@ export function AgentAtWork({
 	// The file the desk opened on lies there at once; one the teacher turns to later steps in.
 	const opened = useRef(paper?.reading.path);
 	const { rows, under } = deskRows(work);
-	const answer = useCallback(async (id: string, allow: boolean) => (await send(`/api/chats/${encodeURIComponent(chatId)}/approvals/${encodeURIComponent(id)}`, jsonInit("POST", { allow }))).error, [chatId]);
+	const answer = useCallback(
+		async (id: string, reply: ApprovalReply) =>
+			(await send(`/api/chats/${encodeURIComponent(chatId)}/approvals/${encodeURIComponent(id)}`, jsonInit("POST", reply))).error,
+		[chatId],
+	);
 	const sheet = paper && <DeskSheet key={paper.reading.path} paper={paper} arrives={paper.reading.path !== opened.current} />;
 	const steps = (
 		<>

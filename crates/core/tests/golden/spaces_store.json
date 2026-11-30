@@ -3340,10 +3340,6 @@
 								"closed": false,
 								"fileCount": 2,
 								"color": 1,
-								"note": {
-									"text": "first",
-									"at": "2020-01-01T00:00:00.000Z"
-								},
 								"filesLeft": 0
 							},
 							{
@@ -3604,10 +3600,6 @@
 								"closed": false,
 								"fileCount": 3,
 								"color": 1,
-								"note": {
-									"text": "first",
-									"at": "2020-01-01T00:00:00.000Z"
-								},
 								"filesLeft": 2
 							},
 							{
@@ -4219,10 +4211,6 @@
 								"closed": false,
 								"fileCount": 3,
 								"color": 1,
-								"note": {
-									"text": "first",
-									"at": "2020-01-01T00:00:00.000Z"
-								},
 								"filesLeft": 0
 							},
 							{

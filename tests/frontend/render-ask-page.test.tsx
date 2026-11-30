@@ -234,3 +234,20 @@ describe("the chats card", () => {
 		assert.equal(q("ask-chats")?.textContent?.includes("are kept here"), false);
 	});
 });
+
+describe("resuming today's Ask chat", () => {
+	it("opens today's newest chat when arriving from another page, unless a draft is typed or none is from today", async () => {
+		const { ASK_RESUME_STATE, todayAskChat } = await import("../../src/frontend/components/teacher/ask-place.ts");
+		const now = Date.now();
+		const todayIso = new Date(now).toISOString();
+		const oldIso = new Date(now - 3 * 86_400_000).toISOString();
+		assert.equal(todayAskChat([{ id: "old", updatedAt: oldIso }, { id: "now", updatedAt: todayIso }], now), "now");
+		assert.equal(todayAskChat([{ id: "old", updatedAt: oldIso }], now), null);
+
+		// Arriving with ASK_RESUME_STATE replaces /ask with today's chat.
+		await ask({ pathname: "/ask", state: ASK_RESUME_STATE } as never, {
+			chats: [row("old", "Old chat", { updatedAt: oldIso }), row("today", "Today's chat", { updatedAt: todayIso })],
+		});
+		assert.equal(q("path")?.textContent, "/ask/today");
+	});
+});

@@ -27,7 +27,7 @@ pub struct JobsState {
 	/// The running jobs' aborts: the job runner registers into it, the dock's END fires it.
 	pub aborts: Arc<JobAborts>,
 	/// The permits every job's agent session runs under.
-	pub(crate) pool: BgLlmSlots,
+	pub(crate) pool: Arc<BgLlmSlots>,
 	pub(crate) asks: asks::JobAsks,
 }
 
