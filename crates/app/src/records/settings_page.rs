@@ -9,7 +9,7 @@ use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::agent_folder::short_folder;
 use gs_json::{Json, Obj, json};
 use gs_services::app::boot::boot_info;
-use gs_services::app::old_setup::{OldSetup, old_setup, remove_old_setup};
+use gs_services::app::old_setup::remove_old_setup;
 use gs_services::app::{patch_settings_section, put_settings_section};
 use gs_services::vault::{change_vault, retry_vault, vault_status};
 
@@ -98,6 +98,13 @@ pub(crate) enum VaultState {
 	Failed,
 }
 
+/// Pending vault notes that could not yet be written, with the server's reason and note titles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct VaultWaitingRecord {
+	pub(crate) why: SharedString,
+	pub(crate) names: Vec<SharedString>,
+}
+
 /// Live vault status read from `gs_services::vault::vault_status`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VaultStatusRecord {
@@ -109,6 +116,7 @@ pub(crate) struct VaultStatusRecord {
 	pub(crate) capped: bool,
 	pub(crate) state: VaultState,
 	pub(crate) message: Option<SharedString>,
+	pub(crate) waiting: Option<VaultWaitingRecord>,
 }
 
 /// Snapshot owned by `SettingsPage`.
@@ -142,6 +150,17 @@ pub(crate) fn parse_vault_status(raw: &Json) -> VaultStatusRecord {
 		"failed" => VaultState::Failed,
 		_ => VaultState::None,
 	};
+	let waiting = raw["waiting"].as_obj().and_then(|obj| {
+		let why = obj.get("why")?.as_str().filter(|s| !s.is_empty())?;
+		let names: Vec<SharedString> = obj
+			.get("names")
+			.map(Json::items)
+			.unwrap_or(&[])
+			.iter()
+			.filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())))
+			.collect();
+		(!names.is_empty()).then(|| VaultWaitingRecord { why: SharedString::from(why.to_owned()), names })
+	});
 	VaultStatusRecord {
 		folder: parse_folder(&raw["folder"]),
 		words: raw["words"].as_str().unwrap_or("teacher").to_owned().into(),
@@ -151,6 +170,7 @@ pub(crate) fn parse_vault_status(raw: &Json) -> VaultStatusRecord {
 		capped: raw["capped"].truthy(),
 		state,
 		message: raw["message"].as_str().map(|s| s.to_owned().into()),
+		waiting,
 	}
 }
 
@@ -186,15 +206,16 @@ pub(crate) struct BootLaunch {
 	pub(crate) godspeed_dir_short: SharedString,
 }
 
-/// Calls `boot_info` and `old_setup` once on launch.
+/// Calls `boot_info` and `agent_folder_view` once on launch.
 pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 	let info = boot_info(app);
 	let onboarding = info["onboarding"].as_bool() == Some(true);
 	let whats_new_since = info["whatsNewSince"].as_str().map(str::to_owned);
 	let appearance = parse_appearance(info.get("appearance").map(|_| &info));
-	let OldSetup { plugin: old_setup_plugin, codex: old_setup_codex } = old_setup(app);
 	let home = app.paths.home.to_string_lossy().into_owned();
 	let folder_view = gs_services::app::agent_folder::agent_folder_view(app);
+	let old_setup_plugin = folder_view["oldSetup"]["plugin"].as_bool() == Some(true);
+	let old_setup_codex = folder_view["oldSetup"]["codex"].as_bool() == Some(true);
 	let godspeed_path = folder_view["folder"]
 		.as_str()
 		.filter(|s| !s.is_empty())
@@ -350,6 +371,22 @@ mod tests {
 		patch_general_now(&app, &general_bool_patch("onboarded", true)).unwrap();
 		let second = read_boot_launch(&app);
 		assert!(!second.onboarding, "onboarded learner should boot straight to Home");
+
+		let parsed = parse_vault_status(&json!({
+			"folder": { "path": "/tmp/v", "name": "v", "short": "/tmp/v", "parent": "/tmp" },
+			"words": "teacher",
+			"obsidian": true,
+			"vaults": [],
+			"notes": 2,
+			"capped": false,
+			"state": "missing",
+			"message": "Can't find this vault.",
+			"waiting": { "why": "Can't find this vault.", "names": ["Bayes", "Graphs"] }
+		}));
+		assert_eq!(
+			parsed.waiting,
+			Some(VaultWaitingRecord { why: "Can't find this vault.".into(), names: vec!["Bayes".into(), "Graphs".into()] })
+		);
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

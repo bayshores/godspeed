@@ -64,6 +64,7 @@ pub(crate) struct AskModel {
 	pub(crate) all_ideas: Vec<IdeaGroup>,
 	pub(crate) all_ideas_open: bool,
 	pub(crate) health: AgentHealthSummary,
+	pub(crate) setup_busy: bool,
 	pub(crate) setup_error: Option<SharedString>,
 	pub(crate) plan_checked: HashMap<SharedString, HashSet<SharedString>>,
 	pub(crate) steering_approval: Option<SharedString>,
@@ -135,6 +136,7 @@ impl AskModel {
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
 			health: page.health.clone(),
+			setup_busy: page.setup_busy,
 			setup_error: page.setup_error.clone(),
 			plan_checked: page.plan_checked.clone(),
 			steering_approval: page.steering_approval.clone(),
@@ -172,6 +174,7 @@ pub(crate) struct AskPage {
 	pub(super) default_model: Option<SharedString>,
 	pub(super) models: Vec<AgentModelOption>,
 	pub(super) health: AgentHealthSummary,
+	pub(super) setup_busy: bool,
 	pub(super) setup_error: Option<SharedString>,
 	pub(super) notes_folder: bool,
 	pub(super) all_ideas_open: bool,
@@ -229,6 +232,7 @@ impl AskPage {
 			default_model: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
+			setup_busy: false,
 			setup_error: None,
 			notes_folder: false,
 			all_ideas_open: false,
@@ -368,12 +372,15 @@ impl AskPage {
 		self.send_approval(approval_id, allow, None, selected, cx);
 	}
 
-	pub(crate) fn submit_login_code(&mut self, cx: &mut Context<Self>) {
+	pub(crate) fn submit_login_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.setup_busy {
+			return;
+		}
 		let code = self.login_code_input.read(cx).value().trim().to_owned();
 		if code.is_empty() {
 			return;
 		}
-		self.send_setup_login_code(code, cx);
+		self.send_setup_login_code(code, window.window_handle(), cx);
 	}
 
 	pub(super) fn active_model_id(&self) -> Option<SharedString> {

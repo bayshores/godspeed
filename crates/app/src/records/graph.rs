@@ -17,6 +17,7 @@ use gs_services::graph::extraction::{NotesImportInput, extraction};
 use gs_services::graph::graph::{delete_graph_node, graph_view};
 use gs_services::graph::progress::progress_for;
 use gs_services::spaces::space_card::space_file_path;
+use gs_services::vault::{space_vault_notes, vault_status};
 
 use super::space_study::{Outcome, text};
 
@@ -110,6 +111,10 @@ pub(crate) struct GraphData {
 	pub(crate) facts: Vec<GraphFactRecord>,
 	/// None when `graph_view` failed; the constellation still renders without source links.
 	pub(crate) snapshot: Option<GraphSnapshotView>,
+	/// Topic id -> absolute disk path of that topic's vault note, when a notes folder is linked.
+	pub(crate) topic_notes: HashMap<SharedString, SharedString>,
+	/// True when the linked notes folder is an Obsidian vault.
+	pub(crate) vault_obsidian: bool,
 }
 
 /// Outcome of deleting one or more graph nodes sequentially.
@@ -242,10 +247,12 @@ pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, sna
 		topic_links,
 		facts,
 		snapshot: snapshot.map(parse_graph_snapshot),
+		topic_notes: HashMap::new(),
+		vault_obsidian: false,
 	}
 }
 
-/// Loads both progress and raw snapshot for `scope` directly from `gs_services`.
+/// Loads both progress, raw snapshot, and any linked topic vault notes for `scope` directly from `gs_services`.
 pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) -> Result<GraphData, String> {
 	let progress = progress_for(app, scope, None)?.ok_or_else(|| "No such space".to_owned())?;
 	let snapshot = match graph_view(app, scope) {
@@ -255,7 +262,43 @@ pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) 
 			None
 		}
 	};
-	Ok(parse_graph_data(scope.map(|s| SharedString::from(s.to_owned())), &progress, snapshot.as_ref()))
+	let mut data = parse_graph_data(scope.map(|s| SharedString::from(s.to_owned())), &progress, snapshot.as_ref());
+	if let Some(space_id) = scope {
+		let (topic_notes, vault_obsidian) = load_topic_notes(app, space_id);
+		data.topic_notes = topic_notes;
+		data.vault_obsidian = vault_obsidian;
+	}
+	Ok(data)
+}
+
+fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
+	let status = match vault_status(app) {
+		Ok(s) => s,
+		Err(err) => {
+			eprintln!("[graph] vault status read failed: {err}");
+			return (HashMap::new(), false);
+		}
+	};
+	let Some(root) = status["folder"]["path"].as_str().filter(|s| !s.is_empty()) else {
+		return (HashMap::new(), false);
+	};
+	let obsidian = status["obsidian"].truthy();
+	let raw = match space_vault_notes(app, space_id) {
+		Ok(Some(v)) => v,
+		Ok(None) => return (HashMap::new(), obsidian),
+		Err(err) => {
+			eprintln!("[graph] space vault notes read failed: {err}");
+			return (HashMap::new(), obsidian);
+		}
+	};
+	let mut map = HashMap::new();
+	for note in raw["notes"].items() {
+		let Some(topic_id) = note["topicId"].as_str().filter(|s| !s.is_empty()) else { continue };
+		let Some(rel) = note["path"].as_str().filter(|s| !s.is_empty()) else { continue };
+		let full = if Path::new(rel).is_absolute() { rel.to_owned() } else { Path::new(root).join(rel).to_string_lossy().into_owned() };
+		map.insert(SharedString::from(topic_id.to_owned()), SharedString::from(full));
+	}
+	(map, obsidian)
 }
 
 /// Deletes `ids` one at a time in order, stopping at the first refusal or error.

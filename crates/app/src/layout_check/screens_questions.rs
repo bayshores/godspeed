@@ -307,3 +307,60 @@ fn attachment_tray_refuses_heic_and_removes_waiting_files() {
 
 	let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let mut record = super::lesson_fixture::after_choice_record();
+	record.items.push(crate::records::lesson::RecordItem::Thinking {
+		id: "pt_1".into(),
+		text: "Compare false-positive rate against prior.".into(),
+	});
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.apply_record(record, false, cx));
+	});
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.jump_to_end(cx));
+	});
+	settle(&mut cx, window);
+
+	// Earlier answered turn's thinking starts collapsed; standalone transcript thinking starts open.
+	let has_el = |cx: &mut HeadlessAppContext, id: &str| {
+		let target = reg(id);
+		cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&target))).unwrap()
+	};
+	assert!(!has_el(&mut cx, "lesson:answered-thinking-3-body"), "answered turn thinking starts collapsed");
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"), "standalone thinking row starts open");
+
+	// Per-row click expands the answered turn without disturbing the standalone row.
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answered-thinking-3"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(has_el(&mut cx, "lesson:answered-thinking-3-body"), "clicking row trigger opens earlier thinking");
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"), "other row stays open");
+
+	// ⌘T overrides every row together (first press -> true, second press -> false).
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(has_el(&mut cx, "lesson:answered-thinking-3-body"));
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"));
+
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!has_el(&mut cx, "lesson:answered-thinking-3-body"), "second cmd-t collapses answered thinking");
+	assert!(!has_el(&mut cx, "lesson:thinking-4-body"), "second cmd-t collapses standalone thinking");
+
+	// Press cmd-t once (show_thinking == true), switch lessons, and verify show_thinking resets so
+	// the first cmd-t in the next lesson opens collapsed rows immediately.
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.open_chat("chat_other".into(), None, None, None, None, cx));
+	});
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking), "switching lessons resets show_thinking");
+}

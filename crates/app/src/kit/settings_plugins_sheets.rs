@@ -1,8 +1,6 @@
 //! Secondary sheets for Settings → Plugins: add-plugin catalog, broken plugin details, empty
 //! state, and inline plugin removal confirmation.
 
-use std::path::Path;
-
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
@@ -85,7 +83,8 @@ pub(super) fn draw_broken_sheet(
 	let foot = if asking_remove {
 		draw_remove_confirm(page, plugin, busy.is_some(), cx)
 	} else {
-		let show_btn = keys::quiet(PAGE, "broken-folder", "Show folder", cx).on_click(move |_, _, cx| cx.reveal_path(Path::new(&folder)));
+		let show_page = page.clone();
+		let show_btn = keys::quiet(PAGE, "broken-folder", "Show folder", cx).on_click(move |_, _, cx| show_page.update(cx, |s, cx| s.reveal_plugin_folder(&folder, cx)));
 		let ask_page = page.clone();
 		let rm_btn = keys::quiet(PAGE, "broken-remove", "Remove", cx).on_click(move |_, _, cx| {
 			ask_page.update(cx, |s, cx| {

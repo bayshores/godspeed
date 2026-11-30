@@ -145,8 +145,17 @@ impl Frame {
 		let sub = cx.observe(&page, |_, _, cx| cx.notify());
 		self.first_run.onboarding = Some(page);
 		self.first_run._onboarding_sub = Some(sub);
+		window.focus(&self.focus, cx);
 		self.play_cue(Sound::Intro);
 		cx.notify();
+	}
+
+	/// Restores keyboard focus to the window root (used when an overlay unmounts a text field).
+	pub(crate) fn focus_window(&self, cx: &mut Context<Self>) {
+		let (focus, window) = (self.focus.clone(), self.window);
+		cx.defer(move |cx| {
+			let _ = window.update(cx, |_, window, cx| window.focus(&focus, cx));
+		});
 	}
 
 	/// Closes first-run Onboarding after `general.onboarded = true` saves, landing on the newly

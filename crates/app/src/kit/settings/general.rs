@@ -8,7 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 
-use super::{PAGE, folder_line, folder_title, open_label, pick_line, settings_group, settings_row, vault_head};
+use super::{PAGE, folder_line, folder_title, open_label, pick_line, settings_group, settings_row, vault_head, waiting_line};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::field::field;
 use crate::kit::files_tab::model::file_browser_name;
@@ -167,6 +167,10 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 		if !busy {
 			unlink = unlink.on_click(move |_, _, cx| p_unlink.update(cx, SettingsPage::unlink_vault));
 		}
+		let waiting_el = status
+			.waiting
+			.as_ref()
+			.map(|waiting| Words::new(waiting_line(waiting, status.obsidian), Role::Ui, tokens.status.soon).named(PAGE, "vault-waiting").wraps());
 		v_flex()
 			.w_full()
 			.gap(px(10.))
@@ -175,7 +179,8 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 					.w_full()
 					.gap(px(3.))
 					.child(Words::new(folder_title(folder, status.obsidian), Role::Body, tokens.text.one).named(PAGE, "vault-title").wraps())
-					.child(Words::new(folder_line(status, browser), Role::Ui, line_color).named(PAGE, "vault-line").wraps()),
+					.child(Words::new(folder_line(status, browser), Role::Ui, line_color).named(PAGE, "vault-line").wraps())
+					.children(waiting_el),
 			)
 			.child(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(actions).child(div().flex_1()).child(unlink))
 			.into_any_element()

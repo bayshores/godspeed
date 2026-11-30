@@ -7,17 +7,18 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use crate::derive::lesson::Verdict;
-use crate::kit::reg;
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words, in_role};
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::math::Formula;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
-use crate::math::Formula;
-use crate::pages::lesson::AnsweredBlock;
+use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::reading::math_line;
 use crate::writing::TypedMath;
 
@@ -39,9 +40,9 @@ pub(crate) fn plate(words: &SharedString, at: usize, cx: &App) -> AnyElement {
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }
 
-/// An answered question: its first line, the answer with the verdict's word beside it, and under a
-/// wrong one the right answer with a check.
-pub(crate) fn answered(block: &AnsweredBlock, at: usize, cx: &App) -> AnyElement {
+/// An answered question: its first line, the answer with the verdict's word beside it, under a
+/// wrong one the right answer with a check, and any saved learner thinking behind a Quiet toggle.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let line = in_role(Role::Talk, tokens.text.two, cx).w_full().child(math_line(("lesson-asked", at), block.question.clone()));
 	let word = block.verdict.map(|verdict| {
@@ -65,7 +66,73 @@ pub(crate) fn answered(block: &AnsweredBlock, at: usize, cx: &App) -> AnyElement
 		};
 		Some(h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(right_el))
 	});
-	v_flex().id(reg(&format!("lesson:answered-{at}"))).w_full().gap(px(6.)).child(line).child(given).children(right).test_support().into_any_element()
+	let thinking = block
+		.thinking
+		.as_ref()
+		.map(|text| thinking_row(page, &block.tool_call_id, &format!("answered-thinking-{at}"), text, false, true, cx));
+	v_flex()
+		.id(reg(&format!("lesson:answered-{at}")))
+		.w_full()
+		.gap(px(6.))
+		.child(line)
+		.child(given)
+		.children(right)
+		.children(thinking)
+		.test_support()
+		.into_any_element()
+}
+
+/// Unified Quiet "Your thinking" collapsible row shared across earlier answered turns, standalone
+/// practice-thinking rows, and the active question in Your turn. Per-row clicks toggle this row;
+/// `⌘T` overrides every row in the lesson together.
+pub(crate) fn thinking_row(
+	page: &Entity<LessonPage>,
+	key: &SharedString,
+	thing: &str,
+	text: &SharedString,
+	default_open: bool,
+	in_card: bool,
+	cx: &App,
+) -> AnyElement {
+	let open = page.read(cx).is_thinking_open(key.as_ref(), default_open);
+	let tokens = &cx.look().tokens;
+	let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+	let toggle_page = page.clone();
+	let toggle_key = key.clone();
+	let trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
+		.h(px(28.))
+		.px(px(6.))
+		.gap(px(6.))
+		.child(Icon::new(chevron).size(px(13.)).text_color(tokens.text.three))
+		.child(Words::new("Your thinking", Role::Ui, tokens.text.two).named("lesson", &format!("{thing}-label")))
+		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
+
+	let body = open.then(|| {
+		let has_math = text.contains('$') || text.contains("\\(") || text.contains("\\[");
+		let words: AnyElement = if has_math {
+			in_role(Role::Body, tokens.text.two, cx)
+				.w_full()
+				.child(math_line(SharedString::from(format!("{thing}-math")), text.clone()))
+				.into_any_element()
+		} else {
+			Words::new(text.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{thing}-text")).wraps().into_any_element()
+		};
+		div()
+			.id(reg(&format!("lesson:{thing}-body")))
+			.w_full()
+			.pl(px(12.))
+			.ml(px(6.))
+			.border_l_2()
+			.border_color(tokens.surface.track)
+			.child(words)
+			.test_support()
+	});
+
+	let mut box_el = v_flex().id(reg(&format!("lesson:{thing}"))).w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).children(body);
+	if !in_card {
+		box_el = box_el.px(px(14.)).py(px(10.)).rounded(tokens.radius.row).bg(tokens.surface.raised);
+	}
+	box_el.test_support().into_any_element()
 }
 
 fn shown_answer(block: &AnsweredBlock, at: usize, cx: &App) -> Option<AnyElement> {
@@ -98,4 +165,19 @@ pub(crate) fn drawn(typed: &TypedMath, color: Hsla) -> AnyElement {
 		Some(laid) => div().flex_none().child(Formula::new(laid.clone(), px(MATH_SIZE), color)).into_any_element(),
 		None => div().flex_none().text_color(color).child(typed.source.clone()).into_any_element(),
 	}
+}
+
+/// Quiet's jump-to-end key shown cleanly at the foot of the reading column when scrolled above rest.
+pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, side: Pixels, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let page = page.clone();
+	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Plain)
+		.h(tokens.size.bar_key)
+		.px(px(10.))
+		.gap(px(6.))
+		.tip("Jump to latest")
+		.child(Icon::new(IconName::ArrowDown).size(px(14.)).text_color(tokens.text.one))
+		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
+		.on_click(move |_, _, cx| page.update(cx, LessonPage::jump_to_end));
+	h_flex().w_full().flex_none().justify_end().px(side).py(px(4.)).child(key).into_any_element()
 }

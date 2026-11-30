@@ -149,6 +149,20 @@ impl GraphPage {
 		}
 	}
 
+	/// Opens a topic's vault note in Obsidian or reveals it in the system file browser.
+	pub(crate) fn open_topic_note(&mut self, path: SharedString, obsidian: bool, cx: &mut Context<Self>) {
+		let res = if obsidian {
+			crate::os::open::open_in_obsidian(path.as_ref())
+		} else {
+			crate::records::files_ops::reveal_or_open_path(path.as_ref(), true)
+		};
+		match res {
+			Ok(()) => self.source_error = None,
+			Err(err) => self.source_error = Some(err.into()),
+		}
+		cx.notify();
+	}
+
 	/// Opens a fact's originating lesson in-app, or opens/reveals its source file on disk.
 	pub(crate) fn open_fact_source(&mut self, born: String, file_path: Option<String>, is_lesson: bool, cx: &mut Context<Self>) {
 		self.source_error = None;

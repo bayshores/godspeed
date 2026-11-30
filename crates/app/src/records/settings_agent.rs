@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, json};
@@ -237,9 +238,13 @@ pub(crate) async fn save_start_command(app: Arc<gs_services::App>, agent: Folder
 }
 
 pub(crate) async fn change_agent_folder(app: Arc<gs_services::App>, folder: String) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("change agent folder", move || set_up_agent_folder(&app, Some(&folder)).map_err(setup_err))
-		.await
-		.map_err(|e| e.to_string())??;
+	let raw = tasks::spawn_blocking("change agent folder", move || {
+		let view = set_up_agent_folder(&app, Some(&folder)).map_err(setup_err)?;
+		app.events.emit(EventKind::RecordChanged, json!({}));
+		Ok::<_, String>(view)
+	})
+	.await
+	.map_err(|e| e.to_string())??;
 	Ok(parse_folder_view(&raw))
 }
 

@@ -21,6 +21,7 @@ pub(crate) struct AgentSetupState {
 	pub(crate) folder: Option<AgentFolderView>,
 	pub(crate) models: Option<AgentModelsList>,
 	pub(crate) update: Option<AgentUpdateState>,
+	update_agent: Option<FolderAgent>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) copied: bool,
@@ -33,6 +34,23 @@ pub(crate) struct AgentSetupState {
 	_models_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_subs: Vec<Subscription>,
+}
+
+/// Resolves the next `update` banner state when a health snapshot arrives: uses the server's
+/// `view.update` when present, otherwise keeps a transient `"done"` event only while the same
+/// agent's post-update health check is still running.
+fn resolve_update_state(
+	prev: Option<&AgentUpdateState>,
+	prev_agent: Option<FolderAgent>,
+	view: &AgentHealthView,
+) -> (Option<AgentUpdateState>, Option<FolderAgent>) {
+	if let Some(u) = &view.update {
+		return (Some(u.clone()), Some(view.agent));
+	}
+	if view.checking && prev_agent == Some(view.agent) && prev.is_some_and(|u| u.state == "done") {
+		return (prev.cloned(), prev_agent);
+	}
+	(None, None)
 }
 
 impl AgentSetupState {
@@ -49,6 +67,7 @@ impl AgentSetupState {
 				EventKind::AgentUpdate => {
 					if let Some(u) = parse_update(&event.payload) {
 						this.update = Some(u);
+						this.update_agent = Some(this.current_agent());
 						cx.notify();
 					}
 				}
@@ -61,6 +80,7 @@ impl AgentSetupState {
 			folder: None,
 			models: None,
 			update: None,
+			update_agent: None,
 			busy: false,
 			error: None,
 			copied: false,
@@ -76,6 +96,12 @@ impl AgentSetupState {
 		};
 		state.reload(cx);
 		state
+	}
+
+	fn sync_update_from_health(&mut self, view: &AgentHealthView) {
+		let (next, agent) = resolve_update_state(self.update.as_ref(), self.update_agent, view);
+		self.update = next;
+		self.update_agent = agent;
 	}
 
 	/// Re-reads the live health view when `EventKind::AgentHealth` signals a status change.
@@ -94,7 +120,7 @@ impl AgentSetupState {
 				match res {
 					Ok(Ok(view)) => {
 						let ready = agent_ready(Some(&view));
-						this.update = view.update.clone().or(this.update.take());
+						this.sync_update_from_health(&view);
 						this.health = Some(view);
 						if ready {
 							this.load_models(cx);
@@ -138,7 +164,7 @@ impl AgentSetupState {
 				match res {
 					Ok((Ok(health), Ok(folder))) => {
 						let ready = agent_ready(Some(&health));
-						this.update = health.update.clone().or(this.update.take());
+						this.sync_update_from_health(&health);
 						this.health = Some(health);
 						this.folder = Some(folder);
 						this.error = None;
@@ -199,7 +225,7 @@ impl AgentSetupState {
 					Ok(Ok((folder, health))) => {
 						let ready = agent_ready(Some(&health));
 						this.folder = Some(folder);
-						this.update = health.update.clone();
+						this.sync_update_from_health(&health);
 						this.health = Some(health);
 						if ready {
 							this.load_models(cx);
@@ -251,12 +277,26 @@ impl AgentSetupState {
 			|this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(health)) => this.health = Some(health),
+					Ok(Ok(health)) => {
+						let ready = agent_ready(Some(&health));
+						this.sync_update_from_health(&health);
+						this.health = Some(health);
+						if ready {
+							this.load_models(cx);
+						}
+					}
 					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
 				}
 				cx.notify();
 			},
 		));
+	}
+
+	pub(crate) fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
+		if let Err(err) = crate::os::open::open_external_url(url) {
+			self.error = Some(err.into());
+			cx.notify();
+		}
 	}
 
 	pub(crate) fn start_login(&mut self, cx: &mut Context<Self>) {
@@ -274,7 +314,11 @@ impl AgentSetupState {
 			|this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(url)) => cx.open_url(&url),
+					Ok(Ok(url)) => {
+						if let Err(err) = crate::os::open::open_external_url(&url) {
+							this.error = Some(err.into());
+						}
+					}
 					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
 				}
 				cx.notify();
@@ -291,18 +335,23 @@ impl AgentSetupState {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
+		let window_handle = window.window_handle();
 		self.busy = true;
 		self.error = None;
-		self.code_input.update(cx, |input, cx| input.set_value("", window, cx));
 		cx.notify();
 		self._action = Some(bridge::run(
 			cx,
 			"send login code",
 			async move { send_agent_login_code(app, code).await },
-			|this, res, cx| {
+			move |this, res, cx| {
 				this.busy = false;
-				if let Ok(Err(err)) | Err(err) = res {
-					this.error = Some(err.into());
+				match res {
+					Ok(Ok(())) => {
+						let _ = window_handle.update(cx, |_, window, cx| {
+							this.code_input.update(cx, |input, cx| input.set_value("", window, cx));
+						});
+					}
+					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
 				}
 				cx.notify();
 			},
@@ -347,7 +396,10 @@ impl AgentSetupState {
 			|this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(Some(u))) => this.update = Some(u),
+					Ok(Ok(Some(u))) => {
+						this.update = Some(u);
+						this.update_agent = Some(this.current_agent());
+					}
 					Ok(Ok(None)) => {}
 					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
 				}
@@ -371,6 +423,7 @@ impl AgentSetupState {
 		update: Option<AgentUpdateState>,
 		cx: &mut Context<Self>,
 	) {
+		self.update_agent = health.as_ref().map(|h| h.agent);
 		self.health = health;
 		self.folder = folder;
 		self.models = models;
@@ -378,5 +431,29 @@ impl AgentSetupState {
 		self.busy = false;
 		self.error = None;
 		cx.notify();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn view(agent: FolderAgent, checking: bool, update: Option<AgentUpdateState>) -> AgentHealthView {
+		AgentHealthView { agent, checking, own_command: false, checks: Vec::new(), failing: None, login: None, update }
+	}
+
+	#[test]
+	fn resolve_update_state_clears_stale_running_failed_and_settled_done() {
+		let running = AgentUpdateState { state: "running".to_owned(), line: None, command: String::new() };
+		let done = AgentUpdateState { state: "done".to_owned(), line: None, command: String::new() };
+
+		assert_eq!(resolve_update_state(Some(&running), Some(FolderAgent::Claude), &view(FolderAgent::Claude, false, None)), (None, None));
+		assert_eq!(
+			resolve_update_state(Some(&done), Some(FolderAgent::Claude), &view(FolderAgent::Claude, true, None)),
+			(Some(done.clone()), Some(FolderAgent::Claude)),
+			"transient done stays while post-update check is still settling for the same agent"
+		);
+		assert_eq!(resolve_update_state(Some(&done), Some(FolderAgent::Claude), &view(FolderAgent::Claude, false, None)), (None, None));
+		assert_eq!(resolve_update_state(Some(&done), Some(FolderAgent::Claude), &view(FolderAgent::Codex, true, None)), (None, None));
 	}
 }

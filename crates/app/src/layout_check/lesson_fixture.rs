@@ -137,6 +137,7 @@ pub(super) fn after_choice_record() -> LessonRecord {
 		dont_know: false,
 		verdict: Some(Verdict::Right),
 		right_text: Some(SharedString::from("About 9%")),
+		thinking: Some(SharedString::from("Base rate is 1%, so false positives dominate.")),
 	}));
 	record.pending = Some(typed_question());
 	record

@@ -292,7 +292,7 @@ fn app_menu(frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> AnyElem
 					} else if name == "Release notes" {
 						frame.update(cx, |frame, cx| frame.show_whats_new(None, window, cx));
 					} else if name == "Report a bug" {
-						cx.open_url("https://github.com/bayshores/godspeed/issues/new");
+						crate::os::bug_report::open();
 					}
 				}),
 			}

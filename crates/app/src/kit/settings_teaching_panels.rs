@@ -96,7 +96,9 @@ fn draw_tavily_key_card(
 			});
 		})
 	});
-	let get_btn = keys::quiet(PAGE, "tavily-get-key", "Get free key", cx).on_click(|_, _, cx| cx.open_url(TAVILY_SIGNUP_URL));
+	let signup_page = page.clone();
+	let get_btn = keys::quiet(PAGE, "tavily-get-key", "Get free key", cx)
+		.on_click(move |_, _, cx| signup_page.update(cx, |p, cx| p.open_tavily_signup(TAVILY_SIGNUP_URL, cx)));
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.flex_1()

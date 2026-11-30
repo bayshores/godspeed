@@ -5,26 +5,24 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{FOLD_MIN, TurnPlace, TurnPlaceInput, fold_room, turn_place};
 use crate::kit::demo_card::demo_block;
-use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::figure::{figure, visual_figure};
 use crate::kit::lesson::plan::{PlanAt, plan};
 use crate::kit::lesson::problem::{PinnedFold, ProblemPane, left_split_width, open_problem_pane, problem_exceeds_fold};
-use crate::kit::lesson::record::{answered, filed_card, plate};
+use crate::kit::lesson::record::{answered, filed_card, jump_to_end_row, plate, thinking_row};
 use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
 use crate::kit::lesson::turn::{TurnParts, above, well};
 use crate::kit::lesson::wait::{WaitShow, wait_block};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::motion::moment::Moment;
@@ -370,21 +368,6 @@ fn pinned_layout(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyE
 		.into_any_element()
 }
 
-/// Quiet's jump-to-end key shown cleanly at the foot of the reading column when scrolled above rest.
-fn jump_to_end_row(page: &Entity<LessonPage>, side: Pixels, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let page = page.clone();
-	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Plain)
-		.h(tokens.size.bar_key)
-		.px(px(10.))
-		.gap(px(6.))
-		.tip("Jump to latest")
-		.child(Icon::new(IconName::ArrowDown).size(px(14.)).text_color(tokens.text.one))
-		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
-		.on_click(move |_, _, cx| page.update(cx, LessonPage::jump_to_end));
-	h_flex().w_full().flex_none().justify_end().px(side).py(px(4.)).child(key).into_any_element()
-}
-
 /// The reading column's scrolling region, `side` in from each side and `bottom` from its foot,
 /// with the column's `items` as its own children, so a step can be scrolled to by its place.
 /// Scrolled up by the learner, it stops following its end and shows the jump-to-end key.
@@ -447,9 +430,10 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, show_re
 			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
 			Block::Answered(block) => {
 				let released = seen.filed_moments.get(&block.tool_call_id).copied();
-				let card = filed_card(&block.tool_call_id, released, answered(block, at, cx), window, cx);
+				let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, cx), window, cx);
 				(None, card, BLOCKS_APART)
 			}
+			Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, true, false, cx), BLOCKS_APART),
 		};
 		let apart = if items.is_empty() { 0. } else { apart };
 		items.push(hanging(label.as_ref(), newest.as_ref(), content, gutter, color, cx).pt(px(apart)).into_any_element());

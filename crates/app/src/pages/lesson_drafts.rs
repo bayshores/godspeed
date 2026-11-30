@@ -273,9 +273,11 @@ impl LessonPage {
 		}
 	}
 
-	/// Toggles visibility of the learner's reasoning ("your thinking") via `⌘T`.
+	/// Toggles visibility of every "Your thinking" row in the lesson via `⌘T`.
 	pub(crate) fn toggle_thinking(&mut self, cx: &mut Context<Self>) {
 		self.show_thinking = !self.show_thinking;
+		self.homework.thinking_all = Some(self.show_thinking);
+		self.homework.thinking_rows.clear();
 		cx.notify();
 	}
 

@@ -47,6 +47,7 @@ pub(crate) struct AnsweredBlock {
 	pub(crate) verdict: Option<Verdict>,
 	pub(crate) right_text: Option<SharedString>,
 	pub(crate) typed_right: Option<TypedMath>,
+	pub(crate) thinking: Option<SharedString>,
 }
 
 impl AnsweredBlock {
@@ -61,7 +62,17 @@ impl AnsweredBlock {
 		} else {
 			(None, record.right_text.map(TypedMath::new))
 		};
-		Self { tool_call_id: record.tool_call_id, question: record.question, answer_text, typed_answer, dont_know: record.dont_know, verdict: record.verdict, right_text, typed_right }
+		Self {
+			tool_call_id: record.tool_call_id,
+			question: record.question,
+			answer_text,
+			typed_answer,
+			dont_know: record.dont_know,
+			verdict: record.verdict,
+			right_text,
+			typed_right,
+			thinking: record.thinking,
+		}
 	}
 }
 
@@ -74,6 +85,7 @@ pub(crate) enum Block {
 	Demo(DemoArtifact),
 	Plate(SharedString),
 	Answered(AnsweredBlock),
+	Thinking { id: SharedString, text: SharedString },
 }
 
 /// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they
@@ -373,6 +385,7 @@ impl LessonPage {
 		self.waits_changed = None;
 		self.failure = None;
 		self.sending = false;
+		self.show_thinking = false;
 		self.following = true;
 		self.find = None;
 		self.saved_draft = None;
@@ -433,6 +446,7 @@ impl LessonPage {
 				}
 				RecordItem::Learner(text) => self.blocks.push(Block::Plate(text)),
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
+				RecordItem::Thinking { id, text } => self.blocks.push(Block::Thinking { id, text }),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
 				RecordItem::Visual(visual) => self.blocks.push(Block::Visual(visual)),
 				RecordItem::Demo(demo) => self.blocks.push(Block::Demo(demo)),

@@ -1,7 +1,6 @@
 //! Quiet UI for Settings → Plugins: 2-column installed plugin list + `+ Add` and the
 //! manifest-driven `PluginSheet` (`Toggle` / `Choice` / `Text` / `Number`).
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -349,7 +348,8 @@ fn draw_plugin_footer(
 		(true, true) => String::new(),
 	};
 	let folder = plugin.folder.clone();
-	let show_btn = keys::quiet(PAGE, "show-folder", "Show folder", cx).on_click(move |_, _, cx| cx.reveal_path(Path::new(&folder)));
+	let show_page = page.clone();
+	let show_btn = keys::quiet(PAGE, "show-folder", "Show folder", cx).on_click(move |_, _, cx| show_page.update(cx, |s, cx| s.reveal_plugin_folder(&folder, cx)));
 	let update_btn = has_update.then(|| {
 		let p = page.clone();
 		let id = plugin.id.clone();

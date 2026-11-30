@@ -192,7 +192,7 @@ fn draw_action_key(state: &Entity<AgentSetupState>, thing: &str, key: RowKey, pr
 	}
 	let state = state.clone();
 	btn = btn.on_click(move |_, _, cx| match &key {
-		RowKey::Open { href, .. } => cx.open_url(href),
+		RowKey::Open { href, .. } => state.update(cx, |s, cx| s.open_link(href, cx)),
 		RowKey::Login { .. } => state.update(cx, AgentSetupState::start_login),
 		RowKey::Cancel => state.update(cx, AgentSetupState::cancel_login),
 		RowKey::Update { .. } => state.update(cx, AgentSetupState::start_update),

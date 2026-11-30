@@ -90,6 +90,9 @@ struct Oklch {
 /// Parses `#rgb` or `#rrggbb` into normalized `[r, g, b]` in `0.0..=1.0`.
 pub(crate) fn parse_hex_rgb(hex: &str) -> Option<RgbF> {
 	let raw = hex.strip_prefix('#')?;
+	if !raw.is_ascii() {
+		return None;
+	}
 	let (r, g, b) = match raw.len() {
 		3 => {
 			let bytes: Vec<u8> = raw.chars().map(|c| c.to_digit(16).map(|d| (d as u8) * 17)).collect::<Option<_>>()?;
@@ -485,5 +488,13 @@ mod tests {
 		assert_eq!(derived.surface.frame, default_tokens.surface.frame);
 		assert_eq!(derived.text.one, default_tokens.text.one);
 		assert_eq!(derived.fonts.reading, default_tokens.fonts.reading);
+	}
+
+	#[test]
+	fn parse_hex_rgb_rejects_non_ascii_without_panicking() {
+		assert_eq!(parse_hex_rgb("#あabc"), None);
+		assert_eq!(parse_hex_rgb("#🎉12"), None);
+		assert_eq!(parse_hex_rgb("#é"), None);
+		assert!(parse_hex_rgb("#182230").is_some());
 	}
 }

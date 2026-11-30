@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_core::study::progress::TopicStatus;
@@ -111,6 +111,7 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		("src_notes".to_owned(), "/notes/lecture-01-probability.pdf".to_owned()),
 		("src_ch4".to_owned(), "/notes/chapter-04-limits.md".to_owned()),
 	]);
+	let topic_notes = HashMap::from([("t_bayes".into(), "/notes/Probability/Bayes' theorem.md".into())]);
 	GraphData {
 		scope: Some(SPACE_ID.into()),
 		grouping: false,
@@ -119,6 +120,8 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		topic_links,
 		facts,
 		snapshot: Some(GraphSnapshotView { propositions, chains, sessions, file_sources }),
+		topic_notes,
+		vault_obsidian: true,
 	}
 }
 
@@ -135,7 +138,17 @@ pub(super) fn prepare_space_graph(cx: &mut HeadlessAppContext, window: AnyWindow
 pub(super) fn prepare_no_space_graph(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	cx.update(|cx| {
 		let graph = frame.read(cx).graph().clone();
-		let empty = GraphData { scope: None, grouping: false, min_facts_for_topics: 10, topics: Vec::new(), topic_links: Vec::new(), facts: Vec::new(), snapshot: Some(GraphSnapshotView::default()) };
+		let empty = GraphData {
+			scope: None,
+			grouping: false,
+			min_facts_for_topics: 10,
+			topics: Vec::new(),
+			topic_links: Vec::new(),
+			facts: Vec::new(),
+			snapshot: Some(GraphSnapshotView::default()),
+			topic_notes: HashMap::new(),
+			vault_obsidian: false,
+		};
 		graph.update(cx, |g, cx| g.set_fixture(None, Read::Ready(empty), cx));
 	});
 	settle(cx, window);
@@ -167,12 +180,15 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		prepare_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-constellation");
 
-		// Pick topic -> docked Topic pane (or full-room pane at narrow).
+		// Pick topic -> docked Topic pane (or full-room pane at narrow) with vault note button.
 		cx.update(|cx| {
 			let graph = frame.read(cx).graph().clone();
 			graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
 		});
 		check_settled(&mut cx, window, &frame, class, "graph-topic-pane");
+		let note_id = ctl("graph", "topic-note-open");
+		let has_note_btn = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&note_id))).unwrap();
+		assert!(has_note_btn, "topic pane with a vault note must render the topic-note-open button ({class:?})");
 
 		// Open Fact pane from topic moon.
 		cx.update(|cx| {

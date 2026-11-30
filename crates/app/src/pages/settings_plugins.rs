@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
-use gs_base::events::EventKind;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_json::Json;
 use gs_services::app::teacher_name;
@@ -16,6 +15,7 @@ use gs_services::app::teacher_name;
 use crate::bridge;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::records::Read;
+use crate::records::files_ops::reveal_or_open_path;
 use crate::records::settings_plugins::{
 	InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, PluginSettingKind, change_plugin_state, install_folder_plugin, install_listed_plugin, read_installed_plugins,
 	read_listed_plugins, remove_installed_plugin,
@@ -35,21 +35,17 @@ pub(crate) struct SettingsPluginsPage {
 	pub(crate) text_inputs: HashMap<(String, String), Entity<InputState>>,
 	input_subs: HashMap<(String, String), Subscription>,
 	read_gen: u64,
-	_events: Option<Task<()>>,
+	listed_gen: u64,
 	_read: Option<Task<()>>,
+	_listed_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_picker: Option<Task<()>>,
 }
 
 impl SettingsPluginsPage {
-	pub(crate) fn new(app: Option<Arc<gs_services::App>>, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(app: Option<Arc<gs_services::App>>, _cx: &mut Context<Self>) -> Self {
 		let name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
-		let events = app.as_ref().map(|svc| {
-			bridge::on_event(&svc.events, &[EventKind::RecordChanged], cx, |this, _, cx| {
-				this.reload(cx);
-			})
-		});
-		let mut page = Self {
+		Self {
 			app,
 			teacher_name: name.into(),
 			plugins: Read::Waiting { since: Instant::now() },
@@ -62,16 +58,22 @@ impl SettingsPluginsPage {
 			text_inputs: HashMap::new(),
 			input_subs: HashMap::new(),
 			read_gen: 0,
-			_events: events,
+			listed_gen: 0,
 			_read: None,
+			_listed_read: None,
 			_action: None,
 			_picker: None,
-		};
-		page.reload(cx);
-		page
+		}
 	}
 
+	/// Reloads both local installed plugins and the remote catalog independently so slow/offline
+	/// catalog fetches never block rendering installed plugins.
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+		self.reload_installed(cx);
+		self.reload_listed(cx);
+	}
+
+	pub(crate) fn reload_installed(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
@@ -80,18 +82,16 @@ impl SettingsPluginsPage {
 			"load plugins",
 			async move {
 				let installed = read_installed_plugins(app.clone()).await;
-				let listed = read_listed_plugins(app.clone()).await;
 				let name = teacher_name(&app);
-				(installed, listed, name)
+				(installed, name)
 			},
 			move |this, res, cx| {
 				if this.read_gen != token {
 					return;
 				}
 				match res {
-					Ok((Ok(items), listed, name)) => {
+					Ok((Ok(items), name)) => {
 						this.teacher_name = name.into();
-						this.listed = listed;
 						if !this.show_add {
 							let still_there = this.picked_id.as_ref().is_some_and(|id| items.iter().any(|p| &p.id == id));
 							if !still_there {
@@ -100,11 +100,38 @@ impl SettingsPluginsPage {
 						}
 						this.plugins = Read::Ready(items);
 					}
-					Ok((Err(err), _, _)) | Err(err) => this.plugins = Read::Failed(err),
+					Ok((Err(err), _)) | Err(err) => this.plugins = Read::Failed(err),
 				}
 				cx.notify();
 			},
 		));
+	}
+
+	fn reload_listed(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.listed_gen = self.listed_gen.wrapping_add(1);
+		let token = self.listed_gen;
+		self._listed_read = Some(bridge::run(
+			cx,
+			"load plugin catalog",
+			async move { read_listed_plugins(app).await },
+			move |this, res, cx| {
+				if this.listed_gen != token {
+					return;
+				}
+				if let Ok(listed) = res {
+					this.listed = listed;
+					cx.notify();
+				}
+			},
+		));
+	}
+
+	pub(crate) fn reveal_plugin_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+		if let Err(err) = reveal_or_open_path(folder, true) {
+			self.error = Some(err.into());
+			cx.notify();
+		}
 	}
 
 	pub(crate) fn pick_plugin(&mut self, id: String, cx: &mut Context<Self>) {

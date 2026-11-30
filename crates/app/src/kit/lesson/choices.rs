@@ -252,24 +252,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 }
 
 fn thinking_note(page: &Entity<LessonPage>, asking: &Asking, cx: &App) -> Option<AnyElement> {
-	if !page.read(cx).show_thinking {
-		return None;
-	}
 	let note = asking.thinking_sent.as_ref()?;
-	let tokens = &cx.look().tokens;
-	Some(
-		v_flex()
-			.id(reg("lesson:thinking-note"))
-			.w_full()
-			.p(px(10.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.page)
-			.gap(px(2.))
-			.child(Words::new("Your thinking", Role::Ui, tokens.text.three).named("lesson", "thinking-label"))
-			.child(Words::new(note.clone(), Role::Body, tokens.text.two).named("lesson", "thinking-text").wraps())
-			.test_support()
-			.into_any_element(),
-	)
+	Some(super::record::thinking_row(page, &asking.question.tool_call_id, "thinking-note", note, false, true, cx))
 }
 
 #[expect(clippy::too_many_arguments, reason = "a row's place, words and state are all it is drawn from")]

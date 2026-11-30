@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
-use gs_base::events::EventKind;
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, clean_line};
 use gs_json::Json;
 
@@ -26,6 +25,13 @@ use crate::records::settings_agent::{
 pub(crate) enum InstructionsAsk {
 	Reset,
 	Discard,
+}
+
+/// What to clear once a `commit_agent` save succeeds.
+enum CommitAfter {
+	None,
+	ClearRuleInput(AnyWindowHandle),
+	ClearEditRule,
 }
 
 /// Live state for Settings → Teaching.
@@ -53,8 +59,9 @@ pub(crate) struct SettingsTeachingPage {
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) instructions_scroll: ScrollHandle,
 	read_gen: u64,
-	_events: Option<Task<()>>,
+	search_gen: u64,
 	_read: Option<Task<()>>,
+	_search_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_subs: Vec<Subscription>,
 	_edit_sub: Option<Subscription>,
@@ -76,13 +83,13 @@ impl SettingsTeachingPage {
 				this.save_tavily(window, cx);
 			}
 		});
-		let events = app.as_ref().map(|svc| {
-			bridge::on_event(&svc.events, &[EventKind::RulesChanged, EventKind::RecordChanged], cx, |this, _, cx| {
-				this.reload(cx);
-			})
+		let instructions_sub = cx.subscribe(&instructions_input, |_, _, event: &InputEvent, cx| {
+			if matches!(event, InputEvent::Change) {
+				cx.notify();
+			}
 		});
 		let now = Instant::now();
-		let mut page = Self {
+		Self {
 			app,
 			pick: "voice".to_owned(),
 			settings: Read::Waiting { since: now },
@@ -106,17 +113,23 @@ impl SettingsTeachingPage {
 			scroll: ScrollHandle::new(),
 			instructions_scroll: ScrollHandle::new(),
 			read_gen: 0,
-			_events: events,
+			search_gen: 0,
 			_read: None,
+			_search_read: None,
 			_action: None,
-			_subs: vec![rule_sub, tavily_sub],
+			_subs: vec![rule_sub, tavily_sub, instructions_sub],
 			_edit_sub: None,
-		};
-		page.reload(cx);
-		page
+		}
 	}
 
+	/// Reloads local teaching settings/segments/notes and remote Tavily status independently so
+	/// slow or offline web-search lookups never block the Teaching tab.
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+		self.reload_local(cx);
+		self.reload_web_search(cx);
+	}
+
+	pub(crate) fn reload_local(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
@@ -126,16 +139,15 @@ impl SettingsTeachingPage {
 			async move {
 				let settings = read_teaching_settings(app.clone()).await;
 				let segments = read_prompt_segments(app.clone()).await;
-				let notes = read_remembered_notes(app.clone()).await;
-				let search = read_web_search(app).await;
-				(settings, segments, notes, search)
+				let notes = read_remembered_notes(app).await;
+				(settings, segments, notes)
 			},
 			move |this, res, cx| {
 				if this.read_gen != token {
 					return;
 				}
 				match res {
-					Ok((s, seg, notes, search)) => {
+					Ok((s, seg, notes)) => {
 						this.settings = match s {
 							Ok(v) => Read::Ready(v),
 							Err(e) => Read::Failed(e),
@@ -145,10 +157,6 @@ impl SettingsTeachingPage {
 							Err(e) => Read::Failed(e),
 						};
 						this.notes = match notes {
-							Ok(v) => Read::Ready(v),
-							Err(e) => Read::Failed(e),
-						};
-						this.web_search = match search {
 							Ok(v) => Read::Ready(v),
 							Err(e) => Read::Failed(e),
 						};
@@ -162,6 +170,34 @@ impl SettingsTeachingPage {
 		));
 	}
 
+	fn reload_web_search(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.search_gen = self.search_gen.wrapping_add(1);
+		let token = self.search_gen;
+		self._search_read = Some(bridge::run(
+			cx,
+			"load web search",
+			async move { read_web_search(app).await },
+			move |this, res, cx| {
+				if this.search_gen != token {
+					return;
+				}
+				this.web_search = match res {
+					Ok(Ok(v)) => Read::Ready(v),
+					Ok(Err(e)) | Err(e) => Read::Failed(e),
+				};
+				cx.notify();
+			},
+		));
+	}
+
+	pub(crate) fn open_tavily_signup(&mut self, url: &str, cx: &mut Context<Self>) {
+		if let Err(err) = crate::os::open::open_external_url(url) {
+			self.tavily_error = Some(err.into());
+			cx.notify();
+		}
+	}
+
 	pub(crate) fn select_item(&mut self, id: &str, cx: &mut Context<Self>) {
 		self.pick = id.to_owned();
 		self.editing_rule = None;
@@ -170,7 +206,7 @@ impl SettingsTeachingPage {
 		cx.notify();
 	}
 
-	fn commit_agent(&mut self, next_agent: Json, cx: &mut Context<Self>) {
+	fn commit_agent(&mut self, next_agent: Json, after: CommitAfter, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
@@ -192,7 +228,21 @@ impl SettingsTeachingPage {
 			move |this, res, cx| {
 				this.busy = false;
 				match res {
-					Ok(Ok(view)) => this.settings = Read::Ready(view),
+					Ok(Ok(view)) => {
+						this.settings = Read::Ready(view);
+						match after {
+							CommitAfter::None => {}
+							CommitAfter::ClearRuleInput(win) => {
+								let _ = win.update(cx, |_, window, cx| {
+									this.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
+								});
+							}
+							CommitAfter::ClearEditRule => {
+								this.editing_rule = None;
+								this._edit_sub = None;
+							}
+						}
+					}
 					Ok(Err(err)) | Err(err) => {
 						if let (Read::Ready(view), Some(prev_raw)) = (&mut this.settings, prev) {
 							view.agent_raw = prev_raw;
@@ -208,19 +258,19 @@ impl SettingsTeachingPage {
 	pub(crate) fn toggle_tool(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
 		let Some(view) = self.settings.ready() else { return };
 		let next = compose_tool(&view.agent_raw, id, on);
-		self.commit_agent(next, cx);
+		self.commit_agent(next, CommitAfter::None, cx);
 	}
 
 	pub(crate) fn set_quiz_style(&mut self, free_recall: bool, cx: &mut Context<Self>) {
 		let Some(view) = self.settings.ready() else { return };
 		let next = compose_quiz_style(&view.agent_raw, free_recall);
-		self.commit_agent(next, cx);
+		self.commit_agent(next, CommitAfter::None, cx);
 	}
 
 	pub(crate) fn toggle_graph_tools(&mut self, on: bool, cx: &mut Context<Self>) {
 		let Some(view) = self.settings.ready() else { return };
 		let next = compose_graph_tools(&view.agent_raw, on);
-		self.commit_agent(next, cx);
+		self.commit_agent(next, CommitAfter::None, cx);
 	}
 
 	pub(crate) fn toggle_graph_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -259,14 +309,16 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn add_rule(&mut self, area_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
 		let raw = self.rule_input.read(cx).value().to_string();
 		let Some(view) = self.settings.ready() else { return };
 		let current = view.rules_for(area_id);
 		match add_rule_line(&current, &raw) {
 			Ok(next_rules) => {
 				let next = compose_rules(&view.agent_raw, area_id, &next_rules);
-				self.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
-				self.commit_agent(next, cx);
+				self.commit_agent(next, CommitAfter::ClearRuleInput(window.window_handle()), cx);
 			}
 			Err(msg) => {
 				self.error = Some(msg.into());
@@ -276,10 +328,13 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn remove_rule(&mut self, area_id: &str, rule: &str, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
 		let Some(view) = self.settings.ready() else { return };
 		let next_rules: Vec<String> = view.rules_for(area_id).into_iter().filter(|r| r != rule).collect();
 		let next = compose_rules(&view.agent_raw, area_id, &next_rules);
-		self.commit_agent(next, cx);
+		self.commit_agent(next, CommitAfter::None, cx);
 	}
 
 	pub(crate) fn begin_edit_rule(&mut self, rule: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,15 +360,19 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn save_edit_rule(&mut self, area_id: &str, cx: &mut Context<Self>) {
-		let Some((old, input)) = self.editing_rule.clone() else { return };
-		let cleaned = clean_line(&input.read(cx).value(), RULE_MAX_CHARS);
-		if cleaned.is_empty() {
-			self.editing_rule = None;
-			self.remove_rule(area_id, &old, cx);
+		if self.busy {
 			return;
 		}
+		let Some((old, input)) = self.editing_rule.clone() else { return };
+		let cleaned = clean_line(&input.read(cx).value(), RULE_MAX_CHARS);
 		let Some(view) = self.settings.ready() else { return };
 		let mut rules = view.rules_for(area_id);
+		if cleaned.is_empty() {
+			rules.retain(|r| r != &old);
+			let next = compose_rules(&view.agent_raw, area_id, &rules);
+			self.commit_agent(next, CommitAfter::ClearEditRule, cx);
+			return;
+		}
 		if cleaned != old && rules.contains(&cleaned) {
 			self.error = Some("You already have that rule.".into());
 			cx.notify();
@@ -324,9 +383,8 @@ impl SettingsTeachingPage {
 				*item = cleaned.clone();
 			}
 		}
-		self.editing_rule = None;
 		let next = compose_rules(&view.agent_raw, area_id, &rules);
-		self.commit_agent(next, cx);
+		self.commit_agent(next, CommitAfter::ClearEditRule, cx);
 	}
 
 	pub(crate) fn save_tavily(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,7 +498,7 @@ impl SettingsTeachingPage {
 			return;
 		}
 		self.sync_active_draft(cx);
-		let next_text = self.part_drafts.get(&path).cloned().unwrap_or_else(|| {
+		let next_text = self.part_drafts.remove(&path).unwrap_or_else(|| {
 			self.segments
 				.ready()
 				.and_then(|segs| segs.iter().find(|s| s.path == path))
@@ -469,9 +527,11 @@ impl SettingsTeachingPage {
 		}
 		let Some(segs) = self.segments.ready() else { return false };
 		self.part_drafts.iter().any(|(path, draft)| {
-			segs.iter()
-				.find(|s| s.path == *path)
-				.is_some_and(|s| draft.as_str() != s.override_text.as_deref().unwrap_or(&s.source_text))
+			path != &self.active_part
+				&& segs
+					.iter()
+					.find(|s| s.path == *path)
+					.is_some_and(|s| draft.as_str() != s.override_text.as_deref().unwrap_or(&s.source_text))
 		})
 	}
 

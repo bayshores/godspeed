@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
-use gs_base::events::EventKind;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_services::app::teacher_name;
 
@@ -25,7 +24,6 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) changing_command: bool,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
-	_events: Option<Task<()>>,
 	_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_picker: Option<Task<()>>,
@@ -40,20 +38,15 @@ impl SettingsTeacherPage {
 		let name_clone = initial_name.clone();
 		let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name_clone).placeholder(DEFAULT_TEACHER_NAME));
 		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
-		let name_sub = cx.subscribe_in(&name_input, window, |this, _, event: &InputEvent, window, cx| {
-			if matches!(event, InputEvent::PressEnter { .. }) {
-				this.save_name(window, cx);
-			}
+		let name_sub = cx.subscribe_in(&name_input, window, |this, _, event: &InputEvent, window, cx| match event {
+			InputEvent::Change => cx.notify(),
+			InputEvent::PressEnter { .. } => this.save_name(window, cx),
+			_ => {}
 		});
 		let cmd_sub = cx.subscribe(&command_input, |this, _, event: &InputEvent, cx| {
 			if matches!(event, InputEvent::PressEnter { .. }) {
 				this.save_command(None, cx);
 			}
-		});
-		let events = app.as_ref().map(|svc| {
-			bridge::on_event(&svc.events, &[EventKind::RecordChanged], cx, |this, _, cx| {
-				this.refresh_teacher_name(cx);
-			})
 		});
 		Self {
 			app,
@@ -64,12 +57,16 @@ impl SettingsTeacherPage {
 			changing_command: false,
 			busy: false,
 			error: None,
-			_events: events,
 			_read: None,
 			_action: None,
 			_picker: None,
 			_subs: vec![agent_sub, name_sub, cmd_sub],
 		}
+	}
+
+	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+		self.refresh_teacher_name(cx);
+		self.agent_setup.update(cx, AgentSetupState::reload);
 	}
 
 	pub(crate) fn refresh_teacher_name(&mut self, cx: &mut Context<Self>) {

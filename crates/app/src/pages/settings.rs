@@ -1,6 +1,7 @@
 //! State and service actions for Settings (`Place::Settings`): General, Appearance, Teacher,
 //! Teaching, and Plugins section routing.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -15,6 +16,7 @@ use super::settings_teacher::SettingsTeacherPage;
 use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::frame::Frame;
+use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
@@ -22,7 +24,7 @@ use crate::records::settings_page::{
 	AppearanceSettingsRecord, SettingsSnapshot, change_vault_now, general_bool_patch, patch_general_now, put_appearance_now, read_settings_snapshot, retry_vault_now, vault_path_body,
 };
 
-const SETTINGS_EVENTS: &[EventKind] = &[EventKind::RecordChanged, EventKind::VaultNotesChanged];
+const SETTINGS_EVENTS: &[EventKind] = &[EventKind::RecordChanged, EventKind::VaultNotesChanged, EventKind::RulesChanged];
 
 /// Settings sections in the Linear-style sidebar order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,6 +70,7 @@ impl SettingsSection {
 pub(crate) struct SettingsPage {
 	app: Option<Arc<gs_services::App>>,
 	frame: WeakEntity<Frame>,
+	active: bool,
 	pub(crate) section: SettingsSection,
 	pub(crate) record: Read<SettingsSnapshot>,
 	pub(crate) error: Option<SharedString>,
@@ -89,6 +92,7 @@ pub(crate) struct SettingsPage {
 	_read: Task<()>,
 	_save: Task<()>,
 	_vault: Task<()>,
+	_picker: Task<()>,
 	_subs: Vec<Subscription>,
 }
 
@@ -96,7 +100,13 @@ impl SettingsPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let events = app
 			.as_ref()
-			.map(|app| bridge::on_event(&app.events, SETTINGS_EVENTS, cx, |page, _, cx| page.reload(cx)))
+			.map(|app| {
+				bridge::on_event(&app.events, SETTINGS_EVENTS, cx, |page, _, cx| {
+					if page.active {
+						page.refresh_on_event(cx);
+					}
+				})
+			})
 			.unwrap_or_else(|| Task::ready(()));
 		let vault_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/Users/you/Notes"));
 		let custom_hex_input = cx.new(|cx| InputState::new(window, cx).placeholder("#182230"));
@@ -132,6 +142,7 @@ impl SettingsPage {
 		Self {
 			app,
 			frame,
+			active: false,
 			section: SettingsSection::General,
 			record: Read::Waiting { since: cx.background_executor().now() },
 			error: None,
@@ -153,11 +164,13 @@ impl SettingsPage {
 			_read: Task::ready(()),
 			_save: Task::ready(()),
 			_vault: Task::ready(()),
+			_picker: Task::ready(()),
 			_subs: vec![sub_font, sub_hex, sub_vault, sub_teacher, sub_teaching, sub_plugins],
 		}
 	}
 
 	pub(crate) fn open(&mut self, cx: &mut Context<Self>) {
+		self.active = true;
 		self.error = None;
 		self.vault_error = None;
 		self.font_menu_open = false;
@@ -166,8 +179,33 @@ impl SettingsPage {
 				self.record = Read::Waiting { since: cx.background_executor().now() };
 			}
 			self.reload(cx);
+			self.reload_section(self.section, true, cx);
 		}
 		cx.notify();
+	}
+
+	/// Pauses Settings event refreshes when navigating away from `Place::Settings`.
+	pub(crate) fn leave_settings(&mut self) {
+		self.active = false;
+		self._read = Task::ready(());
+	}
+
+	fn refresh_on_event(&mut self, cx: &mut Context<Self>) {
+		self.reload(cx);
+		self.reload_section(self.section, false, cx);
+	}
+
+	fn reload_section(&mut self, section: SettingsSection, include_remote: bool, cx: &mut Context<Self>) {
+		match section {
+			SettingsSection::General | SettingsSection::Appearance => {}
+			SettingsSection::Teacher => self.teacher.update(cx, SettingsTeacherPage::reload),
+			SettingsSection::Teaching => self.teaching.update(cx, |t, cx| {
+				if include_remote { t.reload(cx) } else { t.reload_local(cx) }
+			}),
+			SettingsSection::Plugins => self.plugins.update(cx, |p, cx| {
+				if include_remote { p.reload(cx) } else { p.reload_installed(cx) }
+			}),
+		}
 	}
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -191,6 +229,13 @@ impl SettingsPage {
 		self.section = section;
 		self.font_menu_open = false;
 		self.error = None;
+		if self.active && self.app.is_some() {
+			if matches!(section, SettingsSection::General | SettingsSection::Appearance) {
+				self.reload(cx);
+			} else {
+				self.reload_section(section, true, cx);
+			}
+		}
 		cx.notify();
 	}
 
@@ -359,16 +404,17 @@ impl SettingsPage {
 			self.open_vault_field(window, cx);
 			return;
 		}
-		let prompt = cx.prompt_for_paths(gpui_kit::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Pick a notes folder".into()) });
-		cx.spawn(async move |page, cx| {
-			if let Ok(Ok(Some(paths))) = prompt.await
-				&& let Some(path) = paths.into_iter().next()
-			{
-				let path_str = path.to_string_lossy().into_owned();
-				let _ = page.update(cx, |page, cx| page.change_vault_field(vault_path_body(Some(&path_str)), cx));
-			}
-		})
-		.detach();
+		let page = cx.entity().downgrade();
+		self._picker = pick_paths(
+			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Pick a notes folder".into()) },
+			Rc::new(move |paths, cx| {
+				if let Some(path) = paths.into_iter().next() {
+					let path_str = path.to_string_lossy().into_owned();
+					let _ = page.update(cx, |page, cx| page.change_vault_field(vault_path_body(Some(&path_str)), cx));
+				}
+			}),
+			cx,
+		);
 	}
 
 	pub(crate) fn open_vault_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -639,6 +639,7 @@ mod mac_fixtures {
 						verdict: Some(verdict),
 						right_text,
 						typed_right: asking.typed_right.clone(),
+						thinking: asking.thinking_sent.clone(),
 					}));
 				}
 				asking.judged = Some(Moment::now(cx));

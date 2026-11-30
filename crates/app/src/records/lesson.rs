@@ -76,6 +76,7 @@ pub(crate) struct AnsweredRecord {
 	pub(crate) dont_know: bool,
 	pub(crate) verdict: Option<Verdict>,
 	pub(crate) right_text: Option<SharedString>,
+	pub(crate) thinking: Option<SharedString>,
 }
 
 /// A printed page figure shown in the reading column or beside a wait step.
@@ -93,6 +94,7 @@ pub(crate) enum RecordItem {
 	Teacher(SharedString),
 	Learner(SharedString),
 	Answered(AnsweredRecord),
+	Thinking { id: SharedString, text: SharedString },
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
 	Figure(FigureData),
 	Visual(VisualFigure),
@@ -314,7 +316,16 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 				}
 			}
 			_ => {
-				if let Some(demo) = extract_demo_steer(msg) {
+				if is_custom(msg, "practice-thinking")
+					&& let Some(text) = msg["details"]["text"]
+						.as_str()
+						.or_else(|| msg["content"].as_str())
+						.map(str::trim)
+						.filter(|s| !s.is_empty())
+				{
+					let id = msg["id"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("pt-{}", items.len()), str::to_owned);
+					items.push(RecordItem::Thinking { id: SharedString::from(id), text: SharedString::from(text.to_owned()) });
+				} else if let Some(demo) = extract_demo_steer(msg) {
 					items.push(RecordItem::Demo(demo));
 				}
 			}
@@ -354,7 +365,13 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
-	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, is_choice, given_text, dont_know, verdict, right_text })
+	let thinking = details["thinking"]
+		.as_str()
+		.or_else(|| details["note"].as_str())
+		.map(str::trim)
+		.filter(|s| !s.is_empty())
+		.map(|s| SharedString::from(s.to_owned()));
+	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, is_choice, given_text, dont_know, verdict, right_text, thinking })
 }
 
 fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {
@@ -439,6 +456,26 @@ mod tests {
 		assert_eq!(verdict, Some(Verdict::Right));
 		assert_eq!(right_json["correct"], json!(true));
 		assert_eq!(right_json["confidence"], json!(80.0));
+	}
+
+	#[test]
+	fn project_chat_extracts_earlier_turn_thinking_and_practice_thinking_markers() {
+		let chat = json!({
+			"id": "chat_think",
+			"title": "Thinking traces",
+			"kind": "study",
+			"messages": [
+				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "Q1?", "options": [{ "label": "A", "value": "a" }], "correctAnswer": "a" } }, { "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "question": "Q2?", "options": [{ "label": "B", "value": "b" }], "correctAnswer": "b" } }], "timestamp": 1 },
+				{ "role": "toolResult", "toolCallId": "q1", "isError": false, "details": { "answers": [{ "label": "A" }], "correct": true, "thinking": "Checked base rate." }, "timestamp": 2 },
+				{ "role": "toolResult", "toolCallId": "q2", "isError": false, "details": { "answers": [{ "label": "B" }], "correct": true, "note": "Legacy note field." }, "timestamp": 3 },
+				{ "id": "pt_1", "role": "custom", "customType": "practice-thinking", "details": { "text": "Try splitting by cases." }, "timestamp": 4 }
+			]
+		});
+		let record = project_chat(&chat);
+		assert_eq!(record.items.len(), 3);
+		assert!(matches!(&record.items[0], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Checked base rate.")));
+		assert!(matches!(&record.items[1], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Legacy note field.")));
+		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
 	}
 
 	#[test]

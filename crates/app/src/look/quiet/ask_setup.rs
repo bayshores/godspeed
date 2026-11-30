@@ -61,8 +61,9 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 				Key::new(ctl(PAGE, "login-submit"), KeyKind::Main)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
+					.when(model.setup_busy, |el| el.opacity(0.6))
 					.child(Words::new("Submit code", Role::Key, tokens.text.on_main).named(PAGE, "login-submit"))
-					.on_click(move |_, _, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(cx))),
+					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
 			.child(
 				Key::new(ctl(PAGE, "login-cancel"), KeyKind::Flat)
@@ -138,7 +139,7 @@ fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Install", Role::Key, tokens.text.on_main).named(PAGE, "setup-fix"))
-				.on_click(move |_, _, cx| cx.open_url(&url))
+				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
 		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::OnRaised)
 			.h(tokens.size.key)

@@ -220,6 +220,7 @@ impl GraphPage {
 						EventKind::ChatsChanged,
 						EventKind::FilesAdded,
 						EventKind::FilesRemoved,
+						EventKind::VaultNotesChanged,
 					],
 					cx,
 					|page: &mut GraphPage, _, cx| {

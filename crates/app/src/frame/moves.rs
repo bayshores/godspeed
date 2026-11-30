@@ -119,6 +119,7 @@ impl Frame {
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, _| files.leave()),
 			Place::Space { page: SpacePage::Deadlines, .. } => self.deadlines.update(cx, |deadlines, _| deadlines.leave()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
+			Place::Settings => self.settings.update(cx, |settings, _| settings.leave_settings()),
 			_ => {}
 		}
 	}

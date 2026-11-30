@@ -185,14 +185,34 @@ impl OnboardingPage {
 	}
 
 	/// Creates the first space and optionally links its folder or copies picked files, then moves to
-	/// `Done`. If the space was made earlier and only files failed, advances directly to `Done`.
+	/// `Done`. If the space was made earlier and new folder/files were picked, retries attaching them
+	/// before advancing; otherwise advances directly to `Done`.
 	pub(crate) fn submit_space(&mut self, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
-		if self.made_space_id.is_some() {
+		if let Some(space_id) = self.made_space_id.clone() {
+			let Some(picked) = self.picked.clone() else {
+				self.error = None;
+				self.enter_done(cx);
+				return;
+			};
+			let Some(app) = self.app.clone() else {
+				self.picked = None;
+				self.error = None;
+				self.enter_done(cx);
+				return;
+			};
+			self.busy = true;
 			self.error = None;
-			self.enter_done(cx);
+			cx.notify();
+			let id = space_id.to_string();
+			self._action = Some(bridge::read(
+				cx,
+				"onboarding-attach-space",
+				move || Ok::<_, String>((id.clone(), attach_picked(&app, &id, picked))),
+				Self::finish_space_attach,
+			));
 			return;
 		}
 		let name = self.space_name_input.read(cx).value().trim().to_owned();
@@ -219,39 +239,41 @@ impl OnboardingPage {
 				if id.is_empty() {
 					return Err("Couldn't create the space. Try again.".to_owned());
 				}
-				let attach_err = match picked {
-					Some(OnboardingPicked::Folder(path)) => link_folder_now(&app, &id, &path.to_string_lossy()).err(),
-					Some(OnboardingPicked::Files(paths)) => copy_paths_into_space(&app, &id, &paths).err(),
-					None => None,
-				};
+				let attach_err = picked.and_then(|p| attach_picked(&app, &id, p));
 				Ok((id, attach_err))
 			},
-			|this, res, cx| {
-				this.busy = false;
-				match res.and_then(|inner| inner) {
-					Ok((id, None)) => {
-						this.made_space_id = Some(id.into());
-						this.enter_done(cx);
-					}
-					Ok((id, Some(failed))) => {
-						this.made_space_id = Some(id.into());
-						this.picked = None;
-						this.error = Some(format!("The space was made, but some files didn't go in:\n{failed}\nYou can add them later on its Files page.").into());
-						cx.notify();
-					}
-					Err(why) => {
-						this.error = Some(why.into());
-						cx.notify();
-					}
-				}
-			},
+			Self::finish_space_attach,
 		));
+	}
+
+	fn finish_space_attach(&mut self, res: Result<Result<(String, Option<String>), String>, String>, cx: &mut Context<Self>) {
+		self.busy = false;
+		match res.and_then(|inner| inner) {
+			Ok((id, None)) => {
+				self.made_space_id = Some(id.into());
+				self.picked = None;
+				self.enter_done(cx);
+			}
+			Ok((id, Some(failed))) => {
+				self.made_space_id = Some(id.into());
+				self.picked = None;
+				self.error = Some(format!("The space was made, but some files didn't go in:\n{failed}\nYou can add them later on its Files page.").into());
+				cx.notify();
+			}
+			Err(why) => {
+				self.error = Some(why.into());
+				cx.notify();
+			}
+		}
 	}
 
 	fn enter_done(&mut self, cx: &mut Context<Self>) {
 		self.step = OnboardingStep::Done;
 		self.save_failed = false;
-		let _ = self.frame.update(cx, |frame, _| frame.play_cue(Sound::AllSet));
+		let _ = self.frame.update(cx, |frame, cx| {
+			frame.play_cue(Sound::AllSet);
+			frame.focus_window(cx);
+		});
 		cx.notify();
 	}
 
@@ -309,6 +331,13 @@ impl OnboardingPage {
 	pub(crate) fn set_picked_fixture(&mut self, picked: Option<OnboardingPicked>, cx: &mut Context<Self>) {
 		self.picked = picked;
 		cx.notify();
+	}
+}
+
+fn attach_picked(app: &Arc<gs_services::App>, space_id: &str, picked: OnboardingPicked) -> Option<String> {
+	match picked {
+		OnboardingPicked::Folder(path) => link_folder_now(app, space_id, &path.to_string_lossy()).err(),
+		OnboardingPicked::Files(paths) => copy_paths_into_space(app, space_id, &paths).err(),
 	}
 }
 

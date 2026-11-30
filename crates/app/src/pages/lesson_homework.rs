@@ -28,6 +28,10 @@ pub(crate) struct LessonHomework {
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
 	/// True while the learner is scrolled above rest, showing the Quiet jump-to-end key.
 	pub(crate) scrolled_up: bool,
+	/// Global `⌘T` override for all "Your thinking" rows in this lesson (`None` = per-row default).
+	pub(crate) thinking_all: Option<bool>,
+	/// Per-row expand/collapse overrides keyed by tool call or marker id.
+	pub(crate) thinking_rows: HashMap<SharedString, bool>,
 	/// In-flight rendered PDF piece fetch for the active printed problem.
 	pub(super) _piece_load: Task<()>,
 }
@@ -43,6 +47,8 @@ impl LessonHomework {
 			end_notes: None,
 			filed_moments: HashMap::new(),
 			scrolled_up: false,
+			thinking_all: None,
+			thinking_rows: HashMap::new(),
 			_piece_load: Task::ready(()),
 		}
 	}
@@ -55,6 +61,8 @@ impl LessonHomework {
 		self.end_notes = None;
 		self.filed_moments.clear();
 		self.scrolled_up = false;
+		self.thinking_all = None;
+		self.thinking_rows.clear();
 		self._piece_load = Task::ready(());
 	}
 
@@ -185,6 +193,21 @@ impl LessonPage {
 		{
 			self.homework.filed_moments.insert(released, Moment::now(cx));
 		}
+	}
+
+	/// Whether a "Your thinking" row identified by `key` is currently expanded.
+	pub(crate) fn is_thinking_open(&self, key: &str, default_open: bool) -> bool {
+		if let Some(&open) = self.homework.thinking_rows.get(key) {
+			return open;
+		}
+		self.homework.thinking_all.unwrap_or(default_open)
+	}
+
+	/// Toggles a single "Your thinking" row without overriding other rows in the lesson.
+	pub(crate) fn toggle_thinking_row(&mut self, key: SharedString, default_open: bool, cx: &mut Context<Self>) {
+		let open = self.is_thinking_open(key.as_ref(), default_open);
+		self.homework.thinking_rows.insert(key, !open);
+		cx.notify();
 	}
 
 	/// Tool call id currently held in Your turn (excluded from the reading column until released).

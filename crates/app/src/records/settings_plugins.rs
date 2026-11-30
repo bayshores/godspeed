@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::tasks;
-use gs_json::{Json, Obj};
+use gs_json::{Json, Obj, json};
 use gs_services::plugins::{
 	install_from_folder, install_from_list, installed_manifest, list_plugins, listed_plugins, plugin_view, remove_plugin, set_state,
 };
@@ -183,6 +184,7 @@ pub(crate) async fn change_plugin_state(app: Arc<gs_services::App>, id: String, 
 		}
 		set_state(&app, &id, &manifest, &Json::Obj(body)).map_err(stop_text)?;
 		let view = plugin_view(&app, &manifest)?;
+		app.events.emit(EventKind::RecordChanged, json!({}));
 		Ok(parse_installed_plugin(&view))
 	})
 	.await
@@ -190,19 +192,28 @@ pub(crate) async fn change_plugin_state(app: Arc<gs_services::App>, id: String, 
 }
 
 pub(crate) async fn install_folder_plugin(app: Arc<gs_services::App>, folder: String) -> Result<InstalledPluginRecord, String> {
-	let raw = tasks::spawn_blocking("install plugin from folder", move || install_from_folder(&app, &folder).map_err(stop_text))
-		.await
-		.map_err(|e| e.to_string())??;
+	let raw = tasks::spawn_blocking("install plugin from folder", move || {
+		let installed = install_from_folder(&app, &folder).map_err(stop_text)?;
+		app.events.emit(EventKind::RecordChanged, json!({}));
+		Ok::<_, String>(installed)
+	})
+	.await
+	.map_err(|e| e.to_string())??;
 	Ok(parse_installed_plugin(&raw))
 }
 
 pub(crate) async fn install_listed_plugin(app: Arc<gs_services::App>, id: String) -> Result<InstalledPluginRecord, String> {
 	let raw = install_from_list(&app, &id).await.map_err(stop_text)?;
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(parse_installed_plugin(&raw))
 }
 
 pub(crate) async fn remove_installed_plugin(app: Arc<gs_services::App>, id: String) -> Result<(), String> {
-	tasks::spawn_blocking("remove plugin", move || remove_plugin(&app, &id).map_err(stop_text))
-		.await
-		.map_err(|e| e.to_string())?
+	tasks::spawn_blocking("remove plugin", move || {
+		remove_plugin(&app, &id).map_err(stop_text)?;
+		app.events.emit(EventKind::RecordChanged, json!({}));
+		Ok::<_, String>(())
+	})
+	.await
+	.map_err(|e| e.to_string())?
 }

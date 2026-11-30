@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_json::{Json, json};
 
@@ -82,6 +83,7 @@ fn store_section(app: &App, section: &str, parsed: Json) -> Result<Json, String>
 	}
 	app.stores.settings.write_settings(&next)?;
 	app.misc.settings_saved.notify_one();
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(next)
 }
 

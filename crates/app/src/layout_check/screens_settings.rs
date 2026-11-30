@@ -50,6 +50,7 @@ fn sample_settings() -> SettingsSnapshot {
 			capped: false,
 			state: VaultState::Ok,
 			message: None,
+			waiting: None,
 		}),
 		vault_read_failed: false,
 		data_dir: "/Users/learner/Library/Application Support/godspeed".into(),

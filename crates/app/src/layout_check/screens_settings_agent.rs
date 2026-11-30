@@ -555,6 +555,13 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 }
 
 fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>) {
+	// Teaching does not eagerly hit disk/Tavily at app launch; reload runs when the tab opens.
+	cx.update(|cx| {
+		let teaching = harness.read(cx).teaching.clone();
+		assert!(teaching.read(cx).settings.ready().is_none(), "teaching stays idle until opened");
+		teaching.update(cx, |p, cx| p.reload_local(cx));
+	});
+	drain_live(cx);
 	cx.update_window(window, |_, window, cx| {
 		let teaching = harness.read(cx).teaching.clone();
 		teaching.update(cx, |p, cx| p.toggle_tool("demo", false, cx));
@@ -619,6 +626,12 @@ fn exercise_live_teaching(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 }
 
 fn exercise_live_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, dir: &std::path::Path) {
+	cx.update(|cx| {
+		let plugins = harness.read(cx).plugins.clone();
+		assert!(plugins.read(cx).plugins.ready().is_none(), "plugins stays idle until opened");
+		plugins.update(cx, |p, cx| p.reload_installed(cx));
+	});
+	drain_live(cx);
 	let plugin_src = dir.join("demo-plugin");
 	std::fs::create_dir_all(&plugin_src).unwrap();
 	gs_base::fsx::write_text_atomic(&plugin_src.join("index.html"), "<!doctype html><p>Cards</p>").unwrap();

@@ -12,7 +12,7 @@ use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
-use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord};
+use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord, VaultWaitingRecord};
 
 pub(crate) const PAGE: &str = "settings";
 
@@ -123,6 +123,18 @@ pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
 	}
 }
 
+/// One-line summary of pending vault notes waiting on a missing or refusing folder, matching `vault-model.ts`.
+pub(crate) fn waiting_line(waiting: &VaultWaitingRecord, obsidian: bool) -> String {
+	let names = &waiting.names;
+	let named = if names.len() <= 2 {
+		names.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" and ")
+	} else {
+		format!("{}, {} and {} more", names[0], names[1], names.len() - 2)
+	};
+	let dest = if obsidian { "Obsidian" } else { "your notes folder" };
+	format!("Couldn't save {named} to {dest}. {}", waiting.why)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -133,5 +145,15 @@ mod tests {
 		assert_eq!(filter_fonts("default"), vec![None]);
 		assert_eq!(filter_fonts("georgia"), vec![Some("Georgia")]);
 		assert!(filter_fonts("nonexistent-font").is_empty());
+	}
+
+	#[test]
+	fn waiting_line_formats_note_counts_and_destination() {
+		let one = VaultWaitingRecord { why: "Disk full.".into(), names: vec!["Bayes".into()] };
+		assert_eq!(waiting_line(&one, true), "Couldn't save Bayes to Obsidian. Disk full.");
+		let two = VaultWaitingRecord { why: "Can't find this folder.".into(), names: vec!["A".into(), "B".into()] };
+		assert_eq!(waiting_line(&two, false), "Couldn't save A and B to your notes folder. Can't find this folder.");
+		let four = VaultWaitingRecord { why: "Read-only.".into(), names: vec!["A".into(), "B".into(), "C".into(), "D".into()] };
+		assert_eq!(waiting_line(&four, true), "Couldn't save A, B and 2 more to Obsidian. Read-only.");
 	}
 }

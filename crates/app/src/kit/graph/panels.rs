@@ -60,6 +60,19 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 
 	let close_page = model.page.clone();
 	let close_key = keys::icon(PAGE, "topic-close", IconName::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
+		let note_page = model.page.clone();
+		let obsidian = data.vault_obsidian;
+		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
+		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::OnRaised)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.gap(px(6.))
+			.child(Icon::new(IconName::FileText).size(px(13.)).text_color(tokens.text.two))
+			.child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "topic-note-label"))
+			.on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
+	});
+	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
 	let study_page = model.page.clone();
 	let tid = topic.id.to_string();
 	let study_key = keys::main(PAGE, "study-topic", "Study", cx).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
@@ -81,12 +94,14 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 		mid = mid.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips));
 	}
 
+	let actions = v_flex().items_end().gap(px(8.)).children(note_err).child(h_flex().flex_wrap().items_center().gap(px(8.)).children(note_key).child(study_key));
+
 	let inner = if stacked {
 		v_flex()
 			.w_full()
 			.gap(px(12.))
 			.child(h_flex().w_full().items_start().gap(px(8.)).child(mid).child(close_key))
-			.child(h_flex().w_full().justify_end().child(study_key))
+			.child(h_flex().w_full().justify_end().child(actions))
 			.into_any_element()
 	} else {
 		h_flex()
@@ -94,7 +109,7 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 			.items_stretch()
 			.gap(px(24.))
 			.child(mid)
-			.child(v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(close_key).child(study_key))
+			.child(v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(close_key).child(actions))
 			.into_any_element()
 	};
 
