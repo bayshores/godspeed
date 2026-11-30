@@ -27,9 +27,20 @@ pub struct Pdf {
 }
 
 impl Pdf {
-	/// Loads nothing until the first job; `resources` holds pdfium's library.
+	/// Loads nothing until the first job; `resources` holds pdfium's library (falling back to
+	/// `../Frameworks/libpdfium.dylib` on macOS when signed inside a `.app` bundle).
 	pub fn new(resources: &Path) -> Pdf {
-		Pdf { library: Pdfium::pdfium_platform_library_name_at_path(resources).into() }
+		let direct = Pdfium::pdfium_platform_library_name_at_path(resources);
+		#[cfg(target_os = "macos")]
+		let library = if !direct.exists() {
+			let framework = resources.join("../Frameworks/libpdfium.dylib");
+			if framework.exists() { framework } else { direct }
+		} else {
+			direct
+		};
+		#[cfg(not(target_os = "macos"))]
+		let library = direct;
+		Pdf { library: library.into() }
 	}
 
 	/// Like `new`, but the library file `LH_PDFIUM_PATH` names wins when it is set. The desktop app
@@ -96,5 +107,20 @@ mod tests {
 		let by_folder = Pdf::choose(None, resources);
 		assert_eq!(by_folder.library.parent(), Some(resources));
 		assert_eq!(by_folder.library, Pdf::new(resources).library);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn macos_falls_back_to_frameworks_libpdfium_inside_app_bundle() {
+		let root = std::env::temp_dir().join(format!("gs-pdf-fw-{}", std::process::id()));
+		let resources = root.join("Contents/Resources");
+		let frameworks = root.join("Contents/Frameworks");
+		std::fs::create_dir_all(&resources).unwrap();
+		std::fs::create_dir_all(&frameworks).unwrap();
+		let dylib = frameworks.join("libpdfium.dylib");
+		gs_base::fsx::write_text_atomic(&dylib, "").unwrap();
+		let pdf = Pdf::new(&resources);
+		assert_eq!(&*pdf.library, resources.join("../Frameworks/libpdfium.dylib"));
+		let _ = std::fs::remove_dir_all(&root);
 	}
 }

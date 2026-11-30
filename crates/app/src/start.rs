@@ -62,7 +62,13 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 	clock::init_from_env()?;
 	let mut homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().collect();
 	homes.extend(account_home()?);
-	let paths = Paths::from_env();
+	let mut paths = Paths::from_env();
+	if let Ok(exe) = std::env::current_exe() {
+		let appdir = std::env::var_os("APPDIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+		if let Some(packaged) = resolve_packaged_resources(&exe, std::env::consts::OS, appdir.as_deref()) {
+			paths.resources = packaged;
+		}
+	}
 	guard(&paths.data, "its data folder", &homes)?;
 	let instance = if mode == Mode::Shown {
 		match single_instance::acquire(&paths.data)? {
@@ -101,6 +107,46 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
 	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
+}
+
+/// Resolves the bundled resource folder relative to a packaged executable, returning `None` for
+/// dev checkouts so `Paths::from_env()` keeps the repo working directory.
+/// - macOS `.app`: `<bundle>/Contents/MacOS/<bin>` -> `<bundle>/Contents/Resources`
+/// - Windows: `<dir>/<bin>.exe` -> `<dir>` (when `models/` or `agent/claude-helper.mjs` is present)
+/// - Linux: `$APPDIR/usr/lib/godspeed`, then `<prefix>/bin/<bin>` -> `<prefix>/lib/godspeed`
+pub(crate) fn resolve_packaged_resources(exe: &Path, os: &str, appdir: Option<&Path>) -> Option<PathBuf> {
+	let exe_dir = exe.parent()?;
+	let candidates: Vec<PathBuf> = match os {
+		"macos" => {
+			let contents = exe_dir.parent()?;
+			let in_macos_dir = exe_dir.file_name().is_some_and(|n| n == "MacOS");
+			let in_contents = contents.file_name().is_some_and(|n| n == "Contents");
+			let in_bundle = contents.parent().and_then(Path::extension).is_some_and(|ext| ext == "app");
+			if in_macos_dir && in_contents && in_bundle {
+				vec![contents.join("Resources")]
+			} else {
+				Vec::new()
+			}
+		}
+		"windows" => vec![exe_dir.to_path_buf()],
+		_ => {
+			let mut dirs = Vec::new();
+			if let Some(dir) = appdir {
+				dirs.push(dir.join("usr/lib/godspeed"));
+			}
+			if exe_dir.file_name().is_some_and(|n| n == "bin")
+				&& let Some(prefix) = exe_dir.parent()
+			{
+				dirs.push(prefix.join("lib/godspeed"));
+			}
+			dirs
+		}
+	};
+	candidates.into_iter().find(|dir| has_bundled_resources(dir))
+}
+
+fn has_bundled_resources(dir: &Path) -> bool {
+	dir.join("models").is_dir() || dir.join("agent/claude-helper.mjs").is_file()
 }
 
 /// The home folder the account itself names, whatever `HOME` says.
@@ -239,5 +285,37 @@ mod tests {
 		for refused in [&["--self-test", "--measure"][..], &["--trial", "/t"], &["--other"]] {
 			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
 		}
+	}
+
+	#[test]
+	fn packaged_resources_resolve_per_os_and_fall_back_in_dev() {
+		let root = FakeHome(std::env::temp_dir().join(format!("gs-start-pkg-{}", ids::uuid())));
+
+		// macOS .app bundle
+		let mac_exe = root.0.join("godspeed.app/Contents/MacOS/godspeed");
+		let mac_res = root.0.join("godspeed.app/Contents/Resources");
+		fs::create_dir_all(mac_exe.parent().unwrap()).unwrap();
+		fs::create_dir_all(mac_res.join("models")).unwrap();
+		assert_eq!(resolve_packaged_resources(&mac_exe, "macos", None), Some(mac_res));
+		assert_eq!(resolve_packaged_resources(&root.0.join("target/debug/godspeed-app"), "macos", None), None);
+
+		// Windows install folder
+		let win_dir = root.0.join("win-app");
+		fs::create_dir_all(win_dir.join("agent")).unwrap();
+		gs_base::fsx::write_text_atomic(&win_dir.join("agent/claude-helper.mjs"), "export {};").unwrap();
+		assert_eq!(resolve_packaged_resources(&win_dir.join("godspeed.exe"), "windows", None), Some(win_dir));
+		assert_eq!(resolve_packaged_resources(&root.0.join("target/debug/godspeed-app.exe"), "windows", None), None);
+
+		// Linux AppDir and /usr/lib/godspeed
+		let appdir = root.0.join("appdir");
+		let appdir_res = appdir.join("usr/lib/godspeed");
+		fs::create_dir_all(appdir_res.join("models")).unwrap();
+		let linux_bin = root.0.join("usr/bin/godspeed");
+		let linux_res = root.0.join("usr/lib/godspeed");
+		fs::create_dir_all(linux_bin.parent().unwrap()).unwrap();
+		fs::create_dir_all(linux_res.join("models")).unwrap();
+		assert_eq!(resolve_packaged_resources(&linux_bin, "linux", Some(&appdir)), Some(appdir_res));
+		assert_eq!(resolve_packaged_resources(&linux_bin, "linux", None), Some(linux_res));
+		assert_eq!(resolve_packaged_resources(&root.0.join("target/release/godspeed-app"), "linux", None), None);
 	}
 }
