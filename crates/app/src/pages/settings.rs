@@ -1,5 +1,5 @@
-//! State and service actions for Settings (`Place::Settings`): General, Appearance, and section
-//! routing with clean slots for Teacher, Teaching, and Plugins.
+//! State and service actions for Settings (`Place::Settings`): General, Appearance, Teacher,
+//! Teaching, and Plugins section routing.
 
 use std::sync::Arc;
 
@@ -10,6 +10,9 @@ use gs_base::events::EventKind;
 use gs_core::records::settings::is_hex_color;
 use gs_json::{Json, json};
 
+use super::settings_plugins::SettingsPluginsPage;
+use super::settings_teacher::SettingsTeacherPage;
+use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::frame::Frame;
 use crate::kit::notice::NoticeSpec;
@@ -79,7 +82,9 @@ pub(crate) struct SettingsPage {
 	pub(crate) font_search_input: Entity<InputState>,
 	pub(crate) font_query: String,
 	pub(crate) font_menu_open: bool,
-	pub(crate) update_status: Option<SharedString>,
+	pub(crate) teacher: Entity<SettingsTeacherPage>,
+	pub(crate) teaching: Entity<SettingsTeachingPage>,
+	pub(crate) plugins: Entity<SettingsPluginsPage>,
 	_events: Task<()>,
 	_read: Task<()>,
 	_save: Task<()>,
@@ -118,6 +123,12 @@ impl SettingsPage {
 			InputEvent::PressEnter { .. } => this.submit_vault_field(cx),
 			_ => {}
 		});
+		let teacher = cx.new(|cx| SettingsTeacherPage::new(app.clone(), window, cx));
+		let teaching = cx.new(|cx| SettingsTeachingPage::new(app.clone(), window, cx));
+		let plugins = cx.new(|cx| SettingsPluginsPage::new(app.clone(), cx));
+		let sub_teacher = cx.observe(&teacher, |_, _, cx| cx.notify());
+		let sub_teaching = cx.observe(&teaching, |_, _, cx| cx.notify());
+		let sub_plugins = cx.observe(&plugins, |_, _, cx| cx.notify());
 		Self {
 			app,
 			frame,
@@ -135,12 +146,14 @@ impl SettingsPage {
 			font_search_input,
 			font_query: String::new(),
 			font_menu_open: false,
-			update_status: None,
+			teacher,
+			teaching,
+			plugins,
 			_events: events,
 			_read: Task::ready(()),
 			_save: Task::ready(()),
 			_vault: Task::ready(()),
-			_subs: vec![sub_font, sub_hex, sub_vault],
+			_subs: vec![sub_font, sub_hex, sub_vault, sub_teacher, sub_teaching, sub_plugins],
 		}
 	}
 
@@ -480,8 +493,11 @@ impl SettingsPage {
 	}
 
 	pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
-		self.update_status = Some("No newer version was found at the last check.".into());
-		cx.notify();
+		let _ = self.frame.update(cx, |frame, cx| frame.check_for_updates(cx));
+	}
+
+	pub(crate) fn restart_to_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let _ = self.frame.update(cx, |frame, cx| frame.request_restart_to_update(window, cx));
 	}
 
 	pub(crate) fn report_bug(&mut self, _cx: &mut Context<Self>) {
@@ -522,7 +538,6 @@ impl SettingsPage {
 		self.custom_hex_open = false;
 		self.custom_hex_error = None;
 		self.font_menu_open = false;
-		self.update_status = None;
 		cx.notify();
 	}
 }

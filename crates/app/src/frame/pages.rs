@@ -134,8 +134,8 @@ impl Frame {
 			Place::Settings => {
 				let text_size = self.view_state.state().text_size;
 				let size_key = (text_size * 100.0).round() as i32;
-				let (frame_ref, page_ref) = (frame.clone(), self.settings.clone());
-				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size });
+				let (frame_ref, page_ref, update_snapshot) = (frame.clone(), self.settings.clone(), self.update_snapshot());
+				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size, update_snapshot });
 				container_query(move |size, window, cx| quiet::settings(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Gone(_) => not_built::gone(frame),

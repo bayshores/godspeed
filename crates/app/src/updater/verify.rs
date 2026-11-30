@@ -32,7 +32,7 @@ pub(crate) fn configured_pubkey() -> &'static str {
 
 /// Supported desktop targets published in `latest.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "other platform targets are constructed on their respective OS/arch"))]
 pub(crate) enum PlatformTarget {
 	DarwinAarch64,
 	DarwinX86_64,
@@ -42,7 +42,6 @@ pub(crate) enum PlatformTarget {
 
 impl PlatformTarget {
 	/// Target for the running binary, or `None` on unsupported architectures.
-	#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 	pub(crate) fn current() -> Option<PlatformTarget> {
 		#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 		{

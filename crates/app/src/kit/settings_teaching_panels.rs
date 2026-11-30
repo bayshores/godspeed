@@ -22,7 +22,6 @@ use super::settings_teaching::PAGE;
 const TAVILY_SIGNUP_URL: &str = "https://app.tavily.com/home";
 
 /// Draws the 2-card Tavily WebSearch widget under `Facts and research` when Web search is on.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Teaching; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_web_search(page: &Entity<SettingsTeachingPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (search, tavily_input, changing, busy, error) = {
 		let s = page.read(cx);
@@ -147,7 +146,6 @@ fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchReco
 }
 
 /// Draws the `Remembered` notes detail sheet with inline delete confirmation.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Teaching; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str, cx: &App) -> AnyElement {
 	let (notes, asking, busy, error) = {
 		let s = page.read(cx);
@@ -259,7 +257,6 @@ fn draw_remembered_row(
 }
 
 /// Draws the full-page `InstructionsPanel` (`← Teaching`, part tabs, Quiet `Textarea`, Save/Reset).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Teaching; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'static str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let areas = teaching_areas();
 	let area = areas.iter().find(|a| a.id == area_id).unwrap_or(&areas[0]);

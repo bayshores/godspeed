@@ -176,7 +176,7 @@ fn draw_tab_bar(active: Tab, cx: &gpui_kit::App) -> AnyElement {
 		.into_any_element()
 }
 
-fn ready_health() -> AgentHealthView {
+pub(super) fn ready_health() -> AgentHealthView {
 	AgentHealthView {
 		agent: FolderAgent::Claude,
 		checking: false,
@@ -191,7 +191,7 @@ fn ready_health() -> AgentHealthView {
 	}
 }
 
-fn sample_folder() -> AgentFolderView {
+pub(super) fn sample_folder() -> AgentFolderView {
 	AgentFolderView {
 		short: "~/godspeed".to_owned(),
 		start_commands: HashMap::new(),
@@ -200,7 +200,7 @@ fn sample_folder() -> AgentFolderView {
 	}
 }
 
-fn sample_models() -> AgentModelsList {
+pub(super) fn sample_models() -> AgentModelsList {
 	AgentModelsList {
 		agent: FolderAgent::Claude,
 		models: vec![
@@ -210,7 +210,7 @@ fn sample_models() -> AgentModelsList {
 	}
 }
 
-fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegmentRecord>, Vec<RememberedNoteRecord>, WebSearchRecord) {
+pub(super) fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegmentRecord>, Vec<RememberedNoteRecord>, WebSearchRecord) {
 	let settings = TeachingSettingsView {
 		teacher_name: "Quigley".to_owned(),
 		agent_raw: json!({
@@ -260,7 +260,7 @@ fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegmentRecord>,
 	(settings, segments, notes, web_search)
 }
 
-fn sample_plugins_fixture() -> (Vec<InstalledPluginRecord>, Vec<ListedPluginRecord>) {
+pub(super) fn sample_plugins_fixture() -> (Vec<InstalledPluginRecord>, Vec<ListedPluginRecord>) {
 	let installed = vec![
 		InstalledPluginRecord {
 			id: "flashcards".to_owned(),

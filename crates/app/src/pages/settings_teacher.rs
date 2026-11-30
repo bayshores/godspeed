@@ -16,7 +16,6 @@ use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::records::settings_agent::{change_agent_folder, save_start_command, save_teacher_name};
 
 /// Live state for Settings → Teacher.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) struct SettingsTeacherPage {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) agent_setup: Entity<AgentSetupState>,
@@ -26,7 +25,6 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) changing_command: bool,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
-	pub(crate) scroll: gpui_kit::ScrollHandle,
 	_events: Option<Task<()>>,
 	_read: Option<Task<()>>,
 	_action: Option<Task<()>>,
@@ -34,11 +32,11 @@ pub(crate) struct SettingsTeacherPage {
 	_subs: Vec<Subscription>,
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 impl SettingsTeacherPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let initial_name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
 		let agent_setup = cx.new(|cx| AgentSetupState::new(app.clone(), window, cx));
+		let agent_sub = cx.observe(&agent_setup, |_, _, cx| cx.notify());
 		let name_clone = initial_name.clone();
 		let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name_clone).placeholder(DEFAULT_TEACHER_NAME));
 		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
@@ -66,12 +64,11 @@ impl SettingsTeacherPage {
 			changing_command: false,
 			busy: false,
 			error: None,
-			scroll: gpui_kit::ScrollHandle::new(),
 			_events: events,
 			_read: None,
 			_action: None,
 			_picker: None,
-			_subs: vec![name_sub, cmd_sub],
+			_subs: vec![agent_sub, name_sub, cmd_sub],
 		}
 	}
 

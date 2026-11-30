@@ -13,10 +13,12 @@ use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::field::field;
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::keys;
+use crate::kit::update_banner::update_status_text;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{SettingsSnapshot, VaultState, VaultStatusRecord};
+use crate::updater::{UpdateSnapshot, UpdateStatus};
 
 const AUTO_UPDATE_HINT: &str = "Check at startup and every 24 hours. Turning this off does not stop updates already in progress or ready to install.";
 
@@ -28,10 +30,16 @@ struct VaultUiState<'a> {
 }
 
 /// Renders Settings -> General's stacked Quiet cards.
-pub(crate) fn general_section(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (vault_busy, vault_error, vault_typing, vault_input, update_status) = {
+pub(crate) fn general_section(
+	page: &Entity<SettingsPage>,
+	snap: &SettingsSnapshot,
+	update_snapshot: Option<&UpdateSnapshot>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let (vault_busy, vault_error, vault_typing, vault_input) = {
 		let s = page.read(cx);
-		(s.vault_busy, s.vault_error.clone(), s.vault_typing, s.vault_path_input.clone(), s.update_status.clone())
+		(s.vault_busy, s.vault_error.clone(), s.vault_typing, s.vault_path_input.clone())
 	};
 
 	let sounds_card = sounds_group(page, snap, window, cx);
@@ -39,7 +47,7 @@ pub(crate) fn general_section(page: &Entity<SettingsPage>, snap: &SettingsSnapsh
 	let vault_ui = VaultUiState { busy: vault_busy, error: vault_error.as_ref(), typing: vault_typing, path_input: &vault_input };
 	let vault_card = notes_folder_group(page, snap, &vault_ui, window, cx);
 	let folders_card = folders_group(page, snap, cx);
-	let updates_card = updates_group(page, snap, update_status.as_ref(), window, cx);
+	let updates_card = updates_group(page, snap, update_snapshot, window, cx);
 
 	v_flex()
 		.w_full()
@@ -258,18 +266,39 @@ fn folders_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, cx: &App)
 	)
 }
 
-fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, status: Option<&SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: Option<&UpdateSnapshot>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let p_notes = page.clone();
 	let notes_btn = keys::quiet(PAGE, "release-notes", "Release notes", cx)
 		.on_click(move |_, window, cx| p_notes.update(cx, |p, cx| p.open_release_notes(window, cx)));
 	let p_bug = page.clone();
 	let bug_btn = keys::plain(PAGE, "report-bug", "Report a bug", cx)
 		.on_click(move |_, _, cx| p_bug.update(cx, SettingsPage::report_bug));
-	let p_check = page.clone();
-	let check_btn = keys::plain(PAGE, "update-check", "Check for updates", cx)
-		.on_click(move |_, _, cx| p_check.update(cx, SettingsPage::check_updates));
 
-	let actions = h_flex().flex_wrap().items_center().gap(px(8.)).child(notes_btn).child(bug_btn).child(check_btn).into_any_element();
+	let update_state = update.map(|u| u.status);
+	let status_line: Option<SharedString> = update.and_then(update_status_text).map(SharedString::from);
+	let update_action = if update_state == Some(UpdateStatus::Downloaded) {
+		let p_restart = page.clone();
+		keys::main(PAGE, "update-restart", "Restart now", cx)
+			.on_click(move |_, window, cx| p_restart.update(cx, |p, cx| p.restart_to_update(window, cx)))
+			.into_any_element()
+	} else {
+		let busy_or_disabled = matches!(update_state, Some(UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Disabled));
+		let label = match update_state {
+			Some(UpdateStatus::Checking) => "Checking…",
+			Some(UpdateStatus::Downloading) => "Downloading…",
+			_ => "Check for updates",
+		};
+		let mut btn = keys::plain(PAGE, "update-check", label, cx);
+		if busy_or_disabled {
+			btn = btn.opacity(0.5);
+		} else {
+			let p_check = page.clone();
+			btn = btn.on_click(move |_, _, cx| p_check.update(cx, SettingsPage::check_updates));
+		}
+		btn.into_any_element()
+	};
+
+	let actions = h_flex().flex_wrap().items_center().gap(px(8.)).child(notes_btn).child(bug_btn).child(update_action).into_any_element();
 	let version_label = format!("Version {}", if snap.version.is_empty() { "unknown" } else { snap.version.as_ref() });
 	let p_auto = page.clone();
 	let auto_sw = switch(
@@ -285,7 +314,7 @@ fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, status: O
 		"updates",
 		"Updates",
 		vec![
-			settings_row("version", version_label, status.cloned(), actions, cx),
+			settings_row("version", version_label, status_line, actions, cx),
 			settings_row("auto-update", "Automatic updates", Some(AUTO_UPDATE_HINT.into()), auto_sw, cx),
 		],
 		cx,

@@ -16,7 +16,6 @@ use crate::look::ActiveLook as _;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::records::settings_plugins::{InstalledPluginRecord, ListedPluginRecord};
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Plugins; verified in layout_check::screens_settings_agent"))]
 pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let add_page = page.clone();
@@ -34,7 +33,6 @@ pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> 
 		.into_any_element()
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Plugins; verified in layout_check::screens_settings_agent"))]
 pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &InstalledPluginRecord, is_busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let cancel_page = page.clone();
@@ -73,7 +71,6 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 		.into_any_element()
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Plugins; verified in layout_check::screens_settings_agent"))]
 pub(super) fn draw_broken_sheet(
 	page: &Entity<SettingsPluginsPage>,
 	plugin: &InstalledPluginRecord,
@@ -115,7 +112,6 @@ pub(super) fn draw_broken_sheet(
 		.into_any_element()
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Plugins; verified in layout_check::screens_settings_agent"))]
 pub(super) fn draw_add_sheet(
 	page: &Entity<SettingsPluginsPage>,
 	installed: &[InstalledPluginRecord],

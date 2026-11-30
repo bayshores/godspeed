@@ -9,6 +9,7 @@ use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::agent_folder::short_folder;
 use gs_json::{Json, Obj, json};
 use gs_services::app::boot::boot_info;
+use gs_services::app::old_setup::{OldSetup, old_setup, remove_old_setup};
 use gs_services::app::{patch_settings_section, put_settings_section};
 use gs_services::vault::{change_vault, retry_vault, vault_status};
 
@@ -174,12 +175,38 @@ pub(crate) fn parse_appearance(raw_settings: Option<&Json>) -> AppearanceSetting
 	}
 }
 
-/// Calls `boot_info` once on launch and returns `(whats_new_since, initial_appearance)`.
-pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> (Option<String>, AppearanceSettingsRecord) {
+/// Everything read once on app launch from `boot_info` and `old_setup`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BootLaunch {
+	pub(crate) onboarding: bool,
+	pub(crate) whats_new_since: Option<String>,
+	pub(crate) appearance: AppearanceSettingsRecord,
+	pub(crate) old_setup_plugin: bool,
+	pub(crate) old_setup_codex: bool,
+	pub(crate) godspeed_dir_short: SharedString,
+}
+
+/// Calls `boot_info` and `old_setup` once on launch.
+pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 	let info = boot_info(app);
-	let since = info["whatsNewSince"].as_str().map(str::to_owned);
+	let onboarding = info["onboarding"].as_bool() == Some(true);
+	let whats_new_since = info["whatsNewSince"].as_str().map(str::to_owned);
 	let appearance = parse_appearance(info.get("appearance").map(|_| &info));
-	(since, appearance)
+	let OldSetup { plugin: old_setup_plugin, codex: old_setup_codex } = old_setup(app);
+	let home = app.paths.home.to_string_lossy().into_owned();
+	let folder_view = gs_services::app::agent_folder::agent_folder_view(app);
+	let godspeed_path = folder_view["folder"]
+		.as_str()
+		.filter(|s| !s.is_empty())
+		.map(str::to_owned)
+		.unwrap_or_else(|| app.paths.home.join("godspeed").to_string_lossy().into_owned());
+	let godspeed_dir_short = short_folder(&godspeed_path, &home).into();
+	BootLaunch { onboarding, whats_new_since, appearance, old_setup_plugin, old_setup_codex, godspeed_dir_short }
+}
+
+/// Removes any retired Claude Code plugin or Codex MCP entry left on disk.
+pub(crate) fn remove_old_setup_now(app: &Arc<gs_services::App>) -> Result<(), String> {
+	remove_old_setup(app)
 }
 
 /// Reads the full P5-1 Settings snapshot directly from `gs_services`.
@@ -308,6 +335,21 @@ mod tests {
 
 		let unlinked = change_vault_now(&app, &vault_path_body(None)).unwrap();
 		assert_eq!(unlinked.state, VaultState::None);
+
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn boot_launch_reads_onboarding_and_old_setup_and_clears_on_patch() {
+		let root = scratch_dir("boot-launch");
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+
+		let first = read_boot_launch(&app);
+		assert!(first.onboarding, "fresh data folder should require first-run onboarding");
+
+		patch_general_now(&app, &general_bool_patch("onboarded", true)).unwrap();
+		let second = read_boot_launch(&app);
+		assert!(!second.onboarding, "onboarded learner should boot straight to Home");
 
 		let _ = std::fs::remove_dir_all(&root);
 	}

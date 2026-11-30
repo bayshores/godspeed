@@ -6,6 +6,7 @@
 mod activity;
 mod appearance;
 mod corner;
+mod first_run;
 mod follow;
 mod keys;
 mod moves;
@@ -27,6 +28,7 @@ use gs_base::events::EventKind;
 
 use self::activity::ActivityLive;
 use self::corner::CornerState;
+use self::first_run::FirstRunState;
 use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
@@ -66,6 +68,7 @@ use crate::records::lesson_start::LessonStartState;
 use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::records::spaces::Space;
 use crate::sound::Audio;
+use crate::updater::UpdaterHandle;
 #[cfg(all(test, target_os = "macos"))]
 use crate::view_state::ViewState;
 use crate::view_state::{ViewStateStore, progress_fold_key};
@@ -125,6 +128,8 @@ pub(crate) struct Frame {
 	notices: NoticeStack,
 	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
 	corner: CornerState,
+	/// First-run onboarding, retired old-setup notice, and auto-updater UI state.
+	first_run: FirstRunState,
 	/// Live 4-section Activity data, background abort state, and ready lessons.
 	activity_live: ActivityLive,
 	/// Follow engine, visit tour queue, Follow slip state, and full-border lit targets.
@@ -186,7 +191,14 @@ pub(crate) struct Frame {
 
 impl Frame {
 	/// Opens on Home with the services' data and `view_state`.
-	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, live_audio: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn launch(
+		app: Arc<gs_services::App>,
+		view_state: ViewStateStore,
+		live_shown: bool,
+		updater: Option<UpdaterHandle>,
+		window: &mut Window,
+		cx: &mut Context<Self>,
+	) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
@@ -195,9 +207,13 @@ impl Frame {
 				frame.push_space_check(check, cx);
 			}
 		});
-		let audio = if live_audio { Audio::live() } else { Audio::silent() };
+		let audio = if live_shown { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
-		frame.startup_due = live_audio;
+		frame.startup_due = live_shown;
+		frame.first_run.allow_onboarding = live_shown;
+		if let Some(updater) = updater {
+			frame.attach_updater(updater, cx);
+		}
 		frame._settled = settled;
 		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
@@ -209,7 +225,7 @@ impl Frame {
 	/// Opens on Home with the services' data and an in-memory view state, for tests.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		Frame::launch(app, ViewStateStore::in_memory(), false, window, cx)
+		Frame::launch(app, ViewStateStore::in_memory(), false, None, window, cx)
 	}
 
 	/// A frame that draws `data` and reads nothing.
@@ -278,6 +294,7 @@ impl Frame {
 			appearance: AppearanceSettingsRecord::default(),
 			notices: NoticeStack::default(),
 			corner: CornerState::default(),
+			first_run: FirstRunState::default(),
 			activity_live: ActivityLive::default(),
 			follow: FollowEngine::default(),
 			lesson_start: LessonStartState::default(),
@@ -600,6 +617,10 @@ pub(crate) fn act(frame: &Entity<Frame>, window: &Window, change: fn(&mut Frame,
 
 impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let teacher = self.feed.read(cx).data().teacher_name();
+		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
+			return div().size_full().track_focus(&self.focus).child(onboarding);
+		}
 		let frame = cx.entity();
 		let all_spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
 		let spaces: Vec<Space> = all_spaces.iter().filter(|space| !space.closed).cloned().collect();
@@ -614,7 +635,6 @@ impl Render for Frame {
 			self.field_waits = false;
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
-		let teacher = self.feed.read(cx).data().teacher_name();
 		let page_modals = self.page_modals_drawn(&frame, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();

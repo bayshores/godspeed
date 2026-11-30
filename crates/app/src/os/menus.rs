@@ -220,7 +220,7 @@ pub(crate) fn install(app: Arc<gs_services::App>, ensure_window: EnsureWindow, c
 pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut App) {
 	reopen_and_run::<AboutApp>(ensure_window, Frame::show_about, cx);
 	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
-	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
+	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
 	reopen_and_run::<Study>(ensure_window, |frame, _, cx| frame.go_study(cx), cx);
 	reopen_and_run::<SearchLessons>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);

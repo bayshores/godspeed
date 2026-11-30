@@ -12,20 +12,24 @@ use crate::kit::graph::graph_dialog;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::whats_new::{ChangelogEntryRecord, WhatsNewModal, entries_since, release_notes_for, whats_new_overlay};
-use crate::records::settings_page::AppearanceSettingsRecord;
+use crate::records::settings_page::{AppearanceSettingsRecord, BootLaunch};
 use crate::records::spaces::Space;
 
 impl Frame {
-	pub(super) fn finish_boot(&mut self, result: Result<(Option<String>, AppearanceSettingsRecord), String>, cx: &mut Context<Self>) {
-		let (whats_new_since, appearance) = match result {
+	pub(super) fn finish_boot(&mut self, result: Result<BootLaunch, String>, cx: &mut Context<Self>) {
+		let boot = match result {
 			Ok(data) => data,
 			Err(why) => {
 				eprintln!("[frame] boot launch read failed: {why}");
 				return;
 			}
 		};
-		self.apply_appearance(appearance, cx);
-		let Some(since) = whats_new_since else { return };
+		self.apply_appearance(boot.appearance.clone(), cx);
+		self.apply_boot_first_run(&boot, cx);
+		if boot.onboarding && self.first_run.allow_onboarding {
+			return;
+		}
+		let Some(since) = boot.whats_new_since else { return };
 		let entries = entries_since(&since, gs_base::config::VERSION);
 		if entries.is_empty() {
 			return;
@@ -111,6 +115,7 @@ impl Frame {
 			deadline_detail_modal,
 			graph_dialog(&self.graph, window, cx),
 			whats_new_modal,
+			self.restart_confirm_drawn(teacher, window, cx),
 		]
 		.into_iter()
 		.flatten()

@@ -23,14 +23,12 @@ use crate::records::settings_agent::{
 
 /// Inline confirmation shown in the full-instructions footer before resetting or discarding edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Teaching instructions panel; verified in layout_check::screens_settings_agent"))]
 pub(crate) enum InstructionsAsk {
 	Reset,
 	Discard,
 }
 
 /// Live state for Settings → Teaching.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) struct SettingsTeachingPage {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) pick: String,
@@ -62,7 +60,6 @@ pub(crate) struct SettingsTeachingPage {
 	_edit_sub: Option<Subscription>,
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 impl SettingsTeachingPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule for your teacher"));

@@ -27,7 +27,6 @@ use crate::records::settings_agent::{PromptSegmentRecord, TeachingSettingsView};
 pub(super) const PAGE: &str = "settings-teaching";
 
 /// Renders Settings → Teaching inside a scrolling region (or the full-page instructions editor).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	if let Some(area_id) = page.read(cx).open_instructions_area {
 		return draw_instructions(page, area_id, room, window, cx);
@@ -52,7 +51,6 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 }
 
 /// Embeddable Teaching section (2-column when `wide`, stacked when narrow).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (settings, segments, notes_count, pick) = {
 		let s = page.read(cx);

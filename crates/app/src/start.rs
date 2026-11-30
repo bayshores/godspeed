@@ -46,7 +46,7 @@ pub(crate) struct Started {
 	pub(crate) app: Arc<gs_services::App>,
 	pub(crate) instance: Option<InstanceGuard>,
 	pub(crate) shell_rx: Option<UnboundedReceiver<Vec<u8>>>,
-	_lock: Option<File>,
+	pub(crate) data_lock: Option<File>,
 }
 
 /// Outcome of `start`: either services are live, or a second `Mode::Shown` launch handed off to
@@ -100,7 +100,7 @@ pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 	if upgraded > 0 {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
-	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, _lock: lock }))
+	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
 }
 
 /// The home folder the account itself names, whatever `HOME` says.

@@ -15,7 +15,6 @@ use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginSta
 pub(crate) const SEGMENTED_MAX: usize = 4;
 
 /// Minimum content width in logical pixels for Settings two-column sections (Teaching, Plugins).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Teaching and Plugins sections; verified in layout_check::screens_settings_agent"))]
 pub(crate) const SETTINGS_TWO_COL_MIN: f32 = 760.;
 
 /// Plain label for a folder agent (`AGENT_LABEL` in `agent-folder-model.ts`).
@@ -101,7 +100,7 @@ pub(crate) fn agent_answered(health: Option<&AgentHealthView>) -> bool {
 }
 
 /// True when any check failed and the agent cannot run.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Ask compact card and layout tests"))]
+#[cfg(test)]
 pub(crate) fn agent_cant_run(health: Option<&AgentHealthView>) -> bool {
 	health.is_some_and(|h| h.failing.is_some())
 }
@@ -257,7 +256,6 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 }
 
 /// Compact one-sentence summary and fixing row while the agent cannot run.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Ask compact card and layout tests"))]
 pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&AgentUpdateState>) -> Option<CompactCard> {
 	let h = health?;
 	let f = h.failing.as_ref()?;

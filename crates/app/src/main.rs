@@ -40,9 +40,10 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, Titlebar
 use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
 use crate::start::{Mode, StartOutcome};
+use crate::updater::UpdaterHandle;
 use crate::view_state::ViewStateStore;
 
-fn open_window(app: Arc<gs_services::App>, mode: Mode, cx: &mut App) -> Result<(AnyWindowHandle, Entity<Frame>), String> {
+fn open_window(app: Arc<gs_services::App>, mode: Mode, updater: Option<UpdaterHandle>, cx: &mut App) -> Result<(AnyWindowHandle, Entity<Frame>), String> {
 	// Only the Mac's windows have buttons the look places.
 	#[cfg(target_os = "macos")]
 	let buttons = Some(look::quiet::traffic_lights());
@@ -65,18 +66,18 @@ fn open_window(app: Arc<gs_services::App>, mode: Mode, cx: &mut App) -> Result<(
 		focus: !hidden,
 		..Default::default()
 	};
-	let live_audio = mode == Mode::Shown;
-	gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_audio, window, cx)))
+	let live_shown = mode == Mode::Shown;
+	gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_shown, updater, window, cx)))
 		.map_err(|err| format!("cannot open the window: {err}"))
 }
 
-fn bring_or_open_window(app: &Arc<gs_services::App>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
+fn bring_or_open_window(app: &Arc<gs_services::App>, updater: &Option<UpdaterHandle>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
 	if let Some(window) = cx.windows().first().copied() {
 		let _ = window.update(cx, |_, window, _| window.activate_window());
 		cx.activate(true);
 		return window.downcast::<Frame>().and_then(|typed| typed.entity(cx).ok()).map(|frame| (window, frame));
 	}
-	let opened = match open_window(app.clone(), Mode::Shown, cx) {
+	let opened = match open_window(app.clone(), Mode::Shown, updater.clone(), cx) {
 		Ok(pair) => Some(pair),
 		Err(err) => {
 			eprintln!("[window] {err}");
@@ -87,22 +88,39 @@ fn bring_or_open_window(app: &Arc<gs_services::App>, cx: &mut App) -> Option<(An
 	opened
 }
 
+struct RunLocks {
+	instance: Mutex<Option<os::single_instance::InstanceHandle>>,
+	data_lock: Mutex<Option<std::fs::File>>,
+}
+
+impl RunLocks {
+	fn release_all(&self) {
+		if let Ok(mut slot) = self.instance.lock() {
+			slot.take();
+		}
+		if let Ok(mut slot) = self.data_lock.lock() {
+			slot.take();
+		}
+	}
+}
+
 fn watch_single_instance(
 	guard: os::single_instance::InstanceGuard,
 	app: Arc<gs_services::App>,
-	instance_slot: &Arc<Mutex<Option<os::single_instance::InstanceHandle>>>,
+	updater: Option<UpdaterHandle>,
+	locks: &Arc<RunLocks>,
 	cx: &mut App,
 ) {
 	let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 	let handle = guard.watch(move || {
 		let _ = tx.send(());
 	});
-	if let Ok(mut slot) = instance_slot.lock() {
+	if let Ok(mut slot) = locks.instance.lock() {
 		*slot = Some(handle);
 	}
-	let quit_slot = instance_slot.clone();
+	let quit_locks = locks.clone();
 	cx.on_app_quit(move |_| {
-		if let Ok(mut slot) = quit_slot.lock() {
+		if let Ok(mut slot) = quit_locks.instance.lock() {
 			slot.take();
 		}
 		async {}
@@ -111,11 +129,52 @@ fn watch_single_instance(
 	cx.spawn(async move |cx| {
 		while rx.recv().await.is_some() {
 			cx.update(|cx| {
-				let _ = bring_or_open_window(&app, cx);
+				let _ = bring_or_open_window(&app, &updater, cx);
 			});
 		}
 	})
 	.detach();
+}
+
+fn install_shown_services(
+	app: &Arc<gs_services::App>,
+	updater: &Option<UpdaterHandle>,
+	shell_rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>>,
+	instance: &mut Option<os::single_instance::InstanceGuard>,
+	locks: &Arc<RunLocks>,
+	cx: &mut App,
+) {
+	#[cfg(target_os = "macos")]
+	if let Err(err) = os::mac::app_icon::restore(&app.paths.settings_file) {
+		eprintln!("[app-icon] {err}");
+	}
+	let menu_app = app.clone();
+	let menu_updater = updater.clone();
+	let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, &menu_updater, cx));
+	os::menus::install(app.clone(), ensure_window.clone(), cx);
+	if let Some(rx) = shell_rx.take() {
+		os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
+	}
+	#[cfg(target_os = "macos")]
+	cx.on_app_quit(|_| {
+		os::mac::countdown::remove();
+		async {}
+	})
+	.detach();
+	if let Some(guard) = instance.take() {
+		watch_single_instance(guard, app.clone(), updater.clone(), locks, cx);
+	}
+	if let Some(quit_updater) = updater.clone() {
+		let quit_locks = locks.clone();
+		cx.on_app_quit(move |_| {
+			// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
+			quit_locks.release_all();
+			let restart = quit_updater.should_restart_on_quit();
+			quit_updater.install_on_quit(restart);
+			async {}
+		})
+		.detach();
+	}
 }
 
 fn main() -> ExitCode {
@@ -147,7 +206,8 @@ fn main() -> ExitCode {
 	let app = services.app.clone();
 	let mut instance = services.instance;
 	let mut shell_rx = services.shell_rx;
-	let instance_handle: Arc<Mutex<Option<os::single_instance::InstanceHandle>>> = Arc::new(Mutex::new(None));
+	let updater = (mode == Mode::Shown).then(|| UpdaterHandle::start(&app.paths.data));
+	let locks = Arc::new(RunLocks { instance: Mutex::new(None), data_lock: Mutex::new(services.data_lock) });
 	// On macOS with native menus installed, closing the window keeps the app running until Quit.
 	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(quit_mode);
@@ -158,36 +218,20 @@ fn main() -> ExitCode {
 	}
 	if mode == Mode::Shown {
 		let reopen_app = app.clone();
+		let reopen_updater = updater.clone();
 		application.on_reopen(move |cx| {
-			let _ = bring_or_open_window(&reopen_app, cx);
+			let _ = bring_or_open_window(&reopen_app, &reopen_updater, cx);
 		});
 	}
-	let run_instance = instance_handle.clone();
+	let run_locks = locks.clone();
+	let run_updater = updater.clone();
 	application.run(move |cx| {
 		gpui_kit::init(cx);
 		kit::keymap::bind(cx);
 		os::menus::bind_menu_keys(cx);
-		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, cx));
+		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, run_updater.clone(), cx));
 		if mode == Mode::Shown {
-			#[cfg(target_os = "macos")]
-			if let Err(err) = os::mac::app_icon::restore(&app.paths.settings_file) {
-				eprintln!("[app-icon] {err}");
-			}
-			let menu_app = app.clone();
-			let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, cx));
-			os::menus::install(app.clone(), ensure_window.clone(), cx);
-			if let Some(rx) = shell_rx.take() {
-				os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
-			}
-			#[cfg(target_os = "macos")]
-			cx.on_app_quit(|_| {
-				os::mac::countdown::remove();
-				async {}
-			})
-			.detach();
-			if let Some(guard) = instance.take() {
-				watch_single_instance(guard, app.clone(), &run_instance, cx);
-			}
+			install_shown_services(&app, &run_updater, &mut shell_rx, &mut instance, &run_locks, cx);
 		}
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.
@@ -204,10 +248,8 @@ fn main() -> ExitCode {
 			}
 		}
 	});
-	// Ensure the single-instance listener stops and unlinks `<data>/app.sock` on shutdown.
-	if let Ok(mut slot) = instance_handle.lock() {
-		slot.take();
-	}
+	// Ensure both `<data>/app.sock` and `<data>/lock` are released on shutdown.
+	locks.release_all();
 	// Tell the services the window closed so any open lesson queues its vault notes pass.
 	runtime.block_on(async {
 		let app = services.app.clone();

@@ -25,7 +25,6 @@ use crate::records::settings_agent::AgentModelOption;
 const PAGE: &str = "agent";
 
 /// Renders the full Quiet agent setup card (agent switcher, status rows, model picker, optional footer).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by Settings Teacher and Onboarding; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (agent, rows, show_model, model_list, saved_model, error, busy, copied) = {
 		let s = state.read(cx);
@@ -73,8 +72,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 		.into_any_element()
 }
 
-/// Renders the one-sentence compact agent card shown on Ask or failed jobs when the agent cannot run.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by Ask and job failure surfaces; verified in layout_check::screens_settings_agent"))]
+/// Renders the one-sentence compact agent card shown on Onboarding, Ask, or failed jobs when the agent cannot run.
 pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let (compact, error, busy, copied) = {
 		let s = state.read(cx);

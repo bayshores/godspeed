@@ -9,6 +9,7 @@ pub(crate) mod install;
 pub(crate) mod verify;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -31,7 +32,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The seven updater states shown by Settings and the update banner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 pub(crate) enum UpdateStatus {
 	Idle,
 	Checking,
@@ -42,7 +42,6 @@ pub(crate) enum UpdateStatus {
 	Disabled,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 impl UpdateStatus {
 	pub(crate) fn as_str(self) -> &'static str {
 		match self {
@@ -59,7 +58,6 @@ impl UpdateStatus {
 
 /// Snapshot observed by UI surfaces. `revision` increments on every state change.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 pub(crate) struct UpdateSnapshot {
 	pub(crate) status: UpdateStatus,
 	pub(crate) version: Option<String>,
@@ -67,7 +65,6 @@ pub(crate) struct UpdateSnapshot {
 	pub(crate) revision: u64,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 impl UpdateSnapshot {
 	pub(crate) fn initial(status: UpdateStatus) -> Self {
 		Self { status, version: None, percent: None, revision: 0 }
@@ -89,7 +86,6 @@ impl UpdateSnapshot {
 
 /// Configuration for one `UpdaterHandle` instance.
 #[derive(Clone, Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 pub(crate) struct UpdaterConfig {
 	pub(crate) endpoint: String,
 	pub(crate) pubkey: String,
@@ -99,7 +95,6 @@ pub(crate) struct UpdaterConfig {
 	pub(crate) allow_in_debug: bool,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 impl UpdaterConfig {
 	pub(crate) fn for_data_dir(data_dir: &Path) -> Self {
 		Self {
@@ -137,17 +132,16 @@ struct UpdaterInner {
 	config: UpdaterConfig,
 	core: Mutex<UpdaterCore>,
 	held: Mutex<Option<VerifiedArchive>>,
+	restart_on_quit: AtomicBool,
 	watch_tx: watch::Sender<UpdateSnapshot>,
 }
 
 /// Cloneable handle to the standalone auto-updater, shared by the app shell, menu, and Settings.
 #[derive(Clone)]
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 pub(crate) struct UpdaterHandle {
 	inner: Arc<UpdaterInner>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell and Settings"))]
 impl UpdaterHandle {
 	/// Starts the updater for `data_dir` and begins the startup + 24-hour check loop when enabled.
 	pub(crate) fn start(data_dir: &Path) -> Self {
@@ -170,6 +164,7 @@ impl UpdaterHandle {
 				config,
 				core: Mutex::new(UpdaterCore { shown: snap, busy: false }),
 				held: Mutex::new(None),
+				restart_on_quit: AtomicBool::new(false),
 				watch_tx,
 			}),
 		};
@@ -198,8 +193,19 @@ impl UpdaterHandle {
 	}
 
 	/// True once a verified update archive is held in memory awaiting quit/restart.
+	#[cfg(test)]
 	pub(crate) fn has_downloaded(&self) -> bool {
 		self.held().is_some()
+	}
+
+	/// Marks that the impending app quit should relaunch godspeed after installing the held archive.
+	pub(crate) fn request_restart_install(&self) {
+		self.inner.restart_on_quit.store(true, Ordering::Release);
+	}
+
+	/// Whether a restart-after-install was requested before quitting.
+	pub(crate) fn should_restart_on_quit(&self) -> bool {
+		self.inner.restart_on_quit.load(Ordering::Acquire)
 	}
 
 	/// Triggers a manual check from Settings or the menu, running even if automatic checks are off.

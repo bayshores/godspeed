@@ -11,16 +11,16 @@ use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
+#[cfg(all(test, target_os = "macos"))]
 use crate::look::compose::Room;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 
 const PAGE: &str = "settings-teacher";
 
-/// Renders Settings → Teacher inside its own scrolling page region (used standalone and by layout checks).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
+/// Renders Settings → Teacher inside its own scrolling page region (used by standalone layout checks).
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	let scroll = page.read(cx).scroll.clone();
 	let content = draw_section(page, window, cx);
 	v_flex()
 		.id(reg(&format!("scroll:settings-teacher:{}", room.width.name())))
@@ -28,7 +28,6 @@ pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut 
 		.min_h_0()
 		.w_full()
 		.overflow_y_scroll()
-		.track_scroll(&scroll)
 		.px(side)
 		.py(px(24.))
 		.items_center()
@@ -38,7 +37,6 @@ pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut 
 }
 
 /// Renders the `"Your teacher"` Quiet section card so the Settings shell can embed it directly.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (setup, name_input, teacher_name, command_input, changing_command, busy, error, folder_short, start_command) = {
 		let s = page.read(cx);

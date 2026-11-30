@@ -23,6 +23,11 @@ impl Frame {
 		self.audio.play(Sound::Done);
 	}
 
+	/// Plays a one-shot sound cue (such as onboarding's Intro or AllSet cues).
+	pub(crate) fn play_cue(&mut self, cue: Sound) {
+		self.audio.play(cue);
+	}
+
 	/// Handles a settled teacher reply, playing the done cue only while the window is inactive and
 	/// outside the collapse gap.
 	pub(super) fn turn_settled(&mut self, cx: &mut Context<Self>) {

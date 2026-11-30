@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_base::events::EventKind;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_json::Json;
@@ -22,7 +22,6 @@ use crate::records::settings_plugins::{
 };
 
 /// Live state for Settings → Plugins.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) struct SettingsPluginsPage {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) teacher_name: SharedString,
@@ -35,7 +34,6 @@ pub(crate) struct SettingsPluginsPage {
 	pub(crate) error: Option<SharedString>,
 	pub(crate) text_inputs: HashMap<(String, String), Entity<InputState>>,
 	input_subs: HashMap<(String, String), Subscription>,
-	pub(crate) scroll: ScrollHandle,
 	read_gen: u64,
 	_events: Option<Task<()>>,
 	_read: Option<Task<()>>,
@@ -43,7 +41,6 @@ pub(crate) struct SettingsPluginsPage {
 	_picker: Option<Task<()>>,
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 impl SettingsPluginsPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, cx: &mut Context<Self>) -> Self {
 		let name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
@@ -64,7 +61,6 @@ impl SettingsPluginsPage {
 			error: None,
 			text_inputs: HashMap::new(),
 			input_subs: HashMap::new(),
-			scroll: ScrollHandle::new(),
 			read_gen: 0,
 			_events: events,
 			_read: None,
@@ -341,6 +337,7 @@ impl SettingsPluginsPage {
 		));
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn current_plugin(&self) -> Option<&InstalledPluginRecord> {
 		let items = self.plugins.ready()?;
 		let id = self.picked_id.as_deref()?;
@@ -371,7 +368,6 @@ impl SettingsPluginsPage {
 }
 
 /// Helper to read a setting's current string display value from `values` or its manifest `default`.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Settings Plugins controls; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn setting_text_value(plugin: &InstalledPluginRecord, key: &str, default: &Json) -> String {
 	let current = match &plugin.state {
 		InstalledPluginState::Loaded(loaded) => loaded.values.get(key).unwrap_or(default),

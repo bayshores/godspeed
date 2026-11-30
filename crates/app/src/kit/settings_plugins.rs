@@ -12,7 +12,9 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use gs_json::Json;
 
 use super::settings_plugins_sheets::{draw_add_sheet, draw_broken_sheet, draw_empty_sheet, draw_remove_confirm};
-use crate::derive::settings_agent::{SEGMENTED_MAX, SETTINGS_TWO_COL_MIN, plugin_line, update_for_plugin};
+#[cfg(all(test, target_os = "macos"))]
+use crate::derive::settings_agent::SETTINGS_TWO_COL_MIN;
+use crate::derive::settings_agent::{SEGMENTED_MAX, plugin_line, update_for_plugin};
 use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select, switch};
 use crate::kit::error_line::error_line;
 use crate::kit::field::field;
@@ -20,6 +22,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+#[cfg(all(test, target_os = "macos"))]
 use crate::look::compose::Room;
 use crate::pages::settings_plugins::{SettingsPluginsPage, setting_text_value};
 use crate::records::Read;
@@ -27,11 +30,10 @@ use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginSta
 
 pub(super) const PAGE: &str = "settings-plugins";
 
-/// Renders Settings → Plugins inside its own scrolling page region.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
+/// Renders Settings → Plugins inside its own scrolling page region (used by standalone layout checks).
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn draw(page: &Entity<SettingsPluginsPage>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	let scroll = page.read(cx).scroll.clone();
 	let wide = room.size.width >= px(SETTINGS_TWO_COL_MIN);
 	let content = draw_section(page, wide, window, cx);
 	v_flex()
@@ -40,7 +42,6 @@ pub(crate) fn draw(page: &Entity<SettingsPluginsPage>, room: Room, window: &mut 
 		.min_h_0()
 		.w_full()
 		.overflow_y_scroll()
-		.track_scroll(&scroll)
 		.px(side)
 		.py(px(24.))
 		.items_center()
@@ -50,7 +51,6 @@ pub(crate) fn draw(page: &Entity<SettingsPluginsPage>, room: Room, window: &mut 
 }
 
 /// Embeddable Plugins section (2-column when `wide`, stacked when narrow).
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
 pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (plugins, listed, picked_id, show_add, asking_remove, busy, error, teacher) = {
 		let s = page.read(cx);

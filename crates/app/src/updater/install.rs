@@ -118,7 +118,6 @@ pub(crate) fn applescript_quote(text: &str) -> String {
 }
 
 /// Installs verified update `bytes` for the running platform.
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into app shell quit hook"))]
 pub(crate) fn install_verified(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
 	#[cfg(target_os = "macos")]
 	{

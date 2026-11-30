@@ -52,7 +52,7 @@ impl Frame {
 			}))
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
 			.on_action(cx.listener(|frame, _: &AboutApp, window, cx| frame.show_about(window, cx)))
-			.on_action(cx.listener(|frame, _: &CheckForUpdates, _, cx| frame.go(Place::Settings, cx)))
+			.on_action(cx.listener(|frame, _: &CheckForUpdates, _, cx| frame.open_settings_and_check_updates(cx)))
 			.on_action(cx.listener(|frame, _: &OpenGodspeedFolder, _, _| {
 				if let Some(app) = frame.app.clone() {
 					menus::open_godspeed_folder(app);

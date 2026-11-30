@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window, px};
 
 use super::Frame;
 use crate::bridge;
@@ -390,7 +390,9 @@ impl Frame {
 	}
 
 	pub(super) fn notices_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		let above = self.corner_cards_drawn(window, cx);
+		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
+		let mut above = self.first_run_corner_cards(max_w, cx);
+		above.extend(self.corner_cards_drawn(window, cx));
 		let frame = cx.entity();
 		self.notices.draw_with_above(above, move |id, cx| frame.update(cx, |frame, cx| frame.dismiss_notice(id, cx)), window, cx)
 	}

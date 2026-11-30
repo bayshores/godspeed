@@ -28,11 +28,9 @@ const IDLE_RELEASE: Duration = Duration::from_millis(50);
 pub(crate) enum Sound {
 	Startup,
 	Done,
-	#[cfg_attr(not(test), expect(dead_code, reason = "played when onboarding and live lesson cues land"))]
 	Intro,
 	#[cfg_attr(not(test), expect(dead_code, reason = "played when onboarding and live lesson cues land"))]
 	Connected,
-	#[cfg_attr(not(test), expect(dead_code, reason = "played when onboarding and live lesson cues land"))]
 	AllSet,
 	#[cfg_attr(not(test), expect(dead_code, reason = "played when live lesson grading lands"))]
 	Right,

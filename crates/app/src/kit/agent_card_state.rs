@@ -15,7 +15,6 @@ use crate::records::settings_agent::{
 };
 
 /// Shared live state for agent setup checks, browser login, updates, and model selection.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by Settings Teacher and Onboarding; verified in layout_check::screens_settings_agent"))]
 pub(crate) struct AgentSetupState {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) health: Option<AgentHealthView>,
@@ -36,7 +35,6 @@ pub(crate) struct AgentSetupState {
 	_subs: Vec<Subscription>,
 }
 
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by Settings Teacher and Onboarding; verified in layout_check::screens_settings_agent"))]
 impl AgentSetupState {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the code from your browser"));
