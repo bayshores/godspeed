@@ -1,11 +1,13 @@
-//! Global Quick File Tree drawer (`⌘B` / `toggle-file-tree`), hosted in `kit::pane::resizable_pane`
-//! and accessible from any page in the frame.
+//! Global Quick File Tree drawer (`⌘B` / `toggle-file-tree`), docked seamlessly on the LEFT
+//! window edge as a bar-dark `.lh-dock-left` panel (`tokens.bar.fill` / `tokens.bar.ink`) with a
+//! trailing right-edge drag & keyboard resize handle (`ctl:file-drawer:resize`).
 
 use std::rc::Rc;
 
+use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, Entity, KeyDownEvent, Render, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::model::{DRAWER_WIDTH_KEY, confirm_copy};
 use super::tree::{TreeCallbacks, TreeViewSpec, file_tree};
@@ -14,12 +16,14 @@ use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
-use crate::kit::keys;
-use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::focus;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pane::{KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
-use crate::kit::{reg, reg_fills};
+use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -36,12 +40,21 @@ pub(crate) struct DrawerSpec<'a> {
 	pub(crate) place: &'a Place,
 	pub(crate) saved_width: Option<f32>,
 	pub(crate) takes_page: bool,
+	/// Keeps the drawer rendered while its 110 ms slide-out animation finishes.
+	pub(crate) force_render: bool,
 }
 
-/// Draws the global Quick File Tree drawer when open: header with Full view + Close, optional
-/// space selector, filter field, shared live `file_tree`, and selected-node quick action bar.
+struct DrawerDragGhost;
+
+impl Render for DrawerDragGhost {
+	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		Empty
+	}
+}
+
+/// Draws the seamless bar-dark Left Quick File Tree drawer (`.lh-dock-left`) when open or closing.
 pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if !spec.drawer.read(cx).open {
+	if !spec.drawer.read(cx).open && !spec.force_render {
 		return None;
 	}
 	let (space_id, selected, selected_full, filter_input, filter_query) = {
@@ -60,13 +73,13 @@ pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, 
 	let filter_row = space_id.is_some().then(|| drawer_filter_row(spec.drawer, &filter_input, &filter_query, window, cx));
 	let body = drawer_body(spec.drawer, space_id.is_some(), selected.as_ref(), window, cx);
 	let quick_bar = selected.zip(selected_full).map(|(node, full)| drawer_quick_bar(spec.drawer, &node, full, cx));
+	let bar_fill = cx.look().tokens.bar.fill;
 
-	let inner = crate::kit::sheet::sheet(None, cx)
+	let inner = v_flex()
 		.id(reg_fills("file-drawer", "quick file tree drawer fills the panel height"))
-		.flex()
-		.flex_col()
 		.size_full()
 		.min_h_0()
+		.bg(bar_fill)
 		.overflow_hidden()
 		.child(header)
 		.children(space_picker)
@@ -80,33 +93,120 @@ pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, 
 	}
 	let width = spec.saved_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 	let f = spec.frame.clone();
-	Some(resizable_pane(
-		PaneSpec { page: DRAWER_PAGE, thing: "resize".into(), width, bounds: DRAWER_BOUNDS },
-		inner,
-		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx))),
-		window,
-		cx,
-	))
+	Some(left_resizable_pane(width, inner, Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx))), window, cx))
+}
+
+fn trailing_appearance(id: ElementId) -> ResizeHandleRenderer {
+	Rc::new(move |ctx: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
+		let active = !matches!(ctx.state(), ResizeHandleState::Idle);
+		let (hover_moves, grab, rest, hover) = {
+			let look = cx.look();
+			(look.moves.hover, look.tokens.pane_edge.grab, look.tokens.bar.border.opacity(0.), look.tokens.bar.edge)
+		};
+		let mv = if active { hover_moves.enter } else { hover_moves.leave };
+		let tone = window.with_element_namespace(id.clone(), |window| motion::to("edge-tone", if active { hover } else { rest }, mv, Travel::Tone, window, cx));
+		Some(div().flex_none().h_full().w((grab / 3.).max(px(2.))).bg(tone).into_any_element())
+	})
+}
+
+/// Resizable container with its drag/keyboard handle on the RIGHT (trailing) edge of the left dock.
+fn left_resizable_pane(
+	width: f32,
+	content: impl IntoElement,
+	on_resize: OnResize,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let id = ctl(DRAWER_PAGE, "resize");
+	let drag_id: SharedString = format!("{DRAWER_PAGE}:resize").into();
+	let grab = cx.look().tokens.pane_edge.grab;
+	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:file-drawer:resize".into()), cx, |_, _| None::<(f32, f32)>);
+	let (drag_start_on, drag_start_move) = (drag_start.clone(), drag_start.clone());
+	let (reset, on_key, on_drag) = (on_resize.clone(), on_resize.clone(), on_resize);
+	let handle = resize_handle(ElementId::Name("pane-handle:file-drawer:resize".into()), Axis::Horizontal)
+		.inside(HandleEdge::Trailing)
+		.with_appearance(trailing_appearance(id.clone()))
+		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, position, _, cx| {
+			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(position.x))));
+			cx.new(|_| DrawerDragGhost)
+		})
+		.on_double_click(move |_, window, cx| reset(DRAWER_BOUNDS.initial, window, cx));
+	let keys = focus::handle(&id, window, cx);
+	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
+	let edge_box = div()
+		.id(id)
+		.absolute()
+		.top(px(2.))
+		.right_0()
+		.bottom(px(2.))
+		.w(grab)
+		.test_support()
+		.track_focus(&keys)
+		.on_key_down(move |event: &KeyDownEvent, window, cx| {
+			if event.keystroke.modifiers.modified() {
+				return;
+			}
+			let next = match event.keystroke.key.as_str() {
+				"home" => Some(DRAWER_BOUNDS.min),
+				"end" => Some(DRAWER_BOUNDS.max),
+				"left" => Some(clamp_width(width - KEY_STEP, DRAWER_BOUNDS)),
+				"right" => Some(clamp_width(width + KEY_STEP, DRAWER_BOUNDS)),
+				_ => None,
+			};
+			if let Some(next) = next {
+				cx.stop_propagation();
+				window.prevent_default();
+				on_key(next, window, cx);
+			}
+		})
+		.child(handle)
+		.children(ring);
+	div()
+		.relative()
+		.w(px(width))
+		.h_full()
+		.flex_none()
+		.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, window, cx| {
+			if event.drag(cx).id != drag_id {
+				return;
+			}
+			let x = f32::from(event.event.position.x);
+			let (start_width, start_x) = match *drag_start_move.read(cx) {
+				Some(pair) => pair,
+				None => {
+					let pair = (event.drag(cx).start_width, x);
+					drag_start_move.update(cx, |slot, _| *slot = Some(pair));
+					pair
+				}
+			};
+			on_drag(clamp_width(start_width + x - start_x, DRAWER_BOUNDS), window, cx);
+		})
+		.on_drop(move |_: &PaneDrag, _, cx| drag_start.update(cx, |slot, _| *slot = None))
+		.child(content)
+		.child(edge_box)
+		.into_any_element()
 }
 
 fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &Place, cx: &App) -> AnyElement {
 	let on_files_tab = matches!(place, Place::Space { page: SpacePage::Files, .. });
 	let full_view_btn = (has_space && !on_files_tab).then(|| {
 		let d = drawer.clone();
-		keys::quiet(DRAWER_PAGE, "full-view", "Full view", cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
+		dialog::quiet_key(DRAWER_PAGE, "full-view", "Full view", cx)
+			.h(cx.look().tokens.size.bar_key)
+			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});
 	let d_close = drawer.clone();
-	let close_btn = keys::icon(DRAWER_PAGE, "close", PixelGlyph::Close, "Close file tree", cx).on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
-	let tokens = &cx.look().tokens;
+	let close_btn = dialog::icon_key(DRAWER_PAGE, "close", PixelGlyph::Close, "Close file tree", cx).on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
+	let bar = cx.look().tokens.bar;
 	h_flex()
 		.w_full()
 		.flex_none()
 		.items_center()
 		.gap(px(8.))
-		.px(px(12.))
+		.px(px(14.))
 		.py(px(10.))
-		.child(PixelIcon::new(PixelGlyph::Tree).color(tokens.text.two))
-		.child(div().flex_1().min_w_0().child(Words::new("Files", Role::Section, tokens.text.one).named(DRAWER_PAGE, "title")))
+		.child(PixelIcon::new(PixelGlyph::Tree).color(bar.muted))
+		.child(div().flex_1().min_w_0().child(Words::new("Files", Role::Section, bar.ink).named(DRAWER_PAGE, "title")))
 		.children(full_view_btn)
 		.child(close_btn)
 		.into_any_element()
@@ -143,7 +243,7 @@ fn drawer_space_picker(drawer: &Entity<FileTreeDrawerPage>, spaces: &[Space], sp
 fn drawer_filter_row(drawer: &Entity<FileTreeDrawerPage>, filter_input: &Entity<gpui_kit::component::input::InputState>, query: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let clear_btn = (!query.is_empty()).then(|| {
 		let d = drawer.clone();
-		keys::icon(DRAWER_PAGE, "clear-filter", PixelGlyph::Close, "Clear filter", cx).on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
+		dialog::icon_key(DRAWER_PAGE, "clear-filter", PixelGlyph::Close, "Clear filter", cx).on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
 	});
 	h_flex()
 		.w_full()
@@ -158,13 +258,13 @@ fn drawer_filter_row(drawer: &Entity<FileTreeDrawerPage>, filter_input: &Entity<
 }
 
 fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: Option<&crate::records::files::TreeNode>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let bar = cx.look().tokens.bar;
 	if !has_space {
-		let text_two = cx.look().tokens.text.two;
 		return div()
 			.flex_1()
-			.px(px(12.))
+			.px(px(14.))
 			.py(px(8.))
-			.child(Words::new("Create a space to browse its files here.", Role::Ui, text_two).named(DRAWER_PAGE, "no-space").wraps())
+			.child(Words::new("Create a space to browse its files here.", Role::Ui, bar.muted).named(DRAWER_PAGE, "no-space").wraps())
 			.into_any_element();
 	}
 	let (tree_read, expanded, filter_query, creating_in, renaming, edit_input, error, busy) = {
@@ -181,15 +281,19 @@ fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: O
 		)
 	};
 	match &tree_read {
-		Read::Waiting { .. } => div().flex_1().px(px(12.)).py(px(8.)).child(Words::new("Loading files...", Role::Ui, cx.look().tokens.text.two).named(DRAWER_PAGE, "loading")).into_any_element(),
-		Read::Failed(why) => div().flex_1().px(px(12.)).py(px(8.)).child(Words::new(why.clone(), Role::Ui, cx.look().tokens.status.wrong).named(DRAWER_PAGE, "failed").wraps()).into_any_element(),
+		Read::Waiting { .. } => div().flex_1().px(px(14.)).py(px(8.)).child(Words::new("Loading files...", Role::Ui, bar.muted).named(DRAWER_PAGE, "loading")).into_any_element(),
+		Read::Failed(why) => div().flex_1().px(px(14.)).py(px(8.)).child(Words::new(why.clone(), Role::Ui, bar.wrong).named(DRAWER_PAGE, "failed").wraps()).into_any_element(),
 		Read::Ready(tree) => {
 			let selected_key = selected.map(tree_node_key);
 			let cb = drawer_tree_callbacks(drawer);
+			let is_light = cx.look().tokens.is_light;
+			let light_well = cx.look().tokens.surface.page;
+			// On Paper light, shared `file_tree` renders dark ink; set it on a paper well inside the bar-dark drawer.
 			div()
 				.flex_1()
 				.min_h_0()
 				.px(px(8.))
+				.when(is_light, |el| el.mx(px(8.)).mb(px(8.)).py(px(6.)).bg(light_well))
 				.flex()
 				.flex_col()
 				.child(file_tree(
@@ -215,38 +319,43 @@ fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: O
 }
 
 fn drawer_quick_bar(drawer: &Entity<FileTreeDrawerPage>, node: &crate::records::files::TreeNode, full: String, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+	let bar = cx.look().tokens.bar;
 	let (d1, d2, d3, d4) = (drawer.clone(), drawer.clone(), drawer.clone(), drawer.clone());
 	let (name, rel, f_copy, f_open) = (node.name().to_owned(), node.rel_path().to_owned(), full.clone(), full);
 	let rel_display = rel.clone();
+	let quick_btn = |thing: &str, label: &'static str| {
+		Key::new(ctl(DRAWER_PAGE, thing), KeyKind::Bar)
+			.h(px(26.))
+			.px(px(10.))
+			.fill(bar.hover)
+			.child(Words::new(label, Role::Key, bar.ink).named(DRAWER_PAGE, thing))
+	};
 	v_flex()
 		.id(reg("file-drawer:quick-bar"))
 		.w_full()
 		.flex_none()
 		.p(px(12.))
 		.gap(px(8.))
-		.bg(tokens.surface.page)
-		.border_t_1()
-		.border_color(tokens.surface.border)
-		.child(Words::new(rel_display, Role::Ui, tokens.text.one).named(DRAWER_PAGE, "sel-path").cut())
+		.bg(bar.card)
+		.child(Words::new(rel_display, Role::Ui, bar.ink).named(DRAWER_PAGE, "sel-path").cut())
 		.child(
 			h_flex()
 				.w_full()
 				.flex_wrap()
 				.gap(px(6.))
-				.child(keys::plain(DRAWER_PAGE, "copy-name", "Name", cx).h(px(26.)).on_click(move |_, _, cx| {
+				.child(quick_btn("copy-name", "Name").on_click(move |_, _, cx| {
 					let frame = d1.read(cx).frame.clone();
 					crate::pages::files_state::copy_with_notice(&frame, name.clone(), "Copied name", cx);
 				}))
-				.child(keys::plain(DRAWER_PAGE, "copy-path", "Path", cx).h(px(26.)).on_click(move |_, _, cx| {
+				.child(quick_btn("copy-path", "Path").on_click(move |_, _, cx| {
 					let frame = d2.read(cx).frame.clone();
 					crate::pages::files_state::copy_with_notice(&frame, f_copy.clone(), "Copied path", cx);
 				}))
-				.child(keys::plain(DRAWER_PAGE, "mention", "Mention", cx).h(px(26.)).on_click(move |_, _, cx| {
+				.child(quick_btn("mention", "Mention").on_click(move |_, _, cx| {
 					let frame = d3.read(cx).frame.clone();
 					crate::pages::files_state::mention_in_chat(&frame, &rel, cx);
 				}))
-				.child(keys::plain(DRAWER_PAGE, "open", "Open", cx).h(px(26.)).on_click(move |_, _, cx| {
+				.child(quick_btn("open", "Open").on_click(move |_, _, cx| {
 					d4.update(cx, |d, cx| {
 						if crate::pages::files_state::launch_or_report(&f_open, false, &mut d.error) {
 							cx.notify();

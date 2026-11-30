@@ -10,7 +10,6 @@ use gs_services::app::window_page::{WindowPage, set_window_page};
 use super::Frame;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
-use crate::motion::swap::Swap;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
@@ -25,7 +24,7 @@ impl Frame {
 	pub(crate) fn open_at(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.arrive(&place, cx);
 		self.history.replace_current(place.clone());
-		self.place = Swap::new(place);
+		self.place.set_instant(place);
 		self.tell(cx);
 	}
 
@@ -73,12 +72,16 @@ impl Frame {
 	}
 
 	fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
-		if place != *self.place.shown() {
+		let changing = place != *self.place.shown();
+		let from_space = self.place.shown().space().cloned().or_else(|| self.last_space.clone());
+		if changing {
 			self.lesson_start.clear_error();
 		}
 		self.arrive(&place, cx);
-		if place != *self.place.shown() {
-			self.place.swap_to(place, cx);
+		if changing {
+			let to_space = place.space().cloned().or_else(|| self.last_space.clone());
+			let open_spaces: Vec<crate::records::spaces::Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|s| !s.closed).cloned().collect();
+			self.place.travel_to(place, &open_spaces, from_space.as_deref(), to_space.as_deref(), cx);
 			self.follow_on_navigate();
 			self.reload_activity(cx);
 			self.tell(cx);

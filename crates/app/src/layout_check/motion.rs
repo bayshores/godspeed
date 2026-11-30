@@ -124,9 +124,16 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
-	check_stages(&mut cx, window, 110, 350, "page and fill", check_drawn);
+	// During the 420 ms directional Page Travel, outgoing and incoming pages slide across the
+	// clipped page canvas; verify full layout rules once settled and zero frames at rest.
+	let check_travel = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, window, label);
+		}
+	};
+	check_stages(&mut cx, window, 210, 500, "page and fill", check_travel);
 	click(&mut cx, window, ctl("head", "tab-files"));
-	check_stages(&mut cx, window, 90, 300, "tab fill", check_drawn);
+	check_stages(&mut cx, window, 210, 500, "tab fill", check_travel);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 120, 400, "activity beside", check_drawn);
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
@@ -225,12 +232,24 @@ fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "pop at rest asked for frames");
 	press_key(&mut cx, window, "?");
-	check_stages(&mut cx, window, 100, 300, "dialog enter", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:shortcuts"), label));
+	let check_hanging_dialog = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_overlay(cx, w, Some("reg:dialog:shortcuts"), label);
+			return;
+		}
+		// While the hanging sheet clip-reveals top-down, inner rows are intentionally clipped by height.
+		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let part = rules::within(found, "reg:dialog:shortcuts");
+		assert!(!part.is_empty(), "{label}: region reg:dialog:shortcuts not drawn");
+		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::hollow_boxes(&part)].concat();
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
+	check_stages(&mut cx, window, 100, 300, "dialog enter", check_hanging_dialog);
 	press_key(&mut cx, window, "escape");
 	draw(&mut cx, window);
-	check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "dialog leave (start)");
+	check_hanging_dialog(&mut cx, window, "dialog leave (start)");
 	step_draw(&mut cx, window, 70);
-	check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "dialog leave (middle)");
+	check_hanging_dialog(&mut cx, window, "dialog leave (middle)");
 	step_draw(&mut cx, window, 200);
 	settle(&mut cx, window);
 	check_drawn(&mut cx, window, "dialog leave (end)");
@@ -275,4 +294,112 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 		});
 	});
 	check_stages(&mut cx, window, 60, 250, "placeholder reveal", check_drawn);
+}
+
+/// Covers Wave P2 chrome geometry across Graphite and Paper light: exact top bar, left-docked
+/// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress + right strip Peek.
+#[test]
+fn wave_p2_chrome_layouts_and_paper_dark_popups() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+
+	// 1. Home at 1500x900 and 1100x800: exact v0.6.83 top bar (no Study tab) & .lh-dots backdrop.
+	for (w, h, tag) in [(1500., 900., "p2-home-1500"), (1100., 800., "p2-home-1100")] {
+		let (mut cx, window, _) = super::open_in(size(px(w), px(h)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		let has_study_tab = cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "study")).is_some()).unwrap();
+		assert!(!has_study_tab, "Study tab must not appear in top bar at {w}x{h}");
+		check_drawn(&mut cx, window, tag);
+		if pictures {
+			headless::picture(&mut cx, window, tag);
+		}
+	}
+
+	// 2. Space Progress with LEFT bar-dark Quick File Tree drawer open (flush at x == 0).
+	{
+		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Files });
+		settle(&mut cx, window);
+		click(&mut cx, window, ctl("head", "file-tree"));
+		settle(&mut cx, window);
+		let drawer_left = cx
+			.update_window(window, |_, window, _| {
+				f32::from(
+					window
+						.elements()
+						.iter()
+						.find(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("reg:file-drawer")))
+						.expect("file-drawer region not drawn")
+						.bounds()
+						.left(),
+				)
+			})
+			.unwrap();
+		assert!(drawer_left.abs() < 1., "Quick File Tree drawer must dock on the LEFT edge, got x={drawer_left}");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-files-left-drawer-1500");
+		}
+	}
+
+	// 3. Space Progress with 4 px sliding spot underline + right strip nook + Peek sheet.
+	{
+		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		check_drawn(&mut cx, window, "p2-space-progress-strip-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-space-progress-strip-1500");
+		}
+		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap() {
+			click(&mut cx, window, ctl("nav", "teacher-peek"));
+			settle(&mut cx, window);
+			check_overlay(&mut cx, window, Some("reg:teacher-popover"), "p2-space-progress-peek-1500");
+			if pictures {
+				headless::picture(&mut cx, window, "p2-space-progress-peek-1500");
+			}
+		}
+	}
+
+	// 4. Hanging bar-dark Dialog & Menu on Graphite dark AND Paper light.
+	{
+		let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		press_key(&mut cx, window, "escape");
+		press_key(&mut cx, window, "?");
+		settle(&mut cx, window);
+		let top = cx.update_window(window, |_, window, _| f32::from(window.find(reg("dialog:shortcuts")).bounds().top())).unwrap();
+		assert!((top - 48.).abs() < 0.5, "Graphite hanging dialog must pin at y=48, got {top}");
+		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-graphite-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-dialog-graphite-1500");
+		}
+		press_key(&mut cx, window, "escape");
+		settle(&mut cx, window);
+
+		// Switch live to Paper light and verify bar-dark hanging Dialog & Menu + undimmed top bar.
+		cx.update(|cx| {
+			crate::look::apply_appearance(
+				&crate::look::derive_theme::AppearanceSpec { background: Some(crate::look::derive_theme::PAPER_HEX.into()), ..Default::default() },
+				cx,
+			);
+		});
+		settle(&mut cx, window);
+		let (page_l, dialog_l, menu_l) = cx.update(|cx| {
+			let t = &cx.look().tokens;
+			(t.surface.page.l, t.dialog.fill.l, t.menu.fill.l)
+		});
+		assert!(page_l > 0.7 && dialog_l < 0.2 && menu_l < 0.2, "Paper light must keep bar-dark popups (page={page_l}, dialog={dialog_l}, menu={menu_l})");
+		press_key(&mut cx, window, "escape");
+		press_key(&mut cx, window, "?");
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-paper-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-dialog-paper-1500");
+		}
+		press_key(&mut cx, window, "escape");
+		settle(&mut cx, window);
+		click(&mut cx, window, ctl("nav", "app"));
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "p2-hanging-menu-paper-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-menu-paper-1500");
+		}
+	}
 }

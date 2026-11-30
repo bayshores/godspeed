@@ -44,7 +44,7 @@ use crate::look::compose::FrameParts;
 use crate::look::quiet;
 use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
-use crate::motion::swap::Swap;
+use crate::motion::travel::PlaceSlot;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
@@ -77,9 +77,8 @@ pub(crate) struct Frame {
 	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
 	app: Option<Arc<gs_services::App>>,
 	feed: Entity<Feed>,
-	/// Where the learner is, with the page change while the page left fades out and the new one
-	/// comes in.
-	place: Swap<Place>,
+	/// Where the learner is, with the 420 ms directional page travel while changing places.
+	place: PlaceSlot,
 	/// The places visited, for Back and Forward.
 	history: History<Place>,
 	/// The time the pages count from, moved on by the clock whenever some words on screen change.
@@ -269,7 +268,7 @@ impl Frame {
 		let mut frame = Frame {
 			app,
 			feed,
-			place: Swap::new(Place::Home),
+			place: PlaceSlot::new(Place::Home),
 			history,
 			now: clock::now_ms(),
 			activity: ActivityState::default(),
@@ -642,8 +641,10 @@ impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
+			crate::kit::dialog::set_has_top_bar(false, cx);
 			return div().size_full().track_focus(&self.focus).child(onboarding);
 		}
+		crate::kit::dialog::set_has_top_bar(true, cx);
 		let frame = cx.entity();
 		let all_spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
 		let spaces: Vec<Space> = all_spaces.iter().filter(|space| !space.closed).cloned().collect();

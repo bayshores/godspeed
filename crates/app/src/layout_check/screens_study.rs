@@ -121,7 +121,9 @@ fn check_study_attachments_and_space_switch() {
 	// Fresh launch: opening Study when last_space is None selects the first open space automatically.
 	{
 		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Home);
-		click_in_sight(&mut cx, window, ctl("nav", "study"));
+		click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+		settle(&mut cx, window);
+		click_in_sight(&mut cx, window, ctl("menu", "study-new"));
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study);
 		assert_eq!(cx.update(|cx| frame.read(cx).study().read(cx).space.clone()), Some(SharedString::from(FULL)), "opening Study with no last_space should pick the first open space");

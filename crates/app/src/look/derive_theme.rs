@@ -355,7 +355,7 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		selected: rgb_to_hsla(accent),
 		overlay: bar_hsla,
 		placeholder: rgb_to_hsla(card),
-		dim: bar_hsla.opacity(0.6),
+		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
 		raised_hover: rgb_to_hsla(accent),
 		track: border_hsla,
@@ -444,7 +444,7 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		selected: rgb_to_hsla(accent),
 		overlay: bar_hsla,
 		placeholder: rgb_to_hsla(card),
-		dim: fg_hsla.opacity(0.45),
+		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
 		raised_hover: rgb_to_hsla(accent),
 		track: rgb_to_hsla(border),
@@ -491,19 +491,17 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.active_spot = tokens.text.one;
 	tokens.ring.color = tokens.text.two;
-	// Floating pop-ups that own all their text (menus, notices) always use bar-dark `.lh-popup`.
-	// Dialogs and pop-up cards host caller content drawn in `tokens.text.one`, so on Paper light
-	// they sit on the sheet surface with a crisp border while dark themes stay bar-dark `#000000`.
-	let (container_fill, container_rim) = if tokens.is_light { (tokens.surface.sheet, tokens.surface.border) } else { (tokens.bar.fill, tokens.bar.rim) };
-	tokens.dialog.fill = container_fill;
-	tokens.dialog.rim = container_rim;
+	// Every pop-up, menu, dialog, card and notice stays bar-dark `.lh-popup` on every theme
+	// (including Paper light: `#24231f` fill / `#d7d5cb` ink), matching v0.6.83.
+	tokens.dialog.fill = tokens.bar.fill;
+	tokens.dialog.rim = tokens.bar.rim;
 	tokens.menu.fill = tokens.bar.fill;
 	tokens.menu.rim = tokens.bar.rim;
 	tokens.menu.row_hover = tokens.bar.hover;
-	tokens.card.fill = container_fill;
-	tokens.card.rim = container_rim;
-	tokens.notice.fill = container_fill;
-	tokens.notice.rim = container_rim;
+	tokens.card.fill = tokens.bar.fill;
+	tokens.card.rim = tokens.bar.rim;
+	tokens.notice.fill = tokens.bar.fill;
+	tokens.notice.rim = tokens.bar.rim;
 	tokens.field.fill = tokens.surface.well;
 	tokens.field.focused = tokens.surface.well;
 	tokens.field.focus_border = tokens.ring.color;
@@ -573,6 +571,13 @@ mod tests {
 		assert!(tokens.text.one.l < 0.25, "Paper ink should be dark, got l={}", tokens.text.one.l);
 		assert!(tokens.bar.fill.l < 0.2, "Paper top bar should stay ink dark");
 		assert!(tokens.bar.ink.l > 0.7, "Paper top bar ink should stay light");
+		assert_eq!(tokens.dialog.fill, tokens.bar.fill, "Paper dialogs stay bar-dark");
+		assert_eq!(tokens.menu.fill, tokens.bar.fill, "Paper menus stay bar-dark");
+		assert_eq!(tokens.card.fill, tokens.bar.fill, "Paper pop-up cards stay bar-dark");
+		assert_eq!(tokens.notice.fill, tokens.bar.fill, "Paper notices stay bar-dark");
+		let bar_bg = parse_hex_rgb("#24231f").unwrap();
+		let bar_ink = parse_hex_rgb("#d7d5cb").unwrap();
+		assert!(contrast_ratio(bar_ink, bar_bg) >= 7.0, "Paper bar-dark pop-up contrast must be >= 7:1");
 	}
 
 	#[test]

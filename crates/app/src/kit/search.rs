@@ -16,7 +16,7 @@ use super::marks::square;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words, in_role};
-use super::{ctl, keys, reg};
+use super::{ctl, reg};
 use crate::derive::search::{MatchedLesson, SearchGroup, search_groups};
 use crate::look::ActiveLook as _;
 use crate::records::Read;
@@ -83,8 +83,9 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 	let count: usize = groups.iter().flat_map(|gs| gs.iter()).map(|group| group.lessons.len()).sum();
 	let active = view.picked.min(count.saturating_sub(1));
 	let tokens = &cx.look().tokens;
-	// The palette sits on `surface.overlay` and always holds focus, so its 40 pt search bar steps
-	// down onto `surface.page` with a leading magnifier instead of using form `tokens.field`.
+	let bar = tokens.bar;
+	// The palette sits on the bar-dark dialog surface on every theme, so its 40 pt search bar
+	// uses `bar.hover` with `bar.ink` text for high contrast on both Graphite and Paper light.
 	let field_row = h_flex()
 		.id(ctl(NAME, "field"))
 		.w_full()
@@ -92,26 +93,26 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 		.px(px(12.))
 		.gap(px(8.))
 		.items_center()
-		.bg(tokens.surface.page)
+		.bg(bar.hover)
 		.rounded(tokens.radius.key)
-		.child(PixelIcon::new(PixelGlyph::Search).color(tokens.text.three))
-		.child(div().flex_1().min_w_0().child(Input::new(view.field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.body.size).line_height(tokens.type_.body.line).text_color(tokens.text.one)))
+		.child(PixelIcon::new(PixelGlyph::Search).color(bar.muted))
+		.child(div().flex_1().min_w_0().child(Input::new(view.field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.body.size).line_height(tokens.type_.body.line).text_color(bar.ink)))
 		.test_support();
 	let results = match (lessons_state, groups) {
-		(0, _) => div().py(px(12.)).child(Words::new("Loading...", Role::Ui, tokens.text.three).named(NAME, "loading")).into_any_element(),
+		(0, _) => div().py(px(12.)).child(Words::new("Loading...", Role::Ui, bar.muted).named(NAME, "loading")).into_any_element(),
 		(1, _) => {
 			let retry = callbacks.on_retry;
 			h_flex()
 				.py(px(12.))
 				.gap(px(12.))
 				.items_center()
-				.child(Words::new(LOAD_FAILED, Role::Ui, tokens.status.wrong).named(NAME, "failed"))
-				.child(keys::quiet(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
+				.child(Words::new(LOAD_FAILED, Role::Ui, bar.wrong).named(NAME, "failed"))
+				.child(dialog::quiet_key(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
 				.into_any_element()
 		}
 		(_, Some(groups)) if groups.is_empty() => {
 			let empty = if query.trim().is_empty() { NO_LESSONS } else { NO_MATCHES };
-			div().py(px(12.)).child(Words::new(empty, Role::Ui, tokens.text.two).named(NAME, "empty")).into_any_element()
+			div().py(px(12.)).child(Words::new(empty, Role::Ui, bar.muted).named(NAME, "empty")).into_any_element()
 		}
 		(_, Some(groups)) => draw_groups(groups, active, &callbacks.on_pick, &callbacks.on_move, cx),
 		_ => div().into_any_element(),
@@ -161,7 +162,7 @@ fn draw_groups(groups: Vec<SearchGroup>, active: usize, on_pick: &OnPick, on_mov
 			.gap(px(8.))
 			.items_center()
 			.children(mark)
-			.child(Words::new(group.space_name, Role::Ui, tokens.text.two).named(NAME, &format!("group-{group_at}")).cut());
+			.child(Words::new(group.space_name, Role::Ui, tokens.bar.muted).named(NAME, &format!("group-{group_at}")).cut());
 		children.push(head.into_any_element());
 		for lesson in group.lessons {
 			children.push(draw_lesson_row(lesson, index, index == active, on_pick, on_move, cx));
@@ -183,11 +184,12 @@ fn draw_groups(groups: Vec<SearchGroup>, active: usize, on_pick: &OnPick, on_mov
 
 fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &OnPick, on_move: &OnMove, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let base_color = if lesson.highlights.is_empty() { tokens.text.one } else { tokens.text.two };
+	let bar = tokens.bar;
+	let base_color = if lesson.highlights.is_empty() { bar.ink } else { bar.muted };
 	let title_el: AnyElement = if lesson.highlights.is_empty() {
 		Words::new(lesson.title, Role::Body, base_color).named(NAME, &format!("lesson-{}", lesson.id)).cut().into_any_element()
 	} else {
-		let highlight = HighlightStyle { color: Some(tokens.text.one), ..Default::default() };
+		let highlight = HighlightStyle { color: Some(bar.ink), ..Default::default() };
 		let runs: Vec<_> = lesson.highlights.into_iter().map(|range| (range, highlight)).collect();
 		in_role(Role::Body, base_color, cx)
 			.id(gpui_kit::ElementId::Name(format!("cut:{NAME}:lesson-{}", lesson.id).into()))
@@ -209,7 +211,7 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 		.items_center()
 		.rounded(tokens.radius.row)
 		.cursor_pointer()
-		.when(picked, |row| row.bg(tokens.surface.selected))
+		.when(picked, |row| row.bg(bar.hover))
 		.child(div().flex_1().min_w_0().flex().child(title_el))
 		.on_hover(move |over, _, cx| {
 			if *over {

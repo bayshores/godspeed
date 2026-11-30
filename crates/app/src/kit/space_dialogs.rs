@@ -17,7 +17,7 @@ use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY};
 use super::error_line::error_line;
 use super::field::field;
-use super::keys::{self, Key, KeyKind};
+use super::keys::{Key, KeyKind};
 use super::pixel_icon::PixelGlyph;
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
@@ -57,15 +57,15 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		let retry_entity = dialog_entity.clone();
 		error_line(PAGE, "load-failed", "Couldn't load this space.", move |window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx)), cx)
 	} else if loading {
-		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.text.two).named(PAGE, "loading")).into_any_element()
+		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
 	} else {
 		dialog_form(dialog_entity, &mode, teacher, busy, window, cx)
 	};
 
-	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "error").wraps());
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.bar.wrong).named(PAGE, "error").wraps());
 	let foot = dialog_foot(dialog_entity, &mode, asking, busy, loading || load_failed, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
-	let max_body_h = (window.viewport_size().height - px(180.)).max(px(220.));
+	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let scrollable = div()
 		.id(reg("scroll:space-dialog"))
 		.w_full()
@@ -86,23 +86,21 @@ fn draw_delete_confirm(dialog_entity: &Entity<SpaceDialogState>, on_close: impl 
 	let busy = state.saving;
 	let error = state.error.clone();
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let title = SharedString::from(format!("Delete {}?", if space_name.trim().is_empty() { "this space" } else { space_name.trim() }));
 	let cancel_entity = dialog_entity.clone();
 	let confirm_entity = dialog_entity.clone();
-	let mut cancel = keys::quiet(PAGE, "delete-cancel", dialog::CANCEL, cx);
-	let mut confirm = keys::danger(PAGE, "delete-confirm", DELETE_SPACE_ACTION, cx);
-	if busy {
-		cancel = cancel.opacity(0.5);
-		confirm = confirm.opacity(0.5);
-	} else {
+	let mut cancel = dialog::quiet_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", DELETE_SPACE_ACTION, cx).pending(busy);
+	if !busy {
 		cancel = cancel.on_click(move |_, _, cx| cancel_entity.update(cx, SpaceDialogState::cancel_ask));
 		confirm = confirm.on_click(move |_, window, cx| confirm_entity.update(cx, |s, cx| s.confirm_delete(window, cx)));
 	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "delete-error").wraps());
+	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "delete-error").wraps());
 	let body = v_flex()
 		.w_full()
 		.gap(px(16.))
-		.child(Words::new(DELETE_SPACE_BODY, Role::Body, tokens.text.two).named(PAGE, "delete-body").wraps())
+		.child(Words::new(DELETE_SPACE_BODY, Role::Body, bar.muted).named(PAGE, "delete-body").wraps())
 		.children(err)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
 		.into_any_element();
@@ -122,7 +120,7 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	let name_block = v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Name", Role::Ui, cx.look().tokens.text.two).named(PAGE, "name-label"))
+		.child(Words::new("Name", Role::Ui, cx.look().tokens.bar.muted).named(PAGE, "name-label"))
 		.child(field(PAGE, "name", &name_input, None, window, cx));
 
 	let desc_focused = desc_input.read(cx).focus_handle(cx).is_focused(window);
@@ -144,7 +142,7 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	let desc_block = v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Description", Role::Ui, tokens.text.two).named(PAGE, "desc-label"))
+		.child(Words::new("Description", Role::Ui, tokens.bar.muted).named(PAGE, "desc-label"))
 		.child(div().id(ctl(PAGE, "description")).w_full().min_h(px(80.)).px(px(10.)).py(px(8.)).rounded(radius).bg(desc_fill).child(desc_area).test_support());
 
 	let mut stack = v_flex().w_full().gap(px(14.)).child(name_block).child(desc_block);
@@ -159,20 +157,23 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 }
 
 fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, teacher: &SharedString, busy: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+	let bar = cx.look().tokens.bar;
 	let buttons = SPACE_ICONS.iter().map(|(id, label)| {
 		let is_picked = picked == Some(*id);
-		let color = if is_picked { tokens.text.one } else { tokens.text.two };
+		let color = if is_picked { bar.ink } else { bar.muted };
 		let entity = dialog_entity.clone();
 		let chosen = SharedString::from(*id);
-		let key = Key::new(ctl(PAGE, &format!("icon-{id}")), if is_picked { KeyKind::Plain } else { KeyKind::Flat })
+		let mut key = Key::new(ctl(PAGE, &format!("icon-{id}")), KeyKind::Bar)
 			.size(px(36.))
 			.justify_center()
 			.selected(is_picked)
 			.tip(*label)
 			.child(Icon::new(space_icon_name(id)).size(px(18.)).text_color(color));
+		if is_picked {
+			key = key.fill(bar.hover);
+		}
 		if busy {
-			key.opacity(0.5)
+			key.disabled(true)
 		} else {
 			key.on_click(move |_, _, cx| entity.update(cx, |s, cx| s.set_icon(chosen.clone(), cx)))
 		}
@@ -180,14 +181,15 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 	v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Icon", Role::Ui, tokens.text.two).named(PAGE, "icon-label"))
+		.child(Words::new("Icon", Role::Ui, bar.muted).named(PAGE, "icon-label"))
 		.child(h_flex().w_full().flex_wrap().gap(px(6.)).children(buttons))
-		.child(Words::new(format!("{teacher} picks one when it sets up the space. Pick another here any time."), Role::Ui, tokens.text.three).named(PAGE, "icon-hint").wraps())
+		.child(Words::new(format!("{teacher} picks one when it sets up the space. Pick another here any time."), Role::Ui, bar.muted).named(PAGE, "icon-hint").wraps())
 		.into_any_element()
 }
 
 fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let swatches = (0..tokens.spaces.len()).map(|idx| {
 		let num = idx + 1;
 		let is_picked = num == picked;
@@ -202,7 +204,7 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 			.items_center()
 			.justify_center()
 			.cursor_pointer()
-			.when(is_picked, |el| el.border_2().border_color(tokens.text.one).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
+			.when(is_picked, |el| el.border_2().border_color(bar.ink).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
 			.test_support();
 		if busy {
 			swatch.opacity(0.5).into_any_element()
@@ -213,7 +215,7 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 	v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Color", Role::Ui, tokens.text.two).named(PAGE, "color-label"))
+		.child(Words::new("Color", Role::Ui, bar.muted).named(PAGE, "color-label"))
 		.child(h_flex().w_full().gap(px(8.)).children(swatches))
 		.into_any_element()
 }
@@ -233,21 +235,22 @@ fn signature_field(dialog_entity: &Entity<SpaceDialogState>, kind: SignatureKind
 	let input = field(PAGE, "signature", sig_input, None, window, cx);
 	let trimmed = sig_input.read(cx).value().trim().to_owned();
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let preview = (!trimmed.is_empty()).then(|| {
 		let rendered: AnyElement = match kind {
-			SignatureKind::Math => in_role(Role::Section, tokens.text.one, cx)
+			SignatureKind::Math => in_role(Role::Section, bar.ink, cx)
 				.w_full()
 				.child(math_line("space-sig-preview", SharedString::from(format!("$$\n{trimmed}\n$$"))))
 				.into_any_element(),
-			SignatureKind::Code => div().font_family(tokens.fonts.mono).text_size(tokens.type_.body.size).text_color(tokens.text.one).child(trimmed).into_any_element(),
-			SignatureKind::Text => Words::new(trimmed, Role::Section, tokens.text.one).named(PAGE, "sig-preview").cut().into_any_element(),
+			SignatureKind::Code => div().font_family(tokens.fonts.mono).text_size(tokens.type_.body.size).text_color(bar.ink).child(trimmed).into_any_element(),
+			SignatureKind::Text => Words::new(trimmed, Role::Section, bar.ink).named(PAGE, "sig-preview").cut().into_any_element(),
 		};
-		div().id(reg("space-dialog:sig-preview")).w_full().px(px(12.)).py(px(8.)).rounded(tokens.radius.block).bg(tokens.surface.hover).child(rendered).test_support()
+		div().id(reg("space-dialog:sig-preview")).w_full().px(px(12.)).py(px(8.)).rounded(tokens.radius.block).bg(bar.card).child(rendered).test_support()
 	});
 	v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Signature", Role::Ui, tokens.text.two).named(PAGE, "sig-label"))
+		.child(Words::new("Signature", Role::Ui, bar.muted).named(PAGE, "sig-label"))
 		.child(h_flex().w_full().items_center().gap(px(8.)).child(selector).child(div().flex_1().min_w_0().child(input)))
 		.children(preview)
 		.into_any_element()
@@ -261,6 +264,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 	let saved_rules = state.saved_rules.clone();
 	let busy = state.saving;
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let subtitle = if space_name.trim().is_empty() {
 		"Added to your rules in every lesson in this space".to_owned()
 	} else {
@@ -272,7 +276,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.map(|(at, rule)| {
 			let saved_by = saved_rules.get(rule).map(|iso| {
 				let day = iso.get(..10).map(month_day).filter(|d| !d.is_empty());
-				let label = Words::new(format!("Saved by {teacher}"), Role::Ui, tokens.text.three).named(PAGE, &format!("rule-saved-{at}"));
+				let label = Words::new(format!("Saved by {teacher}"), Role::Ui, bar.muted).named(PAGE, &format!("rule-saved-{at}"));
 				let mut wrap = div().id(ctl(PAGE, &format!("rule-saved-tip-{at}"))).flex_none().child(label);
 				if let Some(tip) = day {
 					let tip = SharedString::from(tip);
@@ -282,7 +286,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			});
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
-			let mut rm = keys::icon(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(22.));
+			let mut rm = dialog::icon_key(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(22.));
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}
@@ -293,20 +297,20 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 				.pr(px(4.))
 				.py(px(4.))
 				.rounded(tokens.radius.block)
-				.bg(tokens.surface.hover)
-				.child(Words::new(rule.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-{at}")).wraps())
+				.bg(bar.card)
+				.child(Words::new(rule.clone(), Role::Ui, bar.ink).named(PAGE, &format!("rule-{at}")).wraps())
 				.children(saved_by)
 				.child(rm)
 				.into_any_element()
 		})
 		.collect();
 	let add_input = (rules.len() < RULES_MAX).then(|| field(PAGE, "rule-add", &rule_input, None, window, cx));
-	let tokens = &cx.look().tokens;
+	let bar = cx.look().tokens.bar;
 	v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Rules for this space", Role::Ui, tokens.text.two).named(PAGE, "rules-label"))
-		.child(Words::new(subtitle, Role::Ui, tokens.text.three).named(PAGE, "rules-hint").wraps())
+		.child(Words::new("Rules for this space", Role::Ui, bar.muted).named(PAGE, "rules-label"))
+		.child(Words::new(subtitle, Role::Ui, bar.muted).named(PAGE, "rules-hint").wraps())
 		.children((!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().gap(px(6.)).children(chips)))
 		.children(add_input)
 		.into_any_element()
@@ -314,6 +318,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 
 fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, asking: Option<SpaceDialogAsk>, busy: bool, disabled: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	if asking == Some(SpaceDialogAsk::Discard) {
 		let note = match mode {
 			SpaceDialogMode::Create => "What you typed here hasn't been saved.",
@@ -321,8 +326,8 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		};
 		let keep_entity = dialog_entity.clone();
 		let go_entity = dialog_entity.clone();
-		let keep = keys::quiet(PAGE, "discard-keep", "Keep editing", cx).on_click(move |_, _, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask));
-		let discard = keys::plain(PAGE, "discard-confirm", "Discard", cx).on_click(move |_, window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)));
+		let keep = dialog::quiet_key(PAGE, "discard-keep", "Keep editing", cx).on_click(move |_, _, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask));
+		let discard = dialog::plain_key(PAGE, "discard-confirm", "Discard", cx).on_click(move |_, window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)));
 		return h_flex()
 			.id(reg("space-dialog:discard"))
 			.w_full()
@@ -334,8 +339,8 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 					.flex_1()
 					.min_w_0()
 					.gap(px(2.))
-					.child(Words::new("Discard your changes?", Role::Key, tokens.text.one).named(PAGE, "discard-line"))
-					.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "discard-note").wraps()),
+					.child(Words::new("Discard your changes?", Role::Key, bar.ink).named(PAGE, "discard-line"))
+					.child(Words::new(note, Role::Ui, bar.muted).named(PAGE, "discard-note").wraps()),
 			)
 			.child(h_flex().flex_none().gap(px(6.)).child(keep).child(discard))
 			.test_support()
@@ -345,15 +350,13 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {
 		let close_entity = dialog_entity.clone();
 		let del_entity = dialog_entity.clone();
-		let mut close_btn = keys::quiet(PAGE, "close-space", "Close space", cx);
-		let mut del_btn = Key::new(ctl(PAGE, "delete-space"), KeyKind::Flat)
+		let mut close_btn = dialog::quiet_key(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
+		let mut del_btn = Key::new(ctl(PAGE, "delete-space"), KeyKind::Bar)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Delete space", Role::Key, tokens.status.wrong).named(PAGE, "delete-space"));
-		if busy || disabled {
-			close_btn = close_btn.opacity(0.5);
-			del_btn = del_btn.opacity(0.5);
-		} else {
+			.disabled(busy || disabled)
+			.child(Words::new("Delete space", Role::Key, bar.wrong).named(PAGE, "delete-space"));
+		if !(busy || disabled) {
 			close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
 			del_btn = del_btn.on_click(move |_, _, cx| del_entity.update(cx, SpaceDialogState::ask_delete));
 		}
@@ -365,10 +368,8 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		SpaceDialogMode::Edit { .. } => "Save",
 	};
 	let save_entity = dialog_entity.clone();
-	let mut save_btn = keys::main(PAGE, "save", save_label, cx);
-	if busy || disabled {
-		save_btn = save_btn.opacity(0.5);
-	} else {
+	let mut save_btn = dialog::main_key(PAGE, "save", save_label, cx).disabled(busy || disabled);
+	if !(busy || disabled) {
 		save_btn = save_btn.on_click(move |_, window, cx| save_entity.update(cx, |s, cx| s.save(window, cx)));
 	}
 	h_flex().w_full().items_center().justify_between().gap(px(8.)).children(edit_left).child(div().flex_1()).child(save_btn).into_any_element()

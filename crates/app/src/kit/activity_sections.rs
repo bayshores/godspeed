@@ -2,12 +2,12 @@
 //! `v0.6.83` `.lh-popup` tile rows (`tokens.bar.*`) with `.lh-inner-title` section heads and
 //! DotGothic16 timestamps and counts.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{Key, KeyKind};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::derive::activity::{
@@ -138,7 +138,7 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 				.px(px(4.))
 				.gap(px(6.))
 				.child(Words::new("Open lesson", Role::Ui, bar.ink).named("activity", &format!("blob-open-{}", blob.id)))
-				.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(bar.muted))
+				.child(PixelIcon::new(PixelGlyph::Chevron).color(bar.muted))
 				.on_click(go_to(frame, Place::SavedLesson(blob.chat_id.clone()), window))
 		});
 		v_flex()
@@ -213,6 +213,7 @@ pub(super) fn recent_section(frame: &Entity<Frame>, rows: &[RecentRow], now_ms: 
 			if safe_page(&row.action.page).is_some() {
 				let f = frame.clone();
 				let action = row.action.clone();
+				let spot = if tokens.is_light { bar.ink } else { tokens.active_spot };
 				Key::new(ctl("activity", &format!("recent-{i}")), KeyKind::Bar)
 					.fill(bar.card)
 					.w_full()
@@ -220,6 +221,7 @@ pub(super) fn recent_section(frame: &Entity<Frame>, rows: &[RecentRow], now_ms: 
 					.px(px(12.))
 					.py(px(6.))
 					.gap(px(10.))
+					.row_accent(spot)
 					.child(left)
 					.child(time)
 					.on_click(move |_, _, cx| f.update(cx, |f, cx| f.follow_go(action.clone(), cx)))

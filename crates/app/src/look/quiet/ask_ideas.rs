@@ -140,11 +140,11 @@ fn idea_groups_in_popup(ask: &gpui_kit::Entity<crate::pages::ask::AskPage>, aska
 		.enumerate()
 		.map(|(g_idx, group)| {
 			let rows = idea_rows(ask, askable, (group, g_idx), (Some(control.clone()), "pop"), cx);
-			let tokens = &cx.look().tokens;
+			let bar_ink = cx.look().tokens.bar.ink;
 			v_flex()
 				.w_full()
 				.gap(px(6.))
-				.child(Words::new(group.name.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("pop-group-{g_idx}")))
+				.child(Words::new(group.name.clone(), Role::Section, bar_ink).named(PAGE, &format!("pop-group-{g_idx}")))
 				.child(v_flex().w_full().gap(px(4.)).children(rows))
 				.into_any_element()
 		})
@@ -159,13 +159,18 @@ fn idea_rows(
 	(control, prefix): (Option<PopupControl>, &str),
 	cx: &App,
 ) -> Vec<AnyElement> {
+	let in_popup = control.is_some();
 	group
 		.ideas
 		.iter()
 		.enumerate()
 		.map(|(i_idx, idea)| {
 			let tokens = &cx.look().tokens;
-			let (fg, muted, tile_bg) = (tokens.text.one, tokens.text.two, tokens.surface.hover);
+			let (fg, muted, tile_bg, kind) = if in_popup {
+				(tokens.bar.ink, tokens.bar.muted, tokens.bar.card, KeyKind::Bar)
+			} else {
+				(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat)
+			};
 			let tag = format!("{prefix}-idea-{g_idx}-{i_idx}");
 			if let Some(needs) = &idea.needs {
 				return v_flex()
@@ -180,7 +185,7 @@ fn idea_rows(
 					.into_any_element();
 			}
 			let (ask, line, control): (_, SharedString, _) = (ask.clone(), idea.line.clone(), control.clone());
-			Key::new(ctl(PAGE, &tag), KeyKind::Flat)
+			Key::new(ctl(PAGE, &tag), kind)
 				.fill(tile_bg)
 				.w_full()
 				.min_h(px(36.))

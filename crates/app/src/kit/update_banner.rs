@@ -7,7 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
-use super::keys::{self, Key, KeyKind};
+use super::keys::{Key, KeyKind};
+use super::pixel::{self, SHEET_STEP};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -96,18 +97,17 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 
+	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	Some(
 		v_flex()
 			.id(reg("update-banner"))
+			.relative()
 			.w(width)
 			.px(px(18.))
 			.py(px(16.))
 			.gap(px(8.))
-			.bg(bar.fill)
-			.border_1()
-			.border_color(bar.rim)
-			.rounded(tokens.card.radius)
 			.occlude()
+			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
 			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
 			.child(Words::new(body, Role::Ui, bar.muted).named(PAGE, "body").wraps())
 			.children(progress)
@@ -126,17 +126,17 @@ pub(crate) fn restart_confirm_dialog(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let tokens = &cx.look().tokens;
+	let bar = cx.look().tokens.bar;
 	let width = dialog::width(px(420.), window, cx);
-	let later_btn = keys::quiet("restart-update", "later", "Later", cx).on_click({
+	let later_btn = dialog::quiet_key("restart-update", "later", "Later", cx).on_click({
 		let on_later = on_later.clone();
 		move |_, window, cx| on_later(window, cx)
 	});
-	let restart_btn = keys::main("restart-update", "now", "Restart now", cx).on_click(move |_, window, cx| on_restart(window, cx));
+	let restart_btn = dialog::main_key("restart-update", "now", "Restart now", cx).on_click(move |_, window, cx| on_restart(window, cx));
 	let body = v_flex()
 		.w_full()
 		.gap(px(18.))
-		.child(Words::new(format!("{teacher} is answering you. Restarting stops {teacher}."), Role::Body, tokens.text.two).named("restart-update", "body").wraps())
+		.child(Words::new(format!("{teacher} is answering you. Restarting stops {teacher}."), Role::Body, bar.muted).named("restart-update", "body").wraps())
 		.child(h_flex().w_full().justify_end().gap(px(8.)).child(later_btn).child(restart_btn))
 		.into_any_element();
 	let card = Card { name: "restart-update", title: "Restart godspeed?".into(), width, body };

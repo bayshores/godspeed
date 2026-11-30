@@ -112,6 +112,7 @@ fn check_add_and_edit_space_dialogs() {
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
 	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog");
 
 	// Saving with an empty name shows inline validation error.

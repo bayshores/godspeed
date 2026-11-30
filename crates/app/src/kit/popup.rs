@@ -1,8 +1,8 @@
 //! Anchored pop-ups: the shared host for menus and pop-up cards. Open, it hangs from its trigger
 //! over the page (and over dialogs), takes the keys, closes on Esc or on a press outside and gives
-//! the keys back where they were. It comes in with the look's pop move (fading in while moving 4 pt
-//! toward its anchor) and leaves with its leave; under reduced motion both are a fade. While it
-//! leaves it takes no keys and no presses, so what is under it is the learner's again at once.
+//! the keys back where they were. Floating pop-ups translate 4 pt on both enter (160 ms) and exit
+//! (110 ms); top-bar hanging menus sit flush (`0 pt` offset) and play a 220 ms top-down reveal
+//! with staggered child rows.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -18,13 +18,35 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
-/// The key context of a pop-up's trigger and its open surface, which GPUI Base binds Enter/Space
-/// and Esc on.
 const TRIGGER_CONTEXT: &str = "Popover";
 const CONTENT_CONTEXT: &str = "PopoverContent";
-
-/// Gap between a trigger and its pop-up.
 const OFFSET: Pixels = px(4.);
+
+/// Live open/leave phase handed to a pop-up body so hanging menus and peek sheets can animate
+/// their own clip reveal and staggered rows.
+#[derive(Clone, Copy)]
+pub(crate) struct PopupPhase {
+	pub(crate) open: bool,
+	pub(crate) opened: Option<Moment>,
+	pub(crate) closing: Option<Moment>,
+}
+
+impl PopupPhase {
+	/// Evaluates a staggered child entrance (`50ms + 28ms * index.min(4)`, `160ms` ease-out) or
+	/// fade-out on close (`110ms` ease-in). Returns `(opacity, travel_0_to_1)`.
+	pub(crate) fn row_motion(&self, index: usize, window: &mut Window, cx: &App) -> (f32, f32) {
+		let pop = cx.look().moves.pop;
+		if !self.open {
+			let left = self.closing.map_or(1., |m| m.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx));
+			return (1. - left, 1.);
+		}
+		let Some(opened) = self.opened else { return (1., 1.) };
+		let delay = Duration::from_millis(50 + 28 * (index.min(4) as u64));
+		let opacity = opened.at(pop.enter, delay, Travel::Tone, window, cx);
+		let slide = opened.at(pop.enter, delay, Travel::Place, window, cx);
+		(opacity, slide)
+	}
+}
 
 /// An anchored pop-up's state, kept between frames by its id.
 pub(crate) struct PopupState {
@@ -32,9 +54,7 @@ pub(crate) struct PopupState {
 	opened: Option<Moment>,
 	closing: Option<Moment>,
 	focus: FocusHandle,
-	/// Where the keys were when the pop-up opened.
 	back_to: Option<FocusHandle>,
-	/// Latest open hook installed by `host`, run whenever the pop-up opens by any path.
 	on_open: Option<OnAction>,
 }
 
@@ -47,7 +67,6 @@ impl PopupState {
 		self.open
 	}
 
-	/// True while open or playing its leave, so a trigger shown only on hover stays mounted.
 	fn is_shown(&self) -> bool {
 		self.open || self.closing.is_some()
 	}
@@ -73,8 +92,6 @@ impl PopupState {
 		}
 		self.open = false;
 		self.closing = Some(Moment::now(cx));
-		// Restore the keys only when they are still inside the pop-up, so a pick that already
-		// focused a dialog or another page keeps its focus.
 		let restore = self.back_to.take();
 		if self.focus.contains_focused(window, cx) {
 			match restore {
@@ -112,9 +129,6 @@ impl PopupControl {
 	}
 }
 
-/// Weak registry of mounted pop-up states and their parent view ids, so event handlers outside
-/// render (right-click, self-test) can open or query a pop-up without touching render-only window
-/// methods.
 #[derive(Default)]
 struct PopupRegistry(HashMap<SharedString, (WeakEntity<PopupState>, gpui_kit::EntityId)>);
 
@@ -147,8 +161,7 @@ pub(crate) fn is_shown(id: &str, cx: &App) -> bool {
 	registered(id, cx).is_some_and(|(state, _)| state.read(cx).is_shown())
 }
 
-/// Opens the pop-up `id` from outside its trigger, such as a right-click on a space row or the
-/// self-test. Safe to call from event handlers outside render.
+/// Opens the pop-up `id` from outside its trigger. Safe to call from event handlers outside render.
 pub(crate) fn open(id: &str, window: &mut Window, cx: &mut App) -> bool {
 	let Some((state, parent)) = registered(id, cx) else { return false };
 	state.update(cx, |state, cx| state.open(window, cx));
@@ -164,8 +177,6 @@ pub(crate) fn close(id: &str, window: &mut Window, cx: &mut App) -> bool {
 	true
 }
 
-/// How far the pop-up moves from its rest place when opening: below its trigger it rises toward the
-/// anchor, above it drops toward the anchor.
 fn travel_offset(anchor: Anchor, travel: Pixels, near: f32) -> Pixels {
 	let rest = travel * (1. - near);
 	match anchor {
@@ -174,28 +185,24 @@ fn travel_offset(anchor: Anchor, travel: Pixels, near: f32) -> Pixels {
 	}
 }
 
-/// Shared callback for pop-up, menu and notice actions.
 pub(crate) type OnAction = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Key-down handler attached directly to an open pop-up's focused host.
 pub(crate) type OnKey = Rc<dyn Fn(&KeyDownEvent, &PopupControl, &mut Window, &mut App)>;
 
-/// What `host` needs to draw an anchored pop-up surface: its id, anchor corner, surface styling
-/// closure, optional open hook, and optional key handler on the focused host.
 pub(crate) struct HostSpec {
 	pub(crate) id: SharedString,
 	pub(crate) anchor: Anchor,
-	/// Called whenever the pop-up opens, before focus moves in.
+	/// Flush top-bar hanging mode: 0 pt offset, body owns its 220 ms clip reveal and nooks.
+	pub(crate) hang: bool,
 	pub(crate) on_open: Option<OnAction>,
-	/// Called on key-down while the pop-up holds focus, ahead of keymap bindings.
 	pub(crate) on_key: Option<OnKey>,
 }
 
 /// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
-/// and outside press. `body` receives `(control, opacity, window, cx)` and builds the surface.
+/// and outside press. `body` receives `(control, phase, window, cx)`.
 pub(crate) fn host<T>(
 	spec: HostSpec,
 	trigger: T,
-	body: impl FnOnce(PopupControl, f32, &mut Window, &mut App) -> AnyElement,
+	body: impl FnOnce(PopupControl, PopupPhase, &mut Window, &mut App) -> AnyElement,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement
@@ -221,7 +228,7 @@ where
 	let trigger = trigger.selected(selected);
 	let popup = Popup::new(SharedString::from(format!("popup:{}", spec.id)), trigger)
 		.anchor(spec.anchor)
-		.offset(OFFSET)
+		.offset(if spec.hang { px(2.) } else { OFFSET })
 		.key_context(TRIGGER_CONTEXT)
 		.on_action({
 			let state = state.clone();
@@ -234,8 +241,6 @@ where
 			let state = state.clone();
 			move |_, window, cx| {
 				cx.stop_propagation();
-				// If a press on the trigger while open already closed it via on_mouse_down_out,
-				// leave it closed instead of reopening at once.
 				if state.read(cx).is_open() == is_open {
 					state.update(cx, |state, cx| state.toggle(window, cx));
 					cx.notify(parent);
@@ -245,16 +250,24 @@ where
 	if !is_open && closing.is_none() {
 		return popup.into_any_element();
 	}
-	let (opacity, offset_y) = match (is_open, opened, closing) {
-		(true, Some(opened), _) => (
-			opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
-			travel_offset(spec.anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
-		),
-		(false, _, Some(closing)) => (1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx), px(0.)),
-		_ => (1., px(0.)),
+	let phase = PopupPhase { open: is_open, opened, closing };
+	let (opacity, offset_y) = if spec.hang {
+		(1., px(0.))
+	} else {
+		match (is_open, opened, closing) {
+			(true, Some(opened), _) => (
+				opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
+				travel_offset(spec.anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
+			),
+			(false, _, Some(closing)) => (
+				1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx),
+				travel_offset(spec.anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
+			),
+			_ => (1., px(0.)),
+		}
 	};
 	let control = PopupControl { state: state.clone(), parent };
-	let surface = body(control.clone(), opacity, window, cx);
+	let surface = body(control.clone(), phase, window, cx);
 	let wrapped = div().relative().top(offset_y).opacity(opacity).child(surface);
 	if !is_open {
 		return popup.content(wrapped).into_any_element();
@@ -291,8 +304,8 @@ where
 	popup.content(content).into_any_element()
 }
 
-/// A pop-up card anchored to `trigger`, reading its fill, corner, padding, width and float shadow
-/// from the look's `card` tokens. Clamps inside the window when the window is narrower than `width`.
+/// A pop-up card anchored to `trigger`, reading its bar-dark `.lh-popup` fill, stepped rim,
+/// padding and width from the look's `card` tokens.
 pub(crate) fn card<T>(
 	id: impl Into<SharedString>,
 	trigger: T,
@@ -307,9 +320,9 @@ where
 	let id = id.into();
 	let reg_id = ElementId::Name(format!("reg:card:{id}").into());
 	host(
-		HostSpec { id, anchor, on_open: None, on_key: None },
+		HostSpec { id, anchor, hang: false, on_open: None, on_key: None },
 		trigger,
-		move |control, _opacity, window, cx| {
+		move |control, _phase, window, cx| {
 			let tokens = &cx.look().tokens;
 			let look = &tokens.card;
 			let max_w = (window.viewport_size().width - px(16.)).max(px(160.));

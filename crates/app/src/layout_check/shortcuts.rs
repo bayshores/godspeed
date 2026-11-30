@@ -110,11 +110,14 @@ fn esc_closes_a_dialog_then_a_menu_then_the_picked_lesson_one_per_press() {
 	}
 }
 
-/// The list's card between two frames of its move: its top, and whether it shows.
-fn card_top(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<f32> {
+/// The list's card bounds between frames of its hanging reveal: `(top, height)`.
+fn card_box(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<(f32, f32)> {
 	cx.update_window(window, |_, window, cx| {
 		window.render_frame(cx);
-		window.try_find(list()).map(|card| f32::from(card.bounds().top()))
+		window.try_find(list()).map(|card| {
+			let b = card.bounds();
+			(f32::from(b.top()), f32::from(b.size.height))
+		})
 	})
 	.unwrap()
 }
@@ -123,15 +126,15 @@ fn card_top(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<f32>
 fn the_list_rises_in_and_leaves() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_shortcuts(window, cx))).unwrap();
-	let first = card_top(&mut cx, window).unwrap();
+	let (first_top, first_h) = card_box(&mut cx, window).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(100));
-	let middle = card_top(&mut cx, window).unwrap();
+	let (mid_top, mid_h) = card_box(&mut cx, window).unwrap();
 	settle(&mut cx, window);
-	let rest = card_top(&mut cx, window).unwrap();
-	assert!(first > middle && middle > rest, "the card did not rise: {first}, {middle}, {rest}");
-	assert!((first - rest - 8.).abs() < 0.5, "the card rose {} pt, not the look's 8", first - rest);
+	let (rest_top, rest_h) = card_box(&mut cx, window).unwrap();
+	assert!((first_top - 48.).abs() < 0.5 && (mid_top - 48.).abs() < 0.5 && (rest_top - 48.).abs() < 0.5, "hanging dialog did not stay pinned under top bar: {first_top}, {mid_top}, {rest_top}");
+	assert!(first_h < mid_h && mid_h < rest_h, "hanging dialog did not reveal top-down: {first_h}, {mid_h}, {rest_h}");
 	click_and_settle(&mut cx, window, ctl("shortcuts", "close"));
-	assert!(card_top(&mut cx, window).is_none(), "the close key did not close the list");
+	assert!(card_box(&mut cx, window).is_none(), "the close key did not close the list");
 }
 
 #[test]

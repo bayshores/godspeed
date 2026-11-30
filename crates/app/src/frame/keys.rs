@@ -164,12 +164,12 @@ impl Frame {
 		}
 		let open = self.about.as_ref()?;
 		let width = dialog::width(px(360.), window, cx);
-		let tokens = &cx.look().tokens;
+		let bar = cx.look().tokens.bar;
 		let body = v_flex()
 			.w_full()
 			.gap(px(8.))
-			.child(Words::new(format!("Version {VERSION}"), Role::Body, tokens.text.one).named("about", "version"))
-			.child(Words::new("A desktop learning workspace.", Role::Ui, tokens.text.two).named("about", "line").wraps())
+			.child(Words::new(format!("Version {VERSION}"), Role::Body, bar.ink).named("about", "version"))
+			.child(Words::new("A desktop learning workspace.", Role::Ui, bar.muted).named("about", "line").wraps())
 			.into_any_element();
 		let card = Card { name: "about", title: "About godspeed".into(), width, body };
 		let frame = cx.entity();

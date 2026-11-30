@@ -4,16 +4,15 @@
 
 use std::rc::Rc;
 
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window, container_query, div};
+use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window};
 
 use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
-use crate::look::compose::{DeadlineHead, Head, Room};
-use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
-use crate::look::{ActiveLook as _, quiet};
+use crate::look::compose::{DeadlineHead, Head};
+use crate::look::quiet::{self, DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
+use crate::motion::travel::PageRenderer;
 use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::graph::GraphModel;
@@ -78,8 +77,9 @@ impl Frame {
 		}
 	}
 
-	/// The page of `place`, composed for its room, from its model as kept or built anew.
-	fn page(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	/// Builds a frozen-model renderer closure for `place`, cached in `self.models` and reusable
+	/// during the 420 ms directional Page Travel window without entity duplication.
+	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		match place {
 			Place::Home => {
@@ -91,21 +91,21 @@ impl Frame {
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone(), extra), || {
 					HomeModel::new(feed, now, entities, last.as_ref(), start_state, overdue, cx)
 				});
-				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
 			}
 			Place::Study => {
 				let (frame_ref, study) = (frame.clone(), self.study.clone());
 				let space = study.read(cx).space.clone();
 				let start_ver = self.lesson_start.version;
 				let model = self.models.study.of((changes.feed, changes.study, now, start_ver, space), || StudyModel::new(feed, now, frame_ref, study, cx));
-				container_query(move |size, window, cx| quiet::study(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::study(&model, room, window, cx))
 			}
 			Place::Ask(chat_id) => {
 				let (frame_ref, ask, last) = (frame.clone(), self.ask_page.clone(), self.last_space.clone());
 				let model = self.models.ask.of((changes.feed, changes.ask, now, chat_id.clone(), last.clone()), || {
 					AskModel::new(feed, frame_ref, ask, last.as_ref(), now, cx)
 				});
-				container_query(move |size, window, cx| quiet::ask(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::ask(&model, room, window, cx))
 			}
 			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
@@ -114,26 +114,24 @@ impl Frame {
 				let dock_key = dock_width.map(|w| w.round() as i32);
 				let frame_ref = frame.clone();
 				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
-				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::lesson(&model, room, window, cx))
 			}
 			Place::Mock { .. } => {
 				let (mock, frame_ref) = (self.mock.clone(), frame.clone());
-				container_query(move |size, window, cx| quiet::mock(&mock, &frame_ref, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::mock(&mock, &frame_ref, room, window, cx))
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
 				let folds = &self.view_state.state().folds;
 				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, folds, cx));
-				// Every state the look keeps for the page belongs to this space, so another space's
-				// page starts afresh.
 				let space = ElementId::Name(format!("space:{id}").into());
-				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
+				Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::NoSpace(SpacePage::Progress) => {
 				let entities = (frame.clone(), self.progress.clone());
 				let folds = &self.view_state.state().folds;
 				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, folds, cx));
-				container_query(move |size, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
+				Rc::new(move |room, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::Space { id, page: SpacePage::Files } => self.files_page(Some(id), frame, cx),
 			Place::NoSpace(SpacePage::Files) => self.files_page(None, frame, cx),
@@ -145,14 +143,14 @@ impl Frame {
 			Place::CheatSheet(deadline_id) => {
 				let sheet = self.cheat_sheet.clone();
 				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
-				container_query(move |size, window, cx| quiet::cheat_sheet(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::cheat_sheet(&model, room, window, cx))
 			}
 			Place::Settings => {
 				let text_size = self.view_state.state().text_size;
 				let size_key = (text_size * 100.0).round() as i32;
 				let (frame_ref, page_ref, update_snapshot) = (frame.clone(), self.settings.clone(), self.update_snapshot());
 				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size, update_snapshot });
-				container_query(move |size, window, cx| quiet::settings(&model, Room::of(size), window, cx)).into_any_element()
+				Rc::new(move |room, window, cx| quiet::settings(&model, room, window, cx))
 			}
 			Place::Plugin { space, plugin } => {
 				let space_name = feed
@@ -169,13 +167,16 @@ impl Frame {
 					space_name,
 					plugin_id: plugin.clone(),
 				});
-				container_query(move |size, _, cx| quiet::plugin_tab(&model, Room::of(size), cx)).into_any_element()
+				Rc::new(move |room, _, cx| quiet::plugin_tab(&model, room, cx))
 			}
-			Place::Gone(_) => not_built::gone(frame),
+			Place::Gone(_) => {
+				let frame_ref = frame.clone();
+				Rc::new(move |_, _, _| not_built::gone(&frame_ref))
+			}
 		}
 	}
 
-	fn files_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	fn files_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		let color_index = id.and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id)).map_or(0, |s| s.color_index);
 		let teacher = feed.data().teacher_name();
@@ -193,20 +194,20 @@ impl Frame {
 		});
 		if let Some(id) = id {
 			let ns = ElementId::Name(format!("space-files:{id}").into());
-			container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::files(&model, Room::of(size), window, cx))).into_any_element()
+			Rc::new(move |room, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::files(&model, room, window, cx)))
 		} else {
-			container_query(move |size, window, cx| quiet::files(&model, Room::of(size), window, cx)).into_any_element()
+			Rc::new(move |room, window, cx| quiet::files(&model, room, window, cx))
 		}
 	}
 
-	fn graph_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	fn graph_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
 		let model = self.models.graph.of((changes.feed, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
-		container_query(move |size, window, cx| quiet::graph(&model, Room::of(size), window, cx)).into_any_element()
+		Rc::new(move |room, window, cx| quiet::graph(&model, room, window, cx))
 	}
 
-	fn deadlines_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	fn deadlines_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		let teacher = feed.data().teacher_name();
 		let space_info = id.and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id));
@@ -224,13 +225,13 @@ impl Frame {
 		});
 		if let Some(id) = id {
 			let ns = ElementId::Name(format!("space-deadlines:{id}").into());
-			container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadlines(&model, Room::of(size), window, cx))).into_any_element()
+			Rc::new(move |room, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadlines(&model, room, window, cx)))
 		} else {
-			container_query(move |size, window, cx| quiet::deadlines(&model, Room::of(size), window, cx)).into_any_element()
+			Rc::new(move |room, window, cx| quiet::deadlines(&model, room, window, cx))
 		}
 	}
 
-	fn deadline_detail_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> AnyElement {
+	fn deadline_detail_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		let teacher = feed.data().teacher_name();
 		let color_index = self
@@ -248,15 +249,17 @@ impl Frame {
 			now_ms: now,
 		});
 		let ns = ElementId::Name(format!("deadline-detail:{id}").into());
-		container_query(move |size, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadline_detail(&model, Room::of(size), window, cx))).into_any_element()
+		Rc::new(move |room, window, cx| window.with_element_namespace(ns.clone(), |window| quiet::deadline_detail(&model, room, window, cx)))
 	}
 
-	/// The page area: the page left fading out, then the new one fading in as it rises. With it,
-	/// the place whose page it draws now.
+	/// The page area: renders the current page live and, during the 420 ms directional Page Travel
+	/// window, slides the frozen outgoing snapshot simultaneously alongside it.
 	pub(super) fn page_area(&mut self, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> (AnyElement, Place) {
-		let drawn = self.place.drawn(cx.look().moves.page, window, cx);
-		let area = div().size_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(self.page(&drawn.content, frame, cx)).into_any_element();
-		(area, drawn.content)
+		let shown = self.place.shown().clone();
+		let incoming = self.page_renderer(&shown, frame, cx);
+		self.place.remember(shown.clone(), incoming.clone());
+		let area = self.place.draw(incoming, window, cx);
+		(area, shown)
 	}
 }
 

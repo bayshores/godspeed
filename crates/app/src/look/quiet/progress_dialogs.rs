@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use super::progress::PAGE;
 use crate::kit::dialog::{self, Card};
 use crate::kit::files_tab::model::file_browser_name;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -56,6 +56,7 @@ struct MoveView<'a> {
 fn draw_move_dialog(model: &ProgressModel, view: MoveView<'_>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MoveView { open, title, from, target, busy, error } = view;
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let mut options: Vec<(Option<SharedString>, SharedString, Option<usize>)> = model
 		.open_spaces
 		.iter()
@@ -72,24 +73,23 @@ fn draw_move_dialog(model: &ProgressModel, view: MoveView<'_>, on_close: impl Fn
 			.size(px(16.))
 			.flex_none()
 			.rounded_full()
-			.bg(if picked { tokens.text.one } else { tokens.surface.track })
+			.bg(if picked { bar.ink } else { bar.border })
 			.flex()
 			.items_center()
 			.justify_center()
-			.when(picked, |el| el.child(div().size(px(6.)).rounded_full().bg(tokens.text.on_main)));
-		let note = is_current.then(|| Words::new("current", Role::Ui, tokens.text.three).named(PAGE, &format!("move-cur-{at}")));
-		let mut row = Key::new(ctl(PAGE, &format!("move-opt-{at}")), KeyKind::Flat)
+			.when(picked, |el| el.child(div().size(px(6.)).rounded_full().bg(bar.fill)));
+		let note = is_current.then(|| Words::new("current", Role::Ui, bar.muted).named(PAGE, &format!("move-cur-{at}")));
+		let mut row = Key::new(ctl(PAGE, &format!("move-opt-{at}")), KeyKind::Bar)
 			.w_full()
 			.h(px(36.))
 			.px(px(8.))
 			.gap(px(10.))
+			.disabled(busy)
 			.child(radio)
 			.children(color.map(|c| square(c, cx)))
-			.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, tokens.text.one).named(PAGE, &format!("move-opt-{at}")).cut()))
+			.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, bar.ink).named(PAGE, &format!("move-opt-{at}")).cut()))
 			.children(note);
-		if busy {
-			row = row.opacity(0.5);
-		} else {
+		if !busy {
 			row = row.on_click(move |_, _, cx| p.update(cx, |page, cx| page.set_move_target(chosen.clone(), cx)));
 		}
 		row
@@ -98,29 +98,25 @@ fn draw_move_dialog(model: &ProgressModel, view: MoveView<'_>, on_close: impl Fn
 	let cancel_p = model.page.clone();
 	let confirm_p = model.page.clone();
 	let same = target == from;
-	let mut cancel = keys::quiet(PAGE, "move-cancel", dialog::CANCEL, cx);
-	let mut confirm = keys::main(PAGE, "move-confirm", "Move", cx);
-	if busy {
-		cancel = cancel.opacity(0.5);
-	} else {
+	let mut cancel = dialog::quiet_key(PAGE, "move-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut confirm = dialog::main_key(PAGE, "move-confirm", "Move", cx).disabled(busy || same);
+	if !busy {
 		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
 	}
-	if busy || same {
-		confirm = confirm.opacity(0.5);
-	} else {
+	if !(busy || same) {
 		confirm = confirm.on_click(move |_, window, cx| confirm_p.update(cx, |p, cx| p.confirm_dialog(window, cx)));
 	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "move-error").wraps());
+	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "move-error").wraps());
 	let body = v_flex()
 		.w_full()
 		.gap(px(12.))
-		.child(Words::new(title, Role::Body, tokens.text.one).named(PAGE, "move-title").cut())
+		.child(Words::new(title, Role::Body, bar.ink).named(PAGE, "move-title").cut())
 		.child(v_flex().w_full().gap(px(2.)).children(rows))
 		.child(
 			Words::new(
 				"Its facts leave the current space's graph (facts another lesson or file also taught stay) and are rebuilt in the new space's graph. Rebuilding is done by your agent.",
 				Role::Ui,
-				tokens.text.two,
+				bar.muted,
 			)
 			.named(PAGE, "move-note")
 			.wraps(),
@@ -143,47 +139,44 @@ struct DeleteView<'a> {
 fn draw_delete_dialog(page: &Entity<ProgressPage>, view: DeleteView<'_>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let DeleteView { open, title, remove_traces, busy, error } = view;
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let toggle_p = page.clone();
 	let box_mark = div()
 		.size(px(18.))
 		.flex_none()
-		.rounded(px(4.))
-		.bg(if remove_traces { tokens.text.one } else { tokens.surface.track })
+		.rounded(px(2.))
+		.bg(if remove_traces { bar.ink } else { bar.border })
 		.flex()
 		.items_center()
 		.justify_center()
-		.when(remove_traces, |el| el.child(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_main)));
-	let mut traces_row = Key::new(ctl(PAGE, "delete-traces"), KeyKind::Flat)
+		.when(remove_traces, |el| el.child(Icon::new(IconName::Check).size(px(12.)).text_color(bar.fill)));
+	let mut traces_row = Key::new(ctl(PAGE, "delete-traces"), KeyKind::Bar)
 		.w_full()
 		.py(px(6.))
 		.px(px(6.))
 		.gap(px(10.))
+		.disabled(busy)
 		.child(box_mark)
-		.child(div().flex_1().min_w_0().child(Words::new("Also remove what it added to the graph", Role::Body, tokens.text.one).named(PAGE, "delete-traces").wraps()));
-	if busy {
-		traces_row = traces_row.opacity(0.5);
-	} else {
+		.child(div().flex_1().min_w_0().child(Words::new("Also remove what it added to the graph", Role::Body, bar.ink).named(PAGE, "delete-traces").wraps()));
+	if !busy {
 		traces_row = traces_row.on_click(move |_, _, cx| toggle_p.update(cx, ProgressPage::toggle_delete_traces));
 	}
 
 	let cancel_p = page.clone();
 	let confirm_p = page.clone();
-	let mut cancel = keys::quiet(PAGE, "delete-cancel", dialog::CANCEL, cx);
-	let mut confirm = keys::danger(PAGE, "delete-confirm", "Delete lesson", cx);
-	if busy {
-		cancel = cancel.opacity(0.5);
-		confirm = confirm.opacity(0.5);
-	} else {
+	let mut cancel = dialog::quiet_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", "Delete lesson", cx).pending(busy);
+	if !busy {
 		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
 		confirm = confirm.on_click(move |_, window, cx| confirm_p.update(cx, |p, cx| p.confirm_dialog(window, cx)));
 	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "delete-error").wraps());
+	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "delete-error").wraps());
 	let body = v_flex()
 		.w_full()
 		.gap(px(12.))
-		.child(Words::new(title, Role::Body, tokens.text.one).named(PAGE, "delete-name").cut())
+		.child(Words::new(title, Role::Body, bar.ink).named(PAGE, "delete-name").cut())
 		.child(traces_row)
-		.child(Words::new("This cannot be undone.", Role::Body, tokens.text.two).named(PAGE, "delete-permanent"))
+		.child(Words::new("This cannot be undone.", Role::Body, bar.muted).named(PAGE, "delete-permanent"))
 		.children(err)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
 		.into_any_element();
@@ -203,16 +196,22 @@ struct NoteView<'a> {
 fn draw_note_dialog(page: &Entity<ProgressPage>, view: NoteView<'_>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let NoteView { open, name, body, loading, error, scroll } = view;
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let inner: AnyElement = if loading {
-		Words::new("Reading note...", Role::Body, tokens.text.two).named(PAGE, "note-loading").into_any_element()
+		Words::new("Reading note...", Role::Body, bar.muted).named(PAGE, "note-loading").into_any_element()
 	} else if let Some(msg) = error {
-		Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "note-error").wraps().into_any_element()
+		Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "note-error").wraps().into_any_element()
 	} else if let Some(text) = body {
-		div().w_full().child(text).into_any_element()
+		// On Paper light, TeacherText draws in dark body ink; set it on a paper sheet inside the dark dialog.
+		div()
+			.w_full()
+			.when(tokens.is_light, |el| el.p(px(12.)).bg(tokens.surface.sheet))
+			.child(text)
+			.into_any_element()
 	} else {
-		Words::new("Empty note.", Role::Body, tokens.text.two).named(PAGE, "note-empty").into_any_element()
+		Words::new("Empty note.", Role::Body, bar.muted).named(PAGE, "note-empty").into_any_element()
 	};
-	let max_h = (window.viewport_size().height - px(240.)).max(px(220.));
+	let max_h = (window.viewport_size().height - px(260.)).max(px(200.));
 	let scrollable = div()
 		.id(reg("scroll:progress:note-preview"))
 		.w_full()
@@ -232,10 +231,10 @@ fn draw_note_dialog(page: &Entity<ProgressPage>, view: NoteView<'_>, on_close: i
 		.child(
 			h_flex()
 				.gap(px(6.))
-				.child(keys::quiet(PAGE, "note-reveal", format!("Show in {}", file_browser_name()), cx).on_click(move |_, _, cx| reveal_p.update(cx, |p, cx| p.launch_note_path(true, cx))))
-				.child(keys::quiet(PAGE, "note-open-ext", "Open", cx).on_click(move |_, _, cx| open_p.update(cx, |p, cx| p.launch_note_path(false, cx)))),
+				.child(dialog::quiet_key(PAGE, "note-reveal", format!("Show in {}", file_browser_name()), cx).on_click(move |_, _, cx| reveal_p.update(cx, |p, cx| p.launch_note_path(true, cx))))
+				.child(dialog::quiet_key(PAGE, "note-open-ext", "Open", cx).on_click(move |_, _, cx| open_p.update(cx, |p, cx| p.launch_note_path(false, cx)))),
 		)
-		.child(keys::plain(PAGE, "note-done", "Done", cx).on_click(move |_, window, cx| done_p.update(cx, |p, cx| p.close_dialog(window, cx))));
+		.child(dialog::plain_key(PAGE, "note-done", "Done", cx).on_click(move |_, window, cx| done_p.update(cx, |p, cx| p.close_dialog(window, cx))));
 	let content = v_flex().w_full().gap(px(16.)).child(scrollable).child(foot).into_any_element();
 	let card = Card { name: "note-preview", title: name, width: dialog::width(px(620.), window, cx), body: content };
 	dialog::draw(open, card, on_close, window, cx)

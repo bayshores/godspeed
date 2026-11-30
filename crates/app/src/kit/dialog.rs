@@ -1,49 +1,64 @@
-//! The dialog shell: a card centred on the dimmed page, under its title and close key. Open, it
-//! holds the keys: Tab goes round its own controls, Esc, the close key or a press on the dim closes
-//! it, and the keys go back where they were. The card comes in with the look's dialog move,
-//! rising as the dim fades in, and leaves with its leave; under reduced motion both are a fade.
-//! GPUI Base's unstyled dialog gives the trap, Esc and the press on the dim; the look and the
-//! moves are drawn here.
+//! The dialog shell (`.lh-sheet-wrap` + `.lh-hang` + `.lh-popup`): hangs flush down from the
+//! middle of the top bar on every screen with a top bar (leaving the top bar undimmed, dimming
+//! only below `--lh-bar-h` at flat 0.4 opacity), with left/right 8×8 px stepped concave nooks,
+//! 220 ms top-down clip reveal (110 ms exit), staggered title & body, and an `× Close` quiet key.
+//! Falls back to a centered 4-corner stepped dialog on Onboarding where no top bar is shown.
+//! Stays bar-dark (`tokens.bar.*`) on every theme including Paper light.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::Dialog;
+use gpui_kit::base::{Dialog, ElementExt as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FocusHandle, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
-use super::pixel::{self, SHEET_STEP};
-use super::pixel_icon::PixelGlyph;
+use super::keys::{Key, KeyKind};
+use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
-use super::{keys, reg};
+use super::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
-/// Where GPUI Base draws an open dialog among the things drawn over the page, so a leaving one
-/// stays there.
 const LAYER: usize = 10;
+
+/// Tracks whether the active screen renders the app's top bar (false on Onboarding and standalone
+/// windows without a frame, where dialogs fall back to centered placement).
+#[derive(Default)]
+struct HasTopBar(bool);
+
+impl Global for HasTopBar {}
+
+/// Sets whether dialogs should hang flush below the top bar (`true` in normal shell, `false` on Onboarding).
+pub(crate) fn set_has_top_bar(has_bar: bool, cx: &mut App) {
+	if cx.try_global::<HasTopBar>().is_none_or(|state| state.0 != has_bar) {
+		cx.set_global(HasTopBar(has_bar));
+	}
+}
+
+fn has_top_bar(cx: &App) -> bool {
+	cx.try_global::<HasTopBar>().is_some_and(|state| state.0)
+}
 
 /// An open dialog, from the moment it opened to the end of its leave.
 #[derive(Clone)]
 pub(crate) struct Open {
 	keys: FocusHandle,
-	/// Where the keys were when it opened.
 	back_to: FocusHandle,
 	opened: Moment,
 	closing: Option<Moment>,
 }
 
 impl Open {
-	/// Opens taking the keys, which go back to `back_to` as it closes.
 	pub(crate) fn new(back_to: FocusHandle, window: &mut Window, cx: &mut App) -> Open {
 		let keys = cx.focus_handle();
 		window.focus(&keys, cx);
 		Open { keys, back_to, opened: Moment::now(cx), closing: None }
 	}
 
-	/// Starts its leave and gives the keys back; a second close does nothing more.
 	pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) {
 		if self.closing.is_none() {
 			self.closing = Some(Moment::now(cx));
@@ -55,20 +70,15 @@ impl Open {
 		self.closing.is_some()
 	}
 
-	/// Whether its leave has ended, so nothing of it is drawn.
 	pub(crate) fn gone(&self, window: &mut Window, cx: &App) -> bool {
 		self.closing.is_some_and(|closing| closing.at(cx.look().moves.dialog.leave, Duration::ZERO, Travel::Tone, window, cx) >= 1.)
 	}
 }
 
-/// How wide a card that is `most` wide at most is in this window: the window's width less its
-/// margins, where that is less.
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
 	most.min(window.viewport_size().width - cx.look().tokens.dialog.margin * 2.)
 }
 
-/// What a dialog shows: its name in test ids, its title, how wide its card is (`width`), and what
-/// is under the title.
 pub(crate) struct Card {
 	pub(crate) name: &'static str,
 	pub(crate) title: SharedString,
@@ -76,23 +86,67 @@ pub(crate) struct Card {
 	pub(crate) body: AnyElement,
 }
 
-/// `card` over the dimmed page while `open` is drawn. `close` runs on Esc, on the close key and on
-/// a press on the dim. Leaving, it takes no keys and no presses, so the page under it is the
-/// learner's again at once.
+/// Bar-dark quiet key for use inside dialogs and pop-up cards (high contrast on Graphite & Paper).
+pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(px(12.))
+		.child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
+}
+
+/// Bar-dark plain plate key for use inside dialogs and pop-up cards.
+pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(px(16.))
+		.fill(tokens.bar.hover)
+		.border_1()
+		.border_color(tokens.bar.edge)
+		.child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
+}
+
+/// Bar-dark primary action key for use inside dialogs and pop-up cards (`bar.ink` fill / `bar.fill` text).
+pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(px(18.))
+		.fill(tokens.bar.ink)
+		.child(Words::new(words, Role::Key, tokens.bar.fill).named(page, thing))
+}
+
+/// Bar-dark destructive confirmation key for use inside dialogs and pop-up cards.
+pub(crate) fn danger_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Bar)
+		.h(tokens.size.key)
+		.px(px(18.))
+		.fill(tokens.bar.wrong)
+		.child(Words::new(words, Role::Key, tokens.bar.fill).named(page, thing))
+}
+
+/// Bar-dark icon key for use inside dialogs and pop-up cards.
+pub(crate) fn icon_key(page: &str, thing: &str, glyph: PixelGlyph, tip: &'static str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Bar)
+		.size(tokens.size.bar_key)
+		.justify_center()
+		.tip(tip)
+		.child(PixelIcon::new(glyph).color(tokens.bar.muted))
+}
+
 pub(crate) fn draw(open: &Open, card: Card, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	draw_with(open, card, true, close, window, cx)
 }
 
-/// Exact words shared with today's app for the "Ask first" dialogs on a space.
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const CLOSE_SPACE_ACTION: &str = "Close space";
 pub(crate) const DELETE_SPACE_ACTION: &str = "Delete space";
 pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
 pub(crate) const CLOSE_SPACE_BODY: &str = "Closing hides the space from your sidebar without deleting anything. You can reopen it later from Add a space.";
 
-/// What an "Ask first" confirmation dialog shows on the dialog shell: a title, one sentence, a quiet
-/// Cancel and the action's key (red for a delete), with an optional error line and single-send busy
-/// state while the save is out.
 pub(crate) struct AskFirst {
 	pub(crate) name: &'static str,
 	pub(crate) title: SharedString,
@@ -103,8 +157,6 @@ pub(crate) struct AskFirst {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Draws an "Ask first" confirmation dialog on the dialog shell at the look's standard dialog width.
-/// While `ask.busy` is true, Cancel, Esc, the dim and a second press on the action key send nothing.
 pub(crate) fn ask_first(
 	open: &Open,
 	ask: AskFirst,
@@ -117,20 +169,20 @@ pub(crate) fn ask_first(
 	let card_width = width(tokens.dialog.width, window, cx);
 	let cancel = Rc::new(cancel);
 	let on_cancel = cancel.clone();
-	let mut cancel_key = keys::quiet(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
+	let mut cancel_key = quiet_key(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
 	if !ask.busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
-	let mut action_key = if ask.danger { keys::danger(ask.name, "confirm", ask.action, cx) } else { keys::main(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
+	let mut action_key = if ask.danger { danger_key(ask.name, "confirm", ask.action, cx) } else { main_key(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
 	if !ask.busy {
 		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
-	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(ask.name, "error").wraps());
+	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.bar.wrong).named(ask.name, "error").wraps());
 	let foot = h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(action_key);
 	let body = v_flex()
 		.w_full()
 		.gap(px(12.))
-		.child(Words::new(ask.body, Role::Body, tokens.text.two).named(ask.name, "body").wraps())
+		.child(Words::new(ask.body, Role::Body, tokens.bar.muted).named(ask.name, "body").wraps())
 		.children(error)
 		.child(foot)
 		.into_any_element();
@@ -138,62 +190,143 @@ pub(crate) fn ask_first(
 	draw_with(open, card, !ask.busy, move |window, cx| cancel(window, cx), window, cx)
 }
 
-fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+fn stagger_child(open: &Open, index: usize, window: &mut Window, cx: &App) -> (f32, Pixels) {
+	let moves = &cx.look().moves;
+	if let Some(closing) = open.closing {
+		let left = closing.at(moves.dialog.leave, Duration::ZERO, Travel::Tone, window, cx);
+		return (1. - left, px(0.));
+	}
+	let delay = Duration::from_millis(50 + 28 * (index as u64));
+	let op = open.opened.at(moves.pop.enter, delay, Travel::Tone, window, cx);
+	let slide = open.opened.at(moves.pop.enter, delay, Travel::Place, window, cx);
+	(op, px(-8. * (1. - slide)))
+}
+
+fn wrap_dialog_popup(
+	name: &'static str,
+	card_box: AnyElement,
+	(hang, card_width, look_fill): (bool, Pixels, gpui_kit::Hsla),
+	(reveal, nook_share, measured): (f32, f32, Option<Pixels>),
+) -> AnyElement {
+	if !hang {
+		return div().occlude().child(card_box).into_any_element();
+	}
+	let clipped = if reveal < 0.999 {
+		let h = measured.unwrap_or(px(280.)) * reveal;
+		div().id(reg(&format!("dialog:{name}"))).w(card_width).h(h).overflow_hidden().child(card_box).test_support()
+	} else {
+		div().id(reg(&format!("dialog:{name}"))).w(card_width).child(card_box).test_support()
+	};
+	let nook_h = px(NOOK_SIZE * nook_share);
+	let left_nook = (nook_share > 0.01).then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopRight, look_fill)));
+	let right_nook = (nook_share > 0.01).then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopLeft, look_fill)));
+	div().relative().occlude().children(left_nook).children(right_nook).child(clipped).into_any_element()
+}
+
+fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f32, f32) {
 	let moves = cx.look().moves.dialog;
+	let nook_mv = cx.look().moves.hover.enter;
 	let at = |moment: Moment, mv, travel, window: &mut Window| moment.at(mv, Duration::ZERO, travel, window, cx);
-	// How much of the card shows and how far it has risen, and how dark the dim is, each 0 to 1.
-	let (shown, risen, dimmed) = match open.closing {
+	match open.closing {
 		Some(closing) => {
-			let left = 1. - at(closing, moves.leave, Travel::Tone, window);
-			(left, 1. - at(closing, moves.leave, Travel::Place, window), left)
+			let left_tone = 1. - at(closing, moves.leave, Travel::Tone, window);
+			let left_place = 1. - at(closing, moves.leave, Travel::Place, window);
+			(left_tone, left_place, left_tone, left_tone)
 		}
-		None => (at(open.opened, moves.enter, Travel::Tone, window), at(open.opened, moves.enter, Travel::Place, window), at(open.opened, moves.dim, Travel::Tone, window)),
+		None => (
+			at(open.opened, moves.enter, Travel::Tone, window),
+			at(open.opened, moves.enter, Travel::Place, window),
+			at(open.opened, moves.dim, Travel::Tone, window),
+			at(open.opened, nook_mv, Travel::Place, window),
+		),
+	}
+}
+
+fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+	let rise = cx.look().moves.dialog.rise;
+	let (shown, reveal, dimmed, nook_share) = dialog_motion(open, window, cx);
+	let hang = has_top_bar(cx);
+	let room = window.viewport_size();
+	let (bar_h, look_fill, look_rim, look_padding, look_margin, bar_ink, bar_muted, dim_base, small_key) = {
+		let tokens = &cx.look().tokens;
+		let bh = if !hang { px(0.) } else if room.width < px(1100.) { tokens.size.bar_h_narrow } else { tokens.size.bar_h };
+		(bh, tokens.dialog.fill, tokens.dialog.rim, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink, tokens.bar.muted, tokens.surface.dim, tokens.size.small_key)
 	};
 	let close = Rc::new(close);
-	let tokens = &cx.look().tokens;
-	let look = &tokens.dialog;
-	let room = window.viewport_size();
 	let on_key = close.clone();
-	let mut close_key = keys::icon(card.name, "close", PixelGlyph::Close, "Close", cx).disabled(!closable);
+	let mut close_key = Key::new(ctl(card.name, "close"), KeyKind::Bar)
+		.h(small_key)
+		.px(px(10.))
+		.gap(px(6.))
+		.disabled(!closable)
+		.child(PixelIcon::new(PixelGlyph::Close).color(bar_muted))
+		.child(Words::new("Close", Role::Key, bar_ink));
 	if closable {
 		close_key = close_key.on_click(move |_, window, cx| on_key(window, cx));
 	}
+	let (title_op, title_dy) = stagger_child(open, 0, window, cx);
+	let (body_op, body_dy) = stagger_child(open, 1, window, cx);
 	let label = card.title.clone();
-	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, tokens.text.one).named(card.name, "title"))).child(close_key);
-	let rim = (look.rim != look.fill).then_some(look.rim);
-	let body = v_flex()
-		.id(reg(&format!("dialog:{}", card.name)))
+	let title = h_flex()
 		.relative()
-		.top(moves.rise * (1. - risen))
+		.top(title_dy)
+		.opacity(title_op)
+		.w_full()
+		.items_start()
+		.gap(px(8.))
+		.child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, bar_ink).named(card.name, "title")))
+		.child(close_key);
+	let inner_body = div().relative().top(body_dy).opacity(body_op).w_full().child(card.body);
+	let corners = if hang { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
+	let rim = (!hang && look_rim != look_fill).then_some(look_rim);
+	let max_h = if hang { (room.height - bar_h - look_margin).max(px(160.)) } else { (room.height - look_margin * 2.).max(px(160.)) };
+	let full_h = window.use_keyed_state(ElementId::Name(format!("dialog-h:{}", card.name).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
+	let measured = full_h.get();
+	let card_box = v_flex()
+		.relative()
 		.w(card.width)
-		.max_h(room.height - look.margin * 2.)
-		.p(look.padding)
+		.max_h(max_h)
+		.p(look_padding)
 		.gap(px(16.))
-		.opacity(shown)
-		.child(pixel::stepped_popup_backdrop(look.fill, rim, [SHEET_STEP; 4]))
+		.when(!hang, |el| el.top(rise * (1. - reveal)).opacity(shown))
+		.child(pixel::stepped_popup_backdrop(look_fill, rim, corners))
 		.child(title)
-		.child(card.body)
-		.test_support();
-	let dim = div().size_full().bg(tokens.surface.dim.opacity(dimmed));
+		.child(inner_body)
+		.on_prepaint(move |bounds, _, _| full_h.set(Some(bounds.size.height)));
+	let card_el = if hang {
+		card_box.into_any_element()
+	} else {
+		card_box.id(reg(&format!("dialog:{}", card.name))).test_support().into_any_element()
+	};
+	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width, look_fill), (reveal, nook_share, measured));
+	let dim_surface = div().absolute().top(bar_h).left_0().right_0().bottom_0().bg(dim_base.opacity(dimmed));
 	if open.closing() {
-		let host = div().w(room.width).h(room.height).flex().items_center().justify_center().child(div().absolute().inset_0().child(dim)).child(body);
+		let host = div()
+			.w(room.width)
+			.h(room.height)
+			.flex()
+			.justify_center()
+			.when(hang, |el| el.items_start().pt(bar_h))
+			.when(!hang, |el| el.items_center())
+			.child(div().absolute().inset_0().child(dim_surface))
+			.child(popup_el);
 		return deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element();
 	}
-	// The dim holds the page's pointer too: nothing under it lights up or takes the press.
 	let on_dim = close.clone();
-	let dim = dim.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+	let dim = div().size_full().relative().child(dim_surface.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
 		cx.stop_propagation();
 		if closable {
 			on_dim(window, cx);
 		}
-	});
+	}));
 	Dialog::new(cx)
 		.focus_handle(open.keys.clone())
 		.accessibility_label(label)
 		.close_on_escape(closable)
 		.on_ok(|_, _, _| false)
+		.when(hang, |d| d.items_start().justify_center().pt(bar_h))
 		.backdrop(dim)
-		.popup(body.occlude())
+		.popup(popup_el)
 		.on_open_change(move |opened, _, window, cx| {
 			if !opened && closable {
 				close(window, cx);

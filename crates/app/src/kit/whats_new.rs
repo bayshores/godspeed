@@ -9,7 +9,6 @@ use gs_json::Json;
 
 use crate::kit::deadlines::model::month_day;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -107,7 +106,7 @@ pub(crate) fn whats_new_overlay(
 		.gap(px(18.))
 		.children(sections)
 		.test_support();
-	let got_it = keys::main(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
+	let got_it = dialog::main_key(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
 	let foot = h_flex().w_full().justify_end().pt(px(8.)).child(got_it);
 	let body = v_flex().w_full().gap(px(14.)).child(body_scroll).child(foot).into_any_element();
 	let open = slot.as_mut()?.open.take()?;
@@ -126,6 +125,7 @@ pub(crate) fn whats_new_overlay(
 
 fn entry_section(entry: &ChangelogEntryRecord, idx: usize, single: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let head = if single {
 		format_changelog_date(&entry.date)
 	} else {
@@ -140,15 +140,15 @@ fn entry_section(entry: &ChangelogEntryRecord, idx: usize, single: bool, cx: &Ap
 				.w_full()
 				.items_start()
 				.gap(px(10.))
-				.child(div().mt(px(8.)).size(px(5.)).flex_none().rounded(tokens.radius.square).bg(tokens.text.one))
-				.child(div().flex_1().min_w_0().child(Words::new(change.clone(), Role::Body, tokens.text.one).named(DIALOG_NAME, &format!("chg-{idx}-{i}")).wraps()))
+				.child(div().mt(px(8.)).size(px(5.)).flex_none().rounded(tokens.radius.square).bg(bar.ink))
+				.child(div().flex_1().min_w_0().child(Words::new(change.clone(), Role::Body, bar.ink).named(DIALOG_NAME, &format!("chg-{idx}-{i}")).wraps()))
 				.into_any_element()
 		})
 		.collect();
 	v_flex()
 		.w_full()
 		.gap(px(10.))
-		.child(Words::new(head, Role::Count, tokens.text.two).named(DIALOG_NAME, &format!("date-{idx}")))
+		.child(Words::new(head, Role::Count, bar.muted).named(DIALOG_NAME, &format!("date-{idx}")))
 		.children(items)
 		.into_any_element()
 }

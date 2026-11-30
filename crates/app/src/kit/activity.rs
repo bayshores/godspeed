@@ -4,15 +4,15 @@
 
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::activity_sections::{bar_main_key, bar_plain_key, costs_section, jobs_section, recent_section, section_head};
 use super::keys::{Key, KeyKind};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::derive::activity::{AskedRow, AskedState, TimelineRow};
@@ -45,7 +45,7 @@ pub(crate) fn content(
 			.size(tokens.size.small_key)
 			.justify_center()
 			.tip("Close")
-			.child(Icon::new(IconName::Close).size(px(15.)).text_color(bar.muted))
+			.child(PixelIcon::new(PixelGlyph::Close).color(bar.muted))
 	};
 	let follow_frame = frame.clone();
 	let mut follow = Key::new(ctl("activity", "follow"), KeyKind::Bar)
@@ -67,7 +67,7 @@ pub(crate) fn content(
 		.pr(px(8.))
 		.gap(px(8.))
 		.bg(bar.fill)
-		.border_b_1()
+		.border_b_2()
 		.border_color(bar.border)
 		.child(div().size(px(8.)).flex_none().bg(bar.ink))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(head_words, Role::Ui, bar.ink).named("activity", "teacher").cut()))
@@ -223,7 +223,7 @@ fn timeline_step_row(frame: &Entity<Frame>, step: &TimelineRow, at: usize, activ
 	let mark = if active {
 		Spinner::new().color(bar.muted).with_size(px(12.)).into_any_element()
 	} else {
-		Icon::new(IconName::Check).size(px(12.)).text_color(bar.muted).into_any_element()
+		PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.muted).into_any_element()
 	};
 	let thing = format!("step-{at}");
 	match step {
@@ -269,7 +269,7 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 			.into_any_element(),
 		ActivityRow::Working(sentence) => Words::new(sentence.clone(), Role::Ui, bar.ink).named("activity", &thing).wraps().into_any_element(),
 		ActivityRow::Step(step) => {
-			let mark = if working { Spinner::new().color(bar.muted).with_size(px(12.)).into_any_element() } else { Icon::new(IconName::Check).size(px(12.)).text_color(bar.muted).into_any_element() };
+			let mark = if working { Spinner::new().color(bar.muted).with_size(px(12.)).into_any_element() } else { PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.muted).into_any_element() };
 			h_flex().gap(px(8.)).child(div().size(px(12.)).flex_none().child(mark)).child(Words::new(step.clone(), Role::Ui, bar.muted).named("activity", &thing).wraps()).into_any_element()
 		}
 		ActivityRow::Replied => h_flex()

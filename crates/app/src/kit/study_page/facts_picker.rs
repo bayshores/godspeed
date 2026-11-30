@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 
 use crate::kit::dialog::{self, Card};
 use crate::kit::field::field;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -38,11 +38,12 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 		.collect();
 
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let list_body: AnyElement = if filtered.is_empty() {
 		div()
 			.w_full()
 			.py(px(24.))
-			.child(Words::new("No facts match.", Role::Body, tokens.text.two).named("study", "facts-empty"))
+			.child(Words::new("No facts match.", Role::Body, bar.muted).named("study", "facts-empty"))
 			.into_any_element()
 	} else {
 		let rows = filtered.iter().enumerate().map(|(at, fact)| {
@@ -67,17 +68,17 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 	};
 	let clear_btn = (!picked_ids.is_empty()).then(|| {
 		let clear_page = page.clone();
-		keys::quiet("study", "picker-clear", "Clear", cx).on_click(move |_, _, cx| clear_page.update(cx, StudyPage::clear_picks))
+		dialog::quiet_key("study", "picker-clear", "Clear", cx).on_click(move |_, _, cx| clear_page.update(cx, StudyPage::clear_picks))
 	});
 	let done_page = page.clone();
-	let done_btn = keys::main("study", "picker-done", "Done", cx).on_click(move |_, window, cx| done_page.update(cx, |p, cx| p.close_picker(window, cx)));
+	let done_btn = dialog::main_key("study", "picker-done", "Done", cx).on_click(move |_, window, cx| done_page.update(cx, |p, cx| p.close_picker(window, cx)));
 
 	let count_role = if picked_ids.is_empty() { Role::Ui } else { Role::Count };
 	let foot = h_flex()
 		.w_full()
 		.items_center()
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(count_words, count_role, tokens.text.two).named("study", "picker-count").cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(count_words, count_role, bar.muted).named("study", "picker-count").cut()))
 		.children(clear_btn)
 		.child(done_btn);
 
@@ -90,10 +91,11 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 
 fn fact_row(page: &gpui_kit::Entity<StudyPage>, fact: &FactPick, at: usize, checked: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let (fill, mark) = if checked {
-		(tokens.surface.tint, Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_main)))
+		(bar.ink, Some(Icon::new(IconName::Check).size(px(12.)).text_color(bar.fill)))
 	} else {
-		(tokens.surface.track, None)
+		(bar.border, None)
 	};
 	let checkbox = div()
 		.size(px(18.))
@@ -105,16 +107,16 @@ fn fact_row(page: &gpui_kit::Entity<StudyPage>, fact: &FactPick, at: usize, chec
 		.rounded(tokens.radius.mark_key)
 		.bg(fill)
 		.children(mark);
-	let stmt = (!fact.statement.is_empty()).then(|| Words::new(fact.statement.clone(), Role::Ui, tokens.text.two).named("study", &format!("fact-stmt-{at}")).wraps());
+	let stmt = (!fact.statement.is_empty()).then(|| Words::new(fact.statement.clone(), Role::Ui, bar.muted).named("study", &format!("fact-stmt-{at}")).wraps());
 	let words = v_flex()
 		.flex_1()
 		.min_w_0()
 		.gap(px(2.))
-		.child(Words::new(fact.name.clone(), Role::Section, tokens.text.one).named("study", &format!("fact-name-{at}")).wraps())
+		.child(Words::new(fact.name.clone(), Role::Section, bar.ink).named("study", &format!("fact-name-{at}")).wraps())
 		.children(stmt);
 	let (p, chosen) = (page.clone(), fact.clone());
-	Key::new(ctl("study", &format!("fact-{at}")), KeyKind::Flat)
-		.fill(if checked { tokens.surface.selected } else { tokens.surface.hover })
+	Key::new(ctl("study", &format!("fact-{at}")), KeyKind::Bar)
+		.fill(if checked { bar.hover } else { bar.card })
 		.w_full()
 		.px(px(12.))
 		.py(px(8.))

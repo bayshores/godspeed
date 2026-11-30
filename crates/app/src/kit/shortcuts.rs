@@ -25,13 +25,14 @@ const TWO_COLUMNS: f32 = 600.;
 /// The groups under the dialog's title, in a card `width` wide.
 pub(crate) fn body(width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let group = |scope: Scope| {
 		let rows = ACTIONS.iter().filter(|action| action.scope == scope && action.here()).map(|action| {
-			let key = keys::hint(action.id).map(|key| div().flex_none().child(Words::new(key, Role::Ui, tokens.text.three).named(NAME, &format!("{}-key", action.id))));
-			h_flex().min_h(px(32.)).py(px(6.)).gap(px(16.)).child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, tokens.text.one).named(NAME, action.id).wraps())).children(key)
+			let key = keys::hint(action.id).map(|key| div().flex_none().child(Words::new(key, Role::Ui, bar.muted).named(NAME, &format!("{}-key", action.id))));
+			h_flex().min_h(px(32.)).py(px(6.)).gap(px(16.)).child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, bar.ink).named(NAME, action.id).wraps())).children(key)
 		});
 		let head = scope.title();
-		v_flex().flex_1().min_w_0().child(div().pb(px(4.)).child(Words::new(head, Role::Section, tokens.text.two).named(NAME, &head.to_lowercase().replace(' ', "-")))).children(rows)
+		v_flex().flex_1().min_w_0().child(div().pb(px(4.)).child(Words::new(head, Role::Section, bar.muted).named(NAME, &head.to_lowercase().replace(' ', "-")))).children(rows)
 	};
 	let groups = Scope::ALL.map(group);
 	// The card's padding is inside `width`.

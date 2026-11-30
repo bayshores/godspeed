@@ -135,28 +135,32 @@ fn menu_and_card_move_in_and_out_and_only_fade_under_reduced_motion() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
-	let top_of = |cx: &mut HeadlessAppContext| {
+	let height_of = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, cx| {
 			window.render_frame(cx);
-			window.try_find(reg("menu:app-menu")).map(|el| f32::from(el.bounds().top()))
+			window.try_find(reg("menu:app-menu")).map(|el| {
+				let b = el.bounds();
+				(f32::from(b.top()), f32::from(b.size.height))
+			})
 		})
 		.unwrap()
 	};
-	let start = top_of(&mut cx).expect("menu drawn on open");
-	cx.background_executor.advance_clock(Duration::from_millis(60));
-	let mid = top_of(&mut cx).expect("menu drawn mid-enter");
+	let (start_top, start_h) = height_of(&mut cx).expect("menu drawn on open");
+	cx.background_executor.advance_clock(Duration::from_millis(80));
+	let (mid_top, mid_h) = height_of(&mut cx).expect("menu drawn mid-enter");
 	settle(&mut cx, window);
-	let rest = top_of(&mut cx).expect("menu at rest");
-	assert!(start > mid && mid > rest, "menu did not travel toward its anchor: {start}, {mid}, {rest}");
-	// Under reduced motion the menu does not travel (place is at rest at once), only fades.
+	let (rest_top, rest_h) = height_of(&mut cx).expect("menu at rest");
+	assert!((start_top - 48.).abs() < 0.5 && (mid_top - 48.).abs() < 0.5 && (rest_top - 48.).abs() < 0.5, "hanging menu did not pin under top bar: {start_top}, {mid_top}, {rest_top}");
+	assert!(start_h < mid_h && mid_h < rest_h, "hanging menu did not reveal top-down: {start_h}, {mid_h}, {rest_h}");
+	// Under reduced motion the hanging menu reveals at full height immediately, only fades.
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 	cx.update(|cx| cx.set_reduce_motion(true));
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "app"), cx)).unwrap();
-	let reduced_start = top_of(&mut cx).expect("reduced menu drawn");
+	let (_, reduced_start_h) = height_of(&mut cx).expect("reduced menu drawn");
 	settle(&mut cx, window);
-	let reduced_rest = top_of(&mut cx).expect("reduced menu at rest");
-	assert!((reduced_start - reduced_rest).abs() < 0.5, "reduced-motion menu moved from {reduced_start} to {reduced_rest}");
+	let (_, reduced_rest_h) = height_of(&mut cx).expect("reduced menu at rest");
+	assert!((reduced_start_h - reduced_rest_h).abs() < 0.5, "reduced-motion menu changed height from {reduced_start_h} to {reduced_rest_h}");
 }
 
 struct MenuOverDialog {

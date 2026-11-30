@@ -1,10 +1,9 @@
-//! The sliding fill: a list's picked row or tab has one fill behind the list, which slides to the
-//! next pick with the look's fill move. The list's children are measured as they are laid out, so
-//! the fill follows a change of layout one frame later. A fill that had nothing picked before is
-//! drawn at once where it lands.
+//! Sliding indicators: a list's picked row, a tab bar's bottom underline (`.lh-tabs`), or the
+//! top bar's lit marker (`.lh-lit-marker`) drawn as one animated surface behind its items.
+//! Children are measured as they are laid out; color and bounds glide in `moves.fill` (220 ms).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Window, div};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, Window, div, px};
 
 use super::{Travel, to};
 use crate::look::ActiveLook as _;
@@ -34,4 +33,81 @@ pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, wi
 		}
 	});
 	div().id(id).relative().children(fill).child(list).into_any_element()
+}
+
+/// Bottom-anchored sliding underline (`bar_h` tall in `tone`) across the direct children of `list`,
+/// sitting on top of a `.lh-tabs` bottom rule and gliding in `moves.fill` (220 ms).
+pub(crate) fn sliding_underline(
+	id: &str,
+	list: Div,
+	picked: Option<usize>,
+	tone: Hsla,
+	bar_h: Pixels,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let el_id = ElementId::Name(format!("underline:{id}").into());
+	let mv = cx.look().moves.fill;
+	let (bar, measured) = window.with_element_namespace(el_id.clone(), |window| {
+		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
+		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
+		let bar = target.map(|target| {
+			let left = to("x", target.origin.x, mv, Travel::Place, window, cx);
+			let width = to("w", target.size.width, mv, Travel::Place, window, cx);
+			let color = to("tone", tone, mv, Travel::Tone, window, cx);
+			div().absolute().left(left).bottom_0().w(width).h(bar_h).bg(color)
+		});
+		(bar, measured)
+	});
+	let list = list.on_children_prepainted(move |children, _, cx| {
+		let Some(first) = children.first().map(|child| child.origin) else { return };
+		let children: Vec<Bounds<Pixels>> = children.iter().map(|child| Bounds { origin: child.origin - first, size: child.size }).collect();
+		if *measured.read(cx) != children {
+			measured.update(cx, |measured, cx| {
+				*measured = children;
+				cx.notify();
+			});
+		}
+	});
+	div().id(el_id).relative().w_full().child(list).children(bar).into_any_element()
+}
+
+/// Measured anchor coordinates for a free-standing `.lh-lit-marker` (used by the top bar, where
+/// the lit tab may sit inside a horizontally scrolling sub-strip).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct MarkerGeometry {
+	pub(crate) host_origin: Option<Point<Pixels>>,
+	pub(crate) host_width: Pixels,
+	pub(crate) lit_bounds: Option<Bounds<Pixels>>,
+}
+
+impl MarkerGeometry {
+	/// Relative bounds of the lit tab clamped inside the host width, once both have been measured.
+	pub(crate) fn relative(&self) -> Option<Bounds<Pixels>> {
+		let origin = self.host_origin?;
+		let lit = self.lit_bounds?;
+		let rel_x = (f32::from(lit.origin.x - origin.x)).clamp(0., f32::from(self.host_width));
+		let max_w = (f32::from(self.host_width) - rel_x).max(0.);
+		let w = f32::from(lit.size.width).min(max_w);
+		Some(Bounds::new(gpui_kit::point(px(rel_x), lit.origin.y - origin.y), gpui_kit::size(px(w), lit.size.height)))
+	}
+}
+
+/// Renders one animated `.lh-lit-marker` behind a nav container, gliding smoothly in `moves.fill`
+/// (220 ms) while morphing its fill color between `surface.page` and the active space's color.
+pub(crate) fn lit_marker_element(
+	id: &str,
+	target: Option<Bounds<Pixels>>,
+	tone: Hsla,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<AnyElement> {
+	let target = target?;
+	let mv = cx.look().moves.fill;
+	let el_id = ElementId::Name(format!("lit-marker:{id}").into());
+	window.with_element_namespace(el_id, |window| {
+		let at = to("bounds", target, mv, Travel::Place, window, cx);
+		let color = to("tone", tone, mv, Travel::Tone, window, cx);
+		Some(div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height).bg(color).into_any_element())
+	})
 }

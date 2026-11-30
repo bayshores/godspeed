@@ -32,24 +32,25 @@ fn go(frame: &Entity<Frame>, place: Place) -> impl Fn(&mut Window, &mut App) + '
 
 fn popup_quiet(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl("card", thing), KeyKind::Flat)
+	Key::new(ctl("card", thing), KeyKind::Bar)
 		.h(tokens.size.small_key)
 		.px(px(10.))
-		.child(Words::new(words, Role::Key, tokens.text.two).named("card", thing))
+		.child(Words::new(words, Role::Key, tokens.bar.muted).named("card", thing))
 }
 
 fn popup_main(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl("card", thing), KeyKind::Main)
+	Key::new(ctl("card", thing), KeyKind::Bar)
 		.h(tokens.size.small_key)
 		.px(px(12.))
-		.child(Words::new(words, Role::Key, tokens.text.on_main).named("card", thing))
+		.fill(tokens.bar.ink)
+		.child(Words::new(words, Role::Key, tokens.bar.fill).named("card", thing))
 }
 
 /// The card `shown`, for a block in the space color `color_index`, asking the teacher `teacher`.
 pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teacher: &SharedString, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (one, two) = (tokens.text.one, tokens.text.two);
+	let (one, two) = (tokens.bar.ink, tokens.bar.muted);
 	let lines = v_flex().gap(px(4.));
 	let keys = h_flex().gap(px(6.)).pt(px(12.));
 	match shown {

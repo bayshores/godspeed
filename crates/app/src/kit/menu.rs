@@ -1,54 +1,47 @@
-//! Menus: the app menu, each space's More menu, and the open-spaces choosers. Built on the
-//! anchored pop-up host (`popup`), reading its fill, corner, padding, row height, hover tone, width
-//! and float shadow from the look's `menu` tokens. Each row has an optional leading mark (an icon
-//! or a space's color square), words and an optional key hint from `keys::hint`. Up and Down walk
-//! the rows, Enter or Space picks the lit one, and Esc or a press outside closes the menu and gives
-//! the keys back where they were.
+//! Menus: the app menu, `+` menu, each space's More menu, and open-spaces choosers. Built on
+//! `popup`, using bar-dark `.lh-popup` tones on every theme (including Paper light), eased hover
+//! with a 4 px `--lh-spot` left accent bar (`.lh-row`), and top-bar hanging menus with concave
+//! stepped nooks, 220 ms top-down clip reveal (110 ms exit), and staggered child rows.
 
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable;
+use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, BoxShadow, ElementId, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, point, px};
 
 use super::ctl;
 use super::marks::square;
 use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl};
+use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 use crate::pages::home::SpaceRef;
 
-/// What leads a menu row ahead of its words.
 #[derive(Clone, Copy)]
 pub(crate) enum MenuLead {
 	Icon(IconName),
 	Pixel(PixelGlyph),
 	Square(usize),
-	/// Empty icon-sized spacer so unchecked rows in a select list line up with the checked row.
 	Blank,
 }
 
-/// One row of a menu.
 pub(crate) struct MenuItem {
-	/// Its test id suffix: `ctl:menu:<id>`.
 	pub(crate) id: SharedString,
 	pub(crate) lead: MenuLead,
 	pub(crate) label: SharedString,
-	/// Short shortcut text from `keys::hint`, drawn at the row's right.
 	pub(crate) hint: Option<SharedString>,
-	/// Optional tooltip, such as "Not built yet." for an unbuilt entry.
 	pub(crate) tip: Option<SharedString>,
-	/// Drawn in the look's wrong/danger tone, for Delete actions.
 	pub(crate) danger: bool,
 	pub(crate) on_pick: OnAction,
 }
 
-/// Which row the keyboard or pointer currently highlights, kept per menu between frames.
 struct MenuCursor {
 	picked: usize,
 }
@@ -65,7 +58,8 @@ where
 	menu_with(id, trigger, anchor, items, false, window, cx)
 }
 
-/// A top-bar hanging menu flush under the bar with concave side nooks and flat top corners.
+/// A top-bar hanging menu flush under the bar with concave side nooks, 220 ms grow-down clip
+/// reveal (110 ms exit), and staggered child rows.
 pub(crate) fn hanging<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement
 where
 	T: Selectable + IntoElement + 'static,
@@ -79,6 +73,7 @@ where
 {
 	let id = id.into();
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor { picked: 0 });
+	let full_h = window.use_keyed_state(ElementId::Name(format!("menu-h:{id}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
 	let parent = window.current_view();
@@ -117,78 +112,138 @@ where
 		}
 	});
 	let reg_id = ElementId::Name(format!("reg:menu:{id}").into());
+	let menu_ns = id.clone();
 	popup::host(
-		HostSpec { id, anchor, on_open: Some(on_open), on_key: Some(on_key) },
+		HostSpec { id, anchor, hang, on_open: Some(on_open), on_key: Some(on_key) },
 		trigger,
-		move |control, _opacity, window, cx| {
+		move |control, phase, window, cx| {
 			let picked = cursor.read(cx).picked.min(count.saturating_sub(1));
+			let host = RowHost { menu_ns: &menu_ns, cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
 			let rows: Vec<AnyElement> = items
 				.into_iter()
 				.enumerate()
-				.map(|(index, item)| menu_row(index, item, index == picked, &cursor, &control, parent, cx))
+				.map(|(index, item)| menu_row(&host, index, item, index == picked, window, cx))
 				.collect();
-			let tokens = &cx.look().tokens;
-			let look = &tokens.menu;
-			let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
-			let width = look.width.min(max_w);
+			let (fill, rim_color, padding, width, enter_mv, leave_mv) = {
+				let look = cx.look();
+				let m = &look.tokens.menu;
+				let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
+				(m.fill, m.rim, m.padding, m.width.min(max_w), look.moves.dialog.enter, look.moves.pop.leave)
+			};
 			let corners = if hang { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
-			let rim = (!hang && look.rim != look.fill).then_some(look.rim);
-			let left_nook = hang.then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopRight, look.fill)));
-			let right_nook = hang.then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopLeft, look.fill)));
-			v_flex()
-				.id(reg_id)
+			let rim = (!hang && rim_color != fill).then_some(rim_color);
+			let (reveal, nook_share) = if hang {
+				hang_progress(phase, enter_mv, leave_mv, window, cx)
+			} else {
+				(1., 1.)
+			};
+			let measured = full_h.get();
+			let measure_slot = full_h.clone();
+			let body = v_flex()
 				.relative()
 				.w(width)
-				.p(look.padding)
-				.child(pixel::stepped_popup_backdrop(look.fill, rim, corners))
-				.children(left_nook)
-				.children(right_nook)
+				.p(padding)
+				.child(pixel::stepped_popup_backdrop(fill, rim, corners))
 				.children(rows)
-				.test_support()
-				.into_any_element()
+				.on_prepaint(move |bounds, _, _| {
+					measure_slot.set(Some(bounds.size.height));
+				});
+			if !hang {
+				return body.id(reg_id).test_support().into_any_element();
+			}
+			let clipped = if reveal < 0.999 {
+				let h = measured.unwrap_or(px(count as f32 * 34. + 12.)) * reveal;
+				div().id(reg_id).w(width).h(h).overflow_hidden().child(body).test_support()
+			} else {
+				div().id(reg_id).w(width).child(body).test_support()
+			};
+			let nook_h = px(NOOK_SIZE * nook_share);
+			let left_nook = (nook_share > 0.01).then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopRight, fill)));
+			let right_nook = (nook_share > 0.01).then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopLeft, fill)));
+			div().relative().children(left_nook).children(right_nook).child(clipped).into_any_element()
 		},
 		window,
 		cx,
 	)
 }
 
-fn menu_row(
-	index: usize,
-	item: MenuItem,
-	highlighted: bool,
-	cursor: &gpui_kit::Entity<MenuCursor>,
-	control: &PopupControl,
+fn hang_progress(phase: PopupPhase, enter_mv: crate::look::moves::Move, leave_mv: crate::look::moves::Move, window: &mut Window, cx: &App) -> (f32, f32) {
+	if !phase.open {
+		let left = phase.closing.map_or(1., |m| m.at(leave_mv, Duration::ZERO, Travel::Place, window, cx));
+		let nook = phase.closing.map_or(1., |m| m.at(leave_mv, Duration::ZERO, Travel::Tone, window, cx));
+		return (1. - left, 1. - nook);
+	}
+	let Some(opened) = phase.opened else { return (1., 1.) };
+	let reveal = opened.at(enter_mv, Duration::ZERO, Travel::Place, window, cx);
+	let nook = opened.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Place, window, cx);
+	(reveal, nook)
+}
+
+struct RowHost<'a> {
+	menu_ns: &'a SharedString,
+	cursor: &'a gpui_kit::Entity<MenuCursor>,
+	control: &'a PopupControl,
 	parent: gpui_kit::EntityId,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let look = &tokens.menu;
-	let word_color = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
-	let icon_color = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
+	stagger: Option<PopupPhase>,
+}
+
+fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, highlighted: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (menu_ns, stagger, cursor, control, parent) = (host.menu_ns, host.stagger, host.cursor, host.control, host.parent);
+	let mv = {
+		let h = cx.look().moves.hover;
+		if highlighted { h.enter } else { h.leave }
+	};
+	let row_id = ElementId::Name(format!("menu-row:{menu_ns}:{}", item.id).into());
+	let hover_t = window.with_element_namespace(row_id, |window| motion::to("hover", if highlighted { 1. } else { 0. }, mv, Travel::Tone, window, cx));
+	let (spot, row_h, row_hover, word_color, icon_color, muted) = {
+		let tokens = &cx.look().tokens;
+		// On Paper light, bar-dark pop-ups take bar ink as their spot accent (globals.css:275).
+		let spot = if tokens.is_light { tokens.bar.ink } else { tokens.active_spot };
+		let wc = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
+		let ic = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
+		(spot, tokens.menu.row, tokens.menu.row_hover, wc, ic, tokens.bar.muted)
+	};
 	let lead = match item.lead {
 		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
 		MenuLead::Pixel(glyph) => div().size(px(15.)).flex_none().flex().items_center().justify_center().child(PixelIcon::new(glyph).color(icon_color)).into_any_element(),
 		MenuLead::Square(color_index) => square(color_index, cx).into_any_element(),
 		MenuLead::Blank => div().size(px(15.)).flex_none().into_any_element(),
 	};
-	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Small, tokens.bar.muted).named("menu", &format!("{}-key", item.id))));
+	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Small, muted).named("menu", &format!("{}-key", item.id))));
 	let cursor = cursor.clone();
 	let control = control.clone();
 	let on_pick = item.on_pick;
-	let mut row = div()
-		.id(ctl("menu", &item.id))
+	let (row_opacity, row_dy) = match stagger {
+		Some(phase) => {
+			let (op, slide) = phase.row_motion(index, window, cx);
+			(op, px(-6. * (1. - slide)))
+		}
+		None => (1., px(0.)),
+	};
+	let inner = h_flex()
+		.relative()
+		.top(row_dy)
+		.opacity(row_opacity)
 		.w_full()
-		.h(look.row)
-		.px(px(8.))
-		.gap(px(8.))
-		.flex()
 		.items_center()
-		.rounded(tokens.radius.key)
-		.cursor_pointer()
-		.when(highlighted, |row| row.bg(look.row_hover))
+		.gap(px(8.))
 		.child(lead)
 		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
-		.children(hint)
+		.children(hint);
+	let mut row = div()
+		.id(ctl("menu", &item.id))
+		.relative()
+		.w_full()
+		.h(row_h)
+		.px(px(10.))
+		.flex()
+		.items_center()
+		.cursor_pointer()
+		.children((hover_t > 0.01).then(|| pixel::notched_backdrop(row_hover.opacity(hover_t), None)))
+		.when(hover_t > 0.01, |el| {
+			el.shadow(vec![BoxShadow { color: spot.opacity(hover_t), offset: point(px(4.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true }])
+		})
+		.child(inner)
 		.on_hover(move |over, _, cx| {
 			if *over && cursor.read(cx).picked != index {
 				cursor.update(cx, |cursor, _| cursor.picked = index);
@@ -206,8 +261,7 @@ fn menu_row(
 	row.test_support().into_any_element()
 }
 
-/// A menu of the open spaces hanging from `trigger`: each row has the space's color square and
-/// name, and a pick closes the menu and hands the space id to `pick`.
+/// A menu of the open spaces hanging from `trigger`.
 pub(crate) fn spaces<T>(
 	id: &str,
 	trigger: T,

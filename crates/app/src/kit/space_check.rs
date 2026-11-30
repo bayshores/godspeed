@@ -1,12 +1,13 @@
 //! Quiet corner card for background upkeep checks (`EventKind::SpaceChecked`): shows what the
 //! teacher changed in a space, links to Progress or Deadlines, and offers Undo and Close.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
 use super::keys::{Key, KeyKind};
+use super::pixel::{self, SHEET_STEP};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -37,12 +38,13 @@ pub(crate) struct SpaceCheckView {
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
+	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	let on_close = view.on_close.clone();
 	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
 		.size(px(24.))
 		.justify_center()
 		.tip("Close")
-		.child(Icon::new(IconName::Close).size(px(14.)).text_color(bar.muted))
+		.child(PixelIcon::new(PixelGlyph::Close).color(bar.muted))
 		.on_click(move |_, window, cx| on_close(window, cx));
 
 	if let SpaceCheckMode::Undone { title, left } = view.mode {
@@ -56,14 +58,13 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		let body = left.map(|words| Words::new(words, Role::Ui, bar.muted).named("space-notice", "left").wraps());
 		return v_flex()
 			.id(reg("space-notice"))
+			.relative()
 			.w(px(292.))
 			.p(px(14.))
 			.gap(px(8.))
 			.rounded(tokens.radius.menu)
-			.bg(bar.fill)
-			.border_1()
-			.border_color(bar.rim)
 			.occlude()
+			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
 			.child(head)
 			.children(body)
 			.test_support()
@@ -112,14 +113,12 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 
 	v_flex()
 		.id(reg("space-notice"))
+		.relative()
 		.w(px(292.))
 		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.menu)
-		.bg(bar.fill)
-		.border_1()
-		.border_color(bar.rim)
 		.occlude()
+		.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
 		.child(head)
 		.child(open_body)
 		.children(err)

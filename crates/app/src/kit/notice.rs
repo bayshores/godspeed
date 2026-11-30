@@ -6,13 +6,14 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::keys;
 use super::marks::square;
+use super::pixel::{self, SHEET_STEP};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::reg;
 use super::words::{Role, Words};
@@ -118,8 +119,9 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let came = entry.shown.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx);
 	let near = entry.shown.at(pop.enter, Duration::ZERO, Travel::Place, window, cx);
 	let left = entry.leaving.map_or(0., |leaving| leaving.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx));
+	let left_place = entry.leaving.map_or(0., |leaving| leaving.at(pop.leave, Duration::ZERO, Travel::Place, window, cx));
 	let opacity = came * (1. - left);
-	let rise = pop.travel * (1. - near);
+	let rise = pop.travel * (1. - near + left_place);
 	let tokens = &cx.look().tokens;
 	let look = &tokens.notice;
 	let id = entry.id;
@@ -148,12 +150,13 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 			.size(tokens.size.small_key)
 			.justify_center()
 			.tip("Close")
-			.child(gpui_kit::component::Icon::new(IconName::Close).size(px(15.)).text_color(tokens.bar.muted));
+			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.bar.muted));
 		if !leaving {
 			key = key.on_click(move |_, _, cx| dismiss(id, cx));
 		}
 		key
 	};
+	let rim = (tokens.bar.rim != tokens.bar.fill).then_some(tokens.bar.rim);
 	let card = h_flex()
 		.id(reg(&format!("notice:{id}")))
 		.relative()
@@ -164,11 +167,9 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		.py(px(6.))
 		.gap(px(10.))
 		.items_center()
-		.bg(tokens.bar.fill)
-		.border_1()
-		.border_color(tokens.bar.rim)
 		.rounded(look.radius)
 		.opacity(opacity)
+		.child(pixel::stepped_popup_backdrop(tokens.bar.fill, rim, [SHEET_STEP; 4]))
 		.children(mark)
 		.child(words)
 		.children(undo)
