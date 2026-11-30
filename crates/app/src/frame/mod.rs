@@ -8,13 +8,17 @@ mod keys;
 mod moves;
 mod pages;
 mod popups;
+mod sound;
+pub(crate) mod window;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::{History, apply_system_reduce_motion};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, ClickEvent, Context, Entity, FocusHandle, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, Window, div};
 use gs_base::clock;
 use gs_base::events::EventKind;
 
@@ -28,6 +32,7 @@ use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
 use crate::look::compose::FrameParts;
 use crate::look::quiet;
+use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
@@ -39,7 +44,11 @@ use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
+use crate::sound::Audio;
 use crate::trial::recorded::TITLE;
+#[cfg(all(test, target_os = "macos"))]
+use crate::view_state::ViewState;
+use crate::view_state::{ViewStateStore, progress_fold_key};
 
 pub(crate) struct Frame {
 	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
@@ -103,28 +112,57 @@ pub(crate) struct Frame {
 	/// The pages the teacher opens.
 	_opened: Task<()>,
 	_activation: Subscription,
+	/// Remembered window and view state in `<data>/view-state.json` (in-memory in hidden runs and tests).
+	view_state: ViewStateStore,
+	_bounds: Option<Subscription>,
+	_save_state: Task<()>,
+	/// Transient page magnifier camera (resets when leaving a page and on restart).
+	magnifier: Camera,
+	/// Window-space bounds of the page area from the latest prepaint, for pinch and scroll gestures.
+	page_bounds: Rc<Cell<Bounds<Pixels>>>,
+	/// Sound effects and procedural brown Noise controller (silent in hidden runs and tests).
+	audio: Audio,
+	/// Teacher reply settlement listener for the done sound.
+	_settled: Task<()>,
 }
 
 impl Frame {
-	/// Opens on Home with the services' data.
-	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	/// Opens on Home with the services' data and `view_state`.
+	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, live_audio: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), TITLE, cx));
 		let opened = bridge::on_event(&app.events, &[EventKind::AgentAction], cx, |frame: &mut Frame, event, cx| frame.opened(&event.payload, cx));
-		let mut frame = Frame::holding(Some(app), feed, Some(bar), window, cx);
+		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
+		let audio = if live_audio { Audio::live() } else { Audio::silent() };
+		let mut frame = Frame::holding(Some(app), feed, Some(bar), view_state, audio, window, cx);
 		frame._opened = opened;
+		frame._settled = settled;
+		frame.play_startup();
 		frame.tell(cx);
 		frame
+	}
+
+	/// Opens on Home with the services' data and an in-memory view state, for tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn new(app: Arc<gs_services::App>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		Frame::launch(app, ViewStateStore::in_memory(), false, window, cx)
 	}
 
 	/// A frame that draws `data` and reads nothing.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn fixed(data: Snapshot, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let feed = cx.new(|_| Feed::fixed(data));
-		Frame::holding(None, feed, None, window, cx)
+		Frame::fixed_with_state(data, ViewStateStore::in_memory(), window, cx)
 	}
 
-	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	/// A frame that draws `data` backed by `view_state`, for persistence tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn fixed_with_state(data: Snapshot, view_state: ViewStateStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let feed = cx.new(|_| Feed::fixed(data));
+		Frame::holding(None, feed, None, view_state, Audio::silent(), window, cx)
+	}
+
+	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, view_state: ViewStateStore, mut audio: Audio, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		audio.sync_settings(feed.read(cx).data().sounds);
 		let _feed = Frame::watch(&feed, cx);
 		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
 		// turning it on in System Settings counts on return.
@@ -174,7 +212,15 @@ impl Frame {
 			_telling: Task::ready(()),
 			_opened: Task::ready(()),
 			_activation,
+			view_state,
+			_bounds: None,
+			_save_state: Task::ready(()),
+			magnifier: magnifier::UNMAGNIFIED,
+			page_bounds: Rc::new(Cell::new(Bounds::default())),
+			audio,
+			_settled: Task::ready(()),
 		};
+		frame._bounds = frame.watch_window_state(window, cx);
 		frame.tick(cx);
 		frame
 	}
@@ -184,6 +230,7 @@ impl Frame {
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
 			frame.changes.feed += 1;
+			frame.sync_sound_settings(feed.read(cx).data().sounds);
 			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 			}
@@ -258,11 +305,34 @@ impl Frame {
 		self.nav_out = out;
 		cx.notify();
 	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn view_state(&self) -> &ViewState {
+		self.view_state.state()
+	}
+
+	/// Switches Activity's Follow on or off and saves it to the view-state file.
+	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
+		self.view_state.set_follow(on);
+		cx.notify();
+	}
+
+	/// Toggles one day group's fold on `space`'s Progress page and saves it to the view-state file.
+	pub(crate) fn toggle_progress_fold(&mut self, space: &str, group: &str, cx: &mut Context<Self>) {
+		let key = progress_fold_key(space, group);
+		let was_open = self.models.progress_group_open(group).or_else(|| self.view_state.state().fold(&key)).unwrap_or(true);
+		self.view_state.set_fold(key, !was_open);
+		self.changes.progress += 1;
+		cx.notify();
+	}
 }
 
 /// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its
 /// move starts from.
 pub(crate) fn mark_done(frame: &Entity<Frame>, id: &SharedString, done: bool, cx: &mut App) {
+	if done {
+		frame.update(cx, |frame, _| frame.play_done());
+	}
 	let feed = frame.read(cx).feed().clone();
 	feed.update(cx, |feed, cx| feed.set_done(id, done, cx));
 }
@@ -291,7 +361,28 @@ impl Render for Frame {
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
-		let parts = FrameParts { frame: frame.clone(), place: self.place.shown().clone(), spaces, new_learner, head, page, teacher, doing, activity, activity_changed, watched, nav_out };
+		let follow = self.view_state.state().follow;
+		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
+		let parts = FrameParts {
+			frame: frame.clone(),
+			place: self.place.shown().clone(),
+			spaces,
+			new_learner,
+			head,
+			page,
+			teacher,
+			doing,
+			activity,
+			activity_changed,
+			watched,
+			follow,
+			activity_width,
+			nav_out,
+			magnifier_zoom: self.magnifier.zoom,
+			page_bounds: self.page_bounds.clone(),
+			sounds_on: self.audio.sounds_on(),
+			noise_playing: self.audio.noise_playing(),
+		};
 		let (said, notices, shortcuts, search, ask) = (self.said_drawn(window, cx), self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))

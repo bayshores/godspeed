@@ -40,13 +40,13 @@ jobs:
           key: ${{ steps.image.outputs.key }}
           restore-keys: apt-
       # cargo builds the Tauri shell too, which links against WebKitGTK, and the gpui app, whose
-      # X11 keyboard code links against xkbcommon-x11.
+      # X11 keyboard code links against xkbcommon-x11 and whose audio playback links against ALSA.
       - name: Linux packages for the shell and the gpui app
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
       - name: Save the downloaded Linux packages
         if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
@@ -144,7 +144,7 @@ jobs:
           mkdir -p /var/cache/debs/partial
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev libasound2-dev
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal

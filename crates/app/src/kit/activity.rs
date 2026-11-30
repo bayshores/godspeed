@@ -8,12 +8,11 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{self, Key, KeyKind};
-use super::not_built;
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::frame::{Frame, act, go_to};
@@ -25,15 +24,18 @@ use crate::pages::activity::ActivityRow;
 
 /// Activity's head and list, filling the room the look gives them. With `hides`, the page beside
 /// is squeezed or gone, and "Hide" stands in the close key's place.
-pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[(u64, ActivityRow)], hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[(u64, ActivityRow)], follow_on: bool, hides: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let close = if hides {
 		Key::new(ctl("activity", "hide"), KeyKind::Flat).h(tokens.size.bar_key).px(tokens.space.key_side).child(Words::new("Hide", Role::Key, tokens.text.two).named("activity", "hide"))
 	} else {
 		keys::icon("activity", "close", IconName::Close, "Close", cx)
 	};
-	// Follow is not built yet: the scripted teacher never works on another page.
-	let follow = Switch::new(ctl("activity", "follow")).small().checked(false).disabled(true).accessibility_label("Follow").tooltip(not_built::tip("Follow"));
+	let follow = Switch::new(ctl("activity", "follow"))
+		.small()
+		.checked(follow_on)
+		.accessibility_label("Follow")
+		.on_change(window.listener_for(frame, |frame, on: &bool, _, cx| frame.set_follow(*on, cx)));
 	let head = h_flex()
 		.id(reg("activity:head"))
 		.h(tokens.size.head)

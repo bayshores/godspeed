@@ -13,6 +13,7 @@ use crate::derive::time_left;
 use crate::records::deadlines::Deadline;
 use crate::records::progress::{LessonRow, SpaceProgress};
 use crate::records::space_study::Path;
+use crate::view_state::progress_fold_key;
 
 /// Rows a day group shows before "Show all".
 const GROUP_ROWS: usize = 8;
@@ -66,23 +67,24 @@ fn path_now(path: &Path) -> Option<PathNow> {
 }
 
 /// "Unfinished", then the finished lessons in their day groups; only the newest groups start open.
-pub(super) fn lessons(lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> Lessons {
+pub(super) fn lessons(space_id: &str, lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> Lessons {
 	let (unfinished, finished) = split_lessons(lessons);
 	let mut groups = Vec::new();
 	if !unfinished.is_empty() {
-		groups.push(group(("Unfinished".into(), "Unfinished".into()), &unfinished, true, kept));
+		groups.push(group(space_id, ("Unfinished".into(), "Unfinished".into()), &unfinished, true, kept));
 	}
 	for (at, ((name, key), rows)) in day_groups(&finished, now_ms).into_iter().enumerate() {
-		groups.push(group((name.into(), key.into()), &rows, at < OPEN_GROUPS, kept));
+		groups.push(group(space_id, (name.into(), key.into()), &rows, at < OPEN_GROUPS, kept));
 	}
 	Lessons { count: lessons.len(), groups }
 }
 
-fn group((name, key): (SharedString, SharedString), rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {
+fn group(space_id: &str, (name, key): (SharedString, SharedString), rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {
 	let (shown, show_all) = shown_rows(rows.len(), GROUP_ROWS, kept.whole.contains(&key));
 	let count = rows.len();
 	let rows: Vec<Row> = rows.iter().take(shown).map(|lesson| row(lesson, kept)).collect();
-	Group { open: starts_open != kept.turned.contains(&key), count, name, key, rows, show_all }
+	let open = kept.folds.get(&progress_fold_key(space_id, &key)).copied().unwrap_or(starts_open);
+	Group { open, count, name, key, rows, show_all }
 }
 
 fn row(lesson: &LessonRow, kept: &Kept) -> Row {

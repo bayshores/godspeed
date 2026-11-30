@@ -19,6 +19,8 @@ mod rules;
 mod screens;
 mod screens_fields;
 mod screens_popups;
+mod screens_sound;
+mod screens_state;
 mod shortcuts;
 mod tab_order;
 mod views;

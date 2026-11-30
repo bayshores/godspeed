@@ -1,0 +1,195 @@
+//! Headless Mac layout and behavior checks for window state and the page magnifier: pinch,
+//! `mod+scroll`, reset to 100%, sidebar isolation, persistent Follow and Progress folds across
+//! frame reopen, and the magnified head indicator and Activity Follow states at all four widths.
+
+use std::path::PathBuf;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, Modifiers, PinchEvent, PlatformInput, Point, Pixels, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px, size};
+use gs_base::{clock, ids};
+
+use super::progress_views::{FULL, progress_full};
+use super::reach::click_in_sight;
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_order, teacher_key, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::ctl;
+use crate::magnifier::{self, Camera};
+use crate::pages::{Place, SpacePage};
+use crate::view_state::ViewStateStore;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+	fn new(tag: &str) -> Self {
+		let dir = std::env::temp_dir().join(format!("gs-state-{tag}-{}", ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		TempDir(dir)
+	}
+}
+
+impl Drop for TempDir {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.0);
+	}
+}
+
+fn pinch_event(position: Point<Pixels>, delta: f32, phase: TouchPhase) -> PlatformInput {
+	PlatformInput::Pinch(PinchEvent { position, delta, modifiers: Modifiers::none(), phase })
+}
+
+#[test]
+fn pinch_and_mod_scroll_over_page_zoom_and_sidebar_ignores_and_reset_returns_to_100() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+
+	let (page_bounds, nav_center) = cx
+		.update_window(window, |_, window, _| {
+			let elements = window.elements();
+			let page = elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:page"))).expect("page region").bounds();
+			let nav = elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:nav"))).expect("nav region").bounds();
+			(page, nav.center())
+		})
+		.unwrap();
+
+	let fingers = point(page_bounds.origin.x + px(250.), page_bounds.origin.y + px(150.));
+	cx.update_window(window, |_, window, cx| {
+		for (delta, phase) in [(0., TouchPhase::Started), (0.25, TouchPhase::Moved), (0.25, TouchPhase::Moved), (0., TouchPhase::Ended)] {
+			window.dispatch_event(pinch_event(fingers, delta, phase), cx);
+		}
+		window.render_frame(cx);
+	})
+	.unwrap();
+
+	let cam = cx.update(|cx| frame.read(cx).magnifier());
+	assert!((cam.zoom - 1.5625).abs() < 1e-4, "two 0.25 pinch steps zoom to 1.5625, got {}", cam.zoom);
+	let local = (f32::from(fingers.x - page_bounds.origin.x), f32::from(fingers.y - page_bounds.origin.y));
+	let held = ((local.0 - cam.x) / cam.zoom, (local.1 - cam.y) / cam.zoom);
+	assert!((held.0 - local.0).abs() < 1e-2 && (held.1 - local.1).abs() < 1e-2, "point under fingers drifted to {held:?} from {local:?}");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_some()).unwrap(), "reset indicator did not show");
+
+	// A pinch over the sidebar must not change the page magnifier.
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(pinch_event(nav_center, 0.5, TouchPhase::Moved), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	assert_eq!(cx.update(|cx| frame.read(cx).magnifier()), cam, "pinch over sidebar changed magnifier");
+
+	// Clicking the reset indicator puts the page back to 100% and hides the indicator.
+	click_and_settle(&mut cx, window, ctl("head", "zoom"));
+	assert_eq!(cx.update(|cx| frame.read(cx).magnifier()), magnifier::UNMAGNIFIED);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_none()).unwrap(), "reset indicator stayed after reset");
+
+	// mod+scroll over the page zooms in, and navigating to another page resets to 100%.
+	cx.update_window(window, |_, window, cx| {
+		let modifiers = Modifiers::secondary_key(cx);
+		let event = PlatformInput::Scroll(ScrollEvent {
+			position: fingers,
+			delta: ScrollDelta::Pixels(point(px(0.), px(150.))),
+			modifiers,
+			touch_phase: TouchPhase::Moved,
+			source: ScrollSource::Pointer,
+		});
+		window.dispatch_event(event, cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	assert!(cx.update(|cx| frame.read(cx).magnifier().zoom > 1.2), "mod+scroll over page did not zoom in");
+
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).magnifier()), magnifier::UNMAGNIFIED, "leaving the page did not reset magnification");
+}
+
+#[test]
+fn toggling_follow_and_progress_folds_survive_reopening_frame() {
+	let dir = TempDir::new("persist");
+	let path = ViewStateStore::path_in(&dir.0);
+	let progress = Place::Space { id: FULL.into(), page: SpacePage::Progress };
+
+	// First window: Follow defaults to on, Today starts open; toggle both.
+	{
+		let mut cx = headless::context();
+		let data = progress_full(clock::now_ms());
+		let store = ViewStateStore::load(path.clone());
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| {
+			cx.new(|cx| {
+				let mut frame = Frame::fixed_with_state(data, store, window, cx);
+				frame.open_at(progress.clone(), cx);
+				frame
+			})
+		});
+		settle(&mut cx, window);
+		assert!(cx.update(|cx| frame.read(cx).view_state().follow), "Follow defaults to on");
+		click_and_settle(&mut cx, window, teacher_key(1500.));
+		click_and_settle(&mut cx, window, ctl("activity", "follow"));
+		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "clicking Follow did not turn it off");
+
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_some()).unwrap(), "Today starts open");
+		click_in_sight(&mut cx, window, ctl("progress", "group-today"));
+		settle(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_none()).unwrap(), "Today did not fold");
+	}
+
+	// Second window on the same data folder: both choices come back from view-state.json.
+	{
+		let mut cx = headless::context();
+		let data = progress_full(clock::now_ms());
+		let store = ViewStateStore::load(path);
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| {
+			cx.new(|cx| {
+				let mut frame = Frame::fixed_with_state(data, store, window, cx);
+				frame.open_at(progress, cx);
+				frame
+			})
+		});
+		settle(&mut cx, window);
+		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "Follow did not survive reopen");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_none()).unwrap(), "folded Today group did not survive reopen");
+	}
+}
+
+/// Checks the magnified head reset indicator and Activity Follow on/off states at all four widths.
+#[test]
+pub(super) fn window_state_screens_pass_layout_at_the_four_widths() {
+	let mut failures: Vec<String> = Vec::new();
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_magnifier(Camera { x: -100., y: -60., zoom: 1.5 }, cx)));
+		settle(&mut cx, window);
+		let label = format!("state-magnified at {width} ({class:?})");
+		if cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_none()).unwrap() {
+			failures.push(format!("{label}: head zoom indicator is missing"));
+		}
+		for breach in check_frame_rules(&mut cx, window, class, false) {
+			failures.push(format!("{label}: {breach}"));
+		}
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			failures.push(format!("{label}: asked for {asked} frames at rest"));
+		}
+		for breach in tab_order::check_reach(&mut cx, window, &frame) {
+			failures.push(format!("{label}: {breach}"));
+		}
+
+		// Open Activity and toggle Follow off, then re-check rules, rest, and Tab reach.
+		click_and_settle(&mut cx, window, teacher_key(width));
+		click_and_settle(&mut cx, window, ctl("activity", "follow"));
+		let label = format!("state-magnified-activity-follow-off at {width} ({class:?})");
+		if cx.update(|cx| frame.read(cx).view_state().follow) {
+			failures.push(format!("{label}: Follow did not turn off"));
+		}
+		for breach in check_frame_rules(&mut cx, window, class, true) {
+			failures.push(format!("{label}: {breach}"));
+		}
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			failures.push(format!("{label}: asked for {asked} frames at rest"));
+		}
+		for breach in tab_order::check_reach(&mut cx, window, &frame) {
+			failures.push(format!("{label}: {breach}"));
+		}
+	}
+	assert!(failures.is_empty(), "window state layout breaches:\n{}", failures.join("\n"));
+}

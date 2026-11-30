@@ -52,7 +52,8 @@ impl Frame {
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
-				let model = self.models.progress.of((changes.feed, changes.progress, now, id.clone()), || ProgressModel::new(feed, id, now, entities, cx));
+				let folds = &self.view_state.state().folds;
+				let model = self.models.progress.of((changes.feed, changes.progress, now, id.clone()), || ProgressModel::new(feed, id, now, entities, folds, cx));
 				// Every state the look keeps for the page belongs to this space, so another space's
 				// page starts afresh.
 				let space = ElementId::Name(format!("space:{id}").into());
@@ -87,6 +88,14 @@ pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
 	lesson: Kept<(u64, Option<SharedString>, bool), LessonModel>,
+}
+
+impl Models {
+	/// Whether `group` was drawn open in the latest Progress model.
+	pub(super) fn progress_group_open(&self, group: &str) -> Option<bool> {
+		let shown = self.progress.0.as_ref()?.1.shown.ready()?;
+		shown.lessons.groups.iter().find(|each| each.key.as_ref() == group).map(|each| each.open)
+	}
 }
 
 /// A model kept between frames with what it was built from, and built again only once that

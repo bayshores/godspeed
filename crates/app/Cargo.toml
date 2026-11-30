@@ -26,6 +26,7 @@ ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-types.workspace = true
+rodio.workspace = true
 tokio.workspace = true
 ttf-parser.workspace = true
 wry.workspace = true
