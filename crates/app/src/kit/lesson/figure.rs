@@ -7,18 +7,26 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, Window, div, img, px, relative};
 use image::{Frame, RgbaImage};
 use resvg::{tiny_skia, usvg};
 
 use crate::derive::lesson_layout::{figure_size, themed_figure};
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pencil::WorkStripes;
+use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
+use crate::look::tokens::hex;
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::FigureData;
 use crate::records::lesson_sheets::VisualFigure;
@@ -132,18 +140,43 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 		.into_any_element()
 }
 
-/// The page being read, small and as printed, beside its file's name and its page.
-pub(crate) fn reading_row(data: &FigureData, cx: &mut App) -> AnyElement {
+/// The desk paper slip (`.lh-paper`, `#e9e9e7` dimmed 0.82 on dark themes): `WorkStripes` top band,
+/// `900ms` `.lh-read-mark` 6 px margin highlighter bar drawing top-to-bottom, and the file page.
+pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picture = picture(&data.bytes, true, cx);
 	let tokens = &cx.look().tokens;
-	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().rounded(px(3.)).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
-	let words = div()
-		.flex()
-		.flex_col()
+	// `.lh-paper`: `#e9e9e7` / lip `#bdbdb8` / ink `#2b2b2b`, dimmed to 0.82 brightness on dark themes.
+	let (paper_bg, paper_lip, paper_ink, paper_muted) = if tokens.is_light {
+		(hex(0xe9e9e7), hex(0xbdbdb8), hex(0x2b2b2b), hex(0x555552))
+	} else {
+		(hex(0xbfbfbd), hex(0x9b9b97), hex(0x232323), hex(0x4a4a47))
+	};
+	let highlight = tokens.surface.highlight;
+	let mark_share = opened.at(Move::ms(900, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx).clamp(0., 1.);
+	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
+	let words = v_flex()
+		.flex_1()
 		.min_w_0()
-		.child(Words::new(data.file.clone(), Role::Body, tokens.text.two).named("lesson", "reading-file").cut())
-		.child(Words::new(data.page_label.clone(), Role::Ui, tokens.text.three).named("lesson", "reading-page"));
-	div().flex().items_center().gap(px(12.)).child(small).child(words).into_any_element()
+		.gap(px(2.))
+		.child(Words::new(data.file.clone(), Role::Body, paper_ink).named("lesson", "reading-file").cut())
+		.child(Words::new(data.page_label.clone(), Role::Ui, paper_muted).named("lesson", "reading-page"));
+	let read_mark = div()
+		.w(px(6.))
+		.flex_none()
+		.self_stretch()
+		.relative()
+		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).bg(highlight));
+	v_flex()
+		.id(reg("lesson:desk-paper"))
+		.relative()
+		.w_full()
+		.pb(px(4.))
+		.overflow_hidden()
+		.child(pixel::stepped_sheet_backdrop(paper_bg, paper_lip))
+		.child(WorkStripes::new("lesson:paper-stripes").height(px(4.)))
+		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
+		.test_support()
+		.into_any_element()
 }
 
 struct CachedVisual {

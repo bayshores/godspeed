@@ -46,6 +46,7 @@ pub(crate) mod notice;
 pub(crate) mod old_setup_notice;
 pub(crate) mod onboarding;
 pub(crate) mod pane;
+pub(crate) mod pencil;
 pub(crate) mod pixel;
 pub(crate) mod pixel_icon;
 pub(crate) mod placeholder;

@@ -5,15 +5,16 @@
 
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -63,17 +64,17 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 		let cells = at.steps.iter().enumerate().map(|(step, name)| {
 			let is_current = Some(step) == at.current;
 			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
-			let check = (step < at.done).then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.two));
+			let check = (step < at.done).then(|| PixelIcon::new(PixelGlyph::Check).color(tokens.text.two));
 			let num_el: AnyElement = if is_current {
 				div()
+					.relative()
 					.h(px(22.))
 					.min_w(px(26.))
 					.px(px(6.))
-					.rounded(tokens.radius.block)
-					.bg(color)
 					.flex()
 					.items_center()
 					.justify_center()
+					.child(pixel::notched_backdrop(color, None))
 					.child(Words::new((step + 1).to_string(), Role::Count, tokens.text.on_space).named("lesson", &format!("plan-{step}-number")))
 					.into_any_element()
 			} else {
@@ -104,19 +105,19 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 		// With every step done, the last one keeps its name in the row.
 		let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);
 		let step_badge = div()
+			.relative()
 			.h(px(24.))
 			.min_w(px(28.))
 			.px(px(6.))
 			.flex_none()
-			.rounded(tokens.radius.block)
-			.bg(color)
 			.flex()
 			.items_center()
 			.justify_center()
+			.child(pixel::notched_backdrop(color, None))
 			.child(Words::new((active_index + 1).to_string(), Role::Count, tokens.text.on_space).named("lesson", "plan-step-num"));
 		let name = at.steps.get(active_index).map(|name| Words::new(name.clone(), Role::Ui, tokens.text.two).named("lesson", "plan-current").cut());
 		let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Count, tokens.text.two).named("lesson", "plan-count");
-		let chevron = Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.two);
+		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two);
 		h_flex()
 			.w_full()
 			.min_w_0()

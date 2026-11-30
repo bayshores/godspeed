@@ -1,0 +1,211 @@
+//! Pure keyboard walking reducer for lesson choice lists (`1`-`9`, Up/Down, Space, Enter, Tab,
+//! Left/Right confidence), matching `use-choice-keys.ts` and `question-dock-state.ts`.
+
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, KeyDownEvent, Pixels, TestSupportExt as _, Window, div, px};
+
+use crate::derive::progress::CONFIDENCE_WORDS;
+use crate::kit::focus;
+use crate::kit::pixel;
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel, glide::glide};
+use crate::pages::lesson::{Asking, LessonPage};
+
+const SURE_ONE_ROW: f32 = 372.;
+const SURE_WORD: f32 = 116.;
+
+/// Pure keyboard walking state for a choice list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChoiceKeyState {
+	pub(crate) walked: Option<usize>,
+}
+
+/// Inputs to `step_choice_keys`, mirroring `use-choice-keys.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChoiceKeyInput {
+	Digit(usize),
+	ArrowDown,
+	ArrowUp,
+	Space,
+	Enter,
+	Tab,
+	ArrowLeft,
+	ArrowRight,
+}
+
+/// Action produced by `step_choice_keys`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChoiceKeyEffect {
+	None,
+	Walk(usize),
+	Toggle(usize),
+	Submit,
+	LeaveRows,
+	Rate(usize),
+}
+
+/// Steps the 1-5 confidence meter by `dir` (-1 or +1). Unrated starts from the middle level (3),
+/// matching `stepConfidence` in `question-dock-state.ts`.
+pub(crate) fn step_confidence(current: Option<usize>, dir: i32) -> usize {
+	let base = current.unwrap_or(3) as i32;
+	(base + dir).clamp(1, 5) as usize
+}
+
+/// Pure keyboard reducer for choice lists, matching `use-choice-keys.ts` and confidence arrows.
+#[expect(clippy::too_many_arguments, reason = "pure reducer taking the full keyboard context without side effects")]
+pub(crate) fn step_choice_keys(
+	state: &mut ChoiceKeyState,
+	input: ChoiceKeyInput,
+	count: usize,
+	in_rows: bool,
+	in_text_field: bool,
+	has_modifier: bool,
+	can_submit: bool,
+	show_confidence: bool,
+	has_pick: bool,
+	sure: Option<usize>,
+) -> ChoiceKeyEffect {
+	if count == 0 || has_modifier {
+		return ChoiceKeyEffect::None;
+	}
+	if matches!(input, ChoiceKeyInput::Tab) {
+		if in_rows {
+			return ChoiceKeyEffect::LeaveRows;
+		}
+		if !in_text_field {
+			let next = state.walked.unwrap_or(0).min(count - 1);
+			state.walked = Some(next);
+			return ChoiceKeyEffect::Walk(next);
+		}
+		return ChoiceKeyEffect::None;
+	}
+	if in_text_field {
+		return ChoiceKeyEffect::None;
+	}
+	match input {
+		ChoiceKeyInput::Digit(n) if (1..=count).contains(&n) => {
+			let idx = n - 1;
+			state.walked = Some(idx);
+			ChoiceKeyEffect::Toggle(idx)
+		}
+		ChoiceKeyInput::ArrowDown => {
+			let next = state.walked.map_or(0, |w| (w + 1).min(count - 1));
+			state.walked = Some(next);
+			ChoiceKeyEffect::Walk(next)
+		}
+		ChoiceKeyInput::ArrowUp => {
+			let next = state.walked.map_or(count - 1, |w| w.saturating_sub(1));
+			state.walked = Some(next);
+			ChoiceKeyEffect::Walk(next)
+		}
+		ChoiceKeyInput::Space => match state.walked {
+			Some(idx) if idx < count => ChoiceKeyEffect::Toggle(idx),
+			_ => ChoiceKeyEffect::None,
+		},
+		ChoiceKeyInput::Enter => {
+			if state.walked.is_some() && can_submit {
+				ChoiceKeyEffect::Submit
+			} else {
+				ChoiceKeyEffect::None
+			}
+		}
+		ChoiceKeyInput::ArrowLeft if show_confidence && has_pick => ChoiceKeyEffect::Rate(step_confidence(sure, -1)),
+		ChoiceKeyInput::ArrowRight if show_confidence && has_pick => ChoiceKeyEffect::Rate(step_confidence(sure, 1)),
+		_ => ChoiceKeyEffect::None,
+	}
+}
+
+/// Parses a GPUI `KeyDownEvent` into a `ChoiceKeyInput` when unmodified.
+pub(crate) fn parse_choice_key(event: &KeyDownEvent) -> Option<ChoiceKeyInput> {
+	let m = &event.keystroke.modifiers;
+	if m.platform || m.control || m.alt || m.shift {
+		return None;
+	}
+	match event.keystroke.key.as_str() {
+		"down" => Some(ChoiceKeyInput::ArrowDown),
+		"up" => Some(ChoiceKeyInput::ArrowUp),
+		"left" => Some(ChoiceKeyInput::ArrowLeft),
+		"right" => Some(ChoiceKeyInput::ArrowRight),
+		"space" => Some(ChoiceKeyInput::Space),
+		"enter" => Some(ChoiceKeyInput::Enter),
+		"tab" => Some(ChoiceKeyInput::Tab),
+		key if key.len() == 1 => {
+			let b = key.as_bytes()[0];
+			b.is_ascii_digit().then(|| (b - b'0') as usize).filter(|n| (1..=9).contains(n)).map(ChoiceKeyInput::Digit)
+		}
+		_ => None,
+	}
+}
+
+/// Confidence 1-5 picker shown below a picked choice, gliding smoothly into place.
+pub(super) fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	let shown = !asking.picked_all.is_empty();
+	let target = if shown { 1. } else { 0. };
+	let share = motion::to("lesson:how-sure", target, cx.look().moves.lesson.turn, Travel::Tone, window, cx);
+	let risen = motion::to("lesson:how-sure-rise", target, cx.look().moves.lesson.turn, Travel::Place, window, cx);
+	let blocks: Vec<AnyElement> = if shown { (1..=5).map(|level| sure_block(page, asking, level, window, cx)).collect() } else { Vec::new() };
+	let tokens = &cx.look().tokens;
+	let content = shown.then(|| {
+		let word = asking.sure.map(|sure| Words::new(CONFIDENCE_WORDS[sure - 1], Role::Body, tokens.text.two).named("lesson", "sure-word"));
+		let label = Words::new("How sure?", Role::Body, tokens.text.two).named("lesson", "how-sure");
+		let rating = h_flex().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(blocks)).child(div().w(px(SURE_WORD)).flex_none().children(word));
+		let rows = if width >= px(SURE_ONE_ROW) { h_flex().gap(px(12.)).child(label).child(rating) } else { v_flex().gap(px(8.)).child(label).child(rating) };
+		rows.pt(px(4. + 4. * (1. - risen))).opacity(share)
+	});
+	glide("lesson:how-sure", div().w_full().children(content), window, cx)
+}
+
+fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let lit = asking.sure.is_some_and(|sure| level <= sure);
+	let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.border };
+	let block = div().relative().w(px(28.)).h(px(16.)).child(pixel::notched_backdrop(fill, None));
+	let id = ctl("lesson", &format!("sure-{level}"));
+	if asking.sent.is_some() {
+		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
+	}
+	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
+	let key = div()
+		.id(id.clone())
+		.cursor_pointer()
+		.child(block)
+		.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx)))
+		.test_support();
+	focus::take(key, &id, tokens.radius.block, window, cx).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn choice_keys_walk_toggle_submit_tab_and_step_confidence() {
+		let mut state = ChoiceKeyState::default();
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, false, false, false, false, true, false, None), ChoiceKeyEffect::None, "plain space before walk keeps scrolling");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(2), 4, false, false, false, false, true, false, None), ChoiceKeyEffect::Toggle(1));
+		assert_eq!(state.walked, Some(1));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, false, false, true, true, true, None), ChoiceKeyEffect::Walk(2));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, false, false, true, true, true, None), ChoiceKeyEffect::Walk(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowDown, 4, true, false, false, true, true, true, None), ChoiceKeyEffect::Walk(3), "clamped at last row");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Space, 4, true, false, false, true, true, true, None), ChoiceKeyEffect::Toggle(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowRight, 4, true, false, false, true, true, true, None), ChoiceKeyEffect::Rate(4));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::ArrowLeft, 4, true, false, false, true, true, true, Some(4)), ChoiceKeyEffect::Rate(3));
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Enter, 4, true, false, false, true, true, true, Some(3)), ChoiceKeyEffect::Submit);
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Tab, 4, true, false, false, true, true, true, Some(3)), ChoiceKeyEffect::LeaveRows);
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(1), 4, false, true, false, true, true, true, Some(3)), ChoiceKeyEffect::None, "keys ignored in text fields");
+		assert_eq!(step_choice_keys(&mut state, ChoiceKeyInput::Digit(1), 4, true, false, true, true, true, true, Some(3)), ChoiceKeyEffect::None, "modified keys ignored");
+	}
+
+	#[test]
+	fn step_confidence_starts_from_middle_and_clamps() {
+		assert_eq!(step_confidence(None, 1), 4);
+		assert_eq!(step_confidence(None, -1), 2);
+		assert_eq!(step_confidence(Some(1), -1), 1);
+		assert_eq!(step_confidence(Some(5), 1), 5);
+	}
+}

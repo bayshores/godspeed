@@ -1,18 +1,22 @@
 //! Source marks in the teacher's text. The teacher writes `[[<file id>/<place>/<file name>]]` or a
-//! web address in double brackets after a sentence (gs-core reads the marks). The text shows each
-//! source as a small number that can be clicked, numbered in the order the sources first appear.
+//! web address in double brackets after a sentence (gs-core reads the marks). Each source renders as
+//! a borderless superscript `font-ui` number (`0.7em`) in `tokens.active_spot` with `110ms` subtle
+//! hover tint (`globals.css:876-893, 943-945`).
 
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, TestSupportExt as _, Window, div, px};
+use gpui_kit::{App, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::look::ActiveLook as _;
+use crate::motion::{self, Travel};
 
 /// The inline HTML a mark becomes on its way into the Markdown view, which parses it as one node.
 const TAG: &str = "<lh-cite n=\"";
 const TAG_END: &str = "\"/>";
+/// Relative font size of superscript citation numbers (`0.7em`, `globals.css:881`).
+pub(crate) const CITE_FONT_SCALE: f32 = 0.7;
 
 /// A source a mark points at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +76,7 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 	}
 }
 
-/// Draws each numbered tag as a mark that sends its number to `opened` when clicked.
+/// Draws each numbered tag as a borderless superscript `font-ui` number (`0.7em`) in `active_spot`.
 pub(crate) struct SourceMarks(pub(crate) UnboundedSender<usize>);
 
 impl MarkdownPlugin for SourceMarks {
@@ -87,30 +91,52 @@ impl MarkdownPlugin for SourceMarks {
 		Some(MarkdownNode::new("source-mark", number).text(shown.clone()).markdown(shown))
 	}
 
-	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
+	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		let number = *node.data::<usize>()?;
 		let opened = self.0.clone();
-		let tokens = &cx.look().tokens;
+		let hovered_state = window.use_keyed_state(("source-mark-hover", number), cx, |_, _| false);
+		let hovered = *hovered_state.read(cx);
+		let (ui_font, spot, fg, hover_mv) = {
+			let look = cx.look();
+			(look.tokens.fonts.ui, look.tokens.active_spot, look.tokens.text.one, look.moves.hover)
+		};
+		let mv = if hovered { hover_mv.enter } else { hover_mv.leave };
+		let (bg, ink) = window.with_element_namespace(("source-mark", number), |window| {
+			let bg = motion::to("cite-bg", if hovered { fg.opacity(0.10) } else { fg.opacity(0.) }, mv, Travel::Tone, window, cx);
+			let ink = motion::to("cite-ink", if hovered { fg } else { spot }, mv, Travel::Tone, window, cx);
+			(bg, ink)
+		});
+		let hover_write = hovered_state.clone();
+		let super_size = context.font_size() * CITE_FONT_SCALE;
+		// Keep the baseline strictly below the integer outer height so layout rounding never drops
+		// the inline object, lifting the mark cleanly above the text baseline as a superscript.
+		let outer_h = (f32::from(context.font_size()) * 1.15).ceil().max(16.);
 		let mark = div()
 			.id(("source-mark", number))
 			.test_support()
-			.ml(px(2.))
-			.px(px(4.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.sheet)
-			.border_1()
-			.border_color(tokens.surface.border)
-			.font_family(tokens.fonts.pixel)
-			.text_color(tokens.text.two)
-			.text_size(context.font_size() * 0.72)
+			.px(px(2.))
+			.bg(bg)
+			.font_family(ui_font)
+			.text_color(ink)
+			.text_size(super_size)
+			.line_height(relative(1.1))
 			.cursor_pointer()
+			.on_hover(move |over, _, cx| {
+				if *hover_write.read(cx) != *over {
+					hover_write.update(cx, |h, cx| {
+						*h = *over;
+						cx.notify();
+					});
+				}
+			})
 			.child(number.to_string())
 			.on_click(move |_, _, _| {
 				if opened.send(number).is_err() {
 					eprintln!("[reading] source mark {number} was clicked after its text closed");
 				}
 			});
-		Some(InlineElement::new(mark))
+		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
+		Some(InlineElement::new(outer).with_baseline(px(outer_h - 1.)))
 	}
 }
 

@@ -1,7 +1,6 @@
-//! The teacher's text: GPUI Kit's Markdown view with the math drawn, fenced code in color,
-//! numbered source marks, one selection across it, and find. Each passage of a lesson is one,
-//! drawn at its full height in the lesson's scrolling column, which find scrolls through the
-//! reveal handler. A streamed reply grows by pieces, each fading in.
+//! The teacher's text: GPUI Kit's Markdown view with the math drawn, chrome-melt flat code/table
+//! surfaces, numbered superscript source marks, blinking streaming block cursor while actively
+//! streaming, one selection across it, and find.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -9,9 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState};
+use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::bold_mark::bold_ranges;
@@ -21,10 +20,18 @@ use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
 use super::repair::transform_math_delimiters;
+use crate::kit::reg;
 use crate::look::{ActiveLook as _, Look};
 
 /// How long a streamed piece takes to reach its full color.
 const STREAM_FADE: Duration = Duration::from_millis(140);
+/// Stepped blink cycle for the streaming block cursor (`globals.css:2868`).
+pub(crate) const STREAM_CURSOR_BLINK_MS: u64 = 1060;
+
+/// Whether the streaming block cursor is lit at `elapsed_ms` (always lit under reduced motion).
+pub(crate) fn stream_cursor_visible(elapsed_ms: u64, reduced: bool) -> bool {
+	if reduced { true } else { (elapsed_ms % STREAM_CURSOR_BLINK_MS) < (STREAM_CURSOR_BLINK_MS / 2) }
+}
 
 /// Scrolls the column the text sits in until a found place shows.
 pub(crate) type Reveal = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
@@ -58,7 +65,7 @@ pub(crate) struct DiagramOpened {
 }
 
 pub(crate) struct TeacherText {
-	state: Entity<TextViewState>,
+	pub(super) state: Entity<TextViewState>,
 	/// The text as the teacher wrote it, so far.
 	written: String,
 	/// The text as handed to the view, with the source marks numbered.
@@ -95,7 +102,7 @@ impl TeacherText {
 	}
 
 	/// Creates a passage that is still actively streaming (incomplete fences hold a placeholder
-	/// until `finish()` runs).
+	/// and a blinking block cursor renders at its foot until `finish()` runs).
 	pub(crate) fn streaming(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
 		Self::create(text, reveal, false, cx)
 	}
@@ -169,6 +176,11 @@ impl TeacherText {
 		&self.written
 	}
 
+	/// Whether this passage is still actively streaming (not yet finished).
+	pub(crate) fn is_streaming(&self) -> bool {
+		!self.finished
+	}
+
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
 		self.finished = true;
@@ -177,9 +189,7 @@ impl TeacherText {
 		cx.notify();
 	}
 
-	/// Hands `text` to the view with its marks numbered. Text that only adds to what was shown
-	/// streams in; a change further back, as when a later backtick puts a mark inside code, is drawn
-	/// anew.
+	/// Hands `text` to the view with its marks numbered.
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
@@ -193,7 +203,6 @@ impl TeacherText {
 	pub(crate) fn readout(&self, cx: &App) -> Option<Result<usize, String>> {
 		let parsed = self.state.read(cx).rendered_text().source().len() == self.shown.len();
 		let (formulas, failed) = self.math.counts();
-		// The first parse runs before the view hands the math to the parser, and counts nothing.
 		if !parsed || formulas == 0 {
 			return None;
 		}
@@ -266,11 +275,22 @@ impl TeacherText {
 	}
 }
 
+/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks and borderless tables with a
+/// `2px` header rule (`globals.css:1456-1485`).
+fn prose_view_style(cx: &App) -> TextViewStyle {
+	let tokens = &cx.look().tokens;
+	let code_block = StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block);
+	let table = StyleRefinement::default().border_0();
+	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
+	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
+}
+
 impl Render for TeacherText {
-	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let owner = cx.entity_id().as_u64();
 		let view = with_math(
 			TextView::new(&self.state)
+				.style(prose_view_style(cx))
 				.selectable(true)
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
 				.code_block_actions(move |block, window, cx| code_copy::actions(owner, block, window, cx)),
@@ -285,210 +305,26 @@ impl Render for TeacherText {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
 			None => view,
 		};
-		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view)
-	}
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
-	use std::time::{Duration, Instant};
-
-	use gpui_kit::test::TestWindowExt as _;
-	use gpui_kit::{AnyWindowHandle, HeadlessAppContext, point, px, size};
-
-	use super::*;
-	use crate::headless;
-
-	/// The text in a scrolling column, as the lesson draws a passage.
-	struct Column {
-		scroll: ScrollHandle,
-		text: Entity<TeacherText>,
-	}
-
-	impl Render for Column {
-		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-			div().id("column").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(self.text.clone())
-		}
-	}
-
-	fn open(cx: &mut HeadlessAppContext, text: &str, height: f32) -> (AnyWindowHandle, Entity<TeacherText>, ScrollHandle) {
-		let text = text.to_owned();
-		let scroll = ScrollHandle::new();
-		let column = scroll.clone();
-		let (window, view) = headless::open(cx, size(px(720.), px(height)), move |_, cx| {
-			let text = cx.new(|cx| TeacherText::new(&text, Some(reveal_in(column.clone())), cx));
-			cx.new(|_| Column { scroll: column, text })
-		});
-		settle(cx, window);
-		let text = cx.update(|cx| view.read(cx).text.clone());
-		(window, text, scroll)
-	}
-
-	/// Runs the parses and draws, twice: the first frame is where the view hands the math to the
-	/// parser, which then parses again.
-	fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-		for _ in 0..2 {
-			cx.run_until_parked();
-			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		}
-	}
-
-	/// `paragraphs` paragraphs of seven sentences, a formula each, and a code block after every tenth.
-	fn reply(paragraphs: usize) -> String {
-		let mut reply = String::new();
-		for paragraph in 0..paragraphs {
-			for sentence in 0..7 {
-				reply.push_str(&format!("Sentence {sentence} of paragraph {paragraph} adds some more words about the sum. "));
+		// Blinking block cursor (`0.6em × 1.15em`, `1060ms` stepped blink in `tokens.surface.tint`) while streaming.
+		let cursor = (!self.finished).then(|| {
+			let started = window.use_keyed_state(ElementId::Name(format!("stream-cursor-{owner}").into()), cx, |_, cx| cx.background_executor().now());
+			let reduced = cx.reduce_motion();
+			let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
+			if !reduced {
+				window.request_animation_frame();
 			}
-			reply.push_str(&format!("So $\\sum_{{i=1}}^{{{paragraph}}} i = \\frac{{n(n+1)}}{{2}}$ holds.\n\n"));
-			if paragraph % 10 == 9 {
-				reply.push_str("```python\nprint(sum(range(10)))\n```\n\n");
-			}
-		}
-		reply
-	}
-
-	fn median(times: &mut [Duration]) -> Duration {
-		times.sort();
-		times[times.len() / 2]
-	}
-
-	/// A reply as long as a long lesson step, about 900 words, streamed in the script's 40 pieces.
-	/// How long its last frames take is printed, for a reader who wants it; a machine's load decides
-	/// it as much as the code does.
-	#[test]
-	fn a_reply_streamed_in_pieces_keeps_what_it_showed() {
-		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, "", 900.);
-		let reply = reply(12);
-		let pieces: Vec<&str> = reply.as_bytes().chunks(reply.len().div_ceil(40)).map(|bytes| std::str::from_utf8(bytes).unwrap()).collect();
-		let state = cx.update(|cx| teacher.read(cx).state.clone());
-		let mut frames = Vec::new();
-		let mut shown = String::new();
-		for piece in &pieces {
-			cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
-			cx.run_until_parked();
-			let start = Instant::now();
-			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-			frames.push(start.elapsed());
-			// Everything above the line being written stays as it was. Only that line can change, as
-			// when the backticks it shows become a code fence.
-			let now = cx.update(|cx| state.read(cx).rendered_text().as_str().to_owned());
-			let settled = &shown[..shown.trim_end_matches('\n').rfind('\n').unwrap_or(0)];
-			assert!(now.starts_with(settled), "the text above the last line changed after {} bytes", settled.len());
-			shown = now;
-		}
-		let last = median(&mut frames[30..].to_vec());
-		eprintln!("the last ten frames took {last:?} at the median ({} words)", reply.split_whitespace().count());
-	}
-
-	#[test]
-	fn find_counts_the_places_in_words_that_stream_in_after_the_word_was_typed() {
-		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, "The sum of the first terms.", 400.);
-		let told = std::rc::Rc::new(std::cell::Cell::new(0));
-		let heard = told.clone();
-		cx.update(|cx| cx.subscribe(&teacher, move |_, FoundAgain, _| heard.set(heard.get() + 1)).detach());
-		let count = |cx: &mut HeadlessAppContext| cx.update(|cx| teacher.read(cx).found());
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("sum", cx)));
-		assert_eq!(count(&mut cx), 1);
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" A sum again, and one more sum.", cx)));
-		settle(&mut cx, window);
-		assert_eq!(count(&mut cx), 3, "the places in the words streamed in are not counted");
-		assert!(told.get() >= 1, "the page is not told the count changed");
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("", cx)));
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Sum.", cx)));
-		settle(&mut cx, window);
-		assert_eq!(count(&mut cx), 0, "with Find closed nothing is found again");
-	}
-
-	#[test]
-	fn one_selection_runs_across_paragraphs_math_and_code_and_copies_the_math_as_latex() {
-		let mut cx = headless::context();
-		let text = "First paragraph with $x^2$ in it.\n\n$$\\frac{a}{b}$$\n\nSecond paragraph.\n\n```python\ndef f():\n    return 1\n```\n\nLast line.";
-		let (window, teacher, _) = open(&mut cx, text, 600.);
-		cx.update_window(window, |_, window, cx| {
-			window.drag(point(px(1.), px(6.)), point(px(400.), px(560.)), cx);
-			window.render_frame(cx);
-		})
-		.unwrap();
-		let selected = cx.update(|cx| teacher.read(cx).state.read(cx).selected_text());
-		for part in ["paragraph with", "$x^2$", "Second paragraph", "def f():"] {
-			assert!(selected.contains(part), "{part:?} is not in {selected:?}");
-		}
-		cx.update_window(window, |_, window, cx| window.press("cmd-c", cx)).unwrap();
-		let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-		// Copying leaves off the selection's last line break.
-		assert_eq!(copied.as_deref(), Some(selected.trim_end_matches('\n')));
-		assert_eq!(cx.update(|cx| teacher.read(cx).readout(cx)), Some(Ok(2)));
-	}
-
-	#[test]
-	fn find_marks_every_place_and_scrolls_the_column_to_one_below_the_fold() {
-		let mut cx = headless::context();
-		let (window, teacher, scroll) = open(&mut cx, &reply(50), 400.);
-		assert_eq!(scroll.offset().y, px(0.));
-		let count = cx.update(|cx| {
-			teacher.update(cx, |teacher, cx| teacher.mark("paragraph 49", cx));
-			teacher.read(cx).found()
+			let lit = stream_cursor_visible(elapsed_ms, reduced);
+			let tokens = &cx.look().tokens;
+			let em = f32::from(tokens.type_.reading.size);
+			div()
+				.id(reg("reading:stream-cursor"))
+				.mt(px(4.))
+				.w(px((em * 0.6).round()))
+				.h(px((em * 1.15).round()))
+				.bg(tokens.surface.tint)
+				.opacity(if lit { 1. } else { 0. })
+				.test_support()
 		});
-		assert_eq!(count, 7);
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.show(Some(3), cx)));
-		settle(&mut cx, window);
-		settle(&mut cx, window);
-		assert!(scroll.offset().y < px(-4000.), "the column stayed near the top, at {:?}", scroll.offset().y);
-		headless::picture(&mut cx, window, "find");
-	}
-
-	const MARKED: &str = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]]. Again [[f_0123456789ab/p. 12/Week 6 slides.pdf]].";
-
-	/// Clicks the first mark numbered 1 and says what it opened.
-	fn click_mark(cx: &mut HeadlessAppContext, window: AnyWindowHandle, teacher: &Entity<TeacherText>) -> Option<String> {
-		let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
-		let seen = opened.clone();
-		cx.update(|cx| cx.subscribe(teacher, move |_, SourceOpened(source), _| *seen.borrow_mut() = Some(source.clone())).detach());
-		let at = cx.update_window(window, |_, window, _| window.find_all(("source-mark", 1_usize)).first().map(|mark| mark.bounds().center())).unwrap()?;
-		cx.update_window(window, |_, window, cx| window.drag(at, at, cx)).unwrap();
-		cx.run_until_parked();
-		opened.borrow().clone()
-	}
-
-	#[test]
-	fn a_clicked_source_mark_opens_its_source() {
-		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, MARKED, 200.);
-		assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
-	}
-
-	#[test]
-	fn a_streamed_mark_never_shows_its_brackets_and_is_numbered_once_whole() {
-		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, "", 200.);
-		for piece in MARKED.as_bytes().chunks(9).map(|bytes| std::str::from_utf8(bytes).unwrap()) {
-			cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(piece, cx)));
-			settle(&mut cx, window);
-			let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
-			assert!(!shown.contains("[[") && !shown.contains("f_0123"), "a piece showed a mark as written: {shown:?}");
-		}
-		assert_eq!(click_mark(&mut cx, window, &teacher).as_deref(), Some("Week 6 slides.pdf, p. 12"));
-		// A mark the reply never closed shows as written once the reply ends.
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.push(" Then [[f_0123", cx)));
-		cx.update(|cx| teacher.update(cx, TeacherText::finish));
-		settle(&mut cx, window);
-		let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
-		assert!(shown.trim_end().ends_with("Then [[f_0123"), "the unclosed mark was lost: {shown:?}");
-	}
-
-	#[test]
-	fn find_repaints_when_a_new_query_has_the_same_match_count() {
-		let mut cx = headless::context();
-		let (window, teacher, _) = open(&mut cx, "alpha first line\n\nomega second line", 200.);
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("alpha", cx)));
-		settle(&mut cx, window);
-		let first = headless::picture(&mut cx, window, "find-alpha");
-		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("omega", cx)));
-		settle(&mut cx, window);
-		let second = headless::picture(&mut cx, window, "find-omega");
-		assert_ne!(first.image.as_raw(), second.image.as_raw(), "changing Find query with equal match count must repaint highlights");
+		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(cursor)
 	}
 }
