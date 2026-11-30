@@ -4228,6 +4228,7 @@ dependencies = [
  "jiff 1.0.3",
  "markdown",
  "nix",
+ "os_info",
  "ratex-font",
  "ratex-katex-fonts",
  "ratex-layout",

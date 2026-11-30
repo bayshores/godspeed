@@ -13,6 +13,8 @@ use std::sync::Arc;
 use gs_base::config::Paths;
 use gs_base::{clock, data_lock, tasks};
 
+use crate::os::single_instance::{self, InstanceGuard, InstanceRole};
+
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
 /// How the app runs: in a window the learner sees, or hidden for the self-test or the measure run.
@@ -40,17 +42,33 @@ pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 /// folder can be locked.
 pub(crate) struct Started {
 	pub(crate) app: Arc<gs_services::App>,
+	pub(crate) instance: Option<InstanceGuard>,
 	_lock: Option<File>,
 }
 
+/// Outcome of `start`: either services are live, or a second `Mode::Shown` launch handed off to
+/// the already-running instance and should exit 0 cleanly.
+pub(crate) enum StartOutcome {
+	Ready(Started),
+	HandedOff,
+}
+
 /// The services' start on the data folder, once the guard has let it through.
-pub(crate) async fn start() -> Result<Started, String> {
+pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
 	let mut homes: Vec<PathBuf> = std::env::var_os("HOME").map(PathBuf::from).into_iter().collect();
 	homes.extend(account_home()?);
 	let paths = Paths::from_env();
 	guard(&paths.data, "its data folder", &homes)?;
+	let instance = if mode == Mode::Shown {
+		match single_instance::acquire(&paths.data)? {
+			InstanceRole::Primary(guard) => Some(guard),
+			InstanceRole::HandedOff => return Ok(StartOutcome::HandedOff),
+		}
+	} else {
+		None
+	};
 	let lock = match data_lock::lock(&paths).await {
 		Ok(Some(lock)) => Some(lock),
 		Ok(None) => {
@@ -69,7 +87,7 @@ pub(crate) async fn start() -> Result<Started, String> {
 	if upgraded > 0 {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
-	Ok(Started { app, _lock: lock })
+	Ok(StartOutcome::Ready(Started { app, instance, _lock: lock }))
 }
 
 /// The home folder the account itself names, whatever `HOME` says.

@@ -25,6 +25,7 @@ resvg.workspace = true
 jiff = "1"
 # Exact CommonMark+math parser GPUI Kit uses, for protecting literal code spans in display recovery.
 markdown.workspace = true
+os_info.workspace = true
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true

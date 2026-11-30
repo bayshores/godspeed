@@ -5,31 +5,30 @@
 //! does nothing where its page is not open. Esc closes one thing per press, the top one: a dialog,
 //! then a menu or a pop-up (each closes itself), then it leaves a field, then the page's own.
 
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Task, Window, px};
+use gs_base::config::VERSION;
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleThinking};
 use crate::kit::not_built::{SAID_FOR, Said};
 use crate::kit::shortcuts;
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::os::bug_report;
+use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoAsk, GoDeadlines, GoFiles, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
 use crate::pages::progress::ProgressPage;
 use crate::pages::{Place, SpacePage};
-use crate::route;
-
-/// Where Go to Graph goes, as today's `/graph`.
-const GRAPH: &str = "/graph";
 
 impl Frame {
 	/// `root` answering every key of the list.
 	pub(super) fn answering(root: Div, cx: &mut Context<Self>) -> Div {
 		root.key_context(keymap::FRAME)
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
-			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go(route::place_of(GRAPH, frame.active_space(cx).as_deref()), cx)))
-			.on_action(cx.listener(|frame, _: &Study, _, cx| match frame.active_space(cx) {
-				Some(space) => frame.study_in(space, cx),
-				None => frame.go(Place::Home, cx),
-			}))
+			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go_space_page(SpacePage::Graph, cx)))
+			.on_action(cx.listener(|frame, _: &Study, _, cx| frame.go_study(cx)))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
@@ -50,11 +49,31 @@ impl Frame {
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
+			.on_action(cx.listener(|frame, _: &AboutApp, window, cx| frame.show_about(window, cx)))
+			.on_action(cx.listener(|frame, _: &CheckForUpdates, _, cx| frame.go(Place::Settings, cx)))
+			.on_action(cx.listener(|frame, _: &OpenGodspeedFolder, _, _| {
+				if let Some(app) = frame.app.clone() {
+					menus::open_godspeed_folder(app);
+				}
+			}))
+			.on_action(cx.listener(|_, _: &ReportBug, _, _| bug_report::open()))
+			.on_action(cx.listener(|frame, _: &ZoomReset, _, cx| frame.reset_text_size(cx)))
+			.on_action(cx.listener(|frame, _: &ZoomIn, _, cx| frame.step_text_size(1, cx)))
+			.on_action(cx.listener(|frame, _: &ZoomOut, _, cx| frame.step_text_size(-1, cx)))
+			.on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
+			.on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
+			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
+			.on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+			.on_action(cx.listener(|frame, _: &GoHome, _, cx| frame.go(Place::Home, cx)))
+			.on_action(cx.listener(|frame, _: &GoAsk, _, cx| frame.go(Place::Ask(None), cx)))
+			.on_action(cx.listener(|frame, _: &GoProgress, _, cx| frame.go_space_page(SpacePage::Progress, cx)))
+			.on_action(cx.listener(|frame, _: &GoFiles, _, cx| frame.go_space_page(SpacePage::Files, cx)))
+			.on_action(cx.listener(|frame, _: &GoDeadlines, _, cx| frame.go_space_page(SpacePage::Deadlines, cx)))
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.search.is_some() || frame.ask.is_some() {
+				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.about.is_some() || frame.search.is_some() || frame.ask.is_some() {
 					return;
 				}
 				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
@@ -73,6 +92,23 @@ impl Frame {
 	fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
 		let space = self.place.shown().space().or(self.last_space.as_ref())?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
+	}
+
+	/// Opens `page` in the active space when one is open, or `Place::NoSpace(page)` otherwise.
+	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
+		let place = match self.active_space(cx) {
+			Some(id) => Place::Space { id, page },
+			None => Place::NoSpace(page),
+		};
+		self.go(place, cx);
+	}
+
+	/// Starts a study lesson in the active space, or goes Home when no space is active.
+	pub(crate) fn go_study(&mut self, cx: &mut Context<Self>) {
+		match self.active_space(cx) {
+			Some(space) => self.study_in(space, cx),
+			None => self.go(Place::Home, cx),
+		}
 	}
 
 	fn in_lesson(&self) -> bool {
@@ -120,6 +156,43 @@ impl Frame {
 		let close = move |window: &mut Window, cx: &mut App| {
 			frame.update(cx, |frame, cx| {
 				if let Some(open) = &mut frame.shortcuts {
+					open.close(window, cx);
+				}
+				cx.notify();
+			});
+		};
+		Some(dialog::draw(open, card, close, window, cx))
+	}
+
+	/// Opens the About godspeed dialog from the native app menu.
+	pub(crate) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.about.as_ref().is_some_and(|open| !open.closing()) {
+			return;
+		}
+		let back_to = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+		self.about = Some(Open::new(back_to, window, cx));
+		cx.notify();
+	}
+
+	/// The About godspeed card over the page while open, dropped once its leave has ended.
+	pub(super) fn about_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.about.as_ref().is_some_and(|open| open.gone(window, cx)) {
+			self.about = None;
+		}
+		let open = self.about.as_ref()?;
+		let width = dialog::width(px(360.), window, cx);
+		let tokens = &cx.look().tokens;
+		let body = v_flex()
+			.w_full()
+			.gap(px(8.))
+			.child(Words::new(format!("Version {VERSION}"), Role::Body, tokens.text.one).named("about", "version"))
+			.child(Words::new("A desktop learning workspace.", Role::Ui, tokens.text.two).named("about", "line").wraps())
+			.into_any_element();
+		let card = Card { name: "about", title: "About godspeed".into(), width, body };
+		let frame = cx.entity();
+		let close = move |window: &mut Window, cx: &mut App| {
+			frame.update(cx, |frame, cx| {
+				if let Some(open) = &mut frame.about {
 					open.close(window, cx);
 				}
 				cx.notify();

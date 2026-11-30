@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_cheat_sheet, screens_fields, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_cheat_sheet, screens_fields, screens_graph, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_os_menus, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -87,6 +87,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
+	("os-menus:all", screens_os_menus::os_menu_actions_route_places_zoom_and_about_dialog_cleanly),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("questions:all", screens_questions::question_screens_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
