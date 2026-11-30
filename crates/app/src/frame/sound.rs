@@ -19,7 +19,7 @@ impl Frame {
 	}
 
 	/// Plays the done cue when a learner ticks a deadline done (not on Undo).
-	pub(super) fn play_done(&mut self) {
+	pub(crate) fn play_done(&mut self) {
 		self.audio.play(Sound::Done);
 	}
 

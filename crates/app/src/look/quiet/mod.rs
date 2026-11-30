@@ -5,6 +5,8 @@ mod ask;
 mod ask_chats;
 mod ask_ideas;
 mod ask_setup;
+mod deadline_detail;
+mod deadlines;
 mod files;
 mod frame;
 mod home;
@@ -31,6 +33,8 @@ use crate::look::ActiveLook as _;
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::ask::ask;
+pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
+pub(crate) use self::deadlines::{DeadlinesModel, deadlines};
 pub(crate) use self::files::{FilesModel, files};
 pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;

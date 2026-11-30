@@ -11,6 +11,7 @@ use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
+use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
@@ -63,6 +64,15 @@ impl Room {
 	}
 }
 
+/// Fields for `Head::Deadline`.
+pub(crate) struct DeadlineHead {
+	pub(crate) space: Option<Space>,
+	pub(crate) title: SharedString,
+	pub(crate) is_interview: bool,
+	pub(crate) deadline_id: SharedString,
+	pub(crate) detail: Entity<DeadlineDetailPage>,
+}
+
 /// What the head along the page says about where you are.
 pub(crate) enum Head {
 	/// Home's date, in full and short for a narrow page, and the days studied once they are read.
@@ -74,6 +84,9 @@ pub(crate) enum Head {
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// A mock exam: its space (for the square), deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
+	/// A deadline detail page: its space crumb, deadline title, Cheat sheet link (unless interview),
+	/// and Edit deadline key.
+	Deadline(DeadlineHead),
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }

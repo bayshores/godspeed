@@ -5,6 +5,7 @@
 pub(crate) mod activity;
 pub(crate) mod ask;
 pub(crate) mod deadlines;
+pub(crate) mod deadlines_page;
 pub(crate) mod feed;
 pub(crate) mod files;
 pub(crate) mod files_ops;

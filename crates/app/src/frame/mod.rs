@@ -31,6 +31,7 @@ use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
+use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, drawer_confirm_dialog};
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
@@ -48,6 +49,8 @@ use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
+use crate::pages::deadline_detail::DeadlineDetailPage;
+use crate::pages::deadlines::DeadlinesPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::home::{HomePage, focus_field};
@@ -140,10 +143,12 @@ pub(crate) struct Frame {
 	files: Entity<FilesPage>,
 	file_tree: Entity<FileTreeDrawerPage>,
 	mock: Entity<MockPage>,
+	deadlines: Entity<DeadlinesPage>,
+	deadline_detail: Entity<DeadlineDetailPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 8],
+	_pages: [Subscription; 10],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -228,7 +233,9 @@ impl Frame {
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
-		let mock = cx.new(|cx| MockPage::new(this, app.clone(), window, cx));
+		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
+		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
+		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this, app.clone(), cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, cx| { frame.changes.progress += 1; cx.notify(); }),
@@ -238,6 +245,14 @@ impl Frame {
 			cx.observe(&files, |frame, _, cx| { frame.changes.files += 1; cx.notify(); }),
 			cx.observe(&file_tree, |_, _, cx| cx.notify()),
 			cx.observe(&mock, |_, _, cx| cx.notify()),
+			cx.observe(&deadlines, |frame, _, cx| {
+				frame.changes.deadlines += 1;
+				cx.notify();
+			}),
+			cx.observe(&deadline_detail, |frame, _, cx| {
+				frame.changes.deadline_detail += 1;
+				cx.notify();
+			}),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -283,6 +298,8 @@ impl Frame {
 			files,
 			file_tree,
 			mock,
+			deadlines,
+			deadline_detail,
 			bar,
 			_feed,
 			_pages,
@@ -411,6 +428,16 @@ impl Frame {
 
 	pub(crate) fn lesson_start_state(&self) -> &LessonStartState {
 		&self.lesson_start
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn deadlines(&self) -> &Entity<DeadlinesPage> {
+		&self.deadlines
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn deadline_detail(&self) -> &Entity<DeadlineDetailPage> {
+		&self.deadline_detail
 	}
 
 	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
@@ -545,6 +572,16 @@ impl Render for Frame {
 		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
 		let space_modal = self.space_dialog_drawn(&teacher, window, cx);
 		let mock_modal = mock_end_dialog(&self.mock, &teacher, window, cx);
+		let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
+		let deadlines_modal = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
+		if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
+			self.deadlines.update(cx, |p, _| p.dialog = None);
+		}
+		let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
+		let deadline_detail_modal = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
+		if dl_detail_dialog.is_none() && self.deadline_detail.read(cx).dialog.is_some() {
+			self.deadline_detail.update(cx, |p, _| p.dialog = None);
+		}
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.teacher_doing(cx);
@@ -594,5 +631,7 @@ impl Render for Frame {
 			.children(files_modal)
 			.children(drawer_modal)
 			.children(mock_modal)
+			.children(deadlines_modal)
+			.children(deadline_detail_modal)
 	}
 }
