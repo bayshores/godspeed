@@ -29,12 +29,13 @@ pub(crate) struct DeadlinesPage {
 	app: Option<Arc<gs_services::App>>,
 	frame: WeakEntity<Frame>,
 	pub(crate) space_id: Option<SharedString>,
+	active: bool,
 	pub(crate) record: Read<SpaceDeadlinesData>,
 	pub(crate) dialog: Option<Entity<DeadlineDialogState>>,
 	_dialog_sub: Option<Subscription>,
 	pub(crate) gap_busy: Option<SharedString>,
 	pub(crate) gap_errors: HashMap<SharedString, SharedString>,
-	done_busy: Option<SharedString>,
+	pub(crate) done_busy: Option<SharedString>,
 	_events: Task<()>,
 	_read: Task<()>,
 	_mutate: Task<()>,
@@ -45,12 +46,19 @@ impl DeadlinesPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, cx: &mut Context<Self>) -> Self {
 		let events = app
 			.as_ref()
-			.map(|app| bridge::on_event(&app.events, DEADLINE_EVENTS, cx, |page, _, cx| page.reload(cx)))
+			.map(|app| {
+				bridge::on_event(&app.events, DEADLINE_EVENTS, cx, |page, _, cx| {
+					if page.active {
+						page.reload(cx);
+					}
+				})
+			})
 			.unwrap_or_else(|| Task::ready(()));
 		Self {
 			app,
 			frame,
 			space_id: None,
+			active: false,
 			record: Read::Waiting { since: cx.background_executor().now() },
 			dialog: None,
 			_dialog_sub: None,
@@ -65,7 +73,13 @@ impl DeadlinesPage {
 	}
 
 	pub(crate) fn open_space(&mut self, space_id: &SharedString, cx: &mut Context<Self>) {
-		if self.space_id.as_ref() == Some(space_id) {
+		let same = self.space_id.as_ref() == Some(space_id);
+		let was_active = self.active;
+		self.active = true;
+		if same {
+			if !was_active && self.app.is_some() {
+				self.reload(cx);
+			}
 			return;
 		}
 		self.space_id = Some(space_id.clone());
@@ -79,6 +93,13 @@ impl DeadlinesPage {
 			self.reload(cx);
 		}
 		cx.notify();
+	}
+
+	/// Stops background reloads and closes any open deadline dialog when leaving the tab.
+	pub(crate) fn leave(&mut self) {
+		self.active = false;
+		self.dialog = None;
+		self._dialog_sub = None;
 	}
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {

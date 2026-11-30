@@ -214,10 +214,14 @@ fn deadline_row(
 			.on_click(go_to(&model.frame, Place::CheatSheet(d.id.clone()), window))
 	});
 	let (p_done, dl_id, next_done) = (model.page.clone(), d.id.clone(), !d.done);
+	let done_busy = model.page.read(cx).done_busy.as_ref() == Some(&d.id);
 	let done_label = if d.done { "Undo" } else { "Mark done" };
-	let done_btn = keys::quiet(PAGE, &format!("done-{}", d.id), done_label, cx)
-		.h(px(28.))
-		.on_click(move |_, _, cx| p_done.update(cx, |p, cx| p.toggle_done(dl_id.clone(), next_done, cx)));
+	let mut done_btn = keys::quiet(PAGE, &format!("done-{}", d.id), done_label, cx).h(px(28.));
+	if done_busy {
+		done_btn = done_btn.opacity(0.45);
+	} else {
+		done_btn = done_btn.on_click(move |_, _, cx| p_done.update(cx, |p, cx| p.toggle_done(dl_id.clone(), next_done, cx)));
+	}
 
 	let open_key = Key::new(ctl(PAGE, &format!("open-{}", d.id)), KeyKind::Flat)
 		.flex_1()

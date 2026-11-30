@@ -119,15 +119,26 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 			.children(blob.model.clone().map(|m| detail_kv("Model", m, &format!("blob-model-{}", blob.id), cx)))
 			.children(blob.steps.map(|s| detail_kv("Steps", s.to_string().into(), &format!("blob-steps-{}", blob.id), cx)))
 			.children(open_lesson)
-			.children(failed.then(|| Words::new("Abort failed. Try again.", Role::Ui, tokens.status.wrong).named("activity", &format!("blob-fail-{}", blob.id))))
 			.children(pending.then(|| Words::new("Stopping…", Role::Ui, tokens.text.three).named("activity", &format!("blob-wait-{}", blob.id))))
 			.test_support()
 			.into_any_element()
 	} else {
 		v_flex().w_full().into_any_element()
 	};
+	let abort_err = failed.then(|| {
+		div()
+			.w_full()
+			.px(px(6.))
+			.pb(px(4.))
+			.child(Words::new("Abort failed. Try again.", Role::Ui, tokens.status.wrong).named("activity", &format!("blob-fail-{}", blob.id)))
+	});
 	let motion_key = format!("activity-blob-{}", blob.id);
-	v_flex().w_full().child(h_flex().w_full().gap(px(8.)).items_center().child(head_btn).children(stop_btn)).child(glide(&motion_key, detail_body, window, cx)).into_any_element()
+	v_flex()
+		.w_full()
+		.child(h_flex().w_full().gap(px(8.)).items_center().child(head_btn).children(stop_btn))
+		.children(abort_err)
+		.child(glide(&motion_key, detail_body, window, cx))
+		.into_any_element()
 }
 
 fn detail_kv(name: &str, value: SharedString, thing: &str, cx: &App) -> AnyElement {

@@ -120,6 +120,7 @@ pub(crate) struct LessonRecord {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
 	pub(crate) space_id: Option<SharedString>,
+	pub(crate) deadline_id: Option<SharedString>,
 	pub(crate) kind: ChatKind,
 	pub(crate) plan: LessonPlan,
 	pub(crate) items: Vec<RecordItem>,
@@ -224,6 +225,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let title_str = raw["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Lesson");
 	let title = SharedString::from(title_str.to_owned());
 	let space_id = raw["spaceId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let deadline_id = raw["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
 	let kind = ChatKind::of(raw);
 	let messages = raw["messages"].items();
 	let tree = raw.get("tree").filter(|t| !t.is_null());
@@ -237,7 +239,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {

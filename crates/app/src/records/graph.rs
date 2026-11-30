@@ -325,29 +325,7 @@ pub(crate) fn resolve_fact_file(app: &Arc<gs_services::App>, scope: Option<&str>
 
 /// Opens a file with the system default viewer (`open = true`) or reveals it in the file browser.
 pub(crate) fn show_file_on_disk(path: &Path, open: bool) -> Result<(), String> {
-	if !path.exists() {
-		return Err("This file is no longer on this computer.".to_owned());
-	}
-	#[cfg(target_os = "macos")]
-	let spawned = {
-		let mut cmd = std::process::Command::new("open");
-		if !open {
-			cmd.arg("-R");
-		}
-		cmd.arg(path).spawn()
-	};
-	#[cfg(target_os = "windows")]
-	let spawned = if open {
-		std::process::Command::new("cmd").args(["/C", "start", ""]).arg(path).spawn()
-	} else {
-		std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn()
-	};
-	#[cfg(all(unix, not(target_os = "macos")))]
-	let spawned = {
-		let target = if open { path } else { path.parent().unwrap_or(path) };
-		std::process::Command::new("xdg-open").arg(target).spawn()
-	};
-	spawned.map(|_| ()).map_err(|err| format!("Could not open file: {err}"))
+	super::files_ops::reveal_or_open_path(&path.to_string_lossy(), !open)
 }
 
 #[cfg(test)]

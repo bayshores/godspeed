@@ -60,8 +60,20 @@ impl Frame {
 		(path, space.map(String::from))
 	}
 
-	fn any_dialog_open(&self) -> bool {
-		self.shortcuts.is_some() || self.search.is_some() || self.ask.is_some()
+	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {
+		self.shortcuts.is_some()
+			|| self.search.is_some()
+			|| self.ask.is_some()
+			|| self.space_dialog.is_some()
+			|| self.study.read(cx).is_picker_open()
+			|| self.lesson.read(cx).panels.dialog.is_some()
+			|| self.files.read(cx).browse.confirm.is_some()
+			|| self.file_tree.read(cx).browse.confirm.is_some()
+			|| self.mock.read(cx).confirm_end.is_some()
+			|| self.deadlines.read(cx).dialog.is_some()
+			|| self.deadline_detail.read(cx).dialog.is_some()
+			|| self.progress.read(cx).has_open_dialog()
+			|| self.graph.read(cx).delete_modal.is_some()
 	}
 
 	fn lesson_has_unsent_draft(&self) -> bool {
@@ -81,7 +93,7 @@ impl Frame {
 		let Some(_) = safe_page(&action.page) else { return };
 		let (here_path, here_space) = self.current_place_info();
 		let draft = self.lesson_has_unsent_draft();
-		let dialog = self.any_dialog_open();
+		let dialog = self.has_open_modal(cx);
 		let now = clock::now_ms();
 		if action.open {
 			if open_waits(&here_path, draft, dialog) {
@@ -122,7 +134,7 @@ impl Frame {
 		if !self.view_state.state().follow || self.follow.queue.is_empty() {
 			return;
 		}
-		let dialog = self.any_dialog_open();
+		let dialog = self.has_open_modal(cx);
 		let now = clock::now_ms();
 		if let Some(why) = follow_pause(self.follow_state(), dialog, now) {
 			self.schedule_follow_resume(why, cx);
@@ -273,6 +285,9 @@ impl Frame {
 		if let Place::SavedLesson(id) = self.place.shown() {
 			self.activity_live.ready_lessons.retain(|l| &l.id != id);
 		}
+		if let Place::Ask(Some(id)) = self.place.shown() {
+			self.activity_live.replied_talks.retain(|r| r != id);
+		}
 	}
 
 	/// Tracks round live -> done transitions so the Follow slip stays up for `DONE_MS`.
@@ -313,12 +328,12 @@ impl Frame {
 	}
 
 	/// Builds the Quiet Follow slip model when Activity is shut and a round is live or just finished.
-	pub(super) fn follow_slip_model(&self) -> Option<FollowSlipModel> {
+	pub(super) fn follow_slip_model(&self, cx: &gpui_kit::App) -> Option<FollowSlipModel> {
 		let (here_path, _) = self.current_place_info();
 		let now = clock::now_ms();
 		let round = &self.activity_live.snapshot.round;
 		let live_rows = if round.live { round_timeline(round, &self.activity_live.snapshot.recent) } else { self.follow.last_round_rows.clone() };
-		let pause_why = follow_pause(self.follow_state(), self.any_dialog_open(), now);
+		let pause_why = follow_pause(self.follow_state(), self.has_open_modal(cx), now);
 		let (offer, is_held) = self.active_go_offer();
 		let pause = pause_why.map(|why| (why, self.follow.queue.last().cloned().or_else(|| offer.clone())));
 		let view = slip_view(SlipInput {

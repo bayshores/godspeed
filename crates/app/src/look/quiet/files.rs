@@ -22,7 +22,7 @@ use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::field::field;
 use crate::kit::files_in::{DropSpec, drop_zone};
-use crate::kit::files_tab::cards::{folder_status_row, link_folder_field, linked_folder_button, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
+use crate::kit::files_tab::cards::{folder_status_row, linked_folder_button, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
 use crate::kit::files_tab::model::{
 	FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name, files_summary, grouped_and_filtered, new_since, recent_changes, removed_lately,
 };
@@ -38,7 +38,7 @@ use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::pages::files::FilesPage;
-use crate::pages::files_state::{copy_with_notice, launch_or_report};
+use crate::pages::files_state::launch_or_report;
 use crate::records::Read;
 use crate::records::files::{SearchFilesResult, SpaceFilesData, SpaceTreeData};
 
@@ -62,7 +62,6 @@ struct PageSnapshot {
 	find_query: String,
 	collapsed: HashSet<SharedString>,
 	show_all_recent: bool,
-	linking: bool,
 	search_inside: Option<Read<SearchFilesResult>>,
 	busy: bool,
 	error: Option<SharedString>,
@@ -94,7 +93,6 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 				find_query: state.find_query.clone(),
 				collapsed: state.collapsed.clone(),
 				show_all_recent: state.show_all_recent,
-				linking: state.linking,
 				search_inside: state.search_inside.clone(),
 				busy: state.busy,
 				error: state.error.clone(),
@@ -163,7 +161,6 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 
 fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let toolbar = toolbar_row(model, record, snap, window, cx);
-	let link_form = snap.linking.then(|| link_folder_field(&model.page, snap.busy, window, cx));
 	let summary = summary_card(model, record, snap.boxes, cx);
 	let err_el = snap.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "error").wraps());
 	let waiting = record.waiting_proposal.as_ref().map(|prop| waiting_files_card(&model.page, prop, snap.busy, cx));
@@ -180,7 +177,6 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 		.min_w_0()
 		.gap(px(16.))
 		.child(toolbar)
-		.children(link_form)
 		.children(summary)
 		.children(err_el)
 		.children(waiting)
@@ -221,15 +217,13 @@ fn toolbar_row(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 
 	let folder_btn: Option<AnyElement> = if let Some(path) = &record.linked_folder {
 		Some(linked_folder_button(&model.page, path.clone(), &record.folder_status, snap.busy, window, cx))
-	} else if !snap.linking {
+	} else {
 		let p = model.page.clone();
 		let mut btn = keys::plain(PAGE, "link-folder", "Link a folder", cx).h(cx.look().tokens.size.bar_key);
 		if !snap.busy {
-			btn = btn.on_click(move |_, window, cx| p.update(cx, |p, cx| p.open_link_field(window, cx)));
+			btn = btn.on_click(move |_, _, cx| p.update(cx, FilesPage::pick_folder_to_link));
 		}
 		Some(btn.into_any_element())
-	} else {
-		None
 	};
 
 	let p_add = model.page.clone();
@@ -344,7 +338,8 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 	let groups = grouped_and_filtered(&record.files, &snap.find_query);
 	let searching = !snap.find_query.trim().is_empty();
 	if searching && groups.is_empty() {
-		let (p_search, p_copy) = (model.page.clone(), model.page.clone());
+		let p_search = model.page.clone();
+		let frame_ask = model.frame.clone();
 		let ask_line = ask_inside_line(&snap.find_query);
 		let tokens = &cx.look().tokens;
 		let no_match_card = h_flex()
@@ -366,8 +361,7 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 					.child(
 						keys::quiet(PAGE, "ask-inside", format!("Ask {} to look inside", model.teacher), cx)
 							.on_click(move |_, _, cx| {
-								let frame = p_copy.read(cx).frame.clone();
-								copy_with_notice(&frame, ask_line.clone(), "Copied prompt for Ask", cx);
+								frame_ask.update(cx, |frame, cx| frame.ask_teacher(SharedString::from(ask_line.clone()), cx));
 							}),
 					),
 			)

@@ -295,6 +295,14 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	);
 	click_and_settle(&mut cx, window, ctl("ask", "back-chats"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask(None));
+
+	// Sending on a new Ask chat defers navigation cleanly (no re-entrant Entity<AskPage> borrow panic).
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |page, cx| page.send_line("What should I study?".into(), cx));
+	});
+	settle(&mut cx, window);
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Ask(Some(_))), "new Ask send should navigate cleanly via deferred frame.go");
 }
 
 #[test]

@@ -228,6 +228,21 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 	let remaining_after = cx.update(|cx| frame.read(cx).graph().read(cx).data.ready().map_or(0, |d| d.facts.len()));
 	assert_eq!(remaining_after, 13);
 
+	// Closing chains while selection is populated leaves chains_open false and caches scene cleanly.
+	cx.update_window(window, |_, window, cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| {
+			g.chain_selection.insert("f_bayes".to_owned());
+			g.close_chains(window, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		!g.chains_open && g.scene_cache.borrow().is_some()
+	}));
+
 	// 3. No-space Graph empty state with Add files across narrow + wide.
 	for (width, class) in [WIDTHS[0], WIDTHS[2]] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));

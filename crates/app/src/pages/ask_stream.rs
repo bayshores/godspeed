@@ -1,5 +1,5 @@
-//! Live `gs_services` talk streaming, turn dispatch, chat creation, model persistence, approvals,
-//! and agent setup actions (`SetupFoot`) for `AskPage`.
+//! Live `gs_services` talk streaming, turn dispatch, chat creation, model persistence, and
+//! approvals for `AskPage`.
 
 use std::sync::Arc;
 
@@ -10,10 +10,6 @@ use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
-use gs_services::app::agent_folder::set_folder_agent;
-use gs_services::app::agent_health::check_health;
-use gs_services::app::agent_login::{cancel_login, send_login_code, start_login};
-use gs_services::app::agent_update::start_update;
 use gs_services::jobs::steer_live_chat;
 use gs_services::talk::{create_talk_chat, set_talk_model};
 use gs_services::turns::chat_handler::handle_chat_input;
@@ -25,9 +21,15 @@ use crate::bridge;
 use crate::derive::talk::SKIP_LINE;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::ask::{AskDesk, TalkChatSummary, parse_folder_agent, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
+use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
 use crate::records::lesson::{StreamEvent, parse_sse_line};
 use crate::writing::attachments::DraftAttachment;
+
+struct TurnRollback {
+	text: Option<String>,
+	drafts: Vec<DraftAttachment>,
+	optimistic: bool,
+}
 
 impl AskPage {
 	/// Subscribes to talk chat, turn, work, and agent-health events for the lifetime of `AskPage`.
@@ -77,7 +79,7 @@ impl AskPage {
 					}
 				}
 				EventKind::RecordChanged => {
-					if matches_active && let Some(id) = page.chat_id.clone() {
+					if matches_active && !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
 						page.reload_chat(id, cx);
 					}
 				}
@@ -245,7 +247,8 @@ impl AskPage {
 
 		if let Some(chat_id) = self.chat_id.clone() {
 			self.push_optimistic_user(text.clone(), draft_names);
-			self.dispatch_turn(app, chat_id, ChatInput::Text { text, attachments, about: None }, drafts, cx);
+			let rollback = TurnRollback { text: Some(text.clone()), drafts, optimistic: true };
+			self.dispatch_turn(app, chat_id, ChatInput::Text { text, attachments, about: None }, rollback, cx);
 			return;
 		}
 
@@ -271,7 +274,7 @@ impl AskPage {
 						let new_id = SharedString::from(created["id"].str_or_empty().to_owned());
 						if new_id.is_empty() {
 							page.failure = Some(SharedString::from("Your message didn't go through."));
-							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+							page.restore_composer(Some(text), drafts, cx);
 							cx.notify();
 							return;
 						}
@@ -280,18 +283,31 @@ impl AskPage {
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), draft_names);
 						if let Some(app) = page.app.clone() {
-							page.dispatch_turn(app, new_id, ChatInput::Text { text, attachments, about: None }, drafts, cx);
+							let rollback = TurnRollback { text: Some(text.clone()), drafts, optimistic: true };
+							page.dispatch_turn(app, new_id, ChatInput::Text { text, attachments, about: None }, rollback, cx);
 						}
 					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] could not create talk chat: {why}");
-						page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						page.restore_composer(Some(text), drafts, cx);
 						page.failure = Some(SharedString::from(why));
 						cx.notify();
 					}
 				}
 			},
 		);
+	}
+
+	fn restore_composer(&mut self, text: Option<String>, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		if let Some(text) = text
+			&& !text.is_empty()
+			&& self.writing.read(cx).text(cx).trim().is_empty()
+		{
+			self.writing.update(cx, |box_, cx| box_.set_text(text, cx));
+		}
+		if !drafts.is_empty() {
+			self.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+		}
 	}
 
 	fn apply_local_send(&mut self, text: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
@@ -315,7 +331,14 @@ impl AskPage {
 		self.thread.push(AskThreadItem::You { text: SharedString::from(text), attachments });
 	}
 
-	fn dispatch_turn(&mut self, app: Arc<gs_services::App>, chat_id: SharedString, input: ChatInput, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+	fn dispatch_turn(
+		&mut self,
+		app: Arc<gs_services::App>,
+		chat_id: SharedString,
+		input: ChatInput,
+		rollback: TurnRollback,
+		cx: &mut Context<Self>,
+	) {
 		self.sending = true;
 		self.running = true;
 		self.asks_date = false;
@@ -344,10 +367,11 @@ impl AskPage {
 					Ok(Err(why)) | Err(why) => {
 						page.running = false;
 						page.desk = None;
-						page.sync_writing_box(cx);
-						if !drafts.is_empty() {
-							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						if rollback.optimistic && matches!(page.thread.last(), Some(AskThreadItem::You { .. })) {
+							page.thread.pop();
 						}
+						page.sync_writing_box(cx);
+						page.restore_composer(rollback.text, rollback.drafts, cx);
 						page.failure = Some(SharedString::from(why));
 						cx.notify();
 					}
@@ -361,13 +385,28 @@ impl AskPage {
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		let steer = new_user_steer(&words, &format!("steer_{}", ids::uuid()));
 		let id = chat_id.to_string();
+		let restore = words.to_string();
 		let task = bridge::read(
 			cx,
 			"ask-steer",
 			move || steer_live_chat(&app, &id, steer),
-			|_, result, _| {
-				if let Err(why) = result {
+			move |page, result, cx| match result {
+				Ok(true) => {}
+				Ok(false) => {
+					eprintln!("[ask] steer was not delivered to {chat_id}");
+					if page.chat_id.as_ref() == Some(&chat_id) {
+						page.restore_composer(Some(restore), Vec::new(), cx);
+						page.failure = Some(SharedString::from("Couldn't send that note. Try again."));
+						cx.notify();
+					}
+				}
+				Err(why) => {
 					eprintln!("[ask] steer failed: {why}");
+					if page.chat_id.as_ref() == Some(&chat_id) {
+						page.restore_composer(Some(restore), Vec::new(), cx);
+						page.failure = Some(SharedString::from("Couldn't send that note. Try again."));
+						cx.notify();
+					}
 				}
 			},
 		);
@@ -408,7 +447,8 @@ impl AskPage {
 			self.reload_chat(chat_id, cx);
 			return;
 		}
-		self.dispatch_turn(app, chat_id, ChatInput::Continue, Vec::new(), cx);
+		let rollback = TurnRollback { text: None, drafts: Vec::new(), optimistic: false };
+		self.dispatch_turn(app, chat_id, ChatInput::Continue, rollback, cx);
 	}
 
 	pub(crate) fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
@@ -422,9 +462,23 @@ impl AskPage {
 			cx,
 			"ask-approval",
 			move || answer_approval(&app, &chat, &id, allow, message, selected_ids),
-			|_, result, _| {
-				if let Err(why) = result {
+			move |page, result, cx| match result {
+				Ok(true) => {}
+				Ok(false) => {
+					eprintln!("[ask] answer_approval was not accepted for {chat_id}");
+					if page.chat_id.as_ref() == Some(&chat_id) {
+						page.failure = Some(SharedString::from("Couldn't send that answer. Try again."));
+						page.reload_work(chat_id, cx);
+						cx.notify();
+					}
+				}
+				Err(why) => {
 					eprintln!("[ask] answer_approval failed: {why}");
+					if page.chat_id.as_ref() == Some(&chat_id) {
+						page.failure = Some(SharedString::from("Couldn't send that answer. Try again."));
+						page.reload_work(chat_id, cx);
+						cx.notify();
+					}
 				}
 			},
 		);
@@ -549,101 +603,5 @@ impl AskPage {
 	pub(super) fn close_stream(&mut self, cx: &mut Context<Self>) {
 		let Some((passage, _)) = self.stream_passage.take() else { return };
 		passage.update(cx, TeacherText::finish);
-	}
-
-	/// `SetupFoot`: starts OAuth sign-in for the picked agent and opens its URL in the browser.
-	pub(crate) fn start_setup_login(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self.setup_error = None;
-		self._setup = bridge::run(
-			cx,
-			"ask-login",
-			async move { start_login(&app).await.map_err(|err| err.message().to_owned()) },
-			|page, result, cx| match result {
-				Ok(Ok(url)) => {
-					cx.open_url(&url);
-					page.reload_health_and_models(cx);
-				}
-				Ok(Err(why)) | Err(why) => {
-					page.setup_error = Some(SharedString::from(why));
-					cx.notify();
-				}
-			},
-		);
-	}
-
-	pub(super) fn send_setup_login_code(&mut self, code: String, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self.setup_error = None;
-		self._setup = bridge::run(
-			cx,
-			"ask-login-code",
-			async move { send_login_code(&app, &code).await.map_err(|err| err.message().to_owned()) },
-			|page, result, cx| match result {
-				Ok(Ok(())) => page.reload_health_and_models(cx),
-				Ok(Err(why)) | Err(why) => {
-					page.setup_error = Some(SharedString::from(why));
-					cx.notify();
-				}
-			},
-		);
-	}
-
-	pub(crate) fn cancel_setup_login(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self._setup = bridge::run(
-			cx,
-			"ask-login-cancel",
-			async move { cancel_login(&app).await.map_err(|err| err.message().to_owned()) },
-			|page, _, cx| page.reload_health_and_models(cx),
-		);
-	}
-
-	pub(crate) fn start_setup_update(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self.setup_error = None;
-		self._setup = bridge::run(
-			cx,
-			"ask-update",
-			async move { start_update(&app).await },
-			|page, result, cx| match result {
-				Ok(Ok(_)) => page.reload_health_and_models(cx),
-				Ok(Err(why)) | Err(why) => {
-					page.setup_error = Some(SharedString::from(why));
-					cx.notify();
-				}
-			},
-		);
-	}
-
-	pub(crate) fn recheck_setup(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		self.setup_error = None;
-		check_health(&app);
-		self.reload_health_and_models(cx);
-	}
-
-	pub(crate) fn switch_agent(&mut self, agent_name: &'static str, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else {
-			self.health.agent = SharedString::from(agent_name);
-			self.health.askable = true;
-			self.health.title = None;
-			cx.notify();
-			return;
-		};
-		self.setup_error = None;
-		let agent = parse_folder_agent(agent_name);
-		self._setup = bridge::read(
-			cx,
-			"ask-switch-agent",
-			move || set_folder_agent(&app, agent),
-			|page, result, cx| match result {
-				Ok(Ok(_)) => page.reload_health_and_models(cx),
-				Ok(Err(why)) | Err(why) => {
-					page.setup_error = Some(SharedString::from(why));
-					cx.notify();
-				}
-			},
-		);
 	}
 }

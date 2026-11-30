@@ -2,12 +2,11 @@
 //! retrying, stopping, removing saved rules, remaking older sheets, Show in Finder / Print, and
 //! answering `AskedOn::Sheet` Permission / Plan approval cards with inline steering.
 
-use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, SharedString, Window};
+use gpui_kit::{Context, SharedString, Window};
 use gs_base::base64;
 use gs_core::messages::attachments::ChatAttachment;
 
-use super::cheat_sheet::{CheatSheetPage, SheetApprovalSteer};
+use super::cheat_sheet::CheatSheetPage;
 use crate::bridge;
 use crate::derive::cheat_sheet::REMAKE_PROMPT;
 use crate::records::cheat_sheet::{
@@ -293,50 +292,15 @@ impl CheatSheetPage {
 
 	/// True while an approval card's inline steering input is open.
 	pub(crate) fn is_steering_approval(&self) -> bool {
-		self.approval_steer.is_some()
+		self.approvals.is_steering()
 	}
 
 	pub(crate) fn is_plan_item_checked(&self, approval_id: &SharedString, item_id: &SharedString) -> bool {
-		self.plan_unchecked.get(approval_id).is_none_or(|off| !off.contains(item_id))
-	}
-
-	pub(crate) fn toggle_plan_item(&mut self, approval_id: SharedString, item_id: SharedString, cx: &mut Context<Self>) {
-		let off = self.plan_unchecked.entry(approval_id).or_default();
-		if !off.remove(&item_id) {
-			off.insert(item_id);
-		}
-		cx.notify();
-	}
-
-	pub(crate) fn open_approval_steer(&mut self, approval_id: SharedString, placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-		field.update(cx, |input, cx| input.focus(window, cx));
-		let _sub = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
-			InputEvent::PressEnter { .. } => page.submit_approval_steer(window, cx),
-			InputEvent::Change => cx.notify(),
-			_ => {}
-		});
-		self.approval_steer = Some(SheetApprovalSteer { id: approval_id, field, back_to, _sub });
-		cx.notify();
-	}
-
-	pub(crate) fn close_approval_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(steer) = self.approval_steer.take() else { return };
-		window.focus(&steer.back_to, cx);
-		cx.notify();
+		self.approvals.is_item_checked(approval_id, item_id)
 	}
 
 	pub(crate) fn submit_approval_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some((id, message)) = self.approval_steer.as_ref().map(|steer| (steer.id.clone(), steer.field.read(cx).value().trim().to_owned())) else {
-			return;
-		};
-		if message.is_empty() {
-			return;
-		}
-		if let Some(steer) = self.approval_steer.take() {
-			window.focus(&steer.back_to, cx);
-		}
+		let Some((id, message)) = self.approvals.take_steer_message(window, cx) else { return };
 		self.send_approval(id, false, Some(message), cx);
 	}
 
@@ -354,18 +318,12 @@ impl CheatSheetPage {
 			return;
 		}
 		let note = (!items.is_empty() && chosen.len() < items.len()).then(|| format!("Proceed only with: {}", chosen.join(", ")));
-		self.plan_unchecked.remove(&approval_id);
-		if self.approval_steer.as_ref().is_some_and(|s| s.id == approval_id) {
-			self.approval_steer = None;
-		}
+		self.approvals.clear_card(&approval_id);
 		self.send_approval(approval_id, true, note, cx);
 	}
 
 	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
-		self.plan_unchecked.remove(&approval_id);
-		if self.approval_steer.as_ref().is_some_and(|s| s.id == approval_id) {
-			self.approval_steer = None;
-		}
+		self.approvals.clear_card(&approval_id);
 		self.send_approval(approval_id, allow, None, cx);
 	}
 

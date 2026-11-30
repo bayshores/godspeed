@@ -56,7 +56,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.search.is_some() || frame.ask.is_some() {
+				if !frame.in_lesson() || frame.has_open_modal(cx) {
 					return;
 				}
 				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
@@ -143,7 +143,11 @@ impl Frame {
 			return;
 		}
 		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
-			self.cheat_sheet.update(cx, |sheet, cx| sheet.close_approval_steer(window, cx));
+			self.cheat_sheet.update(cx, |sheet, cx| {
+				if sheet.approvals.close_steer(window, cx) {
+					cx.notify();
+				}
+			});
 			return;
 		}
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
@@ -174,9 +178,7 @@ impl Frame {
 		match self.place.shown() {
 			Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress) => self.progress.update(cx, ProgressPage::escape),
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
-				if files.linking {
-					files.cancel_link_field(cx);
-				} else if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
+				if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
 					files.browse.cancel_edit();
 					cx.notify();
 				} else if files.boxes_shown() {

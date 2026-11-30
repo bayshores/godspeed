@@ -41,7 +41,8 @@ pub(crate) struct MockPage {
 	pub(super) unsaved: HashSet<String>,
 	pub(super) opened_at_ms: i64,
 	pub(crate) clock_left: Option<u64>,
-	time_up_fired: bool,
+	pub(super) time_up_fired: bool,
+	active: bool,
 	freeze_clock: bool,
 	pub(crate) action_busy: bool,
 	pub(crate) action_error: Option<SharedString>,
@@ -105,6 +106,7 @@ impl MockPage {
 			opened_at_ms: clock::now_ms(),
 			clock_left: None,
 			time_up_fired: false,
+			active: false,
 			freeze_clock: false,
 			action_busy: false,
 			action_error: None,
@@ -137,7 +139,16 @@ impl MockPage {
 	/// Opens `mock` inside `space`, resetting per-mock transient state and subscribing to live
 	/// `EventKind::MocksChanged` updates.
 	pub(crate) fn open(&mut self, space: SharedString, mock: SharedString, cx: &mut Context<Self>) {
-		if self.space_id == space && self.mock_id == mock && !matches!(self.view, Read::Failed(_)) {
+		let same = self.space_id == space && self.mock_id == mock && !matches!(self.view, Read::Failed(_));
+		if same && self.active {
+			return;
+		}
+		self.active = true;
+		if same {
+			self.subscribe_events(space, cx);
+			self.sync_loops(cx);
+			self.reload(cx);
+			cx.notify();
 			return;
 		}
 		self.space_id = space.clone();
@@ -167,6 +178,12 @@ impl MockPage {
 		self._run = Task::ready(());
 		self._timer = Task::ready(());
 		self._autosave = Task::ready(());
+		self.subscribe_events(space, cx);
+		self.reload(cx);
+		cx.notify();
+	}
+
+	fn subscribe_events(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self._events = match &self.app {
 			Some(app) => bridge::on_event(&app.events, &[EventKind::MocksChanged], cx, move |this: &mut MockPage, event, cx| {
 				if event.payload["spaceId"].as_str() == Some(space.as_ref()) {
@@ -175,12 +192,11 @@ impl MockPage {
 			}),
 			None => Task::ready(()),
 		};
-		self.reload(cx);
-		cx.notify();
 	}
 
 	/// Leaves the mock page: flushes any unsaved running answer and stops live loops.
 	pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+		self.active = false;
 		if self.dirty && self.is_running() {
 			self.save_current_answer(None, cx);
 		}
@@ -239,6 +255,9 @@ impl MockPage {
 				self.at = 0;
 			}
 		}
+		if prev_state != Some(next_state) {
+			self.action_error = None;
+		}
 		if prev_state == Some(MockState::Paused) && next_state == MockState::Running {
 			self.opened_at_ms = clock::now_ms();
 		}
@@ -284,9 +303,7 @@ impl MockPage {
 			_ => None,
 		};
 		self._timer = if state == MockState::Running && timed && !self.freeze_clock {
-			if self.clock_left == Some(0) && !self.time_up_fired {
-				self.time_up_fired = true;
-				self.end_mock(cx);
+			if self.clock_left == Some(0) && !self.time_up_fired && self.end_mock_inner(true, cx) {
 				Task::ready(())
 			} else {
 				self.spawn_clock_loop(cx)
@@ -339,12 +356,7 @@ impl MockPage {
 		let left = view.mock.seconds_left(clock::now_ms()).unwrap_or(0);
 		self.clock_left = Some(left);
 		cx.notify();
-		if left == 0 && !self.time_up_fired {
-			self.time_up_fired = true;
-			self.end_mock(cx);
-			return false;
-		}
-		true
+		!(left == 0 && !self.time_up_fired && self.end_mock_inner(true, cx))
 	}
 
 	pub(crate) fn is_running(&self) -> bool {

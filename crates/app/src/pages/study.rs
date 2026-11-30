@@ -67,8 +67,6 @@ pub(crate) struct StudyPage {
 	pub(crate) facts: Vec<FactPick>,
 	pub(crate) picks: Vec<FactPick>,
 	pub(crate) picker: Option<dialog::Open>,
-	pub(crate) busy_on: Option<SharedString>,
-	pub(crate) error: Option<SharedString>,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) picker_scroll: ScrollHandle,
 	pending_drafts: Vec<DraftAttachment>,
@@ -83,8 +81,8 @@ impl StudyPage {
 		let _field_sub = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
 			InputEvent::PressEnter { .. } => page.start_typed(window, cx),
 			InputEvent::Change => {
-				if page.error.is_some() {
-					page.error = None;
+				if let Some(frame) = page.frame.upgrade() {
+					cx.defer(move |cx| frame.update(cx, Frame::clear_lesson_start_error));
 				}
 				cx.notify();
 			}
@@ -106,8 +104,6 @@ impl StudyPage {
 			facts: Vec::new(),
 			picks: Vec::new(),
 			picker: None,
-			busy_on: None,
-			error: None,
 			scroll: ScrollHandle::new(),
 			picker_scroll: ScrollHandle::new(),
 			pending_drafts: Vec::new(),
@@ -122,8 +118,6 @@ impl StudyPage {
 	pub(crate) fn open(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		let changed = self.space != space;
 		self.space = space.clone();
-		self.busy_on = None;
-		self.error = None;
 		if changed {
 			self.facts.clear();
 			self.picks.clear();
@@ -143,10 +137,14 @@ impl StudyPage {
 		self.facts.clear();
 		self.picks.clear();
 		self.picker = None;
-		self.error = None;
 		if let Some(frame) = self.frame.upgrade() {
 			let chosen = space.clone();
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_active_space(chosen, cx)));
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| {
+					frame.clear_lesson_start_error(cx);
+					frame.set_active_space(chosen, cx);
+				});
+			});
 		}
 		self.reload_facts(space, cx);
 		cx.notify();
@@ -184,9 +182,13 @@ impl StudyPage {
 		!self.field.read(cx).value().trim().is_empty() || !self.picks.is_empty()
 	}
 
+	fn is_starting(&self, cx: &App) -> bool {
+		self.frame.upgrade().is_some_and(|frame| frame.read(cx).lesson_start_busy())
+	}
+
 	/// Starts a lesson from the typed topic, any picked graph facts, and any attached files.
 	pub(crate) fn start_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.busy_on.is_some() {
+		if self.is_starting(cx) {
 			return;
 		}
 		let title = self.field.read(cx).value().trim().to_owned();
@@ -198,8 +200,6 @@ impl StudyPage {
 		let drafts = self.attachments.take_drafts();
 		let attachments = drafts.iter().map(|d| d.attachment.clone()).collect();
 		self.pending_drafts = drafts;
-		self.busy_on = Some(SharedString::from("typed"));
-		self.error = None;
 		let space = self.space.clone();
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
@@ -211,32 +211,26 @@ impl StudyPage {
 
 	/// Clears the typed topic, picks, and pending drafts once a started lesson opens.
 	pub(crate) fn clear_after_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.busy_on = None;
-		self.error = None;
 		self.picks.clear();
 		self.pending_drafts.clear();
 		self.field.update(cx, |input, cx| input.set_value("", window, cx));
 		cx.notify();
 	}
 
-	/// Restores waiting drafts and displays an inline error when lesson creation fails.
-	pub(crate) fn fail_start(&mut self, message: SharedString, cx: &mut Context<Self>) {
-		self.busy_on = None;
-		self.error = Some(message);
+	/// Restores waiting attachment drafts if lesson creation fails or is rejected as busy.
+	pub(crate) fn restore_pending_drafts(&mut self, cx: &mut Context<Self>) {
 		if !self.pending_drafts.is_empty() {
 			let drafts = std::mem::take(&mut self.pending_drafts);
 			self.attachments.restore_drafts(drafts);
+			cx.notify();
 		}
-		cx.notify();
 	}
 
 	pub(crate) fn start_deadline(&mut self, deadline_id: SharedString, homework: bool, cx: &mut Context<Self>) {
-		if self.busy_on.is_some() {
+		if self.is_starting(cx) {
 			return;
 		}
 		let Some(space) = self.space.clone() else { return };
-		self.busy_on = Some(if homework { SharedString::from(format!("homework {deadline_id}")) } else { deadline_id.clone() });
-		self.error = None;
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_deadline_lesson(space, deadline_id, homework, cx)));
 		}
@@ -244,11 +238,9 @@ impl StudyPage {
 	}
 
 	pub(crate) fn start_file(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
-		if self.busy_on.is_some() {
+		if self.is_starting(cx) {
 			return;
 		}
-		self.busy_on = Some(file_id.clone());
-		self.error = None;
 		let space = self.space.clone();
 		let id = file_id.to_string();
 		if let Some(frame) = self.frame.upgrade() {
@@ -258,12 +250,10 @@ impl StudyPage {
 	}
 
 	pub(crate) fn start_path(&mut self, topic_id: SharedString, cx: &mut Context<Self>) {
-		if self.busy_on.is_some() {
+		if self.is_starting(cx) {
 			return;
 		}
 		let Some(space) = self.space.clone() else { return };
-		self.busy_on = Some(topic_id.clone());
-		self.error = None;
 		let id = topic_id.to_string();
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space, id, cx)));
@@ -272,11 +262,9 @@ impl StudyPage {
 	}
 
 	pub(crate) fn start_topic(&mut self, topic_id: SharedString, cx: &mut Context<Self>) {
-		if self.busy_on.is_some() {
+		if self.is_starting(cx) {
 			return;
 		}
-		self.busy_on = Some(topic_id.clone());
-		self.error = None;
 		let space = self.space.clone();
 		let id = topic_id.to_string();
 		if let Some(frame) = self.frame.upgrade() {

@@ -17,7 +17,7 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, Obj, json};
 use gs_services::App;
 use gs_services::app::agent_actions::record_deadline_change;
-use gs_services::app::agent_folder::{space_shortcut_dir, shortcut_path_problem};
+use gs_services::app::agent_folder::space_shortcut_dir;
 use gs_services::spaces::{
 	SpaceFailure, add_copied_file, add_space_deadline, close_space_work, deadline_with_space, delete_space, folder_status_of, link_folder, list_deadlines_done_on,
 	deadline_about, list_open_deadlines, list_space_deadlines, remove_file, remove_space_deadline, retry_file, scan_linked_folder, set_file_kind, start_space_scanner, unlink_folder,
@@ -262,9 +262,6 @@ async fn link(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) -
 	let Some(path) = body.get("path").and_then(Json::as_str).map(text::trim).filter(|p| !p.is_empty()) else {
 		return Ok(error(400, "path is required"));
 	};
-	if let Some(problem) = shortcut_path_problem(&app, path) {
-		return Ok(error(400, &problem));
-	}
 	match link_folder(&app, &id, path) {
 		Ok(space) => Ok(reply::json(200, &json!({ "space": space }))),
 		Err(failure) => refused(failure),

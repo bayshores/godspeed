@@ -170,6 +170,7 @@ pub(crate) struct LessonPage {
 	pub(crate) chat_id: Option<SharedString>,
 	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
+	pub(crate) deadline_id: Option<SharedString>,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
@@ -233,6 +234,7 @@ impl LessonPage {
 			chat_id: None,
 			title: SharedString::from("Lesson"),
 			space: None,
+			deadline_id: None,
 			plan_steps: Vec::new(),
 			done: 0,
 			current: None,
@@ -354,6 +356,7 @@ impl LessonPage {
 		self.chat_id = chat_id;
 		self.title = SharedString::from("Lesson");
 		self.space = space;
+		self.deadline_id = None;
 		self.plan_steps.clear();
 		self.done = 0;
 		self.current = None;
@@ -406,6 +409,7 @@ impl LessonPage {
 		if record.space_id.is_some() {
 			self.space = record.space_id;
 		}
+		self.deadline_id = record.deadline_id;
 		self.plan_steps = record.plan.steps.into_iter().map(|s| s.title).collect();
 		self.done = record.plan.done;
 		self.current = record.plan.current;

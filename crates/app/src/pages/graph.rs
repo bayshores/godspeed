@@ -16,7 +16,7 @@ use gs_base::events::EventKind;
 
 use crate::bridge;
 use crate::derive::graph::{Cam, CamFrame, FindMatches, InView, between_cam, cam_on_topic, ease_out_cubic, find_matches, home_cam, is_near, pan_by, pitch_of, project, top_zoom, view_rect, wheel_factor, zoom_at, zoomed};
-use crate::derive::graph_chain::{ChainSort, ChainSortCol, next_sort};
+use crate::derive::graph_chain::ChainSort;
 use crate::derive::graph_figures::{CanvasHit, Figures, count_in_view, hit_test};
 use crate::derive::graph_layout::Sky;
 use crate::frame::Frame;
@@ -55,6 +55,9 @@ pub(crate) struct CachedScene {
 	pub(crate) figures: Figures,
 }
 
+/// Cached constellation scene keyed by `(data_version, canvas_width_px, canvas_height_px)`.
+pub(crate) type SceneCache = Rc<RefCell<Option<((u64, u32, u32), CachedScene)>>>;
+
 /// Active pointer drag state on the constellation canvas.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DragState {
@@ -80,6 +83,7 @@ pub(crate) struct GraphPage {
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) active: bool,
 	pub(crate) data: Read<GraphData>,
+	pub(crate) data_version: u64,
 	pub(crate) find_open: bool,
 	pub(crate) find_input: Entity<InputState>,
 	pub(crate) find_query: String,
@@ -94,6 +98,7 @@ pub(crate) struct GraphPage {
 	pub(crate) pending_flight: Option<PendingFlight>,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
 	pub(crate) last_scene: Rc<RefCell<Option<CachedScene>>>,
+	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
 	pub(crate) chains_open: bool,
 	pub(crate) chain_search: Entity<InputState>,
@@ -231,6 +236,7 @@ impl GraphPage {
 			scope: None,
 			active: false,
 			data: Read::Waiting { since: cx.background_executor().now() },
+			data_version: 0,
 			find_open: false,
 			find_input,
 			find_query: String::new(),
@@ -245,6 +251,7 @@ impl GraphPage {
 			pending_flight: None,
 			last_canvas_bounds: Rc::new(Cell::new(Bounds::default())),
 			last_scene: Rc::new(RefCell::new(None)),
+			scene_cache: Rc::new(RefCell::new(None)),
 			drag: None,
 			chains_open: false,
 			chain_search,
@@ -288,7 +295,7 @@ impl GraphPage {
 		self.drag = None;
 	}
 
-	fn reset_view_state(&mut self) {
+	pub(super) fn reset_view_state(&mut self) {
 		self.find_open = false;
 		self.find_query.clear();
 		self.selected_topic = None;
@@ -361,6 +368,8 @@ impl GraphPage {
 		let valid_ids: HashSet<&str> = data.facts.iter().map(|f| f.id.as_ref()).collect();
 		self.chain_selection.retain(|id| valid_ids.contains(id.as_str()));
 		self.data = Read::Ready(data);
+		self.data_version = self.data_version.wrapping_add(1);
+		*self.scene_cache.borrow_mut() = None;
 		cx.notify();
 	}
 
@@ -624,44 +633,6 @@ impl GraphPage {
 		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
 		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
 		hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)
-	}
-
-	/// Returns or creates a cached `TeacherText` entity for rendering a fact's statement with math.
-	pub(crate) fn fact_statement_text(&mut self, fact_id: &str, statement: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
-		let key = format!("{fact_id}:{statement}");
-		if let Some(existing) = self.fact_texts.get(&key) {
-			return existing.clone();
-		}
-		if self.fact_texts.len() >= 32 {
-			self.fact_texts.clear();
-		}
-		let entity = cx.new(|cx| TeacherText::new(statement, None, cx));
-		self.fact_texts.insert(key, entity.clone());
-		entity
-	}
-
-	/// Toggles a sort column in the All-facts chain table.
-	pub(crate) fn toggle_chain_sort(&mut self, col: ChainSortCol, cx: &mut Context<Self>) {
-		self.chain_sort = next_sort(self.chain_sort, col);
-		cx.notify();
-	}
-
-	/// Injects a fixed `GraphData` fixture in headless Mac tests.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_fixture(&mut self, scope: Option<SharedString>, data: Read<GraphData>, cx: &mut Context<Self>) {
-		self.scope = scope;
-		self.active = true;
-		self.reset_view_state();
-		self.data = data;
-		cx.notify();
-	}
-
-	/// Closes the delete modal if its leave animation has finished.
-	pub(crate) fn sweep_delete_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.delete_modal.as_ref().is_some_and(|m| m.open.as_ref().is_some_and(|o| o.gone(window, cx))) {
-			self.delete_modal = None;
-			cx.notify();
-		}
 	}
 }
 

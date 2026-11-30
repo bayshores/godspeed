@@ -185,6 +185,7 @@ impl MockPage {
 		}
 		let pending = self.snapshot_all_pending_saves(cx);
 		let Some(app) = self.app.clone() else { return };
+		self.saves.clear();
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id) = (expected_space.to_string(), expected_mock.to_string());
 		self.action_busy = true;
@@ -244,27 +245,48 @@ impl MockPage {
 
 	/// Saves the current answer and ends the mock (`MockAction::End`).
 	pub(crate) fn end_mock(&mut self, cx: &mut Context<Self>) {
+		let _ = self.end_mock_inner(false, cx);
+	}
+
+	/// Dispatches `MockAction::End` after flushing pending answers; returns `true` when dispatched.
+	pub(super) fn end_mock_inner(&mut self, from_expiry: bool, cx: &mut Context<Self>) -> bool {
 		if self.action_busy {
-			return;
+			return false;
 		}
 		let pending = if self.is_running() { self.snapshot_all_pending_saves(cx) } else { Vec::new() };
-		let Some(app) = self.app.clone() else { return };
+		let Some(app) = self.app.clone() else { return false };
+		self.saves.clear();
 		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
 		let (space_id, mock_id) = (expected_space.to_string(), expected_mock.to_string());
 		self.action_busy = true;
+		if from_expiry {
+			self.time_up_fired = true;
+		}
 		self.action_error = None;
 		cx.notify();
 		self._action = bridge::run(
 			cx,
 			"end mock",
 			async move {
+				let mut already_over = false;
 				for (question_id, answer) in pending {
 					let qid = question_id.clone();
 					if let Err(err) = change_mock_now(app.clone(), space_id.clone(), mock_id.clone(), MockAction::Answer { question_id, answer }).await {
+						if err.contains("Time is up.") {
+							already_over = true;
+							break;
+						}
 						eprintln!("[mock] couldn't flush answer {qid} before ending {mock_id}: {err}");
 					}
 				}
-				change_mock_now(app, space_id, mock_id, MockAction::End).await
+				if already_over {
+					return Ok(());
+				}
+				match change_mock_now(app, space_id, mock_id, MockAction::End).await {
+					Ok(()) => Ok(()),
+					Err(why) if from_expiry && (why.contains("Time is up.") || why.contains("isn't running")) => Ok(()),
+					Err(why) => Err(why),
+				}
 			},
 			move |this, result, cx| {
 				if this.space_id != expected_space || this.mock_id != expected_mock {
@@ -276,11 +298,17 @@ impl MockPage {
 						this.unsaved.clear();
 						this.reload(cx);
 					}
-					Ok(Err(why)) | Err(why) => this.action_error = Some(format!("The mock didn't end: {why}").into()),
+					Ok(Err(why)) | Err(why) => {
+						if from_expiry {
+							this.time_up_fired = false;
+						}
+						this.action_error = Some(format!("The mock didn't end: {why}").into());
+					}
 				}
 				cx.notify();
 			},
 		);
+		true
 	}
 
 	pub(crate) fn set_confirm_remove(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -350,6 +378,8 @@ impl MockPage {
 	/// Opens a review lesson on graded question `question_id` through `Frame::start_mock_review_lesson`.
 	pub(crate) fn go_over(&mut self, question_id: String, cx: &mut Context<Self>) {
 		let (space_id, mock_id) = (self.space_id.clone(), self.mock_id.to_string());
-		let _ = self.frame.update(cx, |frame, cx| frame.start_mock_review_lesson(space_id, mock_id, question_id, cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_mock_review_lesson(space_id, mock_id, question_id, cx)));
+		}
 	}
 }

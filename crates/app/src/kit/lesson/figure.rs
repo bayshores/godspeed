@@ -11,7 +11,7 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, div, img, px};
-use image::{Frame, ImageFormat, RgbaImage};
+use image::{Frame, RgbaImage};
 use resvg::{tiny_skia, usvg};
 
 use crate::derive::lesson_layout::{figure_size, themed_figure};
@@ -55,9 +55,9 @@ fn ink_in(pixels: &[u8], ink: Rgb, paper: Rgb) -> Vec<u8> {
 		.collect()
 }
 
-/// The page piece decoded, as printed or in `ink` on `paper`.
+/// The page piece decoded (PNG, JPEG, WebP, etc.), as printed or in `ink` on `paper`.
 fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
-	let page = image::load_from_memory_with_format(bytes, ImageFormat::Png).map_err(|err| err.to_string())?.to_rgba8();
+	let page = image::load_from_memory(bytes).map_err(|err| err.to_string())?.to_rgba8();
 	let (width, height) = page.dimensions();
 	let pixels = match ink {
 		Some((ink, paper)) => ink_in(page.as_raw(), ink, paper),
@@ -68,9 +68,9 @@ fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
 }
 
 /// Decoded page pieces kept by `(content hash, byte length, ink colors)` so GPU textures are not
-/// rebuilt each frame and freed buffers cannot alias onto newer ones.
+/// rebuilt each frame, decode failures don't retry each repaint, and freed buffers cannot alias.
 #[derive(Default)]
-struct Pictures(Vec<(u64, usize, Ink, Arc<RenderImage>)>);
+struct Pictures(Vec<(u64, usize, Ink, Option<Arc<RenderImage>>)>);
 
 impl Global for Pictures {}
 
@@ -86,21 +86,20 @@ fn picture(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>
 	let (hash, len) = (hash_bytes(bytes), bytes.len());
 	let kept = cx.default_global::<Pictures>();
 	if let Some((_, _, _, picture)) = kept.0.iter().find(|(h, n, made, _)| *h == hash && *n == len && *made == ink) {
-		return Some(picture.clone());
+		return picture.clone();
 	}
-	match drawn(bytes, ink) {
-		Ok(picture) => {
-			if kept.0.len() >= 48 {
-				kept.0.remove(0);
-			}
-			kept.0.push((hash, len, ink, picture.clone()));
-			Some(picture)
-		}
+	let decoded = match drawn(bytes, ink) {
+		Ok(picture) => Some(picture),
 		Err(why) => {
 			eprintln!("[lesson] the printed page could not be drawn: {why}");
 			None
 		}
+	};
+	if kept.0.len() >= 48 {
+		kept.0.remove(0);
 	}
+	kept.0.push((hash, len, ink, decoded.clone()));
+	decoded
 }
 
 /// Decodes `bytes` into a cached `RenderImage`, either as printed or recolored in Quiet's ink.
@@ -286,10 +285,21 @@ mod tests {
 	fn a_png_page_decodes_at_its_dimensions() {
 		let img = RgbaImage::from_pixel(12, 6, image::Rgba([255, 255, 255, 255]));
 		let mut encoded = Vec::new();
-		img.write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png).unwrap();
+		img.write_to(&mut Cursor::new(&mut encoded), image::ImageFormat::Png).unwrap();
 		let picture = drawn(&encoded, None).unwrap();
 		let size = picture.size(0);
 		assert_eq!((size.width.0, size.height.0), (12, 6));
+	}
+
+	#[test]
+	fn a_jpeg_attachment_decodes_and_corrupt_bytes_fail_cleanly() {
+		let img = image::RgbImage::from_pixel(16, 10, image::Rgb([180, 120, 60]));
+		let mut jpeg = Vec::new();
+		img.write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+		let picture = drawn(&jpeg, None).expect("JPEG bytes should decode via load_from_memory");
+		let size = picture.size(0);
+		assert_eq!((size.width.0, size.height.0), (16, 10));
+		assert!(drawn(b"not-a-valid-image", None).is_err());
 	}
 
 	#[test]

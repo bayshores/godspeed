@@ -81,8 +81,9 @@ impl AskModel {
 		let teacher = data.teacher_name();
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let deadlines = data.deadlines.ready().map(|d| d.open.as_slice()).unwrap_or(&[]);
+		let gaps = data.deadlines.ready().map(|d| d.gaps.as_slice()).unwrap_or(&[]);
 		let active_files = active_space.and_then(|id| data.progress.get(id)).and_then(|r| r.ready()).map_or(0, |p| p.files);
-		let facts = IdeaFacts::from_feed(spaces, active_space, active_files, deadlines, page.notes_folder);
+		let facts = IdeaFacts::from_feed(spaces, active_space, active_files, deadlines, gaps, page.notes_folder);
 		let starters = starters_for(&facts);
 		let all_ideas = everything(&facts);
 
@@ -280,7 +281,9 @@ impl AskPage {
 		if self.app.is_some() {
 			self.reload_chats(cx);
 			self.reload_health_and_models(cx);
-			if let Some(id) = next_id {
+			if let Some(id) = next_id
+				&& !(same && (self.sending || self.running))
+			{
 				self.reload_chat(id, cx);
 			}
 		}
@@ -389,7 +392,11 @@ impl AskPage {
 		self.sync_approvals(&load.desk);
 		self.desk = Some(load.desk);
 		self.rebuild_thread(&load.lines, cx);
-		if !load.running {
+		if load.running {
+			if let Some((passage, _)) = &self.stream_passage {
+				self.thread.push(AskThreadItem::Teacher { text: passage.clone() });
+			}
+		} else {
 			self.close_stream(cx);
 		}
 		self.sync_writing_box(cx);
@@ -458,7 +465,11 @@ impl AskPage {
 	}
 
 	pub(super) fn navigate_to_chat(&self, chat_id: SharedString, cx: &mut Context<Self>) {
-		let _ = self.frame.update(cx, |frame, cx| frame.go(Place::Ask(Some(chat_id)), cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| frame.go(Place::Ask(Some(chat_id)), cx));
+			});
+		}
 	}
 }
 

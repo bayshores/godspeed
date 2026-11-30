@@ -38,6 +38,7 @@ pub(crate) struct ProgressActions {
 	pub(crate) renaming: Option<(SharedString, Entity<InputState>, Subscription)>,
 	pub(crate) rename_failed: Option<SharedString>,
 	pub(crate) optimistic_titles: HashMap<SharedString, SharedString>,
+	pub(crate) rename_from: HashMap<SharedString, SharedString>,
 	pub(crate) hidden_lessons: HashSet<SharedString>,
 	pub(crate) continue_whole: bool,
 	pub(crate) dialog: Option<ProgressDialogModal>,
@@ -50,6 +51,7 @@ impl Default for ProgressActions {
 			renaming: None,
 			rename_failed: None,
 			optimistic_titles: HashMap::new(),
+			rename_from: HashMap::new(),
 			hidden_lessons: HashSet::new(),
 			continue_whole: false,
 			dialog: None,
@@ -104,6 +106,16 @@ impl ProgressPage {
 			cx.notify();
 			return;
 		}
+		if let Some(frame) = self.frame.upgrade() {
+			let data = frame.read(cx).feed().read(cx).data();
+			let progress = match &self.space {
+				Some(id) => data.progress.get(id).and_then(crate::records::Read::ready),
+				None => data.no_space.ready(),
+			};
+			if let Some(prev) = progress.and_then(|p| p.lessons.iter().find(|l| l.chat_id == chat_id)).map(|l| l.title.clone()) {
+				self.actions.rename_from.insert(chat_id.clone(), prev);
+			}
+		}
 		self.actions.optimistic_titles.insert(chat_id.clone(), SharedString::from(next.clone()));
 		self.actions.rename_failed = None;
 		let Some(app) = self.app.clone() else {
@@ -118,11 +130,20 @@ impl ProgressPage {
 			move |page, result, cx| {
 				match result.and_then(|r| r) {
 					Ok(saved_title) => {
-						page.actions.optimistic_titles.insert(chat_id.clone(), SharedString::from(saved_title));
+						// Only update if reconcile_feed hasn't already observed the server refresh.
+						if let Some(slot) = page.actions.optimistic_titles.get_mut(&chat_id) {
+							if page.actions.rename_from.get(&chat_id).is_some_and(|old| old.as_ref() == saved_title.as_str()) {
+								page.actions.optimistic_titles.remove(&chat_id);
+								page.actions.rename_from.remove(&chat_id);
+							} else {
+								*slot = SharedString::from(saved_title);
+							}
+						}
 					}
 					Err(why) => {
 						eprintln!("[progress] couldn't rename lesson {chat_id}: {why}");
 						page.actions.optimistic_titles.remove(&chat_id);
+						page.actions.rename_from.remove(&chat_id);
 						page.actions.rename_failed = Some(chat_id);
 					}
 				}

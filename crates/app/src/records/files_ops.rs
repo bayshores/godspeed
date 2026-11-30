@@ -173,13 +173,13 @@ pub(crate) fn reveal_or_open_path(path: &str, reveal: bool) -> Result<(), String
 		c
 	};
 	#[cfg(target_os = "windows")]
-	let mut cmd = {
+	let mut cmd = if reveal {
 		let mut c = std::process::Command::new("explorer");
-		if reveal {
-			c.arg(format!("/select,{}", target.display()));
-		} else {
-			c.arg(target);
-		}
+		c.arg(format!("/select,{}", target.display()));
+		c
+	} else {
+		let mut c = std::process::Command::new("rundll32");
+		c.arg("url.dll,FileProtocolHandler").arg(target);
 		c
 	};
 	#[cfg(all(unix, not(target_os = "macos")))]

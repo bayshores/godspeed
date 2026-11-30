@@ -24,12 +24,13 @@ use crate::writing::attachments::draw_tray;
 /// Draws Quiet's TopicBox for the Study page.
 pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
-	let (field_entity, picks_count, busy, has_text, tray) = {
+	let busy = model.frame.read(cx).lesson_start_busy();
+	let (field_entity, picks_count, has_text, tray) = {
 		let state = page.read(cx);
 		let has_text = state.can_start_typed(cx);
 		let remove_page = page.clone();
 		let tray = draw_tray(&state.attachments, move |id, cx| remove_page.update(cx, |p, cx| p.remove_attachment(id, cx)), cx);
-		(state.field.clone(), state.picks.len(), state.busy_on.is_some(), has_text, tray)
+		(state.field.clone(), state.picks.len(), has_text, tray)
 	};
 	let focused = field_entity.read(cx).focus_handle(cx).is_focused(window);
 	let moves_focus = cx.look().moves.focus;

@@ -150,7 +150,7 @@ fn page_artboards(model: &CheatSheetModel, version: &SheetVersionRecord, canvas_
 		.min_h_0()
 		.px(px(20.))
 		.py(px(16.))
-		.overflow_y_scroll()
+		.overflow_scroll()
 		.track_scroll(&model.canvas_scroll)
 		.child(content)
 		.test_support();
@@ -168,21 +168,39 @@ fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, tota
 	let tokens = &cx.look().tokens;
 	let paper_fill = rgb(0xffffff);
 	let placeholder_color = tokens.text.three;
+	let wrong_color = tokens.status.wrong;
 	let bounds_entity = model.page.clone();
 	let down_entity = model.page.clone();
 	let move_entity = model.page.clone();
 	let up_entity = model.page.clone();
+	let out_entity = model.page.clone();
 	let pointing = model.pointing;
 
 	let sheet_body: AnyElement = match rendered {
 		Some(picture) => img(ImageSource::Render(picture)).size_full().into_any_element(),
-		None => div()
-			.size_full()
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(Words::new(format!("Rendering {caption}…"), Role::Ui, placeholder_color).named(PAGE, &format!("page-loading-{page_num}")))
-			.into_any_element(),
+		None => match model.page_errors.get(&(version_n, page_num)) {
+			Some(err) => {
+				let retry_page = model.page.clone();
+				let retry_btn = keys::plain(PAGE, &format!("page-retry-{page_num}"), "Retry", cx)
+					.on_click(move |_, _, cx| retry_page.update(cx, |p, cx| p.retry_page_render(version_n, page_num, cx)));
+				v_flex()
+					.size_full()
+					.p(px(24.))
+					.gap(px(10.))
+					.items_center()
+					.justify_center()
+					.child(Words::new(format!("Couldn't render {caption}: {err}"), Role::Ui, wrong_color).named(PAGE, &format!("page-error-{page_num}")).wraps())
+					.child(retry_btn)
+					.into_any_element()
+			}
+			None => div()
+				.size_full()
+				.flex()
+				.items_center()
+				.justify_center()
+				.child(Words::new(format!("Rendering {caption}…"), Role::Ui, placeholder_color).named(PAGE, &format!("page-loading-{page_num}")))
+				.into_any_element(),
+		},
 	};
 
 	let mut frame = div()
@@ -190,7 +208,7 @@ fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, tota
 		.relative()
 		.w(px(draw_w))
 		.h(px(draw_h))
-		.max_w_full()
+		.flex_none()
 		.rounded(px(4.))
 		.bg(paper_fill)
 		.shadow(tokens.shadow.raised.clone())
@@ -209,10 +227,15 @@ fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, tota
 				down_entity.update(cx, |p, cx| p.start_point_drag(version_n, page_num, event.position, cx));
 			})
 			.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-				move_entity.update(cx, |p, cx| p.move_point_drag(event.position, cx));
+				if event.pressed_button == Some(MouseButton::Left) {
+					move_entity.update(cx, |p, cx| p.move_point_drag(event.position, cx));
+				}
 			})
 			.on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
 				up_entity.update(cx, |p, cx| p.finish_point_drag(window, cx));
+			})
+			.on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
+				out_entity.update(cx, |p, cx| p.finish_point_drag(window, cx));
 			});
 	}
 

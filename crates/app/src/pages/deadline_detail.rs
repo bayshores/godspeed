@@ -36,6 +36,7 @@ pub(crate) struct DeadlineDetailPage {
 	app: Option<Arc<gs_services::App>>,
 	frame: WeakEntity<Frame>,
 	pub(crate) deadline_id: Option<SharedString>,
+	active: bool,
 	pub(crate) record: Read<Option<DeadlineDetailData>>,
 	pub(crate) about_md_view: Option<Entity<TeacherText>>,
 	pub(crate) show_left_out: bool,
@@ -63,12 +64,19 @@ impl DeadlineDetailPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, cx: &mut Context<Self>) -> Self {
 		let events = app
 			.as_ref()
-			.map(|app| bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page, _, cx| page.reload(cx)))
+			.map(|app| {
+				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page, _, cx| {
+					if page.active {
+						page.reload(cx);
+					}
+				})
+			})
 			.unwrap_or_else(|| Task::ready(()));
 		Self {
 			app,
 			frame,
 			deadline_id: None,
+			active: false,
 			record: Read::Waiting { since: cx.background_executor().now() },
 			about_md_view: None,
 			show_left_out: false,
@@ -94,7 +102,13 @@ impl DeadlineDetailPage {
 	}
 
 	pub(crate) fn open_deadline(&mut self, deadline_id: &SharedString, cx: &mut Context<Self>) {
-		if self.deadline_id.as_ref() == Some(deadline_id) {
+		let same = self.deadline_id.as_ref() == Some(deadline_id);
+		let was_active = self.active;
+		self.active = true;
+		if same {
+			if !was_active && self.app.is_some() {
+				self.reload(cx);
+			}
 			return;
 		}
 		self.deadline_id = Some(deadline_id.clone());
@@ -115,6 +129,14 @@ impl DeadlineDetailPage {
 			self.reload(cx);
 		}
 		cx.notify();
+	}
+
+	/// Stops background reloads and closes any open deadline dialog when leaving detail view.
+	pub(crate) fn leave_detail(&mut self) {
+		self.active = false;
+		self.dialog = None;
+		self._dialog_sub = None;
+		self._read = Task::ready(());
 	}
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {

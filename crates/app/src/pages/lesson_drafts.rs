@@ -495,8 +495,12 @@ impl LessonPage {
 		match next {
 			NextKey::DoneForToday => {
 				if let Some(frame) = self.frame.upgrade() {
+					let deadline_id = self.deadline_id.clone();
 					cx.defer(move |cx| {
-						frame.update(cx, |frame, cx| frame.go(Place::Home, cx));
+						frame.update(cx, |frame, cx| match deadline_id {
+							Some(id) => frame.light_home_deadline(id, cx),
+							None => frame.go(Place::Home, cx),
+						});
 					});
 				}
 			}

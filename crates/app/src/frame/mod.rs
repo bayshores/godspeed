@@ -46,7 +46,7 @@ use crate::look::quiet;
 use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
@@ -579,23 +579,36 @@ impl Render for Frame {
 			self.field_waits = false;
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
+		let shown = self.place.shown().clone();
 		let teacher = self.feed.read(cx).data().teacher_name();
-		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
-		let files_modal = files_confirm_dialog(&self.files, window, cx);
+		let lesson_modal = matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, &spaces, &teacher, window, cx)).flatten();
+		let files_modal = matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten();
 		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
 		let space_modal = self.space_dialog_drawn(&teacher, window, cx);
-		let mock_modal = mock_end_dialog(&self.mock, &teacher, window, cx);
-		let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
-		let deadlines_modal = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
-		if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
-			self.deadlines.update(cx, |p, _| p.dialog = None);
-		}
-		let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
-		let deadline_detail_modal = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
-		if dl_detail_dialog.is_none() && self.deadline_detail.read(cx).dialog.is_some() {
-			self.deadline_detail.update(cx, |p, _| p.dialog = None);
-		}
-		let graph_modal = graph_dialog(&self.graph, window, cx);
+		let mock_modal = matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, &teacher, window, cx)).flatten();
+		let deadlines_modal = if matches!(shown, Place::Space { page: SpacePage::Deadlines, .. }) {
+			let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
+			let rendered = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
+			if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
+				self.deadlines.update(cx, |p, _| p.dialog = None);
+			}
+			rendered
+		} else {
+			None
+		};
+		let deadline_detail_modal = if matches!(shown, Place::Deadline(_)) {
+			let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
+			let rendered = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
+			if dl_detail_dialog.is_none() && self.deadline_detail.read(cx).dialog.is_some() {
+				self.deadline_detail.update(cx, |p, _| p.dialog = None);
+			}
+			rendered
+		} else {
+			None
+		};
+		let graph_modal = matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
+			.then(|| graph_dialog(&self.graph, window, cx))
+			.flatten();
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.teacher_doing(cx);
@@ -603,7 +616,7 @@ impl Render for Frame {
 		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
 		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 		let activity_live = self.activity_panel_model(cx);
-		let follow_slip = self.follow_slip_model();
+		let follow_slip = self.follow_slip_model(cx);
 		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
 		let parts = FrameParts {
 			frame: frame.clone(),

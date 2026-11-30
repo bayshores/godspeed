@@ -81,7 +81,8 @@ impl Frame {
 			Place::Study => {
 				let (frame_ref, study) = (frame.clone(), self.study.clone());
 				let space = study.read(cx).space.clone();
-				let model = self.models.study.of((changes.feed, changes.study, now, space), || StudyModel::new(feed, now, frame_ref, study, cx));
+				let start_ver = self.lesson_start.version;
+				let model = self.models.study.of((changes.feed, changes.study, now, start_ver, space), || StudyModel::new(feed, now, frame_ref, study, cx));
 				container_query(move |size, window, cx| quiet::study(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Ask(chat_id) => {
@@ -252,7 +253,7 @@ type GraphKey = (u64, u64, Option<SharedString>);
 pub(super) struct Models {
 	home: Kept<HomeKey, HomeModel>,
 	progress: Kept<(u64, u64, i64, Option<SharedString>), ProgressModel>,
-	study: Kept<(u64, u64, i64, Option<SharedString>), StudyModel>,
+	study: Kept<(u64, u64, i64, u64, Option<SharedString>), StudyModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	files: Kept<FilesKey, FilesModel>,

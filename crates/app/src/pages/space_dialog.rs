@@ -2,7 +2,6 @@
 //! owned by `Frame` while open or leaving.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
@@ -16,9 +15,6 @@ use crate::derive::space_dialog::{
 };
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
-use crate::kit::notice::NoticeSpec;
-use crate::kit::popup::OnAction;
-use crate::pages::Place;
 use crate::records::spaces::Space;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -500,28 +496,13 @@ impl SpaceDialogState {
 fn notify_space_closed(frame: &WeakEntity<Frame>, space_id: SharedString, space_name: SharedString, color_idx: usize, cx: &mut Context<SpaceDialogState>) {
 	let Some(frame) = frame.upgrade() else { return };
 	cx.defer(move |cx| {
-		frame.update(cx, |frame, cx| {
-			if frame.place().space() == Some(&space_id) {
-				frame.go(Place::Home, cx);
-			}
-			let reopen_frame = cx.entity();
-			let reopen_id = space_id.clone();
-			let undo: OnAction = Rc::new(move |_, cx| {
-				reopen_frame.update(cx, |frame, cx| frame.reopen_space(reopen_id.clone(), cx));
-			});
-			frame.notify_notice(NoticeSpec { space_color: Some(color_idx), words: format!("Closed {space_name}.").into(), error: false, undo: Some(undo) }, cx);
-		});
+		frame.update(cx, |frame, cx| frame.finish_closed_space(space_id, space_name, color_idx, cx));
 	});
 }
 
 fn notify_space_deleted(frame: &WeakEntity<Frame>, space_id: SharedString, lesson_ids: Vec<String>, cx: &mut Context<SpaceDialogState>) {
 	let Some(frame) = frame.upgrade() else { return };
 	cx.defer(move |cx| {
-		frame.update(cx, |frame, cx| {
-			frame.drop_lesson_drafts(&lesson_ids, cx);
-			if frame.place().space() == Some(&space_id) {
-				frame.go(Place::Home, cx);
-			}
-		});
+		frame.update(cx, |frame, cx| frame.finish_deleted_space(space_id, &lesson_ids, cx));
 	});
 }

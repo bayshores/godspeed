@@ -42,6 +42,7 @@ pub(crate) struct FilesPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) frame: WeakEntity<Frame>,
 	pub(crate) space_id: Option<SharedString>,
+	active: bool,
 	pub(crate) record: Read<SpaceFilesData>,
 	pub(crate) tree: Read<SpaceTreeData>,
 	pub(crate) view_mode: FilesViewMode,
@@ -52,8 +53,6 @@ pub(crate) struct FilesPage {
 	pub(crate) picking: bool,
 	pub(crate) picked: Vec<SharedString>,
 	pub(crate) study_error: Option<SharedString>,
-	pub(crate) linking: bool,
-	pub(crate) link_input: Entity<InputState>,
 	pub(crate) browse: TreeBrowseState,
 	pub(crate) preview: Option<Read<FilePreviewData>>,
 	pub(crate) preview_target: Option<PreviewTarget>,
@@ -81,18 +80,12 @@ pub(crate) struct FilesPage {
 impl FilesPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find a file"));
-		let link_input = cx.new(|cx| InputState::new(window, cx).placeholder("/Users/you/Documents/Course"));
 		let tree_edit_input = cx.new(|cx| InputState::new(window, cx).placeholder("Folder or file name"));
 		let find_sub = cx.subscribe_in(&find_input, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
 				page.find_query = input.read(cx).value().to_string();
 				page.search_inside = None;
 				cx.notify();
-			}
-		});
-		let link_sub = cx.subscribe_in(&link_input, window, |page, _, event, _, cx| {
-			if matches!(event, InputEvent::PressEnter { .. }) {
-				page.submit_link_folder(cx);
 			}
 		});
 		let edit_sub = cx.subscribe_in(&tree_edit_input, window, |page, _, event, _, cx| {
@@ -109,6 +102,7 @@ impl FilesPage {
 			app,
 			frame,
 			space_id: None,
+			active: false,
 			record: Read::Waiting { since },
 			tree: Read::Waiting { since },
 			view_mode: FilesViewMode::Groups,
@@ -119,8 +113,6 @@ impl FilesPage {
 			picking: false,
 			picked: Vec::new(),
 			study_error: None,
-			linking: false,
-			link_input,
 			browse: TreeBrowseState::default(),
 			preview: None,
 			preview_target: None,
@@ -142,12 +134,20 @@ impl FilesPage {
 			_mutate: Task::ready(()),
 			_picker: Task::ready(()),
 			_minute: Task::ready(()),
-			_subs: vec![find_sub, link_sub, edit_sub],
+			_subs: vec![find_sub, edit_sub],
 		}
 	}
 
 	pub(crate) fn open_space(&mut self, space_id: &SharedString, window: AnyWindowHandle, cx: &mut Context<Self>) {
-		if self.space_id.as_ref() == Some(space_id) {
+		let same = self.space_id.as_ref() == Some(space_id);
+		let was_active = self.active;
+		self.active = true;
+		if same {
+			if !was_active && self.app.is_some() {
+				self.reload(cx);
+				self.reload_tree(cx);
+				self.schedule_minute_tick(cx);
+			}
 			return;
 		}
 		let since = cx.background_executor().now();
@@ -157,10 +157,10 @@ impl FilesPage {
 		cx.defer(move |cx| {
 			window.update(cx, |_, window, cx| find_input.update(cx, |input, cx| input.set_value("", window, cx))).unwrap_or_default();
 		});
+		self.collapsed.clear();
 		self.picking = false;
 		self.picked.clear();
 		self.study_error = None;
-		self.linking = false;
 		self.browse.reset_for_space();
 		self.preview = None;
 		self.preview_target = None;
@@ -168,6 +168,8 @@ impl FilesPage {
 		self.preview_pdf_error = None;
 		self.preview_md_view = None;
 		self.search_inside = None;
+		self.busy = false;
+		self._mutate = Task::ready(());
 		self.error = None;
 		self.show_all_recent = false;
 		if self.app.is_some() {
@@ -178,6 +180,13 @@ impl FilesPage {
 			self.schedule_minute_tick(cx);
 		}
 		cx.notify();
+	}
+
+	/// Stops background minute ticks and event reloads while away from the Files tab.
+	pub(crate) fn leave(&mut self) {
+		self.active = false;
+		self._minute = Task::ready(());
+		self.browse.confirm = None;
 	}
 
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -220,13 +229,14 @@ impl FilesPage {
 	}
 
 	fn on_service_event(&mut self, kind: EventKind, cx: &mut Context<Self>) {
-		if self.space_id.is_none() {
+		if !self.active || self.space_id.is_none() {
 			return;
 		}
 		self.reload(cx);
 		if matches!(kind, EventKind::FolderTreeChanged | EventKind::SpacesChanged | EventKind::FilesAdded | EventKind::FilesRemoved) {
 			self.reload_tree(cx);
 			if let Some(target) = self.preview_target.clone() {
+				self.preview_pdf_pages.retain(|(cached, _), _| cached != &target);
 				self.load_preview(target, cx);
 			}
 		}
@@ -236,6 +246,9 @@ impl FilesPage {
 		self._minute = cx.spawn(async move |page, cx| {
 			cx.background_executor().timer(Duration::from_secs(60)).await;
 			page.update(cx, |page, cx| {
+				if !page.active {
+					return;
+				}
 				if page.record.ready().is_some_and(|r| r.linked_folder.is_some()) {
 					page.reload(cx);
 				}
@@ -323,7 +336,9 @@ impl FilesPage {
 		}
 		let ids: Vec<String> = self.picked.iter().map(|id| id.to_string()).collect();
 		let space = self.space_id.clone();
-		let _ = self.frame.update(cx, |frame, cx| frame.start_files_lesson(space, ids, None, cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_files_lesson(space, ids, None, cx)));
+		}
 	}
 
 	pub(crate) fn search_inside_now(&mut self, cx: &mut Context<Self>) {
@@ -382,31 +397,8 @@ impl FilesPage {
 		);
 	}
 
-	pub(crate) fn open_link_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.linking = true;
-		let initial = self.record.ready().and_then(|r| r.linked_folder.as_ref()).map(|s| s.to_string()).unwrap_or_default();
-		self.link_input.update(cx, |input, cx| {
-			input.set_value(initial, window, cx);
-			input.focus(window, cx);
-		});
-		cx.notify();
-	}
-
-	pub(crate) fn cancel_link_field(&mut self, cx: &mut Context<Self>) {
-		self.linking = false;
-		cx.notify();
-	}
-
-	pub(crate) fn submit_link_folder(&mut self, cx: &mut Context<Self>) {
-		let path = self.link_input.read(cx).value().trim().to_owned();
-		if !path.is_empty() {
-			self.link_folder_path(path, cx);
-		}
-	}
-
 	fn link_folder_path(&mut self, folder: String, cx: &mut Context<Self>) {
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
-		self.linking = false;
 		let space = space_id.to_string();
 		self.run_mutation(cx, "link-folder", move || link_folder_now(&app, &space, &folder));
 	}
@@ -483,6 +475,9 @@ impl FilesPage {
 				FileConfirm::TrashTree { rel_path, .. } => trash_entry_now(&app, &space, rel_path),
 			},
 			move |page, result, cx| {
+				if page.space_id.as_ref() != Some(&space_id) {
+					return;
+				}
 				page.busy = false;
 				if let Some(modal) = &mut page.browse.confirm {
 					modal.busy = false;
@@ -531,10 +526,14 @@ impl FilesPage {
 		if self.busy {
 			return;
 		}
+		let expected_space = self.space_id.clone();
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._mutate = bridge::read(cx, label, work, |page, result, cx| {
+		self._mutate = bridge::read(cx, label, work, move |page, result, cx| {
+			if page.space_id != expected_space {
+				return;
+			}
 			page.busy = false;
 			match result.and_then(|r| r) {
 				Ok(()) => {

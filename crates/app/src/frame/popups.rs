@@ -171,7 +171,7 @@ impl Frame {
 				let task = bridge::run(
 					cx,
 					"delete space",
-					async move { gs_services::spaces::delete_space(&app, &id_str).await.map(|_| ()).map_err(|failure| failure.error) },
+					async move { gs_services::spaces::delete_space(&app, &id_str).await.map_err(|failure| failure.error) },
 					move |frame, result, cx| frame.finish_delete_space(space_id, result, cx),
 				);
 				if let Some(modal) = &mut self.ask {
@@ -182,19 +182,32 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Shared post-close cleanup across the sidebar menu, gap card, and Edit space dialog.
+	pub(crate) fn finish_closed_space(&mut self, space_id: SharedString, name: SharedString, color: usize, cx: &mut Context<Self>) {
+		if self.place.shown().space() == Some(&space_id) {
+			self.go(Place::Home, cx);
+		}
+		let frame = cx.entity();
+		let reopen_id = space_id;
+		let undo: OnAction = Rc::new(move |_, cx| {
+			frame.update(cx, |frame, cx| frame.reopen_space(reopen_id.clone(), cx));
+		});
+		self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
+	}
+
+	/// Shared post-delete cleanup: drops deleted lesson drafts from `view-state.json` and leaves the space.
+	pub(crate) fn finish_deleted_space(&mut self, space_id: SharedString, lesson_ids: &[String], cx: &mut Context<Self>) {
+		self.drop_lesson_drafts(lesson_ids, cx);
+		if self.place.shown().space() == Some(&space_id) {
+			self.go(Place::Home, cx);
+		}
+	}
+
 	fn finish_close_space(&mut self, space_id: SharedString, name: SharedString, color: usize, result: Result<Result<(), String>, String>, cx: &mut Context<Self>) {
 		match result.and_then(|saved| saved) {
 			Ok(()) => {
 				self.close_ask(cx);
-				if self.place.shown().space() == Some(&space_id) {
-					self.go(Place::Home, cx);
-				}
-				let frame = cx.entity();
-				let reopen_id = space_id.clone();
-				let undo: OnAction = Rc::new(move |_, cx| {
-					frame.update(cx, |frame, cx| frame.reopen_space(reopen_id.clone(), cx));
-				});
-				self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
+				self.finish_closed_space(space_id, name, color, cx);
 			}
 			Err(err) => {
 				eprintln!("[space] couldn't close {space_id}: {err}");
@@ -207,13 +220,11 @@ impl Frame {
 		}
 	}
 
-	fn finish_delete_space(&mut self, space_id: SharedString, result: Result<Result<(), String>, String>, cx: &mut Context<Self>) {
+	fn finish_delete_space(&mut self, space_id: SharedString, result: Result<Result<Vec<String>, String>, String>, cx: &mut Context<Self>) {
 		match result.and_then(|saved| saved) {
-			Ok(()) => {
+			Ok(lesson_ids) => {
 				self.close_ask(cx);
-				if self.place.shown().space() == Some(&space_id) {
-					self.go(Place::Home, cx);
-				}
+				self.finish_deleted_space(space_id, &lesson_ids, cx);
 			}
 			Err(err) => {
 				eprintln!("[space] couldn't delete {space_id}: {err}");

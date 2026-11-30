@@ -113,7 +113,18 @@ impl Feed {
 		}
 		self.lay_ticks(cx);
 		let (deadline, words) = (id.to_string(), if done { "Couldn't mark it done. Try again." } else { "Couldn't undo that. Try again." });
-		self.save(id, words, cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::update_space_deadline(app, &space, &deadline, &gs_json::json!({ "done": done })).map(|_| ()).map_err(|failure| failure.error)));
+		self.save(
+			id,
+			words,
+			cx,
+			space.map(|space| {
+				move |app: &Arc<gs_services::App>| {
+					crate::records::deadlines_page::update_deadline_now(app, &space, &deadline, &gs_json::json!({ "done": done }))
+						.map(|_| ())
+						.map_err(|err| err.message)
+				}
+			}),
+		);
 		true
 	}
 

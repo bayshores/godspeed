@@ -78,7 +78,8 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(DIALOG_PAGE, "error").wraps());
 
-	v_flex()
+	let max_body_h = (window.viewport_size().height - px(180.)).max(px(220.));
+	let fields = v_flex()
 		.w_full()
 		.gap(px(14.))
 		.child(field_block("Kind", kind_seg, cx))
@@ -94,9 +95,15 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 		)
 		.children(files_el)
 		.children(done_el)
-		.children(err_el)
-		.child(foot_el)
-		.into_any_element()
+		.children(err_el);
+	let scrollable = div()
+		.id(reg("scroll:deadline-dialog"))
+		.w_full()
+		.max_h(max_body_h)
+		.overflow_y_scroll()
+		.child(fields)
+		.test_support();
+	v_flex().w_full().gap(px(14.)).child(scrollable).child(foot_el).into_any_element()
 }
 
 fn field_block(label: &'static str, control: AnyElement, cx: &App) -> AnyElement {

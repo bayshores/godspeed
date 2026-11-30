@@ -185,7 +185,7 @@ fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 
 	for k in &st.sky.clusters {
 		let topic_alpha = cluster_alpha(st, k);
-		paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), origin: bounds.origin }, window, cx);
+		paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), bounds }, window, cx);
 		if !k.muted {
 			paint_cluster_name(st, k, topic_alpha, bounds, window, cx);
 		}
@@ -322,17 +322,19 @@ struct StarCtx<'a> {
 	topic_alpha: f32,
 	active_fact: Option<&'a str>,
 	active_path: Option<&'a (HashSet<String>, HashSet<String>)>,
-	origin: Point<Pixels>,
+	bounds: Bounds<Pixels>,
 }
 
 fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &mut Window, cx: &App) {
-	let StarCtx { topic_alpha, active_fact, active_path, origin } = ctx;
+	let StarCtx { topic_alpha, active_fact, active_path, bounds } = ctx;
+	let origin = bounds.origin;
+	let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let tokens = &cx.look().tokens;
 	let star_side = (st.sky.s * st.proj.k).clamp(2.5, STAR_CAP);
 	for star in &k.stars {
 		let (lx, ly) = if st.near { st.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
 		let (sx, sy) = st.proj.screen(lx, ly);
-		if sx < -24. || sx > st.frame.w + 24. || sy < -24. || sy > st.frame.h + 24. {
+		if sx < -24. || sx > view_w + 24. || sy < -24. || sy > view_h + 24. {
 			continue;
 		}
 		let mut alpha = topic_alpha;

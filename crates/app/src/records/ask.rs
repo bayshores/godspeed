@@ -264,7 +264,7 @@ pub(crate) fn parse_agent_health(raw: &Json) -> AgentHealthSummary {
 					reason.map(str::to_owned),
 					link.map_or(SetupFix::Recheck, |l| SetupFix::Install { link: SharedString::from(l.to_owned()) }),
 				),
-				"nodeMissing" | "nodeTooOld" => (
+				"noNode" => (
 					"Node.js needs an update.".to_owned(),
 					needs.map(|n| format!("Needs Node.js {n} or newer.")).or_else(|| reason.map(str::to_owned)),
 					link.map_or(SetupFix::Recheck, |l| SetupFix::Install { link: SharedString::from(l.to_owned()) }),
@@ -274,10 +274,25 @@ pub(crate) fn parse_agent_health(raw: &Json) -> AgentHealthSummary {
 					needs.map(|n| format!("Version {n} or newer is required.")),
 					SetupFix::Update,
 				),
-				"notLoggedIn" => (
+				"signedOut" => (
 					format!("Sign in to {label} to ask."),
 					reason.map(str::to_owned),
 					SetupFix::SignIn,
+				),
+				"billsByUse" => (
+					format!("{label} is signed in with pay-per-use billing."),
+					reason.map(str::to_owned).or_else(|| Some("Sign in with a subscription plan to avoid per-use API billing.".to_owned())),
+					SetupFix::SignIn,
+				),
+				"freeAccount" => (
+					format!("{label} needs a paid plan."),
+					reason.map(str::to_owned),
+					link.map_or(SetupFix::Recheck, |l| SetupFix::Install { link: SharedString::from(l.to_owned()) }),
+				),
+				"noHelper" => (
+					"godspeed needs to be reinstalled.".to_owned(),
+					reason.map(str::to_owned),
+					link.map_or(SetupFix::Recheck, |l| SetupFix::Install { link: SharedString::from(l.to_owned()) }),
 				),
 				_ => (
 					format!("{label} isn't ready."),
@@ -375,12 +390,41 @@ mod tests {
 		let not_signed_in = parse_agent_health(&json!({
 			"agent": "claude",
 			"checking": false,
-			"failing": { "check": "loggedIn", "problem": "notLoggedIn", "reason": null, "needs": null, "link": null },
+			"failing": { "check": "account", "problem": "signedOut", "reason": null, "needs": null, "link": null },
 			"login": null,
 			"update": null
 		}));
 		assert!(!not_signed_in.askable);
 		assert_eq!(not_signed_in.title.as_deref(), Some("Sign in to Claude Code to ask."));
 		assert_eq!(not_signed_in.fix, Some(SetupFix::SignIn));
+
+		let no_node = parse_agent_health(&json!({
+			"agent": "claude",
+			"checking": false,
+			"failing": { "check": "node", "problem": "noNode", "reason": null, "needs": "22", "link": "https://nodejs.org" },
+			"login": null,
+			"update": null
+		}));
+		assert!(!no_node.askable);
+		assert_eq!(no_node.detail.as_deref(), Some("Needs Node.js 22 or newer."));
+		assert_eq!(no_node.fix, Some(SetupFix::Install { link: SharedString::from("https://nodejs.org") }));
+
+		let bills = parse_agent_health(&json!({
+			"agent": "claude",
+			"checking": false,
+			"failing": { "check": "account", "problem": "billsByUse", "reason": null, "needs": null, "link": null },
+			"login": null,
+			"update": null
+		}));
+		assert_eq!(bills.fix, Some(SetupFix::SignIn));
+
+		let free = parse_agent_health(&json!({
+			"agent": "claude",
+			"checking": false,
+			"failing": { "check": "account", "problem": "freeAccount", "reason": null, "needs": null, "link": "https://claude.ai/upgrade" },
+			"login": null,
+			"update": null
+		}));
+		assert_eq!(free.fix, Some(SetupFix::Install { link: SharedString::from("https://claude.ai/upgrade") }));
 	}
 }

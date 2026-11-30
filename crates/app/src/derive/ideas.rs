@@ -3,7 +3,9 @@
 
 use gpui_kit::SharedString;
 use gs_base::locale;
+use gs_core::spaces::space_gaps::Gap;
 
+use crate::derive::gap_card::update_line;
 use crate::derive::progress::PATH_LINE;
 use crate::records::deadlines::Deadline;
 use crate::records::spaces::Space;
@@ -36,16 +38,23 @@ pub(crate) struct IdeaFacts {
 }
 
 impl IdeaFacts {
-	/// Builds `IdeaFacts` from the open spaces, open deadlines, active space id/file count, and notes setting.
-	pub(crate) fn from_feed(spaces: &[Space], active_space: Option<&SharedString>, active_files: usize, deadlines: &[Deadline], notes_folder: bool) -> IdeaFacts {
+	/// Builds `IdeaFacts` from open spaces, active space id/file count, deadlines, gaps, and notes setting.
+	pub(crate) fn from_feed(spaces: &[Space], active_space: Option<&SharedString>, active_files: usize, deadlines: &[Deadline], gaps: &[Gap], notes_folder: bool) -> IdeaFacts {
 		let open: Vec<&Space> = spaces.iter().filter(|space| !space.closed).collect();
 		let space = active_space
 			.and_then(|id| open.iter().find(|space| &space.id == id))
 			.map(|space| ActiveSpaceFact { id: space.id.clone(), name: space.name.clone(), files: active_files });
+		let gap_spaces: Vec<(SharedString, SharedString)> = gaps
+			.iter()
+			.filter_map(|gap| {
+				let matched = open.iter().find(|s| s.id == gap.space_id)?;
+				Some((matched.id.clone(), matched.name.clone()))
+			})
+			.collect();
 		IdeaFacts {
 			space,
 			spaces: open.len(),
-			gaps: Vec::new(),
+			gaps: gap_spaces,
 			deadlines: deadlines.to_vec(),
 			notes_folder,
 		}
@@ -64,11 +73,6 @@ pub(crate) struct Idea {
 pub(crate) struct IdeaGroup {
 	pub(crate) name: SharedString,
 	pub(crate) ideas: Vec<Idea>,
-}
-
-/// The line asking the teacher to update a named space.
-pub(crate) fn update_line(name: &str) -> String {
-	format!("Update {name}")
 }
 
 fn knows(space: &str) -> String {

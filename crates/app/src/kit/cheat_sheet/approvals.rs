@@ -18,7 +18,7 @@ pub(crate) fn sheet_approval_card(page: &Entity<CheatSheetPage>, item: &Approval
 			ApprovalKind::Plan { items, .. } => items.iter().map(|s| read.is_plan_item_checked(&item.id, &s.id)).collect(),
 			ApprovalKind::Permission { .. } => Vec::new(),
 		};
-		let steering = read.approval_steer.as_ref().filter(|s| s.id == item.id).map(|s| s.field.clone());
+		let steering = read.approvals.steering_field(&item.id).cloned();
 		ApprovalCardState { checked, steering }
 	};
 	let actions = ApprovalActions {
@@ -32,15 +32,31 @@ pub(crate) fn sheet_approval_card(page: &Entity<CheatSheetPage>, item: &Approval
 		},
 		on_toggle_item: {
 			let p = page.clone();
-			Rc::new(move |aid, sid, cx| p.update(cx, |page, cx| page.toggle_plan_item(aid, sid, cx)))
+			Rc::new(move |aid, sid, cx| {
+				p.update(cx, |page, cx| {
+					page.approvals.toggle_item(aid, sid);
+					cx.notify();
+				});
+			})
 		},
 		on_open_steer: {
 			let p = page.clone();
-			Rc::new(move |id, hint, window, cx| p.update(cx, |page, cx| page.open_approval_steer(id, hint, window, cx)))
+			Rc::new(move |id, hint, window, cx| {
+				p.update(cx, |page, cx| {
+					page.approvals.open_steer(id, hint, window, cx, CheatSheetPage::submit_approval_steer);
+					cx.notify();
+				});
+			})
 		},
 		on_close_steer: {
 			let p = page.clone();
-			Rc::new(move |window, cx| p.update(cx, |page, cx| page.close_approval_steer(window, cx)))
+			Rc::new(move |window, cx| {
+				p.update(cx, |page, cx| {
+					if page.approvals.close_steer(window, cx) {
+						cx.notify();
+					}
+				});
+			})
 		},
 		on_submit_steer: {
 			let p = page.clone();

@@ -41,8 +41,10 @@ pub(crate) struct TreeBrowseState {
 impl TreeBrowseState {
 	pub(crate) fn reset_for_space(&mut self) {
 		self.selected = None;
+		self.expanded.clear();
 		self.creating_in = None;
 		self.renaming = None;
+		self.confirm = None;
 	}
 
 	pub(crate) fn selected_node(&self, tree: Option<&SpaceTreeData>) -> Option<TreeNode> {

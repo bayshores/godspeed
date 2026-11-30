@@ -75,6 +75,9 @@ impl Frame {
 	}
 
 	fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
+		if place != *self.place.shown() {
+			self.lesson_start.clear_error();
+		}
 		self.arrive(&place, cx);
 		if place != *self.place.shown() {
 			self.place.swap_to(place, cx);
@@ -98,9 +101,6 @@ impl Frame {
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
 		self.field_waits = matches!(*place, Place::Home | Place::Study);
-		if *place != Place::Home {
-			self.lesson_start.clear_error();
-		}
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {
 			// An error means the window has closed, and nothing is left to focus.
@@ -117,6 +117,15 @@ impl Frame {
 		}
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && self.place.shown() != place {
 			self.graph.update(cx, |graph, _| graph.leave_graph());
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. }) && self.place.shown() != place {
+			self.files.update(cx, |files, _| files.leave());
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Deadlines, .. }) && self.place.shown() != place {
+			self.deadlines.update(cx, |deadlines, _| deadlines.leave());
+		}
+		if matches!(self.place.shown(), Place::Deadline(_)) && self.place.shown() != place {
+			self.deadline_detail.update(cx, |detail, _| detail.leave_detail());
 		}
 		match place {
 			Place::Space { id, page } => {
@@ -255,7 +264,6 @@ impl Frame {
 	}
 
 	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired when returning from a lesson's Done for today; tested in layout_check::screens_home_live"))]
 	pub(crate) fn light_home_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
 		self.home.update(cx, |home, cx| home.light_deadline(deadline_id, cx));
 		self.go(Place::Home, cx);
@@ -272,10 +280,20 @@ impl Frame {
 		let space = request.space_id();
 		let from_study = *self.place.shown() == Place::Study;
 		if !self.lesson_start.begin(key) {
+			if from_study {
+				self.study.update(cx, |study, cx| study.restore_pending_drafts(cx));
+			}
 			return;
 		}
 		let Some(app) = self.app.clone() else {
 			self.lesson_start.finish_ok();
+			if from_study {
+				let window = self.window;
+				let study = self.study.clone();
+				cx.defer(move |cx| {
+					let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
+				});
+			}
 			self.open_fixed_lesson(space, cx);
 			return;
 		};
@@ -325,9 +343,10 @@ impl Frame {
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
-		self.study.update(cx, |study, cx| study.fail_start(words.clone(), cx));
+		self.study.update(cx, |study, cx| study.restore_pending_drafts(cx));
 		// On Home, Study, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
 		if matches!(*self.place.shown(), Place::Home | Place::Study | Place::Mock { .. }) {
+			cx.notify();
 			return;
 		}
 		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);

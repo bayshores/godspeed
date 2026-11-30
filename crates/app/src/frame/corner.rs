@@ -21,7 +21,6 @@ use crate::derive::space_dialog::{SpaceCheckCard, add_check, change_is_progress,
 use crate::kit::home_gap::{GapCardModel, gap_card};
 use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
-use crate::kit::popup::OnAction;
 use crate::kit::space_check::{SpaceCheckMode, SpaceCheckView, space_check_card};
 use crate::pages::{Place, SpacePage};
 
@@ -44,7 +43,8 @@ pub(super) struct CornerState {
 	pub(super) version: u64,
 	_gap_save: Task<()>,
 	_overdue_save: Task<()>,
-	_ask: Task<()>,
+	next_ask: u64,
+	asks: HashMap<u64, Task<()>>,
 	_check_undo: HashMap<SharedString, Task<()>>,
 }
 
@@ -61,7 +61,8 @@ impl Default for CornerState {
 			version: 0,
 			_gap_save: Task::ready(()),
 			_overdue_save: Task::ready(()),
-			_ask: Task::ready(()),
+			next_ask: 0,
+			asks: HashMap::new(),
 			_check_undo: HashMap::new(),
 		}
 	}
@@ -75,7 +76,9 @@ impl Frame {
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
 		let failed_line = line;
-		self.corner._ask = bridge::run(
+		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);
+		let ask_id = self.corner.next_ask;
+		let task = bridge::run(
 			cx,
 			"ask teacher",
 			async move {
@@ -88,15 +91,19 @@ impl Frame {
 				let reply = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: prompt, attachments: None, about: None })).await;
 				if reply.ok() { Ok(chat_id) } else { Err(reply.text()) }
 			},
-			move |frame, result, cx| match result {
-				Ok(Ok(_chat_id)) => frame.reload_activity(cx),
-				Ok(Err(why)) | Err(why) => {
-					eprintln!("[ask] couldn't ask the teacher: {why}");
-					frame.note_unsent_ask(failed_line, cx);
-					frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
+			move |frame, result, cx| {
+				frame.corner.asks.remove(&ask_id);
+				match result {
+					Ok(Ok(_chat_id)) => frame.reload_activity(cx),
+					Ok(Err(why)) | Err(why) => {
+						eprintln!("[ask] couldn't ask the teacher: {why}");
+						frame.note_unsent_ask(failed_line, cx);
+						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
+					}
 				}
 			},
 		);
+		self.corner.asks.insert(ask_id, task);
 	}
 
 	/// Hands a space's missing-deadline gap to the teacher as `Update <space>` and hides its card
@@ -163,17 +170,7 @@ impl Frame {
 			move |frame, result, cx| {
 				frame.corner.gap_busy = false;
 				match result.and_then(|saved| saved) {
-					Ok(()) => {
-						if frame.place.shown().space() == Some(&space_id) {
-							frame.go(Place::Home, cx);
-						}
-						let entity = cx.entity();
-						let reopen_id = space_id.clone();
-						let undo: OnAction = Rc::new(move |_, cx| {
-							entity.update(cx, |frame, cx| frame.reopen_space(reopen_id.clone(), cx));
-						});
-						frame.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
-					}
+					Ok(()) => frame.finish_closed_space(space_id, name, color, cx),
 					Err(why) => {
 						eprintln!("[gap] couldn't close space {space_id}: {why}");
 						frame.corner.gap_error = Some((gap_key, why.into()));
@@ -342,7 +339,10 @@ impl Frame {
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
-		let graph_bar = matches!(place, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && !self.graph.read(cx).chain_selection.is_empty();
+		let graph_bar = matches!(place, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && {
+			let g = self.graph.read(cx);
+			g.chains_open && !g.chain_selection.is_empty()
+		};
 		if corner_cards_held(place) || (matches!(place, Place::Space { page: SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) || graph_bar {
 			return Vec::new();
 		}

@@ -26,9 +26,10 @@ const MAX_PAGE: f32 = 1120.;
 /// Renders Quiet's Study page for `room`.
 pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |page, cx| page.prune_picker(window, cx));
-	let (error, scroll, busy_on) = {
-		let state = model.page.read(cx);
-		(state.error.clone(), state.scroll.clone(), state.busy_on.clone())
+	let scroll = model.page.read(cx).scroll.clone();
+	let (error, busy_on) = {
+		let start = model.frame.read(cx).lesson_start_state();
+		(start.error.clone(), start.busy_on.clone())
 	};
 
 	let tokens = &cx.look().tokens;

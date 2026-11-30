@@ -66,9 +66,13 @@ impl FilesPage {
 						FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
 						_ => None,
 					};
-					let is_pdf = matches!(data, FilePreviewData::Pdf { .. });
+					let pdf_pages = match &data {
+						FilePreviewData::Pdf { page_count, .. } => Some((*page_count).max(1)),
+						_ => None,
+					};
 					page.preview = Some(Read::Ready(data));
-					if is_pdf {
+					if let Some(max_pages) = pdf_pages {
+						page.preview_pdf_page = page.preview_pdf_page.clamp(1, max_pages);
 						page.load_pdf_page(target, page.preview_pdf_page, cx);
 					}
 				}

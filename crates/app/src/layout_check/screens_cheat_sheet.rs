@@ -235,6 +235,25 @@ pub(super) fn cheat_sheet_studio_screens_and_interactions_pass_at_all_four_width
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(!cx.update(|cx| sheet.read(cx).is_steering_approval()), "Esc closes approval steering");
+
+	// 6. Per-page PDF render error displays inline Retry and clears on click; zoom >100% keeps aspect ratio.
+	let (mut cx, window, frame) = open_studio(1500.0, studio_fixture(), HashMap::new(), None);
+	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+	cx.update(|cx| {
+		sheet.update(cx, |s, cx| {
+			s.page_errors.insert((2, 1), SharedString::from("PDF render timed out"));
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(PAGE, "page-retry-1")).is_some()).unwrap(), "failed PDF page should show Retry button");
+	click_and_settle(&mut cx, window, ctl(PAGE, "page-retry-1"));
+	assert!(cx.update(|cx| !sheet.read(cx).page_errors.contains_key(&(2, 1))), "Retry should clear cached page render error");
+	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
+	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
+	let page_bounds = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("cheat-sheet:page-2-1")).bounds()).unwrap();
+	let aspect = f32::from(page_bounds.size.width) / f32::from(page_bounds.size.height).max(1.);
+	assert!((aspect - (612.0 / 792.0)).abs() < 0.08, "zoomed page should preserve US Letter aspect ratio, got {aspect}");
 }
 
 #[test]

@@ -68,6 +68,7 @@ impl ProgressPage {
 			*self = ProgressPage { space: space.cloned(), ..ProgressPage::new(self.frame.clone(), self.app.clone()) };
 		} else {
 			self.actions.optimistic_titles.clear();
+			self.actions.rename_from.clear();
 		}
 	}
 
@@ -83,9 +84,13 @@ impl ProgressPage {
 			None => data.no_space.ready(),
 		};
 		let Some(progress) = progress else { return };
+		let rename_from = &self.actions.rename_from;
 		self.actions.optimistic_titles.retain(|chat_id, expected| {
-			progress.lessons.iter().find(|lesson| &lesson.chat_id == chat_id).is_some_and(|lesson| &lesson.title != expected)
+			progress.lessons.iter().find(|lesson| &lesson.chat_id == chat_id).is_some_and(|lesson| {
+				&lesson.title != expected && rename_from.get(chat_id).is_none_or(|old| &lesson.title == old)
+			})
 		});
+		self.actions.rename_from.retain(|chat_id, _| self.actions.optimistic_titles.contains_key(chat_id));
 		self.actions.hidden_lessons.retain(|chat_id| progress.lessons.iter().any(|lesson| &lesson.chat_id == chat_id));
 	}
 

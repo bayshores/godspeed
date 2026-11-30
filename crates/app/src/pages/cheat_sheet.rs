@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::input::InputState;
-use gpui_kit::{App, AppContext as _, Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{App, AppContext as _, Bounds, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_base::events::EventKind;
 
+use super::lesson_approvals::ApprovalUi;
 use crate::bridge;
 use crate::derive::cheat_sheet::{PointedRegion, SheetRegion, clamp_region, page_caption, sheet_box_placeholder, zoom_step};
 use crate::reading::TeacherText;
@@ -21,14 +21,6 @@ use crate::writing::{BoxEvent, WritingBox};
 
 /// Maximum cached rendered PDF page PNGs held on `CheatSheetPage` at once.
 const MAX_RENDERED_PAGES: usize = 24;
-
-/// Active inline steering box on one waiting approval card in the sheet's chat.
-pub(crate) struct SheetApprovalSteer {
-	pub(crate) id: SharedString,
-	pub(crate) field: Entity<InputState>,
-	pub(super) back_to: FocusHandle,
-	pub(super) _sub: Subscription,
-}
 
 /// Active pointer drag box on a specific version page while Point-at-the-sheet is on.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +50,7 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) busy_send: bool,
 	pub(crate) printing: bool,
 	pub(crate) pages_png: HashMap<(usize, usize), Arc<[u8]>>,
+	pub(crate) page_errors: HashMap<(usize, usize), SharedString>,
 	pub(super) pages_order: Vec<(usize, usize)>,
 	pub(super) pages_loading: HashSet<(usize, usize)>,
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
@@ -65,8 +58,7 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
 	/// Bounds of each rendered PDF page `(version, page_1based)` updated during prepaint for drag pointing.
 	pub(crate) page_bounds: HashMap<(usize, usize), Bounds<Pixels>>,
-	pub(crate) plan_unchecked: HashMap<SharedString, HashSet<SharedString>>,
-	pub(crate) approval_steer: Option<SheetApprovalSteer>,
+	pub(crate) approvals: ApprovalUi,
 	pub(crate) canvas_scroll: ScrollHandle,
 	pub(crate) chat_scroll: ScrollHandle,
 	pub(super) _events: Task<()>,
@@ -93,6 +85,7 @@ pub(crate) struct CheatSheetModel {
 	pub(crate) busy_send: bool,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) pages_png: HashMap<(usize, usize), Arc<[u8]>>,
+	pub(crate) page_errors: HashMap<(usize, usize), SharedString>,
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
 	pub(crate) canvas_scroll: ScrollHandle,
@@ -123,6 +116,7 @@ impl CheatSheetModel {
 			busy_send: state.busy_send,
 			writing: state.writing.clone(),
 			pages_png: state.pages_png.clone(),
+			page_errors: state.page_errors.clone(),
 			chat_pictures: state.chat_pictures.clone(),
 			teacher_texts: state.teacher_texts.clone(),
 			canvas_scroll: state.canvas_scroll.clone(),
@@ -154,14 +148,14 @@ impl CheatSheetPage {
 			busy_send: false,
 			printing: false,
 			pages_png: HashMap::new(),
+			page_errors: HashMap::new(),
 			pages_order: Vec::new(),
 			pages_loading: HashSet::new(),
 			chat_pictures: HashMap::new(),
 			pictures_loading: HashSet::new(),
 			teacher_texts: HashMap::new(),
 			page_bounds: HashMap::new(),
-			plan_unchecked: HashMap::new(),
-			approval_steer: None,
+			approvals: ApprovalUi::new(),
 			canvas_scroll: ScrollHandle::new(),
 			chat_scroll: ScrollHandle::new(),
 			_events: Task::ready(()),
@@ -201,14 +195,14 @@ impl CheatSheetPage {
 			self.busy_send = false;
 			self.printing = false;
 			self.pages_png.clear();
+			self.page_errors.clear();
 			self.pages_order.clear();
 			self.pages_loading.clear();
 			self.chat_pictures.clear();
 			self.pictures_loading.clear();
 			self.teacher_texts.clear();
 			self.page_bounds.clear();
-			self.plan_unchecked.clear();
-			self.approval_steer = None;
+			self.approvals.reset();
 			self.writing.update(cx, |box_, cx| box_.clear(cx));
 		}
 		if self.app.is_some() {
@@ -276,10 +270,7 @@ impl CheatSheetPage {
 			self.shown_version = next_newest;
 		}
 		let live_ids: Vec<SharedString> = view.approvals.iter().map(|a| a.id.clone()).collect();
-		self.plan_unchecked.retain(|id, _| live_ids.contains(id));
-		if self.approval_steer.as_ref().is_some_and(|s| !live_ids.contains(&s.id)) {
-			self.approval_steer = None;
-		}
+		self.approvals.prune(&live_ids);
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);
@@ -322,6 +313,13 @@ impl CheatSheetPage {
 		}
 	}
 
+	/// Clears any render failure for `(version_n, page_num)` and triggers a fresh render.
+	pub(crate) fn retry_page_render(&mut self, version_n: usize, page_num: usize, cx: &mut Context<Self>) {
+		self.page_errors.remove(&(version_n, page_num));
+		self.ensure_pages_rendered(cx);
+		cx.notify();
+	}
+
 	/// Renders every page of the active version via `gs_services::cheat_sheets::render_sheet_page`.
 	pub(super) fn ensure_pages_rendered(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(view)) = (self.app.clone(), self.view.ready()) else { return };
@@ -330,7 +328,7 @@ impl CheatSheetPage {
 		let width = (960.0 * self.zoom).round().clamp(480.0, 1920.0) as u32;
 		for page_num in 1..=count {
 			let key = (n, page_num);
-			if self.pages_png.contains_key(&key) || !self.pages_loading.insert(key) {
+			if self.pages_png.contains_key(&key) || self.page_errors.contains_key(&key) || !self.pages_loading.insert(key) {
 				continue;
 			}
 			let (app, sp, dl, expected_dl) = (app.clone(), space_id.clone(), deadline_id.clone(), deadline_id.clone());
@@ -345,10 +343,15 @@ impl CheatSheetPage {
 					page.pages_loading.remove(&key);
 					match result {
 						Ok(Ok(png)) => {
+							page.page_errors.remove(&key);
 							page.cache_page_png(key, png);
 							cx.notify();
 						}
-						Ok(Err(why)) | Err(why) => eprintln!("[cheat-sheet] could not render v{n} page {page_num}: {why}"),
+						Ok(Err(why)) | Err(why) => {
+							eprintln!("[cheat-sheet] could not render v{n} page {page_num}: {why}");
+							page.page_errors.insert(key, SharedString::from(why));
+							cx.notify();
+						}
 					}
 				},
 			)

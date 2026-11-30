@@ -5,14 +5,20 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::{AnyWindowHandle, Context, SharedString, Window};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Window};
 
 use super::graph::{DeleteNodesModal, GraphPage};
 use crate::bridge;
 use crate::derive::graph::zoomed;
+use crate::derive::graph_chain::{ChainSortCol, next_sort};
 use crate::kit::dialog;
 use crate::kit::files_in::{self, PickOptions};
 use crate::pages::Place;
+use crate::reading::TeacherText;
+#[cfg(all(test, target_os = "macos"))]
+use crate::records::Read;
+#[cfg(all(test, target_os = "macos"))]
+use crate::records::graph::GraphData;
 use crate::records::graph::{delete_graph_nodes, import_notes_files, resolve_fact_file, show_file_on_disk};
 
 impl GraphPage {
@@ -130,20 +136,26 @@ impl GraphPage {
 	/// Starts a Study lesson for `topic_id` via `Frame::start_topics_lesson`.
 	pub(crate) fn study_topic(&mut self, topic_id: String, cx: &mut Context<Self>) {
 		let scope = self.scope.clone();
-		let _ = self.frame.update(cx, |frame, cx| frame.start_topics_lesson(scope, vec![topic_id], cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(scope, vec![topic_id], cx)));
+		}
 	}
 
 	/// Starts a Study lesson focused on one fact via `Frame::start_fact_lesson`.
 	pub(crate) fn study_fact(&mut self, fact_id: String, name: String, statement: String, cx: &mut Context<Self>) {
 		let scope = self.scope.clone();
-		let _ = self.frame.update(cx, |frame, cx| frame.start_fact_lesson(scope, (fact_id, name, statement), cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_fact_lesson(scope, (fact_id, name, statement), cx)));
+		}
 	}
 
 	/// Opens a fact's originating lesson in-app, or opens/reveals its source file on disk.
 	pub(crate) fn open_fact_source(&mut self, born: String, file_path: Option<String>, is_lesson: bool, cx: &mut Context<Self>) {
 		self.source_error = None;
 		if is_lesson {
-			let _ = self.frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(SharedString::from(born)), cx));
+			if let Some(frame) = self.frame.upgrade() {
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(SharedString::from(born)), cx)));
+			}
 			return;
 		}
 		let Some(path_str) = file_path else { return };
@@ -337,5 +349,45 @@ impl GraphPage {
 				cx.notify();
 			},
 		);
+	}
+
+	/// Returns or creates a cached `TeacherText` entity for rendering a fact's statement with math.
+	pub(crate) fn fact_statement_text(&mut self, fact_id: &str, statement: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let key = format!("{fact_id}:{statement}");
+		if let Some(existing) = self.fact_texts.get(&key) {
+			return existing.clone();
+		}
+		if self.fact_texts.len() >= 32 {
+			self.fact_texts.clear();
+		}
+		let entity = cx.new(|cx| TeacherText::new(statement, None, cx));
+		self.fact_texts.insert(key, entity.clone());
+		entity
+	}
+
+	/// Toggles a sort column in the All-facts chain table.
+	pub(crate) fn toggle_chain_sort(&mut self, col: ChainSortCol, cx: &mut Context<Self>) {
+		self.chain_sort = next_sort(self.chain_sort, col);
+		cx.notify();
+	}
+
+	/// Injects a fixed `GraphData` fixture in headless Mac tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture(&mut self, scope: Option<SharedString>, data: Read<GraphData>, cx: &mut Context<Self>) {
+		self.scope = scope;
+		self.active = true;
+		self.reset_view_state();
+		self.data = data;
+		self.data_version = self.data_version.wrapping_add(1);
+		*self.scene_cache.borrow_mut() = None;
+		cx.notify();
+	}
+
+	/// Closes the delete modal if its leave animation has finished.
+	pub(crate) fn sweep_delete_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.delete_modal.as_ref().is_some_and(|m| m.open.as_ref().is_some_and(|o| o.gone(window, cx))) {
+			self.delete_modal = None;
+			cx.notify();
+		}
 	}
 }

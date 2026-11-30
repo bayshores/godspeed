@@ -377,7 +377,7 @@ fn export_old_talk(app: &App, folder: &str) {
 
 /// Why a file or folder can't be added from `path`: it's inside the godspeed folder's spaces/,
 /// which only holds shortcuts to files godspeed already has. None when it's fine.
-pub fn shortcut_path_problem(app: &App, path: &str) -> Option<String> {
+pub(crate) fn shortcut_path_problem(app: &App, path: &str) -> Option<String> {
 	let root = resolve(&Path::new(&agent_folder(app)).join("spaces"));
 	let at = resolve(Path::new(path));
 	(at == root || at.starts_with(&root)).then(|| {

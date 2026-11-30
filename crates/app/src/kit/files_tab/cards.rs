@@ -1,5 +1,5 @@
 //! Cards, bars, popovers, and confirmation dialog for the Space Files tab:
-//! linked-folder status and popover, inline link-folder form, waiting-files approval card,
+//! linked-folder status and popover, waiting-files approval card,
 //! Recent changes fold, Search-inside-files results card, PickedBar, and confirmation dialog.
 
 use gpui_kit::base::Selectable as _;
@@ -12,7 +12,6 @@ use super::model::{
 };
 use super::rows::PAGE;
 use crate::kit::dialog::{self, AskFirst};
-use crate::kit::field::field;
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys;
 use crate::kit::popup;
@@ -94,30 +93,6 @@ pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString,
 		window,
 		cx,
 	)
-}
-
-/// Inline path field to link a folder manually when typing a path directly.
-pub(crate) fn link_folder_field(page: &Entity<FilesPage>, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let input = page.read(cx).link_input.clone();
-	let ready = !input.read(cx).value().trim().is_empty() && !disabled;
-	let (p_cancel, p_link) = (page.clone(), page.clone());
-	let mut submit = keys::main(PAGE, "link-submit", "Link", cx);
-	if ready {
-		submit = submit.on_click(move |_, _, cx| p_link.update(cx, FilesPage::submit_link_folder));
-	} else {
-		submit = submit.opacity(0.5);
-	}
-	let cancel = keys::quiet(PAGE, "link-cancel", "Cancel", cx).on_click(move |_, _, cx| p_cancel.update(cx, FilesPage::cancel_link_field));
-	h_flex()
-		.id(reg("files:link-form"))
-		.w_full()
-		.items_center()
-		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(field(PAGE, "link-path", &input, None, window, cx)))
-		.child(cancel)
-		.child(submit)
-		.test_support()
-		.into_any_element()
 }
 
 /// Zero-token approval card for new study files waiting for graph fact extraction.

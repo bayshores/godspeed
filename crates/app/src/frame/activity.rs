@@ -110,10 +110,10 @@ impl Frame {
 			}
 			if event.kind == EventKind::TurnSettled
 				&& let Some(chat_id) = event.payload["chatId"].as_str()
-				&& frame.place.shown() != &Place::SavedLesson(chat_id.to_owned().into())
 			{
 				let cid: SharedString = chat_id.to_owned().into();
-				if !frame.activity_live.pending_settled.contains(&cid) {
+				frame.activity_live.asking_chats.remove(&cid);
+				if frame.place.shown() != &Place::SavedLesson(cid.clone()) && !frame.activity_live.pending_settled.contains(&cid) {
 					frame.activity_live.pending_settled.push(cid);
 				}
 			}
@@ -143,6 +143,13 @@ impl Frame {
 		self.place.shown().space().map(|s| s.as_ref()).or(self.last_space.as_deref())
 	}
 
+	fn open_ask_id(&self) -> Option<&str> {
+		match self.place.shown() {
+			Place::Ask(Some(id)) => Some(id.as_ref()),
+			_ => None,
+		}
+	}
+
 	fn sync_asking_flags(&mut self) {
 		let snap = &mut self.activity_live.snapshot;
 		for id in &self.activity_live.asking_chats {
@@ -158,10 +165,11 @@ impl Frame {
 		snap.waiting_lessons.retain(|id| self.activity_live.asking_chats.contains(id) || snap.lessons.iter().any(|l| &l.id == id));
 	}
 
-	fn apply_activity_snapshot(&mut self, mut next: ActivitySnapshot, cx: &mut Context<Self>) {
+	fn apply_activity_snapshot(&mut self, next: ActivitySnapshot, cx: &mut Context<Self>) {
 		let prev_live = self.activity_live.snapshot.round.live;
 		let before_talks = std::mem::replace(&mut self.activity_live.snapshot.talks, next.talks.clone());
-		self.activity_live.replied_talks = keep_replied(&self.activity_live.replied_talks, &before_talks, &next.talks, None);
+		let open_ask = self.open_ask_id();
+		self.activity_live.replied_talks = keep_replied(&self.activity_live.replied_talks, &before_talks, &next.talks, open_ask);
 		let pending = std::mem::take(&mut self.activity_live.pending_settled);
 		let mut ready = keep_ready(&self.activity_live.ready_lessons, &next.lessons, None);
 		for cid in pending {
@@ -172,13 +180,7 @@ impl Frame {
 			}
 		}
 		self.activity_live.ready_lessons = ready;
-		for id in &self.activity_live.asking_chats {
-			if next.talks.iter().any(|t| &t.id == id) && !next.waiting_talks.contains(id) {
-				next.waiting_talks.push(id.clone());
-			} else if next.lessons.iter().any(|l| &l.id == id) && !next.waiting_lessons.contains(id) {
-				next.waiting_lessons.push(id.clone());
-			}
-		}
+		self.activity_live.asking_chats = next.waiting_talks.iter().chain(next.waiting_lessons.iter()).cloned().collect();
 		let live_blob_keys: HashSet<SharedString> = next.feed.blobs.iter().map(|b| run_key(&b.id, b.started_at)).collect();
 		self.activity_live.abort_pending.retain(|k| live_blob_keys.contains(k));
 		self.activity_live.abort_failed.retain(|k| live_blob_keys.contains(k));
@@ -319,7 +321,7 @@ impl Frame {
 		};
 		let live = &self.activity_live;
 		let snap = &live.snapshot;
-		let asked = asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, None);
+		let asked = asked_rows(&snap.talks, &snap.waiting_talks, &live.replied_talks, self.open_ask_id());
 		let round_rows = round_timeline(&snap.round, &snap.recent);
 		let recent = recent_rows(&snap.recent, space_name_of);
 		let now_ms = if snap.feed.blobs.is_empty() { self.now } else { live.elapsed_now };

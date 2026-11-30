@@ -107,20 +107,39 @@ fn ready_graph(
 
 	let top_h = if top.is_some() { 44. } else { 0. };
 	let foot_h = 44.;
-	let panel_est_h = if has_panel && !alone { (room_h * 0.36).clamp(180., 280.) } else { 0. };
-	let canvas_w = (room_w - f32::from(pad_x) * 2.).max(240.);
-	let canvas_h = (room_h - top_h - foot_h - panel_est_h).max(160.);
+	let panel_est_h = if has_panel && !alone { (room_h * 0.36).clamp(180., 320.) } else { 0. };
+	let measured = model.page.read(cx).last_canvas_bounds.get().size;
+	let fallback_w = (room_w - f32::from(pad_x) * 2.).max(240.);
+	let fallback_h = (room_h - top_h - foot_h - panel_est_h).max(160.);
+	let (canvas_w, canvas_h) = if f32::from(measured.width) > 40. && f32::from(measured.height) > 40. && !alone {
+		(f32::from(measured.width), f32::from(measured.height))
+	} else {
+		(fallback_w, fallback_h)
+	};
 
-	let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
-	let nn = star_pitch(&sky);
-	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
-	let figures = figures_of(&sky, chains, nn);
-	let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
-	let scene = CachedScene { sky: sky.clone(), frame: cam_frame, nn, figures: figures.clone() };
+	let scene = {
+		let g = model.page.read(cx);
+		let cache_key = (g.data_version, canvas_w.round() as u32, canvas_h.round() as u32);
+		let mut cache = g.scene_cache.borrow_mut();
+		if let Some((key, cached)) = cache.as_ref()
+			&& *key == cache_key
+		{
+			cached.clone()
+		} else {
+			let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
+			let nn = star_pitch(&sky);
+			let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
+			let figures = figures_of(&sky, chains, nn);
+			let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
+			let built = CachedScene { sky, frame: cam_frame, nn, figures };
+			*cache = Some((cache_key, built.clone()));
+			built
+		}
+	};
 	*model.page.read(cx).last_scene.borrow_mut() = Some(scene.clone());
 
 	let cam = model.page.update(cx, |g, cx| g.current_cam(&scene, window, cx));
-	let in_view = if alone { None } else { model.page.read(cx).in_view(&sky, cam_frame, cam, nn, &figures) };
+	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
 
 	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
 
