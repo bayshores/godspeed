@@ -1,6 +1,7 @@
 //! Test-only fixed lesson records and printed page fixture for the Mac headless layout check.
 //! Production code never references this module.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
@@ -13,7 +14,7 @@ pub(super) const SPACE: &str = "spc_prob";
 pub(super) const CHAT_ID: &str = "chat_bayes";
 pub(super) const CHOICE_RIGHT: usize = 2;
 
-const PAGE_BYTES: &[u8] = include_bytes!("fixtures/page-12.png");
+pub(super) const PAGE_BYTES: &[u8] = include_bytes!("fixtures/page-12.png");
 
 const STEP_ONE: &str = "A test for a disease is right $99\\%$ of the time, and $1\\%$ of people have the disease. Bayes' rule turns what we know, $P(+ \\mid D)$, into what we want, $P(D \\mid +)$ [[f_0123456789ab/p. 12/Week 6 slides.pdf]].\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$\n\nA positive test is less sure than it sounds. The sum over both cases, $\\sum_{d} P(+ \\mid d)\\,P(d)$, is the chance of a positive test at all [[f_0123456789ab/p. 12/Week 6 slides.pdf]].\n\nA simulation of many people gives the same answer as the formula:\n\n```python\nimport random\n\ndef chance_sick_if_positive(people: int = 100_000) -> float:\n    sick_and_positive = positive = 0\n    for _ in range(people):\n        sick = random.random() < 0.01\n        tested_positive = random.random() < (0.99 if sick else 0.01)\n        positive += tested_positive\n        sick_and_positive += sick and tested_positive\n    return sick_and_positive / positive  # about 0.5\n```";
 
@@ -81,6 +82,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 		stop: None,
 		has_teacher_words: true,
 		open_problem: false,
+		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
 	}
 }
 
@@ -88,6 +90,7 @@ pub(super) fn after_choice_record() -> LessonRecord {
 	let mut record = arrival_record();
 	record.plan = plan(2, Some(2));
 	record.items.push(RecordItem::Answered(AnsweredRecord {
+		tool_call_id: SharedString::from("q_choice"),
 		question: choice_question().question,
 		is_choice: true,
 		given_text: Some(SharedString::from("About 9%")),
@@ -111,5 +114,6 @@ pub(super) fn empty_record() -> LessonRecord {
 		stop: None,
 		has_teacher_words: false,
 		open_problem: false,
+		sheet_labels: HashMap::new(),
 	}
 }

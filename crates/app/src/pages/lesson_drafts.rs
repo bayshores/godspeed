@@ -2,13 +2,16 @@
 //! answering, and skipping (`gs_services::turns::review`) for `LessonPage`.
 
 use gpui_kit::{App, Context, SharedString, Window};
+use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 
-use super::lesson::{Asking, LessonPage, Waits};
-use super::lesson_state::{BoxTurn, BoxView, lesson_box};
+use super::Place;
+use super::lesson::{Asking, LessonPage, NextKey, Waits};
+use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
 use crate::bridge;
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::kit::lesson::review::from_earlier_row;
 use crate::motion::moment::Moment;
@@ -389,9 +392,121 @@ impl LessonPage {
 			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() },
 		};
 		let writing = self.writing.read(cx);
-		let typed = !writing.text(cx).trim().is_empty();
+		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+		let typed = !writing.text(cx).trim().is_empty() || has_problem_picks;
 		let has_files = writing.has_files();
 		lesson_box(teacher, self.busy() || self.sending, typed, has_files, turn)
+	}
+
+	pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+		let teacher = self.feed.read(cx).data().teacher_name();
+		if let Some(action) = self.box_view(&teacher, cx).enter {
+			self.press(action, cx);
+		}
+	}
+
+	/// Presses a key of the writing box: Submit sends the waiting question's answer; Send sends
+	/// a question, side question, picked homework problem choices, or mid-turn steer.
+	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
+		if self.sending {
+			return;
+		}
+		match action {
+			BoxAction::Submit => self.submit_answer(cx),
+			BoxAction::Send => {
+				let raw = self.writing.read(cx).text(cx);
+				let use_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
+				let words: SharedString = if use_picks {
+					problem_message(&self.homework.problem_picked, &raw).into()
+				} else {
+					raw.trim().to_owned().into()
+				};
+				let has_files = self.writing.read(cx).has_files();
+				if words.is_empty() && !has_files {
+					return;
+				}
+				if self.busy() {
+					if words.is_empty() || has_files {
+						return;
+					}
+					self.writing.update(cx, |box_, cx| box_.clear(cx));
+					if use_picks {
+						self.homework.problem_picked.clear();
+					}
+					self.persist_draft(cx);
+					self.send_steer(words, cx);
+				} else {
+					let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+					self.writing.update(cx, |box_, cx| box_.clear(cx));
+					if use_picks {
+						self.homework.problem_picked.clear();
+					}
+					self.persist_draft(cx);
+					self.send_learner_message(words, drafts, TurnCause::Message, cx);
+				}
+			}
+		}
+	}
+
+	pub(crate) fn dont_know(&mut self, cx: &mut Context<Self>) {
+		let allow_while_busy = matches!(&self.waits, Waits::Asking(a) if a.question.is_review());
+		if (self.busy() && !allow_while_busy) || self.sending {
+			return;
+		}
+		self.send_dont_know(cx);
+	}
+
+	pub(crate) fn say(&mut self, words: SharedString, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		let cause = if words.as_ref() == HINT_LINE {
+			TurnCause::Hint
+		} else if words.as_ref() == SIMPLER_LINE {
+			TurnCause::Simpler
+		} else {
+			TurnCause::Message
+		};
+		self.send_learner_text(words, cause, cx);
+	}
+
+	pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
+		if !self.busy() {
+			return;
+		}
+		self.send_stop(cx);
+	}
+
+	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
+		self.send_approval(approval_id, allow, cx);
+	}
+
+	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		let next = match &self.waits {
+			Waits::Nothing(Some(next)) => next.clone(),
+			_ => return,
+		};
+		match next {
+			NextKey::DoneForToday => {
+				if let Some(frame) = self.frame.upgrade() {
+					cx.defer(move |cx| {
+						frame.update(cx, |frame, cx| frame.go(Place::Home, cx));
+					});
+				}
+			}
+			NextKey::StartAgain => self.send_retry(cx),
+			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
+		}
+	}
+
+	pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		self.send_retry(cx);
 	}
 }
 

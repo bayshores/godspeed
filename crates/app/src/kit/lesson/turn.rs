@@ -7,10 +7,11 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choices::choices;
+use super::end_notes::end_notes;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -21,6 +22,7 @@ use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
 use crate::pages::lesson_state::{BoxAction, BoxView, TRY_ASKING};
 use crate::reading::math_line;
+use crate::records::lesson_sheets::EndNotesData;
 use crate::writing::{TypedMath, WritingBox};
 
 /// What Your turn is drawn from.
@@ -34,6 +36,10 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) allow: bool,
 	/// Error line from the last failed turn or refused input.
 	pub(crate) failure: Option<&'a SharedString>,
+	/// End-of-lesson vault notes shown at the last topic when notes arrive.
+	pub(crate) end_notes: Option<&'a EndNotesData>,
+	/// Space accent color for end-of-lesson note bands.
+	pub(crate) accent: Hsla,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
 	/// Docked at the page's foot, with the key that folds it to its well.
@@ -68,9 +74,10 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 	let mut body: Vec<AnyElement> = match parts.waits {
 		Waits::Asking(asking) => asking_parts(parts, asking, fold_beside, window, cx),
 		Waits::Nothing(next) => {
+			let notes = parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx));
 			let next = next.as_ref().filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
 			let ideas = (!parts.busy).then(|| try_asking(parts.page, cx));
-			next.into_iter().chain(ideas).collect()
+			notes.into_iter().chain(next).chain(ideas).collect()
 		}
 	};
 	if let Some(error) = parts.failure.filter(|_| !parts.busy) {

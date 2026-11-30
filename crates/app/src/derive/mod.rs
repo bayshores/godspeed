@@ -3,6 +3,7 @@
 
 pub(crate) mod home;
 pub(crate) mod lesson;
+pub(crate) mod lesson_layout;
 pub(crate) mod next;
 pub(crate) mod progress;
 pub(crate) mod search;

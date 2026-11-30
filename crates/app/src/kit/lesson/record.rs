@@ -2,15 +2,20 @@
 //! and an answered question with the answer given and, once the teacher has said it, the verdict.
 //! A typed math answer is drawn, never shown as its source.
 
+use std::time::Duration;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, div, px, relative};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use crate::derive::lesson::Verdict;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
+use crate::motion::Travel;
+use crate::motion::glide::glide;
+use crate::motion::moment::Moment;
 use crate::math::Formula;
 use crate::pages::lesson::AnsweredBlock;
 use crate::reading::math_line;
@@ -72,6 +77,18 @@ fn shown_answer(block: &AnsweredBlock, at: usize, cx: &App) -> Option<AnyElement
 		return Some(drawn(typed, tokens.text.one));
 	}
 	block.answer_text.as_ref().map(|text| Words::new(text.clone(), Role::Talk, tokens.text.one).named("lesson", &format!("answered-{at}")).into_any_element())
+}
+
+/// Wraps a task card released from Your turn into the reading column: glides in over 220 ms
+/// (or appears immediately under reduced motion or when it was already filed on open).
+pub(crate) fn filed_card(id: &SharedString, released: Option<Moment>, content: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let Some(moment) = released else {
+		return content;
+	};
+	let moves = cx.look().moves.lesson;
+	let opacity = moment.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx);
+	let wrapped = div().w_full().opacity(opacity).child(content);
+	glide(&format!("lesson:filed-{id}"), wrapped, window, cx)
 }
 
 /// Math typed as an answer, drawn as the writing box's band drew it, on a line of its own; source

@@ -21,6 +21,7 @@ use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
 
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
+use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
 use crate::derive::lesson::Verdict;
 
 /// One step of the lesson's plan, in learning order.
@@ -70,6 +71,7 @@ pub(crate) struct PendingQuestion {
 /// An answered question kept in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AnsweredRecord {
+	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
 	pub(crate) is_choice: bool,
 	pub(crate) given_text: Option<SharedString>,
@@ -95,6 +97,7 @@ pub(crate) enum RecordItem {
 	Answered(AnsweredRecord),
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
 	Figure(FigureData),
+	Visual(VisualFigure),
 }
 
 /// The kind of stop the lesson reached.
@@ -127,6 +130,8 @@ pub(crate) struct LessonRecord {
 	pub(crate) stop: Option<LessonStop>,
 	pub(crate) has_teacher_words: bool,
 	pub(crate) open_problem: bool,
+	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).
+	pub(crate) sheet_labels: HashMap<usize, SharedString>,
 }
 
 /// One step the teacher is doing or did in the running turn.
@@ -158,6 +163,7 @@ pub(crate) struct LiveWork {
 #[derive(Clone, Debug)]
 pub(crate) struct LessonLoad {
 	pub(crate) record: Option<LessonRecord>,
+	pub(crate) extras: LessonExtras,
 	pub(crate) work: LiveWork,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) running: bool,
@@ -198,7 +204,8 @@ pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonL
 		.as_ref()
 		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
 		.unwrap_or_default();
-	LessonLoad { record, work, failure, running, reviews }
+	let extras = read_lesson_extras(app, chat_id);
+	LessonLoad { record, extras, work, failure, running, reviews }
 }
 
 /// Reads the live turn work for `chat_id`.
@@ -261,7 +268,8 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let (items, has_teacher_words) = project_items(messages, &failed);
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
-	LessonRecord { id, title, space_id, kind, plan, items, pending, stop, has_teacher_words, open_problem }
+	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
+	LessonRecord { id, title, space_id, kind, plan, items, pending, stop, has_teacher_words, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {
@@ -361,9 +369,11 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 			Some(Role::ToolResult) if is_ok_tool_result(msg) => {
 				let call_id = msg["toolCallId"].str_or_empty();
 				if let Some((tool_name, args)) = question_calls.get(call_id)
-					&& let Some(answered) = project_answered(tool_name, args, &msg["details"])
+					&& let Some(answered) = project_answered(call_id, tool_name, args, &msg["details"])
 				{
 					items.push(RecordItem::Answered(answered));
+				} else if let Some(visual) = extract_visual_result(msg) {
+					items.push(RecordItem::Visual(visual));
 				}
 			}
 			_ => {}
@@ -372,7 +382,7 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 	(items, has_teacher_words)
 }
 
-fn project_answered(tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
+fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
 	if details["dismissed"].truthy() {
 		return None;
 	}
@@ -403,7 +413,7 @@ fn project_answered(tool_name: &str, args: &Json, details: &Json) -> Option<Answ
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
-	Some(AnsweredRecord { question, is_choice, given_text, dont_know, verdict, right_text })
+	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, is_choice, given_text, dont_know, verdict, right_text })
 }
 
 fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {

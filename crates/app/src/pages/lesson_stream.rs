@@ -33,7 +33,7 @@ impl LessonPage {
 	/// updates stay synchronized without polling.
 	pub(super) fn watch_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let kinds: &'static [EventKind] = &[EventKind::TurnStarted, EventKind::TurnSettled, EventKind::LessonWork, EventKind::RecordChanged, EventKind::JobsChanged];
+		let kinds: &'static [EventKind] = &[EventKind::TurnStarted, EventKind::TurnSettled, EventKind::LessonWork, EventKind::RecordChanged, EventKind::JobsChanged, EventKind::VaultNotesChanged];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
@@ -59,7 +59,7 @@ impl LessonPage {
 					page.sending = false;
 					page.reload_chat(chat_id.clone(), cx);
 				}
-				EventKind::RecordChanged => {
+				EventKind::RecordChanged | EventKind::VaultNotesChanged => {
 					page.reload_chat(chat_id.clone(), cx);
 				}
 				_ => {}
@@ -215,16 +215,15 @@ impl LessonPage {
 			if let Some(Block::Passage { text, .. }) = self.blocks.last_mut() {
 				*text = fresh.clone();
 			} else {
-				self.blocks.push(Block::Passage { number: None, text: fresh.clone() });
+				self.blocks.push(Block::Passage { label: None, text: fresh.clone() });
 			}
 			self.stream_passage = Some((fresh, full.to_owned()));
 			self.follow_end();
 			cx.notify();
 			return;
 		}
-		let number = self.blocks.is_empty().then_some(1);
 		let passage = self.new_passage(full, cx);
-		self.blocks.push(Block::Passage { number, text: passage.clone() });
+		self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		self.stream_passage = Some((passage, full.to_owned()));
 		self.follow_end();
 		cx.notify();
@@ -609,6 +608,7 @@ impl LessonPage {
 					None
 				};
 				self.blocks.push(Block::Answered(AnsweredBlock {
+					tool_call_id: asking.question.tool_call_id.clone(),
 					question: asking.question.question.clone(),
 					answer_text,
 					typed_answer,
