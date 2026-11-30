@@ -1,20 +1,21 @@
-//! Quiet auto-updater corner banner (`UpdateBanner`), restart confirmation dialog while a teacher
-//! turn is running, and shared update status copy used by Settings -> General.
+//! `v0.6.83` `.lh-popup` auto-updater corner banner (`UpdateBanner`), restart confirmation dialog
+//! while a teacher turn is running, and shared update status copy used by Settings -> General.
+//! Uses `tokens.bar.*` dark pop-up tones and DotGothic16 download progress percentage.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
-use super::keys;
+use super::keys::{self, Key, KeyKind};
 use super::popup::OnAction;
-use super::reg;
 use super::words::{Role, Words};
+use super::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
 const PAGE: &str = "update-banner";
-pub(crate) const BANNER_WIDTH: f32 = 312.;
+pub(crate) const BANNER_WIDTH: f32 = 324.;
 
 /// Human-readable status line shared by Settings -> General and update checks.
 pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
@@ -37,14 +38,14 @@ pub(crate) fn update_status_text(snap: &UpdateSnapshot) -> Option<String> {
 	}
 }
 
-/// Callbacks and state rendered by the Quiet floating update corner banner.
+/// Callbacks and state rendered by the floating update corner banner.
 pub(crate) struct UpdateBannerModel {
 	pub(crate) snapshot: UpdateSnapshot,
 	pub(crate) on_later: OnAction,
 	pub(crate) on_restart: OnAction,
 }
 
-/// Draws the Quiet update corner card while downloading or once an update is downloaded and ready.
+/// Draws the `.lh-popup` update corner card while downloading or once downloaded and ready.
 pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
 	let ready = match model.snapshot.status {
 		UpdateStatus::Downloaded => true,
@@ -52,6 +53,7 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 		_ => return None,
 	};
 	let tokens = &cx.look().tokens;
+	let bar = &tokens.bar;
 	let width = max_w.min(px(BANNER_WIDTH));
 	let name = match &model.snapshot.version {
 		Some(v) => format!("godspeed {v}"),
@@ -66,29 +68,31 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 
 	let progress = (!ready).then(|| {
 		let pct = model.snapshot.percent.unwrap_or(0).min(100);
-		let track_w = (width - px(32.)).max(px(120.));
+		let track_w = (width - px(36.)).max(px(120.));
 		let fill_w = track_w * (f32::from(pct) / 100.0);
 		let pct_label = format!("{pct}%");
 		v_flex()
 			.w_full()
 			.gap(px(4.))
 			.pt(px(2.))
-			.child(
-				div()
-					.w(track_w)
-					.h(px(4.))
-					.rounded(tokens.radius.row)
-					.bg(tokens.surface.track)
-					.child(div().w(fill_w).h(px(4.)).rounded(tokens.radius.row).bg(tokens.text.one)),
-			)
-			.child(Words::new(pct_label, Role::Ui, tokens.text.two).named(PAGE, "percent"))
+			.child(div().w(track_w).h(px(6.)).bg(bar.border).child(div().w(fill_w).h(px(6.)).bg(bar.ink)))
+			.child(Words::new(pct_label, Role::Count, bar.muted).named(PAGE, "percent"))
 	});
 
 	let actions = ready.then(|| {
 		let on_later = model.on_later;
 		let on_restart = model.on_restart;
-		let later = keys::quiet(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
-		let restart = keys::main(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
+		let later = Key::new(ctl(PAGE, "later"), KeyKind::Bar)
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.child(Words::new("Later", Role::Key, bar.muted).named(PAGE, "later"))
+			.on_click(move |_, window, cx| on_later(window, cx));
+		let restart = Key::new(ctl(PAGE, "restart"), KeyKind::Bar)
+			.fill(bar.ink)
+			.h(tokens.size.small_key)
+			.px(px(12.))
+			.child(Words::new("Restart to update", Role::Key, bar.fill).named(PAGE, "restart"))
+			.on_click(move |_, window, cx| on_restart(window, cx));
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 
@@ -96,15 +100,16 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 		v_flex()
 			.id(reg("update-banner"))
 			.w(width)
-			.px(px(16.))
-			.py(px(14.))
-			.gap(px(6.))
-			.bg(tokens.notice.fill)
+			.px(px(18.))
+			.py(px(16.))
+			.gap(px(8.))
+			.bg(bar.fill)
+			.border_1()
+			.border_color(bar.rim)
 			.rounded(tokens.card.radius)
-			.shadow(tokens.shadow.float.clone())
 			.occlude()
-			.child(Words::new(title, Role::Key, tokens.text.one).named(PAGE, "title").wraps())
-			.child(Words::new(body, Role::Ui, tokens.text.two).named(PAGE, "body").wraps())
+			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
+			.child(Words::new(body, Role::Ui, bar.muted).named(PAGE, "body").wraps())
 			.children(progress)
 			.children(actions)
 			.test_support()
@@ -112,7 +117,7 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 	)
 }
 
-/// Confirmation dialog shown when the learner clicks Restart while a teacher turn is running.
+/// Confirmation dialog shown when the learner clicks Restart while a teacher turn runs.
 pub(crate) fn restart_confirm_dialog(
 	open: &Open,
 	teacher: &str,
@@ -131,7 +136,7 @@ pub(crate) fn restart_confirm_dialog(
 	let body = v_flex()
 		.w_full()
 		.gap(px(18.))
-		.child(Words::new(format!("{teacher} is answering you. Restarting stops {teacher}."), Role::Body, tokens.text.one).named("restart-update", "body").wraps())
+		.child(Words::new(format!("{teacher} is answering you. Restarting stops {teacher}."), Role::Body, tokens.text.two).named("restart-update", "body").wraps())
 		.child(h_flex().w_full().justify_end().gap(px(8.)).child(later_btn).child(restart_btn))
 		.into_any_element();
 	let card = Card { name: "restart-update", title: "Restart godspeed?".into(), width, body };

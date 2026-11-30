@@ -1,7 +1,7 @@
-//! Quiet's compact `SetupFoot` notice shown above the Ask writing row whenever the picked agent
-//! needs sign-in, an update, installation, or is mid-login/update.
+//! `v0.6.83` compact `SetupFoot` `.lh-sheet` card shown above the Ask writing row whenever the
+//! picked agent needs sign-in, an update, installation, or is mid-login/update.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -9,6 +9,7 @@ use crate::derive::talk::{agent_label, other_agent};
 use crate::kit::ask::PAGE;
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -78,7 +79,7 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 		let ask = model.ask.clone();
 		let tokens = &cx.look().tokens;
 		Some(
-			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::Plain)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Cancel sign-in", Role::Key, tokens.text.one).named(PAGE, "setup-cancel"))
@@ -101,15 +102,15 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	let actions = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(fix_key).child(switch_key);
 
 	Some(
-		v_flex()
+		sheet(None, cx)
 			.id(reg("ask:setup-foot"))
 			.w_full()
-			.p(px(14.))
+			.flex()
+			.flex_col()
+			.px(px(18.))
+			.py(px(16.))
 			.gap(px(8.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.raised)
-			.shadow(tokens.shadow.raised.clone())
-			.child(Words::new(title, Role::Ui, tokens.text.one).named(PAGE, "setup-title").wraps())
+			.child(Words::new(title, Role::Section, tokens.text.one).named(PAGE, "setup-title").wraps())
 			.children(detail_line.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(PAGE, "setup-detail").wraps()))
 			.children(error_line.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "setup-error").wraps()))
 			.children(code_row)
@@ -141,7 +142,7 @@ fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
 				.child(Words::new("Install", Role::Key, tokens.text.on_main).named(PAGE, "setup-fix"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
-		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::OnRaised)
+		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Plain)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Check again", Role::Key, tokens.text.one).named(PAGE, "setup-fix"))

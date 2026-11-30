@@ -1,17 +1,16 @@
-//! Quiet's missing-deadline corner card (`gap-notice`): sits in its dedicated Frame slot directly
-//! above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Offers "Ask <teacher>"
-//! (which hands `Update <space>` to the teacher) or "Close space" (when the space looks over), plus
-//! the server's quiet wave-off answer key saved via `answer_gap`.
+//! `v0.6.83` missing-deadline corner `.lh-popup` card (`gap-notice`): sits in its dedicated Frame
+//! slot directly above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Uses
+//! `tokens.bar.*` dark pop-up tones for high contrast on both dark Graphite and light Paper.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, div, px};
 use gs_core::spaces::space_gaps::Gap;
 
-use super::keys;
+use super::keys::{Key, KeyKind};
 use super::marks::square;
-use super::reg;
 use super::words::{Role, Words};
+use super::{ctl, reg};
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 
@@ -27,26 +26,31 @@ pub(crate) struct GapCardModel {
 }
 
 /// Maximum width of a floating corner card so it stays unobtrusive in the bottom-right corner.
-const CORNER_WIDTH: f32 = 292.;
+const CORNER_WIDTH: f32 = 312.;
 
-/// Draws the Quiet corner card for `model` inside `max_w`.
+/// Draws the `.lh-popup` corner card for `model` inside `max_w`.
 pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let bar = &tokens.bar;
 	let width = max_w.min(px(CORNER_WIDTH));
 	let head = h_flex()
 		.w_full()
 		.min_w_0()
 		.items_start()
 		.gap(px(8.))
-		.child(div().pt(px(6.)).flex_none().child(square(model.space_color, cx)))
-		.child(div().flex_1().min_w_0().child(Words::new(model.gap.title.clone(), Role::Key, tokens.text.one).named("gap-notice", "title").wraps()));
-	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.text.two).named("gap-notice", "line").wraps();
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("gap-notice", "error").wraps());
+		.child(div().pt(px(5.)).flex_none().child(square(model.space_color, cx).size(px(10.))))
+		.child(div().flex_1().min_w_0().child(Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps()));
+	let line = Words::new(model.gap.line.clone(), Role::Ui, bar.muted).named("gap-notice", "line").wraps();
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, bar.wrong).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone(), model.space_color);
-		let mut key = keys::plain("gap-notice", "close-space", "Close space", cx);
+		let mut key = Key::new(ctl("gap-notice", "close-space"), KeyKind::Bar)
+			.fill(bar.ink)
+			.h(tokens.size.small_key)
+			.px(px(12.))
+			.child(Words::new("Close space", Role::Key, bar.fill).named("gap-notice", "close-space"));
 		if busy {
 			key = key.opacity(0.45);
 		} else {
@@ -56,7 +60,11 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	} else {
 		let (frame, key_id, space_name) = (model.frame.clone(), SharedString::from(model.gap.key.clone()), model.space_name.clone());
 		let label = format!("Ask {}", model.teacher);
-		let mut key = keys::plain("gap-notice", "update", label, cx);
+		let mut key = Key::new(ctl("gap-notice", "update"), KeyKind::Bar)
+			.fill(bar.ink)
+			.h(tokens.size.small_key)
+			.px(px(12.))
+			.child(Words::new(label, Role::Key, bar.fill).named("gap-notice", "update"));
 		if busy {
 			key = key.opacity(0.45);
 		} else {
@@ -66,7 +74,10 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	};
 	let answer_key = {
 		let (frame, space_id, key_id) = (model.frame.clone(), SharedString::from(model.gap.space_id.clone()), SharedString::from(model.gap.key.clone()));
-		let mut key = keys::quiet("gap-notice", "answer", model.gap.answer.clone(), cx);
+		let mut key = Key::new(ctl("gap-notice", "answer"), KeyKind::Bar)
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.child(Words::new(model.gap.answer.clone(), Role::Key, bar.muted).named("gap-notice", "answer"));
 		if busy {
 			key = key.opacity(0.45);
 		} else {
@@ -74,16 +85,16 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		}
 		key
 	};
-	let actions = h_flex().w_full().gap(px(8.)).pt(px(4.)).child(main_key).child(answer_key);
+	let actions = h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(answer_key).child(main_key);
 	v_flex()
 		.id(reg("gap-notice"))
 		.w(width)
-		.px(px(16.))
-		.py(px(14.))
-		.gap(px(6.))
-		.bg(tokens.notice.fill)
+		.px(px(18.))
+		.py(px(16.))
+		.gap(px(8.))
+		.bg(bar.fill)
 		.border_1()
-		.border_color(tokens.notice.rim)
+		.border_color(bar.rim)
 		.rounded(tokens.card.radius)
 		.occlude()
 		.child(head)

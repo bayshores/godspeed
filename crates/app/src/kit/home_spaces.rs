@@ -1,21 +1,22 @@
-//! A space's parts on Home: its chip, which leads to its Files ("2 new
-//! files since Monday", or "Add files" while it has none), and its meter of topics by status with
-//! the counts in its tooltip, or its line where it has no topics to show.
+//! A space's parts on Home: its highlighted new-files tag (leading to its Files tab) and its topic
+//! confidence bar with the counts in its tooltip, or its quiet summary line when no topics exist.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
 
+use super::ctl;
 use super::keys::{self, Key, KeyKind};
 use super::meters::{meter, status_color};
 use super::words::{Role, Words};
-use super::ctl;
 use crate::frame::{Frame, go_to};
 use crate::look::ActiveLook as _;
 use crate::pages::home::SpaceRow;
 use crate::pages::{Place, SpacePage};
 
-/// The chip's empty sides around its words.
+/// The chip's horizontal side padding.
 pub(crate) const CHIP_SIDE: f32 = 8.;
 
 /// What a space's chip says: its new files, or "Add files" while it has none.
@@ -23,16 +24,31 @@ pub(crate) fn chip_words(space: &SpaceRow) -> Option<String> {
 	space.new_files.clone().or_else(|| space.no_files.then(|| "Add files".to_owned()))
 }
 
-/// The chip saying `words`, which leads to the space's Files.
+/// The highlighted tag chip saying `words`, which leads to the space's Files tab.
 pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &Entity<Frame>, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let files = Place::Space { id: space.id.clone(), page: SpacePage::Files };
-	let chip = Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Plain).h(tokens.size.chip).px(px(CHIP_SIDE)).corner(tokens.radius.block).child(Words::new(words, Role::Ui, tokens.text.two).named("home", &format!("{thing}-files")));
+	let lit = space.new_files.is_some();
+	let chip = if lit {
+		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Flat)
+			.fill(tokens.surface.highlight)
+			.h(tokens.size.chip)
+			.px(px(CHIP_SIDE))
+			.gap(px(5.))
+			.corner(tokens.radius.block)
+			.child(Icon::new(IconName::Folder).size(px(12.)).text_color(tokens.text.one))
+			.child(Words::new(words, Role::Small, tokens.text.one).named("home", &format!("{thing}-files")).medium())
+	} else {
+		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Plain)
+			.h(tokens.size.chip)
+			.px(px(CHIP_SIDE))
+			.corner(tokens.radius.block)
+			.child(Words::new(words, Role::Small, tokens.text.two).named("home", &format!("{thing}-files")))
+	};
 	keys::own_press(chip.on_click(go_to(frame, files, window))).into_any_element()
 }
 
-/// The space's topics as a meter as long as its share of the most any space has, its tooltip the
-/// counts; or, with no topics, its line in `line`. Either takes the room its parent leaves.
+/// The space's topics as a segmented meter with its tooltip counts; or its quiet line when empty.
 pub(crate) fn space_meter(space: &SpaceRow, thing: &str, line: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	if space.segments.is_empty() {
 		let words = Words::new(space.line.clone(), Role::Ui, line).named("home", &format!("{thing}-line")).cut();

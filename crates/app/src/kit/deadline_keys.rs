@@ -1,13 +1,12 @@
-//! The keys Home offers when deadlines are missing: "Add a deadline", and
-//! the line for a learner with no deadline in any space, with "Add a deadline" and "Ask Quigley",
-//! which asks while the page stays and Activity opens to watch.
+//! The keys Home offers when deadlines are missing: "Add a deadline" in the card head, and the
+//! empty-state row when no open space has a deadline yet, with "Add a deadline" and "Ask <teacher>".
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::menu;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -16,7 +15,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::home::HomeModel;
 use crate::pages::{Place, SpacePage};
 
-/// What "Ask Quigley" on the no-deadline line asks the teacher.
+/// What "Ask <teacher>" on the no-deadline line asks the teacher.
 const ASK_FOR_DEADLINES: &str = "Find the deadlines in my files and add them.";
 
 /// `key` leading to a space's deadlines: with one open space its Deadlines page; with several, a
@@ -32,34 +31,32 @@ pub(crate) fn to_deadlines(model: &HomeModel, key: Key, window: &mut Window, cx:
 	}
 }
 
-/// "Add a deadline", a flat key with its plus.
+/// "Add a deadline", a plain plate key in the Deadlines card head.
 pub(crate) fn add_deadline(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let key = Key::new(ctl("home", "add-deadline"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(10.))
+	let key = Key::new(ctl("home", "add-deadline"), KeyKind::Plain)
+		.h(tokens.size.key)
+		.px(tokens.space.key_side)
 		.gap(px(6.))
-		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.two))
-		.child(Words::new("Add a deadline", Role::Key, tokens.text.two).named("home", "add-deadline"));
+		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.one))
+		.child(Words::new("Add a deadline", Role::Key, tokens.text.one).named("home", "add-deadline"));
 	to_deadlines(model, key, window, cx)
 }
 
-/// The line that no open space has a deadline, with "Add a deadline" and "Ask Quigley".
+/// The empty deadlines body with "Add a deadline" and "Ask <teacher>".
 pub(crate) fn no_deadlines(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let frame = model.frame.clone();
-	let ask = Key::new(ctl("home", "ask"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(10.))
-		.child(Words::new(format!("Ask {}", model.teacher), Role::Key, tokens.text.two).named("home", "ask"))
+	let ask = keys::plain("home", "ask", format!("Ask {}", model.teacher), cx)
 		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_teacher(ASK_FOR_DEADLINES.into(), cx)));
 	h_flex()
 		.id(reg("home:no-deadlines"))
 		.w_full()
-		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(model.no_deadlines.clone(), Role::Body, tokens.text.two).named("home", "no-deadlines").cut()))
-		.child(add_deadline(model, window, cx))
-		.child(ask)
+		.flex_wrap()
+		.items_center()
+		.gap(px(12.))
+		.child(div().flex_1().min_w(px(220.)).child(Words::new(model.no_deadlines.clone(), Role::Section, tokens.text.two).named("home", "no-deadlines").wraps()))
+		.child(h_flex().flex_none().gap(px(8.)).child(add_deadline(model, window, cx)).child(ask))
 		.test_support()
 		.into_any_element()
 }

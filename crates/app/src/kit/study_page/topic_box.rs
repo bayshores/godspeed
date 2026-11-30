@@ -1,12 +1,13 @@
-//! Study page TopicBox: raised card with AttachmentTray, multiline topic textarea (Enter starts,
-//! Shift+Enter inserts newline), "Start from facts" chip + "Clear", "Add pictures or PDFs" button
-//! with drag-and-drop support, optional space selector chip, and bright "Study" key.
+//! `v0.6.83` Study page TopicBox: `.lh-sheet` / `.lh-well` container with AttachmentTray,
+//! multiline `17 px` Literata textarea (Enter starts, Shift+Enter inserts newline), `"Start from
+//! facts"` chip + `"Clear"`, `"Add pictures or PDFs"` button with drag-and-drop, optional space
+//! selector chip, and bright `"Study"` main key.
 
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -14,6 +15,7 @@ use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::menu;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -21,7 +23,7 @@ use crate::motion::{self, Travel};
 use crate::pages::study::{StudyModel, StudyPage};
 use crate::writing::attachments::draw_tray;
 
-/// Draws Quiet's TopicBox for the Study page.
+/// Draws the `v0.6.83` TopicBox well for the Study page.
 pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
 	let busy = model.frame.read(cx).lesson_start_busy();
@@ -35,15 +37,15 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 	let focused = field_entity.read(cx).focus_handle(cx).is_focused(window);
 	let moves_focus = cx.look().moves.focus;
 	let tokens = &cx.look().tokens;
-	let (surface_rest, surface_focus) = (tokens.surface.raised, tokens.surface.raised_hover);
-	let fill = window.with_element_namespace(reg("study:topic-box"), |window| motion::to("fill", if focused { surface_focus } else { surface_rest }, moves_focus, Travel::Tone, window, cx));
+	let (border_rest, border_focus) = (tokens.surface.border, tokens.field.focus_border);
+	let border = window.with_element_namespace(reg("study:topic-box"), |window| motion::to("border", if focused { border_focus } else { border_rest }, moves_focus, Travel::Tone, window, cx));
 
 	let tokens = &cx.look().tokens;
 	let textarea = Textarea::new(&field_entity)
 		.appearance(false)
 		.font_family(tokens.fonts.ui)
-		.text_size(tokens.type_.field.size)
-		.line_height(tokens.type_.field.line)
+		.text_size(tokens.type_.section.size)
+		.line_height(tokens.type_.section.line)
 		.text_color(tokens.text.one);
 
 	let can_pick = !model.facts.is_empty() || picks_count > 0;
@@ -96,6 +98,7 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 	let left_tools = h_flex()
 		.flex_1()
 		.min_w_0()
+		.flex_wrap()
 		.items_center()
 		.gap(px(8.))
 		.child(div().flex_none().child(facts_btn))
@@ -105,17 +108,21 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 
 	let controls = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(left_tools).child(div().flex_none().child(study_key));
 
-	let box_el = v_flex()
+	let space_color = model.active_space.as_ref().map(|s| s.color_index);
+	let box_el = sheet(space_color, cx)
 		.id(reg("study:topic-box"))
 		.w_full()
 		.min_h(px(172.))
-		.p(px(16.))
+		.flex()
+		.flex_col()
+		.pt(px(14.))
+		.px(px(18.))
+		.pb(px(14.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(fill)
-		.shadow(tokens.shadow.raised.clone())
+		.border_2()
+		.border_color(border)
 		.children(tray)
-		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(84.)).child(textarea).test_support())
+		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(86.)).child(textarea).test_support())
 		.child(controls)
 		.test_support();
 
@@ -128,19 +135,20 @@ fn space_picker(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyEle
 	let tokens = &cx.look().tokens;
 	let trigger = match &model.active_space {
 		Some(space) => Key::new(ctl("study", "space"), KeyKind::Flat)
-			.h(tokens.size.bar_key)
+			.h(tokens.size.key)
 			.min_w_0()
+			.max_w(px(200.))
 			.px(px(8.))
 			.gap(px(8.))
-			.child(square(space.color_index, cx))
-			.child(Words::new(space.name.clone(), Role::Body, tokens.text.two).named("study", "space").cut())
+			.child(square(space.color_index, cx).size(px(10.)))
+			.child(Words::new(space.name.clone(), Role::Key, tokens.text.two).named("study", "space").cut())
 			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
 		None => Key::new(ctl("study", "space"), KeyKind::Flat)
-			.h(tokens.size.bar_key)
+			.h(tokens.size.key)
 			.min_w_0()
 			.px(px(8.))
 			.gap(px(6.))
-			.child(Words::new("No space", Role::Body, tokens.text.two).named("study", "space").cut())
+			.child(Words::new("No space", Role::Key, tokens.text.two).named("study", "space").cut())
 			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
 	};
 	let page = model.page.clone();

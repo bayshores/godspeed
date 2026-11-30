@@ -1,5 +1,6 @@
-//! The Ask page's raised writing row: `WritingBox` (text + attachments), optional Ideas pop-up
-//! trigger, upward `ModelKey` picker, Stop / Send primary key, and inline error row with retry.
+//! `v0.6.83` Ask page writing row: crisp `.lh-sheet` input well (`WritingBox` + attachments),
+//! optional Ideas pop-up trigger, upward `ModelKey` picker, Stop / Send row, and inline error well
+//! with retry.
 
 use std::rc::Rc;
 
@@ -12,13 +13,14 @@ use super::PAGE;
 use crate::derive::talk::{TalkRetry, talk_error};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
 
-/// Renders the Ask writing row with an optional leading slot (used for the Ideas popup in active
-/// chats), the upward model menu, Stop/Send, and any failure banner above it.
+/// Renders the Ask writing row with an optional leading slot (`Ideas` popup trigger in active
+/// chats), the upward model picker, `Stop` / `Send`, and any failure well above it.
 pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let error_row = model.failure.as_ref().map(|raw| {
 		let (sentence, retry) = talk_error(raw);
@@ -30,10 +32,12 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			let reload_only = kind == TalkRetry::Read;
 			let ask = model.ask.clone();
 			let tokens = &cx.look().tokens;
-			Key::new(ctl(PAGE, "retry"), KeyKind::Plain)
-				.h(px(28.))
-				.px(px(10.))
-				.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "retry"))
+			let btn_kind = if model.can_send { KeyKind::Plain } else { KeyKind::Main };
+			let fg = if btn_kind == KeyKind::Main { tokens.text.on_main } else { tokens.text.one };
+			Key::new(ctl(PAGE, "retry"), btn_kind)
+				.h(tokens.size.small_key)
+				.px(px(12.))
+				.child(Words::new(label, Role::Key, fg).named(PAGE, "retry"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.retry_turn(reload_only, cx)))
 		});
 		let tokens = &cx.look().tokens;
@@ -41,7 +45,13 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			.id(reg("ask:error"))
 			.w_full()
 			.items_center()
-			.gap(px(10.))
+			.gap(px(12.))
+			.px(px(14.))
+			.py(px(10.))
+			.rounded(tokens.radius.field)
+			.bg(tokens.surface.sheet)
+			.border_1()
+			.border_color(tokens.status.wrong.opacity(0.45))
 			.child(div().flex_1().min_w_0().child(Words::new(sentence, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps()))
 			.children(retry_key)
 			.test_support()
@@ -51,7 +61,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 	let stop_btn = model.running.then(|| {
 		let ask = model.ask.clone();
 		let tokens = &cx.look().tokens;
-		Key::new(ctl(PAGE, "stop"), KeyKind::OnRaised)
+		Key::new(ctl(PAGE, "stop"), KeyKind::Plain)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Stop", Role::Key, tokens.text.one).named(PAGE, "stop"))
@@ -61,11 +71,12 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 		let ask = model.ask.clone();
 		let enabled = model.can_send;
 		let tokens = &cx.look().tokens;
-		Key::new(ctl(PAGE, "send"), KeyKind::Main)
+		let (kind, fg) = if enabled { (KeyKind::Main, tokens.text.on_main) } else { (KeyKind::Plain, tokens.text.two) };
+		Key::new(ctl(PAGE, "send"), kind)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.when(!enabled, |k| k.opacity(0.45))
-			.child(Words::new("Send", Role::Key, tokens.text.on_main).named(PAGE, "send"))
+			.when(!enabled, |k| k.opacity(0.5))
+			.child(Words::new("Send", Role::Key, fg).named(PAGE, "send"))
 			.on_click(move |_, _, cx| {
 				if enabled {
 					ask.update(cx, |page, cx| page.submit_box(cx));
@@ -75,7 +86,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 
 	let controls = h_flex()
 		.w_full()
-		.h(px(36.))
+		.min_h(px(40.))
 		.flex_none()
 		.items_center()
 		.gap(px(8.))
@@ -85,24 +96,22 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 		.children(stop_btn)
 		.child(send_btn);
 
-	let tokens = &cx.look().tokens;
-	let box_card = v_flex()
+	let box_card = sheet(None, cx)
 		.id(reg("ask:writing"))
 		.w_full()
 		.flex_none()
-		.pt(px(14.))
+		.flex()
+		.flex_col()
+		.pt(px(12.))
 		.px(px(16.))
 		.pb(px(10.))
 		.gap(px(8.))
-		.rounded(tokens.radius.field)
-		.shadow(tokens.shadow.raised.clone())
-		.bg(tokens.surface.raised)
-		.when(!model.health.askable, |el| el.opacity(0.6))
+		.when(!model.health.askable, |el| el.opacity(0.55))
 		.child(div().id(ctl(PAGE, "writing")).w_full().child(model.writing.clone()).test_support())
 		.child(controls)
 		.test_support();
 
-	v_flex().w_full().gap(px(8.)).children(error_row).child(box_card).into_any_element()
+	v_flex().w_full().gap(px(10.)).children(error_row).child(box_card).into_any_element()
 }
 
 /// Model picker button opening upward above the writing row (`Anchor::BottomRight`).
@@ -114,9 +123,9 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl(PAGE, "model"), KeyKind::Flat)
 		.h(tokens.size.key)
-		.px(px(8.))
+		.px(px(10.))
 		.gap(px(4.))
-		.child(Words::new(label, Role::Ui, tokens.text.two).named(PAGE, "model").cut())
+		.child(Words::new(label, Role::Key, tokens.text.two).named(PAGE, "model").cut())
 		.child(Icon::new(IconName::ChevronUp).size(px(13.)).text_color(tokens.text.three));
 
 	let active_id = model.current_model_id.as_deref();

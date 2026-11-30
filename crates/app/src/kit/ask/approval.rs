@@ -1,5 +1,6 @@
-//! The Ask page's desk: what the teacher is doing during a turn (no reading paper sheet), its
-//! steps, and waiting permission or interactive plan approval cards with inline steering.
+//! `v0.6.83` Ask desk: what the teacher is doing during a turn (steps list), plus `.lh-sheet`
+//! permission and interactive Plan Cards with sharp `2 px` checkboxes, tier chips, DotGothic16
+//! scope tags, and inline steering.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
@@ -10,13 +11,15 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 use super::PAGE;
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
 use crate::records::ask::{ApprovalCardKind, AskApproval, AskDesk, PlanApprovalItem, SubjectKind};
 
-/// Renders the Ask desk: heading sentence, live tool steps, and any waiting approval cards.
+/// Renders the Ask desk: heading sentence, live tool steps, and any waiting `.lh-sheet` approval
+/// or Plan Cards.
 pub(crate) fn desk_block(model: &AskModel, desk: &AskDesk, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let head = desk.live.then(|| {
@@ -25,7 +28,7 @@ pub(crate) fn desk_block(model: &AskModel, desk: &AskDesk, window: &mut Window, 
 		} else {
 			format!("{} is working on your request.", model.teacher)
 		};
-		Words::new(line, Role::Ui, tokens.text.two).named(PAGE, "desk-head").wraps()
+		div().pl(px(12.)).child(Words::new(line, Role::Ui, tokens.text.two).named(PAGE, "desk-head").wraps())
 	});
 
 	let last_step = desk.steps.len().saturating_sub(1);
@@ -36,12 +39,16 @@ pub(crate) fn desk_block(model: &AskModel, desk: &AskDesk, window: &mut Window, 
 		.map(|(at, text)| {
 			let active = desk.live && at == last_step;
 			let mark = if active {
-				Spinner::new().color(tokens.text.three).with_size(px(12.)).into_any_element()
+				Spinner::new().color(tokens.text.two).with_size(px(12.)).into_any_element()
 			} else {
 				Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three).into_any_element()
 			};
 			h_flex()
 				.w_full()
+				.px(px(12.))
+				.py(px(6.))
+				.rounded(tokens.radius.row)
+				.bg(tokens.surface.sheet)
 				.items_center()
 				.gap(px(8.))
 				.child(div().size(px(14.)).flex_none().flex().items_center().justify_center().child(mark))
@@ -60,10 +67,10 @@ pub(crate) fn desk_block(model: &AskModel, desk: &AskDesk, window: &mut Window, 
 	v_flex()
 		.id(reg("ask:desk"))
 		.w_full()
-		.gap(px(8.))
+		.gap(px(10.))
 		.children(head)
-		.when(!steps.is_empty(), |col| col.child(v_flex().w_full().gap(px(6.)).children(steps)))
-		.when(!approvals.is_empty(), |col| col.child(v_flex().w_full().gap(px(10.)).children(approvals)))
+		.when(!steps.is_empty(), |col| col.child(v_flex().w_full().gap(px(4.)).children(steps)))
+		.when(!approvals.is_empty(), |col| col.child(v_flex().w_full().gap(px(12.)).children(approvals)))
 		.test_support()
 		.into_any_element()
 }
@@ -75,15 +82,14 @@ fn approval_card(model: &AskModel, approval: &AskApproval, at: usize, window: &m
 			plan_body(model, PlanCardView { approval_id: &approval.id, title, summary, tier, scope, items, at }, window, cx)
 		}
 	};
-	let tokens = &cx.look().tokens;
-	v_flex()
+	sheet(None, cx)
 		.id(reg(&format!("ask:approval-{at}")))
 		.w_full()
-		.p(px(14.))
-		.gap(px(10.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
+		.flex()
+		.flex_col()
+		.px(px(20.))
+		.py(px(18.))
+		.gap(px(12.))
 		.child(body)
 		.test_support()
 		.into_any_element()
@@ -106,10 +112,12 @@ fn permission_body(
 		let role = if *kind == SubjectKind::Command { Role::Code } else { Role::Ui };
 		div()
 			.w_full()
-			.px(px(10.))
-			.py(px(8.))
-			.rounded(tokens.radius.key)
-			.bg(tokens.surface.track)
+			.px(px(12.))
+			.py(px(10.))
+			.rounded(tokens.radius.field)
+			.bg(tokens.surface.page)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.child(Words::new(body.clone(), role, tokens.text.one).named(PAGE, &format!("approval-subject-{at}")).clamped(4))
 	});
 
@@ -131,7 +139,7 @@ fn permission_body(
 					.on_click(move |_, _, cx| ask_deny.update(cx, |page, cx| page.send_approval(id_deny.clone(), false, None, None, cx))),
 			)
 			.child(
-				Key::new(ctl(PAGE, &format!("approval-instead-{at}")), KeyKind::OnRaised)
+				Key::new(ctl(PAGE, &format!("approval-instead-{at}")), KeyKind::Plain)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
 					.child(Words::new("Instead...", Role::Key, tokens.text.one).named(PAGE, &format!("approval-instead-{at}")))
@@ -152,7 +160,7 @@ fn permission_body(
 	v_flex()
 		.w_full()
 		.gap(px(10.))
-		.child(Words::new(text.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("approval-text-{at}")).wraps())
+		.child(Words::new(text.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("approval-text-{at}")).wraps())
 		.children(subject_el)
 		.children(steer_row)
 		.children(buttons)
@@ -179,23 +187,23 @@ fn plan_body(model: &AskModel, plan: PlanCardView<'_>, window: &mut Window, cx: 
 
 	let tokens = &cx.look().tokens;
 	let (weight_word, weight_bg, weight_fg) = match tier.as_ref() {
-		"heavy" => ("Heavy", tokens.status.soon.opacity(0.22), tokens.status.soon),
-		"medium" => ("Medium", tokens.surface.selected, tokens.text.one),
-		_ => ("Light", tokens.surface.track, tokens.text.two),
+		"heavy" => ("Heavy", tokens.surface.highlight, tokens.text.one),
+		"medium" => ("Medium", tokens.surface.hover, tokens.text.one),
+		_ => ("Light", tokens.surface.hover, tokens.text.two),
 	};
 	let badge = div()
 		.px(px(8.))
 		.py(px(2.))
-		.rounded(tokens.radius.key)
+		.rounded(tokens.radius.block)
 		.bg(weight_bg)
-		.child(Words::new(weight_word, Role::Ui, weight_fg).named(PAGE, &format!("plan-weight-{at}")));
-	let scope_el = (!scope.is_empty()).then(|| Words::new(scope.clone(), Role::Ui, tokens.text.three).named(PAGE, &format!("plan-scope-{at}")));
+		.child(Words::new(weight_word, Role::Small, weight_fg).named(PAGE, &format!("plan-weight-{at}")).medium());
+	let scope_el = (!scope.is_empty()).then(|| Words::new(scope.clone(), Role::Count, tokens.text.two).named(PAGE, &format!("plan-scope-{at}")));
 	let head = h_flex()
 		.w_full()
 		.flex_wrap()
 		.items_center()
 		.gap(px(8.))
-		.child(Words::new(title.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("plan-title-{at}")).medium())
+		.child(Words::new(title.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("plan-title-{at}")).medium())
 		.child(badge)
 		.children(scope_el);
 	let summary_el = (!summary.is_empty()).then(|| Words::new(summary.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("plan-summary-{at}")).wraps());
@@ -208,7 +216,7 @@ fn plan_body(model: &AskModel, plan: PlanCardView<'_>, window: &mut Window, cx: 
 
 	v_flex()
 		.w_full()
-		.gap(px(10.))
+		.gap(px(12.))
 		.child(v_flex().w_full().gap(px(4.)).child(head).children(summary_el))
 		.when(!rows.is_empty(), |col| col.child(v_flex().w_full().gap(px(4.)).children(rows)))
 		.children(steer_row)
@@ -226,15 +234,17 @@ fn plan_item_row(model: &AskModel, approval_id: &SharedString, item: &PlanApprov
 		.flex()
 		.items_center()
 		.justify_center()
-		.rounded(px(4.))
-		.bg(if checked { tokens.surface.selected } else { tokens.surface.track })
-		.children(checked.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one)));
-	let detail = item.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.three).named(PAGE, &format!("plan-detail-{at}-{idx}")).wraps());
+		.rounded(tokens.radius.mark_key)
+		.bg(if checked { tokens.text.one } else { tokens.surface.track })
+		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(tokens.text.on_main)));
+	let detail = item.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("plan-detail-{at}-{idx}")).wraps());
 	Key::new(ctl(PAGE, &format!("plan-item-{at}-{idx}")), KeyKind::Flat)
+		.fill(tokens.surface.hover)
 		.w_full()
-		.px(px(8.))
-		.py(px(6.))
+		.px(px(10.))
+		.py(px(8.))
 		.gap(px(10.))
+		.corner(tokens.radius.row)
 		.child(check_box)
 		.child(
 			v_flex()
@@ -269,7 +279,7 @@ fn plan_buttons(model: &AskModel, approval_id: &SharedString, chosen: usize, tot
 				.on_click(move |_, _, cx| ask_cancel.update(cx, |page, cx| page.submit_plan_approval(id_cancel.clone(), false, has_items, cx))),
 		)
 		.child(
-			Key::new(ctl(PAGE, &format!("plan-instead-{at}")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("plan-instead-{at}")), KeyKind::Plain)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Do it differently", Role::Key, tokens.text.one).named(PAGE, &format!("plan-instead-{at}")))

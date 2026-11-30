@@ -1,14 +1,16 @@
-//! Quiet UI for first-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all set`),
-//! reusing `kit/agent_card::draw_agent_card` and `draw_agent_compact` directly.
+//! `v0.6.83` first-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all
+//! set`): centered `.lh-sheet` cards with `2 px` bottom lip, Literata Light page titles,
+//! DotGothic16 numbered step badges, and crisp `2 px` wells.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
 use super::keys;
+use super::sheet::sheet;
 use super::words::{Role, Words};
 use super::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -53,23 +55,39 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 		.into_any_element()
 }
 
+fn page_heading(text: &'static str, thing: &str, wide: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let role = if wide { tokens.type_.page_title } else { tokens.type_.page_title_narrow };
+	div()
+		.id(ElementId::Name(format!("txt:{PAGE}:{thing}").into()))
+		.font_family(tokens.fonts.display)
+		.text_size(role.size)
+		.line_height(role.line)
+		.font_weight(role.weight)
+		.text_color(tokens.text.one)
+		.whitespace_normal()
+		.child(text)
+		.test_support()
+		.into_any_element()
+}
+
 fn draw_intro(page: &Entity<OnboardingPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let p = page.clone();
-	let start = keys::main(PAGE, "start", "Get started", cx).on_click(move |_, _, cx| p.update(cx, OnboardingPage::start_teacher));
+	let start = keys::main(PAGE, "start", "Get started", cx).h(px(48.)).px(px(20.)).on_click(move |_, _, cx| p.update(cx, OnboardingPage::start_teacher));
 	v_flex()
 		.id(reg("onboarding:intro"))
 		.w_full()
-		.max_w(px(460.))
+		.max_w(px(480.))
 		.items_center()
 		.gap(px(20.))
 		.child(Words::new("godspeed", Role::Mark { narrow: false }, tokens.text.one).named(PAGE, "wordmark"))
 		.child(
-			Words::new("A quiet workspace where your teacher helps you learn deeply.", Role::Body, tokens.text.two)
+			Words::new("A quiet workspace where your teacher helps you learn deeply.", Role::Section, tokens.text.two)
 				.named(PAGE, "intro-sub")
 				.wraps(),
 		)
-		.child(div().pt(px(6.)).child(start))
+		.child(div().pt(px(8.)).child(start))
 		.test_support()
 		.into_any_element()
 }
@@ -78,20 +96,26 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mark = |num: u8, label: &'static str| {
 		let here = at == num;
-		let (badge_bg, badge_fg) = if here { (tokens.text.one, tokens.surface.page) } else { (tokens.surface.raised, tokens.text.two) };
+		let (badge_bg, badge_fg, badge_border) = if here {
+			(tokens.text.one, tokens.text.on_main, tokens.text.one)
+		} else {
+			(tokens.surface.sheet, tokens.text.one, tokens.surface.border)
+		};
 		let label_fg = if here { tokens.text.one } else { tokens.text.two };
 		h_flex()
 			.items_center()
-			.gap(px(8.))
+			.gap(px(10.))
 			.child(
 				div()
-					.size(px(26.))
+					.size(px(28.))
 					.flex()
 					.items_center()
 					.justify_center()
-					.rounded(tokens.radius.row)
+					.rounded(tokens.radius.block)
 					.bg(badge_bg)
-					.child(Words::new(num.to_string(), Role::Key, badge_fg).named(PAGE, &format!("step-num-{num}"))),
+					.border_1()
+					.border_color(badge_border)
+					.child(Words::new(num.to_string(), Role::Count, badge_fg).named(PAGE, &format!("step-num-{num}"))),
 			)
 			.child(Words::new(label, Role::Ui, label_fg).named(PAGE, &format!("step-lbl-{num}")))
 	};
@@ -99,9 +123,9 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	h_flex()
 		.id(reg("onboarding:steps"))
 		.items_center()
-		.gap(px(12.))
+		.gap(px(14.))
 		.child(mark(1, "Teacher"))
-		.child(div().w(px(48.)).h(px(2.)).bg(tokens.surface.track))
+		.child(div().w(px(64.)).h(px(2.)).bg(tokens.surface.edge))
 		.child(mark(2, "Space"))
 		.test_support()
 		.into_any_element()
@@ -113,22 +137,24 @@ fn step_sheet(at: u8, title: &'static str, sub: &'static str, body: Vec<AnyEleme
 		.w_full()
 		.max_w(px(600.))
 		.items_center()
-		.gap(px(24.))
+		.gap(px(28.))
 		.child(draw_step_bar(at, cx))
 		.child(
-			v_flex()
+			sheet(None, cx)
 				.id(reg(&format!("onboarding:sheet-{at}")))
 				.w_full()
-				.p(px(28.))
+				.flex()
+				.flex_col()
+				.px(px(32.))
+				.pt(px(28.))
+				.pb(px(24.))
 				.gap(px(16.))
-				.rounded(tokens.radius.raised)
-				.bg(tokens.surface.raised)
 				.child(
 					v_flex()
 						.w_full()
 						.gap(px(6.))
-						.child(Words::new(title, Role::Title, tokens.text.one).named(PAGE, &format!("title-{at}")))
-						.child(Words::new(sub, Role::Body, tokens.text.two).named(PAGE, &format!("sub-{at}")).wraps()),
+						.child(page_heading(title, &format!("title-{at}"), false, cx))
+						.child(Words::new(sub, Role::Section, tokens.text.two).named(PAGE, &format!("sub-{at}")).wraps()),
 				)
 				.children(body)
 				.test_support(),
@@ -209,8 +235,10 @@ fn draw_space_step(page: &Entity<OnboardingPage>, window: &mut Window, cx: &mut 
 				.w_full()
 				.p(px(16.))
 				.gap(px(10.))
-				.rounded(tokens.radius.row)
+				.rounded(tokens.radius.field)
 				.bg(tokens.surface.page)
+				.border_1()
+				.border_color(tokens.surface.border)
 				.child(Words::new(hint_text, Role::Ui, tokens.text.two).named(PAGE, "notes-hint").wraps())
 				.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(folder_btn).child(files_btn).children(clear_btn))
 				.test_support(),
@@ -266,40 +294,40 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 	let tokens = &cx.look().tokens;
 	let heading = if ready { "You’re all set." } else { "You’re almost set." };
 	let ready_line = ready.then(|| {
-		Words::new(format!("Ask {teacher} to teach you anything, or type a topic in godspeed."), Role::Body, tokens.text.two)
+		Words::new(format!("Ask {teacher} to teach you anything, or type a topic in godspeed."), Role::Section, tokens.text.two)
 			.named(PAGE, "done-sub")
 			.wraps()
 	});
 	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps());
 
 	let p_finish = page.clone();
-	let mut finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx);
+	let mut finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx).h(px(48.)).px(px(20.));
 	if busy {
 		finish_btn = finish_btn.opacity(0.5);
 	} else {
 		finish_btn = finish_btn.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));
 	}
 
-	v_flex()
+	sheet(None, cx)
 		.id(reg("onboarding:done"))
 		.w_full()
-		.max_w(px(520.))
+		.max_w(px(540.))
+		.flex()
+		.flex_col()
 		.p(px(32.))
 		.gap(px(20.))
 		.items_center()
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
 		.child(
 			div()
 				.size(px(48.))
 				.flex()
 				.items_center()
 				.justify_center()
-				.rounded(tokens.radius.raised)
+				.rounded(tokens.radius.block)
 				.bg(tokens.status.right)
-				.child(Icon::new(IconName::Check).size(px(22.)).text_color(tokens.surface.page)),
+				.child(Icon::new(IconName::Check).size(px(22.)).text_color(tokens.text.on_space)),
 		)
-		.child(Words::new(heading, Role::Title, tokens.text.one).named(PAGE, "done-title"))
+		.child(page_heading(heading, "done-title", false, cx))
 		.children(ready_line)
 		.children(compact)
 		.children(err_el)

@@ -1,15 +1,16 @@
-//! Quiet corner notice for retired setups left on the computer (the old Claude Code plugin or the
-//! old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions.
+//! `v0.6.83` `.lh-popup` corner notice for retired setups left on the computer (the old Claude
+//! Code plugin or the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions.
+//! Uses `tokens.bar.*` dark pop-up tones for contrast on both dark Graphite and light Paper.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, px};
 
-use super::keys;
+use super::keys::{Key, KeyKind};
 use super::popup::OnAction;
-use super::reg;
 use super::update_banner::BANNER_WIDTH;
 use super::words::{Role, Words};
+use super::{ctl, reg};
 use crate::look::ActiveLook as _;
 
 const PAGE: &str = "old-setup";
@@ -44,7 +45,7 @@ fn split_sentence(text: &str) -> (&str, &str) {
 	}
 }
 
-/// State and callbacks needed to draw the Quiet old-setup corner notice.
+/// State and callbacks needed to draw the old-setup corner notice.
 pub(crate) struct OldSetupNoticeModel {
 	pub(crate) plugin: bool,
 	pub(crate) codex: bool,
@@ -56,13 +57,14 @@ pub(crate) struct OldSetupNoticeModel {
 	pub(crate) on_dismiss: OnAction,
 }
 
-/// Draws the Quiet corner card when a retired setup was detected (or just removed).
+/// Draws the `.lh-popup` corner card when a retired setup was detected (or just removed).
 pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
 	let lines = old_setup_lines(model.plugin, model.codex, model.short.as_ref());
 	if lines.is_empty() && model.removed.is_none() {
 		return None;
 	}
 	let tokens = &cx.look().tokens;
+	let bar = &tokens.bar;
 	let width = max_w.min(px(BANNER_WIDTH));
 
 	let (title, body_lines): (String, Vec<String>) = if let Some((p, c)) = model.removed {
@@ -82,19 +84,32 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 	let body_els: Vec<AnyElement> = body_lines
 		.into_iter()
 		.enumerate()
-		.map(|(i, line)| Words::new(line, Role::Ui, tokens.text.two).named(PAGE, &format!("body-{i}")).wraps().into_any_element())
+		.map(|(i, line)| Words::new(line, Role::Ui, bar.muted).named(PAGE, &format!("body-{i}")).wraps().into_any_element())
 		.collect();
-	let err_el = model.error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
+	let err_el = model.error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "error").wraps());
 
 	let actions = if model.removed.is_some() {
 		let on_dismiss = model.on_dismiss;
-		let ok_btn = keys::plain(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		let ok_btn = Key::new(ctl(PAGE, "ok"), KeyKind::Bar)
+			.fill(bar.ink)
+			.h(tokens.size.small_key)
+			.px(px(12.))
+			.child(Words::new("OK", Role::Key, bar.fill).named(PAGE, "ok"))
+			.on_click(move |_, window, cx| on_dismiss(window, cx));
 		h_flex().w_full().justify_end().pt(px(4.)).child(ok_btn)
 	} else {
 		let on_dismiss = model.on_dismiss;
 		let on_remove = model.on_remove;
-		let dismiss = keys::quiet(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
-		let mut remove = keys::plain(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
+		let dismiss = Key::new(ctl(PAGE, "dismiss"), KeyKind::Bar)
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.child(Words::new("Dismiss", Role::Key, bar.muted).named(PAGE, "dismiss"))
+			.on_click(move |_, window, cx| on_dismiss(window, cx));
+		let mut remove = Key::new(ctl(PAGE, "remove"), KeyKind::Bar)
+			.fill(bar.ink)
+			.h(tokens.size.small_key)
+			.px(px(12.))
+			.child(Words::new(if model.busy { "Removing…" } else { "Remove old setup" }, Role::Key, bar.fill).named(PAGE, "remove"));
 		if model.busy {
 			remove = remove.opacity(0.5);
 		} else {
@@ -107,14 +122,15 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 		v_flex()
 			.id(reg("old-setup-notice"))
 			.w(width)
-			.px(px(16.))
-			.py(px(14.))
-			.gap(px(6.))
-			.bg(tokens.notice.fill)
+			.px(px(18.))
+			.py(px(16.))
+			.gap(px(8.))
+			.bg(bar.fill)
+			.border_1()
+			.border_color(bar.rim)
 			.rounded(tokens.card.radius)
-			.shadow(tokens.shadow.float.clone())
 			.occlude()
-			.child(Words::new(title, Role::Key, tokens.text.one).named(PAGE, "title").wraps())
+			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
 			.children(body_els)
 			.children(err_el)
 			.child(actions)

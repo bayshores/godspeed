@@ -1,6 +1,8 @@
-//! Quiet's Study page (`/new`): `< Progress` back link, "What do you want to study?" title, and a
-//! responsive 2-column layout (`Wide`/`VeryWide`: TopicBox + ErrorLine + Suggested on left, Coming
-//! up deadlines on right; `Narrow`/`Medium`: single column), plus the "Start from facts" dialog.
+//! `v0.6.83` Study page (`/new`): `< Progress` back link above `64 px`/`44 px` Literata Light
+//! `"What do you want to study?"` title in a `.lh-page` column (`max_w 1460`, `pt 40`, `gap 24`),
+//! responsive 2-column layout (TopicBox + ErrorLine + Suggested `.lh-sheet` on left, Coming up
+//! deadline `.lh-sheet` rows with solid space-color DotGothic16 count blocks flush on their left
+//! edge on right), plus the `"Start from facts"` `.lh-popup` dialog.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -12,6 +14,7 @@ use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, status_color};
 use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::sheet::sheet;
 use crate::kit::study_page::facts_picker::facts_picker_dialog;
 use crate::kit::study_page::topic_box::topic_box;
 use crate::kit::words::{Role, Words};
@@ -21,9 +24,9 @@ use crate::look::compose::{Room, Width};
 use crate::pages::study::{StudyDeadlineRow, StudyModel, StudyPage};
 use crate::pages::{Place, SpacePage};
 
-const MAX_PAGE: f32 = 1120.;
+const COUNT_W: f32 = 96.;
 
-/// Renders Quiet's Study page for `room`.
+/// Renders the `v0.6.83` Study page for `room`.
 pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |page, cx| page.prune_picker(window, cx));
 	let scroll = model.page.read(cx).scroll.clone();
@@ -34,6 +37,7 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
+	let narrow = room.width == Width::Narrow;
 	let two_col = matches!(room.width, Width::Wide | Width::VeryWide) && !model.deadlines.is_empty();
 	let space_color_index = model.active_space.as_ref().map(|s| s.color_index);
 
@@ -43,110 +47,135 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 	};
 	let back_label = if model.active_space.is_some() { "Progress" } else { "Home" };
 	let back = Key::new(ctl("study", "back"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(6.))
+		.h(tokens.size.small_key)
+		.pl(px(0.))
+		.pr(px(8.))
 		.gap(px(4.))
 		.child(Icon::new(IconName::ChevronLeft).size(px(14.)).text_color(tokens.text.two))
 		.child(Words::new(back_label, Role::Key, tokens.text.two).named("study", "back"))
 		.on_click(go_to(&model.frame, back_place, window));
 
-	let title_role = if room.width == Width::Narrow { Role::Title } else { Role::Display };
-	let head = v_flex()
+	let title_role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
+	let title_el = div()
+		.id(ElementId::Name("txt:study:title".into()))
 		.w_full()
-		.items_start()
-		.gap(px(8.))
-		.child(back)
-		.child(Words::new("What do you want to study?", title_role, tokens.text.one).named("study", "title").wraps());
+		.font_family(tokens.fonts.display)
+		.text_size(title_role.size)
+		.line_height(title_role.line)
+		.font_weight(title_role.weight)
+		.text_color(tokens.text.one)
+		.whitespace_normal()
+		.child("What do you want to study?")
+		.test_support();
+	let head = v_flex().w_full().items_start().gap(px(10.)).child(back).child(title_el);
 
 	let box_el = topic_box(model, window, cx);
 	let err_color = cx.look().tokens.status.wrong;
 	let err_el = error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, err_color).named("study", "start-error").wraps());
-	let suggested = (!model.suggestions.is_empty()).then(|| suggestions_card(model, busy_on.as_deref(), cx));
-	let coming_up = (!model.deadlines.is_empty()).then(|| coming_up_section(model, space_color_index, busy_on.as_deref(), window, cx));
+	let suggested = (!model.suggestions.is_empty()).then(|| suggestions_card(model, space_color_index, busy_on.as_deref(), cx));
+	let coming_up = (!model.deadlines.is_empty()).then(|| coming_up_section(model, space_color_index, room.width, busy_on.as_deref(), window, cx));
 
 	let grid: AnyElement = if two_col {
-		let left = v_flex().flex_1().min_w_0().gap(px(20.)).child(box_el).children(err_el).children(suggested);
+		let left = v_flex().flex_1().min_w_0().gap(px(24.)).child(box_el).children(err_el).children(suggested);
 		let right = div().flex_1().min_w_0().children(coming_up);
 		h_flex().w_full().items_start().gap(px(24.)).child(left).child(right).into_any_element()
 	} else {
-		v_flex().w_full().gap(px(20.)).child(box_el).children(err_el).children(coming_up).children(suggested).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(box_el).children(err_el).children(coming_up).children(suggested).into_any_element()
 	};
 
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg("study:content"))
 		.w_full()
-		.max_w(px(MAX_PAGE))
+		.max_w(tokens.size.page_max_w + side * 2.)
 		.mx_auto()
 		.px(side)
-		.pt(px(24.))
-		.pb(tokens.space.section)
-		.gap(px(24.))
+		.pt(px(40.))
+		.pb(px(64.))
+		.gap(px(32.))
 		.child(head)
 		.child(grid)
 		.test_support();
 
 	let scroll_id = ElementId::Name(format!("reg:scroll:study:{}", room.width.name()).into());
-	let scrolling = div()
-		.id(scroll_id)
-		.size_full()
-		.overflow_y_scroll()
-		.track_scroll(&scroll)
-		.child(inner)
-		.test_support();
+	let scrolling = div().id(scroll_id).size_full().overflow_y_scroll().track_scroll(&scroll).child(inner).test_support();
 
 	let body = with_edge_fades(scrolling, &scroll, tokens.surface.page).size_full();
 	let picker = facts_picker_dialog(model, window, cx);
 	div().id(reg("study:page")).size_full().relative().child(body).children(picker).test_support().into_any_element()
 }
 
-fn coming_up_section(model: &StudyModel, color_index: Option<usize>, busy_on: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn coming_up_section(model: &StudyModel, color_index: Option<usize>, width: Width, busy_on: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let all_key = (model.total_deadlines > COMING_UP_ROWS)
 		.then_some(model.active_space.as_ref())
 		.flatten()
 		.map(|space| {
 			keys::quiet("study", "deadlines-all", format!("All {}", model.total_deadlines), cx)
+				.h(tokens.size.small_key)
 				.on_click(go_to(&model.frame, Place::Space { id: space.id.clone(), page: SpacePage::Deadlines }, window))
 		});
 	let head = h_flex()
 		.w_full()
+		.min_h(px(48.))
 		.items_center()
 		.justify_between()
-		.gap(px(8.))
-		.child(Words::new("Coming up", Role::Section, tokens.text.one).named("study", "coming-up"))
+		.gap(px(12.))
+		.child(Words::new("Coming up", Role::Display, tokens.text.one).named("study", "coming-up"))
 		.children(all_key);
 
-	let rows = model.deadlines.iter().enumerate().map(|(at, row)| deadline_card(model, row, at, color_index, busy_on, window, cx));
-	v_flex().id(reg("study:coming-up")).w_full().gap(px(12.)).child(head).children(rows).test_support().into_any_element()
+	let stack_keys = matches!(width, Width::Narrow | Width::Wide);
+	let rows = model.deadlines.iter().enumerate().map(|(at, row)| deadline_card(model, (row, at), (color_index, stack_keys, busy_on), window, cx));
+	v_flex().id(reg("study:coming-up")).w_full().gap(px(16.)).child(head).children(rows).test_support().into_any_element()
 }
 
-fn deadline_card(model: &StudyModel, row: &StudyDeadlineRow, at: usize, color_index: Option<usize>, busy_on: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn count_block(row: &StudyDeadlineRow, at: usize, color_index: Option<usize>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let wash: Hsla = if tokens.is_light { gpui_kit::rgb(0xffffff).into() } else { gpui_kit::rgb(0x000000).into() };
 	let block_bg: Hsla = match (color_index, row.pale) {
 		(Some(idx), false) => tokens.spaces[idx].fill,
-		(Some(idx), true) => tokens.spaces[idx].fill.opacity(0.22),
+		(Some(idx), true) => tokens.spaces[idx].fill.blend(wash.opacity(0.43)),
 		(None, _) => tokens.surface.track,
 	};
-	let block_ink = if color_index.is_some() && !row.pale { tokens.text.on_main } else { tokens.text.one };
-	let unit_el = (!row.count_unit.is_empty()).then(|| Words::new(row.count_unit.clone(), Role::Ui, block_ink).named("study", &format!("dl-unit-{at}")));
-	let count_block = v_flex()
-		.w(px(64.))
-		.min_h(px(64.))
+	let block_ink = if color_index.is_some() && !row.pale { tokens.text.on_space } else { tokens.text.one };
+	let num_el = div()
+		.id(ElementId::Name(format!("txt:study:dl-num-{at}").into()))
+		.font_family(tokens.fonts.pixel)
+		.text_size(px(32.))
+		.line_height(px(36.))
+		.text_color(block_ink)
+		.whitespace_nowrap()
+		.flex_none()
+		.child(row.count_num.clone())
+		.test_support();
+	let unit_el = (!row.count_unit.is_empty()).then(|| Words::new(row.count_unit.clone(), Role::Count, block_ink).named("study", &format!("dl-unit-{at}")));
+	v_flex()
+		.w(px(COUNT_W))
+		.min_h(px(84.))
 		.flex_none()
 		.items_center()
 		.justify_center()
-		.px(px(6.))
-		.py(px(8.))
-		.rounded(tokens.radius.block)
+		.px(px(8.))
+		.py(px(10.))
 		.bg(block_bg)
-		.child(Words::new(row.count_num.clone(), Role::Key, block_ink).named("study", &format!("dl-num-{at}")))
-		.children(unit_el);
+		.child(num_el)
+		.children(unit_el)
+		.into_any_element()
+}
 
+fn deadline_card(
+	model: &StudyModel,
+	(row, at): (&StudyDeadlineRow, usize),
+	(color_index, stack_keys, busy_on): (Option<usize>, bool, Option<&str>),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let count = count_block(row, at, color_index, cx);
+	let tokens = &cx.look().tokens;
 	let name_link = Key::new(ctl("study", &format!("dl-open-{at}")), KeyKind::Flat)
 		.min_w_0()
 		.px(px(2.))
-		.child(Words::new(row.name.clone(), Role::Section, tokens.text.one).named("study", &format!("dl-name-{at}")).cut())
+		.child(Words::new(row.name.clone(), Role::Title, tokens.text.one).named("study", &format!("dl-name-{at}")).cut())
 		.on_click(go_to(&model.frame, Place::Deadline(row.id.clone()), window));
 
 	let meta_text = match &row.progress_line {
@@ -158,7 +187,7 @@ fn deadline_card(model: &StudyModel, row: &StudyDeadlineRow, at: usize, color_in
 	let bar = (!row.statuses.is_empty()).then(|| {
 		let idx = color_index.unwrap_or(0);
 		let parts: Vec<(f32, Hsla)> = row.statuses.iter().map(|&s| (1., status_color(s, idx, cx))).collect();
-		div().w_full().max_w(px(160.)).pt(px(2.)).child(meter(&format!("study-dl-{}", row.id), &parts, 1., window, cx))
+		div().w_full().max_w(px(180.)).pt(px(2.)).child(meter(&format!("study-dl-{}", row.id), &parts, 1., window, cx))
 	});
 
 	let study_label = if row.has_continue { "Continue" } else { "Study" };
@@ -188,41 +217,67 @@ fn deadline_card(model: &StudyModel, row: &StudyDeadlineRow, at: usize, color_in
 	});
 
 	let words = v_flex().flex_1().min_w_0().gap(px(4.)).child(name_link).children(meta).children(bar);
-	let actions = h_flex().flex_wrap().items_center().gap(px(6.)).child(study_key).children(work_key);
-	let tokens = &cx.look().tokens;
+	let actions = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).child(study_key).children(work_key);
 
-	h_flex()
+	let right_body: AnyElement = if stack_keys {
+		v_flex()
+			.flex_1()
+			.min_w_0()
+			.px(px(20.))
+			.py(px(14.))
+			.gap(px(10.))
+			.child(words)
+			.child(h_flex().w_full().justify_end().child(actions))
+			.into_any_element()
+	} else {
+		h_flex()
+			.flex_1()
+			.min_w_0()
+			.px(px(24.))
+			.py(px(14.))
+			.gap(px(16.))
+			.items_center()
+			.child(words)
+			.child(actions)
+			.into_any_element()
+	};
+
+	sheet(color_index, cx)
 		.id(reg(&format!("study:dl-{at}")))
 		.w_full()
-		.p(px(12.))
-		.gap(px(12.))
-		.items_center()
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(count_block)
-		.child(words)
-		.child(actions)
+		.min_h(px(84.))
+		.overflow_hidden()
+		.flex()
+		.flex_row()
+		.items_stretch()
+		.child(count)
+		.child(right_body)
 		.test_support()
 		.into_any_element()
 }
 
-fn suggestions_card(model: &StudyModel, busy_on: Option<&str>, cx: &App) -> AnyElement {
+fn suggestions_card(model: &StudyModel, color_index: Option<usize>, busy_on: Option<&str>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let heading = match &model.active_space {
 		Some(space) => SharedString::from(format!("Suggested for {}", space.name)),
 		None => SharedString::from("Suggested"),
 	};
+	let head = h_flex()
+		.w_full()
+		.min_h(px(48.))
+		.items_center()
+		.child(div().w_full().min_w_0().child(Words::new(heading, Role::Display, tokens.text.one).named("study", "suggestions-title").wraps()));
 	let rows = model.suggestions.iter().enumerate().map(|(at, item)| suggestion_row(&model.page, item, at, busy_on, cx));
-	v_flex()
+	sheet(color_index, cx)
 		.id(reg("study:suggestions"))
 		.w_full()
-		.p(px(16.))
+		.flex()
+		.flex_col()
+		.pt(px(20.))
+		.px(px(24.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.shadow(tokens.shadow.raised.clone())
-		.child(div().w_full().min_w_0().child(Words::new(heading, Role::Section, tokens.text.one).named("study", "suggestions-title").wraps()))
+		.child(head)
 		.children(rows)
 		.test_support()
 		.into_any_element()
@@ -257,9 +312,9 @@ fn suggestion_row(page: &gpui_kit::Entity<StudyPage>, item: &Suggestion, at: usi
 		.flex_1()
 		.min_w_0()
 		.gap(px(2.))
-		.child(Words::new(title, Role::Body, tokens.text.one).named("study", &format!("suggest-title-{at}")).cut())
+		.child(Words::new(title, Role::Section, tokens.text.one).named("study", &format!("suggest-title-{at}")).cut())
 		.child(Words::new(subtitle, Role::Ui, tokens.text.two).named("study", &format!("suggest-sub-{at}")).cut());
-	h_flex().w_full().items_center().gap(px(12.)).child(words).child(button).into_any_element()
+	h_flex().w_full().items_center().gap(px(14.)).child(words).child(button).into_any_element()
 }
 
 fn action_key(page: &str, thing: &str, label: &str, disabled: bool, on_press: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
