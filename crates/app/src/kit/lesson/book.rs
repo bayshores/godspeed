@@ -43,8 +43,6 @@ pub(crate) const SLIDE_MS: u64 = 240;
 /// Right-page rise/sink duration following the horizontal slide (`use-book-move.ts`).
 pub(crate) const RISE_MS: u64 = 220;
 
-const EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
-
 /// Column widths derived from the lesson's room width and side inset (`globals.css:1054-1065`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BookGeometry {
@@ -128,8 +126,8 @@ pub(crate) fn book_motion(mode: BookMode, room_w: f32, window: &mut Window, cx: 
 	if cx.reduce_motion() {
 		return BookMotion { from: mode, ..BookMotion::SETTLED };
 	}
-	let slide_mv = Move::ms(SLIDE_MS, EASE_OUT);
-	let rise_mv = Move::ms(RISE_MS, EASE_OUT);
+	let slide_mv = Move::ms(SLIDE_MS, Curve::EASE_OUT);
+	let rise_mv = Move::ms(RISE_MS, Curve::EASE_OUT);
 	match (updated.prev_mode, mode) {
 		(BookMode::Shut, BookMode::OpenBook) => {
 			let slide = moment.at(slide_mv, Duration::ZERO, Travel::Place, window, cx);

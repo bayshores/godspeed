@@ -218,6 +218,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 		HostSpec {
 			id: "settings-font".into(),
 			anchor: Anchor::TopLeft,
+			hang: false,
 			on_open: Some(Rc::new(move |window, cx| {
 				p_open.update(cx, |p, cx| {
 					p.font_menu_open = false;
@@ -227,7 +228,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 			on_key: None,
 		},
 		trigger,
-		move |control, _opacity, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, window, cx),
+		move |control, _phase, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, window, cx),
 		window,
 		cx,
 	);

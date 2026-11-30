@@ -31,9 +31,6 @@ pub(crate) const CHIP_GAP_MS: u64 = 20;
 pub(crate) const MOON_GAP_MS: u64 = 15;
 pub(crate) const LAST_BY_MS: u64 = 160;
 
-const EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
-const EASE_IN: Curve = Curve::Bezier(0.4, 0., 1., 1.);
-
 /// Maps each topic cluster's horizontal position linearly across `0..=420 ms`.
 pub(crate) fn cluster_delays(sky: &Sky) -> HashMap<String, u64> {
 	if sky.clusters.is_empty() {
@@ -60,7 +57,7 @@ pub(crate) fn cluster_reveal_alpha(elapsed_ms: f32, delay_ms: u64, reduced: bool
 	if active >= REVEAL_CLUSTER_MS as f32 {
 		return 1.;
 	}
-	motion::easing(EASE_OUT).sample((active / REVEAL_CLUSTER_MS as f32).clamp(0., 1.))
+	motion::easing(Curve::EASE_OUT).sample((active / REVEAL_CLUSTER_MS as f32).clamp(0., 1.))
 }
 
 /// When a connecting line starts drawing after both endpoints appear.
@@ -81,7 +78,7 @@ pub(crate) fn line_reveal_progress(elapsed_ms: f32, from_delay: u64, to_delay: u
 	if active >= REVEAL_LINE_MS as f32 {
 		return 1.;
 	}
-	motion::easing(EASE_OUT).sample((active / REVEAL_LINE_MS as f32).clamp(0., 1.))
+	motion::easing(Curve::EASE_OUT).sample((active / REVEAL_LINE_MS as f32).clamp(0., 1.))
 }
 
 /// Stagger delay for the `index`-th link chip or topic moon, capped at `LAST_BY_MS` (`160 ms`).
@@ -253,7 +250,7 @@ pub(crate) fn slip_frame(target: Option<PanelKey>, est_height: f32, window: &mut
 		let dur = slip_travel_ms(st.last_height, false);
 		let t = st
 			.started
-			.map_or(1., |m| m.at(Move::ms(dur, EASE_IN), Duration::ZERO, Travel::Place, window, cx));
+			.map_or(1., |m| m.at(Move::ms(dur, Curve::EASE_IN), Duration::ZERO, Travel::Place, window, cx));
 		if t >= 1. {
 			state.update(cx, |s, _| {
 				s.closing = None;
@@ -277,7 +274,7 @@ pub(crate) fn slip_frame(target: Option<PanelKey>, est_height: f32, window: &mut
 		&& let Some(started) = st.started
 	{
 		let dur = slip_travel_ms(st.last_height, true);
-		let t = started.at(Move::ms(dur, EASE_OUT), Duration::ZERO, Travel::Place, window, cx);
+		let t = started.at(Move::ms(dur, Curve::EASE_OUT), Duration::ZERO, Travel::Place, window, cx);
 		px(st.last_height * (1. - t))
 	} else {
 		px(0.)

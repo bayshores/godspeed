@@ -109,6 +109,13 @@ pub(crate) enum Curve {
 	Linear,
 }
 
+impl Curve {
+	/// Standard ease-out curve (`cubic-bezier(0.2, 0, 0, 1)`).
+	pub(crate) const EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
+	/// Standard ease-in curve (`cubic-bezier(0.4, 0, 1, 1)`).
+	pub(crate) const EASE_IN: Curve = Curve::Bezier(0.4, 0., 1., 1.);
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Hover {
 	pub(crate) enter: Move,
