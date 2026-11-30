@@ -93,8 +93,8 @@ export function KeyboardShortcuts() {
 			// pass through so the field keeps them.
 			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey)) return;
 
-			// Claim Mod+F so Chromium's whole-window finder cannot open too.
-			if (action === "find") e.preventDefault();
+			// Claim Mod+F (browser finder) and Mod+B (file tree) so defaults don't fire too.
+			if (action === "find" || action === "toggle-file-tree") e.preventDefault();
 			run(action);
 		};
 		window.addEventListener("keydown", onKeyDown);

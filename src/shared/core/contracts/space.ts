@@ -417,3 +417,48 @@ export function isRecordingOrCaptions(name: string): boolean {
 	return isRecordingFile(name) || isTranscriptFile(name);
 }
 
+/** One directory in a space's live folder tree (GET /api/spaces/:id/tree). */
+export interface TreeDirNode {
+	kind: "dir";
+	name: string;
+	relPath: string;
+	children: TreeNode[];
+}
+
+/** One file in a space's live folder tree (linked folder file or copied space file). */
+export interface TreeFileNode {
+	kind: "file";
+	name: string;
+	relPath: string;
+	/** Set for copied files; linked files join `linkedRoot` + `relPath`. */
+	fullPath?: string | null;
+	size: number;
+	/** True when tracked by Godspeed as a study or info file. */
+	supported: boolean;
+	copied?: true;
+	fileId?: string;
+	spaceKind?: SpaceFileKind;
+	status?: SpaceFileStatus;
+	addedAt?: string;
+	foundByScan?: true;
+}
+
+export type TreeNode = TreeDirNode | TreeFileNode;
+
+/** GET /api/spaces/:id/tree. */
+export interface SpaceTreeResponse {
+	linkedRoot: string | null;
+	tree: TreeNode[];
+	copiedFiles: TreeFileNode[];
+	truncated: boolean;
+	maxEntries: number;
+	readError?: string;
+}
+
+/** GET /api/spaces/:id/tree/preview. */
+export type TreePreviewResponse =
+	| { kind: "markdown" | "text"; name: string; modifiedAt: string; text: string }
+	| { kind: "pdf"; name: string; modifiedAt: string; pageCount: number; aspect: number }
+	| { kind: "binary"; name: string; modifiedAt: string; reason: string };
+
+

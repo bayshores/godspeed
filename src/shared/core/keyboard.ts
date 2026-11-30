@@ -34,7 +34,8 @@ export type KeyAction =
 	| "calculator-keep"
 	| "page-magnify"
 	| "open-settings"
-	| "toggle-user-thinking";
+	| "toggle-user-thinking"
+	| "toggle-file-tree";
 
 /** Where the shortcuts list groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -63,6 +64,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "sessions-search", label: "Search lessons", scope: "global", binding: "mod+shift+f" },
 	{ id: "jump-graph", label: "Go to Graph", scope: "global", binding: "mod+g" },
 	{ id: "new-session", label: "Study", scope: "global", binding: "mod+n" },
+	{ id: "toggle-file-tree", label: "Show or hide File Tree", scope: "global", binding: "mod+b" },
 	{ id: "rename-session", label: "Rename lesson", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Show or hide all your thinking", scope: "chat", binding: "mod+t" },
 	// Mod+F is surface-scoped: the Files and Graph pages' Find and a lesson's

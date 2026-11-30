@@ -95,6 +95,8 @@ export interface ServerEvents {
 	/** godspeed's own check of a space changed something; `run` is what Undo
 	 *  names, `said` the agent's last line. */
 	"space-checked": { run: string; spaceId: string; agent: string; lines: string[]; said: string | null };
+	/** A space's linked folder changed on disk or through the file tree. */
+	"folder-tree-changed": { spaceId: string };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -123,5 +125,6 @@ export const SERVER_EVENT_TYPES = [
 	"lesson-work",
 	"agent-health",
 	"agent-update",
+	"folder-tree-changed",
 ] as const satisfies readonly ServerEventType[];
 

@@ -24,18 +24,27 @@ const DOCK_FULL_BELOW = 640;
 /** The page is never pushed narrower than this; the panel covers it instead. */
 const MIN_PAGE = 480;
 
+/** Reads a `--lh-*-dock-push` CSS length on `<html>` as pixels (0 when unset). */
+export function readDockPush(varName: string): number {
+	const raw =
+		document.documentElement.style.getPropertyValue(varName).trim() ||
+		(typeof getComputedStyle === "function" ? getComputedStyle(document.documentElement).getPropertyValue(varName).trim() : "");
+	const n = Number.parseFloat(raw);
+	return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /**
- * The open panel's width and how far it pushes the page left, in the
- * room left of the strip (`roomWidth`; `pageWidth` is the page's part of
- * it). It runs from the top bar to the window's bottom, as wide as
- * `wanted`, and pushes the page by that much, narrower when the page
- * would drop under 480; a page with no room for even the narrowest panel
- * is covered instead. A narrow window gets the panel across all its room.
+ * The open docked panel's width and how far it pushes the page, in the room
+ * left of the strip (`roomWidth`; `pageWidth` is the page's part of it minus
+ * any opposite dock's active push). Runs from the top bar to the window's
+ * bottom, as wide as `wanted`, narrower when the page would drop under 480;
+ * a page with no room for even `minWidth` is covered instead. A narrow window
+ * gets the panel across all its room.
  */
-export function panelLayout(roomWidth: number, pageWidth: number, wanted: number): { width: number; push: number } {
+export function panelLayout(roomWidth: number, pageWidth: number, wanted: number, minWidth = PANEL_WIDTH.min): { width: number; push: number } {
 	if (roomWidth < DOCK_FULL_BELOW) return { width: roomWidth, push: 0 };
 	const room = pageWidth - MIN_PAGE;
-	if (room < PANEL_WIDTH.min) return { width: Math.min(wanted, roomWidth), push: 0 };
+	if (room < minWidth) return { width: Math.min(wanted, roomWidth), push: 0 };
 	const width = Math.min(wanted, room);
 	return { width, push: width };
 }

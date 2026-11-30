@@ -22,8 +22,10 @@ gs-transcribe.workspace = true
 gs-web.workspace = true
 gs-shell-rpc.workspace = true
 futures-util.workspace = true
+notify.workspace = true
 tokio.workspace = true
 parking_lot.workspace = true
+trash.workspace = true
 
 [features]
 # Lessons on gs-runtime's FakeAgent (`app::agents::use_runtime`), for this crate's and the server's tests.

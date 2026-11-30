@@ -202,7 +202,7 @@ impl AsRef<[u8]> for SharedPng {
 }
 
 /// A PDF page as a PNG the window may keep for five minutes, or why there is none.
-fn page_png(outcome: Result<Arc<Vec<u8>>, ReadingError>) -> Result<Response, Unhandled> {
+pub(super) fn page_png(outcome: Result<Arc<Vec<u8>>, ReadingError>) -> Result<Response, Unhandled> {
 	match outcome {
 		Ok(png) => {
 			let mut res = reply::typed(200, Bytes::from_owner(SharedPng(png)), "image/png");

@@ -46,6 +46,8 @@ To add a row:
 | Re-link or unlink a folder | Files, linked folder | `space-unlink-folder` | | learner | `unlink_space_folder` |
 | Show a space's shortcuts in Finder | Files | `files-show-shortcuts` | | learner | |
 | Move, retry, remove or show a file | Files, a file's More menu | `files-list` | Files | learner | `set_space_file_kind` |
+| Browse and organize files in a live folder tree with inline preview | Files | `files-view` | | learner | |
+| Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `toggle-file-tree` | | learner | `toggle-file-tree` |
 | Find a file by name | Files | `files-find` | Files, Find open | learner | |
 | Pick files, then Study | Files | `files-pick` | Files, picking files | learner | |
 | Search inside files | Files | `files-ask-inside` | Files, nothing found | teacher | `search_space_files` |

@@ -6,6 +6,7 @@ mod app;
 mod chats;
 mod cheat_sheets;
 mod deadline_requests;
+mod space_tree;
 mod spaces;
 mod graph;
 mod jobs;
@@ -27,6 +28,7 @@ pub(crate) fn api() -> Router<Arc<App>> {
 		.merge(chats::routes())
 		.merge(jobs::routes())
 		.merge(spaces::routes())
+		.merge(space_tree::routes())
 		.merge(cheat_sheets::routes())
 		.merge(deadline_requests::routes())
 		.merge(graph::routes())

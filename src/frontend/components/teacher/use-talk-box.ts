@@ -12,6 +12,11 @@ export function hasBoxDraft(chatId: string | null): boolean {
 	const key = chatId ?? "";
 	return (boxWords.get(key)?.trim().length ?? 0) > 0 || hasWaitingFiles(`ask:${key}`);
 }
+
+/** Updates the new Ask chat's draft before navigating there. */
+export function appendAskDraft(update: (current: string) => string): void {
+	boxWords.set("", update(boxWords.get("") ?? ""));
+}
 /** The model picked for the chat the box's next message makes, with the agent it is for. It is
  *  kept across a reload, so the pick reaches the server with that message. */
 const NEXT_MODEL = "teacher-panel-next-model";

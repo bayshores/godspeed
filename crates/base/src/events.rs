@@ -31,6 +31,7 @@ pub enum EventKind {
 	LessonWork,
 	AgentHealth,
 	AgentUpdate,
+	FolderTreeChanged,
 }
 
 impl EventKind {
@@ -56,6 +57,7 @@ impl EventKind {
 			EventKind::LessonWork => "lesson-work",
 			EventKind::AgentHealth => "agent-health",
 			EventKind::AgentUpdate => "agent-update",
+			EventKind::FolderTreeChanged => "folder-tree-changed",
 		}
 	}
 }

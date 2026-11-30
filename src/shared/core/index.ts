@@ -62,6 +62,7 @@ export * from "./calculator.ts";
 export * from "./brown-noise.ts";
 export * from "./file-series.ts";
 export * from "./file-groups.ts";
+export * from "./file-tree.ts";
 export * from "./new-files.ts";
 export * from "./linked-folder.ts";
 export * from "./deadline-plan.ts";

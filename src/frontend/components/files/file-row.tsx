@@ -1,7 +1,7 @@
 import { memo, useCallback, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link } from "react-router";
 import { isNewFolderFile, type SpaceFile, type FileCoverage, type FileWork } from "@/shared/core";
-import { CopyButton } from "@/frontend/components/copy-button";
+import { CopyButton, copyText } from "@/frontend/components/copy-button";
 import { useMinute } from "@/frontend/components/countdown";
 import { MENU_ITEM, MenuShell } from "@/frontend/components/menu-shell";
 import { StepBlocks } from "@/frontend/components/overview/lesson-rows";
@@ -46,6 +46,10 @@ export interface FileRowActions {
 	onRetry: (fileId: string) => void;
 	/** Asks first. */
 	onRemove: (file: SpaceFile) => void;
+	/** Copy full path (or relative path when no linked folder is known). */
+	onCopyPath: (file: SpaceFile) => void;
+	/** Mention this file in the Ask or Lesson chat box. */
+	onMention: (file: SpaceFile) => void;
 	/** "Show in Finder" (desktop app only): its label and action. */
 	show?: { label: string; run: (fileId: string) => void };
 }
@@ -391,6 +395,15 @@ function RowMenu({
 						Retry
 					</button>
 				)}
+				<button role="menuitem" type="button" data-testid={`space-file-copy-name-${file.id}`} onClick={pick(() => void copyText(file.name))} className={MENU_ITEM}>
+					Copy file name
+				</button>
+				<button role="menuitem" type="button" data-testid={`space-file-copy-path-${file.id}`} onClick={pick(() => actions.onCopyPath(file))} className={MENU_ITEM}>
+					Copy path
+				</button>
+				<button role="menuitem" type="button" data-testid={`space-file-mention-${file.id}`} onClick={pick(() => actions.onMention(file))} className={MENU_ITEM}>
+					Mention in chat
+				</button>
 				{show && (
 					<button role="menuitem" type="button" data-testid={`space-file-show-${file.id}`} onClick={pick(() => show.run(file.id))} className={MENU_ITEM}>
 						{show.label}

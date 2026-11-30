@@ -13,7 +13,7 @@ import { ResizeHandle, usePaneWidth } from "@/frontend/components/ui/resize-hand
 import { stripWidth } from "@/frontend/components/strip/strip-dom";
 import { TeacherActivity } from "./teacher-activity";
 import { PanelHead } from "./panel-head";
-import { PANEL_WIDTH, panelLayout } from "./dock-model";
+import { PANEL_WIDTH, panelLayout, readDockPush } from "./dock-model";
 
 /** The page's push while the panel is open (main's padding reads it). */
 const PUSH_VAR = "--lh-dock-push";
@@ -36,7 +36,8 @@ export function TeacherPanel({
 		const measure = () => {
 			// The strip keeps the window's right edge: the panel and the page share what is left of it.
 			const room = window.innerWidth - stripWidth();
-			const page = (document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth) - stripWidth();
+			const leftPush = readDockPush("--lh-left-dock-push");
+			const page = (document.querySelector("main")?.getBoundingClientRect().width ?? window.innerWidth) - stripWidth() - leftPush;
 			const layout = panelLayout(room, page, wanted);
 			const whole = layout.width >= room;
 			setLayout({ width: layout.width, whole });

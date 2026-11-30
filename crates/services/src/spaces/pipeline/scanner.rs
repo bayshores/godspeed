@@ -37,12 +37,14 @@ pub fn start_space_scanner(app: &Arc<App>) {
 	if app.spaces.scanner_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
 		return;
 	}
+	crate::spaces::folder_watch::sync_folder_watchers(app);
 	let timer = app.clone();
 	detach("spaces", async move {
 		let mut due = clock::now_ms() + SCAN_PERIOD_MS;
 		loop {
 			clock::sleep_until(due).await;
 			due = clock::now_ms() + SCAN_PERIOD_MS;
+			crate::spaces::folder_watch::sync_folder_watchers(&timer);
 			for summary in timer.stores.spaces.list_spaces() {
 				if !summary["closed"].truthy() && summary["linkedFolder"].truthy() {
 					scan_linked_folder(&timer, summary["id"].str_or_empty(), false);

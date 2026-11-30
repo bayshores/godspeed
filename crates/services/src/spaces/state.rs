@@ -49,4 +49,5 @@ pub struct SpacesState {
 	pub(super) shortcut_sync: Mutex<()>,
 	pub(super) text_checks: TextChecks,
 	pub(super) speech_model: ModelDownload,
+	pub(super) watcher: Mutex<Option<super::folder_watch::FolderWatcher>>,
 }

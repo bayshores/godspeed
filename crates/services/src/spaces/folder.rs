@@ -33,7 +33,7 @@ use crate::app::agent_actions::record_folder_files;
 /// How long a folder change must hold still before a scan acts on it: a file still being written
 /// or downloaded (a synced Drive folder) keeps changing size, and reading half a PDF would mean
 /// building it twice.
-const SETTLE_MS: i64 = 30_000;
+pub(super) const SETTLE_MS: i64 = 30_000;
 
 const FOLDER_NOT_RESPONDING: &str = "That folder isn't responding. If it's on Google Drive, make sure Drive is open and not paused, then try again.";
 
@@ -68,6 +68,7 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	// folder lacks, and a file at the same path with the same contents keeps its facts.
 	let resolved = resolve(Path::new(folder)).to_string_lossy().into_owned();
 	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": resolved })).map_err(SpaceFailure::thrown)?;
+	super::folder_watch::sync_folder_watchers(app);
 	scan_linked_folder(app, space_id, true);
 	app.stores.spaces.get_space(space_id).ok_or_else(|| SpaceFailure::thrown("the space went away"))
 }
@@ -88,7 +89,9 @@ pub fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 		}
 	}
 	app.spaces.folder_scans.lock().remove(space_id);
-	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)
+	let updated = app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)?;
+	super::folder_watch::sync_folder_watchers(app);
+	Ok(updated)
 }
 
 /// The linked folder as its last scan saw it: `{ problem, checkedAt, settling, skipped? }`.
