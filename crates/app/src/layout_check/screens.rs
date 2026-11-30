@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_fields, screens_files, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -84,6 +84,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
 	("cheat-sheet:all", screens_cheat_sheet::cheat_sheet_studio_screens_and_interactions_pass_at_all_four_widths),
 	("deadlines:all", screens_deadlines::deadlines_tab_dialog_and_detail_pass_at_all_four_widths),
+	("diagrams:all", screens_diagrams::mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
 	("files:all", screens_files::files_tab_and_quick_drawer_pass_at_all_four_widths),
 	("graph:all", screens_graph::graph_screens_and_interactions_pass_at_all_four_widths),

@@ -1,0 +1,314 @@
+//! Pure Mermaid -> SVG -> `RenderImage` pipeline using `merman` (MIT/Apache-2.0, no ELK) and
+//! `resvg`, themed to Quiet's live `Tokens` palette and cached across frames.
+
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, SharedString};
+use image::{Frame, RgbaImage};
+use merman::diagram_theme::{DiagramTheme, DiagramThemeCompiler, ThemeDesignTokenValueV1, ThemePreset, ThemeRecipeV1, ThemeValueV1};
+use merman::svg::{CssOverridePolicy, SvgOutputPolicy, SvgPipelinePreset, SvgRenderOptions};
+use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
+use resvg::{tiny_skia, usvg};
+
+use crate::look::tokens::Tokens;
+
+/// Maximum cached rasterized diagrams kept in memory.
+const MAX_CACHED_DIAGRAMS: usize = 48;
+/// Maximum raster width in device pixels for inline vs enlarged modal renders.
+pub(super) const INLINE_MAX_PX: f32 = 1400.;
+pub(super) const FOCUS_MAX_PX: f32 = 2200.;
+
+/// RGB colors extracted from Quiet's active `Tokens` so diagrams harmonize with dark and light looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DiagramPalette {
+	pub(crate) page: [u8; 3],
+	pub(crate) raised: [u8; 3],
+	pub(crate) hover: [u8; 3],
+	pub(crate) track: [u8; 3],
+	pub(crate) text_one: [u8; 3],
+	pub(crate) text_two: [u8; 3],
+	pub(crate) text_three: [u8; 3],
+	pub(crate) accent: [u8; 3],
+	pub(crate) is_dark: bool,
+}
+
+impl DiagramPalette {
+	pub(crate) fn from_tokens(tokens: &Tokens) -> Self {
+		let page_rgba = Rgba::from(tokens.surface.page);
+		let luma = 0.2126 * page_rgba.r + 0.7152 * page_rgba.g + 0.0722 * page_rgba.b;
+		Self {
+			page: to_rgb(tokens.surface.page),
+			raised: to_rgb(tokens.surface.raised),
+			hover: to_rgb(tokens.surface.hover),
+			track: to_rgb(tokens.surface.track),
+			text_one: to_rgb(tokens.text.one),
+			text_two: to_rgb(tokens.text.two),
+			text_three: to_rgb(tokens.text.three),
+			accent: to_rgb(tokens.spaces[0].fill),
+			is_dark: luma < 0.5,
+		}
+	}
+	fn page_hex(self) -> String {
+		format!("#{:02x}{:02x}{:02x}", self.page[0], self.page[1], self.page[2])
+	}
+
+	fn theme_tokens(self) -> [(&'static str, String); 14] {
+		let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+		[
+			("canvas", hex(self.page)),
+			("surface", hex(self.raised)),
+			("surface-alt", hex(self.hover)),
+			("text", hex(self.text_one)),
+			("subtle-text", hex(self.text_two)),
+			("border", hex(self.track)),
+			("line", hex(self.text_three)),
+			("accent", hex(self.accent)),
+			("edge-label-background", hex(self.page)),
+			("cluster-background", hex(self.hover)),
+			("cluster-border", hex(self.track)),
+			("actor-background", hex(self.raised)),
+			("actor-border", hex(self.track)),
+			("actor-text", hex(self.text_one)),
+		]
+	}
+}
+
+fn to_rgb(color: Hsla) -> [u8; 3] {
+	let rgba = Rgba::from(color);
+	let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+	[byte(rgba.r), byte(rgba.g), byte(rgba.b)]
+}
+
+/// Returns `true` when a fenced code block's raw Markdown source has not yet received its closing
+/// fence (i.e. while the teacher is still streaming the diagram).
+pub(crate) fn is_fence_incomplete(raw_source: &str) -> bool {
+	let trimmed_start = raw_source.trim_start_matches([' ', '\t']);
+	let marker = match trimmed_start.as_bytes().first() {
+		Some(b'`') => '`',
+		Some(b'~') => '~',
+		_ => return false,
+	};
+	let open_len = trimmed_start.chars().take_while(|&ch| ch == marker).count();
+	if open_len < 3 {
+		return false;
+	}
+	let mut lines = raw_source.lines();
+	let _opening = lines.next();
+	let Some(last) = lines.last() else { return true };
+	let rest = last.trim();
+	!(rest.len() >= open_len && rest.chars().all(|ch| ch == marker))
+}
+
+/// Clean sans-serif and monospace system font database loaded once for Mermaid SVG labels.
+static MERMAID_FONTS: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
+	let mut db = usvg::fontdb::Database::new();
+	db.load_system_fonts();
+	let sans = pick_family(&db, &["SF Pro Text", "Helvetica Neue", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans"]);
+	let mono = pick_family(&db, &["SF Mono", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Consolas"]);
+	let default_family = sans.clone().unwrap_or_default();
+	if let Some(family) = sans {
+		db.set_sans_serif_family(family.clone());
+		db.set_serif_family(family.clone());
+		db.set_cursive_family(family.clone());
+		db.set_fantasy_family(family.clone());
+		db.set_monospace_family(mono.unwrap_or(family));
+	}
+	(Arc::new(db), default_family)
+});
+
+fn pick_family(db: &usvg::fontdb::Database, preferred: &[&str]) -> Option<String> {
+	for wanted in preferred {
+		if let Some(found) = db.faces().flat_map(|face| face.families.iter()).find(|(name, _)| name.eq_ignore_ascii_case(wanted)) {
+			return Some(found.0.clone());
+		}
+	}
+	db.faces().find_map(|face| face.families.first().map(|(name, _)| name.clone()))
+}
+
+fn compile_quiet_theme(palette: DiagramPalette) -> Result<DiagramTheme, String> {
+	let compiler = DiagramThemeCompiler::new();
+	let preset = if palette.is_dark { ThemePreset::EditorDark } else { ThemePreset::EditorLight };
+	let mut recipe = compiler.export_preset(preset).map_err(|err| err.to_string())?;
+	if let ThemeRecipeV1::Design { design } = &mut recipe {
+		for (name, hex) in palette.theme_tokens() {
+			if let Some(token) = design.tokens.get_mut(name)
+				&& let ThemeDesignTokenValueV1::Color(color) = &mut token.value
+			{
+				*color = ThemeValueV1::Literal(hex);
+			}
+		}
+	}
+	compiler.compile_recipe(recipe).map_err(|err| err.to_string())
+}
+
+/// Renders Mermaid `source` to a `resvg`-safe SVG string styled for `palette`.
+pub(crate) fn render_mermaid_svg(source: &str, palette: DiagramPalette) -> Result<String, String> {
+	let trimmed = source.trim();
+	if trimmed.is_empty() {
+		return Err("Diagram source is empty.".to_owned());
+	}
+	let theme = compile_quiet_theme(palette)?;
+	let policy = SvgOutputPolicy {
+		preset: SvgPipelinePreset::ResvgSafe,
+		css_override_policy: CssOverridePolicy::StripExistingImportant,
+		root_background_color: Some(palette.page_hex()),
+		..SvgOutputPolicy::default()
+	};
+	let request = SvgRequest {
+		options: SvgRenderOptions { diagram_id: Some("gs-mermaid".to_owned()), ..SvgRenderOptions::default() },
+		pipeline: Some(policy.pipeline()),
+		..SvgRequest::default()
+	};
+	let output = Renderer::new()
+		.render(RenderRequest::svg(trimmed, OperationControl::new(), request).with_theme(theme))
+		.map_err(|err| err.to_string())?;
+	match output {
+		RenderOutput::Svg(Some(svg)) => Ok(svg.into_parts().0),
+		_ => Err("Could not recognize a Mermaid diagram.".to_owned()),
+	}
+}
+
+/// Rasterizes a `resvg`-safe SVG string into a GPUI `RenderImage` with its natural logical size.
+fn rasterize_diagram(svg: &str, bg: [u8; 3], max_px: f32) -> Result<(Arc<RenderImage>, f32, f32), String> {
+	let (fontdb, default_family) = &*MERMAID_FONTS;
+	let opts = usvg::Options { font_family: default_family.clone(), font_size: 16.0, languages: vec!["en".to_owned()], fontdb: fontdb.clone(), ..usvg::Options::default() };
+	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
+	let natural = tree.size();
+	let (w, h) = (natural.width().max(1.0), natural.height().max(1.0));
+	// Keep 2x Retina sharpness for normal diagrams while scaling oversized ones uniformly to preserve aspect ratio.
+	let scale = (max_px / w.max(h)).min(2.0);
+	let px_w = (w * scale).round().clamp(1.0, max_px) as u32;
+	let px_h = (h * scale).round().clamp(1.0, max_px) as u32;
+	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or_else(|| "Diagram has zero size.".to_owned())?;
+	pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
+	let transform = tiny_skia::Transform::from_scale(px_w as f32 / w, px_h as f32 / h);
+	resvg::render(&tree, transform, &mut pixmap.as_mut());
+	let bgra: Vec<u8> = pixmap.data().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+	let img = RgbaImage::from_raw(px_w, px_h, bgra).ok_or_else(|| "Diagram pixel buffer mismatch.".to_owned())?;
+	Ok((Arc::new(RenderImage::new([Frame::new(img)])), w, h))
+}
+
+#[derive(Clone)]
+pub(super) struct RenderedDiagram {
+	pub(super) image: Arc<RenderImage>,
+	pub(super) width: f32,
+	pub(super) height: f32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CacheKey {
+	source: SharedString,
+	palette: DiagramPalette,
+	enlarged: bool,
+}
+
+struct CacheEntry {
+	key: CacheKey,
+	outcome: Result<RenderedDiagram, SharedString>,
+}
+
+#[derive(Default)]
+struct DiagramCache(Vec<CacheEntry>);
+
+impl Global for DiagramCache {}
+
+/// Returns a cached rasterized Mermaid diagram (or cached error) for `(source, palette, enlarged)`.
+pub(super) fn cached_diagram(source: &SharedString, palette: DiagramPalette, enlarged: bool, cx: &mut App) -> Result<RenderedDiagram, SharedString> {
+	let cache = cx.default_global::<DiagramCache>();
+	if let Some(entry) = cache.0.iter().find(|entry| &entry.key.source == source && entry.key.palette == palette && entry.key.enlarged == enlarged) {
+		return entry.outcome.clone();
+	}
+	let max_px = if enlarged { FOCUS_MAX_PX } else { INLINE_MAX_PX };
+	let outcome = match render_mermaid_svg(source.as_ref(), palette).and_then(|svg| rasterize_diagram(&svg, palette.page, max_px)) {
+		Ok((image, width, height)) => Ok(RenderedDiagram { image, width, height }),
+		Err(why) => {
+			eprintln!("[reading] mermaid diagram failed to render: {why}");
+			Err(SharedString::from(why))
+		}
+	};
+	let key = CacheKey { source: source.clone(), palette, enlarged };
+	let cache = cx.default_global::<DiagramCache>();
+	if cache.0.len() >= MAX_CACHED_DIAGRAMS {
+		cache.0.remove(0);
+	}
+	cache.0.push(CacheEntry { key, outcome: outcome.clone() });
+	outcome
+}
+
+/// Evicts any cached render for `source` so Retry re-evaluates it cleanly.
+pub(super) fn evict_diagram(source: &SharedString, cx: &mut App) {
+	let cache = cx.default_global::<DiagramCache>();
+	cache.0.retain(|entry| &entry.key.source != source);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn dark_palette() -> DiagramPalette {
+		DiagramPalette {
+			page: [16, 16, 16],
+			raised: [24, 24, 24],
+			hover: [32, 32, 32],
+			track: [52, 52, 52],
+			text_one: [238, 238, 238],
+			text_two: [168, 168, 168],
+			text_three: [122, 122, 122],
+			accent: [120, 175, 240],
+			is_dark: true,
+		}
+	}
+
+	fn light_palette() -> DiagramPalette {
+		DiagramPalette {
+			page: [201, 199, 189],
+			raised: [212, 210, 200],
+			hover: [190, 188, 178],
+			track: [152, 150, 140],
+			text_one: [28, 25, 23],
+			text_two: [87, 83, 78],
+			text_three: [120, 113, 108],
+			accent: [37, 99, 235],
+			is_dark: false,
+		}
+	}
+
+	#[test]
+	fn detects_incomplete_and_closed_fences() {
+		assert!(is_fence_incomplete("```mermaid\nflowchart LR\n  A --> B"));
+		assert!(!is_fence_incomplete("```mermaid\nflowchart LR\n  A --> B\n```"));
+		assert!(!is_fence_incomplete("~~~~mermaid\nflowchart TD\n  A --> B\n~~~~"));
+		assert!(is_fence_incomplete("````mermaid\nflowchart TD\n  A --> B\n```"));
+	}
+
+	#[test]
+	fn renders_flowchart_and_sequence_in_dark_and_light_and_rejects_invalid_syntax() {
+		let flow = "flowchart LR\n  Prior[\"Prior P(A)\"] --> Bayes[\"Bayes' Rule\"]\n  Bayes --> Post[\"Posterior P(A|B)\"]";
+		let seq = "sequenceDiagram\n  Learner->>Teacher: Ask about Bayes\n  Teacher-->>Learner: Step-by-step hint";
+
+		for palette in [dark_palette(), light_palette()] {
+			let flow_svg = render_mermaid_svg(flow, palette).expect("flowchart renders");
+			assert!(flow_svg.contains("<svg") && !flow_svg.contains("<foreignObject"), "resvg-safe flowchart");
+			let (_, fw, fh) = rasterize_diagram(&flow_svg, palette.page, INLINE_MAX_PX).expect("flowchart rasterizes");
+			assert!(fw > 50. && fh > 20.);
+
+			let seq_svg = render_mermaid_svg(seq, palette).expect("sequence renders");
+			assert!(seq_svg.contains("<svg") && !seq_svg.contains("<foreignObject"), "resvg-safe sequence");
+			let (_, sw, sh) = rasterize_diagram(&seq_svg, palette.page, INLINE_MAX_PX).expect("sequence rasterizes");
+			assert!(sw > 50. && sh > 20.);
+		}
+
+		let bad = render_mermaid_svg("not_a_real_diagram\n  ??? --> !!!", dark_palette());
+		assert!(bad.is_err(), "invalid diagram should return a clean error");
+	}
+
+	#[test]
+	fn oversized_svg_rasterizes_without_aspect_distortion() {
+		let wide_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="400" viewBox="0 0 2400 400"><rect width="2400" height="400" fill="#222222"/></svg>"##;
+		let (image, w, h) = rasterize_diagram(wide_svg, [16, 16, 16], 1200.0).expect("oversized svg rasterizes");
+		assert!((w - 2400.0).abs() < 1.0 && (h - 400.0).abs() < 1.0);
+		let size = image.size(0);
+		assert_eq!(size.width.0, 1200);
+		assert_eq!(size.height.0, 200);
+	}
+}

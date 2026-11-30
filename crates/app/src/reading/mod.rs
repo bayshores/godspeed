@@ -3,6 +3,8 @@
 
 pub(crate) mod cite;
 mod code_copy;
+mod diagram;
+mod diagram_render;
 mod find;
 mod highlight;
 mod math_nodes;

@@ -23,6 +23,7 @@ mod screens_approvals;
 mod screens_ask;
 mod screens_cheat_sheet;
 mod screens_deadlines;
+mod screens_diagrams;
 mod screens_fields;
 mod screens_files;
 mod screens_graph;

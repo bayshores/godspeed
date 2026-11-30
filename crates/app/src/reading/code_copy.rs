@@ -16,7 +16,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
 /// How long the Copy key confirms "Copied" before returning to "Copy".
-const COPIED_FOR: Duration = Duration::from_millis(1500);
+pub(super) const COPIED_FOR: Duration = Duration::from_millis(1500);
 
 struct CopyState {
 	copied: bool,
