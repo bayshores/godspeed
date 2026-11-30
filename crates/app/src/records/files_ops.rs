@@ -159,37 +159,10 @@ pub(crate) fn resolved_file_path(app: &gs_services::App, space_id: &str, file_id
 
 /// Opens `path` with the OS default handler, or reveals it in Finder/File Explorer when `reveal`.
 pub(crate) fn reveal_or_open_path(path: &str, reveal: bool) -> Result<(), String> {
-	let target = Path::new(path);
-	if !target.exists() {
+	if !Path::new(path).exists() {
 		return Err("Can't find this file on your computer.".to_owned());
 	}
-	#[cfg(target_os = "macos")]
-	let mut cmd = {
-		let mut c = std::process::Command::new("open");
-		if reveal {
-			c.arg("-R");
-		}
-		c.arg(target);
-		c
-	};
-	#[cfg(target_os = "windows")]
-	let mut cmd = {
-		let mut c = std::process::Command::new("explorer");
-		if reveal {
-			c.arg(format!("/select,{}", target.display()));
-		} else {
-			c.arg(target);
-		}
-		c
-	};
-	#[cfg(all(unix, not(target_os = "macos")))]
-	let mut cmd = {
-		let mut c = std::process::Command::new("xdg-open");
-		let dir = if reveal { target.parent().unwrap_or(target) } else { target };
-		c.arg(dir);
-		c
-	};
-	cmd.spawn().map(|_| ()).map_err(|err| format!("Couldn't open that path: {err}"))
+	if reveal { crate::os::open::show_in_folder(path) } else { crate::os::open::open_path(path) }
 }
 
 fn failure_text(failure: SpaceFailure) -> String {

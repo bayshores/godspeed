@@ -108,6 +108,8 @@ pub(crate) struct Frame {
 	field_waits: bool,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
+	/// The About godspeed card, while open or leaving.
+	about: Option<Open>,
 	/// The Search lessons palette, while it is open or leaving.
 	search: Option<SearchModal>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
@@ -267,6 +269,7 @@ impl Frame {
 			focus: cx.focus_handle(),
 			field_waits: true,
 			shortcuts: None,
+			about: None,
 			search: None,
 			ask: None,
 			space_dialog: None,
@@ -521,6 +524,18 @@ impl Frame {
 		self.view_state.state()
 	}
 
+	/// Steps the saved text-size zoom factor up (`dir > 0`) or down (`dir < 0`).
+	pub(crate) fn step_text_size(&mut self, dir: i32, cx: &mut Context<Self>) {
+		let next = crate::view_state::step_text_size(self.view_state.state().text_size, dir);
+		self.set_text_size(next, cx);
+	}
+
+	/// Resets both the saved text-size zoom factor and any page magnifier back to 100%.
+	pub(crate) fn reset_text_size(&mut self, cx: &mut Context<Self>) {
+		self.set_text_size(crate::view_state::DEFAULT_TEXT_SIZE, cx);
+		self.reset_magnifier(cx);
+	}
+
 	/// Switches Activity's Follow on or off and saves it to the view-state file.
 	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
 		self.view_state.set_follow(on);
@@ -637,11 +652,18 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
 		};
-		let (notices, shortcuts, search, ask) = (self.notices_drawn(window, cx), self.shortcuts_drawn(window, cx), self.search_drawn(window, cx), self.ask_drawn(window, cx));
+		let (notices, shortcuts, about, search, ask) = (
+			self.notices_drawn(window, cx),
+			self.shortcuts_drawn(window, cx),
+			self.about_drawn(window, cx),
+			self.search_drawn(window, cx),
+			self.ask_drawn(window, cx),
+		);
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))
 			.children(notices)
 			.children(shortcuts)
+			.children(about)
 			.children(search)
 			.children(ask)
 			.children(page_modals)

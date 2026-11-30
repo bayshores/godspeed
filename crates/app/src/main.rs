@@ -18,6 +18,7 @@ mod look;
 mod magnifier;
 mod math;
 mod motion;
+mod os;
 mod pages;
 mod reading;
 mod records;
@@ -30,14 +31,92 @@ mod view_state;
 mod writing;
 
 use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui_kit::{AppContext as _, QuitMode, TitlebarOptions, WindowOptions, WindowingRequest};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, TitlebarOptions, WindowOptions, WindowingRequest};
 
 use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
-use crate::start::Mode;
+use crate::start::{Mode, StartOutcome};
 use crate::view_state::ViewStateStore;
+
+fn open_window(app: Arc<gs_services::App>, mode: Mode, cx: &mut App) -> Result<(AnyWindowHandle, Entity<Frame>), String> {
+	// Only the Mac's windows have buttons the look places.
+	#[cfg(target_os = "macos")]
+	let buttons = Some(look::quiet::traffic_lights());
+	#[cfg(not(target_os = "macos"))]
+	let buttons = None;
+	let hidden = mode != Mode::Shown;
+	let (view_state, window_bounds) = if mode == Mode::Shown {
+		let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
+		let bounds = frame_window::initial_bounds(store.state().window, cx);
+		(store, bounds)
+	} else {
+		(ViewStateStore::in_memory(), frame_window::default_bounds(cx))
+	};
+	let options = WindowOptions {
+		// The look draws its own top band, with the window buttons where it puts them.
+		titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
+		window_bounds: Some(window_bounds),
+		window_min_size: Some(frame_window::min_size()),
+		show: !hidden,
+		focus: !hidden,
+		..Default::default()
+	};
+	let live_audio = mode == Mode::Shown;
+	gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_audio, window, cx)))
+		.map_err(|err| format!("cannot open the window: {err}"))
+}
+
+fn bring_or_open_window(app: &Arc<gs_services::App>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<Frame>)> {
+	if let Some(window) = cx.windows().first().copied() {
+		let _ = window.update(cx, |_, window, _| window.activate_window());
+		cx.activate(true);
+		return window.downcast::<Frame>().and_then(|typed| typed.entity(cx).ok()).map(|frame| (window, frame));
+	}
+	let opened = match open_window(app.clone(), Mode::Shown, cx) {
+		Ok(pair) => Some(pair),
+		Err(err) => {
+			eprintln!("[window] {err}");
+			None
+		}
+	};
+	cx.activate(true);
+	opened
+}
+
+fn watch_single_instance(
+	guard: os::single_instance::InstanceGuard,
+	app: Arc<gs_services::App>,
+	instance_slot: &Arc<Mutex<Option<os::single_instance::InstanceHandle>>>,
+	cx: &mut App,
+) {
+	let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+	let handle = guard.watch(move || {
+		let _ = tx.send(());
+	});
+	if let Ok(mut slot) = instance_slot.lock() {
+		*slot = Some(handle);
+	}
+	let quit_slot = instance_slot.clone();
+	cx.on_app_quit(move |_| {
+		if let Ok(mut slot) = quit_slot.lock() {
+			slot.take();
+		}
+		async {}
+	})
+	.detach();
+	cx.spawn(async move |cx| {
+		while rx.recv().await.is_some() {
+			cx.update(|cx| {
+				let _ = bring_or_open_window(&app, cx);
+			});
+		}
+	})
+	.detach();
+}
 
 fn main() -> ExitCode {
 	// The measure run counts its first frame from here.
@@ -57,49 +136,59 @@ fn main() -> ExitCode {
 		}
 	};
 	// Held, with the data folder's lock, until the app quits.
-	let services = match runtime.block_on(start::start()) {
-		Ok(services) => services,
+	let services = match runtime.block_on(start::start(mode)) {
+		Ok(StartOutcome::Ready(services)) => services,
+		Ok(StartOutcome::HandedOff) => return ExitCode::SUCCESS,
 		Err(err) => {
 			eprintln!("{err}");
 			return ExitCode::FAILURE;
 		}
 	};
 	let app = services.app.clone();
-	// The app has no menu, so closing its one window is the way to quit.
-	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(QuitMode::LastWindowClosed);
+	let mut instance = services.instance;
+	let mut shell_rx = services.shell_rx;
+	let instance_handle: Arc<Mutex<Option<os::single_instance::InstanceHandle>>> = Arc::new(Mutex::new(None));
+	// On macOS with native menus installed, closing the window keeps the app running until Quit.
+	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
+	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(quit_mode);
 	let hidden = mode != Mode::Shown;
 	if hidden {
 		// On the Mac this is the Accessory policy: no Dock icon and no menu bar, so nothing on screen changes.
 		application = application.with_windowing(WindowingRequest::Headless);
 	}
+	if mode == Mode::Shown {
+		let reopen_app = app.clone();
+		application.on_reopen(move |cx| {
+			let _ = bring_or_open_window(&reopen_app, cx);
+		});
+	}
+	let run_instance = instance_handle.clone();
 	application.run(move |cx| {
 		gpui_kit::init(cx);
 		kit::keymap::bind(cx);
-		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| {
-			// Only the Mac's windows have buttons the look places.
+		os::menus::bind_menu_keys(cx);
+		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, cx));
+		if mode == Mode::Shown {
 			#[cfg(target_os = "macos")]
-			let buttons = Some(look::quiet::traffic_lights());
-			#[cfg(not(target_os = "macos"))]
-			let buttons = None;
-			let (view_state, window_bounds) = if mode == Mode::Shown {
-				let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
-				let bounds = frame_window::initial_bounds(store.state().window, cx);
-				(store, bounds)
-			} else {
-				(ViewStateStore::in_memory(), frame_window::default_bounds(cx))
-			};
-			let options = WindowOptions {
-				// The look draws its own top band, with the window buttons where it puts them.
-				titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
-				window_bounds: Some(window_bounds),
-				window_min_size: Some(frame_window::min_size()),
-				show: !hidden,
-				focus: !hidden,
-				..Default::default()
-			};
-			let live_audio = mode == Mode::Shown;
-			gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_audio, window, cx))).map_err(|err| format!("cannot open the window: {err}"))
-		});
+			if let Err(err) = os::mac::app_icon::restore(&app.paths.settings_file) {
+				eprintln!("[app-icon] {err}");
+			}
+			let menu_app = app.clone();
+			let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, cx));
+			os::menus::install(app.clone(), ensure_window.clone(), cx);
+			if let Some(rx) = shell_rx.take() {
+				os::shell_bridge::start(app.clone(), rx, ensure_window, cx);
+			}
+			#[cfg(target_os = "macos")]
+			cx.on_app_quit(|_| {
+				os::mac::countdown::remove();
+				async {}
+			})
+			.detach();
+			if let Some(guard) = instance.take() {
+				watch_single_instance(guard, app.clone(), &run_instance, cx);
+			}
+		}
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.
 			(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, cx),
@@ -115,6 +204,10 @@ fn main() -> ExitCode {
 			}
 		}
 	});
+	// Ensure the single-instance listener stops and unlinks `<data>/app.sock` on shutdown.
+	if let Ok(mut slot) = instance_handle.lock() {
+		slot.take();
+	}
 	// Tell the services the window closed so any open lesson queues its vault notes pass.
 	runtime.block_on(async {
 		let app = services.app.clone();

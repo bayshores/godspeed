@@ -245,14 +245,13 @@ impl SettingsPage {
 		self.error = None;
 		cx.notify();
 		let saved_next = next.clone();
+		let settings_file = app.paths.settings_file.clone();
 		self._save = bridge::read(cx, "put-appearance-settings", move || put_appearance_now(&app, &saved_next), move |page, result, cx| {
 			page.saving = false;
 			match result.and_then(|r| r) {
 				Ok(()) => {
 					if icon_changed {
-						let _ = page.frame.update(cx, |frame, cx| {
-							frame.notify_notice(NoticeSpec { space_color: None, words: "App icon saved.".into(), error: false, undo: None }, cx);
-						});
+						page.finish_app_icon_save(&settings_file, cx);
 					}
 					page.reload(cx);
 				}
@@ -267,6 +266,24 @@ impl SettingsPage {
 			}
 			cx.notify();
 		});
+	}
+
+	fn finish_app_icon_save(&mut self, settings_file: &std::path::Path, cx: &mut Context<Self>) {
+		#[cfg(target_os = "macos")]
+		let icon_err = crate::os::mac::app_icon::apply(settings_file).err();
+		#[cfg(not(target_os = "macos"))]
+		let icon_err: Option<String> = {
+			let _ = settings_file;
+			None
+		};
+		if let Some(why) = icon_err {
+			eprintln!("[settings] app icon apply failed: {why}");
+			self.error = Some(why.into());
+		} else {
+			let _ = self.frame.update(cx, |frame, cx| {
+				frame.notify_notice(NoticeSpec { space_color: None, words: "App icon saved.".into(), error: false, undo: None }, cx);
+			});
+		}
 	}
 
 	pub(crate) fn toggle_custom_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -451,17 +468,8 @@ impl SettingsPage {
 		let Some(vault) = self.record.ready().and_then(|s| s.vault.as_ref()) else { return };
 		let Some(folder) = &vault.folder else { return };
 		let path = folder.path.as_ref();
-		if vault.obsidian {
-			if std::path::Path::new(path).is_absolute() && std::fs::metadata(path).is_ok() {
-				let encoded: String = path
-					.bytes()
-					.map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") })
-					.collect();
-				cx.open_url(&format!("obsidian://open?path={encoded}"));
-			}
-			return;
-		}
-		if let Err(err) = reveal_or_open_path(path, true) {
+		let res = if vault.obsidian { crate::os::open::open_in_obsidian(path) } else { reveal_or_open_path(path, true) };
+		if let Err(err) = res {
 			self.vault_error = Some(err.into());
 			cx.notify();
 		}
@@ -476,8 +484,8 @@ impl SettingsPage {
 		cx.notify();
 	}
 
-	pub(crate) fn report_bug(&mut self, cx: &mut Context<Self>) {
-		cx.open_url("https://github.com/bayshores/godspeed/issues/new");
+	pub(crate) fn report_bug(&mut self, _cx: &mut Context<Self>) {
+		crate::os::bug_report::open();
 	}
 
 	pub(crate) fn close_popovers(&mut self, cx: &mut Context<Self>) -> bool {

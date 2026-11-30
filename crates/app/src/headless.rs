@@ -15,6 +15,7 @@ pub(crate) fn context() -> HeadlessAppContext {
 	cx.update(|cx| {
 		gpui_kit::init(cx);
 		crate::kit::keymap::bind(cx);
+		crate::os::menus::bind_menu_keys(cx);
 		crate::look::start(cx).unwrap();
 		crate::math::register(cx).unwrap();
 	});

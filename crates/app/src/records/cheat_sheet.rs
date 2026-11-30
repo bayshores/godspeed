@@ -3,7 +3,6 @@
 //! posts ask/retry/stop/remove-rule actions, answers `AskedOn::Sheet` approvals, and reveals or
 //! opens exported PDFs in the working folder.
 
-use std::process::Command;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
@@ -269,44 +268,12 @@ pub(crate) fn answer_sheet_approval(app: &Arc<gs_services::App>, deadline_id: &s
 /// Reveals version `n`'s PDF in the OS file browser via `sheet_pdf_file`.
 pub(crate) fn reveal_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<(), String> {
 	let path = sheet_pdf_file(app, space_id, deadline_id, n as f64).map_err(stop_text)?;
-	open_in_file_browser(&path)
+	crate::os::open::show_in_folder(&path)
 }
 
-/// Opens version `n`'s PDF for printing via the system PDF viewer / print sheet.
-pub(crate) fn print_sheet_pdf(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<(), String> {
-	let path = sheet_pdf_file(app, space_id, deadline_id, n as f64).map_err(stop_text)?;
-	open_for_print(&path)
-}
-
-#[cfg(target_os = "macos")]
-fn open_in_file_browser(path: &str) -> Result<(), String> {
-	Command::new("open").args(["-R", path]).spawn().map(|_| ()).map_err(|err| format!("Couldn't open Finder: {err}"))
-}
-
-#[cfg(target_os = "windows")]
-fn open_in_file_browser(path: &str) -> Result<(), String> {
-	Command::new("explorer").arg(format!("/select,{path}")).spawn().map(|_| ()).map_err(|err| format!("Couldn't open Explorer: {err}"))
-}
-
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-fn open_in_file_browser(path: &str) -> Result<(), String> {
-	let dir = std::path::Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_owned());
-	Command::new("xdg-open").arg(dir).spawn().map(|_| ()).map_err(|err| format!("Couldn't open folder: {err}"))
-}
-
-#[cfg(target_os = "macos")]
-fn open_for_print(path: &str) -> Result<(), String> {
-	Command::new("open").args(["-a", "Preview", path]).spawn().map(|_| ()).map_err(|err| format!("Couldn't open Preview to print: {err}"))
-}
-
-#[cfg(target_os = "windows")]
-fn open_for_print(path: &str) -> Result<(), String> {
-	Command::new("cmd").args(["/C", "start", "", path]).spawn().map(|_| ()).map_err(|err| format!("Couldn't open PDF to print: {err}"))
-}
-
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-fn open_for_print(path: &str) -> Result<(), String> {
-	Command::new("xdg-open").arg(path).spawn().map(|_| ()).map_err(|err| format!("Couldn't open PDF to print: {err}"))
+/// Resolves version `n`'s PDF path on disk for printing.
+pub(crate) fn sheet_pdf_path(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, n: usize) -> Result<std::path::PathBuf, String> {
+	sheet_pdf_file(app, space_id, deadline_id, n as f64).map(std::path::PathBuf::from).map_err(stop_text)
 }
 
 /// Platform name shown on the top bar's Show-in-folder action.
