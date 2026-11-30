@@ -86,6 +86,14 @@ impl Frame {
 		});
 		if matches!(self.place.shown(), Place::SavedLesson(_)) && self.place.shown() != place {
 			self.lesson.update(cx, LessonPage::leave_chat);
+			if let Some(bar) = &self.bar {
+				bar.update(cx, crate::lesson_bar::LessonBar::close_lesson_windows);
+			}
+		}
+		if matches!(self.place.shown(), Place::Plugin { .. }) && self.place.shown() != place
+			&& let Some(bar) = &self.bar
+		{
+			bar.update(cx, crate::lesson_bar::LessonBar::close_space_plugin);
 		}
 		match place {
 			Place::Space { id, page } => {
@@ -97,6 +105,24 @@ impl Frame {
 					self.deadlines.update(cx, |deadlines, cx| deadlines.open_space(id, cx));
 				}
 				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
+			}
+			Place::Plugin { space, plugin } => {
+				self.last_space = Some(space.clone());
+				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(space.clone()), cx));
+				if let Some(bar) = &self.bar
+					&& bar.read(cx).can_show_windows()
+				{
+					let space_name = self
+						.feed
+						.read(cx)
+						.data()
+						.spaces
+						.ready()
+						.and_then(|spaces| spaces.iter().find(|s| &s.id == space))
+						.map(|s| s.name.clone())
+						.unwrap_or_default();
+					bar.update(cx, |bar, cx| bar.open_space_plugin(plugin, space, &space_name, true, cx));
+				}
 			}
 			Place::Deadline(id) => {
 				self.deadline_detail.update(cx, |detail, cx| detail.open_deadline(id, cx));

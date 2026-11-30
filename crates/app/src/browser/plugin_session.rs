@@ -1,53 +1,77 @@
 //! An installed plugin's page open in a browser window, and the app's talk with it.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
-use gs_json::Json;
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task};
+use gs_json::{Json, json};
+use gs_services::plugins::{ask_agent, storage_get, storage_set};
 
 use super::page_window::{PageEvent, PageWindow};
-use super::plugin_talk::{Handshake, PluginTalk};
+use super::plugin_talk::{Handshake, HostCall, PluginTalk, rpc_ok_empty, tool_err_reply, tool_ok_reply};
 use super::scheme::Page;
+use crate::bridge;
+use crate::records::files_ops::stop_text;
+use crate::records::plugins_runtime::read_space_snapshot;
 
 /// A page that has not finished the handshake by then didn't load, as in the lesson's frame.
 const READY_WITHIN: Duration = Duration::from_secs(10);
+/// Keepalive cadence for long `ask_agent` calls (matches `plugin-frame-model.ts`).
+const PROGRESS_EVERY: Duration = Duration::from_secs(20);
+
+/// Lifecycle events emitted by an open `PluginSession`.
+pub(crate) enum PluginSessionEvent {
+	Ready,
+	Failed(String),
+	Closed,
+}
 
 pub(crate) struct PluginSession {
+	app: Arc<gs_services::App>,
+	plugin_id: String,
 	/// The plugin's name, for the log.
 	name: String,
+	uses: Vec<String>,
 	page: Entity<PageWindow>,
 	talk: PluginTalk,
 	_page: Subscription,
 	_limit: Task<()>,
+	next_call: u64,
+	host_calls: HashMap<u64, (Task<()>, Option<Task<()>>)>,
 }
+
+impl EventEmitter<PluginSessionEvent> for PluginSession {}
 
 impl PluginSession {
 	/// Opens the installed plugin `view` (`{ id, manifest, values }`, as the services list it) in a
 	/// browser window, shown or hidden, with `context` for `get_context`.
 	pub(crate) fn open(app: Arc<gs_services::App>, view: &Json, context: Json, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let manifest = &view["manifest"];
+		let plugin_id = view["id"].str_or_empty().to_owned();
 		let name = manifest["name"].str_or_empty().to_owned();
+		let uses: Vec<String> = manifest["uses"].items().iter().filter_map(|u| u.as_str().map(str::to_owned)).collect();
 		let page = Page::Plugin {
-			app,
-			id: view["id"].str_or_empty().to_owned(),
+			app: app.clone(),
+			id: plugin_id.clone(),
 			entry: manifest["entry"].str_or_empty().to_owned(),
 			title: name.clone(),
 		};
+		let theme = if cx.theme().mode.is_dark() { "dark" } else { "light" };
 		let shown = PageWindow::open(page, show, cx)?;
-		let talk = PluginTalk::new(view["values"].clone(), context);
+		let talk = PluginTalk::new(view["values"].clone(), context, theme);
 		Ok(cx.new(|cx| {
 			let _limit = cx.spawn(async move |this, cx| {
 				cx.background_executor().timer(READY_WITHIN).await;
 				// Err only when the session is gone.
 				let _ = this.update(cx, |this: &mut Self, cx| {
 					if this.talk.handshake == Handshake::Waiting {
-						this.fail(format!("no handshake within {} s", READY_WITHIN.as_secs()));
-						cx.notify();
+						this.fail(format!("no handshake within {} s", READY_WITHIN.as_secs()), cx);
 					}
 				});
 			});
-			Self { name, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit }
+			Self { app, plugin_id, name, uses, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit, next_call: 0, host_calls: HashMap::new() }
 		}))
 	}
 
@@ -65,21 +89,137 @@ impl PluginSession {
 		&self.page
 	}
 
-	fn fail(&mut self, why: String) {
+	/// Refreshes the plugin's `get_context` data and notifies the page once initialized.
+	pub(crate) fn set_context(&mut self, context: Json, cx: &mut Context<Self>) {
+		if let Some(notice) = self.talk.set_context(context) {
+			self.page.read(cx).post(&notice);
+		}
+	}
+
+	fn fail(&mut self, why: String, cx: &mut Context<Self>) {
 		eprintln!("[plugin] {}: {why}", self.name);
-		self.talk.handshake = Handshake::Failed(why);
+		self.talk.handshake = Handshake::Failed(why.clone());
+		cx.emit(PluginSessionEvent::Failed(why));
+		cx.notify();
 	}
 
 	fn heard(&mut self, page: Entity<PageWindow>, event: &PageEvent, cx: &mut Context<Self>) {
 		match event {
-			PageEvent::Left(url) => self.fail(format!("the page went to {url}")),
-			PageEvent::Closed => {}
+			PageEvent::Left(url) => self.fail(format!("the page went to {url}"), cx),
+			PageEvent::Closed => {
+				self.host_calls.clear();
+				cx.emit(PluginSessionEvent::Closed);
+				cx.notify();
+			}
 			PageEvent::Message(message) => {
-				if let Some(reply) = self.talk.answer(message) {
-					page.read(cx).post(&reply);
+				let was_ready = self.talk.handshake == Handshake::Ready;
+				match self.talk.take_host_call(message, &self.uses) {
+					Ok(Some(call)) => self.run_host_call(page, call, cx),
+					Err(reply) => page.read(cx).post(&reply),
+					Ok(None) => {
+						if let Some(reply) = self.talk.answer(message) {
+							page.read(cx).post(&reply);
+						}
+						if !was_ready && self.talk.handshake == Handshake::Ready {
+							cx.emit(PluginSessionEvent::Ready);
+						}
+					}
 				}
+				cx.notify();
 			}
 		}
-		cx.notify();
 	}
+
+	fn run_host_call(&mut self, page: Entity<PageWindow>, call: HostCall, cx: &mut Context<Self>) {
+		let app = self.app.clone();
+		let id = self.plugin_id.clone();
+		self.next_call = self.next_call.wrapping_add(1);
+		let slot = self.next_call;
+		let (task, progress) = match call {
+			HostCall::OpenLink { id: rpc_id, url } => {
+				cx.open_url(&url);
+				page.read(cx).post(&rpc_ok_empty(&rpc_id));
+				return;
+			}
+			HostCall::StorageGet { id: rpc_id, key } => (
+				bridge::read(
+					cx,
+					"plugin-storage-get",
+					move || storage_get(&app, &id, &key).map_err(stop_text),
+					move |this, result, cx| {
+						this.host_calls.remove(&slot);
+						let reply = match result {
+							Ok(Ok(value)) => tool_ok_reply(&rpc_id, json!({ "value": value })),
+							Ok(Err(why)) | Err(why) => tool_err_reply(&rpc_id, &why),
+						};
+						page.read(cx).post(&reply);
+					},
+				),
+				None,
+			),
+			HostCall::StorageSet { id: rpc_id, key, value } => (
+				bridge::read(
+					cx,
+					"plugin-storage-set",
+					move || storage_set(&app, &id, &key, &value).map_err(stop_text),
+					move |this, result, cx| {
+						this.host_calls.remove(&slot);
+						let reply = match result {
+							Ok(Ok(())) => tool_ok_reply(&rpc_id, json!({})),
+							Ok(Err(why)) | Err(why) => tool_err_reply(&rpc_id, &why),
+						};
+						page.read(cx).post(&reply);
+					},
+				),
+				None,
+			),
+			HostCall::ReadSpace { id: rpc_id, space_id } => (
+				bridge::read(
+					cx,
+					"plugin-read-space",
+					move || read_space_snapshot(&app, &space_id),
+					move |this, result, cx| {
+						this.host_calls.remove(&slot);
+						let reply = match result {
+							Ok(Ok(snapshot)) => tool_ok_reply(&rpc_id, snapshot),
+							Ok(Err(why)) | Err(why) => tool_err_reply(&rpc_id, &why),
+						};
+						page.read(cx).post(&reply);
+					},
+				),
+				None,
+			),
+			HostCall::AskAgent { id: rpc_id, prompt, schema, progress_token } => {
+				let progress = progress_token.map(|token| spawn_progress(page.clone(), token, cx));
+				let run = bridge::run(
+					cx,
+					"plugin-ask-agent",
+					async move { ask_agent(&app, &id, &prompt, &schema).await.map_err(stop_text) },
+					move |this, result, cx| {
+						this.host_calls.remove(&slot);
+						let reply = match result {
+							Ok(Ok(answer)) => tool_ok_reply(&rpc_id, json!({ "answer": answer })),
+							Ok(Err(why)) => tool_err_reply(&rpc_id, &why),
+							Err(why) => PluginTalk::host_refused(&rpc_id, &why),
+						};
+						page.read(cx).post(&reply);
+					},
+				);
+				(run, progress)
+			}
+		};
+		self.host_calls.insert(slot, (task, progress));
+	}
+}
+
+fn spawn_progress(page: Entity<PageWindow>, token: Json, cx: &mut Context<PluginSession>) -> Task<()> {
+	cx.spawn(async move |_, cx| {
+		let mut count: u64 = 0;
+		loop {
+			cx.background_executor().timer(PROGRESS_EVERY).await;
+			count += 1;
+			let notice = json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": { "progressToken": token, "progress": count } });
+			cx.update(|cx| page.read(cx).post(&notice));
+		}
+	})
 }

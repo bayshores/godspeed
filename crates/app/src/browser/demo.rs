@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Subscription};
 
 use super::page_window::{PageEvent, PageWindow};
 use super::scheme::Page;
@@ -35,6 +35,12 @@ fn with_bridge(html: &str) -> String {
 	}
 }
 
+/// Events surfaced from an open `DemoSession` window.
+pub(crate) enum DemoEvent {
+	Error(String),
+	Closed,
+}
+
 /// An open demo and what its page said: its height and its uncaught errors. Its window refuses
 /// any other address it tries to go to.
 pub(crate) struct DemoSession {
@@ -43,6 +49,8 @@ pub(crate) struct DemoSession {
 	errors: Vec<String>,
 	_page: Subscription,
 }
+
+impl EventEmitter<DemoEvent> for DemoSession {}
 
 impl DemoSession {
 	/// Opens `html` titled `title` in a browser window, shown or hidden.
@@ -56,10 +64,15 @@ impl DemoSession {
 		match event {
 			PageEvent::Message(message) => match message["type"].as_str() {
 				Some("demo-resize") => self.height = message["height"].as_f64().filter(|height| height.is_finite() && *height > 0.),
-				Some("demo-error") => self.errors.push(message["message"].str_or_empty().to_owned()),
+				Some("demo-error") => {
+					let text = message["message"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("unknown error").to_owned();
+					self.errors.push(text.clone());
+					cx.emit(DemoEvent::Error(text));
+				}
 				_ => {}
 			},
-			PageEvent::Left(_) | PageEvent::Closed => {}
+			PageEvent::Closed => cx.emit(DemoEvent::Closed),
+			PageEvent::Left(_) => {}
 		}
 		cx.notify();
 	}

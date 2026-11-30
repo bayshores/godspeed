@@ -11,6 +11,7 @@ pub(crate) mod lesson;
 pub(crate) mod lesson_panels;
 pub(crate) mod lesson_questions;
 pub(crate) mod lesson_sheets;
+pub(crate) mod plugins_runtime;
 pub(crate) mod progress;
 pub(crate) mod settings_page;
 pub(crate) mod space_study;

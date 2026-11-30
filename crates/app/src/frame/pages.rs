@@ -13,7 +13,7 @@ use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{DeadlineHead, Head, Room};
-use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel, SettingsModel};
+use crate::look::quiet::{DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
@@ -29,9 +29,19 @@ impl Frame {
 				Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into(), studied: studied_of(self.feed.read(cx).data(), &open, self.now) }
 			}
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
-				Some(space) => Head::Space { space: space.clone(), page: *page },
+				Some(space) => {
+					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
+					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins }
+				}
 				// The spaces are being read.
 				None => Head::Named { title: page.name().into() },
+			},
+			Place::Plugin { space: id, plugin } => match spaces.iter().find(|space| &space.id == id) {
+				Some(space) => {
+					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
+					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins }
+				}
+				None => Head::Named { title: plugin.clone() },
 			},
 			Place::SavedLesson(_) => {
 				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
@@ -120,6 +130,23 @@ impl Frame {
 				let (frame_ref, page_ref) = (frame.clone(), self.settings.clone());
 				let model = self.models.settings.of((changes.settings, size_key), || SettingsModel { frame: frame_ref, page: page_ref, text_size });
 				container_query(move |size, window, cx| quiet::settings(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::Plugin { space, plugin } => {
+				let space_name = feed
+					.data()
+					.spaces
+					.ready()
+					.and_then(|spaces| spaces.iter().find(|s| &s.id == space))
+					.map(|s| s.name.clone())
+					.unwrap_or_default();
+				let model = Rc::new(PluginTabModel {
+					frame: frame.clone(),
+					bar: self.bar.clone(),
+					space_id: space.clone(),
+					space_name,
+					plugin_id: plugin.clone(),
+				});
+				container_query(move |size, _, cx| quiet::plugin_tab(&model, Room::of(size), cx)).into_any_element()
 			}
 			Place::Gone(_) => not_built::gone(frame),
 			_ => not_built::page(),

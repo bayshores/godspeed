@@ -15,6 +15,7 @@ use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
+use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
 /// The four widths, read from the window for the frame and from the page's own room for a page.
@@ -76,8 +77,8 @@ pub(crate) struct DeadlineHead {
 pub(crate) enum Head {
 	/// Home's date, in full and short for a narrow page, and the days studied once they are read.
 	Home { long: SharedString, short: SharedString, studied: Option<Studied> },
-	/// A space's pages: its square and name, and a tab for each page.
-	Space { space: Space, page: SpacePage },
+	/// A space's pages: its square and name, its built-in tabs, and any enabled Space plugin tabs.
+	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },

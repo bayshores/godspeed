@@ -7,7 +7,7 @@ mod plugin_session;
 mod plugin_talk;
 mod scheme;
 
-pub(crate) use demo::DemoSession;
+pub(crate) use demo::{DemoEvent, DemoSession};
 pub(crate) use page_window::{PageEvent, PageWindow};
-pub(crate) use plugin_session::PluginSession;
+pub(crate) use plugin_session::{PluginSession, PluginSessionEvent};
 pub(crate) use plugin_talk::Handshake;

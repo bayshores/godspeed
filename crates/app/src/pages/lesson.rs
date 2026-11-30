@@ -19,8 +19,9 @@ use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, QuestionKind, RecordItem, StopKind};
 use crate::records::lesson_sheets::VisualFigure;
+use crate::records::plugins_runtime::{DemoArtifact, PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
 use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
@@ -69,6 +70,7 @@ pub(crate) enum Block {
 	Passage { label: Option<SharedString>, text: Entity<TeacherText> },
 	Figure(FigureData),
 	Visual(VisualFigure),
+	Demo(DemoArtifact),
 	Plate(SharedString),
 	Answered(AnsweredBlock),
 }
@@ -419,6 +421,7 @@ impl LessonPage {
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
 				RecordItem::Visual(visual) => self.blocks.push(Block::Visual(visual)),
+				RecordItem::Demo(demo) => self.blocks.push(Block::Demo(demo)),
 			}
 		}
 		if running && let Some((passage, _)) = &self.stream_passage {
@@ -451,10 +454,57 @@ impl LessonPage {
 		self.sync_writing_box(cx);
 		if let Some(frame) = self.frame.upgrade() {
 			let title = self.title.clone();
+			let plugin_ctx = self.plugin_context(cx);
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| frame.set_lesson_topic(&title, cx));
+				frame.update(cx, |frame, cx| {
+					frame.set_lesson_topic(&title, cx);
+					frame.sync_lesson_plugin_context(plugin_ctx, cx);
+				});
 			});
 		}
+	}
+
+	fn plugin_context(&self, cx: &App) -> gs_json::Json {
+		let space_pair = self.space.as_ref().and_then(|id| {
+			let name = self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)?.name.to_string();
+			Some((id.to_string(), name))
+		});
+		let question = match &self.waits {
+			Waits::Asking(asking) => {
+				let options = match &asking.question.kind {
+					QuestionKind::Choice { choices, .. } => choices.iter().map(|c| c.label.to_string()).collect(),
+					QuestionKind::MultiChoice(spec) => spec.choices.iter().map(|c| c.label.to_string()).collect(),
+					_ => Vec::new(),
+				};
+				Some(PluginQuestionInfo { id: asking.question.tool_call_id.to_string(), text: asking.question.question.to_string(), options })
+			}
+			Waits::Nothing(_) => None,
+		};
+		let last_answered = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Answered(a) => Some(PluginAnsweredInfo {
+				id: a.tool_call_id.to_string(),
+				text: a.question.to_string(),
+				options: Vec::new(),
+				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
+				correct: a.verdict.and_then(|v| match v {
+					Verdict::Right => Some(true),
+					Verdict::Wrong => Some(false),
+					Verdict::DidntKnow => None,
+				}),
+			}),
+			_ => None,
+		});
+		let teacher_msg = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Passage { text, .. } => Some(text.read(cx).written().to_owned()),
+			_ => None,
+		});
+		build_lesson_context(
+			space_pair.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+			self.title.as_ref(),
+			question.as_ref(),
+			last_answered.as_ref(),
+			teacher_msg.as_deref(),
+		)
 	}
 
 	pub(super) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {

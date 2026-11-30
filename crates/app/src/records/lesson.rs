@@ -22,6 +22,7 @@ use gs_services::turns::turn_work::lesson_work;
 
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
 use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
+use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::lesson::Verdict;
 
 /// One step of the lesson's plan, in learning order.
@@ -98,6 +99,7 @@ pub(crate) enum RecordItem {
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
 	Figure(FigureData),
 	Visual(VisualFigure),
+	Demo(DemoArtifact),
 }
 
 /// The kind of stop the lesson reached.
@@ -376,7 +378,11 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 					items.push(RecordItem::Visual(visual));
 				}
 			}
-			_ => {}
+			_ => {
+				if let Some(demo) = extract_demo_steer(msg) {
+					items.push(RecordItem::Demo(demo));
+				}
+			}
 		}
 	}
 	(items, has_teacher_words)

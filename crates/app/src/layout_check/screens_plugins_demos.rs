@@ -1,0 +1,214 @@
+//! Headless Mac layout, interaction, and screenshot checks for plugins and demos:
+//! - Lesson bar plugin words (`LessonBar`) + inline `DemoCard` (ready, failed, and runtime error
+//!   with `"Send to teacher"`) in the lesson column.
+//! - Space header plugin tabs + Space plugin host view (`Place::Plugin`).
+//!
+//! Runs windowless (`LessonBar::fixed`, zero native OS windows opened) across all four widths.
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, SharedString, px, size};
+use gs_base::clock;
+use gs_json::json;
+
+use super::lesson_fixture::{self, CHAT_ID};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::lesson_bar::{LessonBar, PluginWindowStatus};
+use crate::pages::Place;
+use crate::records::lesson::RecordItem;
+use crate::records::plugins_runtime::{DemoArtifact, PluginSlot, plugins_at};
+
+fn sample_plugins_json() -> gs_json::Json {
+	json!([
+		{
+			"id": "flashcards",
+			"enabled": true,
+			"manifest": {
+				"id": "flashcards",
+				"name": "Flashcards",
+				"summary": "Build and review spaced-repetition cards from this space's facts and lessons.",
+				"uses": ["space", "agent"],
+				"entry": "index.html",
+				"lesson": { "label": "Flashcards" },
+				"space": { "label": "Flashcards" }
+			},
+			"values": {}
+		},
+		{
+			"id": "formulas",
+			"enabled": true,
+			"manifest": {
+				"id": "formulas",
+				"name": "Formula Sheet",
+				"summary": "Quick reference sheet for equations seen in this lesson.",
+				"uses": [],
+				"entry": "index.html",
+				"lesson": { "label": "Formulas" }
+			},
+			"values": {}
+		}
+	])
+}
+
+fn seed_fixture_bar(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<LessonBar> {
+	let listed = sample_plugins_json();
+	let lesson_views = listed.items().to_vec();
+	let space_plugins = plugins_at(&listed, PluginSlot::Space);
+	let bar = cx.update(|cx| cx.new(|_| LessonBar::fixed(lesson_views, space_plugins)));
+	cx.update_window(window, |_, _, cx| {
+		frame.update(cx, |f, cx| f.set_fixture_bar(bar.clone(), cx));
+	})
+	.unwrap();
+	settle(cx, window);
+	bar
+}
+
+/// Prepares `Place::Plugin` for `screens.rs` with a windowless fixture Space plugin.
+pub(super) fn prepare_space_plugin(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let bar = seed_fixture_bar(cx, window, frame);
+	cx.update(|cx| bar.update(cx, |b, cx| b.set_fixture_space_status(Some(PluginWindowStatus::Open), cx)));
+	settle(cx, window);
+}
+
+fn lesson_record_with_demos() -> crate::records::lesson::LessonRecord {
+	let mut record = lesson_fixture::after_choice_record();
+	record.items.push(RecordItem::Demo(DemoArtifact {
+		id: SharedString::from("steer_wave_1"),
+		title: SharedString::from("Bayes base-rate simulator"),
+		html: SharedString::from("<!doctype html><html><body><h1>Bayes</h1></body></html>"),
+		notes: Some(SharedString::from("Drag the prevalence and false-positive sliders to see P(D | +) move.")),
+		failed: false,
+	}));
+	record.items.push(RecordItem::Demo(DemoArtifact {
+		id: SharedString::from("steer_fail_1"),
+		title: SharedString::from("Interactive demo"),
+		html: SharedString::default(),
+		notes: Some(SharedString::from("The demo timed out while verifying its script.")),
+		failed: true,
+	}));
+	record
+}
+
+/// Verifies lesson bar plugin words, inline DemoCards (ready, failed, error), and Space plugin
+/// tab host view across all four widths without opening any native OS window.
+#[test]
+pub(super) fn plugins_and_demos_pass_at_all_four_widths() {
+	let now_ms = clock::now_ms();
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+
+	for (width, class) in WIDTHS {
+		// 1. Lesson with plugin words in the head + ready & failed DemoCards in the column.
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+		let bar = seed_fixture_bar(&mut cx, window, &frame);
+		let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| {
+			lesson.update(cx, |page, cx| {
+				page.apply_record(lesson_record_with_demos(), false, cx);
+				page.following = false;
+				page.column.scroll_to_top_of_item(4);
+			});
+		});
+		settle(&mut cx, window);
+
+		if width >= 800. {
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "plugin-0")).is_some()).unwrap(), "lesson bar plugin word missing at {width}");
+		}
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:demo-4")).is_some()).unwrap(), "ready DemoCard missing at {width}");
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("lesson plugins/demo asked for {asked} frames at rest"));
+		}
+		assert!(breaches.is_empty(), "lesson plugins/demo at {width}:\n{}", breaches.join("\n"));
+		if pictures && (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx, window, "lesson-plugins-demo-1500");
+		}
+
+		// Windowless open/close clicks on DemoCard and LessonBar plugin word (never pops an OS window).
+		click_and_settle(&mut cx, window, ctl("lesson", "demo-open-4"));
+		assert_eq!(cx.update(|cx| bar.read(cx).open_demo_id().cloned()), Some(SharedString::from("steer_wave_1")), "demo open click failed at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "demo-close-4")).is_some()).unwrap(), "demo close button missing when open at {width}");
+		click_and_settle(&mut cx, window, ctl("lesson", "demo-close-4"));
+		assert_eq!(cx.update(|cx| bar.read(cx).open_demo_id().cloned()), None, "demo close click failed at {width}");
+		if width >= 800. {
+			click_and_settle(&mut cx, window, ctl("head", "plugin-0"));
+			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), Some(0), "lesson plugin click did not toggle open at {width}");
+			click_and_settle(&mut cx, window, ctl("head", "plugin-0"));
+			assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), None, "lesson plugin second click did not close at {width}");
+		}
+
+		// 2. DemoCard runtime error chip + "Send to teacher" button.
+		cx.update(|cx| bar.update(cx, |b, cx| b.set_fixture_demo_error("steer_wave_1", "ReferenceError: canvas is not defined", cx)));
+		settle(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "demo-err-send-4")).is_some()).unwrap(), "demo error send button missing at {width}");
+		let err_breaches = check_frame_rules(&mut cx, window, class, false);
+		assert!(err_breaches.is_empty(), "lesson demo error at {width}:\n{}", err_breaches.join("\n"));
+		if pictures && (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx, window, "lesson-demo-error-1500");
+		}
+
+		// 3. Space plugin tab host view (`Place::Plugin`) with Space header plugin tab selected.
+		let (mut cx_sp, window_sp, frame_sp) = open_in(
+			size(px(width), px(HEIGHT)),
+			move |_| views::with_data(now_ms),
+			Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() },
+		);
+		prepare_space_plugin(&mut cx_sp, window_sp, &frame_sp);
+		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(reg("plugin-tab:card")).is_some()).unwrap(), "plugin tab card missing at {width}");
+		assert!(cx_sp.update_window(window_sp, |_, window, _| window.try_find(ctl("head", "tab-plugin-0")).is_some()).unwrap(), "space header plugin tab missing at {width}");
+		let mut sp_breaches = check_frame_rules(&mut cx_sp, window_sp, class, false);
+		let asked_sp = frames_asked_at_rest(&mut cx_sp, window_sp);
+		if asked_sp > 0 {
+			sp_breaches.push(format!("space plugin tab asked for {asked_sp} frames at rest"));
+		}
+		sp_breaches.extend(tab_order::check_reach(&mut cx_sp, window_sp, &frame_sp));
+		assert!(sp_breaches.is_empty(), "space plugin tab at {width}:\n{}", sp_breaches.join("\n"));
+		if pictures && (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx_sp, window_sp, "space-plugin-tab-1500");
+		}
+
+		// Windowless Close/Open clicks on the Space plugin host card.
+		click_and_settle(&mut cx_sp, window_sp, ctl("plugin-tab", "close"));
+		let sp_bar = cx_sp.update(|cx| frame_sp.read(cx).bar().cloned()).unwrap();
+		assert_eq!(
+			cx_sp.update(|cx| sp_bar.read(cx).space_plugin_status("flashcards", "spc_prob")),
+			PluginWindowStatus::Closed,
+			"space plugin close click failed at {width}"
+		);
+		click_and_settle(&mut cx_sp, window_sp, ctl("plugin-tab", "open"));
+		assert_eq!(
+			cx_sp.update(|cx| sp_bar.read(cx).space_plugin_status("flashcards", "spc_prob")),
+			PluginWindowStatus::Open,
+			"space plugin open click failed at {width}"
+		);
+	}
+
+	// Regression check: plugin reload tracks open lesson plugin by stable id across list shifts,
+	// closes disabled/removed plugins, and close_all_windows tears down all open windows.
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+	let bar = seed_fixture_bar(&mut cx, window, &frame);
+	cx.update(|cx| bar.update(cx, |b, cx| { b.toggle_plugin(1, true, cx); }));
+	assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), Some(1));
+	// Remove the earlier plugin ("flashcards") so "formulas" moves from index 1 -> 0.
+	let only_formulas = json!([sample_plugins_json().items()[1].clone()]);
+	cx.update(|cx| bar.update(cx, |b, cx| b.apply_listed(&only_formulas, cx)));
+	assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), Some(0), "open lesson plugin should follow stable id across reload");
+	// Disable all plugins -> open lesson plugin must close.
+	cx.update(|cx| bar.update(cx, |b, cx| b.apply_listed(&json!([]), cx)));
+	assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), None, "disabling open lesson plugin must close it");
+	// Restore and verify close_all_windows closes lesson plugin, demo, and space plugin together.
+	cx.update(|cx| {
+		bar.update(cx, |b, cx| {
+			b.apply_listed(&sample_plugins_json(), cx);
+			b.toggle_plugin(0, true, cx);
+			b.open_lesson_demo("steer_wave_1", "Bayes", "<p/>", true, cx);
+			b.open_space_plugin("flashcards", "spc_prob", "Prob", true, cx);
+			b.close_all_windows(cx);
+		});
+	});
+	assert_eq!(cx.update(|cx| bar.read(cx).open_plugin()), None);
+	assert_eq!(cx.update(|cx| bar.read(cx).open_demo_id().cloned()), None);
+	assert_eq!(cx.update(|cx| bar.read(cx).space_plugin_status("flashcards", "spc_prob")), PluginWindowStatus::Closed);
+}

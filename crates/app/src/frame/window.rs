@@ -81,21 +81,27 @@ fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 }
 
 impl Frame {
-	/// Subscribes to window bounds changes and close flush when `view_state` backs a real file.
+	/// Registers the main-window close hook (closing any open plugin/demo browser windows and
+	/// flushing `view_state`) and watches window bounds changes when `view_state` backs a real file.
 	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
-		if !self.view_state.has_path() {
-			return None;
-		}
 		let weak = cx.weak_entity();
 		window.on_window_should_close(cx, move |window, cx| {
 			let bounds = saved_window_of(window.window_bounds());
 			// The frame may already be dropped; closing the window still proceeds.
-			let _ = weak.update(cx, |frame, _| {
-				frame.view_state.set_window(bounds);
-				frame.view_state.flush();
+			let _ = weak.update(cx, |frame, cx| {
+				if let Some(bar) = frame.bar.clone() {
+					bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
+				}
+				if frame.view_state.has_path() {
+					frame.view_state.set_window(bounds);
+					frame.view_state.flush();
+				}
 			});
 			true
 		});
+		if !self.view_state.has_path() {
+			return None;
+		}
 		Some(cx.observe_window_bounds(window, |frame, window, cx| frame.record_window_bounds(window, cx)))
 	}
 

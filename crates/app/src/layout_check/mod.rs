@@ -25,6 +25,7 @@ mod screens_files;
 mod screens_lesson_layout;
 mod screens_lesson_panels;
 mod screens_live_lesson;
+mod screens_plugins_demos;
 mod screens_popups;
 mod screens_questions;
 mod screens_reading;
