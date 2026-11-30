@@ -80,7 +80,6 @@ pub(crate) fn switch(
 
 /// A segmented choice: flat option keys inside a `tokens.choice` well with `motion::fill::sliding`
 /// gliding the picked fill behind the options. Supports Tab, Left/Right arrows, Enter, and Space.
-#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,

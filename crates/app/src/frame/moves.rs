@@ -12,6 +12,7 @@ use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::route;
@@ -89,10 +90,17 @@ impl Frame {
 		if matches!(self.place.shown(), Place::SavedLesson(_)) && self.place.shown() != place {
 			self.lesson.update(cx, LessonPage::leave_chat);
 		}
+		if matches!(self.place.shown(), Place::Mock { .. }) && self.place.shown() != place {
+			self.mock.update(cx, MockPage::leave);
+		}
 		match place {
 			Place::Space { id, .. } => {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
+			}
+			Place::Mock { space, mock } => {
+				self.last_space = Some(space.clone());
+				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
@@ -163,6 +171,11 @@ impl Frame {
 		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, cx);
 	}
 
+	/// Starts a review lesson on one question of a graded mock in `space`.
+	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
+		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
+	}
+
 	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired when returning from a lesson's Done for today; tested in layout_check::screens_home_live"))]
 	pub(crate) fn light_home_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
@@ -218,8 +231,8 @@ impl Frame {
 
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
-		// On Home, the study box already renders `lesson_start.error` inline; avoid saying it twice.
-		if *self.place.shown() == Place::Home {
+		// Home and Mock Results already render `lesson_start.error` inline; avoid saying it twice.
+		if *self.place.shown() == Place::Home || matches!(self.place.shown(), Place::Mock { .. }) {
 			return;
 		}
 		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);

@@ -32,6 +32,7 @@ pub(crate) mod lesson;
 pub(crate) mod marks;
 pub(crate) mod menu;
 pub(crate) mod meters;
+pub(crate) mod mock;
 pub(crate) mod not_built;
 pub(crate) mod notice;
 pub(crate) mod pane;

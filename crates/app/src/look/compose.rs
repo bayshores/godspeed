@@ -12,6 +12,7 @@ use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
@@ -70,6 +71,8 @@ pub(crate) enum Head {
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
+	/// A mock exam: its space (for the square), deadline link, mock number, and live countdown clock.
+	Mock { space: Option<Space>, mock: Entity<MockPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }

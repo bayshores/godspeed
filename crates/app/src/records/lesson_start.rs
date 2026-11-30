@@ -43,6 +43,11 @@ pub(crate) enum LessonStartRequest {
 		file_ids: Vec<String>,
 		deadline_id: Option<String>,
 	},
+	MockQuestion {
+		space_id: SharedString,
+		mock_id: String,
+		question_id: String,
+	},
 }
 
 impl LessonStartRequest {
@@ -60,6 +65,7 @@ impl LessonStartRequest {
 				}
 			}
 			LessonStartRequest::Files { file_ids, .. } => file_ids.join(",").into(),
+			LessonStartRequest::MockQuestion { question_id, .. } => question_id.clone().into(),
 		}
 	}
 
@@ -67,7 +73,7 @@ impl LessonStartRequest {
 	pub(crate) fn space_id(&self) -> Option<SharedString> {
 		match self {
 			LessonStartRequest::Typed { space_id, .. } | LessonStartRequest::Topics { space_id, .. } | LessonStartRequest::Files { space_id, .. } => space_id.clone(),
-			LessonStartRequest::PathTopic { space_id, .. } | LessonStartRequest::Deadline { space_id, .. } => Some(space_id.clone()),
+			LessonStartRequest::PathTopic { space_id, .. } | LessonStartRequest::Deadline { space_id, .. } | LessonStartRequest::MockQuestion { space_id, .. } => Some(space_id.clone()),
 		}
 	}
 }
@@ -158,6 +164,9 @@ pub(crate) async fn run_start(app: Arc<gs_services::App>, request: LessonStartRe
 			let (found_space, lesson) = outcome?;
 			let (chat_id, initial_prompt) = deadline_chat_start(lesson);
 			Ok(StartedLesson { space_id: Some(found_space.into()), chat_id: chat_id.into(), initial_prompt })
+		}
+		LessonStartRequest::MockQuestion { space_id, mock_id, question_id } => {
+			create_blocking(app, Some(space_id), LessonStart::MockQuestion { mock_id, question_id }).await
 		}
 	}
 }

@@ -33,6 +33,7 @@ use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
 use crate::kit::lesson::more::lesson_dialog;
+use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
@@ -45,6 +46,7 @@ use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
@@ -118,10 +120,11 @@ pub(crate) struct Frame {
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonPage>,
+	mock: Entity<MockPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 3],
+	_pages: [Subscription; 4],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -193,7 +196,8 @@ impl Frame {
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
-		let lesson = cx.new(|cx| LessonPage::new(this, feed.clone(), app.clone(), window, cx));
+		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
+		let mock = cx.new(|cx| MockPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
@@ -201,6 +205,7 @@ impl Frame {
 				frame.changes.lesson += 1;
 				cx.notify();
 			}),
+			cx.observe(&mock, |_, _, cx| cx.notify()),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -237,6 +242,7 @@ impl Frame {
 			home,
 			progress,
 			lesson,
+			mock,
 			bar,
 			_feed,
 			_pages,
@@ -318,6 +324,15 @@ impl Frame {
 
 	pub(crate) fn lesson(&self) -> &Entity<LessonPage> {
 		&self.lesson
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn mock(&self) -> &Entity<MockPage> {
+		&self.mock
+	}
+
+	pub(crate) fn lesson_start_state(&self) -> &LessonStartState {
+		&self.lesson_start
 	}
 
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
@@ -426,6 +441,7 @@ impl Render for Frame {
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let lesson_modal = lesson_dialog(&frame, &self.lesson, &spaces, &teacher, window, cx);
+		let mock_modal = mock_end_dialog(&self.mock, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.teacher_doing(cx);
@@ -466,5 +482,6 @@ impl Render for Frame {
 			.children(search)
 			.children(ask)
 			.children(lesson_modal)
+			.children(mock_modal)
 	}
 }
