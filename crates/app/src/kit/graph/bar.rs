@@ -1,15 +1,15 @@
 //! Graph page's quiet top action strip (Find + No-space Add files) and pinned foot line
 //! (topic & fact counts, All-facts trigger, Find match status, and in-view counts + Whole space).
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::PAGE;
 use crate::derive::graph::{FindMatches, InView};
-use crate::kit::field::field;
+use crate::kit::field::on_page;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -21,14 +21,14 @@ pub(crate) fn top_strip(model: &GraphModel, has_facts: bool, pad_x: gpui_kit::Pi
 	if !has_facts && !show_import && model.import_errors.is_empty() {
 		return None;
 	}
-	let find_box = (has_facts && model.find_open).then(|| div().w(px(260.)).max_w_full().child(field(PAGE, "find-field", &model.find_input, None, window, cx)));
+	let find_box = (has_facts && model.find_open).then(|| div().w(px(260.)).max_w_full().child(on_page(PAGE, "find-field", &model.find_input, None, window, cx)));
 	let tokens = &cx.look().tokens;
 	let mut row = h_flex().id(reg("graph:bar")).w_full().max_w(tokens.size.page_max_w).mx_auto().min_h(px(36.)).px(pad_x).pt(px(12.)).pb(px(4.)).items_center().justify_end().gap(px(8.)).test_support();
 
 	if has_facts {
 		if let Some(box_el) = find_box {
 			let close_page = model.page.clone();
-			let close_key = keys::icon(PAGE, "find-close", IconName::Close, "Close find", cx).on_click(move |_, window, cx| close_page.update(cx, |g, cx| g.close_find(window, cx)));
+			let close_key = keys::icon(PAGE, "find-close", PixelGlyph::Close, "Close find", cx).on_click(move |_, window, cx| close_page.update(cx, |g, cx| g.close_find(window, cx)));
 			row = row.child(h_flex().items_center().gap(px(6.)).child(box_el).child(close_key));
 		} else {
 			let open_page = model.page.clone();
@@ -37,8 +37,8 @@ pub(crate) fn top_strip(model: &GraphModel, has_facts: bool, pad_x: gpui_kit::Pi
 				.px(px(10.))
 				.gap(px(6.))
 				.tip("Find a topic or fact")
-				.child(Icon::new(IconName::Search).size(px(14.)).text_color(tokens.text.two))
-				.child(Words::new("Find", Role::Ui, tokens.text.two).named(PAGE, "find-label"))
+				.child(PixelIcon::new(PixelGlyph::Search).color(tokens.text.two))
+				.child(Words::new("Find", Role::Ui, tokens.text.two).upright().named(PAGE, "find-label"))
 				.on_click(move |_, window, cx| open_page.update(cx, |g, cx| g.toggle_find(window, cx)));
 			row = row.child(find_key);
 		}

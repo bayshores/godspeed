@@ -13,6 +13,7 @@ use gpui_kit::base::{Popup, Selectable};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px};
 
+use super::pixel::{self, SHEET_STEP};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -313,14 +314,13 @@ where
 			let look = &tokens.card;
 			let max_w = (window.viewport_size().width - px(16.)).max(px(160.));
 			let width = look.width.min(max_w);
+			let rim = (look.rim != look.fill).then_some(look.rim);
 			div()
 				.id(reg_id)
+				.relative()
 				.w(width)
 				.p(look.padding)
-				.bg(look.fill)
-				.border_1()
-				.border_color(look.rim)
-				.rounded(look.radius)
+				.child(pixel::stepped_popup_backdrop(look.fill, rim, [SHEET_STEP; 4]))
 				.child(body(control, window, cx))
 				.test_support()
 				.into_any_element()

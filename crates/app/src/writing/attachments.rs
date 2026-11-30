@@ -5,14 +5,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Image, ImageFormat, ImageSource, ObjectFit, SharedString, TestSupportExt as _, div, img, px};
 use gs_base::base64;
 use gs_core::messages::attachments::{ChatAttachment, MAX_ATTACHMENTS, TOO_MANY_REFUSAL, attachment_refusal, is_pdf_type};
 
 use crate::kit::keys;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -185,7 +185,7 @@ pub(crate) fn draw_tray(tray: &AttachmentTray, on_remove: impl Fn(u64, &mut App)
 					.justify_center()
 					.rounded(px(4.))
 					.bg(tokens.surface.track)
-					.child(Icon::new(IconName::File).size(px(14.)).text_color(tokens.text.two))
+					.child(PixelIcon::new(PixelGlyph::File).size(px(12.)).color(tokens.text.two))
 					.into_any_element(),
 			};
 			let remove = {

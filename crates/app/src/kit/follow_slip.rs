@@ -3,13 +3,14 @@
 //! Ask round is live or just finished. Shows live status, DotGothic16 step count, expandable past
 //! timeline rows, and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use super::keys::{Key, KeyKind};
+use super::pixel::{self, NOOK_SIZE, NookKind};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::derive::activity::TimelineRow;
@@ -47,12 +48,12 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	};
 	let mark = match model.view.mark {
 		SlipMark::Live => Spinner::new().color(bar_t.ink).with_size(px(12.)).into_any_element(),
-		SlipMark::Still => Icon::new(IconName::Clock).size(px(12.)).text_color(bar_t.muted).into_any_element(),
-		SlipMark::Done => Icon::new(IconName::Check).size(px(12.)).text_color(bar_t.right).into_any_element(),
+		SlipMark::Still => PixelIcon::new(PixelGlyph::PencilSmall).color(bar_t.muted).into_any_element(),
+		SlipMark::Done => PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.right).into_any_element(),
 	};
 	let chevron = lists.then(|| {
-		let icon = if model.open { IconName::ChevronDown } else { IconName::ChevronUp };
-		Icon::new(icon).size(px(13.)).text_color(bar_t.muted)
+		let deg = if model.open { 90 } else { 270 };
+		PixelIcon::new(PixelGlyph::Chevron).rotate(deg).color(bar_t.muted)
 	});
 	let mut line_btn = Key::new(ctl("follow-slip", "line"), KeyKind::Bar)
 		.flex_1()
@@ -75,11 +76,11 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	});
 	v_flex()
 		.id(reg("follow-slip"))
+		.relative()
 		.w_full()
 		.flex_none()
 		.bg(bar_t.fill)
-		.border_t_1()
-		.border_color(bar_t.border)
+		.child(div().absolute().top(px(-NOOK_SIZE)).right_0().child(pixel::nook(NookKind::BottomRight, bar_t.fill)))
 		.child(glide("follow-slip-list", list_body, window, cx))
 		.child(bar)
 		.children(stop_err)
@@ -152,7 +153,7 @@ fn past_row(frame: &Entity<Frame>, row: &TimelineRow, at: usize, cx: &App) -> An
 			.min_h(px(30.))
 			.gap(px(8.))
 			.items_center()
-			.child(Icon::new(IconName::Check).size(px(12.)).text_color(bar_t.muted))
+			.child(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.muted))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Ui, bar_t.muted).named("follow-slip", &thing).cut()))
 			.into_any_element(),
 		TimelineRow::Change { text, action, .. } => {
@@ -163,9 +164,9 @@ fn past_row(frame: &Entity<Frame>, row: &TimelineRow, at: usize, cx: &App) -> An
 				.min_h(px(30.))
 				.px(px(6.))
 				.gap(px(8.))
-				.child(Icon::new(IconName::Check).size(px(12.)).text_color(bar_t.ink))
+				.child(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.ink))
 				.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Ui, bar_t.ink).named("follow-slip", &thing).cut()))
-				.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(bar_t.muted))
+				.child(PixelIcon::new(PixelGlyph::Chevron).color(bar_t.muted))
 				.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
 				.into_any_element()
 		}

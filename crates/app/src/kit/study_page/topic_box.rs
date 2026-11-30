@@ -15,6 +15,7 @@ use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::menu;
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -72,7 +73,7 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 
 	let attach_btn = {
 		let attach_page = page.clone();
-		keys::icon("study", "attach", IconName::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| attach_page.update(cx, StudyPage::pick_attachments))
+		keys::icon("study", "attach", PixelGlyph::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| attach_page.update(cx, StudyPage::pick_attachments))
 	};
 
 	let space_chip = (model.open_spaces.len() >= 2).then(|| space_picker(model, window, cx));

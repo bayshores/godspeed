@@ -9,10 +9,10 @@ pub(crate) mod swap;
 
 use std::time::Duration;
 
-use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Spring, Transition, TransitionId, spring, transition};
+use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
 use gpui_kit::{App, Window};
 
-use crate::look::moves::{Curve, Move, Press, SpringSpec};
+use crate::look::moves::{Curve, Move, Press};
 
 /// Under reduced motion a tone still fades, this long at most.
 const REDUCED_FADE: Duration = Duration::from_millis(100);
@@ -58,33 +58,17 @@ where
 	transition(id, target, policy, window, cx)
 }
 
-/// GPUI Base's spring takes a response time and a damping ratio; the design files give stiffness,
-/// damping and mass. The response is 2π·√(m/k) and the ratio c / (2·√(k·m)).
-fn response_and_ratio(spec: SpringSpec) -> (Duration, f32) {
-	let response = std::f32::consts::TAU * (spec.mass / spec.stiffness).sqrt();
-	let ratio = spec.damping / (2. * (spec.stiffness * spec.mass).sqrt());
-	(Duration::from_secs_f32(response), ratio)
-}
-
-/// How far a key is pressed, from 0 at rest to 1 held down: it goes down with the press's `down`
-/// move and comes back with its `back`. The key's content sinks and its fill darkens by this share.
-/// Under reduced motion the key is at once where it is going, since the sink is a place.
+/// How far a key is pressed, from 0 at rest to 1 held down: it eases down with `press.down` and
+/// releases with `press.back` (non-bouncing ease-out). Under reduced motion it snaps at once.
 pub(crate) fn pressed(held: bool, press: &Press, window: &mut Window, cx: &mut App) -> f32 {
 	let target = if held { 1. } else { 0. };
-	if cx.reduce_motion() {
-		return target;
-	}
-	let down = to("press", target, if held { press.down } else { Move::NONE }, Travel::Place, window, cx);
-	// Held, the spring rests at the bottom without travelling, so on release it springs back from
-	// where the key is.
-	let (response, ratio) = response_and_ratio(press.back);
-	let back = spring("press-back", target, Spring::new(response).with_damping(ratio).with_travel(!held), window, cx);
-	if held { down } else { back }
+	let mv = if held { press.down } else { press.back };
+	to("press", target, mv, Travel::Place, window, cx)
 }
 
 #[cfg(test)]
 mod tests {
-	use gpui_kit::{Context, IntoElement, Render, SpringConfig, TestAppContext, div};
+	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
 
 	use super::*;
 	use crate::look::quiet;
@@ -167,28 +151,55 @@ mod tests {
 		assert_eq!(cx.update(|_, cx| view.read(cx).value), 0., "the key's words do not spring back");
 	}
 
-	#[test]
-	fn a_spring_keeps_its_physical_values_through_the_conversion() {
-		let spec = SpringSpec { stiffness: 700., damping: 38., mass: 1. };
-		let (response, ratio) = response_and_ratio(spec);
-		// GPUI Base builds its config as SpringConfig::new(ω², 2ζω, 1) with ω = 2π / response.
-		let omega = std::f32::consts::TAU / response.as_secs_f32();
-		let built = SpringConfig::new(omega * omega, 2. * ratio * omega, 1.).canonical();
-		let wanted = SpringConfig::new(spec.stiffness, spec.damping, spec.mass).canonical();
-		assert!((built.0 - wanted.0).abs() < 1e-3 && (built.1 - wanted.1).abs() < 1e-4, "{built:?} is not {wanted:?}");
-		let ms = response.as_secs_f32() * 1000.;
-		assert!((ms - 237.5).abs() < 0.1 && (ratio - 0.718).abs() < 1e-3, "Quiet's press spring is {ms} ms at {ratio}");
+	#[gpui_kit::test]
+	fn press_eases_down_and_releases_in_110_ms_without_bounce_or_overshoot(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_reduce_motion(false));
+		let (view, cx) = cx.add_window_view(|_, _| Pressing { held: false, value: -1. });
+		let draw = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		};
+		draw(cx);
+		assert_eq!(cx.update(|_, cx| view.read(cx).value), 0.);
+		view.update(cx, |p, _| p.held = true);
+		draw(cx);
+		for step in 0..6 {
+			cx.executor().advance_clock(Duration::from_millis(20));
+			draw(cx);
+			let val = cx.update(|_, cx| view.read(cx).value);
+			assert!((0. ..=1.).contains(&val), "press down step {step} overshot range: {val}");
+		}
+		assert!((cx.update(|_, cx| view.read(cx).value) - 1.).abs() < 1e-4, "press down should finish at 110 ms");
+		view.update(cx, |p, _| p.held = false);
+		draw(cx);
+		let mut prev = 1.0_f32;
+		for step in 0..6 {
+			cx.executor().advance_clock(Duration::from_millis(20));
+			draw(cx);
+			let val = cx.update(|_, cx| view.read(cx).value);
+			assert!((0. ..=1.).contains(&val), "press release step {step} bounced out of range: {val}");
+			assert!(val <= prev + 1e-4, "press release bounced upward from {prev} to {val}");
+			prev = val;
+		}
+		assert!(cx.update(|_, cx| view.read(cx).value).abs() < 1e-4, "press release should settle at 0 by 110 ms");
 	}
 
 	#[test]
 	fn the_looks_curves_build() {
 		let moves = quiet::moves();
 		let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.done.strike, moves.glide, moves.focus, moves.arrive, moves.next.enter];
-		let frame = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.fill, moves.activity.width];
+		let frame = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.press.back, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.fill, moves.activity.width];
 		for mv in frame.into_iter().chain(home) {
 			if let Curve::Bezier(x1, y1, x2, y2) = mv.curve {
 				assert!(Easing::cubic_bezier(x1, y1, x2, y2).is_ok(), "a curve does not build: {mv:?}");
 			}
 		}
+		assert_eq!(moves.press.down.length, Duration::from_millis(110));
+		assert_eq!(moves.press.back.length, Duration::from_millis(110));
+		assert_eq!(moves.hover.enter.length, Duration::from_millis(110));
+		assert_eq!(moves.fill.length, Duration::from_millis(220));
+		assert_eq!(moves.meter.glide.length, Duration::from_millis(420));
 	}
 }

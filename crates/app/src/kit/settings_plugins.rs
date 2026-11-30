@@ -134,8 +134,8 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 				.px(px(12.))
 				.justify_between()
 				.gap(px(8.))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(plugin.display_name().to_owned(), Role::Body, color).named(PAGE, &format!("plugin-name-{i}")).cut()))
-				.children(badge.map(|(label, tint)| Words::new(label, Role::Ui, tint).named(PAGE, &format!("plugin-badge-{i}"))))
+				.child(div().flex_1().min_w_0().flex().child(Words::new(plugin.display_name().to_owned(), Role::Body, color).upright().named(PAGE, &format!("plugin-name-{i}")).cut()))
+				.children(badge.map(|(label, tint)| Words::new(label, Role::Ui, tint).upright().named(PAGE, &format!("plugin-badge-{i}"))))
 				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)));
 			if active {
 				row = row.fill(tokens.surface.highlight);
@@ -152,7 +152,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.px(px(12.))
 		.gap(px(8.))
 		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(if show_add { tokens.text.one } else { tokens.text.two }))
-		.child(Words::new("Add", Role::Body, if show_add { tokens.text.one } else { tokens.text.two }).named(PAGE, "add-tab-label"))
+		.child(Words::new("Add", Role::Body, if show_add { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, "add-tab-label"))
 		.on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add));
 	if show_add {
 		add_row = add_row.fill(tokens.surface.highlight);

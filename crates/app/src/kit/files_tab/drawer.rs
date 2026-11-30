@@ -3,8 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -17,6 +16,7 @@ use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -96,7 +96,7 @@ fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &P
 		keys::quiet(DRAWER_PAGE, "full-view", "Full view", cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});
 	let d_close = drawer.clone();
-	let close_btn = keys::icon(DRAWER_PAGE, "close", IconName::Close, "Close file tree", cx).on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
+	let close_btn = keys::icon(DRAWER_PAGE, "close", PixelGlyph::Close, "Close file tree", cx).on_click(move |_, _, cx| d_close.update(cx, FileTreeDrawerPage::close));
 	let tokens = &cx.look().tokens;
 	h_flex()
 		.w_full()
@@ -105,7 +105,7 @@ fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &P
 		.gap(px(8.))
 		.px(px(12.))
 		.py(px(10.))
-		.child(Icon::new(IconName::FolderOpen).size(px(15.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Tree).color(tokens.text.two))
 		.child(div().flex_1().min_w_0().child(Words::new("Files", Role::Section, tokens.text.one).named(DRAWER_PAGE, "title")))
 		.children(full_view_btn)
 		.child(close_btn)
@@ -143,7 +143,7 @@ fn drawer_space_picker(drawer: &Entity<FileTreeDrawerPage>, spaces: &[Space], sp
 fn drawer_filter_row(drawer: &Entity<FileTreeDrawerPage>, filter_input: &Entity<gpui_kit::component::input::InputState>, query: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let clear_btn = (!query.is_empty()).then(|| {
 		let d = drawer.clone();
-		keys::icon(DRAWER_PAGE, "clear-filter", IconName::Close, "Clear filter", cx).on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
+		keys::icon(DRAWER_PAGE, "clear-filter", PixelGlyph::Close, "Clear filter", cx).on_click(move |_, window, cx| d.update(cx, |drawer, cx| drawer.clear_filter(window, cx)))
 	});
 	h_flex()
 		.w_full()

@@ -85,7 +85,7 @@ pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, p
 		.corner(px(0.))
 		.border_b_2()
 		.border_color(if picked { spot } else { tokens.surface.page.opacity(0.) })
-		.child(Words::new(label, Role::Section, fg).named(page, thing))
+		.child(Words::new(label, Role::Section, fg).upright().named(page, thing))
 }
 
 /// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.

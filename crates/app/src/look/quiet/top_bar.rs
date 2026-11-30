@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, WindowControlArea, div, px};
 
@@ -23,6 +23,7 @@ use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -360,7 +361,7 @@ fn plus_tab(parts: &FrameParts, lit: bool, narrow: bool, window: &mut Window, cx
 		.corner(px(0.))
 		.selected(lit)
 		.tip(tip)
-		.child(Icon::new(IconName::Plus).size(px(15.)).text_color(fg));
+		.child(PixelIcon::new(PixelGlyph::Plus).color(fg));
 	if lit {
 		trigger = trigger.fill(page_bg);
 	}
@@ -403,7 +404,7 @@ fn plus_tab(parts: &FrameParts, lit: bool, narrow: bool, window: &mut Window, cx
 				on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(Place::NoSpace(SpacePage::Progress), cx))),
 			});
 		}
-		menu::menu("add-space-menu", trigger, Anchor::TopLeft, items, window, cx)
+		menu::hanging("add-space-menu", trigger, Anchor::TopLeft, items, window, cx)
 	};
 	let crumb = lit.then(|| active_crumb(parts, (fg, page_bg), narrow, window, cx)).flatten();
 	h_flex()
@@ -555,5 +556,5 @@ fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement
 			}
 		})
 		.collect();
-	menu::menu("app-menu", trigger, Anchor::TopRight, items, window, cx)
+	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
 }

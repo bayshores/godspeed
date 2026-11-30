@@ -52,6 +52,15 @@ pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	cx.set_global(Look { tokens, moves: quiet::moves() });
 }
 
+/// Updates the active second-ink spot color (`tokens.active_spot`) for the current page's space,
+/// falling back to `tokens.text.one` outside a space.
+pub(crate) fn set_active_spot(space_color: Option<usize>, cx: &mut App) {
+	let next = cx.look().tokens.spot(space_color);
+	if cx.look().tokens.active_spot != next {
+		cx.global_mut::<Look>().tokens.active_spot = next;
+	}
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
 	use gpui_kit::test::TestWindowExt as _;

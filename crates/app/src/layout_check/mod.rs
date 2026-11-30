@@ -176,14 +176,19 @@ fn try_again_on_home_asks_for_the_failed_reads_again() {
 	assert_eq!(waiting, (true, true), "Try again did not read the spaces and the deadlines again");
 }
 
-/// A read out for less than 150 ms leaves its part as bare page; one out for longer shows blocks.
+/// A read out for less than 150 ms leaves its part as bare dotted page; one out for longer shows blocks.
 #[test]
 fn placeholders_show_only_once_a_read_has_waited_150_ms() {
-	for (waited, shown) in [(Duration::from_millis(100), false), (Duration::from_millis(200), true)] {
+	let sample = |waited: Duration, name: &str| {
 		let (mut cx, window, _frame) = open(1500., |now| Snapshot::waiting(now - waited), Place::Home);
 		let (part, page) = cx.update_window(window, |_, window, cx| (window.find(reg("home:starters")).bounds(), cx.look().tokens.surface.page)).unwrap();
-		let picture = headless::picture(&mut cx, window, if shown { "placeholders-shown" } else { "placeholders-unseen" });
-		let marked = headless::differing(&picture, part, headless::pixel_of(page), 4);
-		assert_eq!(marked > 0, shown, "{marked} pixels of the starter's part differ from the page");
-	}
+		let picture = headless::picture(&mut cx, window, name);
+		headless::differing(&picture, part, headless::pixel_of(page), 4)
+	};
+	let unseen = sample(Duration::from_millis(100), "placeholders-unseen");
+	let shown = sample(Duration::from_millis(200), "placeholders-shown");
+	// At 100 ms only the faint 16×24 dot grid sits inside the empty starter region; at 200 ms the
+	// solid placeholder blocks fill a much larger area.
+	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
+	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
 }

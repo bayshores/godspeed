@@ -345,7 +345,8 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
 		sheet_lip: rgb_to_hsla(sheet_lip),
-		well: rgb_to_hsla(card),
+		well: rgb_to_hsla(bg),
+		page_well: rgb_to_hsla(card),
 		border: border_hsla,
 		edge: rgb_to_hsla(edge),
 		highlight: highlight_hsla,
@@ -387,14 +388,12 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		wrong_wash: rgb_to_hsla(shift_rgb(bg, 16.0)),
 	};
 	tokens.spaces = derive_spaces(&surfaces, true);
-	let plain_rest = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.15));
-	let plain_hover = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.26));
-	let plain_press = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.32));
+	let plain = KeyTones { rest: fg_hsla.opacity(0.15), hover: fg_hsla.opacity(0.26), pressed: fg_hsla.opacity(0.26) };
 	let tint_hsla = rgb_to_hsla(tint);
 	tokens.keys = Keys {
 		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(shift_rgb(bg, 30.0)) },
-		plain: KeyTones { rest: plain_rest, hover: plain_hover, pressed: plain_press },
-		on_raised: KeyTones { rest: rgb_to_hsla(card).blend(fg_hsla.opacity(0.15)), hover: rgb_to_hsla(card).blend(fg_hsla.opacity(0.26)), pressed: rgb_to_hsla(card).blend(fg_hsla.opacity(0.32)) },
+		plain,
+		on_raised: plain,
 		main: KeyTones { rest: tint_hsla, hover: tint_hsla.blend(hex(0xffffff).opacity(0.18)), pressed: fg_hsla },
 	};
 	sync_control_looks(tokens);
@@ -435,7 +434,8 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
 		sheet_lip: rgb_to_hsla(sheet_lip),
-		well: rgb_to_hsla(card),
+		well: rgb_to_hsla(bg),
+		page_well: rgb_to_hsla(card),
 		border: rgb_to_hsla(border),
 		edge: rgb_to_hsla(edge),
 		highlight: rgb_to_hsla(highlight),
@@ -478,18 +478,18 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		wrong_wash: rgb_to_hsla(rgb_of("#d8bfb8")),
 	};
 	tokens.spaces = derive_spaces(&surfaces, false);
-	let page_hsla = rgb_to_hsla(bg);
-	let card_hsla = rgb_to_hsla(card);
+	let plain = KeyTones { rest: fg_hsla.opacity(0.15), hover: fg_hsla.opacity(0.26), pressed: fg_hsla.opacity(0.26) };
 	tokens.keys = Keys {
 		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(sheet_lip) },
-		plain: KeyTones { rest: page_hsla.blend(fg_hsla.opacity(0.12)), hover: page_hsla.blend(fg_hsla.opacity(0.22)), pressed: page_hsla.blend(fg_hsla.opacity(0.28)) },
-		on_raised: KeyTones { rest: card_hsla.blend(fg_hsla.opacity(0.12)), hover: card_hsla.blend(fg_hsla.opacity(0.22)), pressed: card_hsla.blend(fg_hsla.opacity(0.28)) },
+		plain,
+		on_raised: plain,
 		main: KeyTones { rest: fg_hsla, hover: hex(0x000000), pressed: rgb_to_hsla(muted) },
 	};
 	sync_control_looks(tokens);
 }
 
 fn sync_control_looks(tokens: &mut Tokens) {
+	tokens.active_spot = tokens.text.one;
 	tokens.ring.color = tokens.text.two;
 	// Floating pop-ups that own all their text (menus, notices) always use bar-dark `.lh-popup`.
 	// Dialogs and pop-up cards host caller content drawn in `tokens.text.one`, so on Paper light
@@ -506,21 +506,18 @@ fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.notice.rim = container_rim;
 	tokens.field.fill = tokens.surface.well;
 	tokens.field.focused = tokens.surface.well;
-	tokens.field.border = tokens.surface.edge;
 	tokens.field.focus_border = tokens.ring.color;
 	tokens.field.error = tokens.status.wrong;
-	tokens.switch.off = tokens.surface.border;
-	tokens.switch.on = tokens.surface.tint;
+	tokens.switch.off = tokens.surface.edge;
+	tokens.switch.on = tokens.text.one;
 	tokens.switch.knob_off = tokens.text.two;
-	tokens.switch.knob_on = tokens.text.on_main;
+	tokens.switch.knob_on = tokens.surface.page;
 	if !tokens.is_light {
 		tokens.bar.highlight = tokens.surface.highlight;
 	}
 	tokens.choice.fill = tokens.surface.well;
-	tokens.choice.border = tokens.surface.edge;
-	tokens.choice.picked = tokens.surface.selected;
+	tokens.choice.picked = tokens.surface.tint;
 	tokens.select.fill = tokens.surface.well;
-	tokens.select.border = tokens.surface.edge;
 	tokens.select.open = tokens.surface.selected;
 	tokens.fold.fill = tokens.surface.hover;
 	tokens.pane_edge.rest = tokens.surface.border.opacity(0.);

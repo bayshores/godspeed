@@ -13,6 +13,7 @@ use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::field::field;
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::keys;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::update_banner::update_status_text;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -178,7 +179,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 			vec![open_btn.into_any_element()]
 		};
 		let p_unlink = page.clone();
-		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx);
+		let mut unlink = keys::quiet(PAGE, "vault-unlink", "Unlink", cx).small().disabled(busy);
 		if !busy {
 			unlink = unlink.on_click(move |_, _, cx| p_unlink.update(cx, SettingsPage::unlink_vault));
 		}
@@ -186,6 +187,12 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 			.waiting
 			.as_ref()
 			.map(|waiting| Words::new(waiting_line(waiting, status.obsidian), Role::Ui, tokens.status.soon).named(PAGE, "vault-waiting").wraps());
+		let title_row = h_flex()
+			.w_full()
+			.items_center()
+			.gap(px(6.))
+			.children(status.obsidian.then(|| PixelIcon::new(PixelGlyph::Crystal).color(tokens.text.one)))
+			.child(div().flex_1().min_w_0().child(Words::new(folder_title(folder, status.obsidian), Role::Body, tokens.text.one).named(PAGE, "vault-title").wraps()));
 		v_flex()
 			.w_full()
 			.gap(px(10.))
@@ -193,7 +200,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 				v_flex()
 					.w_full()
 					.gap(px(3.))
-					.child(Words::new(folder_title(folder, status.obsidian), Role::Body, tokens.text.one).named(PAGE, "vault-title").wraps())
+					.child(title_row)
 					.child(Words::new(folder_line(status, browser), Role::Ui, line_color).named(PAGE, "vault-line").wraps())
 					.children(waiting_el),
 			)

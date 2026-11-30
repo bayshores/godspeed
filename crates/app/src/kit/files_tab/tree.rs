@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
@@ -20,6 +20,7 @@ use crate::kit::field::field;
 use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -135,7 +136,7 @@ pub(crate) fn file_tree(spec: TreeViewSpec<'_>, cb: TreeCallbacks, window: &mut 
 fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: bool, cb: &TreeCallbacks, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (on_sel, on_new, on_all) = (cb.on_select.clone(), cb.on_start_new_folder.clone(), cb.on_toggle_all.clone());
-	let new_btn = keys::icon(page, "tree-new-folder", IconName::Plus, "New folder", cx).on_click(move |_, window, cx| on_new("".into(), window, cx));
+	let new_btn = keys::icon(page, "tree-new-folder", PixelGlyph::FolderPlus, "New folder", cx).on_click(move |_, window, cx| on_new("".into(), window, cx));
 	let fold_btn = has_dirs.then(|| {
 		let label = if any_expanded { "Fold" } else { "Open" };
 		keys::quiet(page, "tree-toggle-all", label, cx).h(tokens.size.bar_key).on_click(move |_, window, cx| on_all(window, cx))
@@ -240,8 +241,8 @@ fn inline_edit_row(
 		.gap(px(6.))
 		.items_center()
 		.child(div().flex_1().min_w_0().child(field(page, &format!("tree-{thing}-input"), input, None, window, cx)))
-		.child(keys::icon(page, &format!("tree-{thing}-ok"), IconName::Check, "Save", cx).on_click(move |_, window, cx| on_ok(window, cx)))
-		.child(keys::icon(page, &format!("tree-{thing}-cancel"), IconName::Close, "Cancel", cx).on_click(move |_, window, cx| on_cancel(window, cx)))
+		.child(keys::icon(page, &format!("tree-{thing}-ok"), PixelGlyph::Check, "Save", cx).on_click(move |_, window, cx| on_ok(window, cx)))
+		.child(keys::icon(page, &format!("tree-{thing}-cancel"), PixelGlyph::Close, "Cancel", cx).on_click(move |_, window, cx| on_cancel(window, cx)))
 		.into_any_element()
 }
 
@@ -253,19 +254,20 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 		let indent = px((row.depth as f32 * 14.0) + 4.0);
 		let lead_icon: AnyElement = match &row.node {
 			TreeNode::Dir(_) => {
-				let chevron = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+				let deg = if row.expanded { 90 } else { 0 };
+				let folder_glyph = if row.expanded { PixelGlyph::FolderOpen } else { PixelGlyph::Folder };
 				h_flex()
 					.flex_none()
 					.items_center()
 					.gap(px(4.))
-					.child(Icon::new(chevron).size(px(12.)).text_color(tokens.text.three))
-					.child(Icon::new(IconName::FolderOpen).size(px(14.)).text_color(tokens.text.two))
+					.child(PixelIcon::new(PixelGlyph::Chevron).rotate(deg).color(tokens.text.three))
+					.child(PixelIcon::new(folder_glyph).size(px(12.)).color(tokens.text.two))
 					.into_any_element()
 			}
 			TreeNode::File(f) => {
 				let color = if f.supported { tokens.text.two } else { tokens.text.three };
-				let icon = if file_type(&f.name) == "MD" { IconName::FileText } else { IconName::File };
-				Icon::new(icon).size(px(14.)).flex_none().text_color(color).into_any_element()
+				let glyph = if file_type(&f.name) == "MD" { PixelGlyph::Pages } else { PixelGlyph::File };
+				PixelIcon::new(glyph).size(px(12.)).color(color).into_any_element()
 			}
 		};
 		let text_color = match &row.node {
@@ -311,7 +313,7 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 
 fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &str, node: &TreeNode, window: &mut Window, cx: &mut App) -> AnyElement {
 	let TreeRowEnv { page, linked_root, busy, cb } = env;
-	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), IconName::Ellipsis, "More", cx).size(px(26.)).when(busy, |el| el.opacity(0.4));
+	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), PixelGlyph::More, "More", cx).size(px(26.)).when(busy, |el| el.opacity(0.4));
 	let full = match node {
 		TreeNode::File(f) => f.full_path.as_ref().map(|s| s.to_string()).unwrap_or_else(|| full_path_for(linked_root, &f.rel_path)),
 		TreeNode::Dir(d) => full_path_for(linked_root, &d.rel_path),
@@ -328,7 +330,7 @@ fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &str, node: &TreeNode, window: &m
 	}
 	{
 		let (mention, rel) = (cb.on_mention.clone(), node.rel_path().to_owned());
-		items.push(MenuItem { id: format!("t-mention-{safe_id}").into(), lead: MenuLead::Icon(IconName::MessageCircle), label: "Mention in chat".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
+		items.push(MenuItem { id: format!("t-mention-{safe_id}").into(), lead: MenuLead::Pixel(PixelGlyph::Mention), label: "Mention in chat".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
 	}
 	{
 		let (open, path) = (cb.on_open.clone(), full);

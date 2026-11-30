@@ -8,12 +8,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Dialog;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FocusHandle, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
+use super::pixel::{self, SHEET_STEP};
+use super::pixel_icon::PixelGlyph;
 use super::words::{Role, Words};
 use super::{keys, reg};
 use crate::look::ActiveLook as _;
@@ -116,16 +117,12 @@ pub(crate) fn ask_first(
 	let card_width = width(tokens.dialog.width, window, cx);
 	let cancel = Rc::new(cancel);
 	let on_cancel = cancel.clone();
-	let mut cancel_key = keys::quiet(ask.name, "cancel", CANCEL, cx);
-	if ask.busy {
-		cancel_key = cancel_key.opacity(0.5);
-	} else {
+	let mut cancel_key = keys::quiet(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
+	if !ask.busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
-	let mut action_key = if ask.danger { keys::danger(ask.name, "confirm", ask.action, cx) } else { keys::main(ask.name, "confirm", ask.action, cx) };
-	if ask.busy {
-		action_key = action_key.opacity(0.6);
-	} else {
+	let mut action_key = if ask.danger { keys::danger(ask.name, "confirm", ask.action, cx) } else { keys::main(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
+	if !ask.busy {
 		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
 	let error = ask.error.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(ask.name, "error").wraps());
@@ -157,14 +154,13 @@ fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window
 	let look = &tokens.dialog;
 	let room = window.viewport_size();
 	let on_key = close.clone();
-	let mut close_key = keys::icon(card.name, "close", IconName::Close, "Close", cx);
+	let mut close_key = keys::icon(card.name, "close", PixelGlyph::Close, "Close", cx).disabled(!closable);
 	if closable {
 		close_key = close_key.on_click(move |_, window, cx| on_key(window, cx));
-	} else {
-		close_key = close_key.opacity(0.4);
 	}
 	let label = card.title.clone();
 	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, tokens.text.one).named(card.name, "title"))).child(close_key);
+	let rim = (look.rim != look.fill).then_some(look.rim);
 	let body = v_flex()
 		.id(reg(&format!("dialog:{}", card.name)))
 		.relative()
@@ -173,11 +169,8 @@ fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window
 		.max_h(room.height - look.margin * 2.)
 		.p(look.padding)
 		.gap(px(16.))
-		.bg(look.fill)
-		.border_1()
-		.border_color(look.rim)
-		.rounded(look.radius)
 		.opacity(shown)
+		.child(pixel::stepped_popup_backdrop(look.fill, rim, [SHEET_STEP; 4]))
 		.child(title)
 		.child(card.body)
 		.test_support();

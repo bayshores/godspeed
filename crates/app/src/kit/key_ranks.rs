@@ -1,0 +1,123 @@
+//! Three-rank tactile key physics: `Main`/`Danger` checkerboard-shadow tiles, `Plain`/`OnRaised`
+//! stepped-corner plates with bottom lip, and `Quiet` spot-ink highlighter sweeps.
+
+use gpui_kit::base::Interpolate as _;
+use gpui_kit::prelude::*;
+use gpui_kit::{AbsoluteLength, AnyElement, App, DefiniteLength, ElementId, Hsla, Pixels, Window, checkerboard, div, px, relative};
+
+use super::keys::KeyKind;
+use super::pixel;
+use crate::look::ActiveLook as _;
+use crate::look::tokens::KeyTones;
+use crate::motion::{self, Travel};
+
+/// Visual state computed for one frame of a key.
+pub(super) struct KeyFrame {
+	pub(super) fill: Hsla,
+	pub(super) sink: f32,
+	pub(super) lift: f32,
+	pub(super) hover_t: f32,
+}
+
+/// Parameters needed to animate and paint one key's rank layers.
+pub(super) struct RankInput<'a> {
+	pub(super) id: &'a ElementId,
+	pub(super) kind: KeyKind,
+	pub(super) picked: bool,
+	pub(super) slid: bool,
+	pub(super) small: bool,
+	pub(super) fill_share: f32,
+	pub(super) custom_fill: Option<Hsla>,
+}
+
+pub(super) fn px_pad(edge: Option<DefiniteLength>) -> f32 {
+	match edge {
+		Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(val))) => f32::from(val),
+		_ => 0.,
+	}
+}
+
+/// Computes `(top_pad, bottom_pad)` shifting vertically centred content by `dy` around a `foot`
+/// offset without producing negative padding.
+pub(super) fn vertical_pads(given_top: f32, given_bottom: f32, dy: f32, foot: f32) -> (Pixels, Pixels) {
+	let diff = 2. * dy - foot;
+	if diff >= 0. { (px(given_top + diff), px(given_bottom)) } else { (px(given_top), px(given_bottom - diff)) }
+}
+
+fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
+	let tokens = &cx.look().tokens;
+	match kind {
+		KeyKind::Plain => tokens.keys.plain,
+		KeyKind::OnRaised => tokens.keys.on_raised,
+		KeyKind::Main => tokens.keys.main,
+		KeyKind::Danger => KeyTones {
+			rest: tokens.status.wrong,
+			hover: tokens.status.wrong.blend(tokens.text.max.opacity(0.20)),
+			pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
+		},
+		KeyKind::Quiet => KeyTones { rest: tokens.surface.page.opacity(0.), hover: tokens.surface.page.opacity(0.), pressed: tokens.surface.page.opacity(0.) },
+		KeyKind::Flat => tokens.keys.flat,
+		KeyKind::Bar => KeyTones { rest: tokens.bar.hover.opacity(0.), hover: tokens.bar.hover, pressed: tokens.bar.border },
+	}
+}
+
+pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool, window: &mut Window, cx: &mut App) -> KeyFrame {
+	let look = cx.look();
+	let (hover, press) = (look.moves.hover, look.moves.press);
+	let tones = kind_tones(input.kind, cx);
+	let picked = if input.kind == KeyKind::Bar { look.tokens.bar.hover } else { look.tokens.surface.selected };
+	let press_tint = look.tokens.surface.frame.opacity(0.12);
+	let share = input.fill_share;
+	let custom_fill = input.custom_fill;
+	window.with_element_namespace(input.id.clone(), |window| {
+		let sink = motion::pressed(pressed_down, &press, window, cx).clamp(0., 1.);
+		let lift_target = if over && !pressed_down { 1. } else { 0. };
+		let mv = if over { hover.enter } else { hover.leave };
+		let lift = motion::to("lift", lift_target, mv, Travel::Place, window, cx).clamp(0., 1.);
+		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
+		let fill = if let Some(solid) = custom_fill {
+			solid.interpolate(&solid.blend(press_tint), sink).opacity(share)
+		} else {
+			let target = match (input.picked, over) {
+				(true, _) if input.slid => tones.rest,
+				(true, _) => picked,
+				(false, true) => tones.hover,
+				(false, false) => tones.rest,
+			};
+			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
+			let mixed = if matches!(input.kind, KeyKind::Main | KeyKind::Danger | KeyKind::Plain | KeyKind::OnRaised) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
+			mixed.opacity(share)
+		};
+		KeyFrame { fill, sink, lift, hover_t }
+	})
+}
+
+pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) -> Vec<AnyElement> {
+	let tokens = &cx.look().tokens;
+	let share = input.fill_share;
+	match input.kind {
+		KeyKind::Main | KeyKind::Danger => {
+			let drop = if input.small { 3. } else { 4. };
+			let edge = if input.kind == KeyKind::Danger { tokens.status.wrong } else { tokens.active_spot };
+			let d = drop * frame.sink - 2. * frame.lift;
+			let shadow = div().absolute().top(px(drop)).left(px(drop)).right_0().bottom_0().bg(checkerboard(edge.opacity(share), 1.));
+			let face = div().absolute().left(px(d)).top(px(d)).right(px(drop - d)).bottom(px(drop - d)).bg(frame.fill).border_2().border_color(edge.opacity(share));
+			vec![shadow.into_any_element(), face.into_any_element()]
+		}
+		KeyKind::Plain | KeyKind::OnRaised => {
+			let base_lip = if input.small { 2. } else { 3. };
+			let top_y = (base_lip - 1.) * frame.sink - frame.lift;
+			let lip_h = (base_lip + frame.lift - (base_lip - 1.) * frame.sink).max(1.);
+			let lip_color = tokens.text.one.opacity(0.14 * share);
+			let plate = div().absolute().top(px(top_y)).left_0().right_0().bottom_0().child(pixel::stepped_key_backdrop(frame.fill, lip_color, lip_h));
+			vec![plate.into_any_element()]
+		}
+		KeyKind::Quiet => {
+			let sweep = (frame.hover_t > 0.005).then(|| {
+				div().absolute().top_0().bottom_0().left_0().w(relative(frame.hover_t)).bg(tokens.active_spot.opacity(0.30 * share)).into_any_element()
+			});
+			sweep.into_iter().collect()
+		}
+		KeyKind::Flat | KeyKind::Bar => Vec::new(),
+	}
+}

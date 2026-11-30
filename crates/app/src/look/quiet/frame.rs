@@ -15,6 +15,7 @@ use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pixel;
 use crate::kit::settings::{tab_key, tab_row};
 use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -92,15 +93,18 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		}
 	};
 	let slip = parts.follow_slip.as_ref().map(|slip| follow_slip::follow_slip(&parts.frame, slip, window, cx));
+	let show_dots = !matches!(parts.place, Place::SavedLesson(_));
 	let tokens = &cx.look().tokens;
 	let main_canvas = v_flex()
 		.id(reg_fills("panel", "fills the window height under the top bar"))
+		.relative()
 		.flex_1()
 		.min_w_0()
 		.h_full()
 		.bg(tokens.surface.page)
 		.overflow_hidden()
-		.child(div().flex_1().min_h_0().w_full().child(area))
+		.children(show_dots.then(|| pixel::dot_grid_backdrop(tokens.text.one)))
+		.child(div().relative().flex_1().min_h_0().w_full().child(area))
 		.children(slip)
 		.test_support();
 

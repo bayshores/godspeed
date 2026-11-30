@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::{FontWeight, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
-use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, SpringSpec, SwapMoves};
+use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, SwapMoves};
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
 
 pub(crate) fn tokens() -> Tokens {
@@ -21,7 +21,7 @@ pub(crate) fn tokens() -> Tokens {
 	let wrong = hex(0xca7166);
 	let soon = hex(0xc9a938);
 	let bar = bar_tones(bar_fill, bar_ink, border, highlight, (right, wrong, soon));
-	let (dialog, menu, card, notice, field, switch, choice, select, fold, pane_edge, drop) = control_looks(bar, sheet, accent, border, edge, wrong);
+	let (dialog, menu, card, notice, field, switch, choice, select, fold, pane_edge, drop) = control_looks(bar, accent, border, edge, wrong);
 
 	Tokens {
 		is_light: false,
@@ -32,7 +32,8 @@ pub(crate) fn tokens() -> Tokens {
 			page: hex(0x0c0c0c),
 			sheet,
 			sheet_lip: hex(0x3a3a3a),
-			well: sheet,
+			well: hex(0x0c0c0c),
+			page_well: sheet,
 			border,
 			edge,
 			highlight,
@@ -77,6 +78,7 @@ pub(crate) fn tokens() -> Tokens {
 			(0x8e9467, 0xbcc584),
 			(0xa9836a, 0xe7b18d),
 		]),
+		active_spot: hex(0xc7c4bd),
 		fonts: Fonts { ui: "Literata", display: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
 		type_: type_scale(),
 		space: spacing(),
@@ -84,9 +86,9 @@ pub(crate) fn tokens() -> Tokens {
 		radius: Radii { key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x171716), hover: hex(0x171716), pressed: hex(0x262624) },
-			plain: KeyTones { rest: hex(0x1e1e1d), hover: hex(0x2c2c2a), pressed: hex(0x363633) },
-			on_raised: KeyTones { rest: hex(0x252524), hover: hex(0x31312f), pressed: hex(0x3b3b39) },
-			main: KeyTones { rest: hex(0xc7c4bd), hover: hex(0xdad7d0), pressed: hex(0xb0ada6) },
+			plain: KeyTones { rest: hex(0xc7c4bd).opacity(0.15), hover: hex(0xc7c4bd).opacity(0.26), pressed: hex(0xc7c4bd).opacity(0.26) },
+			on_raised: KeyTones { rest: hex(0xc7c4bd).opacity(0.15), hover: hex(0xc7c4bd).opacity(0.26), pressed: hex(0xc7c4bd).opacity(0.26) },
+			main: KeyTones { rest: hex(0xd4d1ca), hover: hex(0xd4d1ca).blend(hex(0xffffff).opacity(0.18)), pressed: hex(0xc7c4bd) },
 		},
 		ring: Ring { color: hex(0x9e9b94), width: px(2.), outside: px(2.) },
 		dialog,
@@ -130,7 +132,7 @@ fn sizes() -> Sizes {
 		block: px(28.),
 		mark_key: px(16.),
 		chip: px(24.),
-		meter: px(6.),
+		meter: px(14.),
 	}
 }
 
@@ -160,30 +162,29 @@ type ControlLooks = (DialogLook, MenuLook, CardLook, NoticeLook, FieldLook, Swit
 
 fn control_looks(
 	bar: BarTones,
-	sheet: gpui_kit::Hsla,
 	accent: gpui_kit::Hsla,
 	border: gpui_kit::Hsla,
 	edge: gpui_kit::Hsla,
 	wrong: gpui_kit::Hsla,
 ) -> ControlLooks {
 	(
-		DialogLook { fill: bar.fill, rim: bar.rim, radius: px(2.), width: px(560.), padding: px(24.), margin: px(16.) },
-		MenuLook { fill: bar.fill, rim: bar.rim, radius: px(2.), padding: px(6.), row: px(34.), row_hover: bar.hover, width: px(250.) },
+		DialogLook { fill: bar.fill, rim: bar.rim, width: px(560.), padding: px(24.), margin: px(16.) },
+		MenuLook { fill: bar.fill, rim: bar.rim, padding: px(6.), row: px(34.), row_hover: bar.hover, width: px(250.) },
 		CardLook { fill: bar.fill, rim: bar.rim, radius: px(2.), padding: px(16.), width: px(320.) },
 		NoticeLook { height: px(40.), fill: bar.fill, rim: bar.rim, radius: px(2.), square: px(8.) },
-		FieldLook { height: px(40.), fill: sheet, focused: sheet, border: edge, focus_border: hex(0x9e9b94), radius: px(2.), side: px(12.), error: wrong, error_gap: px(6.) },
+		FieldLook { height: px(40.), fill: hex(0x0c0c0c), focused: hex(0x0c0c0c), focus_border: hex(0x9e9b94), radius: px(2.), side: px(12.), error: wrong, error_gap: px(6.) },
 		SwitchLook {
-			width: px(34.),
-			height: px(20.),
-			off: border,
+			width: px(40.),
+			height: px(22.),
+			off: edge,
 			on: hex(0xc7c4bd),
-			knob: px(14.),
+			knob: px(16.),
 			knob_off: hex(0x9e9b94),
 			knob_on: hex(0x0c0c0c),
-			slide: Move::ms(110, Curve::Bezier(0.2, 0., 0., 1.)),
+			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),
 		},
-		ChoiceLook { height: px(36.), fill: sheet, border: edge, picked: accent, radius: px(2.), gap: px(2.) },
-		SelectLook { height: px(40.), fill: sheet, border: edge, open: accent, radius: px(2.) },
+		ChoiceLook { height: px(38.), fill: hex(0x0c0c0c), picked: hex(0xd4d1ca), gap: px(0.) },
+		SelectLook { height: px(40.), fill: hex(0x0c0c0c), open: accent, radius: px(2.) },
 		FoldLook { head: px(34.), fill: accent, radius: px(2.) },
 		PaneEdgeLook { grab: px(6.), rest: clear(0x3b3b3b), hover: border },
 		DropLook { fill: accent, words: hex(0x9e9b94) },
@@ -193,29 +194,28 @@ fn control_looks(
 pub(crate) fn moves() -> Moves {
 	let out = Curve::Bezier(0.2, 0., 0., 1.);
 	let leave = Curve::Bezier(0.4, 0., 1., 1.);
-	let across = Curve::Bezier(0.65, 0., 0.35, 1.);
 	Moves {
-		hover: Hover { enter: Move::ms(110, out), leave: Move::ms(110, leave) },
-		press: Press { down: Move::ms(60, out), back: SpringSpec { stiffness: 700., damping: 38., mass: 1. } },
-		page: SwapMoves { leave: Move::ms(80, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
+		hover: Hover { enter: Move::ms(110, out), leave: Move::ms(110, out) },
+		press: Press { down: Move::ms(110, out), back: Move::ms(110, out) },
+		page: SwapMoves { leave: Move::ms(110, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(160, out) },
-		fill: Move::ms(160, across),
+		fill: Move::ms(220, out),
 		activity: ActivityMoves {
-			width: Move::ms(220, across),
+			width: Move::ms(220, out),
 			contents: Move::ms(160, out),
 			after: Duration::from_millis(60),
 			from: 0.,
 			out: Move::ms(110, leave),
 			into: Move::ms(160, out),
 		},
-		meter: MeterMoves { first: Move::ms(480, out), apart: Duration::from_millis(20), glide: Move::ms(240, across) },
-		done: DoneMoves { check: Move::ms(160, out), strike: Move::ms(200, across) },
-		glide: Move::ms(200, across),
+		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
+		done: DoneMoves { check: Move::ms(160, out), strike: Move::ms(220, out) },
+		glide: Move::ms(220, out),
 		focus: Move::ms(110, out),
 		nudge: Duration::from_millis(400),
 		arrive: Move::ms(160, out),
-		turn: Move::ms(160, across),
+		turn: Move::ms(160, out),
 		lesson: LessonMoves {
 			wait: Move::ms(160, out),
 			rise: px(8.),

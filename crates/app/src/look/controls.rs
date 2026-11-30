@@ -7,11 +7,10 @@ use gpui_kit::{Hsla, Pixels};
 
 use super::moves::Move;
 
-/// A menu (`.lh-popup`): bar-dark surface, 1 px rim, 2 px corners.
+/// A menu (`.lh-popup`): bar-dark surface with pixel-stepped corners and optional 2 px rim.
 pub(crate) struct MenuLook {
 	pub(crate) fill: Hsla,
 	pub(crate) rim: Hsla,
-	pub(crate) radius: Pixels,
 	/// Between its edge and its rows.
 	pub(crate) padding: Pixels,
 	pub(crate) row: Pixels,
@@ -38,13 +37,12 @@ pub(crate) struct NoticeLook {
 	pub(crate) square: Pixels,
 }
 
-/// A one-line field (`.lh-well`): 40 px tall, 2 px corners, 1 px `--lh-edge` border, 2 px `--ring`
-/// border when focused.
+/// A one-line field (`.lh-well`): 40 px tall, borderless notched well at rest, 2 px inset
+/// `--ring` frame when focused.
 pub(crate) struct FieldLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
 	pub(crate) focused: Hsla,
-	pub(crate) border: Hsla,
 	pub(crate) focus_border: Hsla,
 	pub(crate) radius: Pixels,
 	/// Its empty sides around what is typed.
@@ -70,9 +68,7 @@ pub(crate) struct SwitchLook {
 pub(crate) struct ChoiceLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
-	pub(crate) border: Hsla,
 	pub(crate) picked: Hsla,
-	pub(crate) radius: Pixels,
 	/// Between its parts.
 	pub(crate) gap: Pixels,
 }
@@ -81,7 +77,6 @@ pub(crate) struct ChoiceLook {
 pub(crate) struct SelectLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
-	pub(crate) border: Hsla,
 	/// While its list is open.
 	pub(crate) open: Hsla,
 	pub(crate) radius: Pixels,

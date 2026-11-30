@@ -16,6 +16,8 @@ pub(crate) struct Tokens {
 	/// The eight space colors (and their readable second-ink spot colors), in stored order
 	/// (Blue, Plum, Green, Red, Yellow, Teal, Olive, Clay).
 	pub(crate) spaces: [SpaceColors; 8],
+	/// The active page's second ink (`--lh-spot`): the current space's spot ink, or `text.one` outside a space.
+	pub(crate) active_spot: Hsla,
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
 	pub(crate) space: Spacing,
@@ -43,13 +45,44 @@ impl Tokens {
 		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)
 	}
 
-	/// Sheet bottom lip color: space color on dark pages when inside a space, plain lip on Paper.
+	/// Sheet bottom lip color: 70% space color blended in Oklab with 30% page background on dark
+	/// themes, or the plain sheet lip on Paper and outside a space.
 	pub(crate) fn sheet_lip_for(&self, space_color: Option<usize>) -> Hsla {
 		match space_color {
-			Some(i) if !self.is_light => self.spaces[i % self.spaces.len()].fill,
+			Some(i) if !self.is_light => mix_oklab(self.spaces[i % self.spaces.len()].fill, self.surface.page, 0.70),
 			_ => self.surface.sheet_lip,
 		}
 	}
+}
+
+/// Mixes `a` and `b` in Oklab space (`share_a` in `0.0..=1.0`, matching CSS `color-mix(in oklab, ...)`).
+pub(crate) fn mix_oklab(a: Hsla, b: Hsla, share_a: f32) -> Hsla {
+	let to_lin = |c: f64| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+	let to_gam = |c: f64| if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.max(0.0).powf(1.0 / 2.4) - 0.055 };
+	let to_lab = |c: Hsla| {
+		let rg = c.to_rgb();
+		let (r, g, b) = (to_lin(f64::from(rg.r)), to_lin(f64::from(rg.g)), to_lin(f64::from(rg.b)));
+		let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+		let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+		let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+		(
+			0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+			1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+			0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+		)
+	};
+	let (la, aa, ba) = to_lab(a);
+	let (lb, ab, bb) = to_lab(b);
+	let t = f64::from(share_a.clamp(0., 1.));
+	let (l, ca, cb) = (la * t + lb * (1. - t), aa * t + ab * (1. - t), ba * t + bb * (1. - t));
+	let l_ = (l + 0.3963377774 * ca + 0.2158037573 * cb).powi(3);
+	let m_ = (l - 0.1055613458 * ca - 0.0638541728 * cb).powi(3);
+	let s_ = (l - 0.0894841775 * ca - 1.291485548 * cb).powi(3);
+	let ch = |v: f64| (to_gam(v).clamp(0.0, 1.0) * 255.0).round() as u32;
+	let r = ch(4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_);
+	let g = ch(-1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_);
+	let b = ch(-0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_);
+	rgb((r << 16) | (g << 8) | b).into()
 }
 
 /// Colors for surfaces made of the dark top bar (`.lh-app-bar`, `.lh-strip`, `.lh-popup`,
@@ -78,11 +111,10 @@ pub(crate) struct Ring {
 	pub(crate) outside: Pixels,
 }
 
-/// A dialog's card (`.lh-popup`), centred over the dimmed page.
+/// A dialog's card (`.lh-popup`), over the dimmed page with pixel-stepped corners.
 pub(crate) struct DialogLook {
 	pub(crate) fill: Hsla,
 	pub(crate) rim: Hsla,
-	pub(crate) radius: Pixels,
 	/// Its width, where the window leaves room for it (`560` normal, `780` wide).
 	pub(crate) width: Pixels,
 	/// Its empty sides, and the least room kept between it and the window's edges.
@@ -103,8 +135,10 @@ pub(crate) struct Surfaces {
 	pub(crate) sheet: Hsla,
 	/// The bottom lip under a sheet (`--lh-sheet-lip`).
 	pub(crate) sheet_lip: Hsla,
-	/// A field's fill on the page (`--lh-well`, same as `sheet`; on a sheet use `page`).
+	/// A field or segmented well nested inside a sheet (`page`, stepping down from `sheet`).
 	pub(crate) well: Hsla,
+	/// A field or segmented well directly on the bare page (`sheet`, stepping up from `page`).
+	pub(crate) page_well: Hsla,
 	/// Standard border (`--border`).
 	pub(crate) border: Hsla,
 	/// Field borders and empty bars (`--lh-edge`, 3:1 contrast).

@@ -18,6 +18,7 @@ use crate::kit::field::field;
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
@@ -124,7 +125,7 @@ pub(super) struct LessonMenuSpec<'a> {
 /// Shared lesson More menu for Progress rows, Continue card, and Detail sheet: Rename, Export as
 /// Markdown, Move to another space, and Delete.
 pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let trigger = keys::icon(PAGE, spec.thing, IconName::Ellipsis, "More", cx).size(spec.icon_size);
+	let trigger = keys::icon(PAGE, spec.thing, PixelGlyph::More, "More", cx).size(spec.icon_size);
 	let (p_ren, id_ren, title_ren) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
 	let (p_exp, id_exp) = (model.page.clone(), spec.chat_id.clone());
 	let (p_mov, id_mov, title_mov) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
@@ -304,7 +305,7 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		Words::new(detail.title.clone(), Role::Title, cx.look().tokens.text.one).named(PAGE, "detail-title").clamped(3).into_any_element()
 	};
 	let tokens = &cx.look().tokens;
-	let close_key = (!narrow).then(|| keys::icon(PAGE, "detail-close", IconName::Close, "Close", cx).on_click(close(&model.page)));
+	let close_key = (!narrow).then(|| keys::icon(PAGE, "detail-close", PixelGlyph::Close, "Close", cx).on_click(close(&model.page)));
 	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(title_inner)).children(close_key);
 	let rename_err = rename_failed.then(|| Words::new("Couldn't rename. Try again.", Role::Ui, tokens.status.wrong).named(PAGE, "detail-rename-err"));
 	let questions = detail.questions.iter().enumerate().map(|(at, (outcome, question))| question_row(at, *outcome, question, cx));

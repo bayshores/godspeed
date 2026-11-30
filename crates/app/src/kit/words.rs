@@ -1,10 +1,18 @@
-//! `Words`: the one way a line of text is drawn, in the look's face, size and line height.
+//! `Words`: the one way a line of text is drawn, in the look's face, size, OpenType numerals,
+//! quiet italic voice, and line height.
+
+use std::sync::{Arc, LazyLock};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontStyle, Hsla, Pixels, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
+use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
+
+/// Old-style proportional figures for running prose and interface text.
+static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
+/// Lining tabular figures for counts, dates, timers and code so digits align in columns.
+static TABULAR_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("tnum".into(), 1)])));
 
 /// Which of the look's type roles a line takes.
 #[derive(Clone, Copy)]
@@ -57,10 +65,30 @@ impl Role {
 		match self {
 			Role::Mark { .. } | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
-			Role::Note | Role::Reading => tokens.fonts.reading.clone(),
+			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Small | Role::Ui | Role::Body | Role::Key | Role::Section | Role::Question | Role::Talk => SharedString::from(tokens.fonts.ui),
+			Role::Small | Role::Ui | Role::Body | Role::Key | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
+	}
+
+	/// OpenType numeral features for this role: tabular lining figures for counts and code,
+	/// old-style proportional figures for prose and interface words.
+	pub(crate) fn features(self) -> FontFeatures {
+		match self {
+			Role::Count | Role::Code => TABULAR_NUMERALS.clone(),
+			_ => PROSE_NUMERALS.clone(),
+		}
+	}
+
+	/// Whether a non-interactive line in this role colored `color` takes book quiet italic by default.
+	pub(crate) fn is_quiet_italic(self, color: Hsla, tokens: &Tokens) -> bool {
+		if matches!(self, Role::Note) {
+			return true;
+		}
+		if matches!(self, Role::Ui | Role::Body | Role::Small | Role::Section) {
+			return color == tokens.text.two || color == tokens.text.three;
+		}
+		false
 	}
 }
 
@@ -75,6 +103,9 @@ pub(crate) struct Words {
 	struck: bool,
 	/// In the role's face at medium weight.
 	medium: bool,
+	/// Explicit slant override: `Some(true)` forces italic, `Some(false)` forces upright, `None`
+	/// applies the book quiet-italic rule.
+	slant: Option<bool>,
 }
 
 /// How a line meets the end of its room.
@@ -93,7 +124,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -130,6 +161,22 @@ impl Words {
 		self.medium = true;
 		self
 	}
+
+	/// Forces italic slant regardless of role and color.
+	pub(crate) fn italic(mut self) -> Words {
+		self.slant = Some(true);
+		self
+	}
+
+	/// Keeps the line upright even when colored in a quiet ink (for interactive tabs, keys and links).
+	pub(crate) fn upright(mut self) -> Words {
+		self.slant = Some(false);
+		self
+	}
+
+	fn should_italicize(&self, tokens: &Tokens) -> bool {
+		self.slant.unwrap_or_else(|| self.role.is_quiet_italic(self.color, tokens))
+	}
 }
 
 /// A name striking through, left to right: `rest` is drawn struck once `strike` is 1, and while
@@ -148,7 +195,13 @@ pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
 pub(crate) fn in_role(role: Role, color: Hsla, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
-	div().font_family(role.face(tokens)).text_size(type_role.size).line_height(type_role.line).font_weight(type_role.weight).text_color(color)
+	div()
+		.font_family(role.face(tokens))
+		.font_features(role.features())
+		.text_size(type_role.size)
+		.line_height(type_role.line)
+		.font_weight(type_role.weight)
+		.text_color(color)
 }
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
@@ -156,7 +209,7 @@ pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pix
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
 	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
-	let face = Font { weight: type_role.weight, style, ..font(role.face(tokens)) };
+	let face = Font { weight: type_role.weight, style, features: role.features(), ..font(role.face(tokens)) };
 	let run = TextRun { len: text.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
 	window.text_system().layout_line(text, type_role.size, &[run], None).width
 }
@@ -166,7 +219,14 @@ impl RenderOnce for Words {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
-		let line = div().font_family(self.role.face(tokens)).text_size(role.size).line_height(role.line).font_weight(weight).text_color(self.color);
+		let italic = self.should_italicize(tokens);
+		let line = div()
+			.font_family(self.role.face(tokens))
+			.font_features(self.role.features())
+			.text_size(role.size)
+			.line_height(role.line)
+			.font_weight(weight)
+			.text_color(self.color);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),
@@ -174,12 +234,47 @@ impl RenderOnce for Words {
 			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
 		};
 		let line = if self.struck { line.line_through() } else { line };
-		let line = if matches!(self.role, Role::Note) { line.italic() } else { line };
+		let line = if italic { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
 		let element: AnyElement = match self.name {
 			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(self.text).test_support().into_any_element(),
 			None => line.child(self.text).into_any_element(),
 		};
 		element
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::look::derive_theme::{AppearanceSpec, derive_quiet_tokens};
+	use crate::look::quiet;
+
+	#[test]
+	fn quiet_prose_and_labels_italicize_while_keys_counts_code_and_upright_stay_normal() {
+		let tokens = quiet::tokens();
+		assert!(Words::new("Hint", Role::Ui, tokens.text.two).should_italicize(&tokens));
+		assert!(Words::new("Caption", Role::Body, tokens.text.three).should_italicize(&tokens));
+		assert!(Words::new("Tag", Role::Small, tokens.text.two).should_italicize(&tokens));
+		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize(&tokens));
+		assert!(!Words::new("Primary", Role::Body, tokens.text.one).should_italicize(&tokens));
+		assert!(!Words::new("Tab", Role::Section, tokens.text.two).upright().should_italicize(&tokens));
+		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(&tokens));
+		assert!(!Words::new("Press", Role::Key, tokens.text.two).should_italicize(&tokens));
+		assert!(!Words::new("12:30", Role::Count, tokens.text.two).should_italicize(&tokens));
+		assert!(!Words::new("x + 1", Role::Code, tokens.text.two).should_italicize(&tokens));
+	}
+
+	#[test]
+	fn reading_font_applies_to_question_and_talk_and_numerals_match_role() {
+		let spec = AppearanceSpec { font_family: Some("Georgia".into()), ..AppearanceSpec::default() };
+		let tokens = derive_quiet_tokens(&spec);
+		assert_eq!(Role::Question.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Talk.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Reading.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Ui.face(&tokens).as_ref(), "Literata");
+		assert_eq!(Role::Body.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
+		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
+		assert_eq!(Role::Code.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
 	}
 }

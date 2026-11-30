@@ -3,14 +3,15 @@
 //! mark (clicking toggles the docked Activity panel), plus the bottom Peek pop-up trigger
 //! (`kit::teacher_popover`) whenever live updates wait.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Hsla, TestSupportExt as _, Window, div, px};
 
 use crate::frame::{Frame, act};
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::teacher_popover::teacher_popover;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
@@ -36,7 +37,7 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	};
 	let open = parts.activity.is_open();
 	let sq_color = doing_square(&parts.doing, cx);
-	let arrow = if open { IconName::ChevronRight } else { IconName::ChevronLeft };
+	let arrow_deg = if open { 0 } else { 180 };
 
 	let status_tip = match &parts.doing {
 		Doing::Idle => format!("{} — Activity", parts.teacher),
@@ -62,7 +63,7 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		.selected(open)
 		.tip(status_tip)
 		.child(div().size(px(8.)).flex_none().bg(sq_color))
-		.child(Icon::new(arrow).size(px(13.)).text_color(bar.ink))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink))
 		.children(flag.map(|(glyph, bg, fg)| {
 			div()
 				.w(px(20.))
@@ -78,6 +79,7 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 
 	v_flex()
 		.id(reg_fills("strip", "pins the teacher toggle at top and peek trigger at foot"))
+		.relative()
 		.w(strip_w)
 		.h_full()
 		.flex_none()
@@ -85,8 +87,7 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		.py(px(4.))
 		.items_center()
 		.bg(bar.fill)
-		.border_l_1()
-		.border_color(bar.border)
+		.child(div().absolute().top_0().left(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopRight, bar.fill)))
 		.child(toggle)
 		.child(div().flex_1())
 		.children(peek)

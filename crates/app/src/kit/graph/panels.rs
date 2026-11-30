@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 use super::{PAGE, moon_element, topic_mark};
 use crate::derive::graph::{answer_line, fact_links, same_words, share_links, sure_miss_note, topic_count_line, topic_neighbors};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -60,7 +61,7 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 	let leads_chips = topic_link_group("Leads to", "leads", &leads, leads_shown, model, cx);
 
 	let close_page = model.page.clone();
-	let close_key = keys::icon(PAGE, "topic-close", IconName::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let close_key = keys::icon(PAGE, "topic-close", PixelGlyph::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
 		let note_page = model.page.clone();
 		let obsidian = data.vault_obsidian;
@@ -69,7 +70,7 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 			.h(tokens.size.bar_key)
 			.px(px(10.))
 			.gap(px(6.))
-			.child(Icon::new(IconName::FileText).size(px(13.)).text_color(tokens.text.two))
+			.child(PixelIcon::new(PixelGlyph::Pages).size(px(13.)).color(tokens.text.two))
 			.child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "topic-note-label"))
 			.on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
 	});
@@ -178,7 +179,7 @@ pub(crate) fn fact_pane(
 	let study_key = keys::main(PAGE, "study-fact", "Study", cx).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)));
 
 	let close_page = model.page.clone();
-	let close_key = keys::icon(PAGE, "close-fact", IconName::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let close_key = keys::icon(PAGE, "close-fact", PixelGlyph::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 
 	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).child(study_key));
 
@@ -335,7 +336,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 		.h(tokens.size.bar_key)
 		.px(px(10.))
 		.gap(px(6.))
-		.child(Icon::new(IconName::Pencil).size(px(13.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Pencil).size(px(14.)).color(tokens.text.two))
 		.child(Words::new(lesson_title.clone(), Role::Ui, tokens.text.one).named(PAGE, "source-fact-name").cut())
 		.on_click(move |_, _, cx| click(cx));
 	Some(key.into_any_element())

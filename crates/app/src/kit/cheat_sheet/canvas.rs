@@ -3,9 +3,8 @@
 //! highlight overlay, zoom toolbar (`−`, `100%`, `+`, `Fit`, `Point at the sheet`, paper size),
 //! and the empty-sheet / `OlderSheet` studio canvas.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Selectable as _};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
 	AnyElement, App, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestSupportExt as _, div, img, px, relative, rgb,
@@ -15,6 +14,7 @@ use super::PAGE;
 use crate::derive::cheat_sheet::{SheetPageSize, empty_chat_line, page_caption, paper_label, version_label};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::inked_image;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -295,7 +295,7 @@ fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &Ap
 		.h(tokens.size.bar_key)
 		.px(px(8.))
 		.tip("Zoom out")
-		.child(Icon::new(IconName::Minus).size(px(14.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.two))
 		.on_click(move |_, _, cx| out_page.update(cx, |p, cx| p.zoom_by(-1, cx)));
 
 	let reset_page = model.page.clone();
@@ -311,7 +311,7 @@ fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &Ap
 		.h(tokens.size.bar_key)
 		.px(px(8.))
 		.tip("Zoom in")
-		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
 		.on_click(move |_, _, cx| in_page.update(cx, |p, cx| p.zoom_by(1, cx)));
 
 	let fit_page = model.page.clone();

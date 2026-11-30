@@ -41,7 +41,7 @@ pub(super) fn study_box(model: &HomeModel, width: Pixels, narrow: bool, window: 
 	let nudging = model.nudged.is_some_and(|nudged| nudged.at(Move { length: nudge, curve: Curve::Linear }, std::time::Duration::ZERO, Travel::Tone, window, cx) < 1.);
 	let (rest_border, focus_border, rest_fill, nudge_fill) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.border, tokens.field.focus_border, tokens.surface.well, tokens.surface.raised_hover)
+		(tokens.surface.border, tokens.field.focus_border, tokens.surface.page_well, tokens.surface.raised_hover)
 	};
 	let border = motion::to("home:box-border", if focused || nudging { focus_border } else { rest_border }, focus, Travel::Tone, window, cx);
 	let fill = motion::to("home:box-fill", if nudging { nudge_fill } else { rest_fill }, focus, Travel::Tone, window, cx);

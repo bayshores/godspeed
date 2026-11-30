@@ -18,6 +18,7 @@ use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY};
 use super::error_line::error_line;
 use super::field::field;
 use super::keys::{self, Key, KeyKind};
+use super::pixel_icon::PixelGlyph;
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
 use crate::derive::home::month_day;
@@ -281,7 +282,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			});
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
-			let mut rm = keys::icon(PAGE, &format!("rule-rm-{at}"), IconName::Close, "Remove rule", cx).size(px(22.));
+			let mut rm = keys::icon(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(22.));
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}

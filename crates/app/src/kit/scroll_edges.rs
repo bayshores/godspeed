@@ -1,22 +1,23 @@
-//! A scrolling region whose content goes on out of sight fades out at that edge, into the surface
-//! behind it, so a line cut by the edge reads as more to scroll to rather than as a mistake.
+//! A scrolling region whose clipped edges dissolve in a crisp 2 px ordered 4×4 Bayer dither into
+//! the surface behind it, paired with a thin 8 px square vertical scrollbar when scrollable.
 
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{Div, Hsla, ScrollHandle, div, linear_color_stop, linear_gradient, px};
+use gpui_kit::{Div, Hsla, ScrollHandle, div, px};
 
-/// How far a fade reaches into the region.
-const FADE: f32 = 24.;
+use super::pixel::{DITHER_BAND, DitherEdge, dither_strip};
 
-/// The region `scrolling`, tracked by `handle`, with a fade into `surface` at each edge it has
-/// content beyond. The fades follow the last frame's scroll, which is the one in sight. The caller
-/// says how the pair grows or shrinks in its column.
+/// The region `scrolling`, tracked by `handle`, with a crisp 2 px Bayer dither band in `surface`
+/// on every edge that has clipped content beyond it and a thin vertical scrollbar when overflowed.
+#[track_caller]
 pub(crate) fn with_edge_fades(scrolling: impl IntoElement, handle: &ScrollHandle, surface: Hsla) -> Div {
-	let (offset, end) = (-handle.offset().y, handle.max_offset().y);
-	let above = offset > px(1.);
-	let below = end - offset > px(1.);
-	let clear = surface.opacity(0.);
-	// The angle 180 runs from the top down: the top fade starts in the surface, the foot fade ends in it.
-	let fade = |from: Hsla, to: Hsla| div().absolute().left_0().right_0().h(px(FADE)).bg(linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)));
+	let offset = handle.offset();
+	let max = handle.max_offset();
+	let scrollable_y = max.y > px(1.);
+	let above = -offset.y > px(1.);
+	let below = max.y + offset.y > px(1.);
+	let left = -offset.x > px(1.);
+	let right = max.x + offset.x > px(1.);
 	div()
 		.relative()
 		.flex()
@@ -24,6 +25,9 @@ pub(crate) fn with_edge_fades(scrolling: impl IntoElement, handle: &ScrollHandle
 		.w_full()
 		.min_h_0()
 		.child(scrolling)
-		.children(above.then(|| fade(surface, clear).top_0()))
-		.children(below.then(|| fade(clear, surface).bottom_0()))
+		.children(above.then(|| div().absolute().top_0().left_0().right_0().h(px(DITHER_BAND)).child(dither_strip(DitherEdge::Top, surface))))
+		.children(below.then(|| div().absolute().bottom_0().left_0().right_0().h(px(DITHER_BAND)).child(dither_strip(DitherEdge::Bottom, surface))))
+		.children(left.then(|| div().absolute().top_0().bottom_0().left_0().w(px(DITHER_BAND)).child(dither_strip(DitherEdge::Left, surface))))
+		.children(right.then(|| div().absolute().top_0().bottom_0().right_0().w(px(DITHER_BAND)).child(dither_strip(DitherEdge::Right, surface))))
+		.when(scrollable_y, |el| el.vertical_scrollbar(handle))
 }

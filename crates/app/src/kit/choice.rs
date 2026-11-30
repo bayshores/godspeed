@@ -1,16 +1,17 @@
-//! Choices: a binary switch, a segmented choice with a sliding fill, and a select list whose menu
-//! runs through `kit::menu`. Zero outlines anywhere; keyboard focus rings appear only after Tab.
+//! Choices: a binary notched switch with On/Off state text, a borderless notched segmented well
+//! with high-contrast sliding fill, and a select list whose menu runs through `kit::menu`.
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::{Selectable, Switch, SwitchTrack};
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{Key, KeyKind};
 use super::menu::{self, MenuItem, MenuLead};
+use super::pixel;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
@@ -29,8 +30,9 @@ pub(crate) struct ChoiceOption {
 	pub(crate) label: SharedString,
 }
 
-/// A binary switch built on `gpui_kit::base::{Switch, SwitchTrack}` and painted from
-/// `tokens.switch` with no border. Space, Enter, and click toggle it; Tab shows Quiet's ring.
+/// A binary switch: "On"/"Off" text beside a 40×22 px notched track (hollow 2 px inset `--lh-edge`
+/// off-state brightening on hover → solid `--foreground` on-state) with a 16×16 px notched knob
+/// sliding `3 px ↔ 21 px` over 160 ms.
 pub(crate) fn switch(
 	page: &str,
 	thing: &str,
@@ -42,26 +44,34 @@ pub(crate) fn switch(
 ) -> AnyElement {
 	let id = ctl(page, thing);
 	let keys = focus::handle(&id, window, cx);
-	let look = &cx.look().tokens.switch;
-	let (width, height, off, on, knob_size, knob_off, knob_on, slide) = (look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide);
-	let inset = (height - knob_size) / 2.;
-	let radius = cx.look().tokens.radius.key;
-	let (track_bg, knob_x, knob_bg) = window.with_element_namespace(id.clone(), |window| {
-		let track_bg = motion::to("track", if checked { on } else { off }, slide, Travel::Tone, window, cx);
-		let knob_x = motion::to("knob-x", if checked { width - inset - knob_size } else { inset }, slide, Travel::Place, window, cx);
+	let hovered = window.use_keyed_state(ElementId::Name(format!("switch-hover:{page}:{thing}").into()), cx, |_, _| false);
+	let is_hover = *hovered.read(cx);
+	let (width, height, off, on, knob_size, knob_off, knob_on, slide, hover_edge, word_color, radius) = {
+		let tokens = &cx.look().tokens;
+		let look = &tokens.switch;
+		(look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide, tokens.text.three, tokens.text.one, tokens.radius.key)
+	};
+	let inset = px(3.);
+	let travel_on = width - inset - knob_size;
+	let (on_t, edge_color, knob_x, knob_bg) = window.with_element_namespace(id.clone(), |window| {
+		let on_t = motion::to("on", if checked { 1. } else { 0. }, slide, Travel::Tone, window, cx).clamp(0., 1.);
+		let edge_color = motion::to("edge", if is_hover { hover_edge } else { off }, slide, Travel::Tone, window, cx);
+		let knob_x = motion::to("knob-x", if checked { travel_on } else { inset }, slide, Travel::Place, window, cx);
 		let knob_bg = motion::to("knob-bg", if checked { knob_on } else { knob_off }, slide, Travel::Tone, window, cx);
-		(track_bg, knob_x, knob_bg)
+		(on_t, edge_color, knob_x, knob_bg)
 	});
+	let track_fill = on.opacity(on_t);
+	let track_border = (on_t < 0.99).then_some(edge_color.opacity(1. - on_t));
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, radius, window, cx);
-	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).rounded(px(1.)).bg(knob_bg);
+	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).child(pixel::notched_backdrop(knob_bg, None));
 	let track = SwitchTrack::new(ElementId::Name(format!("switch-track:{page}:{thing}").into()))
 		.checked(checked)
 		.relative()
 		.w(width)
 		.h(height)
-		.rounded(radius)
-		.bg(track_bg)
+		.child(pixel::notched_backdrop(track_fill, track_border))
 		.child(knob);
+	let state_word = Words::new(if checked { "On" } else { "Off" }, Role::Key, word_color).named(page, &format!("{thing}-state"));
 	Switch::new(id)
 		.checked(checked)
 		.accessibility_label(label)
@@ -69,17 +79,27 @@ pub(crate) fn switch(
 		.relative()
 		.flex()
 		.items_center()
+		.gap(px(8.))
 		.flex_none()
 		.cursor_pointer()
+		.on_hover(move |over, _, cx| {
+			hovered.update(cx, |slot, cx| {
+				if *slot != *over {
+					*slot = *over;
+					cx.notify();
+				}
+			});
+		})
 		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 		.on_change(move |next, _: &ClickEvent, window, cx| on_change(next, window, cx))
+		.child(state_word)
 		.child(track)
 		.children(ring)
 		.into_any_element()
 }
 
-/// A segmented choice: flat option keys inside a `tokens.choice` well with `motion::fill::sliding`
-/// gliding the picked fill behind the options. Supports Tab, Left/Right arrows, Enter, and Space.
+/// A segmented choice nested inside a `.lh-sheet` (well uses `tokens.surface.well`), with a
+/// high-contrast sliding `--lh-tint` fill (220 ms) and inverted `--background` ink on the pick.
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -89,26 +109,55 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let look = &tokens.choice;
-	let (height, fill, border, picked_tone, radius, gap) = (look.height, look.fill, look.border, look.picked, look.radius, look.gap);
+	let fill = cx.look().tokens.choice.fill;
+	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
+}
+
+/// A segmented choice sitting directly on the bare page (well uses `tokens.surface.page_well`).
+pub(crate) fn segmented_on_page(
+	id: &str,
+	page: &'static str,
+	options: Vec<ChoiceOption>,
+	picked: usize,
+	on_pick: OnPickIndex,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let fill = cx.look().tokens.surface.page_well;
+	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
+}
+
+fn segmented_with(
+	(id, page): (&str, &'static str),
+	options: Vec<ChoiceOption>,
+	picked: usize,
+	fill: gpui_kit::Hsla,
+	on_pick: OnPickIndex,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let (height, picked_tone, gap) = {
+		let look = &cx.look().tokens.choice;
+		(look.height, look.picked, look.gap)
+	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
 	let handles: Vec<gpui_kit::FocusHandle> = options.iter().map(|opt| focus::handle(&ctl(page, &opt.id), window, cx)).collect();
-	let inner_h = (height - gap * 2. - px(2.)).max(px(20.));
+	let inner_h = (height - gap * 2.).max(px(28.));
 	let items: Vec<AnyElement> = options
 		.into_iter()
 		.enumerate()
 		.map(|(index, opt)| {
 			let is_picked = index == active;
-			let color = if is_picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
+			let tokens = &cx.look().tokens;
+			let color = if is_picked { tokens.text.on_main } else { tokens.text.one };
 			let on_pick = on_pick.clone();
 			Key::new(ctl(page, &opt.id), KeyKind::Flat)
 				.with_focus(handles[index].clone())
 				.slid(is_picked)
 				.h(inner_h)
-				.px(px(10.))
-				.corner(px(1.))
+				.px(px(14.))
+				.corner(px(0.))
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx))
 				.into_any_element()
@@ -119,14 +168,12 @@ pub(crate) fn segmented(
 	let on_arrow = on_pick;
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
+		.relative()
 		.p(gap)
-		.rounded(radius)
-		.border_1()
-		.border_color(border)
-		.bg(fill)
 		.flex()
 		.flex_none()
 		.items_center()
+		.child(pixel::notched_backdrop(fill, None))
 		.on_key_down(move |event: &KeyDownEvent, window, cx| {
 			if count == 0 || event.keystroke.modifiers.modified() {
 				return;
@@ -156,6 +203,7 @@ struct SelectTrigger {
 	page: &'static str,
 	thing: SharedString,
 	label: SharedString,
+	fill_rest: gpui_kit::Hsla,
 	open: bool,
 }
 
@@ -172,14 +220,15 @@ impl Selectable for SelectTrigger {
 
 impl RenderOnce for SelectTrigger {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let tokens = &cx.look().tokens;
-		let look = &tokens.select;
-		let (height, fill_rest, fill_open, border, radius) = (look.height, look.fill, look.open, look.border, look.radius);
-		let move_hover = cx.look().moves.hover.enter;
-		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", if self.open { fill_open } else { fill_rest }, move_hover, Travel::Tone, window, cx));
+		let (height, fill_open, radius, ring_color, move_hover) = {
+			let look = cx.look();
+			(look.tokens.select.height, look.tokens.select.open, look.tokens.select.radius, look.tokens.ring.color, look.moves.hover.enter)
+		};
+		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", if self.open { fill_open } else { self.fill_rest }, move_hover, Travel::Tone, window, cx));
 		let tokens = &cx.look().tokens;
 		let body = div()
 			.id(self.id.clone())
+			.relative()
 			.w_full()
 			.h(height)
 			.px(px(12.))
@@ -187,13 +236,10 @@ impl RenderOnce for SelectTrigger {
 			.flex()
 			.items_center()
 			.justify_between()
-			.rounded(radius)
-			.border_1()
-			.border_color(if self.open { tokens.ring.color } else { border })
-			.bg(fill)
 			.cursor_pointer()
+			.child(pixel::notched_backdrop(fill, self.open.then_some(ring_color)))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label, Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
-			.child(Icon::new(IconName::ChevronDown).size(px(14.)).flex_none().text_color(tokens.text.three))
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three))
 			.test_support();
 		focus::take(body, &self.id, radius, window, cx)
 	}
@@ -209,11 +255,21 @@ pub(crate) struct SelectSpec {
 	pub(crate) picked: Option<usize>,
 }
 
-/// A select list: a `tokens.select` trigger opening its choices through `kit::menu::menu`
-/// (reusing Quiet's menu motion, arrow keys, Enter, Esc, and focus return).
+/// A select list nested inside a `.lh-sheet`, stepping down to `tokens.select.fill`.
 pub(crate) fn select(spec: SelectSpec, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
+	let fill = cx.look().tokens.select.fill;
+	select_with(spec, fill, on_pick, window, cx)
+}
+
+/// A select list directly on the bare page, stepping up to `tokens.surface.page_well`.
+pub(crate) fn select_on_page(spec: SelectSpec, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
+	let fill = cx.look().tokens.surface.page_well;
+	select_with(spec, fill, on_pick, window, cx)
+}
+
+fn select_with(spec: SelectSpec, fill_rest: gpui_kit::Hsla, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
 	let label = spec.picked.and_then(|at| spec.options.get(at)).map(|opt| opt.label.clone()).unwrap_or(spec.placeholder);
-	let trigger = SelectTrigger { id: ctl(spec.page, &spec.thing), page: spec.page, thing: spec.thing, label, open: false };
+	let trigger = SelectTrigger { id: ctl(spec.page, &spec.thing), page: spec.page, thing: spec.thing, label, fill_rest, open: false };
 	let items: Vec<MenuItem> = spec
 		.options
 		.into_iter()
@@ -222,7 +278,7 @@ pub(crate) fn select(spec: SelectSpec, on_pick: OnPickIndex, window: &mut Window
 			let on_pick = on_pick.clone();
 			MenuItem {
 				id: opt.id,
-				lead: if spec.picked == Some(index) { MenuLead::Icon(IconName::Check) } else { MenuLead::Blank },
+				lead: if spec.picked == Some(index) { MenuLead::Pixel(PixelGlyph::Check) } else { MenuLead::Blank },
 				label: opt.label,
 				hint: None,
 				tip: None,

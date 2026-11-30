@@ -1,20 +1,22 @@
-//! The segment meter: shares laid end to end over a track. On first show each segment fills from
-//! empty with the look's meter move, a little after the one before it; later it glides to a new
-//! share. A status or a problem gets its color here.
+//! Progress bar and segment meter: square 14 px segments laid end to end over a centered 6 px
+//! quarter-tone dotted track, gliding width over 420 ms ease-out.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, Window, div, px, relative};
 use gs_core::study::progress::TopicStatus;
 
+use super::pixel;
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 
 /// The space between two segments.
 const APART: f32 = 2.;
+/// Height of the centered quarter-tone dotted track behind the 14 px bar.
+const TRACK_H: f32 = 6.;
 
-/// A topic's status on a meter: strong in its space's color, shaky in it at 60 %, weak in the
-/// wrong color at 70 %, not tested on the track.
+/// A topic's status on a meter: strong in its space's color, shaky at 60%, weak in the wrong
+/// color at 70%, and untested left clear so the dotted track shows through.
 pub(crate) fn status_color(status: TopicStatus, color_index: usize, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
 	let fill = tokens.spaces[color_index].fill;
@@ -22,21 +24,21 @@ pub(crate) fn status_color(status: TopicStatus, color_index: usize, cx: &App) ->
 		TopicStatus::Strong => fill,
 		TopicStatus::Shaky => fill.opacity(0.6),
 		TopicStatus::Weak => tokens.status.wrong.opacity(0.7),
-		TopicStatus::Untested => tokens.surface.track,
+		TopicStatus::Untested => tokens.surface.track.opacity(0.),
 	}
 }
 
-/// A problem on a meter: done in its space's color, not done on the track.
+/// A problem on a meter: done in its space's color, not done clear over the dotted track.
 pub(crate) fn problem_color(done: bool, color_index: usize, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
-	if done { tokens.spaces[color_index].fill } else { tokens.surface.track }
+	if done { tokens.spaces[color_index].fill } else { tokens.surface.track.opacity(0.) }
 }
 
-/// A meter named `id`, as wide as its parent gives it, `filled` of it taken by `parts`, each a
-/// weight and a color, side by side in the share their weights give them.
+/// A square 14 px meter named `id`, as wide as its parent gives it, with `filled` of it taken by
+/// `parts` over a centered 6 px quarter-tone dotted track.
 pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (height, track) = (tokens.size.meter, tokens.surface.track);
+	let (height, dot_color) = (tokens.size.meter, tokens.text.two);
 	let moves = cx.look().moves.meter;
 	let total: f32 = parts.iter().map(|(weight, _)| weight).sum::<f32>().max(f32::MIN_POSITIVE);
 	let key = ElementId::Name(format!("meter:{id}").into());
@@ -52,7 +54,16 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, window: &mut W
 			})
 			.collect()
 	});
-	div().w_full().h(height).flex().gap(px(APART)).overflow_hidden().rounded(height / 2.).bg(track).children(segments).into_any_element()
+	let track_top = ((f32::from(height) - TRACK_H) * 0.5).max(0.);
+	let track = div().absolute().left_0().right_0().top(px(track_top)).h(px(TRACK_H)).child(pixel::quarter_tone_track(dot_color));
+	div()
+		.relative()
+		.w_full()
+		.h(height)
+		.overflow_hidden()
+		.child(track)
+		.child(div().relative().size_full().flex().gap(px(APART)).children(segments))
+		.into_any_element()
 }
 
 #[cfg(test)]
@@ -62,8 +73,8 @@ mod tests {
 	use crate::look::quiet;
 
 	#[test]
-	fn quiets_meter_fills_its_segments_20_ms_apart_in_480_ms_and_glides_after() {
+	fn quiets_meter_fills_and_glides_in_420_ms_with_20_ms_stagger() {
 		let moves = quiet::moves().meter;
-		assert_eq!((moves.first.length, moves.apart, moves.glide.length), (Duration::from_millis(480), Duration::from_millis(20), Duration::from_millis(240)));
+		assert_eq!((moves.first.length, moves.apart, moves.glide.length), (Duration::from_millis(420), Duration::from_millis(20), Duration::from_millis(420)));
 	}
 }

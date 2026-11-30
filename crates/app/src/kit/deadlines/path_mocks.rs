@@ -26,6 +26,7 @@ use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::meters::{meter, problem_color, status_color};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -371,7 +372,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
-	let rm_btn = keys::icon(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), IconName::Close, "Remove mock", cx)
+	let rm_btn = keys::icon(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), PixelGlyph::Close, "Remove mock", cx)
 		.tip(format!("Remove Mock {}", mock.n))
 		.size(px(28.))
 		.on_click(move |_, _, cx| p_rm.update(cx, |p, cx| p.ask_remove_mock(Some(mid.clone()), cx)));

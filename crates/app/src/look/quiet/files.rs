@@ -12,17 +12,17 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::Frame;
-use crate::kit::choice::{ChoiceOption, segmented};
-use crate::kit::field::field;
+use crate::kit::choice::{ChoiceOption, segmented_on_page};
+use crate::kit::field::on_page;
 use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::files_tab::cards::{folder_status_row, linked_folder_button, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::files_tab::model::{
 	FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name, files_summary, grouped_and_filtered, new_since, recent_changes, removed_lately,
 };
@@ -193,7 +193,7 @@ fn toolbar_row(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 	let find_box = has_files.then(|| {
 		let clear_btn = (!snap.find_query.is_empty()).then(|| {
 			let p = model.page.clone();
-			keys::icon(PAGE, "clear-find", IconName::Close, "Clear search", cx).on_click(move |_, window, cx| p.update(cx, |p, cx| p.clear_find(window, cx)))
+			keys::icon(PAGE, "clear-find", PixelGlyph::Close, "Clear search", cx).on_click(move |_, window, cx| p.update(cx, |p, cx| p.clear_find(window, cx)))
 		});
 		h_flex()
 			.flex_1()
@@ -201,13 +201,13 @@ fn toolbar_row(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot,
 			.max_w(px(320.))
 			.gap(px(6.))
 			.items_center()
-			.child(div().flex_1().min_w_0().child(field(PAGE, "find", &snap.find_input, None, window, cx)))
+			.child(div().flex_1().min_w_0().child(on_page(PAGE, "find", &snap.find_input, None, window, cx)))
 			.children(clear_btn)
 	});
 
 	let mode_toggle = has_any.then(|| {
 		let p = model.page.clone();
-		segmented(
+		segmented_on_page(
 			"files-view",
 			PAGE,
 			vec![ChoiceOption { id: "view-groups".into(), label: "Groups".into() }, ChoiceOption { id: "view-folders".into(), label: "Folders".into() }],

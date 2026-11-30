@@ -4,17 +4,17 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHandle, TestSupportExt as _, Window, div, img, px, relative};
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, DOCUMENT_DEFAULT_W, LessonDocument, PageBox, ProblemPlace, dock_max_width, dock_width, document_choices, page_aspects, page_at};
 use crate::frame::Frame;
-use crate::kit::choice::{ChoiceOption, SelectSpec, select};
+use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::keys;
 use crate::kit::lesson::figure::inked_image;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
@@ -85,7 +85,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 		let ids: Vec<_> = pdfs.iter().map(|d| d.id.clone()).collect();
 		let options: Vec<ChoiceOption> = pdfs.iter().map(|d| ChoiceOption { id: format!("doc-{}", d.id).into(), label: d.name.clone() }).collect();
 		let pick_page = page.clone();
-		let picker = select(
+		let picker = select_on_page(
 			SelectSpec { id: "lesson-doc-pick".into(), page: "doc-panel", thing: "pick".into(), placeholder: "Document".into(), options, picked },
 			Rc::new(move |idx, _, cx| {
 				if let Some(id) = ids.get(idx).cloned() {
@@ -116,7 +116,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 			.into_any_element()
 	};
 	let close_page = page.clone();
-	let close = keys::icon("doc-panel", "close", IconName::Close, "Close document", cx).on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
+	let close = keys::icon("doc-panel", "close", PixelGlyph::Close, "Close document", cx).on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
 	h_flex().w_full().flex_none().items_center().gap(px(8.)).px(px(12.)).py(px(10.)).child(left).child(close).into_any_element()
 }
 

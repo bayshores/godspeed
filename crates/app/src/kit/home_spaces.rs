@@ -1,15 +1,14 @@
 //! A space's parts on Home: its highlighted new-files tag (leading to its Files tab) and its topic
 //! confidence bar with the counts in its tooltip, or its quiet summary line when no topics exist.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::keys::{self, Key, KeyKind};
 use super::meters::{meter, status_color};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use crate::frame::{Frame, go_to};
 use crate::look::ActiveLook as _;
@@ -36,14 +35,14 @@ pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &E
 			.px(px(CHIP_SIDE))
 			.gap(px(5.))
 			.corner(tokens.radius.block)
-			.child(Icon::new(IconName::Folder).size(px(12.)).text_color(tokens.text.one))
+			.child(PixelIcon::new(PixelGlyph::Folder).size(px(12.)).color(tokens.text.one))
 			.child(Words::new(words, Role::Small, tokens.text.one).named("home", &format!("{thing}-files")).medium())
 	} else {
 		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Plain)
 			.h(tokens.size.chip)
 			.px(px(CHIP_SIDE))
 			.corner(tokens.radius.block)
-			.child(Words::new(words, Role::Small, tokens.text.two).named("home", &format!("{thing}-files")))
+			.child(Words::new(words, Role::Small, tokens.text.two).upright().named("home", &format!("{thing}-files")))
 	};
 	keys::own_press(chip.on_click(go_to(frame, files, window))).into_any_element()
 }
@@ -51,7 +50,7 @@ pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &E
 /// The space's topics as a segmented meter with its tooltip counts; or its quiet line when empty.
 pub(crate) fn space_meter(space: &SpaceRow, thing: &str, line: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	if space.segments.is_empty() {
-		let words = Words::new(space.line.clone(), Role::Ui, line).named("home", &format!("{thing}-line")).cut();
+		let words = Words::new(space.line.clone(), Role::Ui, line).upright().named("home", &format!("{thing}-line")).cut();
 		return div().flex_1().min_w_0().flex().child(words).into_any_element();
 	}
 	let parts: Vec<(f32, Hsla)> = space.segments.iter().map(|(status, count)| (*count as f32, status_color(*status, space.color_index, cx))).collect();

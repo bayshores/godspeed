@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, Windo
 
 use super::PAGE;
 use crate::derive::graph_chain::{ChainSortCol, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state};
-use crate::kit::field::field;
+use crate::kit::field::on_page;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
@@ -30,7 +30,7 @@ const SORTS: [(ChainSortCol, &str, &str); 3] = [
 
 /// Renders the All-facts chain table overlay covering the Graph page area.
 pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, pad_x: Pixels, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let search_box = div().w(px(240.)).max_w_full().child(field(PAGE, "chains-search", &model.chain_search, None, window, cx));
+	let search_box = div().w(px(240.)).max_w_full().child(on_page(PAGE, "chains-search", &model.chain_search, None, window, cx));
 	let tokens = &cx.look().tokens;
 	let by_id: HashMap<&str, &GraphProposition> = snap.propositions.iter().map(|n| (n.id.as_ref(), n)).collect();
 	let all_chains = chains_for_propositions(&snap.propositions, &snap.chains);

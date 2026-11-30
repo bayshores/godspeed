@@ -650,6 +650,7 @@ impl Render for Frame {
 		let closed_spaces: Vec<Space> = all_spaces.into_iter().filter(|space| space.closed).collect();
 		let has_no_space_lessons = self.feed.read(cx).data().no_space.ready().is_some_and(|p| !p.lessons.is_empty());
 		let head = self.head(&spaces, cx);
+		crate::look::set_active_spot(head.space_color(), cx);
 		let (page, drawn) = self.page_area(&frame, window, cx);
 		if self.field_waits && drawn == Place::Home {
 			self.field_waits = false;

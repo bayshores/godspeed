@@ -10,6 +10,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, TestSupportExt as _, Win
 use crate::derive::settings_agent::{area_parts, comma_number, part_display_name, saved_day_label, tavily_usage_line, teaching_areas};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::settings::{page_title, tab_key, tab_row};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -112,7 +113,13 @@ fn draw_tavily_key_card(
 		.border_1()
 		.border_color(tokens.surface.border)
 		.bg(tokens.surface.page)
-		.child(Words::new("Tavily API key", Role::Ui, tokens.text.two).named(PAGE, "tavily-key-title"))
+		.child(
+			h_flex()
+				.items_center()
+				.gap(px(6.))
+				.child(PixelIcon::new(PixelGlyph::Key).size(px(10.)).color(tokens.text.one))
+				.child(Words::new("Tavily API key", Role::Ui, tokens.text.two).named(PAGE, "tavily-key-title")),
+		)
 		.child(input_el)
 		.child(h_flex().items_center().gap(px(8.)).child(save_btn).children(cancel_btn).child(get_btn))
 		.into_any_element()

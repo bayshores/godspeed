@@ -4,14 +4,14 @@
 
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::text::CodeBlock;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Task, Window, px};
 
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
@@ -34,7 +34,7 @@ impl CopyState {
 /// so two passages with code blocks at the same offset never collide.
 pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (icon_size, text_two, text_three, right) = (px(13.), tokens.text.two, tokens.text.three, tokens.status.right);
+	let (text_two, text_three, right) = (tokens.text.two, tokens.text.three, tokens.status.right);
 	let place = block.span.map_or(0, |span| span.start);
 	let key = format!("{owner}-{place}");
 	let state = window.use_keyed_state(format!("code-copy-{key}"), cx, |_, _| CopyState::new());
@@ -42,18 +42,18 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 	let code = block.code();
 	let lang = block.lang().filter(|lang| !lang.is_empty());
 
-	let (icon, label, tone, label_name) = if copied {
-		(IconName::Check, "Copied", right, format!("copy-code-copied-{key}"))
+	let (glyph, label, tone, label_name) = if copied {
+		(PixelGlyph::Check, "Copied", right, format!("copy-code-copied-{key}"))
 	} else {
-		(IconName::Copy, "Copy", text_two, format!("copy-code-copy-{key}"))
+		(PixelGlyph::Copy, "Copy", text_two, format!("copy-code-copy-{key}"))
 	};
 	let control_name = format!("copy-code-{key}");
 	let button = Key::new(ctl("reading", &control_name), KeyKind::OnRaised)
 		.h(px(24.))
 		.px(px(8.))
 		.gap(px(5.))
-		.child(Icon::new(icon).size(icon_size).text_color(tone))
-		.child(Words::new(label, Role::Ui, tone).named("reading", &label_name))
+		.child(PixelIcon::new(glyph).color(tone))
+		.child(Words::new(label, Role::Ui, tone).upright().named("reading", &label_name))
 		.on_click(move |_, _, cx| {
 			cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
 			state.update(cx, |this, cx| {

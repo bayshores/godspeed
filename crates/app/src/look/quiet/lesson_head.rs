@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, 
 use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::ctl;
-use crate::kit::field::field;
+use crate::kit::field::on_page;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
 use crate::kit::words::{Role, Words};
@@ -29,7 +29,7 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	};
 	if let Some((rename_field, error)) = &renaming {
 		let box_w = if narrow { px(130.) } else { px(200.) };
-		return div().w(box_w).min_w_0().flex_shrink(1.).child(field("head", "rename-field", rename_field, error.clone(), window, cx)).into_any_element();
+		return div().w(box_w).min_w_0().flex_shrink(1.).child(on_page("head", "rename-field", rename_field, error.clone(), window, cx)).into_any_element();
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();

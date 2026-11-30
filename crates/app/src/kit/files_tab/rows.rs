@@ -18,6 +18,7 @@ use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::meters::meter;
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -275,7 +276,7 @@ fn row_menu_item(id: String, icon: IconName, label: impl Into<SharedString>, dan
 }
 
 fn row_more_menu(page: &Entity<FilesPage>, file: &SpaceFile, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let trigger = keys::icon(PAGE, &format!("more-{}", file.id), IconName::Ellipsis, "More", cx).when(disabled, |el| el.opacity(0.4));
+	let trigger = keys::icon(PAGE, &format!("more-{}", file.id), PixelGlyph::More, "More", cx).when(disabled, |el| el.opacity(0.4));
 	let other = if file.kind == FileKind::Study { FileKind::Info } else { FileKind::Study };
 	let mut items = Vec::new();
 	if can_build_facts(file) {

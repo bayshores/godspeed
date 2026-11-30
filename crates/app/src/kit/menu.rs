@@ -16,6 +16,8 @@ use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, Sh
 
 use super::ctl;
 use super::marks::square;
+use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -25,6 +27,7 @@ use crate::pages::home::SpaceRef;
 #[derive(Clone, Copy)]
 pub(crate) enum MenuLead {
 	Icon(IconName),
+	Pixel(PixelGlyph),
 	Square(usize),
 	/// Empty icon-sized spacer so unchecked rows in a select list line up with the checked row.
 	Blank,
@@ -54,8 +57,23 @@ fn cursor_key(id: &str) -> ElementId {
 	ElementId::Name(format!("menu-cursor:{id}").into())
 }
 
-/// An anchored menu named `id` hanging from `trigger` with `items`.
+/// An anchored floating menu named `id` hanging from `trigger` with `items`.
 pub(crate) fn menu<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement
+where
+	T: Selectable + IntoElement + 'static,
+{
+	menu_with(id, trigger, anchor, items, false, window, cx)
+}
+
+/// A top-bar hanging menu flush under the bar with concave side nooks and flat top corners.
+pub(crate) fn hanging<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement
+where
+	T: Selectable + IntoElement + 'static,
+{
+	menu_with(id, trigger, anchor, items, true, window, cx)
+}
+
+fn menu_with<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, hang: bool, window: &mut Window, cx: &mut App) -> AnyElement
 where
 	T: Selectable + IntoElement + 'static,
 {
@@ -113,14 +131,18 @@ where
 			let look = &tokens.menu;
 			let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
 			let width = look.width.min(max_w);
+			let corners = if hang { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
+			let rim = (!hang && look.rim != look.fill).then_some(look.rim);
+			let left_nook = hang.then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopRight, look.fill)));
+			let right_nook = hang.then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopLeft, look.fill)));
 			v_flex()
 				.id(reg_id)
+				.relative()
 				.w(width)
 				.p(look.padding)
-				.bg(look.fill)
-				.border_1()
-				.border_color(look.rim)
-				.rounded(look.radius)
+				.child(pixel::stepped_popup_backdrop(look.fill, rim, corners))
+				.children(left_nook)
+				.children(right_nook)
 				.children(rows)
 				.test_support()
 				.into_any_element()
@@ -145,6 +167,7 @@ fn menu_row(
 	let icon_color = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
 	let lead = match item.lead {
 		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
+		MenuLead::Pixel(glyph) => div().size(px(15.)).flex_none().flex().items_center().justify_center().child(PixelIcon::new(glyph).color(icon_color)).into_any_element(),
 		MenuLead::Square(color_index) => square(color_index, cx).into_any_element(),
 		MenuLead::Blank => div().size(px(15.)).flex_none().into_any_element(),
 	};

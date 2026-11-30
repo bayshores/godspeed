@@ -5,15 +5,15 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, HighlightStyle, KeyDownEvent, MouseButton, SharedString, StyledText, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
 use super::marks::square;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words, in_role};
 use super::{ctl, keys, reg};
@@ -94,7 +94,7 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 		.items_center()
 		.bg(tokens.surface.page)
 		.rounded(tokens.radius.key)
-		.child(Icon::new(IconName::Search).size(px(15.)).flex_none().text_color(tokens.text.three))
+		.child(PixelIcon::new(PixelGlyph::Search).color(tokens.text.three))
 		.child(div().flex_1().min_w_0().child(Input::new(view.field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.body.size).line_height(tokens.type_.body.line).text_color(tokens.text.one)))
 		.test_support();
 	let results = match (lessons_state, groups) {

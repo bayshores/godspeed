@@ -15,6 +15,7 @@ use super::end_notes::end_notes;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -64,7 +65,7 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 	let folded = parts.docked == Some(true);
 	let fold = parts.docked.map(|folded| {
 		let page = parts.page.clone();
-		let icon = if folded { IconName::ChevronUp } else { IconName::ChevronDown };
+		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
 		keys::icon("lesson", "fold", icon, if folded { "Show Your turn" } else { "Fold Your turn" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
 	});
 	// While a question waits, the fold key sits beside its first line; otherwise it heads the panel.
@@ -101,7 +102,7 @@ fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyEl
 		.gap(px(12.))
 		.items_center()
 		.rounded(tokens.radius.row)
-		.bg(tokens.surface.well)
+		.bg(tokens.surface.page_well)
 		.border_1()
 		.border_color(tokens.surface.border)
 		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Ui, tokens.status.wrong).named("lesson", "error").wraps()))
@@ -286,7 +287,7 @@ pub(crate) fn well(parts: &TurnParts, cx: &App) -> AnyElement {
 		.p(px(12.))
 		.gap(px(10.))
 		.rounded(tokens.radius.field)
-		.bg(tokens.surface.well)
+		.bg(tokens.surface.page_well)
 		.border_2()
 		.border_color(tokens.surface.edge)
 		.child(div().id(ctl("lesson", "box")).w_full().child(parts.writing.clone()).test_support())

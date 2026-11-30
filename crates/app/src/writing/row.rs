@@ -1,7 +1,6 @@
 //! Rendering helpers for the lesson writing box: the live math preview band, the inline `=`
 //! calculator preview chip, and the input row with its optional Attach (`+`) button.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -9,6 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, MouseButton, SharedString, TestSupportEx
 
 use super::calc_parse::{CalcAnswer, CalcKind, Calculation};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -111,13 +111,13 @@ pub(crate) fn draw_input_row(
 	cx: &App,
 ) -> AnyElement {
 	let attach_btn = attach_allowed.then(|| {
-		keys::icon("lesson", "attach", IconName::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| on_attach(cx))
+		keys::icon("lesson", "attach", PixelGlyph::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| on_attach(cx))
 	});
 	let tokens = &cx.look().tokens;
 	let (face, size, line) = if math {
-		(tokens.fonts.mono, px(15.), px(22.))
+		(SharedString::from(tokens.fonts.mono), px(15.), px(22.))
 	} else {
-		(tokens.fonts.ui, tokens.type_.talk.size, tokens.type_.talk.line)
+		(tokens.fonts.reading.clone(), tokens.type_.talk.size, tokens.type_.talk.line)
 	};
 	h_flex()
 		.w_full()

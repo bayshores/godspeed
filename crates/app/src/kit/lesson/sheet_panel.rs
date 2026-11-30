@@ -5,16 +5,16 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, dock_max_width, dock_width};
 use crate::frame::{Frame, go_to};
-use crate::kit::choice::{ChoiceOption, SelectSpec, select};
+use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
@@ -90,7 +90,7 @@ fn sheet_header(
 		let ids: Vec<_> = deadlines.iter().map(|d| d.id.clone()).collect();
 		let options: Vec<ChoiceOption> = deadlines.iter().map(|d| ChoiceOption { id: format!("sheet-{}", d.id).into(), label: d.name.clone() }).collect();
 		let pick_page = page.clone();
-		let picker = select(
+		let picker = select_on_page(
 			SelectSpec { id: "lesson-sheet-pick".into(), page: "sheet-panel", thing: "pick".into(), placeholder: "Cheat sheet".into(), options, picked },
 			Rc::new(move |idx, _, cx| {
 				if let Some(id) = ids.get(idx).cloned() {
@@ -111,11 +111,11 @@ fn sheet_header(
 		Key::new(ctl("sheet-panel", "open-full"), KeyKind::Flat)
 			.h(tokens.size.bar_key)
 			.px(px(8.))
-			.child(Words::new("Open full page", Role::Ui, tokens.text.two).named("sheet-panel", "open-full"))
+			.child(Words::new("Open full page", Role::Ui, tokens.text.two).upright().named("sheet-panel", "open-full"))
 			.on_click(go_to(frame, Place::CheatSheet(id.clone()), window))
 	});
 	let close_page = page.clone();
-	let close = keys::icon("sheet-panel", "close", IconName::Close, "Close cheat sheet", cx).on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
+	let close = keys::icon("sheet-panel", "close", PixelGlyph::Close, "Close cheat sheet", cx).on_click(move |_, _, cx| close_page.update(cx, LessonPage::close_dock));
 	h_flex().w_full().flex_none().items_center().gap(px(6.)).px(px(12.)).py(px(10.)).child(left).children(open_full).child(close).into_any_element()
 }
 

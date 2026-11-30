@@ -116,7 +116,7 @@ fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 
 						.child(div().h(px(3.)).w_full().rounded(px(1.)).bg(bar))
 						.child(div().h(px(3.)).w(px(38.)).rounded(px(1.)).bg(ink).opacity(0.6)),
 				)
-				.child(Words::new(name.to_owned(), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("theme-lbl-{slug}"))),
+				.child(Words::new(name.to_owned(), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("theme-lbl-{slug}"))),
 		)
 		.on_click(move |_, _, cx| on_pick(cx))
 		.into_any_element()
@@ -148,7 +148,7 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 						.justify_center()
 						.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.one)),
 				)
-				.child(Words::new("Custom", Role::Ui, if active { tokens.text.one } else { tokens.text.two }).named(PAGE, "theme-lbl-custom")),
+				.child(Words::new("Custom", Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, "theme-lbl-custom")),
 		)
 		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
@@ -329,7 +329,7 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 						.justify_center()
 						.child(Words::new("g", Role::Display, mark).named(PAGE, &format!("icon-g-{slug}"))),
 				)
-				.child(Words::new(SharedString::from(name.to_owned()), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("icon-lbl-{slug}"))),
+				.child(Words::new(SharedString::from(name.to_owned()), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("icon-lbl-{slug}"))),
 		)
 		.on_click(move |_, _, cx| on_pick(cx))
 		.into_any_element()

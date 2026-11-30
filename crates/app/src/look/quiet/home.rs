@@ -424,8 +424,8 @@ fn spaces_card(model: &HomeModel, width: Pixels, per_row: usize, fill_height: bo
 fn space_line(space: &SpaceRow, thing: &str, chip: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let two = cx.look().tokens.text.two;
 	let drawn = space_meter(space, thing, two, window, cx);
-	let next = space.next_up.as_ref().filter(|_| !space.segments.is_empty()).map(|next| Words::new(format!("Next up: {next}"), Role::Ui, two).named("home", &format!("{thing}-next")).cut());
-	let summary = (!space.segments.is_empty()).then(|| Words::new(space.line.clone(), Role::Ui, two).named("home", &format!("{thing}-summary")).cut());
+	let next = space.next_up.as_ref().filter(|_| !space.segments.is_empty()).map(|next| Words::new(format!("Next up: {next}"), Role::Ui, two).upright().named("home", &format!("{thing}-next")).cut());
+	let summary = (!space.segments.is_empty()).then(|| Words::new(space.line.clone(), Role::Ui, two).upright().named("home", &format!("{thing}-summary")).cut());
 	v_flex()
 		.w_full()
 		.min_w_0()

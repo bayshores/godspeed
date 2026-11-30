@@ -1,28 +1,20 @@
-//! Shared `v0.6.83` `.lh-sheet` primitive: flat sheet fill (`tokens.surface.sheet`), crisp 1 px
-//! border (`tokens.surface.border`), sharp 2 px corners (`tokens.radius.raised`), and a solid 2 px
-//! bottom lip (`tokens.sheet_lip_for(space_color)` — plain on Paper, space-colored on dark space
-//! sheets) drawn with zero blur.
+//! Shared `.lh-sheet` primitive: flat sheet fill (`tokens.surface.sheet`) with two 4 px pixel
+//! steps at all four corners and a 4 px stepped bottom lip (`tokens.sheet_lip_for(space_color)`),
+//! with no thin outer outline and 4 px bottom clearance for the lip.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, BoxShadow, Div, div, point, px};
+use gpui_kit::{App, Div, div, px};
 
+use super::pixel;
 use crate::look::ActiveLook as _;
 
 /// A `.lh-sheet` container. Pass `Some(space.color_index)` for sheets belonging to a space so dark
-/// themes tint the bottom lip in that space's color while Paper keeps the plain lip.
+/// themes tint the bottom lip in a 70/30 Oklab blend of that space's color and page background
+/// while Paper keeps the plain lip.
 pub(crate) fn sheet(space_color: Option<usize>, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	let lip = BoxShadow {
-		color: tokens.sheet_lip_for(space_color),
-		offset: point(px(0.), px(2.)),
-		blur_radius: px(0.),
-		spread_radius: px(0.),
-		inset: false,
-	};
 	div()
-		.bg(tokens.surface.sheet)
-		.rounded(tokens.radius.raised)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.shadow(vec![lip])
+		.relative()
+		.pb(px(4.))
+		.child(pixel::stepped_sheet_backdrop(tokens.surface.sheet, tokens.sheet_lip_for(space_color)))
 }

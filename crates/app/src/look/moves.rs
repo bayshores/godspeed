@@ -117,18 +117,10 @@ pub(crate) struct Hover {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Press {
-	/// To the pressed tone and one point down.
+	/// To the pressed state (110 ms ease-out).
 	pub(crate) down: Move,
-	/// Back on release.
-	pub(crate) back: SpringSpec,
-}
-
-/// A spring as the design files give it: stiffness, damping and mass.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SpringSpec {
-	pub(crate) stiffness: f32,
-	pub(crate) damping: f32,
-	pub(crate) mass: f32,
+	/// Back on release (110 ms ease-out, no bounce or overshoot).
+	pub(crate) back: Move,
 }
 
 /// A swap: the old content fading out, then the new one fading in as it travels into place.

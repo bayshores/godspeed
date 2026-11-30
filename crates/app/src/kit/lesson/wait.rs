@@ -62,7 +62,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 /// The wait's sentence, with the light sweeping across it unless motion is reduced.
 fn sentence(words: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let line = Words::new(words.to_owned(), Role::Talk, tokens.text.two).named("lesson", "wait-sentence").wraps();
+	let line = Words::new(words.to_owned(), Role::Talk, tokens.text.two).italic().named("lesson", "wait-sentence").wraps();
 	if cx.reduce_motion() {
 		return line.into_any_element();
 	}
