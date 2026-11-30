@@ -107,7 +107,9 @@ fn older_row(model: &ProgressModel, row: &ContinueRow, color_index: Option<usize
 		});
 		h_flex().flex_none().gap(px(2.5)).children(pieces)
 	});
+	let spot = tokens.spot(color_index);
 	let mut key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
+		.row_accent(spot)
 		.w_full()
 		.min_w_0()
 		.h(px(36.))

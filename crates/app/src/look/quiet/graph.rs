@@ -17,12 +17,14 @@ use crate::kit::graph::bar::{foot_bar, top_strip};
 use crate::kit::graph::canvas::constellation_canvas;
 use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
+use crate::kit::graph::reveal::{PanelKey, PanelMotion, constellation_reveal, slip_frame};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
+use crate::motion::glide::glide;
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -119,46 +121,31 @@ fn ready_graph(
 		(fallback_w, fallback_h)
 	};
 
-	let scene = {
-		let g = model.page.read(cx);
-		let cache_key = (g.data_version, canvas_w.round() as u32, canvas_h.round() as u32);
-		let mut cache = g.scene_cache.borrow_mut();
-		if let Some((key, cached)) = cache.as_ref()
-			&& *key == cache_key
-		{
-			cached.clone()
-		} else {
-			let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
-			let nn = star_pitch(&sky);
-			let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
-			let figures = figures_of(&sky, chains, nn);
-			let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
-			let built = CachedScene { sky, frame: cam_frame, nn, figures };
-			*cache = Some((cache_key, built.clone()));
-			built
-		}
-	};
+	let scene = cached_scene(model, data, canvas_w, canvas_h, cx);
 	*model.page.read(cx).last_scene.borrow_mut() = Some(scene.clone());
 
 	let cam = model.page.update(cx, |g, cx| g.current_cam(&scene, window, cx));
 	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
+	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, window, cx);
 
 	let note = (nothing_grouped(&data.topics) && !data.grouping).then(|| sorts_next_line(&model.teacher, data.facts.len(), data.min_facts_for_topics));
 
-	let panel_el = if let Some(fact) = selected_fact {
-		Some(fact_pane(model, data, fact, selected_topic, stacked, alone, cx))
+	let target_key = if let Some(fact) = selected_fact {
+		Some(PanelKey::Fact { fact_id: fact.id.clone(), topic_id: selected_topic.map(|t| t.id.clone()) })
 	} else {
-		selected_topic.map(|topic| topic_pane(model, data, topic, stacked, alone, cx))
+		selected_topic.map(|t| PanelKey::Topic(t.id.clone()))
 	};
+	let slip_info = slip_frame(target_key, panel_est_h, window, cx);
+	let moving_panel = build_moving_panel(model, data, &slip_info, (stacked, alone), window, cx);
 
-	let body = if alone {
+	let body = if alone && !slip_info.closing {
 		v_flex()
 			.flex_1()
 			.min_h_0()
 			.w_full()
 			.px(pad_x)
 			.py(px(8.))
-			.children(panel_el)
+			.children(moving_panel)
 			.into_any_element()
 	} else {
 		let picture = div()
@@ -166,8 +153,8 @@ fn ready_graph(
 			.min_h_0()
 			.w_full()
 			.px(pad_x)
-			.child(constellation_canvas(model, data, scene, cam, note, cx));
-		let slip = panel_el.map(|p| div().flex_none().w_full().px(pad_x).pt(px(8.)).child(p));
+			.child(constellation_canvas(model, data, scene, cam, note, reveal, cx));
+		let slip = moving_panel.map(|p| div().flex_none().w_full().px(pad_x).pt(px(8.)).child(p));
 		v_flex().flex_1().min_h_0().w_full().child(picture).children(slip).into_any_element()
 	};
 
@@ -183,6 +170,48 @@ fn ready_graph(
 		.child(foot)
 		.test_support()
 		.into_any_element()
+}
+
+fn cached_scene(model: &GraphModel, data: &GraphData, canvas_w: f32, canvas_h: f32, cx: &App) -> CachedScene {
+	let g = model.page.read(cx);
+	let cache_key = (g.data_version, canvas_w.round() as u32, canvas_h.round() as u32);
+	let mut cache = g.scene_cache.borrow_mut();
+	if let Some((key, cached)) = cache.as_ref()
+		&& *key == cache_key
+	{
+		return cached.clone();
+	}
+	let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
+	let nn = star_pitch(&sky);
+	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
+	let figures = figures_of(&sky, chains, nn);
+	let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
+	let built = CachedScene { sky, frame: cam_frame, nn, figures };
+	*cache = Some((cache_key, built.clone()));
+	built
+}
+
+fn build_moving_panel(
+	model: &GraphModel,
+	data: &GraphData,
+	slip_info: &crate::kit::graph::reveal::SlipFrame,
+	(stacked, alone): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<AnyElement> {
+	let panel_el = slip_info.shown.as_ref().and_then(|key| match key {
+		PanelKey::Fact { fact_id, topic_id } => {
+			let fact = data.facts.iter().find(|f| &f.id == fact_id)?;
+			let topic = topic_id.as_deref().and_then(|tid| data.topics.iter().find(|t| t.id.as_ref() == tid));
+			Some(fact_pane(model, data, (fact, topic), (stacked, alone), (slip_info.motion, slip_info.started), window, cx))
+		}
+		PanelKey::Topic(topic_id) => {
+			let topic = data.topics.iter().find(|t| &t.id == topic_id)?;
+			Some(topic_pane(model, data, topic, (stacked, alone), (slip_info.motion, slip_info.started), window, cx))
+		}
+	})?;
+	let inner = if slip_info.motion == PanelMotion::Swap && !alone { glide("graph-slip", panel_el, window, cx) } else { panel_el };
+	Some(div().w_full().overflow_hidden().child(div().w_full().relative().top(slip_info.offset_y).child(inner)).into_any_element())
 }
 
 fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {

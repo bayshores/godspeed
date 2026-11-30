@@ -4,12 +4,12 @@
 //! head while it fits in the page's height. Placeholders stand at the parts' sizes while the
 //! space's progress is read, and the error line is in their place if it failed.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Font, FontStyle, Pixels, ScrollHandle, SharedString, TestSupportExt as _, TextAlign, TextRun, Window, canvas, div, fill, point, px, size};
 
 use super::home::COLUMN;
 use super::progress_continue::continue_card;
@@ -28,9 +28,111 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
-use crate::motion::Travel;
-use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
+use crate::look::moves::Curve;
+use crate::motion::{self, Travel};
+use crate::pages::progress::{Facts, ProgressForm, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
+
+/// Duration of the left-to-right `.lh-ink` Space cover signature reveal (`globals.css:2697`).
+pub(crate) const INK_REVEAL_MS: u64 = 900;
+
+/// Eased left-to-right `.lh-ink` reveal progress reaching `target` over `900 ms` ease-out
+/// (instant `target` under reduced motion).
+pub(crate) fn ink_reveal_share(elapsed: Duration, target: f32, reduced: bool) -> f32 {
+	let target = target.clamp(0., 1.);
+	if reduced || elapsed >= Duration::from_millis(INK_REVEAL_MS) {
+		return target;
+	}
+	let raw = (elapsed.as_secs_f32() / (INK_REVEAL_MS as f32 / 1000.0)).clamp(0., 1.);
+	let eased = motion::easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(raw);
+	(target * eased).clamp(0., target)
+}
+
+#[derive(Clone)]
+struct CoverInkState {
+	space_id: SharedString,
+	began: Instant,
+}
+
+/// Space cover signature strip with a left-to-right `900 ms` ease-out `.lh-ink` fill tracking how
+/// far the space's facts have been studied (instant under `cx.reduce_motion()`).
+fn cover_signature(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if !model.has_space {
+		return None;
+	}
+	let target_share = match &shown.facts {
+		Facts::Grid { cells, studied } if !cells.is_empty() => (*studied as f32 / cells.len() as f32).clamp(0., 1.),
+		_ => return None,
+	};
+	let label = shown.description.as_ref().filter(|d| !d.trim().is_empty()).cloned().unwrap_or_else(|| model.space.name.clone());
+	if label.trim().is_empty() {
+		return None;
+	}
+	let now = cx.background_executor().now();
+	let state = window.use_keyed_state("progress:cover-ink", cx, |_, _| CoverInkState { space_id: model.space.id.clone(), began: now });
+	if state.read(cx).space_id != model.space.id {
+		state.update(cx, |s, _| *s = CoverInkState { space_id: model.space.id.clone(), began: now });
+	}
+	let elapsed = now.saturating_duration_since(state.read(cx).began);
+	let reduced = cx.reduce_motion();
+	let share = ink_reveal_share(elapsed, target_share, reduced);
+	if !reduced && elapsed < Duration::from_millis(INK_REVEAL_MS) {
+		window.request_animation_frame();
+	}
+	let tokens = &cx.look().tokens;
+	let base_ink = tokens.text.two.opacity(0.55);
+	let full_ink = tokens.text.one;
+	let spot = tokens.spaces[model.space.color_index % tokens.spaces.len()].spot;
+	let track = tokens.surface.border.opacity(0.45);
+	let family = tokens.fonts.ui;
+	let size_px = tokens.type_.title.size;
+	let line_h = tokens.type_.title.line;
+	Some(
+		div()
+			.id(reg("progress:cover-signature"))
+			.w(width)
+			.h(line_h + px(6.))
+			.flex_none()
+			.child(
+				canvas(
+					|_, _, _| {},
+					move |bounds, (), window, cx| {
+						let font = Font { family: family.into(), style: FontStyle::Italic, ..Font::default() };
+						let pale = window.text_system().shape_line(
+							label.clone(),
+							size_px,
+							&[TextRun { len: label.len(), font: font.clone(), color: base_ink, background_color: None, underline: None, strikethrough: None }],
+							None,
+						);
+						let inked = window.text_system().shape_line(
+							label.clone(),
+							size_px,
+							&[TextRun { len: label.len(), font, color: full_ink, background_color: None, underline: None, strikethrough: None }],
+							None,
+						);
+						let avail = f32::from(bounds.size.width).max(1.);
+						let text_w = f32::from(pale.width).min(avail);
+						let _ = pale.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
+						let ink_w = (text_w * share).clamp(0., avail);
+						if ink_w > 0.5 {
+							let mask = Bounds::new(bounds.origin, size(px(ink_w), bounds.size.height));
+							window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+								let _ = inked.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
+							});
+						}
+						let bar_y = bounds.origin.y + line_h + px(2.);
+						window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bar_y), size(px(text_w), px(2.))), track));
+						if ink_w > 0.5 {
+							window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bar_y), size(px(ink_w), px(2.))), spot));
+						}
+					},
+				)
+				.size_full(),
+			)
+			.test_support()
+			.into_any_element(),
+	)
+}
 
 /// The page part of Progress's ids, which every part of the page names its keys and words with.
 pub(super) const PAGE: &str = "progress";
@@ -148,17 +250,18 @@ fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut W
 		return detail_view(model, detail, None, window, cx);
 	}
 	let continue_main = !shown.now.has_bright_key();
+	let cover = cover_signature(model, shown, layout.now, window, cx);
 	let now = div().w(layout.now).child(now_object(model, &shown.now, window, cx));
 	let lessons = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
 	if layout.width == Width::Narrow {
 		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
 		let (note, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(gap).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
+		return v_flex().w_full().gap(gap).children(cover).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
 	}
 	let side = side_column(model, shown, continue_main, layout, window, cx);
 	match layout.width {
-		Width::Medium => v_flex().w_full().gap(gap).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
-		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(gap).child(now).child(lessons)).child(side).into_any_element(),
+		Width::Medium => v_flex().w_full().gap(gap).children(cover).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
+		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(gap).children(cover).child(now).child(lessons)).child(side).into_any_element(),
 	}
 }
 
@@ -320,5 +423,14 @@ mod tests {
 		// Just changed, it starts with its top in sight, as far as the page's content reaches.
 		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, far), px(600.));
 		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, px(150.)), px(150.));
+	}
+
+	#[test]
+	fn space_cover_ink_reveals_over_900_ms_and_is_instant_under_reduced_motion() {
+		assert_eq!(ink_reveal_share(Duration::ZERO, 0.75, false), 0.0);
+		let mid = ink_reveal_share(Duration::from_millis(450), 0.75, false);
+		assert!(mid > 0.45 && mid < 0.75, "expected ease-out progress between 0.45 and 0.75, got {mid}");
+		assert!((ink_reveal_share(Duration::from_millis(INK_REVEAL_MS), 0.75, false) - 0.75).abs() < 1e-4);
+		assert!((ink_reveal_share(Duration::ZERO, 0.75, true) - 0.75).abs() < 1e-4);
 	}
 }

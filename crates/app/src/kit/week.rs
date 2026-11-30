@@ -9,6 +9,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
 
+use super::home_gap::dashed_outline;
 use super::keys::{self, Key, KeyKind};
 use super::marks::done_share;
 use super::popup;
@@ -193,10 +194,9 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let hover_tick = div().absolute().top(px(4.)).right(px(4.)).child(tick_key(model, &id, item.done, cx)).into_any_element();
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat)
+			.relative()
 			.corner(px(0.))
-			.border_2()
-			.border_dashed()
-			.border_color(if lit { tokens.text.one } else { space_fill })
+			.child(dashed_outline(if lit { tokens.text.one } else { space_fill }))
 	} else {
 		Key::new(ctl("week", &id), KeyKind::Flat)
 			.relative()

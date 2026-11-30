@@ -18,6 +18,7 @@ use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
 use crate::kit::deadlines::model::{
 	ComingRow, PAGE, coming_rows, deadline_line, deadline_lists, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting,
 };
+use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
@@ -128,7 +129,7 @@ fn ready_body(
 				let pale = !due_this_week(dl, model.now_ms);
 				deadline_row(model, dl, prog, has_sheet, pale, window, cx)
 			}
-			ComingRow::Gap(gap) => gap_row(&model.page, gap, gap_busy, gap_errors, model.now_ms, cx),
+			ComingRow::Gap(gap) => gap_row(&model.page, gap, model.color_index, gap_busy, gap_errors, model.now_ms, cx),
 		})
 		.collect();
 
@@ -215,10 +216,10 @@ fn deadline_row(
 	has_sheet: bool,
 	pale: bool,
 	window: &mut Window,
-	cx: &App,
+	cx: &mut App,
 ) -> AnyElement {
+	let block_el = deadline_block(PAGE, d, (model.color_index, model.now_ms, BlockSize::List, pale), window, cx);
 	let tokens = &cx.look().tokens;
-	let block_el = deadline_block(PAGE, d, model.color_index, model.now_ms, BlockSize::List, pale, cx);
 	let sub_line = deadline_line(d, progress, model.now_ms);
 	let show_sheet = d.kind.as_ref() != "interview" && model.space_id.is_some();
 	let sheet_btn = show_sheet.then(|| {
@@ -241,7 +242,9 @@ fn deadline_row(
 	let done_btn = keys::own_press(done_btn);
 
 	let name_color = if d.done { tokens.text.three } else { tokens.text.one };
+	let spot = tokens.spaces[model.color_index % tokens.spaces.len()].spot;
 	let open_key = Key::new(ctl(PAGE, &format!("open-{}", d.id)), KeyKind::Flat)
+		.row_accent(spot)
 		.flex_1()
 		.min_w_0()
 		.h_full()
@@ -294,16 +297,15 @@ fn waiting_row(page: &Entity<DeadlinesPage>, waiting: &WaitingDeadlineRecord, cx
 
 	h_flex()
 		.id(reg("deadlines:waiting"))
+		.relative()
 		.w_full()
 		.flex_wrap()
 		.items_center()
 		.gap(px(14.))
 		.px(px(24.))
 		.py(px(16.))
-		.rounded(tokens.radius.raised)
-		.border_2()
-		.border_color(tokens.surface.border)
 		.bg(tokens.surface.sheet)
+		.child(dashed_outline(tokens.surface.border))
 		.child(
 			v_flex()
 				.flex_1()
@@ -320,6 +322,7 @@ fn waiting_row(page: &Entity<DeadlinesPage>, waiting: &WaitingDeadlineRecord, cx
 fn gap_row(
 	page: &Entity<DeadlinesPage>,
 	gap: &Gap,
+	color_index: usize,
 	gap_busy: Option<&SharedString>,
 	gap_errors: &HashMap<SharedString, SharedString>,
 	now_ms: i64,
@@ -353,18 +356,18 @@ fn gap_row(
 		.get(gap.key.as_str())
 		.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named(PAGE, &format!("gap-err-{}", gap.key)).wraps());
 
+	let dash_color = tokens.spaces[color_index % tokens.spaces.len()].fill;
 	h_flex()
 		.id(reg(&format!("deadlines:gap-{}", gap.key)))
+		.relative()
 		.w_full()
 		.h_full()
 		.min_h(px(84.))
 		.min_w_0()
 		.items_stretch()
-		.rounded(tokens.radius.raised)
-		.border_2()
-		.border_color(tokens.surface.border)
 		.bg(tokens.surface.sheet)
 		.overflow_hidden()
+		.child(dashed_outline(dash_color))
 		.child(block_el)
 		.child(
 			v_flex()

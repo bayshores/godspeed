@@ -33,7 +33,7 @@ use crate::pages::{Place, SpacePage};
 pub(super) const COLUMN: f32 = 680.;
 const SPACES_BESIDE: f32 = 340.;
 const SPACES_VERY_WIDE: f32 = 360.;
-const STUDY_LINE_W: f32 = 580.;
+const STUDY_LINE_W: f32 = 560.;
 const COUNT_BLOCK_W: f32 = 120.;
 const ITEM_SIDE: f32 = 12.;
 const SQUARE: Pixels = px(10.);
@@ -327,8 +327,10 @@ fn work_on_next_card(model: &HomeModel, _window: &mut Window, cx: &mut App) -> O
 			};
 			let detail_role = if starter.kind == StarterKind::Lesson { Role::Count } else { Role::Ui };
 			let detail_color = if starter.late { tokens.status.wrong } else { tokens.text.two };
+			let accent = starter.color_index.map_or(tokens.active_spot, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
 			Key::new(ctl("home", thing), KeyKind::Flat)
 				.fill(tokens.surface.hover)
+				.row_accent(accent)
 				.w_full()
 				.min_w_0()
 				.min_h(px(44.))
@@ -378,7 +380,7 @@ fn card_head(title: &'static str, thing: &'static str, action: Option<AnyElement
 	let tokens = &cx.look().tokens;
 	h_flex()
 		.w_full()
-		.min_h(tokens.size.head)
+		.min_h(tokens.size.head.max(px(48.)))
 		.items_center()
 		.justify_between()
 		.gap(tokens.space.inside)
@@ -457,6 +459,7 @@ fn space_item(space: &SpaceRow, width: Pixels, frame: &Entity<Frame>, window: &m
 		.children(first);
 	Key::new(ctl("home", &thing), KeyKind::Flat)
 		.fill(tokens.surface.hover)
+		.row_accent(tokens.spaces[space.color_index % tokens.spaces.len()].spot)
 		.flex_col()
 		.items_stretch()
 		.justify_center()

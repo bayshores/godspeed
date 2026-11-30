@@ -4,28 +4,151 @@
 //! - `about_sheet`: "What it's like" rendered Markdown (`TeacherText`) + Ask teacher to rewrite.
 //! - `deadline_lessons_card`: Lessons linked to a deadline (shown once there are 2+).
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, rgb};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px, rgb};
+use image::{Frame as ImageFrame, RgbaImage};
+use resvg::{tiny_skia, usvg};
 
 use super::model::{DETAIL_PAGE, count_block_parts, is_overdue};
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color};
+use crate::kit::pixel;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::reading::TeacherText;
 use crate::records::deadlines_page::{DeadlineAboutData, FileProblemRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
 use crate::records::progress::LessonRow;
+
+/// How long a freshly ticked deadline keeps its active Done moment (`MOMENT_MS` in `presence.ts`).
+pub(crate) const MOMENT_MS: u64 = 840;
+/// Length of the 9-step e-ink top-to-bottom print reveal (`.lh-print`, `globals.css:2822`).
+pub(crate) const PRINT_MS: u64 = 180;
+/// Number of discrete horizontal print steps in `.lh-print`.
+pub(crate) const PRINT_STEPS: u32 = 9;
+/// Logical dimensions of the rotated `8deg` Done rubber stamp.
+const STAMP_W: f32 = 84.;
+const STAMP_H: f32 = 44.;
+
+/// Bundled Literata font database used to rasterize the crisp rotated `"Done"` rubber stamp.
+static STAMP_FONT_DB: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
+	let mut db = usvg::fontdb::Database::new();
+	db.load_font_data(include_bytes!("../../../fonts/literata/Literata-Regular.ttf").to_vec());
+	db.set_serif_family("Literata");
+	db.set_sans_serif_family("Literata");
+	Arc::new(db)
+});
+
+static STAMP_CACHE: LazyLock<Mutex<HashMap<u32, Arc<RenderImage>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Quantized `steps(9, end)` top-to-bottom print-reveal fraction in `0.0..=1.0` over `180 ms`.
+/// Returns `1.0` immediately under reduced motion or once `elapsed >= 180 ms`.
+pub(crate) fn print_reveal_share(elapsed: Duration, reduced: bool) -> f32 {
+	if reduced || elapsed >= Duration::from_millis(PRINT_MS) {
+		return 1.0;
+	}
+	let raw = elapsed.as_secs_f32() / (PRINT_MS as f32 / 1000.0);
+	((raw * PRINT_STEPS as f32).floor() / PRINT_STEPS as f32).clamp(0.0, 1.0)
+}
+
+fn hsla_to_rgb24(color: Hsla) -> u32 {
+	let c = color.to_rgb();
+	let r = (c.r.clamp(0., 1.) * 255.).round() as u32;
+	let g = (c.g.clamp(0., 1.) * 255.).round() as u32;
+	let b = (c.b.clamp(0., 1.) * 255.).round() as u32;
+	(r << 16) | (g << 8) | b
+}
+
+/// Rasterizes the `8deg`-rotated `2 px`-bordered `.lh-notch` `"Done"` rubber stamp at 2× Retina.
+fn done_stamp_image(color: Hsla) -> Option<Arc<RenderImage>> {
+	let key = hsla_to_rgb24(color);
+	if let Ok(cache) = STAMP_CACHE.lock()
+		&& let Some(hit) = cache.get(&key)
+	{
+		return Some(hit.clone());
+	}
+	let hex = format!("#{key:06x}");
+	let svg = format!(
+		r##"<svg xmlns="http://www.w3.org/2000/svg" width="84" height="44" viewBox="0 0 84 44">
+			<g transform="rotate(8 42 22)">
+				<path fill-rule="evenodd" fill="{hex}" d="M12 9H72V11H74V33H72V35H12V33H10V11H12ZM12 11H72V33H12Z"/>
+				<text x="42" y="27.5" text-anchor="middle" font-family="Literata" font-size="17" fill="{hex}">Done</text>
+			</g>
+		</svg>"##
+	);
+	let opts = usvg::Options { font_family: "Literata".to_owned(), font_size: 17.0, fontdb: STAMP_FONT_DB.clone(), ..usvg::Options::default() };
+	let tree = usvg::Tree::from_str(&svg, &opts).ok()?;
+	let (px_w, px_h) = ((STAMP_W * 2.) as u32, (STAMP_H * 2.) as u32);
+	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h)?;
+	resvg::render(&tree, tiny_skia::Transform::from_scale(2.0, 2.0), &mut pixmap.as_mut());
+	let bgra: Vec<u8> = pixmap.data().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+	let rgba = RgbaImage::from_raw(px_w, px_h, bgra)?;
+	let rendered = Arc::new(RenderImage::new([ImageFrame::new(rgba)]));
+	if let Ok(mut cache) = STAMP_CACHE.lock() {
+		cache.insert(key, rendered.clone());
+	}
+	Some(rendered)
+}
+
+#[derive(Clone, Copy)]
+struct DoneStampTrack {
+	was_done: bool,
+	began: Option<Instant>,
+	external_seen: bool,
+}
+
+/// Tracks whether a deadline was just ticked done and returns its 9-step print-reveal share (`0..=1`).
+/// Already-done deadlines on initial draw open at rest (`1.0`); newly ticked deadlines animate
+/// top-to-bottom over `180 ms` within `MOMENT_MS = 840 ms` (instant under `cx.reduce_motion()`).
+pub(crate) fn done_print_share(key: &str, done: bool, external_tick: Option<&Moment>, window: &mut Window, cx: &mut App) -> f32 {
+	let id = ElementId::Name(format!("done-stamp:{key}").into());
+	let state = window.use_keyed_state(id, cx, |_, _| DoneStampTrack { was_done: done, began: None, external_seen: false });
+	let now = cx.background_executor().now();
+	let reduced = cx.reduce_motion();
+	let mut track = *state.read(cx);
+	if !done {
+		if track.was_done || track.began.is_some() || track.external_seen {
+			state.update(cx, |s, _| *s = DoneStampTrack { was_done: false, began: None, external_seen: false });
+		}
+		return 1.0;
+	}
+	let has_ext = external_tick.is_some();
+	if !track.was_done || (has_ext && !track.external_seen) {
+		track.was_done = true;
+		track.external_seen = has_ext;
+		if !reduced {
+			track.began = Some(now);
+		}
+		state.update(cx, |s, _| *s = track);
+	}
+	let Some(began) = track.began else {
+		return 1.0;
+	};
+	let elapsed = now.saturating_duration_since(began);
+	if reduced || elapsed >= Duration::from_millis(MOMENT_MS) {
+		state.update(cx, |s, _| s.began = None);
+		return 1.0;
+	}
+	let share = print_reveal_share(elapsed, reduced);
+	if elapsed < Duration::from_millis(PRINT_MS) {
+		window.request_animation_frame();
+	}
+	share
+}
 
 /// Size variant for `count_block` / `done_block` / `deadline_block`, matching `count-block.tsx`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,17 +217,45 @@ pub(crate) fn count_block(
 		.children(unit_el)
 }
 
-/// Red rubber-stamp `Done` block on grey (`DoneBlock` / `Stamp` in `v0.6.83`).
-pub(crate) fn done_block(page: &'static str, thing: &str, size: BlockSize, cx: &App) -> gpui_kit::Div {
+/// Red `8deg`-rotated rubber-stamp `Done` block on grey (`DoneBlock` / `Stamp` in `v0.6.83`),
+/// playing a 9-step (`180 ms`) top-to-bottom clip reveal when freshly ticked (`MOMENT_MS = 840 ms`).
+pub(crate) fn done_block(
+	page: &'static str,
+	thing: &str,
+	size: BlockSize,
+	(stamp_key, external_tick): (&str, Option<&Moment>),
+	window: &mut Window,
+	cx: &mut App,
+) -> gpui_kit::Div {
+	let share = done_print_share(stamp_key, true, external_tick, window, cx);
 	let tokens = &cx.look().tokens;
 	let (w, min_h, _, _) = size.dims();
+	let stamp_color = tokens.surface.stamp;
+	let stamp_inner: AnyElement = match done_stamp_image(stamp_color) {
+		Some(rendered) => div()
+			.w(px(STAMP_W))
+			.h(px((STAMP_H * share).max(0.)))
+			.overflow_hidden()
+			.child(img(rendered).w(px(STAMP_W)).h(px(STAMP_H)))
+			.into_any_element(),
+		None => div()
+			.relative()
+			.px(px(10.))
+			.py(px(4.))
+			.child(pixel::notched_backdrop(stamp_color.opacity(0.), Some(stamp_color)))
+			.child(Words::new("Done", Role::Section, stamp_color))
+			.into_any_element(),
+	};
 	let stamp = div()
-		.border_2()
-		.border_color(tokens.surface.stamp)
-		.rounded(tokens.radius.block)
-		.px(px(10.))
-		.py(px(4.))
-		.child(Words::new("Done", Role::Section, tokens.surface.stamp).named(page, thing));
+		.id(ElementId::Name(format!("txt:{page}:{thing}").into()))
+		.w(px(STAMP_W))
+		.h(px(STAMP_H))
+		.flex()
+		.items_start()
+		.justify_center()
+		.overflow_hidden()
+		.child(stamp_inner)
+		.test_support();
 	v_flex()
 		.w(w)
 		.min_h(min_h)
@@ -117,12 +268,21 @@ pub(crate) fn done_block(page: &'static str, thing: &str, size: BlockSize, cx: &
 
 /// `v0.6.83` countdown block on a deadline row or Deadline detail head: DotGothic16 time left on
 /// the space's color (or pale when more than a week out), red `Done` stamp, or `was due` on grey.
-pub(crate) fn deadline_block(page: &'static str, d: &SpaceDeadlineRecord, color_index: usize, now_ms: i64, size: BlockSize, pale: bool, cx: &App) -> AnyElement {
+pub(crate) fn deadline_block(
+	page: &'static str,
+	d: &SpaceDeadlineRecord,
+	(color_index, now_ms, size, pale): (usize, i64, BlockSize, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let id = d.id.as_ref();
-	let tokens = &cx.look().tokens;
+	let stamp_key = format!("{page}:{id}");
 	if d.done {
-		return done_block(page, &format!("blk-done-{id}"), size, cx).into_any_element();
+		return done_block(page, &format!("blk-done-{id}"), size, (&stamp_key, None), window, cx).into_any_element();
 	}
+	// Reset tracking while not done so ticking from false -> true triggers the 9-step print reveal.
+	let _ = done_print_share(&stamp_key, false, None, window, cx);
+	let tokens = &cx.look().tokens;
 	if is_overdue(d, now_ms) {
 		let (w, min_h, _, _) = size.dims();
 		return v_flex()
@@ -348,4 +508,68 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 			.test_support()
 			.into_any_element(),
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn done_stamp_print_reveal_steps_in_nine_rows_and_rasterizes_cleanly() {
+		assert_eq!(print_reveal_share(Duration::ZERO, false), 0.0);
+		let mid = print_reveal_share(Duration::from_millis(90), false);
+		assert!((mid - (4.0 / 9.0)).abs() < 1e-4, "expected 4/9 at 90 ms, got {mid}");
+		assert_eq!(print_reveal_share(Duration::from_millis(PRINT_MS), false), 1.0);
+		assert_eq!(print_reveal_share(Duration::ZERO, true), 1.0, "reduced motion must reveal immediately");
+		let stamp = done_stamp_image(rgb(0xb3665c).into());
+		assert!(stamp.is_some(), "rotated red Done stamp should rasterize cleanly");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn done_stamp_moment_stays_still_at_rest_animates_on_tick_and_is_instant_under_reduced_motion() {
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, Render, size};
+
+		struct Probe {
+			done: bool,
+			share: f32,
+		}
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				self.share = done_print_share("probe-dl", self.done, None, window, cx);
+				div()
+			}
+		}
+
+		// Already-done deadline opens at rest (share == 1.0).
+		let mut cx = crate::headless::context();
+		let (window, view) = crate::headless::open(&mut cx, size(px(200.), px(100.)), |_, cx| cx.new(|_| Probe { done: true, share: -1. }));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(cx.update(|cx| view.read(cx).share), 1.0);
+
+		// Ticking false -> true starts the 9-step 180 ms reveal and finishes cleanly.
+		let mut cx = crate::headless::context();
+		let (window, view) = crate::headless::open(&mut cx, size(px(200.), px(100.)), |_, cx| cx.new(|_| Probe { done: false, share: -1. }));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		cx.update(|cx| view.update(cx, |p, _| p.done = true));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(cx.update(|cx| view.read(cx).share), 0.0);
+		cx.background_executor.advance_clock(Duration::from_millis(100));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let mid = cx.update(|cx| view.read(cx).share);
+		assert!(mid > 0.4 && mid < 0.7, "expected mid-print step around 5/9, got {mid}");
+		cx.background_executor.advance_clock(Duration::from_millis(MOMENT_MS));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(cx.update(|cx| view.read(cx).share), 1.0);
+
+		// Under reduced motion, ticking false -> true lands at 1.0 immediately.
+		let mut cx = crate::headless::context();
+		cx.update(|cx| cx.set_reduce_motion(true));
+		let (window, view) = crate::headless::open(&mut cx, size(px(200.), px(100.)), |_, cx| cx.new(|_| Probe { done: false, share: -1. }));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		cx.update(|cx| view.update(cx, |p, _| p.done = true));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert_eq!(cx.update(|cx| view.read(cx).share), 1.0);
+	}
 }

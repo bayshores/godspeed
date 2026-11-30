@@ -7,29 +7,74 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{PAGE, moon_element, topic_mark};
+use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
+use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
 use crate::derive::graph::{answer_line, fact_links, same_words, share_links, sure_miss_note, topic_count_line, topic_neighbors};
+use crate::kit::deadlines::cards::{PRINT_MS, print_reveal_share};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel::{self, SHEET_STEP};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::moment::Moment;
 use crate::pages::graph::GraphModel;
 use crate::records::graph::{GraphData, GraphFactRecord, GraphTopicRecord};
 
 /// Default link chip budget before folding behind `"N more"`.
 const LINK_BUDGET: usize = 6;
 
+#[derive(Clone)]
+struct FactMoonPrint {
+	fact_id: SharedString,
+	began: Option<Instant>,
+}
+
+/// 9-step (`180 ms`) top-to-bottom print-reveal share for the opened fact's large pixel moon.
+fn fact_moon_reveal(fact_id: &SharedString, motion: PanelMotion, window: &mut Window, cx: &mut App) -> f32 {
+	let now = cx.background_executor().now();
+	let reduced = cx.reduce_motion();
+	let state = window.use_keyed_state("graph:fact-moon-print", cx, |_, _| FactMoonPrint {
+		fact_id: fact_id.clone(),
+		began: (motion != PanelMotion::Still && !reduced).then_some(now),
+	});
+	if state.read(cx).fact_id != *fact_id {
+		state.update(cx, |st, _| {
+			st.fact_id = fact_id.clone();
+			st.began = (motion != PanelMotion::Still && !reduced).then_some(now);
+		});
+	}
+	let Some(began) = state.read(cx).began else {
+		return 1.;
+	};
+	let elapsed = now.saturating_duration_since(began);
+	let share = print_reveal_share(elapsed, reduced);
+	if reduced || elapsed >= Duration::from_millis(PRINT_MS) {
+		state.update(cx, |st, _| st.began = None);
+		return 1.;
+	}
+	window.request_animation_frame();
+	share
+}
+
 /// Renders the docked Topic detail slip for `topic`.
-pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopicRecord, stacked: bool, alone: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
+pub(crate) fn topic_pane(
+	model: &GraphModel,
+	data: &GraphData,
+	topic: &GraphTopicRecord,
+	(stacked, alone): (bool, bool),
+	(motion, started): (PanelMotion, Option<Moment>),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let by_id: HashMap<&str, &GraphTopicRecord> = data.topics.iter().map(|t| (t.id.as_ref(), t)).collect();
 	let fact_by_id: HashMap<&str, &GraphFactRecord> = data.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
 	let (needs, leads) = topic_neighbors(&topic.id, &data.topic_links, &by_id);
@@ -44,12 +89,14 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 		.iter()
 		.enumerate()
 		.map(|(idx, f)| {
+			let op = step_chip_opacity(started, motion, idx, MOON_GAP_MS, window, cx);
 			let page = model.page.clone();
 			let fid = f.id.clone();
 			let tip = SharedString::from(format!("{} — {}", f.name, answer_line(f)));
 			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Flat)
 				.size(px(34.))
 				.justify_center()
+				.opacity(op)
 				.tip(tip)
 				.child(moon_element(f, 22.))
 				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx)))
@@ -57,8 +104,9 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 		})
 		.collect();
 
-	let needs_chips = topic_link_group("Needs first", "needs", &needs, needs_shown, model, cx);
-	let leads_chips = topic_link_group("Leads to", "leads", &leads, leads_shown, model, cx);
+	let needs_chips = topic_link_group(("Needs first", "needs"), &needs, needs_shown, (motion, started, 0), model, window, cx);
+	let leads_chips = topic_link_group(("Leads to", "leads"), &leads, leads_shown, (motion, started, needs_shown), model, window, cx);
+	let tokens = &cx.look().tokens;
 
 	let close_page = model.page.clone();
 	let close_key = keys::icon(PAGE, "topic-close", PixelGlyph::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
@@ -118,18 +166,18 @@ pub(crate) fn topic_pane(model: &GraphModel, data: &GraphData, topic: &GraphTopi
 	panel_card("topic-pane", alone, inner, cx)
 }
 
-/// Renders the docked Fact detail slip for `fact`, with optional `TopicTab` back to `topic`.
+/// Renders the docked Fact detail slip for `fact`, with optional `.lh-folder-tab` back to `topic`.
 pub(crate) fn fact_pane(
 	model: &GraphModel,
 	data: &GraphData,
-	fact: &GraphFactRecord,
-	topic: Option<&GraphTopicRecord>,
-	stacked: bool,
-	alone: bool,
+	(fact, topic): (&GraphFactRecord, Option<&GraphTopicRecord>),
+	(stacked, alone): (bool, bool),
+	(motion, started): (PanelMotion, Option<Moment>),
+	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let stmt_entity = (!same_words(&fact.name, &fact.statement)).then(|| model.page.update(cx, |g, cx| g.fact_statement_text(&fact.id, &fact.statement, cx)));
-	let tokens = &cx.look().tokens;
+	let moon_reveal = fact_moon_reveal(&fact.id, motion, window, cx);
 	let fact_by_id: HashMap<&str, &GraphFactRecord> = data.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
 	let (builds_ids, leads_ids) = data.snapshot.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |s| fact_links(&fact.id, &s.chains));
 	let builds: Vec<&GraphFactRecord> = builds_ids.iter().filter_map(|id| fact_by_id.get(id.as_str()).copied()).collect();
@@ -141,7 +189,10 @@ pub(crate) fn fact_pane(
 	let (builds_shown, leads_shown) = (shares[0], shares[1]);
 
 	let moon_size = if stacked { 54. } else { 72. };
-	let moon = moon_element(fact, moon_size);
+	let moon = moon_element_revealed(fact, moon_size, moon_reveal);
+	let builds_chips = fact_link_group(("Builds on", "builds"), &builds, builds_shown, (motion, started, 0), model, window, cx);
+	let leads_chips = fact_link_group(("Leads to", "leads-fact"), &leads, leads_shown, (motion, started, builds_shown), model, window, cx);
+	let tokens = &cx.look().tokens;
 	let answers = Words::new(answer_line(fact), Role::Count, tokens.text.two).named(PAGE, "fact-answers").wraps();
 
 	let mut words_col = v_flex()
@@ -154,8 +205,6 @@ pub(crate) fn fact_pane(
 		words_col = words_col.child(div().w_full().max_w(px(640.)).child(stmt_entity));
 	}
 
-	let builds_chips = fact_link_group("Builds on", "builds", &builds, builds_shown, model, cx);
-	let leads_chips = fact_link_group("Leads to", "leads-fact", &leads, leads_shown, model, cx);
 	if builds_chips.is_some() || leads_chips.is_some() {
 		words_col = words_col.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(builds_chips).children(leads_chips));
 	}
@@ -211,14 +260,19 @@ pub(crate) fn fact_pane(
 
 	let tab = topic.map(|t| {
 		let back_page = model.page.clone();
+		let tab_fill = tokens.surface.sheet;
 		h_flex()
 			.w_full()
-			.pb(px(6.))
+			.pl(px(8.))
 			.child(
-				Key::new(ctl(PAGE, "topic-tab"), KeyKind::Plain)
-					.h(tokens.size.bar_key)
-					.px(px(10.))
-					.gap(px(6.))
+				Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
+					.relative()
+					.h(px(38.))
+					.pl(px(14.))
+					.pr(px(18.))
+					.gap(px(8.))
+					.corner(px(0.))
+					.child(pixel::stepped_popup_backdrop(tab_fill, None, [SHEET_STEP, SHEET_STEP, 0., 0.]))
 					.child(topic_mark(t, cx))
 					.child(Words::new(t.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "topic-tab-name"))
 					.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx))),
@@ -242,13 +296,27 @@ fn panel_card(name: &str, alone: bool, inner: AnyElement, cx: &App) -> AnyElemen
 		.into_any_element()
 }
 
-fn topic_link_group(label: &str, slug: &str, topics: &[&GraphTopicRecord], shown: usize, model: &GraphModel, cx: &App) -> Option<AnyElement> {
+fn topic_link_group(
+	(label, slug): (&str, &str),
+	topics: &[&GraphTopicRecord],
+	shown: usize,
+	(motion, started, offset): (PanelMotion, Option<Moment>, usize),
+	model: &GraphModel,
+	window: &mut Window,
+	cx: &App,
+) -> Option<AnyElement> {
 	if topics.is_empty() {
 		return None;
 	}
+	let label_op = step_chip_opacity(started, motion, offset, CHIP_GAP_MS, window, cx);
 	let tokens = &cx.look().tokens;
-	let mut row = h_flex().flex_wrap().items_center().gap(px(6.)).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label")));
+	let mut row = h_flex()
+		.flex_wrap()
+		.items_center()
+		.gap(px(6.))
+		.child(div().opacity(label_op).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label"))));
 	for (i, t) in topics.iter().take(shown).enumerate() {
+		let op = step_chip_opacity(started, motion, offset + 1 + i, CHIP_GAP_MS, window, cx);
 		let page = model.page.clone();
 		let tid = t.id.clone();
 		row = row.child(
@@ -256,6 +324,7 @@ fn topic_link_group(label: &str, slug: &str, topics: &[&GraphTopicRecord], shown
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.gap(px(6.))
+				.opacity(op)
 				.child(topic_mark(t, cx))
 				.child(Words::new(t.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("{slug}-chip-name-{i}")))
 				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_topic(Some(tid.clone()), cx))),
@@ -263,11 +332,13 @@ fn topic_link_group(label: &str, slug: &str, topics: &[&GraphTopicRecord], shown
 	}
 	let more = topics.len().saturating_sub(shown);
 	if more > 0 {
+		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::OnRaised)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
+				.opacity(op)
 				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-more-label")))
 				.on_click(move |_, _, cx| expand_page.update(cx, |g, cx| g.expand_links(cx))),
 		);
@@ -275,13 +346,27 @@ fn topic_link_group(label: &str, slug: &str, topics: &[&GraphTopicRecord], shown
 	Some(row.into_any_element())
 }
 
-fn fact_link_group(label: &str, slug: &str, facts: &[&GraphFactRecord], shown: usize, model: &GraphModel, cx: &App) -> Option<AnyElement> {
+fn fact_link_group(
+	(label, slug): (&str, &str),
+	facts: &[&GraphFactRecord],
+	shown: usize,
+	(motion, started, offset): (PanelMotion, Option<Moment>, usize),
+	model: &GraphModel,
+	window: &mut Window,
+	cx: &App,
+) -> Option<AnyElement> {
 	if facts.is_empty() {
 		return None;
 	}
+	let label_op = step_chip_opacity(started, motion, offset, CHIP_GAP_MS, window, cx);
 	let tokens = &cx.look().tokens;
-	let mut row = h_flex().flex_wrap().items_center().gap(px(6.)).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label")));
+	let mut row = h_flex()
+		.flex_wrap()
+		.items_center()
+		.gap(px(6.))
+		.child(div().opacity(label_op).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label"))));
 	for (i, f) in facts.iter().take(shown).enumerate() {
+		let op = step_chip_opacity(started, motion, offset + 1 + i, CHIP_GAP_MS, window, cx);
 		let page = model.page.clone();
 		let fid = f.id.clone();
 		let tip = f.name.clone();
@@ -290,6 +375,7 @@ fn fact_link_group(label: &str, slug: &str, facts: &[&GraphFactRecord], shown: u
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.gap(px(6.))
+				.opacity(op)
 				.child(moon_element(f, 14.))
 				.child(Words::new(f.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("{slug}-chip-name-{i}")))
 				.tip(tip)
@@ -298,11 +384,13 @@ fn fact_link_group(label: &str, slug: &str, facts: &[&GraphFactRecord], shown: u
 	}
 	let more = facts.len().saturating_sub(shown);
 	if more > 0 {
+		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();
 		row = row.child(
 			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::OnRaised)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
+				.opacity(op)
 				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-more-label")))
 				.on_click(move |_, _, cx| expand_page.update(cx, |g, cx| g.expand_links(cx))),
 		);

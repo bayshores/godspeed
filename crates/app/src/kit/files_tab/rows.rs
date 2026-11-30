@@ -158,7 +158,9 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 		let kind_label = if file.kind == FileKind::Study { "Study" } else { "Info" };
 		let p_pick = ctx.page.clone();
 		let pick_id = file.id.clone();
+		let spot = tokens.spaces[ctx.color_index % tokens.spaces.len()].spot;
 		Key::new(ctl(PAGE, &format!("pick-{}", file.id)), KeyKind::Flat)
+			.row_accent(spot)
 			.flex_1()
 			.min_w_0()
 			.h(px(38.))

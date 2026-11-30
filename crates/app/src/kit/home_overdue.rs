@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as 
 
 use super::keys::{self, Key, KeyKind};
 use super::marks::square;
+use super::pixel::{self, SHEET_STEP};
 use super::sheet::sheet;
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -68,17 +69,16 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Option<Pixels>, cx: &Ap
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let card = if model.floating {
 		let width = max_w.unwrap_or(px(312.)).min(px(312.));
+		let rim = (bar.rim != bar.fill).then_some(bar.rim);
 		v_flex()
 			.id(reg("overdue-notice"))
+			.relative()
 			.w(width)
 			.px(px(18.))
 			.py(px(16.))
 			.gap(px(8.))
-			.bg(bar.fill)
-			.border_1()
-			.border_color(bar.rim)
-			.rounded(tokens.card.radius)
 			.occlude()
+			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
 			.child(head)
 			.children(list)
 			.children(error)
@@ -207,6 +207,9 @@ fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, che
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();
 	let mut row = Key::new(ctl("overdue-notice", &thing), kind).w_full().min_w_0().px(px(8.)).gap(px(10.)).child(check_box);
+	if !floating {
+		row = row.row_accent(tokens.spaces[color_index % tokens.spaces.len()].spot);
+	}
 	row = if floating {
 		row.min_h(px(36.)).py(px(4.)).child(v_flex().flex_1().min_w_0().child(div().w_full().min_w_0().flex().child(name_words)).child(div().w_full().min_w_0().flex().child(space_words)))
 	} else {

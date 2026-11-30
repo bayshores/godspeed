@@ -1,16 +1,22 @@
 //! Settings -> Appearance: all 6 Background presets (Graphite, Night, Black, Midnight, Forest,
-//! Paper light) + Custom hex color, searchable Reading font picker, Text size ladder (synced with
-//! `view_state`), App icon grid (Graphite / Paper / Classic), and a live lesson Preview card.
+//! Paper light) + Custom hex color, anchored `.lh-pop` Reading font picker, `v0.6.83` interactive
+//! `2 px`-track + `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon tiles
+//! with `18 px` `.lh-icon-ring`, and a live lesson Preview card.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
+use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel::{self, SHEET_STEP};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::popup::{self, HostSpec};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -18,6 +24,40 @@ use crate::look::derive_theme::{BACKGROUND_PRESETS, DEFAULT_READING_FONT, GRAPHI
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
 use crate::view_state::{TEXT_SIZES, snap_text_size};
+
+/// Thumb side length (`14×14 px`) and track thickness (`2 px`) of the `v0.6.83` Text size slider.
+const SLIDER_THUMB: f32 = 14.;
+const SLIDER_TRACK_H: f32 = 2.;
+/// `.lh-icon-ring` border radius (`18 px`, `globals.css:871-873`).
+const ICON_RING_RADIUS: f32 = 18.;
+
+/// Maps a local pointer x position along a slider track of width `track_w` to its nearest stop in
+/// `TEXT_SIZES` (`0..TEXT_SIZES.len()`).
+pub(crate) fn slider_stop_for_x(local_x: f32, track_w: f32) -> usize {
+	let max_idx = TEXT_SIZES.len().saturating_sub(1);
+	if max_idx == 0 || track_w <= SLIDER_THUMB {
+		return 0;
+	}
+	let half = SLIDER_THUMB * 0.5;
+	let usable = (track_w - SLIDER_THUMB).max(1.);
+	let share = ((local_x - half) / usable).clamp(0., 1.);
+	(share * max_idx as f32).round() as usize
+}
+
+/// Returns the normalized thumb center ratio (`0.0..=1.0`) for `stop_idx`.
+pub(crate) fn slider_thumb_ratio(stop_idx: usize) -> f32 {
+	let max_idx = TEXT_SIZES.len().saturating_sub(1);
+	if max_idx == 0 { 0. } else { (stop_idx.min(max_idx) as f32) / (max_idx as f32) }
+}
+
+/// Nearest index in `TEXT_SIZES` for `text_size`.
+pub(crate) fn text_size_index(text_size: f32) -> usize {
+	let snapped = snap_text_size(text_size);
+	TEXT_SIZES
+		.iter()
+		.position(|&s| (s - snapped).abs() < 0.01)
+		.unwrap_or(2)
+}
 
 /// Renders Settings -> Appearance (controls + live lesson preview side-by-side on wide rooms).
 pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, text_size: f32, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -146,7 +186,7 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 						.flex()
 						.items_center()
 						.justify_center()
-						.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.one)),
+						.child(PixelIcon::new(PixelGlyph::Plus).size(px(15.)).color(tokens.text.one)),
 				)
 				.child(Words::new("Custom", Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, "theme-lbl-custom")),
 		)
@@ -156,130 +196,278 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 
 fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let font_el = reading_font_block(page, appearance, window, cx);
-	let size_el = text_size_block(page, text_size, cx);
+	let size_el = text_size_block(page, text_size, window, cx);
 	settings_group("reading", "Reading", vec![font_el, size_el], cx)
 }
 
 fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (open, query, search_input) = {
-		let s = page.read(cx);
-		(s.font_menu_open, s.font_query.clone(), s.font_search_input.clone())
-	};
 	let current = appearance.font_family.as_deref().unwrap_or(DEFAULT_READING_FONT);
-	let p_toggle = page.clone();
 	let tokens = &cx.look().tokens;
 	let trigger = Key::new(ctl(PAGE, "font-trigger"), KeyKind::OnRaised)
 		.w_full()
-		.h(px(34.))
-		.px(px(10.))
+		.h(px(40.))
+		.px(px(12.))
 		.justify_between()
 		.child(Words::new(current.to_owned(), Role::Ui, tokens.text.one).named(PAGE, "font-current").cut())
-		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three))
-		.on_click(move |_, window, cx| p_toggle.update(cx, |p, cx| p.toggle_font_menu(window, cx)));
+		.child(PixelIcon::new(PixelGlyph::Chevron).size(px(10.)).rotate(90).color(tokens.text.two));
 
-	let picker_list = open.then(|| {
-		let matches = filter_fonts(&query);
-		let search_el = field(PAGE, "font-search", &search_input, None, window, cx);
-		let mut rows: Vec<AnyElement> = matches
-			.iter()
-			.enumerate()
-			.map(|(i, fam)| {
-				let label = fam.unwrap_or(DEFAULT_READING_FONT);
-				let picked = appearance.font_family.as_deref() == *fam;
-				let (p, chosen) = (page.clone(), fam.map(str::to_owned));
-				let tokens = &cx.look().tokens;
-				let suffix = if fam.is_none() {
-					Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
-				} else if picked {
-					Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.bar.ink).into_any_element())
-				} else {
-					None
-				};
-				Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
-					.w_full()
-					.h(px(30.))
-					.px(px(8.))
-					.justify_between()
-					.child(Words::new(label.to_owned(), Role::Ui, tokens.bar.ink).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
-					.children(suffix)
-					.on_click(move |_, _, cx| p.update(cx, |p, cx| p.pick_font(chosen.clone(), cx)))
-					.into_any_element()
-			})
-			.collect();
-		let trimmed = query.trim();
-		if matches.is_empty() && !trimmed.is_empty() {
-			let (p, custom) = (page.clone(), trimmed.to_owned());
-			let tokens = &cx.look().tokens;
-			rows.push(
-				Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
-					.w_full()
-					.h(px(30.))
-					.px(px(8.))
-					.justify_between()
-					.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.bar.ink).named(PAGE, "font-custom-lbl").cut())
-					.child(Words::new("custom", Role::Ui, tokens.bar.muted).named(PAGE, "font-custom-tag"))
-					.on_click(move |_, _, cx| p.update(cx, |p, cx| p.pick_font(Some(custom.clone()), cx)))
-					.into_any_element(),
-			);
-		}
-		let tokens = &cx.look().tokens;
-		v_flex()
-			.id(reg("settings:font-menu"))
-			.w_full()
-			.p(px(8.))
-			.gap(px(6.))
-			.rounded(tokens.radius.raised)
-			.border_1()
-			.border_color(tokens.bar.rim)
-			.bg(tokens.surface.overlay)
-			.child(search_el)
-			.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(190.)).overflow_y_scroll().gap(px(2.)).children(rows).test_support())
-			.test_support()
-	});
+	let p_open = page.clone();
+	let p_body = page.clone();
+	let active_family = appearance.font_family.clone();
+	let picker = popup::host(
+		HostSpec {
+			id: "settings-font".into(),
+			anchor: Anchor::TopLeft,
+			on_open: Some(Rc::new(move |window, cx| {
+				p_open.update(cx, |p, cx| {
+					p.font_menu_open = false;
+					p.toggle_font_menu(window, cx);
+				});
+			})),
+			on_key: None,
+		},
+		trigger,
+		move |control, _opacity, window, cx| font_popup_body(&p_body, active_family.as_deref(), control, window, cx),
+		window,
+		cx,
+	);
 
 	let text_one = cx.look().tokens.text.one;
 	v_flex()
 		.w_full()
 		.gap(px(8.))
 		.child(Words::new("Reading font", Role::Body, text_one).named(PAGE, "font-lbl"))
-		.child(trigger)
-		.children(picker_list)
+		.child(picker)
 		.into_any_element()
 }
 
-fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, cx: &App) -> AnyElement {
-	let snapped = snap_text_size(text_size);
-	let pct = format!("{}%", (snapped * 100.0).round() as u32);
-	let stops: Vec<AnyElement> = TEXT_SIZES
+fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, control: popup::PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (query, search_input) = {
+		let s = page.read(cx);
+		(s.font_query.clone(), s.font_search_input.clone())
+	};
+	let matches = filter_fonts(&query);
+	let search_el = field(PAGE, "font-search", &search_input, None, window, cx);
+	let mut rows: Vec<AnyElement> = matches
 		.iter()
 		.enumerate()
-		.map(|(i, &stop)| {
-			let active = (stop - snapped).abs() < 0.01;
-			let p = page.clone();
-			let label = format!("{}%", (stop * 100.0).round() as u32);
+		.map(|(i, fam)| {
+			let label = fam.unwrap_or(DEFAULT_READING_FONT);
+			let picked = active_family == *fam;
+			let (p, chosen, ctrl) = (page.clone(), fam.map(str::to_owned), control.clone());
 			let tokens = &cx.look().tokens;
-			let fg = if active { tokens.text.one } else { tokens.text.two };
-			Key::new(ctl(PAGE, &format!("size-{i}")), KeyKind::Flat)
-				.selected(active)
-				.h(px(28.))
-				.px(px(8.))
-				.child(Words::new(label, Role::Count, fg).named(PAGE, &format!("size-lbl-{i}")))
-				.on_click(move |_, _, cx| p.update(cx, |p, cx| p.set_text_size(stop, cx)))
+			let suffix = if fam.is_none() {
+				Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
+			} else if picked {
+				Some(PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.bar.ink).into_any_element())
+			} else {
+				None
+			};
+			Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
+				.row_accent(tokens.active_spot)
+				.w_full()
+				.h(px(32.))
+				.px(px(10.))
+				.justify_between()
+				.child(Words::new(label.to_owned(), Role::Ui, tokens.bar.ink).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
+				.children(suffix)
+				.on_click(move |_, window, cx| {
+					ctrl.close(window, cx);
+					p.update(cx, |p, cx| p.pick_font(chosen.clone(), cx));
+				})
 				.into_any_element()
 		})
 		.collect();
+	let trimmed = query.trim();
+	if matches.is_empty() && !trimmed.is_empty() {
+		let (p, custom, ctrl) = (page.clone(), trimmed.to_owned(), control);
+		let tokens = &cx.look().tokens;
+		rows.push(
+			Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
+				.row_accent(tokens.active_spot)
+				.w_full()
+				.h(px(32.))
+				.px(px(10.))
+				.justify_between()
+				.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.bar.ink).named(PAGE, "font-custom-lbl").cut())
+				.child(Words::new("custom", Role::Ui, tokens.bar.muted).named(PAGE, "font-custom-tag"))
+				.on_click(move |_, window, cx| {
+					ctrl.close(window, cx);
+					p.update(cx, |p, cx| p.pick_font(Some(custom.clone()), cx));
+				})
+				.into_any_element(),
+		);
+	}
+	let tokens = &cx.look().tokens;
+	let fill_color = tokens.surface.overlay;
+	let rim = (tokens.bar.rim != fill_color).then_some(tokens.bar.rim);
+	v_flex()
+		.id(reg("settings:font-menu"))
+		.relative()
+		.w(px(288.))
+		.p(px(8.))
+		.gap(px(6.))
+		.child(pixel::stepped_popup_backdrop(fill_color, rim, [SHEET_STEP; 4]))
+		.child(search_el)
+		.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(210.)).overflow_y_scroll().gap(px(2.)).children(rows).test_support())
+		.test_support()
+		.into_any_element()
+}
+
+#[derive(Clone, Copy, Default)]
+struct SliderDrag {
+	dragging: bool,
+	draft_idx: Option<usize>,
+}
+
+fn slider_track_canvas(ratio: f32, bounds_cell: Rc<Cell<Bounds<Pixels>>>, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let (filled_color, empty_color) = (tokens.text.one, tokens.surface.edge);
+	canvas(
+		move |bounds, _, _| bounds_cell.set(bounds),
+		move |bounds, (), window, _| {
+			let w = f32::from(bounds.size.width);
+			let h = f32::from(bounds.size.height);
+			if w <= SLIDER_THUMB || h <= 0. {
+				return;
+			}
+			let half = SLIDER_THUMB * 0.5;
+			let thumb_cx = half + (w - SLIDER_THUMB) * ratio;
+			let track_y = (h - SLIDER_TRACK_H) * 0.5;
+			let left_w = (thumb_cx - half).max(0.);
+			let right_w = (w - half - thumb_cx).max(0.);
+			window.paint_quad(fill(Bounds::new(bounds.origin + point(px(half), px(track_y)), size(px(left_w), px(SLIDER_TRACK_H))), filled_color));
+			window.paint_quad(fill(Bounds::new(bounds.origin + point(px(thumb_cx), px(track_y)), size(px(right_w), px(SLIDER_TRACK_H))), empty_color));
+			let thumb = Bounds::new(bounds.origin + point(px(thumb_cx - half), px((h - SLIDER_THUMB) * 0.5)), size(px(SLIDER_THUMB), px(SLIDER_THUMB)));
+			window.paint_quad(fill(thumb, filled_color));
+		},
+	)
+	.absolute()
+	.inset_0()
+	.into_any_element()
+}
+
+fn slider_stop_cells(page: &Entity<SettingsPage>, drag: &Entity<SliderDrag>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	TEXT_SIZES
+		.iter()
+		.enumerate()
+		.map(|(i, &stop)| {
+			let (p_click, p_key, d_click) = (page.clone(), page.clone(), drag.clone());
+			let id = ctl(PAGE, &format!("size-{i}"));
+			let seg = div()
+				.id(id.clone())
+				.flex_1()
+				.h_full()
+				.cursor_pointer()
+				.on_click(move |_, _, cx| {
+					d_click.update(cx, |d, _| *d = SliderDrag::default());
+					p_click.update(cx, |p, cx| p.set_text_size(stop, cx));
+				})
+				.on_key_down(move |event: &KeyDownEvent, _, cx| {
+					let next = match event.keystroke.key.as_str() {
+						"left" | "down" => Some(i.saturating_sub(1)),
+						"right" | "up" => Some((i + 1).min(TEXT_SIZES.len() - 1)),
+						"enter" | "space" => Some(i),
+						_ => None,
+					};
+					if let Some(idx) = next {
+						cx.stop_propagation();
+						p_key.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
+					}
+				})
+				.test_support();
+			focus::take(seg, &id, px(0.), window, cx).into_any_element()
+		})
+		.collect()
+}
+
+fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+	let saved_idx = text_size_index(text_size);
+	let drag = window.use_keyed_state("settings:text-size-drag", cx, |_, _| SliderDrag::default());
+	let bounds_cell = window.use_keyed_state("settings:text-size-bounds", cx, |_, _| Rc::new(Cell::new(Bounds::<Pixels>::default()))).read(cx).clone();
+	let active_idx = drag.read(cx).draft_idx.unwrap_or(saved_idx);
+	let pct = format!("{}%", (TEXT_SIZES[active_idx] * 100.0).round() as u32);
+	let track_canvas = slider_track_canvas(slider_thumb_ratio(active_idx), bounds_cell.clone(), cx);
+	let stops = slider_stop_cells(page, &drag, window, cx);
+
+	let (d_down, b_down, p_down) = (drag.clone(), bounds_cell.clone(), page.clone());
+	let (d_move, b_move) = (drag.clone(), bounds_cell.clone());
+	let (d_up, b_up, p_up) = (drag.clone(), bounds_cell, page.clone());
+	let (d_out, p_out) = (drag, page.clone());
+	let track = div()
+		.id(reg("settings:text-size-slider"))
+		.relative()
+		.flex_1()
+		.min_w(px(140.))
+		.h(px(24.))
+		.cursor_pointer()
+		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+			let b = b_down.get();
+			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
+			d_down.update(cx, |d, cx| {
+				*d = SliderDrag { dragging: true, draft_idx: Some(idx) };
+				cx.notify();
+			});
+			p_down.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
+		})
+		.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+			if !d_move.read(cx).dragging {
+				return;
+			}
+			if event.pressed_button != Some(MouseButton::Left) {
+				d_move.update(cx, |d, cx| {
+					*d = SliderDrag::default();
+					cx.notify();
+				});
+				return;
+			}
+			let b = b_move.get();
+			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
+			if d_move.read(cx).draft_idx != Some(idx) {
+				d_move.update(cx, |d, cx| {
+					d.draft_idx = Some(idx);
+					cx.notify();
+				});
+			}
+		})
+		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, cx| {
+			if !d_up.read(cx).dragging {
+				return;
+			}
+			let b = b_up.get();
+			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
+			d_up.update(cx, |d, cx| {
+				*d = SliderDrag::default();
+				cx.notify();
+			});
+			p_up.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
+		})
+		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+			if let Some(idx) = d_out.read(cx).draft_idx {
+				d_out.update(cx, |d, cx| {
+					*d = SliderDrag::default();
+					cx.notify();
+				});
+				p_out.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
+			}
+		})
+		.child(track_canvas)
+		.child(h_flex().size_full().children(stops))
+		.test_support();
+
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.w_full()
 		.gap(px(8.))
+		.child(Words::new("Text size", Role::Body, tokens.text.one).named(PAGE, "size-lbl"))
 		.child(
 			h_flex()
 				.w_full()
-				.justify_between()
-				.child(Words::new("Text size", Role::Body, tokens.text.one).named(PAGE, "size-lbl"))
-				.child(Words::new(pct, Role::Count, tokens.text.two).named(PAGE, "size-val")),
+				.items_center()
+				.gap(px(14.))
+				.child(track)
+				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(pct, Role::Count, tokens.text.one).named(PAGE, "size-val"))),
 		)
-		.child(h_flex().w_full().flex_wrap().gap(px(6.)).children(stops))
 		.into_any_element()
 }
 
@@ -307,10 +495,10 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 		"classic" => (tokens.spaces[0].fill, tokens.text.on_space),
 		_ => (preset_swatch(GRAPHITE_HEX).0, preset_swatch(GRAPHITE_HEX).2),
 	};
-	let ring = if active { tokens.text.one } else { tokens.surface.track };
+	let ring = if active { tokens.text.one } else { tokens.surface.track.opacity(0.) };
 	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Flat)
 		.h_auto()
-		.w(px(80.))
+		.w(px(84.))
 		.p(px(4.))
 		.child(
 			v_flex()
@@ -319,15 +507,20 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 				.gap(px(6.))
 				.child(
 					div()
-						.size(px(52.))
-						.rounded(tokens.radius.block)
-						.bg(bg)
+						.p(px(4.))
+						.rounded(px(ICON_RING_RADIUS))
 						.border_2()
 						.border_color(ring)
-						.flex()
-						.items_center()
-						.justify_center()
-						.child(Words::new("g", Role::Display, mark).named(PAGE, &format!("icon-g-{slug}"))),
+						.child(
+							div()
+								.size(px(56.))
+								.rounded(px(14.))
+								.bg(bg)
+								.flex()
+								.items_center()
+								.justify_center()
+								.child(Words::new("g", Role::Display, mark).named(PAGE, &format!("icon-g-{slug}"))),
+						),
 				)
 				.child(Words::new(SharedString::from(name.to_owned()), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("icon-lbl-{slug}"))),
 		)
@@ -347,4 +540,85 @@ fn live_preview_card(cx: &App) -> AnyElement {
 		.child(Words::new("Take two points and slide one toward the other.", Role::Reading, tokens.text.one).named(PAGE, "prev-p3").wraps())
 		.into_any_element();
 	settings_group("preview", "Preview", vec![body], cx)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn text_size_slider_maps_pointer_positions_and_ratios_across_the_75_to_200_ladder() {
+		assert_eq!(slider_stop_for_x(0., 220.), 0);
+		assert_eq!(slider_stop_for_x(7., 220.), 0);
+		assert_eq!(slider_stop_for_x(213., 220.), TEXT_SIZES.len() - 1);
+		assert_eq!(slider_stop_for_x(999., 220.), TEXT_SIZES.len() - 1);
+		assert!((slider_thumb_ratio(0) - 0.).abs() < 1e-4);
+		assert!((slider_thumb_ratio(TEXT_SIZES.len() - 1) - 1.).abs() < 1e-4);
+		assert_eq!(text_size_index(0.75), 0);
+		assert_eq!(text_size_index(1.0), 2);
+		assert_eq!(text_size_index(1.25), 4);
+		assert_eq!(text_size_index(2.0), TEXT_SIZES.len() - 1);
+		for i in 0..TEXT_SIZES.len() {
+			let track_w = 220.;
+			let x = SLIDER_THUMB * 0.5 + (track_w - SLIDER_THUMB) * slider_thumb_ratio(i);
+			assert_eq!(slider_stop_for_x(x, track_w), i, "stop {i} should round-trip cleanly");
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn appearance_graphite_slider_and_anchored_font_popup_work_in_headless_window() {
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, size};
+
+		use crate::frame::Frame;
+		use crate::headless;
+		use crate::pages::Place;
+		use crate::pages::settings::SettingsSection;
+		use crate::records::feed::Snapshot;
+		use crate::records::settings_page::{AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot};
+
+		let mut cx = headless::context();
+		let now = cx.background_executor.now();
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(900.)), |window, cx| {
+			cx.new(|cx| {
+				let mut frame = Frame::fixed(Snapshot::waiting(now), window, cx);
+				frame.open_at(Place::Settings, cx);
+				frame
+			})
+		});
+		let snap = SettingsSnapshot {
+			general: GeneralSettingsRecord::default(),
+			appearance: AppearanceSettingsRecord::default(),
+			vault: None,
+			vault_read_failed: false,
+			data_dir: "/tmp/godspeed".into(),
+			data_dir_short: "~/godspeed-data".into(),
+			godspeed_dir: "/tmp/godspeed".into(),
+			godspeed_dir_short: "~/godspeed".into(),
+			version: gs_base::config::VERSION.into(),
+		};
+		cx.update_window(window, |_, _, cx| {
+			let page = frame.read(cx).settings().clone();
+			page.update(cx, |p, cx| p.set_fixture(snap, SettingsSection::Appearance, cx));
+		})
+		.unwrap();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		if std::env::var_os("GS_LAYOUT_PICTURES").is_some() {
+			headless::picture(&mut cx, window, "p4-settings-appearance-graphite-1500");
+		}
+
+		// Click the 125% stop on the Text Size slider and verify live state update.
+		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "size-4"), cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - 1.25).abs() < 0.01);
+
+		// Click the anchored Reading font trigger and verify the .lh-pop menu mounts.
+		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "font-trigger"), cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let menu_id = reg("settings:font-menu");
+		let has_menu = cx.update_window(window, |_, window, _| window.elements().into_iter().any(|el| el.path().last() == Some(&menu_id))).unwrap();
+		assert!(has_menu, "Reading font trigger should mount anchored .lh-pop menu");
+	}
 }
