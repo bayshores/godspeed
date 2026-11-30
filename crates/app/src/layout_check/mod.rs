@@ -28,6 +28,7 @@ mod screens_mock;
 mod screens_popups;
 mod screens_questions;
 mod screens_reading;
+mod screens_settings_agent;
 mod screens_sound;
 mod screens_state;
 mod shortcuts;

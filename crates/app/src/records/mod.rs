@@ -12,6 +12,8 @@ pub(crate) mod lesson_sheets;
 pub(crate) mod lesson_start;
 pub(crate) mod mock;
 pub(crate) mod progress;
+pub(crate) mod settings_agent;
+pub(crate) mod settings_plugins;
 pub(crate) mod space_study;
 pub(crate) mod spaces;
 pub(crate) mod ticks;

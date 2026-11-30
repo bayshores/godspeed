@@ -8,6 +8,8 @@
 
 pub(crate) mod activity;
 mod activity_sections;
+pub(crate) mod agent_card;
+mod agent_card_state;
 pub(crate) mod choice;
 pub(crate) mod confidence;
 pub(crate) mod countdown;
@@ -40,6 +42,11 @@ pub(crate) mod placeholder;
 pub(crate) mod popup;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
+pub(crate) mod settings_plugins;
+mod settings_plugins_sheets;
+pub(crate) mod settings_teacher;
+pub(crate) mod settings_teaching;
+mod settings_teaching_panels;
 pub(crate) mod shortcuts;
 pub(crate) mod study;
 pub(crate) mod teacher_popover;

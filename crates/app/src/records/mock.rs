@@ -240,7 +240,7 @@ pub(crate) fn parse_run_outcome(raw: &Json) -> RunOutcomeRecord {
 	RunOutcomeRecord { examples, error, printed }
 }
 
-fn stop_text(stop: Stop) -> String {
+pub(crate) fn stop_text(stop: Stop) -> String {
 	let raw = match stop {
 		Stop::Refuse(_, msg) | Stop::Throw(msg) => msg,
 	};

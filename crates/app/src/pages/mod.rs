@@ -14,6 +14,9 @@ pub(crate) mod mock;
 mod mock_actions;
 pub(crate) mod progress;
 mod progress_parts;
+pub(crate) mod settings_plugins;
+pub(crate) mod settings_teacher;
+pub(crate) mod settings_teaching;
 
 use gpui_kit::SharedString;
 

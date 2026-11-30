@@ -1,0 +1,221 @@
+//! Settings → Teacher page state: wraps the shared `AgentSetupState` with teacher name,
+//! godspeed folder picker, and per-agent custom start command editor.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use gs_base::events::EventKind;
+use gs_core::records::settings::DEFAULT_TEACHER_NAME;
+use gs_services::app::teacher_name;
+
+use crate::bridge;
+use crate::kit::agent_card::AgentSetupState;
+use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::records::settings_agent::{change_agent_folder, save_start_command, save_teacher_name};
+
+/// Live state for Settings → Teacher.
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
+pub(crate) struct SettingsTeacherPage {
+	app: Option<Arc<gs_services::App>>,
+	pub(crate) agent_setup: Entity<AgentSetupState>,
+	pub(crate) teacher_name: SharedString,
+	pub(crate) name_input: Entity<InputState>,
+	pub(crate) command_input: Entity<InputState>,
+	pub(crate) changing_command: bool,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+	pub(crate) scroll: gpui_kit::ScrollHandle,
+	_events: Option<Task<()>>,
+	_read: Option<Task<()>>,
+	_action: Option<Task<()>>,
+	_picker: Option<Task<()>>,
+	_subs: Vec<Subscription>,
+}
+
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "mounted by the Settings shell; verified in layout_check::screens_settings_agent"))]
+impl SettingsTeacherPage {
+	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let initial_name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
+		let agent_setup = cx.new(|cx| AgentSetupState::new(app.clone(), window, cx));
+		let name_clone = initial_name.clone();
+		let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name_clone).placeholder(DEFAULT_TEACHER_NAME));
+		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
+		let name_sub = cx.subscribe_in(&name_input, window, |this, _, event: &InputEvent, window, cx| {
+			if matches!(event, InputEvent::PressEnter { .. }) {
+				this.save_name(window, cx);
+			}
+		});
+		let cmd_sub = cx.subscribe(&command_input, |this, _, event: &InputEvent, cx| {
+			if matches!(event, InputEvent::PressEnter { .. }) {
+				this.save_command(None, cx);
+			}
+		});
+		let events = app.as_ref().map(|svc| {
+			bridge::on_event(&svc.events, &[EventKind::RecordChanged], cx, |this, _, cx| {
+				this.refresh_teacher_name(cx);
+			})
+		});
+		Self {
+			app,
+			agent_setup,
+			teacher_name: initial_name.into(),
+			name_input,
+			command_input,
+			changing_command: false,
+			busy: false,
+			error: None,
+			scroll: gpui_kit::ScrollHandle::new(),
+			_events: events,
+			_read: None,
+			_action: None,
+			_picker: None,
+			_subs: vec![name_sub, cmd_sub],
+		}
+	}
+
+	pub(crate) fn refresh_teacher_name(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self._read = Some(bridge::read(
+			cx,
+			"read teacher name",
+			move || teacher_name(&app),
+			|this, res, cx| {
+				if let Ok(name) = res {
+					this.teacher_name = name.into();
+					cx.notify();
+				}
+			},
+		));
+	}
+
+	/// Saves the typed teacher name (blank resets to the default teacher name).
+	pub(crate) fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		let raw = self.name_input.read(cx).value().trim().to_owned();
+		let next = (!raw.is_empty()).then_some(raw);
+		self.busy = true;
+		self.error = None;
+		cx.notify();
+		let window_handle = window.window_handle();
+		self._action = Some(bridge::run(
+			cx,
+			"save teacher name",
+			async move { save_teacher_name(app, next).await },
+			move |this, res, cx| {
+				this.busy = false;
+				match res {
+					Ok(Ok(saved)) => {
+						let display = if saved.is_empty() { DEFAULT_TEACHER_NAME.to_owned() } else { saved };
+						this.teacher_name = display.clone().into();
+						let _ = window_handle.update(cx, |_, window, cx| {
+							this.name_input.update(cx, |input, cx| input.set_value(display, window, cx));
+						});
+					}
+					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+				}
+				cx.notify();
+			},
+		));
+	}
+
+	pub(crate) fn open_command_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let current = {
+			let setup = self.agent_setup.read(cx);
+			let agent = setup.current_agent();
+			setup.folder.as_ref().and_then(|f| f.start_command(agent)).unwrap_or_default().to_owned()
+		};
+		self.command_input.update(cx, |input, cx| input.set_value(current, window, cx));
+		self.changing_command = true;
+		self.error = None;
+		cx.notify();
+	}
+
+	pub(crate) fn close_command_editor(&mut self, cx: &mut Context<Self>) {
+		self.changing_command = false;
+		self.error = None;
+		cx.notify();
+	}
+
+	/// Saves the typed custom start command for the active agent (or clears it when blank).
+	pub(crate) fn save_command(&mut self, command_override: Option<String>, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		let agent = self.agent_setup.read(cx).current_agent();
+		let command = command_override.unwrap_or_else(|| self.command_input.read(cx).value().trim().to_owned());
+		self.busy = true;
+		self.error = None;
+		cx.notify();
+		self._action = Some(bridge::run(
+			cx,
+			"save start command",
+			async move { save_start_command(app, agent, command).await },
+			|this, res, cx| {
+				this.busy = false;
+				match res {
+					Ok(Ok(folder)) => {
+						this.changing_command = false;
+						this.agent_setup.update(cx, |setup, cx| setup.apply_folder(folder, cx));
+					}
+					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+				}
+				cx.notify();
+			},
+		));
+	}
+
+	/// Opens the native folder picker and moves godspeed's folder to the chosen directory.
+	pub(crate) fn pick_folder_dialog(&mut self, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let entity = cx.entity().downgrade();
+		self._picker = Some(pick_paths(
+			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Choose godspeed folder".into()) },
+			Rc::new(move |paths, cx| {
+				if let Some(first) = paths.into_iter().next() {
+					let path = first.to_string_lossy().into_owned();
+					let _ = entity.update(cx, |this, cx| this.change_folder(path, cx));
+				}
+			}),
+			cx,
+		));
+	}
+
+	/// Points godspeed's agent folder to `folder` via `set_up_agent_folder`.
+	pub(crate) fn change_folder(&mut self, folder: String, cx: &mut Context<Self>) {
+		if self.busy || folder.trim().is_empty() {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		self.busy = true;
+		self.error = None;
+		cx.notify();
+		self._action = Some(bridge::run(
+			cx,
+			"change agent folder",
+			async move { change_agent_folder(app, folder).await },
+			|this, res, cx| {
+				this.busy = false;
+				match res {
+					Ok(Ok(view)) => this.agent_setup.update(cx, |setup, cx| setup.apply_folder(view, cx)),
+					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+				}
+				cx.notify();
+			},
+		));
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_command_editor_open(&mut self, open: bool, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
+		self.changing_command = open;
+		self.command_input.update(cx, |input, cx| input.set_value(draft.to_owned(), window, cx));
+		cx.notify();
+	}
+}
