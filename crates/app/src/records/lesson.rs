@@ -51,10 +51,10 @@ pub(crate) struct ChoiceOption {
 /// The form a question takes in Your turn.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum QuestionKind {
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
+	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
 	Choice { choices: Vec<ChoiceOption>, right: Vec<usize> },
 	MultiChoice(Box<ChoiceSpec>),
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
+	#[cfg_attr(not(test), expect(dead_code, reason = "constructed by lesson tests and Mac layout fixtures"))]
 	Typed { correct_answer: Option<SharedString>, kind_name: &'static str },
 	Written(Box<WrittenSpec>),
 	Code(Box<CodeSpec>),
