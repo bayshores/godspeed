@@ -1,0 +1,520 @@
+//! Mock Exam page state (`/space/mock/:spaceId/:mockId`): owns the loaded `MockViewRecord`,
+//! per-question working buffers (`Work`), live 1-second exam countdown while running, 4-second
+//! and blur/switch auto-save, and live `EventKind::MocksChanged` reloads. Interactive mutations
+//! live in `pages/mock_actions.rs`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::input::{EditorState, InputEvent, TextareaState};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_base::clock;
+use gs_base::events::EventKind;
+use gs_core::mocks::mock::{MockLanguage, MockState};
+
+use crate::bridge;
+use crate::derive::mock::{Work, answer_json, work_of};
+use crate::frame::Frame;
+use crate::kit::dialog::Open;
+use crate::pages::{Place, SpacePage};
+use crate::reading::TeacherText;
+use crate::records::Read;
+use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcomeRecord, read_mock_view};
+
+const SAVE_EVERY: Duration = Duration::from_secs(4);
+const TICK_EVERY: Duration = Duration::from_secs(1);
+
+/// State entity owned by `Frame` for the active Mock Exam page.
+pub(crate) struct MockPage {
+	pub(super) frame: WeakEntity<Frame>,
+	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(crate) space_id: SharedString,
+	pub(crate) mock_id: SharedString,
+	pub(crate) view: Read<MockViewRecord>,
+	pub(crate) at: usize,
+	pub(crate) works: HashMap<String, Work>,
+	loaded_mock: Option<SharedString>,
+	pub(super) preferred_lang: MockLanguage,
+	pub(super) dirty: bool,
+	/// Question ids whose latest local edits or submission have not yet been acknowledged by the server.
+	pub(super) unsaved: HashSet<String>,
+	pub(super) opened_at_ms: i64,
+	pub(crate) clock_left: Option<u64>,
+	time_up_fired: bool,
+	freeze_clock: bool,
+	pub(crate) action_busy: bool,
+	pub(crate) action_error: Option<SharedString>,
+	pub(crate) confirm_end: Option<Open>,
+	pub(crate) confirm_remove: bool,
+	pub(crate) confirm_start_over: bool,
+	pub(crate) running_examples: bool,
+	pub(crate) run_outcomes: HashMap<(String, &'static str), RunOutcomeRecord>,
+	pub(crate) wrote_open: HashSet<String>,
+	pub(crate) text_input: Entity<TextareaState>,
+	pub(crate) code_editor: Entity<EditorState>,
+	loading_inputs: bool,
+	pub(super) pending_text_load: Option<String>,
+	pub(super) pending_code_load: Option<(MockLanguage, String)>,
+	statement_texts: HashMap<String, Entity<TeacherText>>,
+	feedback_texts: HashMap<String, Entity<TeacherText>>,
+	pub(crate) question_scroll: ScrollHandle,
+	pub(crate) page_scroll: ScrollHandle,
+	_load: Task<()>,
+	pub(super) saves: HashMap<String, Task<()>>,
+	pub(super) _action: Task<()>,
+	pub(super) _run: Task<()>,
+	_timer: Task<()>,
+	_autosave: Task<()>,
+	_events: Task<()>,
+	_inputs: [Subscription; 2],
+}
+
+impl MockPage {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let text_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer here.").auto_grow(6, 20).submit_on_enter(false));
+		let code_editor = cx.new(|cx| EditorState::new(window, cx).language("javascript").folding(false));
+		let sub_text = cx.subscribe(&text_input, |this, state, event: &InputEvent, cx| match event {
+			InputEvent::Change if !this.loading_inputs => {
+				let text = state.read(cx).value().to_string();
+				this.on_text_change(text, cx);
+			}
+			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(None, cx),
+			_ => {}
+		});
+		let sub_code = cx.subscribe(&code_editor, |this, state, event: &InputEvent, cx| match event {
+			InputEvent::Change if !this.loading_inputs => {
+				let code = state.read(cx).value().to_string();
+				this.on_code_change(code, cx);
+			}
+			InputEvent::Blur if !this.loading_inputs && this.dirty => this.save_current_answer(None, cx),
+			_ => {}
+		});
+		Self {
+			frame,
+			app,
+			space_id: SharedString::default(),
+			mock_id: SharedString::default(),
+			view: Read::Waiting { since: Instant::now() },
+			at: 0,
+			works: HashMap::new(),
+			loaded_mock: None,
+			preferred_lang: MockLanguage::Javascript,
+			dirty: false,
+			unsaved: HashSet::new(),
+			opened_at_ms: clock::now_ms(),
+			clock_left: None,
+			time_up_fired: false,
+			freeze_clock: false,
+			action_busy: false,
+			action_error: None,
+			confirm_end: None,
+			confirm_remove: false,
+			confirm_start_over: false,
+			running_examples: false,
+			run_outcomes: HashMap::new(),
+			wrote_open: HashSet::new(),
+			text_input,
+			code_editor,
+			loading_inputs: false,
+			pending_text_load: None,
+			pending_code_load: None,
+			statement_texts: HashMap::new(),
+			feedback_texts: HashMap::new(),
+			question_scroll: ScrollHandle::new(),
+			page_scroll: ScrollHandle::new(),
+			_load: Task::ready(()),
+			saves: HashMap::new(),
+			_action: Task::ready(()),
+			_run: Task::ready(()),
+			_timer: Task::ready(()),
+			_autosave: Task::ready(()),
+			_events: Task::ready(()),
+			_inputs: [sub_text, sub_code],
+		}
+	}
+
+	/// Opens `mock` inside `space`, resetting per-mock transient state and subscribing to live
+	/// `EventKind::MocksChanged` updates.
+	pub(crate) fn open(&mut self, space: SharedString, mock: SharedString, cx: &mut Context<Self>) {
+		if self.space_id == space && self.mock_id == mock && !matches!(self.view, Read::Failed(_)) {
+			return;
+		}
+		self.space_id = space.clone();
+		self.mock_id = mock;
+		self.view = Read::Waiting { since: Instant::now() };
+		self.at = 0;
+		self.works.clear();
+		self.loaded_mock = None;
+		self.dirty = false;
+		self.unsaved.clear();
+		self.opened_at_ms = clock::now_ms();
+		self.clock_left = None;
+		self.time_up_fired = false;
+		self.freeze_clock = false;
+		self.action_busy = false;
+		self.action_error = None;
+		self.confirm_end = None;
+		self.confirm_remove = false;
+		self.confirm_start_over = false;
+		self.running_examples = false;
+		self.run_outcomes.clear();
+		self.wrote_open.clear();
+		self.statement_texts.clear();
+		self.feedback_texts.clear();
+		self.saves.clear();
+		self._action = Task::ready(());
+		self._run = Task::ready(());
+		self._timer = Task::ready(());
+		self._autosave = Task::ready(());
+		self._events = match &self.app {
+			Some(app) => bridge::on_event(&app.events, &[EventKind::MocksChanged], cx, move |this: &mut MockPage, event, cx| {
+				if event.payload["spaceId"].as_str() == Some(space.as_ref()) {
+					this.reload(cx);
+				}
+			}),
+			None => Task::ready(()),
+		};
+		self.reload(cx);
+		cx.notify();
+	}
+
+	/// Leaves the mock page: flushes any unsaved running answer and stops live loops.
+	pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+		if self.dirty && self.is_running() {
+			self.save_current_answer(None, cx);
+		}
+		self._timer = Task::ready(());
+		self._autosave = Task::ready(());
+		self._events = Task::ready(());
+		self.confirm_end = None;
+	}
+
+	/// Re-reads the current mock from `gs_services`.
+	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let (space_id, mock_id) = (self.space_id.to_string(), self.mock_id.to_string());
+		if space_id.is_empty() || mock_id.is_empty() {
+			return;
+		}
+		if matches!(self.view, Read::Failed(_)) {
+			self.view = Read::Waiting { since: Instant::now() };
+			cx.notify();
+		}
+		let (expected_space, expected_mock) = (self.space_id.clone(), self.mock_id.clone());
+		self._load = bridge::run(cx, "read mock view", read_mock_view(app, space_id, mock_id), move |this, result, cx| {
+			if this.space_id != expected_space || this.mock_id != expected_mock {
+				return;
+			}
+			match result {
+				Ok(Ok(view)) => this.apply_view(view, cx),
+				Ok(Err(why)) | Err(why) => {
+					this.view = Read::Failed(why);
+					this.sync_loops(cx);
+				}
+			}
+			cx.notify();
+		});
+	}
+
+	fn apply_view(&mut self, view: MockViewRecord, cx: &mut Context<Self>) {
+		let prev_state = self.view.ready().map(|v| v.mock.state);
+		let next_state = view.mock.state;
+		let is_new_load = self.loaded_mock.as_ref() != Some(&view.mock.id) || self.works.is_empty();
+		if is_new_load && !view.mock.questions.is_empty() {
+			self.loaded_mock = Some(view.mock.id.clone());
+			self.works = view
+				.mock
+				.questions
+				.iter()
+				.map(|q| (q.id.clone(), work_of(q.code_fn(), view.mock.answers.get(&q.id), self.preferred_lang)))
+				.collect();
+			self.at = view.mock.questions.iter().position(|q| !view.mock.answers.get(&q.id).is_some_and(|a| a.submitted)).unwrap_or(0);
+			self.opened_at_ms = clock::now_ms();
+		} else {
+			for q in &view.mock.questions {
+				self.works.entry(q.id.clone()).or_insert_with(|| work_of(q.code_fn(), view.mock.answers.get(&q.id), self.preferred_lang));
+			}
+			if !view.mock.questions.is_empty() && self.at >= view.mock.questions.len() {
+				self.at = 0;
+			}
+		}
+		if prev_state == Some(MockState::Paused) && next_state == MockState::Running {
+			self.opened_at_ms = clock::now_ms();
+		}
+		if next_state != MockState::Running {
+			self.confirm_end = None;
+		}
+		self.rebuild_text_caches(&view, cx);
+		self.view = Read::Ready(view);
+		if is_new_load || prev_state != Some(next_state) {
+			self.queue_current_inputs();
+		}
+		self.sync_loops(cx);
+	}
+
+	fn rebuild_text_caches(&mut self, view: &MockViewRecord, cx: &mut Context<Self>) {
+		for q in &view.mock.questions {
+			if !self.statement_texts.contains_key(&q.id) {
+				let statement = q.statement.clone();
+				self.statement_texts.insert(q.id.clone(), cx.new(|cx| TeacherText::new(&statement, None, cx)));
+			}
+			if let Some(grade) = view.mock.grades.as_ref().and_then(|g| g.get(&q.id))
+				&& !grade.feedback.is_empty()
+				&& !self.feedback_texts.contains_key(&q.id)
+			{
+				let feedback = grade.feedback.clone();
+				self.feedback_texts.insert(q.id.clone(), cx.new(|cx| TeacherText::new(&feedback, None, cx)));
+			}
+		}
+	}
+
+	fn sync_loops(&mut self, cx: &mut Context<Self>) {
+		let Some(view) = self.view.ready() else {
+			self.clock_left = None;
+			self._timer = Task::ready(());
+			self._autosave = Task::ready(());
+			return;
+		};
+		let state = view.mock.state;
+		let timed = view.mock.format_minutes.is_some();
+		self.clock_left = match state {
+			MockState::Running => view.mock.seconds_left(clock::now_ms()),
+			MockState::Paused => view.mock.paused_left,
+			_ => None,
+		};
+		self._timer = if state == MockState::Running && timed && !self.freeze_clock {
+			if self.clock_left == Some(0) && !self.time_up_fired {
+				self.time_up_fired = true;
+				self.end_mock(cx);
+				Task::ready(())
+			} else {
+				self.spawn_clock_loop(cx)
+			}
+		} else {
+			Task::ready(())
+		};
+		self._autosave = if state == MockState::Running && self.app.is_some() {
+			self.spawn_autosave_loop(cx)
+		} else {
+			Task::ready(())
+		};
+	}
+
+	fn spawn_clock_loop(&self, cx: &mut Context<Self>) -> Task<()> {
+		cx.spawn(async move |this, cx| {
+			while {
+				cx.background_executor().timer(TICK_EVERY).await;
+				this.update(cx, |this, cx| this.on_clock_tick(cx)).unwrap_or(false)
+			} {}
+		})
+	}
+
+	fn spawn_autosave_loop(&self, cx: &mut Context<Self>) -> Task<()> {
+		cx.spawn(async move |this, cx| {
+			while {
+				cx.background_executor().timer(SAVE_EVERY).await;
+				this.update(cx, |this, cx| this.on_autosave_tick(cx)).unwrap_or(false)
+			} {}
+		})
+	}
+
+	fn on_autosave_tick(&mut self, cx: &mut Context<Self>) -> bool {
+		if !self.is_running() {
+			return false;
+		}
+		if self.dirty {
+			self.save_current_answer(None, cx);
+		}
+		true
+	}
+
+	fn on_clock_tick(&mut self, cx: &mut Context<Self>) -> bool {
+		let Some(view) = self.view.ready() else {
+			return false;
+		};
+		if view.mock.state != MockState::Running || view.mock.format_minutes.is_none() {
+			return false;
+		}
+		let left = view.mock.seconds_left(clock::now_ms()).unwrap_or(0);
+		self.clock_left = Some(left);
+		cx.notify();
+		if left == 0 && !self.time_up_fired {
+			self.time_up_fired = true;
+			self.end_mock(cx);
+			return false;
+		}
+		true
+	}
+
+	pub(crate) fn is_running(&self) -> bool {
+		self.view.ready().is_some_and(|v| v.mock.state == MockState::Running)
+	}
+
+	pub(crate) fn current_question(&self) -> Option<&MockQuestion> {
+		self.view.ready()?.mock.questions.get(self.at)
+	}
+
+	pub(crate) fn current_work(&self) -> Option<&Work> {
+		let q = self.current_question()?;
+		self.works.get(&q.id)
+	}
+
+	pub(crate) fn statement_entity(&self, question_id: &str) -> Option<&Entity<TeacherText>> {
+		self.statement_texts.get(question_id)
+	}
+
+	pub(crate) fn feedback_entity(&self, question_id: &str) -> Option<&Entity<TeacherText>> {
+		self.feedback_texts.get(question_id)
+	}
+
+	/// Applies any queued question text/code load inside render, where `Window` is available.
+	pub(crate) fn apply_pending_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(text) = self.pending_text_load.take() {
+			self.loading_inputs = true;
+			self.text_input.update(cx, |input, cx| input.set_value(text, window, cx));
+			self.loading_inputs = false;
+		}
+		if let Some((lang, code)) = self.pending_code_load.take() {
+			self.loading_inputs = true;
+			self.code_editor.update(cx, |ed, cx| {
+				ed.set_highlighter(lang.as_str(), cx);
+				ed.set_value(code, window, cx);
+			});
+			self.loading_inputs = false;
+		}
+	}
+
+	pub(super) fn queue_current_inputs(&mut self) {
+		let Some(q) = self.current_question().cloned() else { return };
+		let Some(work) = self.works.get(&q.id).cloned() else { return };
+		match &q.body {
+			QuestionBody::Text => self.pending_text_load = Some(work.text),
+			QuestionBody::Code { .. } => self.pending_code_load = Some((work.language, work.code_for(work.language).to_owned())),
+		}
+	}
+
+	fn on_text_change(&mut self, text: String, cx: &mut Context<Self>) {
+		let Some(id) = self.current_question().map(|q| q.id.clone()) else { return };
+		if let Some(work) = self.works.get_mut(&id) {
+			work.text = text;
+			self.dirty = true;
+			cx.notify();
+		}
+	}
+
+	fn on_code_change(&mut self, code: String, cx: &mut Context<Self>) {
+		let Some(id) = self.current_question().map(|q| q.id.clone()) else { return };
+		if let Some(work) = self.works.get_mut(&id) {
+			let lang = work.language;
+			work.set_code(lang, code);
+			self.dirty = true;
+			cx.notify();
+		}
+	}
+
+	/// Syncs the active GPUI input widget's live text into `self.works` so programmatic edits,
+	/// pastes, or IME commits are never missed on save, switch, pause, end, or Run examples.
+	pub(super) fn sync_open_widget_into_work(&mut self, cx: &App) {
+		let Some(q) = self.current_question().cloned() else { return };
+		let Some(work) = self.works.get_mut(&q.id) else { return };
+		match &q.body {
+			QuestionBody::Text if self.pending_text_load.is_none() => {
+				work.text = self.text_input.read(cx).value().to_string();
+			}
+			QuestionBody::Code { .. } if self.pending_code_load.is_none() => {
+				let lang = work.language;
+				work.set_code(lang, self.code_editor.read(cx).value().to_string());
+			}
+			_ => {}
+		}
+	}
+
+	pub(super) fn snapshot_current_for_save(&mut self, set_submitted: Option<bool>, cx: &App) -> Option<(String, gs_json::Json)> {
+		self.sync_open_widget_into_work(cx);
+		let q = self.current_question()?.clone();
+		let now = clock::now_ms();
+		let elapsed = ((now - self.opened_at_ms).max(0) as f64) / 1000.0;
+		self.opened_at_ms = now;
+		let work = self.works.get_mut(&q.id)?;
+		work.seconds += elapsed;
+		if let Some(submitted) = set_submitted {
+			work.submitted = submitted;
+		}
+		self.dirty = false;
+		self.unsaved.insert(q.id.clone());
+		Some((q.id.clone(), answer_json(q.code_fn(), work)))
+	}
+
+	/// Snapshots every unacknowledged question plus the currently open question so `Pause` and
+	/// `End` flush all local edits and submissions before changing mock state.
+	pub(super) fn snapshot_all_pending_saves(&mut self, cx: &App) -> Vec<(String, gs_json::Json)> {
+		let _ = self.snapshot_current_for_save(None, cx);
+		let Some(view) = self.view.ready() else {
+			return Vec::new();
+		};
+		view.mock
+			.questions
+			.iter()
+			.filter(|q| self.unsaved.contains(&q.id))
+			.filter_map(|q| self.works.get(&q.id).map(|w| (q.id.clone(), answer_json(q.code_fn(), w))))
+			.collect()
+	}
+
+	/// Destination when clicking the deadline link or after removing the mock.
+	pub(crate) fn back_place(&self) -> Place {
+		if let Some(id) = self.view.ready().and_then(|v| v.deadline_id.clone()) {
+			return Place::Deadline(id);
+		}
+		Place::Space { id: self.space_id.clone(), page: SpacePage::Deadlines }
+	}
+
+	/// Drops the End mock dialog once its leave animation finishes, and returns whether it is drawn.
+	pub(crate) fn prune_end_dialog(&mut self, window: &mut Window, cx: &App) -> bool {
+		if self.confirm_end.as_ref().is_some_and(|open| open.gone(window, cx)) {
+			self.confirm_end = None;
+		}
+		self.confirm_end.is_some()
+	}
+
+	/// Injects a deterministic mock view for layout checks and unit tests.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture(
+		&mut self,
+		view: MockViewRecord,
+		at: usize,
+		outcomes: Vec<((String, MockLanguage), RunOutcomeRecord)>,
+		freeze_clock: bool,
+		cx: &mut Context<Self>,
+	) {
+		self.space_id = view.space_id.clone();
+		self.mock_id = view.mock.id.clone();
+		self.freeze_clock = freeze_clock;
+		self.loaded_mock = None;
+		self.works.clear();
+		self.run_outcomes = outcomes.into_iter().map(|((q, l), r)| ((q, l.as_str()), r)).collect();
+		self.wrote_open.clear();
+		self.action_busy = false;
+		self.action_error = None;
+		self.confirm_end = None;
+		self.confirm_remove = false;
+		self.confirm_start_over = false;
+		self.statement_texts.clear();
+		self.feedback_texts.clear();
+		self.apply_view(view, cx);
+		if let Some(ready) = self.view.ready()
+			&& at < ready.mock.questions.len()
+		{
+			self.at = at;
+			self.queue_current_inputs();
+		}
+		cx.notify();
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_failed_fixture(&mut self, why: &str, cx: &mut Context<Self>) {
+		self.view = Read::Failed(why.to_owned());
+		self.sync_loops(cx);
+		cx.notify();
+	}
+}

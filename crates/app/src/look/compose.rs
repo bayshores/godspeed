@@ -10,9 +10,10 @@ use crate::derive::studied::Studied;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityRow, ActivityState, Doing};
+use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
@@ -71,6 +72,8 @@ pub(crate) enum Head {
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
+	/// A mock exam: its space (for the square), deadline link, mock number, and live countdown clock.
+	Mock { space: Option<Space>, mock: Entity<MockPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }
@@ -97,8 +100,14 @@ pub(crate) struct FrameParts {
 	pub(crate) activity: ActivityState,
 	/// When Activity last opened or closed; none if it never has.
 	pub(crate) activity_changed: Option<Moment>,
-	/// What the teacher did, for Activity's list, each row with the number its fade is kept by.
+	/// What the teacher did, for Activity's scripted list, each row with the number its fade is kept by.
 	pub(crate) watched: Vec<(u64, ActivityRow)>,
+	/// Live 4-section Activity data (`You asked`, `Running in the background`, `Recent`, `Graph costs`).
+	pub(crate) activity_live: ActivityPanelModel,
+	/// Follow slip shown at the page's foot while Activity is shut and a round is live or just finished.
+	pub(crate) follow_slip: Option<FollowSlipModel>,
+	/// Live sidebar teacher popover data (waiting approvals, ready lessons, Go to, last-day deadline).
+	pub(crate) teacher_popover: TeacherPopoverModel,
 	/// Whether Activity's Follow switch is on.
 	pub(crate) follow: bool,
 	/// Saved Activity pane width when the learner resized it; `None` uses the look's default.

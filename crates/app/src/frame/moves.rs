@@ -4,7 +4,6 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
-use gs_json::Json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
@@ -14,6 +13,7 @@ use crate::motion::swap::Swap;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::{Place, SpacePage};
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::route;
@@ -77,6 +77,8 @@ impl Frame {
 		self.arrive(&place, cx);
 		if place != *self.place.shown() {
 			self.place.swap_to(place, cx);
+			self.follow_on_navigate();
+			self.reload_activity(cx);
 			self.tell(cx);
 		}
 		cx.notify();
@@ -106,6 +108,9 @@ impl Frame {
 		if matches!(self.place.shown(), Place::SavedLesson(_)) && self.place.shown() != place {
 			self.lesson.update(cx, LessonPage::leave_chat);
 		}
+		if matches!(self.place.shown(), Place::Mock { .. }) && self.place.shown() != place {
+			self.mock.update(cx, MockPage::leave);
+		}
 		match place {
 			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
@@ -125,6 +130,10 @@ impl Frame {
 			Place::Ask(chat_id) => {
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
 				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
+			}
+			Place::Mock { space, mock } => {
+				self.last_space = Some(space.clone());
+				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
@@ -149,13 +158,6 @@ impl Frame {
 				eprintln!("[frame] couldn't tell the services the window's page: {err}");
 			}
 		});
-	}
-
-	/// An entry of what the teacher did: one marked `open` takes the window to its page.
-	pub(super) fn opened(&mut self, entry: &Json, cx: &mut Context<Self>) {
-		if entry["open"].truthy() {
-			self.go(route::place_of(entry["page"].str_or_empty(), entry["spaceId"].as_str()), cx);
-		}
 	}
 
 	/// Whether a lesson start request is currently in flight.
@@ -217,6 +219,11 @@ impl Frame {
 	/// Starts or continues a lesson on files in `space`.
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
 		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, None, cx);
+	}
+
+	/// Starts a review lesson on one question of a graded mock in `space`.
+	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
+		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
 	}
 
 	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
@@ -291,8 +298,8 @@ impl Frame {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
 		self.study.update(cx, |study, cx| study.fail_start(words.clone(), cx));
-		// On Home and Study, the page already renders the lesson-start error inline; avoid saying it twice.
-		if matches!(*self.place.shown(), Place::Home | Place::Study) {
+		// On Home, Study, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
+		if matches!(*self.place.shown(), Place::Home | Place::Study | Place::Mock { .. }) {
 			return;
 		}
 		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);

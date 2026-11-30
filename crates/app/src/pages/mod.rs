@@ -18,6 +18,8 @@ pub(crate) mod lesson_homework;
 pub(crate) mod lesson_panels;
 mod lesson_stream;
 pub(crate) mod lesson_state;
+pub(crate) mod mock;
+mod mock_actions;
 pub(crate) mod progress;
 pub(crate) mod progress_actions;
 mod progress_parts;

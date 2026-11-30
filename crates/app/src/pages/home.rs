@@ -48,7 +48,10 @@ impl HomePage {
 			InputEvent::PressEnter { .. } => page.study(window, cx),
 			InputEvent::Change => {
 				if let Some(frame) = page.frame.upgrade() {
-					frame.update(cx, |frame, cx| frame.clear_lesson_start_error(cx));
+					frame.update(cx, |frame, cx| {
+						frame.clear_lesson_start_error(cx);
+						frame.note_typing(cx);
+					});
 				}
 			}
 			_ => {}
@@ -72,8 +75,8 @@ impl HomePage {
 		cx.notify();
 	}
 
-	/// Lights up `deadline_id` once in Home's week after returning from a lesson's Done for today.
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Frame::light_home_deadline; tested in layout_check::screens_home_live"))]
+	/// Lights up `deadline_id` once in Home's week after returning from a lesson's Done for today
+	/// or a Follow visit.
 	pub(crate) fn light_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
 		self.lit_deadline = Some((deadline_id, Moment::now(cx)));
 		cx.notify();

@@ -196,7 +196,7 @@ fn failure_text(failure: SpaceFailure) -> String {
 	failure.error
 }
 
-fn stop_text(err: Stop) -> String {
+pub(crate) fn stop_text(err: Stop) -> String {
 	match err {
 		Stop::Refuse(_, msg) | Stop::Throw(msg) => msg,
 	}

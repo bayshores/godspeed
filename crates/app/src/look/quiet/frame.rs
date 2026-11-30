@@ -3,22 +3,26 @@
 //! place where the page would keep too little. At a narrow window the sidebar is hidden, and the
 //! head's sidebar key slides it in over the page, which dims.
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, TestSupportExt as _, Window, div, px};
 
 use super::lesson_head::lesson_head;
+use super::mock::mock_head;
 use super::sidebar::{doing_dot, sidebar};
 use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
 use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
+use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::words::{Role, Words};
-use crate::kit::{activity, ctl, reg, reg_fills};
+use crate::kit::{activity, ctl, follow_slip, not_built, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
 use crate::magnifier;
@@ -48,9 +52,16 @@ fn page_without_activity(window: Pixels, nav: Option<Pixels>, inset: Pixels) -> 
 pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	let width = Width::of(viewport);
-	let (nav, inset, beside, over, dim) = {
+	let (nav, inset, default_beside, beside, over, dim) = {
 		let tokens = &cx.look().tokens;
-		(tokens.size.nav.at(width), tokens.space.inset.at(width), parts.activity_width.map(px).unwrap_or(tokens.size.activity), tokens.size.nav_over, tokens.surface.dim)
+		(
+			tokens.size.nav.at(width),
+			tokens.space.inset.at(width),
+			tokens.size.activity,
+			parts.activity_width.map(px).unwrap_or(tokens.size.activity),
+			tokens.size.nav_over,
+			tokens.surface.dim,
+		)
 	};
 	let room = ActivityRoom::of(page_without_activity(viewport, nav, inset), beside, inset);
 	let (moves, slide) = (cx.look().moves.activity, cx.look().moves.slide);
@@ -68,14 +79,18 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		[shade.into_any_element(), side.into_any_element()]
 	});
 	let head = head(&parts, width, nav.is_none(), window, cx);
-	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, parts.follow, room.hides(), window, cx);
+	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx);
 	let page_bounds = parts.page_bounds.clone();
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
+	let frame_clear_lit = parts.frame.clone();
 	let page = div()
 		.id(reg_fills("page", "fills the panel height"))
 		.size_full()
 		.on_prepaint(move |bounds, _, _| page_bounds.set(bounds))
+		.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+			frame_clear_lit.update(cx, |frame, cx| frame.clear_lit_targets(cx));
+		})
 		.on_pinch(move |event: &PinchEvent, _, cx| {
 			frame_pinch.update(cx, |frame, cx| frame.pinch_page(event, cx));
 		})
@@ -112,11 +127,22 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 				Some(changed) if open => moves.from + (1. - moves.from) * changed.at(moves.contents, moves.after, Travel::Tone, window, cx),
 				_ => 1.,
 			};
-			(page_with_drawer, (shown > 0.).then(|| docked_activity(content, beside, shown, inset, contents, cx)))
+			(page_with_drawer, (shown > 0.).then(|| docked_activity(&parts.frame, content, (default_beside, beside, shown, inset, contents), window, cx)))
 		}
 	};
+	let slip = parts.follow_slip.as_ref().map(|slip| follow_slip::follow_slip(&parts.frame, slip, window, cx));
 	let tokens = &cx.look().tokens;
-	let panel = v_flex().id(reg_fills("panel", "fills the window height around the page")).size_full().min_w_0().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(head).child(div().flex_1().min_h_0().child(area)).test_support();
+	let panel = v_flex()
+		.id(reg_fills("panel", "fills the window height around the page"))
+		.size_full()
+		.min_w_0()
+		.bg(tokens.surface.page)
+		.rounded(tokens.radius.panel)
+		.overflow_hidden()
+		.child(head)
+		.child(div().flex_1().min_h_0().child(area))
+		.children(slip)
+		.test_support();
 	let left = if nav.is_some() { px(0.) } else { inset };
 	h_flex()
 		.relative()
@@ -130,10 +156,25 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 }
 
 /// Activity docked at the right as a second panel, with the `shown` share of its width and of the
-/// inset at its right, its contents at their full width and clipped while it opens or closes.
-fn docked_activity(content: AnyElement, full: Pixels, shown: f32, inset: Pixels, contents: f32, cx: &App) -> AnyElement {
+/// inset at its right, its contents at their full width and clipped while it opens or closes. Once
+/// fully open, its leading edge is draggable and keyboard-resizable via `kit::pane`.
+fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full, shown, inset, contents): (Pixels, Pixels, f32, Pixels, f32), window: &mut Window, cx: &mut App) -> AnyElement {
+	let inner = div().w(full).h_full().opacity(contents).child(content);
+	let body = if (shown - 1.).abs() < 0.01 {
+		let resize_frame = frame.clone();
+		let bounds = PaneBounds { initial: f32::from(default_w), min: 260., max: 560. };
+		resizable_pane(
+			PaneSpec { page: "activity", thing: "resize".into(), width: f32::from(full), bounds },
+			inner,
+			Rc::new(move |width, _, cx| resize_frame.update(cx, |frame, cx| frame.set_pane_width("activity", width, cx))),
+			window,
+			cx,
+		)
+	} else {
+		inner.into_any_element()
+	};
 	let tokens = &cx.look().tokens;
-	let panel = div().id(reg("activity")).size_full().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(div().w(full).h_full().opacity(contents).child(content)).test_support();
+	let panel = div().id(reg("activity")).size_full().bg(tokens.surface.page).rounded(tokens.radius.panel).overflow_hidden().child(body).test_support();
 	div().flex_none().w((full + inset) * shown).h_full().pt(inset).pr(inset * shown).pb(inset).child(panel).into_any_element()
 }
 
@@ -150,6 +191,7 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			}
 			Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
 			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
+			Head::Mock { space, mock } => mock_head(&parts.frame, space.as_ref(), mock, width, window, cx),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};

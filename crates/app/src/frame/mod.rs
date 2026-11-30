@@ -5,6 +5,7 @@
 
 mod activity;
 mod corner;
+mod follow;
 mod keys;
 mod moves;
 mod pages;
@@ -23,7 +24,9 @@ use gpui_kit::{AnyWindowHandle, App, Bounds, ClickEvent, Context, Entity, FocusH
 use gs_base::clock;
 use gs_base::events::EventKind;
 
+use self::activity::ActivityLive;
 use self::corner::CornerState;
+use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use crate::bridge;
@@ -33,6 +36,7 @@ use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, drawer_confirm_dialog};
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::files_tab::cards::files_confirm_dialog;
 use crate::kit::lesson::more::lesson_dialog;
+use crate::kit::mock::end_dialog as mock_end_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::lesson_bar::LessonBar;
@@ -48,6 +52,7 @@ use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
+use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
 use crate::pages::space_dialog::SpaceDialogState;
 use crate::pages::study::StudyPage;
@@ -110,6 +115,10 @@ pub(crate) struct Frame {
 	notices: NoticeStack,
 	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
 	corner: CornerState,
+	/// Live 4-section Activity data, background abort state, and ready lessons.
+	activity_live: ActivityLive,
+	/// Follow engine, visit tour queue, Follow slip state, and full-border lit targets.
+	follow: FollowEngine,
 	/// Single in-flight guard and last failure message for starting any lesson.
 	lesson_start: LessonStartState,
 	/// A reopen save started from a Close space notice's Undo key.
@@ -130,10 +139,11 @@ pub(crate) struct Frame {
 	ask_page: Entity<AskPage>,
 	files: Entity<FilesPage>,
 	file_tree: Entity<FileTreeDrawerPage>,
+	mock: Entity<MockPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 7],
+	_pages: [Subscription; 8],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -142,8 +152,6 @@ pub(crate) struct Frame {
 	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
 	_telling: Task<()>,
-	/// The pages the teacher opens.
-	_opened: Task<()>,
 	_activation: Subscription,
 	/// Remembered window and view state in `<data>/view-state.json` (in-memory in hidden runs and tests).
 	view_state: ViewStateStore,
@@ -168,7 +176,6 @@ impl Frame {
 	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, live_audio: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", cx));
-		let opened = bridge::on_event(&app.events, &[EventKind::AgentAction], cx, |frame: &mut Frame, event, cx| frame.opened(&event.payload, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let space_checked = bridge::on_event(&app.events, &[EventKind::SpaceChecked], cx, |frame: &mut Frame, event, cx| {
 			if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
@@ -178,7 +185,6 @@ impl Frame {
 		let audio = if live_audio { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
 		frame.startup_due = live_audio;
-		frame._opened = opened;
 		frame._settled = settled;
 		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app, cx);
@@ -221,7 +227,8 @@ impl Frame {
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
-		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this, app.clone(), window, cx));
+		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
+		let mock = cx.new(|cx| MockPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, cx| { frame.changes.progress += 1; cx.notify(); }),
@@ -230,6 +237,7 @@ impl Frame {
 			cx.observe(&ask_page, |frame, _, cx| { frame.changes.ask += 1; cx.notify(); }),
 			cx.observe(&files, |frame, _, cx| { frame.changes.files += 1; cx.notify(); }),
 			cx.observe(&file_tree, |_, _, cx| cx.notify()),
+			cx.observe(&mock, |_, _, cx| cx.notify()),
 		];
 		let mut history = History::new();
 		history.push(Place::Home);
@@ -258,6 +266,8 @@ impl Frame {
 			_space_dialog_sub: None,
 			notices: NoticeStack::default(),
 			corner: CornerState::default(),
+			activity_live: ActivityLive::default(),
+			follow: FollowEngine::default(),
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
 			pending_space: None,
@@ -272,6 +282,7 @@ impl Frame {
 			ask_page,
 			files,
 			file_tree,
+			mock,
 			bar,
 			_feed,
 			_pages,
@@ -280,7 +291,6 @@ impl Frame {
 			_starting: Task::ready(()),
 			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
-			_opened: Task::ready(()),
 			_activation,
 			view_state,
 			_bounds: None,
@@ -394,6 +404,15 @@ impl Frame {
 		&self.file_tree
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn mock(&self) -> &Entity<MockPage> {
+		&self.mock
+	}
+
+	pub(crate) fn lesson_start_state(&self) -> &LessonStartState {
+		&self.lesson_start
+	}
+
 	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
 	pub(crate) fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
 		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| !s.closed).map(|s| s.id.clone()));
@@ -445,6 +464,7 @@ impl Frame {
 	/// Switches Activity's Follow on or off and saves it to the view-state file.
 	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
 		self.view_state.set_follow(on);
+		self.on_follow_toggle(on);
 		cx.notify();
 	}
 
@@ -524,12 +544,16 @@ impl Render for Frame {
 		let files_modal = files_confirm_dialog(&self.files, window, cx);
 		let drawer_modal = drawer_confirm_dialog(&self.file_tree, window, cx);
 		let space_modal = self.space_dialog_drawn(&teacher, window, cx);
+		let mock_modal = mock_end_dialog(&self.mock, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
-		let doing = self.lesson.read(cx).doing();
+		let doing = self.teacher_doing(cx);
 		let follow = self.view_state.state().follow;
 		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
 		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
+		let activity_live = self.activity_panel_model(cx);
+		let follow_slip = self.follow_slip_model();
+		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
@@ -544,6 +568,9 @@ impl Render for Frame {
 			activity,
 			activity_changed,
 			watched,
+			activity_live,
+			follow_slip,
+			teacher_popover,
 			follow,
 			activity_width,
 			nav_out,
@@ -566,5 +593,6 @@ impl Render for Frame {
 			.children(lesson_modal)
 			.children(files_modal)
 			.children(drawer_modal)
+			.children(mock_modal)
 	}
 }

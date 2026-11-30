@@ -1,12 +1,15 @@
 //! Rust ports of what today's browser works out from the server's records, each named after the
 //! function it ports and carrying its TypeScript tests.
 
+pub(crate) mod activity;
+pub(crate) mod follow;
 pub(crate) mod gap_card;
 pub(crate) mod home;
 pub(crate) mod ideas;
 pub(crate) mod lesson;
 pub(crate) mod lesson_dock;
 pub(crate) mod lesson_layout;
+pub(crate) mod mock;
 pub(crate) mod next;
 pub(crate) mod progress;
 pub(crate) mod search;

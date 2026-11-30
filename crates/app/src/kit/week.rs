@@ -154,10 +154,11 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let color_of_name = if outline { tokens.text.two } else { words };
 	let struck = striking(fit(Words::new(item.name.clone(), Role::Key, color_of_name).named("week", &id)), fit(Words::new(item.name.clone(), Role::Key, color_of_name)), strike);
 	let when = item.detail.clone().filter(|_| detail).map(|when| Words::new(when, Role::Ui, tokens.text.three).named("week", &format!("{id}-when")).cut());
-	let lit = model.lit_deadline.as_ref().is_some_and(|(lit_id, moment)| {
-		let moves = &cx.look().moves.lesson;
-		*lit_id == id && moment.at(moves.lit_out, moves.lit_in.length + moves.lit_held, Travel::Tone, window, cx) < 1.
-	});
+	let lit = model.frame.read(cx).is_target_lit(&format!("deadline:{id}"))
+		|| model.lit_deadline.as_ref().is_some_and(|(lit_id, moment)| {
+			let moves = &cx.look().moves.lesson;
+			*lit_id == id && moment.at(moves.lit_out, moves.lit_in.length + moves.lit_held, Travel::Tone, window, cx) < 1.
+		});
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat).border_1().border_dashed().border_color(fill).child(mark)
 	} else {

@@ -7,6 +7,7 @@
 //! what it holds, with the reason). `test_support()` adds no layout node.
 
 pub(crate) mod activity;
+mod activity_sections;
 pub(crate) mod ask;
 pub(crate) mod choice;
 pub(crate) mod confidence;
@@ -21,6 +22,7 @@ pub(crate) mod files_in;
 pub(crate) mod files_tab;
 pub(crate) mod focus;
 pub(crate) mod fold;
+pub(crate) mod follow_slip;
 pub(crate) mod home_continue;
 pub(crate) mod home_gap;
 pub(crate) mod home_overdue;
@@ -32,6 +34,7 @@ pub(crate) mod lesson;
 pub(crate) mod marks;
 pub(crate) mod menu;
 pub(crate) mod meters;
+pub(crate) mod mock;
 pub(crate) mod not_built;
 pub(crate) mod notice;
 pub(crate) mod pane;
@@ -44,6 +47,7 @@ pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
 pub(crate) mod study;
 pub(crate) mod study_page;
+pub(crate) mod teacher_popover;
 pub(crate) mod week;
 pub(crate) mod week_card;
 pub(crate) mod words;

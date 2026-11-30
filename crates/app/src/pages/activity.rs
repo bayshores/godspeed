@@ -1,10 +1,15 @@
-//! Activity's open state, its rows and its room, with no look in it. Activity starts closed; the
-//! learner opens or closes it, and a key that asks the teacher to do something while the learner
-//! stays and watches opens it by itself. Nothing closes it but the learner: a change of page
-//! leaves it as it is. It docks beside the page while the page keeps `PAGE_LEAST`, and takes
-//! the page's whole area where it would not.
+//! Activity's open state, its live 4-section panel model, Follow slip model, sidebar teacher
+//! popover model, and its room, with no look in it. Activity starts closed; the learner opens or
+//! closes it, and a key that asks the teacher to do something while the learner stays and watches
+//! opens it by itself. Nothing closes it but the learner: a change of page leaves it as it is.
+
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{Pixels, SharedString, px};
+
+use crate::derive::activity::{ActivityFeedData, AgentActionRecord, AskedRow, GraphCostData, ReadyLesson, RecentRow, TimelineRow};
+use crate::derive::follow::SlipView;
+use crate::pages::Place;
 
 /// The least the page keeps beside Activity.
 const PAGE_LEAST: f32 = 480.;
@@ -43,11 +48,13 @@ pub(crate) enum Doing {
 	Idle,
 	/// Working, on its newest step once it has one.
 	Working(Option<SharedString>),
+	/// A reply waits in another lesson (`your turn`).
+	YourTurn,
 	/// An Allow card waits for the learner.
 	NeedsYou,
 }
 
-/// A row of what the teacher did, in Activity's list.
+/// A row of what the teacher did, in Activity's scripted list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ActivityRow {
 	/// "You asked", with what the key asked.
@@ -58,6 +65,77 @@ pub(crate) enum ActivityRow {
 	Step(SharedString),
 	/// The teacher's reply is ready, with "Read".
 	Replied,
+}
+
+/// Live 4-section data drawn inside Activity (`You asked`, `Running in the background`, `Recent`,
+/// `Graph costs`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ActivityPanelModel {
+	pub(crate) asked_rows: Vec<AskedRow>,
+	pub(crate) asked_unsent: Vec<SharedString>,
+	pub(crate) round_chat_id: Option<SharedString>,
+	pub(crate) round_rows: Vec<TimelineRow>,
+	pub(crate) stopping_talks: HashSet<SharedString>,
+	pub(crate) stop_errors: HashMap<SharedString, SharedString>,
+	pub(crate) feed: ActivityFeedData,
+	pub(crate) open_blob: Option<SharedString>,
+	pub(crate) abort_pending: HashSet<SharedString>,
+	pub(crate) abort_failed: HashSet<SharedString>,
+	pub(crate) recent: Vec<RecentRow>,
+	pub(crate) graph_costs: Option<GraphCostData>,
+	pub(crate) now_ms: i64,
+}
+
+impl ActivityPanelModel {
+	pub(crate) fn is_empty(&self) -> bool {
+		self.asked_rows.is_empty()
+			&& self.asked_unsent.is_empty()
+			&& self.feed.blobs.is_empty()
+			&& self.feed.failed.is_empty()
+			&& self.recent.is_empty()
+			&& self.graph_costs.is_none()
+	}
+}
+
+/// Render model for Quiet's Follow slip docked at the page's foot.
+#[derive(Clone, Debug)]
+pub(crate) struct FollowSlipModel {
+	pub(crate) view: SlipView,
+	pub(crate) chat_id: Option<SharedString>,
+	pub(crate) following: bool,
+	pub(crate) return_to_name: Option<SharedString>,
+	pub(crate) go_label: Option<SharedString>,
+	pub(crate) open: bool,
+	pub(crate) stopping: bool,
+	pub(crate) stop_error: bool,
+}
+
+/// Soonest deadline inside its last 24 hours, shown in the sidebar teacher popover.
+#[derive(Clone, Debug)]
+pub(crate) struct DueSoonCard {
+	pub(crate) space_id: SharedString,
+	pub(crate) space_color: usize,
+	pub(crate) name: SharedString,
+	pub(crate) left: SharedString,
+}
+
+/// Render model for Quiet's compact bottom-left sidebar teacher popover.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TeacherPopoverModel {
+	pub(crate) teacher: SharedString,
+	pub(crate) activity_open: bool,
+	pub(crate) waits_at: Option<Place>,
+	pub(crate) ready_lessons: Vec<ReadyLesson>,
+	pub(crate) go_offer: Option<(SharedString, AgentActionRecord)>,
+	pub(crate) due_soon: Option<DueSoonCard>,
+	pub(crate) background_count: usize,
+}
+
+impl TeacherPopoverModel {
+	/// True when the sidebar teacher row has live peek items worth offering a popover for.
+	pub(crate) fn has_items(&self) -> bool {
+		self.waits_at.is_some() || !self.ready_lessons.is_empty() || self.go_offer.is_some() || self.due_soon.is_some()
+	}
 }
 
 /// Where an open Activity goes.

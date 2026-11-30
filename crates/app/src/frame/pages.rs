@@ -40,6 +40,9 @@ impl Frame {
 				Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
 			}
 			Place::NoSpace(SpacePage::Progress) => Head::Named { title: "Lessons with no space".into() },
+			Place::Mock { space, .. } => {
+				Head::Mock { space: spaces.iter().find(|open| &open.id == space).cloned(), mock: self.mock.clone() }
+			}
 			other => Head::Named { title: other.name() },
 		}
 	}
@@ -80,6 +83,10 @@ impl Frame {
 				let frame_ref = frame.clone();
 				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
 				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::Mock { .. } => {
+				let (mock, frame_ref) = (self.mock.clone(), frame.clone());
+				container_query(move |size, window, cx| quiet::mock(&mock, &frame_ref, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());

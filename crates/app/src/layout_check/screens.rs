@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_fields, screens_files, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_fields, screens_files, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -79,6 +79,7 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// Screens whose dedicated tests stay in `shortcuts.rs` and `tab_order.rs`, named here so every
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
+	("activity:all", screens_activity::activity_follow_and_popover_pass_layout_at_all_four_widths),
 	("approvals:all", screens_approvals::approval_and_start_screens_pass_at_all_four_widths),
 	("ask:all", screens_ask::ask_screens_and_interactions_pass_at_all_four_widths),
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
@@ -87,6 +88,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("lesson-layout:all", screens_lesson_layout::lesson_layout_screens_pass_at_all_four_widths),
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
+	("mock:all", screens_mock::mock_screens_and_live_flows_pass_at_all_four_widths),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("questions:all", screens_questions::question_screens_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
@@ -139,7 +141,7 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 		},
 		Place::Deadline(_) => (13, one("deadline", Place::Deadline("dl_mid".into()))),
 		Place::CheatSheet(_) => (14, one("cheat-sheet", Place::CheatSheet("dl_mid".into()))),
-		Place::Mock { .. } => (15, one("mock", Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() })),
+		Place::Mock { .. } => (15, screens_mock::mock_screens()),
 		Place::SavedLesson(_) => (16, lesson_screens()),
 		Place::Gone(_) => (17, one("gone", Place::Gone("/missing".into()))),
 	}
