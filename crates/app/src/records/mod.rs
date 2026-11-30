@@ -6,6 +6,7 @@ pub(crate) mod ask;
 pub(crate) mod cheat_sheet;
 pub(crate) mod deadlines;
 pub(crate) mod feed;
+pub(crate) mod graph;
 pub(crate) mod lesson;
 pub(crate) mod lesson_approvals;
 pub(crate) mod lesson_panels;

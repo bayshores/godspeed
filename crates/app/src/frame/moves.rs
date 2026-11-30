@@ -4,7 +4,7 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
-use gs_json::Json;
+use gs_json::{Json, json};
 use gs_services::app::window_page::{WindowPage, set_window_page};
 use gs_services::turns::deadline_lesson::{DeadlineLesson, deadline_lesson};
 use gs_services::turns::files_lesson::files_lesson;
@@ -14,7 +14,7 @@ use super::Frame;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::motion::swap::Swap;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::records::Read;
@@ -91,10 +91,19 @@ impl Frame {
 		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.place.shown() != place {
 			self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
 		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && self.place.shown() != place {
+			self.graph.update(cx, |graph, _| graph.leave_graph());
+		}
 		match place {
-			Place::Space { id, .. } => {
+			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
+				if *page == SpacePage::Graph {
+					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
+				}
+			}
+			Place::NoSpace(SpacePage::Graph) => {
+				self.graph.update(cx, |graph, cx| graph.open_scope(None, cx));
 			}
 			Place::Ask(chat_id) => {
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
@@ -165,6 +174,13 @@ impl Frame {
 	/// Starts a real lesson on one or more topic ids in `space`.
 	pub(crate) fn start_topics_lesson(&mut self, space: Option<SharedString>, topics: Vec<String>, cx: &mut Context<Self>) {
 		self.start_created(space, LessonStart::Topics(topics), cx);
+	}
+
+	/// Starts a real lesson focused on a single picked fact (`id`, `name`, `statement`).
+	pub(crate) fn start_fact_lesson(&mut self, space: Option<SharedString>, fact: (String, String, String), cx: &mut Context<Self>) {
+		let (id, name, statement) = fact;
+		let pick = json!({ "id": id, "name": name, "statement": statement });
+		self.start_created(space, LessonStart::Typed { title: String::new(), picks: vec![pick], nearest: Vec::new() }, cx);
 	}
 
 	/// Starts a real lesson on a path topic in `space`.

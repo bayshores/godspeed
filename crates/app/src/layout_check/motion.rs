@@ -224,7 +224,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
 	settle(&mut cx, window);
-	press_key(&mut cx, window, "secondary-f");
+	press_key(&mut cx, window, "secondary-b");
 	draw(&mut cx, window);
 	check_overlay(&mut cx, window, Some("reg:said"), "pop enter (start)");
 	step_draw(&mut cx, window, 70);

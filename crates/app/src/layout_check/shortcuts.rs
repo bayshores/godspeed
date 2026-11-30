@@ -40,8 +40,8 @@ fn each_key_goes_where_todays_key_goes() {
 	let (mut cx, window, frame) = open(1100., |_| progress_full(clock::now_ms()), progress(SpacePage::Files));
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph goes to the open space's Graph");
-	press(&mut cx, window, "secondary-f");
-	assert!(shows(&mut cx, window, reg("said")), "Find did not say it is not built yet on Graph");
+	press(&mut cx, window, "secondary-b");
+	assert!(shows(&mut cx, window, reg("said")), "ToggleFileTree did not say it is not built yet");
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
 	settle(&mut cx, window);

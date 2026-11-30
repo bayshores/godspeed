@@ -27,6 +27,7 @@ use self::popups::{AskModal, SearchModal};
 use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
+use crate::kit::graph::graph_dialog;
 use crate::kit::lesson::more::lesson_dialog;
 use crate::kit::not_built::Said;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
@@ -40,6 +41,7 @@ use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
+use crate::pages::graph::GraphPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
@@ -108,10 +110,11 @@ pub(crate) struct Frame {
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
 	cheat_sheet: Entity<CheatSheetPage>,
+	graph: Entity<GraphPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 5],
+	_pages: [Subscription; 6],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -188,8 +191,9 @@ impl Frame {
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
-		let ask_page = cx.new(|cx| AskPage::new(this, app.clone(), window, cx));
+		let ask_page = cx.new(|cx| AskPage::new(this.clone(), app.clone(), window, cx));
 		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
+		let graph = cx.new(|cx| GraphPage::new(this, app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
@@ -203,6 +207,10 @@ impl Frame {
 			}),
 			cx.observe(&cheat_sheet, |frame, _, cx| {
 				frame.changes.cheat_sheet += 1;
+				cx.notify();
+			}),
+			cx.observe(&graph, |frame, _, cx| {
+				frame.changes.graph += 1;
 				cx.notify();
 			}),
 		];
@@ -239,6 +247,7 @@ impl Frame {
 			lesson,
 			ask_page,
 			cheat_sheet,
+			graph,
 			bar,
 			_feed,
 			_pages,
@@ -356,6 +365,11 @@ impl Frame {
 		&self.cheat_sheet
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn graph(&self) -> &Entity<GraphPage> {
+		&self.graph
+	}
+
 	/// Gives the frame's own keys the keys, as Esc in a field does: where a Tab from the top starts.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn take_keys(&self, window: &mut Window, cx: &mut App) {
@@ -438,6 +452,7 @@ impl Render for Frame {
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
+		let graph_modal = graph_dialog(&self.graph, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();
@@ -472,5 +487,6 @@ impl Render for Frame {
 			.children(search)
 			.children(ask)
 			.children(lesson_modal)
+			.children(graph_modal)
 	}
 }

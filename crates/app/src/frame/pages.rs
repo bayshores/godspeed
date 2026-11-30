@@ -15,6 +15,7 @@ use crate::look::compose::{Head, Room};
 use crate::look::{ActiveLook as _, quiet};
 use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
+use crate::pages::graph::GraphModel;
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
@@ -80,6 +81,16 @@ impl Frame {
 				let space = ElementId::Name(format!("space:{id}").into());
 				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
 			}
+			Place::Space { id, page: SpacePage::Graph } => {
+				let (frame_ref, graph) = (frame.clone(), self.graph.clone());
+				let model = self.models.graph.of((changes.feed, changes.graph, Some(id.clone())), || GraphModel::new(feed, frame_ref, graph, cx));
+				container_query(move |size, window, cx| quiet::graph(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::NoSpace(SpacePage::Graph) => {
+				let (frame_ref, graph) = (frame.clone(), self.graph.clone());
+				let model = self.models.graph.of((changes.feed, changes.graph, None), || GraphModel::new(feed, frame_ref, graph, cx));
+				container_query(move |size, window, cx| quiet::graph(&model, Room::of(size), window, cx)).into_any_element()
+			}
 			Place::CheatSheet(deadline_id) => {
 				let sheet = self.cheat_sheet.clone();
 				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
@@ -108,11 +119,13 @@ pub(super) struct Changes {
 	pub(super) lesson: u64,
 	pub(super) ask: u64,
 	pub(super) cheat_sheet: u64,
+	pub(super) graph: u64,
 }
 
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
 type AskKey = (u64, u64, i64, Option<SharedString>, Option<SharedString>);
 type CheatSheetKey = (u64, u64, SharedString);
+type GraphKey = (u64, u64, Option<SharedString>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
@@ -123,6 +136,7 @@ pub(super) struct Models {
 	lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
+	graph: Kept<GraphKey, GraphModel>,
 }
 
 impl Models {

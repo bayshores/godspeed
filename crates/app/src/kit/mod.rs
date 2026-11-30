@@ -21,6 +21,7 @@ pub(crate) mod field;
 pub(crate) mod files_in;
 pub(crate) mod focus;
 pub(crate) mod fold;
+pub(crate) mod graph;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
 pub(crate) mod keymap;

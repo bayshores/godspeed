@@ -2,6 +2,10 @@
 //! function it ports and carrying its TypeScript tests.
 
 pub(crate) mod cheat_sheet;
+pub(crate) mod graph;
+pub(crate) mod graph_chain;
+pub(crate) mod graph_figures;
+pub(crate) mod graph_layout;
 pub(crate) mod home;
 pub(crate) mod ideas;
 pub(crate) mod lesson;

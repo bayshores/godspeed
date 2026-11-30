@@ -36,7 +36,7 @@ impl Frame {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
-					frame.say("find", cx);
+					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
@@ -150,6 +150,12 @@ impl Frame {
 		}
 		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
 			self.cheat_sheet.update(cx, |sheet, cx| sheet.close_approval_steer(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
+			&& self.graph.update(cx, |graph, cx| graph.escape(window, cx))
+		{
+			window.focus(&self.focus, cx);
 			return;
 		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
