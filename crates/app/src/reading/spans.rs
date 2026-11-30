@@ -1,0 +1,343 @@
+//! Source-preserving Markdown content boundaries: splits text into prose, native/escaped code
+//! blocks and math spans (both native `$`/`$$` and legacy `\(`/`\[`), keeping exact byte offsets.
+
+use markdown::mdast::Node;
+use markdown::{Constructs, ParseOptions};
+
+#[derive(Clone, Debug)]
+pub(super) enum ContentSpan {
+	Prose(String),
+	Code { raw: String, escaped_fence: bool },
+	Math { raw: String, open: String, body: String, close: String, display: bool },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LiteralRange {
+	start: usize,
+	end: usize,
+	escaped_fence: bool,
+}
+
+/// Whether the byte at `i` is preceded by an odd number of backslashes.
+pub(super) fn escaped(text: &str, mut i: usize) -> bool {
+	let bytes = text.as_bytes();
+	let mut count = 0;
+	while i > 0 && bytes[i - 1] == b'\\' {
+		count += 1;
+		i -= 1;
+	}
+	count % 2 == 1
+}
+
+pub(super) fn leading_run(slice: &[u8], target: u8) -> usize {
+	slice.iter().take_while(|&&b| b == target).count()
+}
+
+pub(super) fn next_char_step(text: &str, i: usize) -> usize {
+	text[i..].chars().next().map_or(1, char::len_utf8)
+}
+
+fn starts_with_blank_line(s: &str) -> bool {
+	let rest = if let Some(r) = s.strip_prefix("\r\n") {
+		r
+	} else if let Some(r) = s.strip_prefix('\n') {
+		r
+	} else {
+		return false;
+	};
+	let rest = rest.trim_start_matches([' ', '\t']);
+	rest.starts_with('\n') || rest.starts_with("\r\n")
+}
+
+pub(super) fn parse_mdast(source: &str, options: &ParseOptions) -> Option<Node> {
+	std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| markdown::to_mdast(source, options)))
+		.ok()
+		.and_then(Result::ok)
+}
+
+fn markdown_math_options() -> ParseOptions {
+	ParseOptions {
+		constructs: Constructs { math_flow: true, math_text: true, ..Constructs::gfm() },
+		math_text_single_dollar: true,
+		..ParseOptions::gfm()
+	}
+}
+
+/// Uses the renderer's CommonMark+math grammar for literal code ranges, keeping byte offsets intact.
+fn native_literal_ranges(text: &str, offset: usize) -> Vec<LiteralRange> {
+	let Some(root) = parse_mdast(text, &markdown_math_options()) else {
+		return Vec::new();
+	};
+	let mut pending = vec![&root];
+	let mut ranges = Vec::new();
+	while let Some(node) = pending.pop() {
+		match node {
+			Node::Code(code) => {
+				if let Some(pos) = &code.position {
+					ranges.push(LiteralRange { start: pos.start.offset + offset, end: pos.end.offset + offset, escaped_fence: false });
+				}
+			}
+			Node::InlineCode(code) => {
+				if let Some(pos) = &code.position {
+					ranges.push(LiteralRange { start: pos.start.offset + offset, end: pos.end.offset + offset, escaped_fence: false });
+				}
+			}
+			_ => {
+				if let Some(children) = node.children() {
+					pending.extend(children.iter());
+				}
+			}
+		}
+	}
+	ranges
+}
+
+pub(super) fn parse_fence_open(line: &str) -> Option<(u8, usize)> {
+	let spaces = line.bytes().take(3).take_while(|&b| b == b' ').count();
+	let rest = &line[spaces..];
+	let ch = *rest.as_bytes().first()?;
+	if ch != b'`' && ch != b'~' {
+		return None;
+	}
+	let len = leading_run(rest.as_bytes(), ch);
+	if len < 3 {
+		return None;
+	}
+	if ch == b'`' && rest[len..].contains('`') {
+		return None;
+	}
+	Some((ch, len))
+}
+
+pub(super) fn parse_fence_close(line: &str) -> Option<(u8, usize)> {
+	let spaces = line.bytes().take(3).take_while(|&b| b == b' ').count();
+	let rest = &line[spaces..];
+	let ch = *rest.as_bytes().first()?;
+	if ch != b'`' && ch != b'~' {
+		return None;
+	}
+	let len = leading_run(rest.as_bytes(), ch);
+	if len < 3 {
+		return None;
+	}
+	if rest[len..].bytes().all(|b| b == b' ' || b == b'\t') { Some((ch, len)) } else { None }
+}
+
+/// Splits `text` into virtual lines at physical breaks or odd backslash runs before `n`/`r\n`.
+fn virtual_lines(text: &str) -> Vec<(usize, usize)> {
+	let bytes = text.as_bytes();
+	let mut lines = Vec::new();
+	let mut start = 0;
+	let mut i = 0;
+	while i < bytes.len() {
+		if bytes[i] == b'\r' {
+			lines.push((start, i));
+			i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' { 2 } else { 1 };
+			start = i;
+		} else if bytes[i] == b'\n' {
+			lines.push((start, i));
+			i += 1;
+			start = i;
+		} else if bytes[i] == b'\\' {
+			let slashes = leading_run(&bytes[i..], b'\\');
+			let after = i + slashes;
+			let suffix = if text[after..].starts_with("r\\n") {
+				3
+			} else if text[after..].starts_with('n') {
+				1
+			} else {
+				0
+			};
+			if suffix > 0 && slashes % 2 == 1 {
+				let boundary = i + slashes - 1;
+				lines.push((start, boundary));
+				i = after + suffix;
+				start = i;
+			} else {
+				i = after + suffix;
+			}
+		} else {
+			i += next_char_step(text, i);
+		}
+	}
+	lines.push((start, text.len()));
+	lines
+}
+
+fn escaped_fence_ranges(text: &str, mut native: Vec<LiteralRange>) -> (Vec<LiteralRange>, Vec<LiteralRange>) {
+	if !text.contains("\\n") || (!text.contains("```") && !text.contains("~~~")) {
+		return (Vec::new(), native);
+	}
+	let lines = virtual_lines(text);
+	let mut ranges = Vec::new();
+	let mut protect = |start: usize, end: usize, complete: bool, native: &mut Vec<LiteralRange>| {
+		let indent = text[start..text.len().min(start + 3)].bytes().take_while(|&b| b == b' ').count();
+		let fence_start = start + indent;
+		let enclosed = native.iter().any(|lit| lit.start <= fence_start && lit.end > start && (lit.start < start || lit.end > end));
+		if !enclosed {
+			ranges.push(LiteralRange { start, end, escaped_fence: complete });
+			if native.iter().any(|lit| lit.start >= start && lit.start < end && lit.end > end) {
+				native.retain(|lit| lit.start < start);
+				native.extend(native_literal_ranges(&text[end..], end));
+			}
+		}
+	};
+	let mut opening: Option<(usize, u8, usize)> = None;
+	for (line_start, line_end) in lines {
+		let value = &text[line_start..line_end];
+		if let Some((open_start, open_ch, open_len)) = opening {
+			if let Some((close_ch, close_len)) = parse_fence_close(value)
+				&& close_ch == open_ch
+				&& close_len >= open_len
+			{
+				protect(open_start, line_end, true, &mut native);
+				opening = None;
+			}
+		} else if let Some((ch, len)) = parse_fence_open(value)
+			&& !native.iter().any(|r| r.start < line_start && r.end > line_start)
+		{
+			opening = Some((line_start, ch, len));
+		}
+	}
+	if let Some((open_start, _, _)) = opening {
+		protect(open_start, text.len(), false, &mut native);
+	}
+	(ranges, native)
+}
+
+fn literal_ranges(text: &str) -> Vec<LiteralRange> {
+	let (fences, native) = escaped_fence_ranges(text, native_literal_ranges(text, 0));
+	let mut out: Vec<LiteralRange> = native
+		.into_iter()
+		.filter(|r| !fences.iter().any(|f| f.start <= r.start && r.start < f.end))
+		.collect();
+	out.extend(fences);
+	out.sort_by_key(|r| r.start);
+	out
+}
+
+fn find_inline_dollar_close(text: &str, start: usize, count: usize, barrier: usize) -> Option<(usize, usize)> {
+	let bytes = text.as_bytes();
+	let mut j = start;
+	while j < text.len() && j < barrier && !starts_with_blank_line(&text[j..]) {
+		if bytes[j] == b'$' && !escaped(text, j) {
+			let n = leading_run(&bytes[j..], b'$');
+			if n == count {
+				return Some((j, j + n));
+			}
+			j += n;
+		} else {
+			j += next_char_step(text, j);
+		}
+	}
+	None
+}
+
+/// Splits `text` into prose, literal code and math spans (both native `$`/`$$` and legacy `\(`/`\[`).
+pub(super) fn read_content_spans(text: &str) -> Vec<ContentSpan> {
+	let bytes = text.as_bytes();
+	let literals = literal_ranges(text);
+	let mut spans = Vec::new();
+	let mut lit_ix = 0;
+	let mut i = 0;
+	let mut plain = 0;
+
+	while i < text.len() {
+		while lit_ix < literals.len() && literals[lit_ix].end <= i {
+			lit_ix += 1;
+		}
+		let barrier = literals.get(lit_ix).map_or(usize::MAX, |r| r.start);
+		if i >= barrier {
+			let lit = literals[lit_ix];
+			if plain < i {
+				spans.push(ContentSpan::Prose(text[plain..i].to_owned()));
+			}
+			spans.push(ContentSpan::Code { raw: text[i..lit.end].to_owned(), escaped_fence: lit.escaped_fence });
+			i = lit.end;
+			plain = lit.end;
+			continue;
+		}
+
+		let mut matched: Option<(String, String, bool, usize, usize)> = None;
+		let mut step = next_char_step(text, i);
+
+		if bytes[i] == b'\\' && !escaped(text, i) && i + 1 < bytes.len() && matches!(bytes[i + 1], b'(' | b'[') {
+			let open = &text[i..i + 2];
+			let close = if open == "\\(" { "\\)" } else { "\\]" };
+			let display = open == "\\[";
+			step = 2;
+			let mut j = i + 2;
+			while j + 1 < text.len() {
+				if j >= barrier || (!display && starts_with_blank_line(&text[j..])) {
+					break;
+				}
+				if text[j..].starts_with(close) && !escaped(text, j) {
+					matched = Some((open.to_owned(), close.to_owned(), display, j, j + 2));
+					break;
+				}
+				j += next_char_step(text, j);
+			}
+		} else if bytes[i] == b'$' && !escaped(text, i) {
+			let count = leading_run(&bytes[i..], b'$');
+			let open = "$".repeat(count);
+			step = count;
+			let eol = text[i + count..].find('\n').map(|o| i + count + o);
+			let line_start = text[..i].rfind('\n').map_or(0, |o| o + 1);
+			let before = &text[line_start..i];
+			let line_tail = &text[i + count..eol.unwrap_or(text.len())];
+			let display = count >= 2 && before.len() <= 3 && before.bytes().all(|b| b == b' ' || b == b'\t') && !line_tail.contains('$');
+			if display {
+				let mut start = eol;
+				while let Some(lf) = start {
+					let line_at = lf + 1;
+					if line_at >= text.len() {
+						break;
+					}
+					let next = text[line_at..].find('\n').map(|o| line_at + o);
+					let line = text[line_at..next.unwrap_or(text.len())].trim_end_matches('\r');
+					let lead = line.bytes().take(3).take_while(|&b| b == b' ' || b == b'\t').count();
+					let dollars = leading_run(&line.as_bytes()[lead..], b'$');
+					if dollars >= count && line[lead + dollars..].bytes().all(|b| b == b' ' || b == b'\t') {
+						let at = line_at + lead;
+						matched = Some((open.clone(), "$".repeat(dollars), true, at, at + dollars));
+						break;
+					}
+					start = next;
+				}
+			} else if let Some((at, after)) = find_inline_dollar_close(text, i + count, count, barrier) {
+				matched = Some((open.clone(), open, false, at, after));
+			}
+		}
+
+		if let Some((open, close, display, at, after)) = matched {
+			if plain < i {
+				spans.push(ContentSpan::Prose(text[plain..i].to_owned()));
+			}
+			let body = text[i + open.len()..at].to_owned();
+			spans.push(ContentSpan::Math { raw: text[i..after].to_owned(), open, body, close, display });
+			i = after;
+			plain = after;
+		} else {
+			i += step;
+		}
+	}
+	if plain < text.len() {
+		spans.push(ContentSpan::Prose(text[plain..].to_owned()));
+	}
+	spans
+}
+
+pub(super) fn map_math_content(text: &str, mut transform: impl FnMut(&str, bool) -> String) -> String {
+	let mut out = String::with_capacity(text.len());
+	for span in read_content_spans(text) {
+		match span {
+			ContentSpan::Math { open, body, close, display, .. } => {
+				out.push_str(&open);
+				out.push_str(&transform(&body, display));
+				out.push_str(&close);
+			}
+			ContentSpan::Prose(raw) | ContentSpan::Code { raw, .. } => out.push_str(&raw),
+		}
+	}
+	out
+}

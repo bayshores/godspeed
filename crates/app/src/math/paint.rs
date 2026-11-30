@@ -1,10 +1,11 @@
 //! A laid-out formula painted with gpui: glyphs through gpui's text system in the KaTeX fonts (or
 //! filled from their outlines where gpui will not load the font), rules as quads, and KaTeX's drawn
-//! shapes (radical signs, tall delimiters, stretchy arrows) as filled paths. A glyph's outline is
-//! read from its font file once and kept for the app's life.
+//! shapes (radical signs, tall delimiters, stretchy arrows) as filled paths. Each outline font's
+//! bytes and each glyph's normalized outline are read once and kept for the app's life.
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{App, Bounds, Font, Global, Hsla, PathBuilder, Pixels, Point, Rgba, TextRun, Window, fill, point, px, size};
 use ratex_font::{FontId, katex_ttf_glyph_char};
@@ -22,27 +23,26 @@ const STROKE: Pixels = px(1.5);
 /// formula sets no color of its own.
 pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla, window: &mut Window, cx: &mut App) {
 	let text_font = window.text_style().font();
-	let at = |x: f64, y: f64| origin + point(em * x as f32, em * y as f32);
+	let at = |x: f32, y: f32| origin + point(em * x, em * y);
 	for item in laid.items() {
 		match item {
 			DisplayItem::GlyphPath { x, y, scale, font, char_code, color: own } => {
 				let id = FontId::parse(font).unwrap_or(FontId::MainRegular);
 				let ch = katex_ttf_glyph_char(id, *char_code);
-				let (font_size, at, color) = (em * *scale as f32, at(*x, *y), pick(*own, color));
+				let (font_size, origin_at, color) = (em * *scale as f32, at(*x as f32, *y as f32), pick(*own, color));
 				match face_for(id, &text_font) {
-					Face::Text(font) => glyph(window, ch, font, font_size, at, color),
+					Face::Text(font) => glyph(window, ch, font, font_size, origin_at, color),
 					Face::Outline => {
 						// A glyph with no outline, such as a space, draws nothing.
 						if let Some(outline) = outline_of(id, ch, cx).filter(|outline| !outline.is_empty()) {
-							let at = |x: f64, y: f64| at + point(font_size * x as f32, font_size * y as f32);
-							draw_path(window, path_of(&outline, at, true), color);
+							draw_path(window, unit_path(&outline, origin_at, font_size), color);
 						}
 					}
 				}
 			}
 			DisplayItem::Line { x, y, width, thickness, color: own, dashed } => {
 				let thick = em * *thickness as f32;
-				let start = at(*x, *y) - point(px(0.), thick * 0.5);
+				let start = at(*x as f32, *y as f32) - point(px(0.), thick * 0.5);
 				let length = em * *width as f32;
 				// Dashes four rules long with gaps as long, as KaTeX's dashed rules are.
 				let (dash, period) = if *dashed { (thick * 4., thick * 8.) } else { (length, length) };
@@ -54,11 +54,11 @@ pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla,
 				}
 			}
 			DisplayItem::Rect { x, y, width, height, color: own } => {
-				let bounds = Bounds::new(at(*x, *y), size(em * *width as f32, em * *height as f32));
+				let bounds = Bounds::new(at(*x as f32, *y as f32), size(em * *width as f32, em * *height as f32));
 				window.paint_quad(fill(bounds, pick(*own, color)));
 			}
 			DisplayItem::Path { x, y, commands, fill: filled, color: own } => {
-				shape(window, at(*x, *y), em, commands, *filled, pick(*own, color));
+				shape(window, at(*x as f32, *y as f32), em, commands, *filled, pick(*own, color));
 			}
 		}
 	}
@@ -90,71 +90,118 @@ fn glyph(window: &mut Window, ch: char, font: Font, font_size: Pixels, at: Point
 	}
 }
 
-/// The outlines of the glyphs filled from their font files, each in em with y down, read the first
-/// time the glyph is drawn: a size needs no outline of its own. None for one that could not be read.
+/// One outline drawing step normalized to em with y pointing down, stored in `f32` for direct
+/// scaling during paint.
+#[derive(Clone, Copy)]
+enum UnitOp {
+	Move(f32, f32),
+	Line(f32, f32),
+	Quad(f32, f32, f32, f32),
+	Cubic(f32, f32, f32, f32, f32, f32),
+	Close,
+}
+
+/// Loaded font bytes and extracted glyph outlines kept for the app's life. Each outline font file
+/// is read at most once, and each `(FontId, char)` outline is parsed at most once.
 #[derive(Default)]
-struct Outlines(HashMap<(FontId, char), Option<Rc<[PathCommand]>>>);
+struct Outlines {
+	fonts: HashMap<FontId, Option<Arc<[u8]>>>,
+	glyphs: HashMap<(FontId, char), Option<Rc<[UnitOp]>>>,
+}
 
 impl Global for Outlines {}
 
-fn outline_of(id: FontId, ch: char, cx: &mut App) -> Option<Rc<[PathCommand]>> {
-	let kept = &mut cx.default_global::<Outlines>().0;
-	kept.entry((id, ch))
-		.or_insert_with(|| match read_outline(id, ch) {
-			Ok(outline) => Some(outline.into()),
-			Err(why) => {
-				eprintln!("[math] {why}");
+impl Outlines {
+	fn font_bytes(&mut self, id: FontId) -> Option<Arc<[u8]>> {
+		self.fonts.entry(id).or_insert_with(|| file(id).map(|cow| Arc::<[u8]>::from(cow.as_ref()))).clone()
+	}
+
+	fn glyph_outline(&mut self, id: FontId, ch: char) -> Option<Rc<[UnitOp]>> {
+		if let Some(cached) = self.glyphs.get(&(id, ch)) {
+			return cached.clone();
+		}
+		let bytes = self.font_bytes(id);
+		let parsed = match bytes {
+			Some(bytes) => match read_outline(&bytes, ch) {
+				Ok(ops) => Some(Rc::from(ops)),
+				Err(why) => {
+					eprintln!("[math] {why}");
+					None
+				}
+			},
+			None => {
+				eprintln!("[math] the KaTeX font {} is missing", id.as_str());
 				None
 			}
-		})
-		.clone()
+		};
+		self.glyphs.insert((id, ch), parsed.clone());
+		parsed
+	}
 }
 
-fn read_outline(id: FontId, ch: char) -> Result<Vec<PathCommand>, String> {
-	let file = file(id).ok_or_else(|| format!("the KaTeX font {} is missing", id.as_str()))?;
-	let face = ttf_parser::Face::parse(&file, 0).map_err(|err| format!("couldn't read a KaTeX font: {err}"))?;
+fn outline_of(id: FontId, ch: char, cx: &mut App) -> Option<Rc<[UnitOp]>> {
+	cx.default_global::<Outlines>().glyph_outline(id, ch)
+}
+
+fn read_outline(bytes: &[u8], ch: char) -> Result<Vec<UnitOp>, String> {
+	let face = ttf_parser::Face::parse(bytes, 0).map_err(|err| format!("couldn't read a KaTeX font: {err}"))?;
 	let glyph = face.glyph_index(ch).ok_or_else(|| format!("{ch:?} is not in its KaTeX font"))?;
-	let mut pen = Pen { commands: Vec::new(), per_em: f64::from(face.units_per_em()) };
+	let mut pen = Pen { ops: Vec::new(), inv_em: 1.0 / f32::from(face.units_per_em()) };
 	face.outline_glyph(glyph, &mut pen);
-	Ok(pen.commands)
+	Ok(pen.ops)
 }
 
 /// Writes a glyph's outline, in font units with y up, in em with y down.
 struct Pen {
-	commands: Vec<PathCommand>,
-	per_em: f64,
+	ops: Vec<UnitOp>,
+	inv_em: f32,
 }
 
 impl Pen {
-	fn em(&self, x: f32, y: f32) -> (f64, f64) {
-		(f64::from(x) / self.per_em, -f64::from(y) / self.per_em)
+	fn em(&self, x: f32, y: f32) -> (f32, f32) {
+		(x * self.inv_em, -y * self.inv_em)
 	}
 }
 
 impl ttf_parser::OutlineBuilder for Pen {
 	fn move_to(&mut self, x: f32, y: f32) {
 		let (x, y) = self.em(x, y);
-		self.commands.push(PathCommand::MoveTo { x, y });
+		self.ops.push(UnitOp::Move(x, y));
 	}
 
 	fn line_to(&mut self, x: f32, y: f32) {
 		let (x, y) = self.em(x, y);
-		self.commands.push(PathCommand::LineTo { x, y });
+		self.ops.push(UnitOp::Line(x, y));
 	}
 
 	fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
 		let ((x1, y1), (x, y)) = (self.em(x1, y1), self.em(x, y));
-		self.commands.push(PathCommand::QuadTo { x1, y1, x, y });
+		self.ops.push(UnitOp::Quad(x1, y1, x, y));
 	}
 
 	fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
 		let ((x1, y1), (x2, y2), (x, y)) = (self.em(x1, y1), self.em(x2, y2), self.em(x, y));
-		self.commands.push(PathCommand::CubicTo { x1, y1, x2, y2, x, y });
+		self.ops.push(UnitOp::Cubic(x1, y1, x2, y2, x, y));
 	}
 
 	fn close(&mut self) {
-		self.commands.push(PathCommand::Close);
+		self.ops.push(UnitOp::Close);
 	}
+}
+
+fn unit_path(ops: &[UnitOp], origin: Point<Pixels>, scale: Pixels) -> PathBuilder {
+	let at = |x: f32, y: f32| origin + point(scale * x, scale * y);
+	let mut path = PathBuilder::fill();
+	for op in ops {
+		match *op {
+			UnitOp::Move(x, y) => path.move_to(at(x, y)),
+			UnitOp::Line(x, y) => path.line_to(at(x, y)),
+			UnitOp::Quad(x1, y1, x, y) => path.curve_to(at(x, y), at(x1, y1)),
+			UnitOp::Cubic(x1, y1, x2, y2, x, y) => path.cubic_bezier_to(at(x, y), at(x1, y1), at(x2, y2)),
+			UnitOp::Close => path.close(),
+		}
+	}
+	path
 }
 
 /// `commands` as a path, each point placed by `at`, filled or drawn as a line.
@@ -186,5 +233,71 @@ fn shape(window: &mut Window, origin: Point<Pixels>, em: Pixels, commands: &[Pat
 	let at = |x: f64, y: f64| origin + point(em * x as f32, em * y as f32);
 	for piece in commands.chunk_by(|_, next| !matches!(next, PathCommand::MoveTo { .. })) {
 		draw_path(window, path_of(piece, at, filled), color);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn outlines_cache_font_bytes_and_glyph_commands() {
+		let mut cache = Outlines::default();
+		let first = cache.glyph_outline(FontId::AmsRegular, 'R').unwrap();
+		let second = cache.glyph_outline(FontId::AmsRegular, 'R').unwrap();
+		assert!(!first.is_empty());
+		assert!(Rc::ptr_eq(&first, &second), "repeat glyph lookup must reuse cached Rc");
+		let other = cache.glyph_outline(FontId::AmsRegular, 'N').unwrap();
+		assert!(!other.is_empty());
+		assert_eq!(cache.fonts.len(), 1, "font bytes must load once per FontId");
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod bench_tests {
+	use std::time::{Duration, Instant};
+
+	use gpui_kit::component::{ActiveTheme as _, v_flex};
+	use gpui_kit::prelude::*;
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, Window, px, size};
+
+	use crate::headless;
+	use crate::math::{Formula, Laid, Placement, lay_out};
+
+	struct HeavyMath(Vec<Laid>);
+
+	impl Render for HeavyMath {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			v_flex().size_full().p_4().gap_2().bg(cx.theme().background).children(
+				self.0.iter().map(|laid| Formula::new(laid.clone(), px(15.), cx.theme().foreground)),
+			)
+		}
+	}
+
+	#[test]
+	fn math_heavy_passage_draws_cleanly_after_outline_cache_warms() {
+		let formulas = [
+			r"\sum_{i=1}^{n} \int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}",
+			r"\mathbb{R}^n \times \mathcal{L} \to \mathbb{C}, \quad \left(\frac{\partial f}{\partial x}\right)",
+			r"\oint_C \mathbf{F}\cdot d\mathbf{r} = \iint_S (\nabla \times \mathbf{F})\cdot d\mathbf{S}",
+			r"\begin{pmatrix} a & b & c \\ d & e & f \\ g & h & i \end{pmatrix} \begin{bmatrix} x \\ y \\ z \end{bmatrix}",
+		];
+		let laid: Vec<Laid> = (0..12).map(|ix| lay_out(formulas[ix % formulas.len()], Placement::Display).unwrap()).collect();
+		let mut cx = headless::context();
+		let (window, _) = headless::open(&mut cx, size(px(900.), px(1200.)), |_, cx| cx.new(|_| HeavyMath(laid)));
+		// Warm the outline cache on the first frame, then measure ten steady-state repaints.
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		let mut times: Vec<Duration> = (0..10)
+			.map(|_| {
+				let start = Instant::now();
+				cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+				start.elapsed()
+			})
+			.collect();
+		times.sort();
+		let median = times[times.len() / 2];
+		eprintln!("math-heavy passage (12 display formulas) median frame draw: {median:?}");
+		assert!(median < Duration::from_secs(1), "math-heavy frame draw took unexpectedly long: {median:?}");
 	}
 }

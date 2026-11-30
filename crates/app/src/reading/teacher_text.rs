@@ -6,6 +6,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState};
@@ -14,8 +15,10 @@ use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle,
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
+use super::code_copy;
 use super::find::places;
-use super::math_nodes::{MathTally, with_math};
+use super::math_nodes::{MathTally, width_sensor, with_math};
+use super::repair::transform_math_delimiters;
 use crate::look::ActiveLook as _;
 
 /// How long a streamed piece takes to reach its full color.
@@ -53,6 +56,8 @@ pub(crate) struct TeacherText {
 	/// The text as handed to the view, with the source marks numbered.
 	shown: String,
 	math: Arc<MathTally>,
+	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
+	width: Arc<AtomicU32>,
 	sources: Vec<Source>,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
@@ -72,7 +77,8 @@ impl EventEmitter<FoundAgain> for TeacherText {}
 
 impl TeacherText {
 	pub(crate) fn new(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
-		let (shown, sources) = number_marks(text);
+		let (marked, sources) = number_marks(text);
+		let shown = transform_math_delimiters(&marked);
 		let state = cx.new(|cx| TextViewState::markdown(&shown, cx));
 		let (opened, mut clicks) = unbounded_channel();
 		let _opening = cx.spawn(async move |this, cx| {
@@ -87,7 +93,7 @@ impl TeacherText {
 			text.find_again(cx);
 			cx.notify();
 		});
-		Self { state, written: text.to_owned(), shown, math: Arc::default(), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, _opening, _changes }
+		Self { state, written: text.to_owned(), shown, math: Arc::default(), width: Arc::new(AtomicU32::new(0)), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, _opening, _changes }
 	}
 
 	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
@@ -115,7 +121,8 @@ impl TeacherText {
 	/// streams in; a change further back, as when a later backtick puts a mark inside code, is drawn
 	/// anew.
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
-		let (shown, sources) = number_marks(text);
+		let (marked, sources) = number_marks(text);
+		let shown = transform_math_delimiters(&marked);
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		(self.shown, self.sources) = (shown, sources);
 	}
@@ -182,14 +189,23 @@ impl TeacherText {
 }
 
 impl Render for TeacherText {
-	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-		let view = with_math(TextView::new(&self.state).selectable(true).motion(TextViewMotion::default().with_stream_fade(STREAM_FADE)), &self.math);
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let owner = cx.entity_id().as_u64();
+		let view = with_math(
+			TextView::new(&self.state)
+				.selectable(true)
+				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
+				.code_block_actions(move |block, window, cx| code_copy::actions(owner, block, window, cx)),
+			&self.math,
+			Some(self.width.clone()),
+			owner,
+		);
 		let view = view.plugin(SourceMarks(self.marks.clone()));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
 			None => view,
 		};
-		div().w_full().child(view)
+		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view)
 	}
 }
 

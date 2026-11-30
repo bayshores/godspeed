@@ -4225,6 +4225,7 @@ dependencies = [
  "gs-services",
  "image",
  "jiff 1.0.3",
+ "markdown",
  "nix",
  "ratex-font",
  "ratex-katex-fonts",

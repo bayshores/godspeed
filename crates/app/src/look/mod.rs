@@ -36,6 +36,7 @@ impl ActiveLook for App {
 /// Registers the look's faces and puts on its values. Runs once, before a window opens.
 pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	fonts::register(cx)?;
+	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
 	theme::apply(&tokens, cx);
 	cx.set_global(Look { tokens, moves: quiet::moves() });

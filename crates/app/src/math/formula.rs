@@ -1,46 +1,84 @@
 //! A formula as an element: a box of the formula's own size, painted in the size and color of the
-//! text around it.
+//! text around it. Inline formulas wider than their column scale down to a readable floor and keep
+//! an accurate baseline, scrolling horizontally if even the floor exceeds the column.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Hsla, Pixels, Window, canvas, div, size};
+use gpui_kit::{App, ElementId, Hsla, Pixels, Window, canvas, div, size};
 
 use super::Laid;
 use super::paint::paint;
 
 /// KaTeX sets math 1.21 times the size of its text, so that its letters stand as tall as the text's.
 const MATH_SCALE: f32 = 1.21;
+/// Smallest scale factor an overly wide inline formula shrinks to before scrolling horizontally.
+const MIN_INLINE_SCALE: f32 = 0.65;
 
 #[derive(IntoElement)]
 pub(crate) struct Formula {
 	laid: Laid,
 	em: Pixels,
 	color: Hsla,
+	/// Optional column cap for inline formulas that stay wider than the column even at the floor.
+	clip_width: Option<(u64, usize, Pixels)>,
 }
 
 impl Formula {
 	/// `laid`, drawn beside text of `text_size` in `color`. The caller passes the text's color, since
 	/// a view such as the Markdown one colors its text runs without setting the window's text style.
 	pub(crate) fn new(laid: Laid, text_size: Pixels, color: Hsla) -> Self {
-		Self { laid, em: text_size * MATH_SCALE, color }
+		Self { laid, em: text_size * MATH_SCALE, color, clip_width: None }
 	}
 
-	/// From the top of the formula's box to its baseline.
+	/// `laid`, sized to fit inside `max_width`: scales `em` smoothly down to `MIN_INLINE_SCALE`
+	/// while keeping its baseline accurate, and clips inside a horizontal scroll box if still wider.
+	pub(crate) fn fitting(laid: Laid, text_size: Pixels, max_width: Pixels, color: Hsla, owner: u64, place: usize) -> Self {
+		let base_em = text_size * MATH_SCALE;
+		let natural = base_em * laid.width();
+		if max_width <= Pixels::ZERO || natural <= max_width {
+			return Self { laid, em: base_em, color, clip_width: None };
+		}
+		let ratio = f32::from(max_width) / f32::from(natural);
+		let scale = ratio.clamp(MIN_INLINE_SCALE, 1.0);
+		let em = base_em * scale;
+		let clip_width = (em * laid.width() > max_width).then_some((owner, place, max_width));
+		Self { laid, em, color, clip_width }
+	}
+
+	/// Whole-pixel height of the formula box. Rounding up keeps a zero-depth formula's measured
+	/// height at or above its baseline, so the text view never rejects it back to raw LaTeX.
+	fn box_height(&self) -> Pixels {
+		(self.em * (self.laid.ascent().max(0.) + self.laid.descent().max(0.))).ceil().max(gpui_kit::px(1.))
+	}
+
+	/// From the top of the formula's box to its baseline, guaranteed within `0..=box_height()`.
 	pub(crate) fn baseline(&self) -> Pixels {
-		self.em * self.laid.ascent()
+		(self.em * self.laid.ascent().max(0.)).min(self.box_height())
 	}
 }
 
 impl RenderOnce for Formula {
 	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-		let Self { laid, em, color } = self;
-		let area = size(em * laid.width(), em * (laid.ascent() + laid.descent()));
-		div().flex_none().w(area.width).h(area.height).child(
+		let height = self.box_height();
+		let Self { laid, em, color, clip_width } = self;
+		let area = size((em * laid.width()).ceil().max(gpui_kit::px(1.)), height);
+		let drawn = div().flex_none().w(area.width).h(area.height).child(
 			canvas(
 				|_, _, _| {},
 				move |bounds, (), window, cx| paint(&laid, bounds.origin, em, color, window, cx),
 			)
 			.size_full(),
-		)
+		);
+		match clip_width {
+			Some((owner, place, max_width)) => div()
+				.id(ElementId::Name(format!("inline-math-{owner}-{place}").into()))
+				.flex_none()
+				.w(max_width)
+				.h(area.height)
+				.overflow_x_scroll()
+				.child(drawn)
+				.into_any_element(),
+			None => drawn.into_any_element(),
+		}
 	}
 }
 

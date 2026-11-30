@@ -21,6 +21,8 @@ gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "
 image.workspace = true
 # Matches the version gpui-kit's date and time controls expose in their public API.
 jiff = "1"
+# Exact CommonMark+math parser GPUI Kit uses, for protecting literal code spans in display recovery.
+markdown.workspace = true
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
