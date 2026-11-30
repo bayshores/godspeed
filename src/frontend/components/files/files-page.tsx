@@ -5,6 +5,8 @@ import { LoadingLine, useWaited } from "@/frontend/components/loading";
 import { DEFAULT_TEACHER_NAME, fileGroups, fullPathFor, type FileCoverage, type FileWork, type FolderStatus } from "@/shared/core";
 import { copyText } from "@/frontend/components/copy-button";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import { useProposals } from "@/frontend/components/proposals/proposals-context";
+import { WaitingFilesCard } from "@/frontend/components/proposals/waiting-proposals";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useMinute } from "@/frontend/components/countdown";
 import { LoadFailed } from "@/frontend/components/load-failed";
@@ -144,6 +146,7 @@ function FilesPageBody() {
 		if (linked && prev !== null && minute !== prev) void reload();
 	}, [linked, minute, reload]);
 	const { data } = useProgress();
+	const { buildFileFacts } = useProposals();
 	const teacherApi = useTeacher();
 	const teacher = teacherApi?.name ?? DEFAULT_TEACHER_NAME;
 	const askTeacher = teacherApi?.canAsk ? teacherApi.ask : null;
@@ -231,6 +234,7 @@ function FilesPageBody() {
 				else void run(() => setSpaceFileKind(spaceId, file.id, kind));
 			},
 			onRetry: (fileId) => void run(() => retrySpaceFile(spaceId, fileId)),
+			onBuildFacts: (fileId) => void run(() => buildFileFacts(spaceId, fileId)),
 			onRemove: (file) => setConfirm({ kind: "remove", file }),
 			onCopyPath: (file) => {
 				if (file.origin === "linked" && linkedRoot) {
@@ -250,7 +254,7 @@ function FilesPageBody() {
 					}),
 			},
 		};
-	}, [spaceId, linkedRoot, run, navigate]);
+	}, [spaceId, linkedRoot, run, navigate, buildFileFacts]);
 	const openPath = typeof window !== "undefined" ? window.lh?.openPath : undefined;
 
 	const link = useCallback(
@@ -388,6 +392,7 @@ function FilesPageBody() {
 							</Pane>
 						)}
 						<ErrorLine error={error} data-testid="space-files-error" className="text-ui whitespace-pre-wrap text-ans-wrong" />
+						<WaitingFilesCard spaceId={spaceId} />
 						{finderDrag !== null && (
 							<div data-testid="files-drop" className="flex h-[110px] items-center justify-center lh-well lh-notch px-4 text-center text-item font-medium text-ink">
 								{dropTitle(finderDrag)}

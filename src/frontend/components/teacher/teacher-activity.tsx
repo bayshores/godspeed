@@ -2,6 +2,8 @@ import type { AgentAction, GraphCostSummary } from "@/shared/core";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { useActivity, type ActivityFeed } from "@/frontend/components/activity-dock";
 import { useGraphCosts } from "@/frontend/components/graph/use-graph-costs";
+import { useProposals } from "@/frontend/components/proposals/proposals-context";
+import { WaitingProposals } from "@/frontend/components/proposals/waiting-proposals";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useNow } from "@/frontend/components/use-now";
 import { cn } from "@/frontend/lib/utils";
@@ -65,19 +67,22 @@ export function ActivityList({
 	/** The open space's graph costs, once it has a run. */
 	graph: { costs: GraphCostSummary; space: string | null } | null;
 }) {
+	const { count: proposalsCount } = useProposals();
 	const now = useNow(recent.length > 0); // "2 min" stays true
 	// A space's own row doesn't repeat its name.
 	const rows = recentRows(recent.map((a) => ({ id: a.id, label: pastLabel(a.label), space: a.target?.kind === "space" ? null : spaceNameOf(a.spaceId), at: a.at, action: a })));
-	const jobs = feed.jobs.length > 0 || feed.extractions.length > 0 || (feed.failed?.length ?? 0) > 0;
+	const jobs = feed.jobs.length > 0 || feed.extractions.length > 0 || (feed.failed?.length ?? 0) > 0 || (feed.requests?.length ?? 0) > 0;
 	const asks = asked.rows.length > 0 || asked.unsent.length > 0;
 
 	return (
 		<div data-testid="activity-list" className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto">
-			{recent.length === 0 && !jobs && !asks && !graph && (
+			{recent.length === 0 && !jobs && !asks && !graph && proposalsCount === 0 && (
 				<p data-testid="activity-empty" className="text-ui text-ink-2">
 					Nothing yet. What {name} reads and builds shows here.
 				</p>
 			)}
+
+			<WaitingProposals />
 
 			<AskedRows name={name} asked={asked} />
 

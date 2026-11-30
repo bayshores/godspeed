@@ -207,8 +207,26 @@ async function endRound(session) {
 	session.finished = true;
 }
 
+/** Asks to approve a workspace update plan via `propose_plan`, leaving the plan card on the desk. */
+function askPlan(session) {
+	if (session.planAsked) return;
+	session.planAsked = true;
+	const call = newCall("propose_plan", {
+		title: "Update Lab Algebra",
+		summary: "Update Lab Algebra from your new files",
+		weight: "medium",
+		scope: "2 deadlines, 1 file (~8k tokens)",
+		items: [
+			{ id: "d1", label: "Add Homework 7: slopes (due next week)", detail: "Matches your weekly homework rhythm" },
+			{ id: "f1", label: "Link Graphing quiz prep.md to Pop quiz: graphing" },
+		],
+	});
+	assistant(session, "", [call]);
+	void callTool(session, call);
+}
+
 /** The requests a screen can make of a held turn, by the word it writes to the desk file. */
-const DESK_REQUESTS = { read: readFiles, approve: askApproval, stream: writeThenRead, finish: finishReply, change: addHomework, done: endRound };
+const DESK_REQUESTS = { read: readFiles, approve: askApproval, plan: askPlan, stream: writeThenRead, finish: finishReply, change: addHomework, done: endRound };
 
 /** Holds the turn until it is stopped or a request ends it, doing what the desk file asks while it waits. */
 async function hold(session) {

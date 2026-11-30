@@ -88,7 +88,7 @@ pub(super) async fn index_unindexed_files(app: &Arc<App>) {
 		}
 		let Some(record) = app.stores.spaces.get_space(summary["id"].str_or_empty()) else { continue };
 		for file in record["files"].items() {
-			if !matches!(FileStatus::of(file), Some(FileStatus::Ready | FileStatus::Failed)) || !file["contentFp"].truthy() {
+			if !matches!(FileStatus::of(file), Some(FileStatus::Ready | FileStatus::WaitingApproval | FileStatus::Failed)) || !file["contentFp"].truthy() {
 				continue;
 			}
 			if let Some(abs) = space_file_path(app, &record, file).filter(|p| Path::new(p).exists()) {

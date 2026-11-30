@@ -173,6 +173,7 @@ fn add_file(app: &Arc<App>, space_id: &str, name: &str, bytes: &[u8], kind: Opti
 	file.insert("addedAt", time::iso_now());
 	if written {
 		file.insert("written", true);
+		file.insert("approvedForFacts", true);
 	}
 	let file = Json::Obj(file);
 	let added = file.clone();
@@ -214,7 +215,7 @@ pub(crate) fn replace_copied_file(app: &Arc<App>, space_id: &str, file_id: &str,
 	{
 		return Err(super::SpaceFailure::thrown(fsx::node_error_message(&err, "open", Path::new(&abs))));
 	}
-	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
+	let patched = patch_file(app, space_id, file_id, &[("kind", Some(kind.into())), ("kindChosen", Some(true.into())), ("approvedForFacts", Some(true.into())), ("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
 	Ok(patched.unwrap_or(file))
 }
@@ -290,7 +291,7 @@ pub fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
 		return fail(404, "not_found", "No such space file");
 	}
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("contentFp", Some("".into())), ("error", None)]);
+	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("factsSkipped", None), ("contentFp", Some("".into())), ("error", None)]);
 	enqueue_file(app, space_id, file_id);
 	Ok(())
 }

@@ -35,10 +35,11 @@ fn input_schema(name: &str) -> Option<&'static Json> {
 	TOOLS.as_arr()?.iter().find(|t| t["name"].as_str() == Some(name)).map(|t| &t["inputSchema"])
 }
 
-/// One tool call: the app and the calling agent's name.
+/// One tool call: the app, the calling agent's name, and the Ask chat id when running in chat.
 pub struct ToolCall<'a> {
 	pub app: &'a Arc<App>,
 	pub caller: Option<&'a str>,
+	pub chat_id: Option<&'a str>,
 }
 
 /// A tool's space_id argument, checked: absent or "none" is No space; otherwise the space must
@@ -75,7 +76,45 @@ pub async fn run_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
 		"ask_deadline_date" => result(&json!(DATE_ASKED)),
 		"search_vault" => vault::search_vault(call, args),
 		"write_vault_note" => vault::write_vault_note(call, args),
+		"propose_plan" => propose_plan(call, args).await,
 		other => spaces::space_tool(call, other, args).await.unwrap_or_else(|| failure(&format!("Tool {other} not found"))),
+	}
+}
+
+/// Shows an interactive Plan Card on the Ask chat's desk and returns the learner's choice.
+async fn propose_plan(call: &ToolCall<'_>, args: &Json) -> Json {
+	let Some(chat_id) = call.chat_id else {
+		return failure("propose_plan can only be called inside an Ask chat.");
+	};
+	let item_labels: Vec<(String, String)> = gs_core::session::approval_card::normalized_plan_items(args)
+		.into_iter()
+		.map(|(id, label, _)| (id, label))
+		.collect();
+	match crate::turns::turn_work::await_plan_approval(call.app, chat_id, args).await {
+		crate::turns::turn_work::PlanAnswer::Approved { selected_ids } => {
+			let (approved, skipped): (Vec<String>, Vec<String>) = match selected_ids {
+				Some(selected) => {
+					let kept = item_labels.iter().filter(|(id, _)| selected.contains(id)).map(|(id, label)| format!("{id} ({label})")).collect();
+					let dropped = item_labels.iter().filter(|(id, _)| !selected.contains(id)).map(|(id, label)| format!("{id} ({label})")).collect();
+					(kept, dropped)
+				}
+				None => (item_labels.iter().map(|(id, label)| format!("{id} ({label})")).collect(), Vec::new()),
+			};
+			let mut note = format!("Learner approved this plan. Proceed with: {}.", approved.join(", "));
+			if !skipped.is_empty() {
+				note.push_str(&format!(" Do NOT do unchecked items: {}.", skipped.join(", ")));
+			}
+			reply::result(&gs_json::json!({ "status": "approved", "approved": approved, "skipped": skipped, "note": note }))
+		}
+		crate::turns::turn_work::PlanAnswer::Alternative { message } => reply::result(&gs_json::json!({
+			"status": "alternative",
+			"message": message,
+			"note": format!("Learner wants to do this differently: \"{message}\". Adjust your approach accordingly (call propose_plan again if the new plan is still multi-step or heavy)."),
+		})),
+		crate::turns::turn_work::PlanAnswer::Cancelled => reply::result(&gs_json::json!({
+			"status": "cancelled",
+			"note": "Learner cancelled this plan. Do not make any changes; briefly acknowledge and ask if they want something else.",
+		})),
 	}
 }
 
@@ -93,9 +132,9 @@ mod tests {
 	#[test]
 	fn lists_every_tool_in_order() {
 		let names: Vec<&str> = tool_list().as_arr().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-		assert_eq!(names.len(), 25);
+		assert_eq!(names.len(), 26);
 		assert_eq!(names[..3], ["list_lessons", "read_lesson", "search_graph"]);
-		assert_eq!(names[19..], ["ask_deadline_date", "start_lesson", "open_page", "unlink_space_folder", "search_vault", "write_vault_note"]);
+		assert_eq!(names[19..], ["ask_deadline_date", "start_lesson", "open_page", "unlink_space_folder", "search_vault", "write_vault_note", "propose_plan"]);
 	}
 
 	struct NoNames;

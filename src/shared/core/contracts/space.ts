@@ -30,10 +30,11 @@ type SpaceFileOrigin = "copied" | "linked";
 /** A file's pipeline state, shown as a badge.
  *  - pending: waiting for its turn (or a space-info file: nothing to do)
  *  - extracting: being turned into facts
- *  - ready: facts are in the space graph (or, for info files, readable)
+ *  - waiting-approval: indexed locally for search (0 tokens), waiting for learner approval to build facts
+ *  - ready: facts are in the space graph (or searchable only when factsSkipped is true, or info files)
  *  - failed: the last attempt failed (see `error`)
  *  - needs-whisper: a recording, but whisper.cpp/ffmpeg are not installed */
-type SpaceFileStatus = "pending" | "extracting" | "ready" | "failed" | "needs-whisper";
+type SpaceFileStatus = "pending" | "extracting" | "waiting-approval" | "ready" | "failed" | "needs-whisper";
 
 /** Installs the speech tool recordings need (whisper.cpp and ffmpeg). */
 export const SPEECH_TOOL_INSTALL = "brew install whisper-cpp ffmpeg";
@@ -110,6 +111,8 @@ export interface SpaceFile {
 	 *  file's id. The PDF is read into facts and shown; the .tex is its
 	 *  source. Set by the server whenever the file list changes. */
 	pdfId?: string;
+	/** Learner chose "Keep searchable only" (0 tokens); file stays study material without graph facts. */
+	factsSkipped?: true;
 }
 
 /** A file that left the space (gone from its linked folder, or removed by

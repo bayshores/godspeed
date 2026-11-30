@@ -3,6 +3,7 @@
 
 mod agent;
 mod app;
+mod approvals;
 mod chats;
 mod cheat_sheets;
 mod deadline_requests;
@@ -12,6 +13,7 @@ mod graph;
 mod jobs;
 mod mocks;
 mod plugins;
+mod proposals;
 mod teacher;
 mod vault;
 mod web_search;
@@ -34,6 +36,7 @@ pub(crate) fn api() -> Router<Arc<App>> {
 		.merge(graph::routes())
 		.merge(mocks::routes())
 		.merge(plugins::routes())
+		.merge(proposals::routes())
 		.merge(teacher::routes())
 		.merge(vault::routes())
 		.merge(web_search::routes())

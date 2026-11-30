@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ChatAttachment, CheatSheetView, SheetMessage, SheetRegion, SheetRule } from "@/shared/core";
 import { JobFailure } from "@/frontend/components/agent-setup/agent-card";
-import { ApprovalCards } from "@/frontend/components/lesson/approval-card";
+import { ApprovalCards, type ApprovalReply } from "@/frontend/components/lesson/approval-card";
 import { useArrivals } from "@/frontend/components/presence";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { restoreUnsent } from "@/frontend/components/lesson/chat-helpers";
@@ -76,7 +76,7 @@ export function SheetChat({
 	const post = (body: Record<string, unknown>) => void act(body).then(setFailed);
 	const arrive = useArrivals();
 	const slot = useId();
-	const answer = (id: string, allow: boolean) => act({ action: "approval", id, allow });
+	const answer = (id: string, reply: ApprovalReply) => act({ action: "approval", id, allow: reply.allow, ...(reply.message ? { message: reply.message } : {}) });
 	// False when the sheet can't take the line now: the box keeps it.
 	const sendLine = async (line: string, files: ChatAttachment[]): Promise<boolean> => {
 		if (busy || view.newer || (!line.trim() && files.length === 0 && !pointed)) return false;

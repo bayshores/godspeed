@@ -178,7 +178,7 @@ async fn end_regularization(fx: &Fixture, chat_id: &str, keep_mid_turn: bool) ->
 		let so_far = running_turn(&fx.app, chat_id).expect("the turn runs").turn().messages();
 		let (_, conclude_id) = call_of(&so_far, "conclude");
 		assert_eq!(keep_going(&fx.app, chat_id, &conclude_id), Ok(KeepGoing::Kept { opener: false, running: true }), "stored unchecked during the turn");
-		assert!(answer_approval(&fx.app, chat_id, &approval, true));
+		assert!(answer_approval(&fx.app, chat_id, &approval, true, None, None));
 	}
 	fx.settled(chat_id).await;
 	let read = fx.results();

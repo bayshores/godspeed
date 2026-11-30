@@ -4,16 +4,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::tasks::detach;
 use gs_base::fsx;
 use gs_core::contracts::space::{DOCUMENT_EXTENSIONS, FILE_NOT_FOUND, extension_of, is_recording_file, is_transcript_file};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::transcript_for;
 use gs_core::spaces::tex_source::tex_output_for;
+use gs_core::spaces::work_weight::{count_local_pages, estimate_file_tokens};
 use gs_files::fingerprint::fingerprint_file;
 use gs_files::text::file_to_text;
 use gs_agent::extraction::extraction::NotesImportInput;
-use gs_json::Json;
+use gs_json::{Json, json};
 use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
 use super::indexing::index_for_search;
@@ -152,14 +154,10 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	let fp_json = Some(Json::from(fp.as_str()));
 
 	if FileKind::of(file) == Some(FileKind::Info) {
-		if let Some(source_id) = file["sourceId"].as_str().filter(|s| !s.is_empty()) {
-			drop_source_facts(app, space_id, source_id)?;
-		}
-		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("statSig", sig), ("sourceId", None), ("transcriptId", None), ("error", None)]);
-		index_for_search(app, space_id, file, abs, &fp, None).await;
-		return Ok(());
+		return process_info_file(app, space_id, file, abs, &fp, fp_json, sig).await;
 	}
-	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && file["sourceId"].truthy() {
+	let approved = file["approvedForFacts"].truthy() || file["written"].truthy();
+	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && (file["sourceId"].truthy() || (file["factsSkipped"].truthy() && !approved)) {
 		// Touched, not changed.
 		if file["statSig"] != sig.clone().unwrap_or_default() {
 			patch_file(app, space_id, file_id, &[("statSig", sig)]);
@@ -172,15 +170,17 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		return Ok(());
 	}
 
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig), ("error", None)]);
+	if approved {
+		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig.clone()), ("error", None)]);
+	}
 	let text = match file_text(app, space_id, file, abs, &fp).await {
 		Ok(text) => text,
 		Err(TextError::WhisperMissing(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::NeedsWhisper.into())), ("contentFp", fp_json), ("error", Some(message.into()))]);
+			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::NeedsWhisper.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
 			return Ok(());
 		}
 		Err(TextError::Failed(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("error", Some(message.into()))]);
+			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
 			return Ok(());
 		}
 	};
@@ -196,7 +196,95 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		return Ok(());
 	}
 	index_for_search(app, space_id, file, abs, &fp, Some(&text)).await;
+	let local_pages = count_local_pages(&text).map(|p| Json::from(p as f64));
+	let estimated_tokens = Some(Json::from(estimate_file_tokens(&text) as f64));
 
+	// Zero-token gate: new or changed study files stay searchable locally and wait for learner
+	// approval before spending AI tokens on fact extraction.
+	if !approved {
+		patch_file(
+			app,
+			space_id,
+			file_id,
+			&[
+				("status", Some(FileStatus::WaitingApproval.into())),
+				("contentFp", fp_json),
+				("statSig", sig),
+				("localPages", local_pages),
+				("estimatedTokens", estimated_tokens),
+				("factsSkipped", None),
+				("error", None),
+			],
+		);
+		app.events.emit(EventKind::ProposalsChanged, json!({}));
+		return Ok(());
+	}
+
+	import_study_facts(app, space_id, file, &fp_json, text, &local_pages, &estimated_tokens).await
+}
+
+async fn process_info_file(
+	app: &Arc<App>,
+	space_id: &str,
+	file: &Json,
+	abs: &Path,
+	fp: &str,
+	fp_json: Option<Json>,
+	sig: Option<Json>,
+) -> Result<(), String> {
+	let file_id = file["id"].str_or_empty();
+	if let Some(source_id) = file["sourceId"].as_str().filter(|s| !s.is_empty()) {
+		drop_source_facts(app, space_id, source_id)?;
+	}
+	let name = file["name"].str_or_empty();
+	// Recordings are never transcribed for search or space info alone; read an existing transcript if one is present.
+	let text = if is_recording_file(name) {
+		transcript_path_of(app, space_id, file_id).filter(|t| t.exists()).and_then(|t| fsx::read_text(&t).ok())
+	} else {
+		match file_text(app, space_id, file, abs, fp).await {
+			Ok(text) => Some(text),
+			Err(TextError::WhisperMissing(message) | TextError::Failed(message)) => {
+				eprintln!("[spaces] could not read info file {name}: {message}");
+				None
+			}
+		}
+	};
+	let pages = text.as_deref().and_then(count_local_pages).map(|p| Json::from(p as f64));
+	let tokens = text.as_deref().map(|t| Json::from(estimate_file_tokens(t) as f64));
+	patch_file(
+		app,
+		space_id,
+		file_id,
+		&[
+			("status", Some(FileStatus::Ready.into())),
+			("contentFp", fp_json),
+			("statSig", sig),
+			("sourceId", None),
+			("transcriptId", None),
+			("localPages", pages),
+			("estimatedTokens", tokens),
+			("approvedForFacts", None),
+			("factsSkipped", None),
+			("error", None),
+		],
+	);
+	if let Some(text) = text.as_deref() {
+		index_for_search(app, space_id, file, abs, fp, Some(text)).await;
+	}
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	Ok(())
+}
+
+async fn import_study_facts(
+	app: &Arc<App>,
+	space_id: &str,
+	file: &Json,
+	fp_json: &Option<Json>,
+	text: String,
+	local_pages: &Option<Json>,
+	estimated_tokens: &Option<Json>,
+) -> Result<(), String> {
+	let file_id = file["id"].str_or_empty();
 	// REBUILD: the old version's facts go first; shared facts survive by the deletion law.
 	let source_id = source_id_for(space_id, file_id);
 	if !still_there(app, space_id, file_id) {
@@ -215,12 +303,23 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 						app,
 						space_id,
 						file_id,
-						&[("kind", Some(FileKind::Info.into())), ("sortedAsInfo", Some(true.into())), ("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("sourceId", None), ("error", None)],
+						&[
+							("kind", Some(FileKind::Info.into())),
+							("sortedAsInfo", Some(true.into())),
+							("status", Some(FileStatus::Ready.into())),
+							("contentFp", fp_json.clone()),
+							("sourceId", None),
+							("localPages", local_pages.clone()),
+							("estimatedTokens", estimated_tokens.clone()),
+							("approvedForFacts", None),
+							("factsSkipped", None),
+							("error", None),
+						],
 					);
 				}
 				// Picked as study material by hand during the read: read it again as that.
 				Some(now) if FileKind::of(&now) == Some(FileKind::Study) => {
-					patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("error", None)]);
+					patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("error", None)]);
 					enqueue_file(app, space_id, file_id);
 				}
 				// Switched to space info meanwhile: its own queued run settles it.
@@ -228,14 +327,42 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 			}
 		}
 		Ok(_) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("sourceId", Some(source_id.as_str().into())), ("error", None)]);
+			patch_file(
+				app,
+				space_id,
+				file_id,
+				&[
+					("status", Some(FileStatus::Ready.into())),
+					("contentFp", fp_json.clone()),
+					("sourceId", Some(source_id.as_str().into())),
+					("localPages", local_pages.clone()),
+					("estimatedTokens", estimated_tokens.clone()),
+					("approvedForFacts", None),
+					("factsSkipped", None),
+					("error", None),
+				],
+			);
 		}
 		Err(err) => {
 			if app.stores.spaces.get_space(space_id).is_some() {
-				patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("sourceId", Some(source_id.as_str().into())), ("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into()))]);
+				patch_file(
+					app,
+					space_id,
+					file_id,
+					&[
+						("status", Some(FileStatus::Failed.into())),
+						("contentFp", fp_json.clone()),
+						("sourceId", Some(source_id.as_str().into())),
+						("localPages", local_pages.clone()),
+						("estimatedTokens", estimated_tokens.clone()),
+						("approvedForFacts", None),
+						("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
+					],
+				);
 			}
 		}
 	}
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
 	// Removed while it was imported: the facts it merged go too.
 	if app.stores.spaces.get_space(space_id).is_some() && !still_there(app, space_id, file_id) {
 		drop_source_facts(app, space_id, &source_id)?;
@@ -243,12 +370,13 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	Ok(())
 }
 
-/// Whether this read may sort a study file into space info: only its first read, never a kind set on
-/// purpose (`kindChosen`), and never a lecture's transcript or recording (whose sort would undo
-/// other files' work). Linked and hand-added files alike.
+/// Whether this read may sort a study file into space info: only its first extraction, never a kind
+/// set on purpose (`kindChosen`), and never a lecture's transcript or recording (whose sort would
+/// undo other files' work). Linked and hand-added files alike.
 fn sorts_on_read(file: &Json) -> bool {
 	let name = file["name"].str_or_empty();
-	!file["kindChosen"].truthy() && !file["contentFp"].truthy() && !is_transcript_file(name) && !is_recording_file(name)
+	let first_extract = !file["sourceId"].truthy() && (!file["contentFp"].truthy() || file["approvedForFacts"].truthy());
+	!file["kindChosen"].truthy() && first_extract && !is_transcript_file(name) && !is_recording_file(name)
 }
 
 /// A file whose facts come from another (a recording from its lecture's transcript, a .tex from
@@ -388,6 +516,13 @@ mod tests {
 		let transcript = id(add_copied_file(&app, &space_id, "Lecture 1.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\nCells divide.\n").unwrap());
 
 		let file = |file_id: &str| file_in(&app.stores.spaces.get_space(&space_id).unwrap(), file_id).unwrap().clone();
+		for _ in 0..400 {
+			if [&syllabus, &moved, &from_path, &transcript].iter().all(|f| file(f)["status"] == json!("waiting-approval")) && file(&written)["status"] == json!("ready") {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		crate::spaces::proposals::decide_files(&app, &space_id, &[syllabus.clone(), moved.clone(), from_path.clone(), transcript.clone()], &[]).unwrap();
 		for _ in 0..400 {
 			if [&syllabus, &moved, &written, &from_path, &transcript].iter().all(|f| file(f)["status"] == json!("ready")) {
 				break;

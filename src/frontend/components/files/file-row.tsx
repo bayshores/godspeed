@@ -16,7 +16,7 @@ import { cn } from "@/frontend/lib/utils";
 import { rowMotion } from "@/frontend/components/motion";
 import type { Moves } from "@/frontend/components/presence";
 import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
-import { canRemove, canRetry, fileState, fileType, kindTitle, studiedFill, type FileState } from "./files-model";
+import { canBuildFacts, canRemove, canRetry, fileState, fileType, kindTitle, studiedFill, type FileState } from "./files-model";
 import { FULL_LINE } from "./files-pick-model";
 
 /**
@@ -44,6 +44,8 @@ export interface FileRowActions {
 	/** The menu's Move to the other kind (to Space info asks first). */
 	onKind: (file: SpaceFile, kind: "study" | "info") => void;
 	onRetry: (fileId: string) => void;
+	/** Builds graph facts for a study file waiting for approval or kept searchable only. */
+	onBuildFacts?: (fileId: string) => void;
 	/** Asks first. */
 	onRemove: (file: SpaceFile) => void;
 	/** Copy full path (or relative path when no linked folder is known). */
@@ -352,6 +354,7 @@ function RowMenu({
 }) {
 	const anchorRef = useRef<HTMLButtonElement>(null);
 	const retry = canRetry(file);
+	const buildFacts = !!actions.onBuildFacts && canBuildFacts(file);
 	const remove = canRemove(file);
 	const show = actions.show;
 	const other = file.kind === "study" ? "info" : "study";
@@ -387,6 +390,11 @@ function RowMenu({
 				align="right"
 				menuClass="lh-popup flex w-[250px] flex-col p-1.5"
 			>
+				{buildFacts && (
+					<button role="menuitem" type="button" data-testid={`space-file-build-facts-${file.id}`} onClick={pick(() => actions.onBuildFacts?.(file.id))} className={MENU_ITEM}>
+						Build facts
+					</button>
+				)}
 				<button role="menuitem" type="button" data-testid={`space-file-move-${file.id}`} onClick={pick(() => actions.onKind(file, other))} className={MENU_ITEM}>
 					Move to {kindTitle(other)}
 				</button>

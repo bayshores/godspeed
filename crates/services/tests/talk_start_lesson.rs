@@ -29,7 +29,7 @@ fn app() -> Arc<App> {
 async fn call(app: &Arc<App>, tool: &str, args: Json) -> String {
 	let answer = match checked_arguments(tool, &args) {
 		Err(refused) => failure(&refused),
-		Ok(args) => run_tool(&ToolCall { app, caller: Some("Claude Code") }, tool, &args).await,
+		Ok(args) => run_tool(&ToolCall { app, caller: Some("Claude Code"), chat_id: None }, tool, &args).await,
 	};
 	answer["content"][0]["text"].str_or_empty().to_owned()
 }

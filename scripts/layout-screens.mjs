@@ -299,6 +299,24 @@ const sounds = (on) => setGeneral(`sounds: ${on}`);
 /** The window's sound goes nowhere, so Noise plays unheard. */
 const unheard = `window.AudioContext = class extends AudioContext { get destination() { return (this.sink ??= this.createMediaStreamDestination()); } }`;
 
+/** Uploads a study file into Lab Algebra and waits until local text extraction parks it for approval. */
+const waitingStudyFile = `const body = new FormData();
+body.append("files", new File(["# Lecture 4 notes\\n\\nSlope is rise over run. Parallel lines share the same slope.\\n"], "Lecture 4 notes.md", { type: "text/markdown" }));
+await fetch("/api/spaces/{space}/files", { method: "POST", body })${HTTP_OK};
+for (let n = 0; n < 80; n++) {
+	const { proposals } = await fetch("/api/proposals")${HTTP_OK}.then((r) => r.json());
+	if (proposals.some((p) => p.kind === "files" && p.spaceId === "{space}")) break;
+	${pause};
+}`;
+/** Keeps the waiting study file searchable only (zero AI tokens). */
+const keepWaitingStudyFile = `const { proposals } = await fetch("/api/proposals")${HTTP_OK}.then((r) => r.json());
+const files = proposals.find((p) => p.kind === "files" && p.spaceId === "{space}");
+if (files) await fetch("/api/proposals/files/{space}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ extractIds: [], keepSearchableIds: files.files.map((f) => f.id) }) })${HTTP_OK};`;
+/** Removes the extra waiting study file so later screens stay as before. */
+const dropWaitingStudyFile = `const { space } = await fetch("/api/spaces/{space}")${HTTP_OK}.then((r) => r.json());
+const extra = space.files.find((f) => f.name === "Lecture 4 notes.md");
+if (extra) await fetch("/api/spaces/{space}/files/" + extra.id, { method: "DELETE" })${HTTP_OK};`;
+
 export const SCREENS = [
 	{ name: "Home with a deadline", url: "/", ready: deadlineCard },
 	{ name: "Home, the Add deadline menu", url: "/", ready: "[data-testid=home-add-deadline][aria-haspopup=menu]", setup: `document.querySelector("[data-testid=home-add-deadline]").click()`, shows: "[data-testid=home-add-deadline-menu][data-state=open]" },
@@ -739,6 +757,13 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Teacher's panel, what you asked needs you", url: "/", ready: deadlineCard, setup: openTeacher, helper: "approve", shows: "[data-testid=teacher-panel] [data-testid=asked-row][data-state='needs you'] [data-testid=asked-open]" },
 	// That chat on the Ask page: its card waits under the desk's steps for Deny or Allow.
 	{ name: "Ask, a card waiting", ...askPage, setup: openNewestChat, shows: "[data-testid=ask-page] [data-testid=talk-thread] [data-testid=approval-card]" },
+	// Clicking Instead… opens the inline steering input right on the approval card.
+	{
+		name: "Ask, steering a permission card",
+		...askPage,
+		setup: `${openNewestChat}; ${whenThere("[data-testid=approval-instead]")}; document.querySelector("[data-testid=approval-instead]").click()`,
+		shows: "[data-testid=approval-instead-input]",
+	},
 	// Allow is pressed; the held reply writes its first sentence and reads a file: the words over the desk, whose steps stay.
 	{
 		name: "Ask, the reply's words over its steps",
@@ -820,7 +845,16 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 		helper: "done",
 		shows: "[data-testid=teacher-panel] [data-testid=asked-row][data-state=replied] [data-testid=asked-open]",
 	},
-	{ name: "Home with no deadline", before: `${roundEnded}\n${dropDeadlines}`, url: "/", ready: "[data-testid=today-empty]" },
+	// A held Ask chat calls propose_plan: the interactive Plan Card shows checkable steps, weight and steering controls.
+	{
+		name: "Ask, a workspace plan waiting",
+		before: `${roundEnded}\n${talk(`Update Lab Algebra and ${TALK_HOLDS}`)}`,
+		...askPage,
+		setup: openNewestChat,
+		helper: "plan",
+		shows: "[data-testid=plan-approval-card] [data-testid=approval-allow]",
+	},
+	{ name: "Home with no deadline", before: `${stopTalk}\n${dropDeadlines}`, url: "/", ready: "[data-testid=today-empty]" },
 	{ name: "Home on a busy day", before: busyDay, url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", shows: "[data-testid=week-later]" },
 	{ name: "Home, the week unfolded", url: "/", ready: "[data-testid=week-columns] [data-testid=week-more]", setup: `document.querySelector("[data-testid=week-more]").click()`, shows: "[data-testid=week-rest][data-state=open]" },
 	{ name: "Deadlines while the top bar asks about a late one", before: lateHomework, url: "/space/deadlines", ready: "[data-testid=overdue-notice] [data-testid=overdue-notice-done]", setup: noticesOut, shows: "[data-testid=overdue-notice]:not([hidden]) [data-testid=overdue-notice-list]" },
@@ -837,9 +871,14 @@ document.querySelector("[data-testid=instructions-panel] button").click()`,
 	{ name: "Graph, a fact picked before any topic", url: "/graph", ready: "[data-testid=graph-picture] [data-testid=graph-loose]", setup: pickSquare, shows: "[data-testid=graph-panel] [data-testid=fact-pane]" },
 	{ name: "Files, the linked folder's box", before: linkedFolder, url: "/space/files", ready: "[data-testid=space-folder]", setup: `document.querySelector("[data-testid=space-folder]").click()`, shows: "[data-testid=space-folder-box][data-state=open]" },
 	{ name: "The plus list with a closed space", before: closedSpace, url: "/", ready: "[data-testid=spaces-plus]", setup: `document.querySelector("[data-testid=spaces-plus]").click()`, shows: "[data-testid=spaces-plus-list][data-state=open] [data-testid=closed-space-{pathSpace}]" },
+	// A newly added study file parks locally at 0 tokens: Files shows its inline card, Activity shows Waiting for you, and the strip's peek shows the waiting count.
+	{ name: "Files, study files waiting for approval", before: waitingStudyFile, url: "/space/files", ready: "[data-testid=files-waiting-card] [data-testid=proposal-files-apply]" },
+	{ name: "Teacher's Activity with updates waiting", url: "/", ready: "[data-testid=home-page]", setup: openTeacher, shows: "[data-testid=waiting-proposals] [data-testid=proposal-files-card]" },
+	{ name: "Home, the strip's peek with updates waiting", url: "/", ready: "[data-testid=home-page]", setup: peekOut, shows: "[data-testid=peek-proposals]" },
+	{ name: "Files, a file kept searchable only", before: keepWaitingStudyFile, url: "/space/files", ready: "[data-testid=files-list] > *" },
 	{
 		name: "Lesson with a 40-letter title among five open spaces",
-		before: `${moreSpaces}\n${longTitle}`,
+		before: `${dropWaitingStudyFile}\n${moreSpaces}\n${longTitle}`,
 		url: "/chat/{lesson}",
 		ready: `[data-testid=bar-crumb] [data-testid=lesson-title][title="${LONG_TITLE}"]`,
 		shows: "[data-testid=space-tabs-strip] > :nth-child(5)",

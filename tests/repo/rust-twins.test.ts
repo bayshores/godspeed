@@ -73,7 +73,14 @@ describe("the Stuck? keys' lines", () => {
 
 describe("what a permission question is about", () => {
 	it("is the same kinds in the same order", () => {
+		assert.deepEqual(strings(ts("contracts/lesson-work"), "APPROVAL_KINDS"), strings(rust("session/approval_card"), "APPROVAL_KINDS"));
 		assert.deepEqual(strings(ts("contracts/lesson-work"), "APPROVAL_SUBJECTS"), strings(rust("session/approval_card"), "APPROVAL_SUBJECTS"));
+	});
+});
+
+describe("proposal weight tiers", () => {
+	it("are the same names in order", () => {
+		assert.deepEqual(strings(ts("contracts/proposals"), "WEIGHT_TIERS"), strings(rust("spaces/work_weight"), "WEIGHT_TIERS"));
 	});
 });
 

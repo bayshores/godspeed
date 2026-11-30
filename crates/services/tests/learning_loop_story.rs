@@ -81,7 +81,7 @@ impl Fixture {
 			clock::sleep(5).await;
 		};
 		clock::advance(2 * MINUTE_MS);
-		assert!(answer_approval(&self.app, chat_id, &at_work, true));
+		assert!(answer_approval(&self.app, chat_id, &at_work, true, None, None));
 		for _ in 0..2000 {
 			if !is_turn_running(&self.app, chat_id) {
 				break;

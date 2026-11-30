@@ -44,7 +44,7 @@ use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesso
 use super::reply_nudges::{add_notes, call_refusal, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
-use super::turn_runs::{register_turn, remember_turn_failure, unregister_turn};
+use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
 use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
@@ -198,24 +198,6 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	}
 }
 
-/// A turn that began but never started, however `start_turn` ends (a panic included): nothing
-/// settles it, so this releases the chat. Left marked, it would refuse every later turn, delete
-/// and move, and a view attaching to it would wait for good.
-struct Unstarted<'a> {
-	app: &'a Arc<App>,
-	chat_id: &'a str,
-}
-
-impl Drop for Unstarted<'_> {
-	fn drop(&mut self) {
-		let (app, chat_id) = (self.app, self.chat_id);
-		log_parked_dismissal(app, chat_id);
-		end_turn(app, chat_id);
-		log_parked_dismissal(app, chat_id);
-		unregister_live_agent(app, chat_id);
-	}
-}
-
 /// The input as it landed: the record it was read from, its appends and the saved list.
 struct Accepted {
 	record: Json,
@@ -346,7 +328,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let runtime = agents::runtime(app);
 	let agent = runtime.agent();
 	let setup = if talk {
-		talk_setup(app, agent)
+		talk_setup(app, agent, chat_id)
 	} else {
 		let teaching = has_probe_done(&merged);
 		lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, call_check: study.then(|| study_call_check(app, chat_id)) })

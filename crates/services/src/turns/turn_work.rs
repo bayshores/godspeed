@@ -8,10 +8,10 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gs_base::events::EventKind;
-use gs_base::{clock, time};
+use gs_base::{clock, ids, time};
 use gs_core::contracts::space::base_name;
 use gs_core::session::approval_card::approval_card;
 use gs_core::session::jobs::JobKind;
@@ -21,12 +21,27 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::events::{AgentEvent, Listener};
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, Obj, json};
+use tokio::sync::oneshot;
 
 use super::desk_files::{desk_files, path_reading, step_reading};
 use super::step_names::AppStepNames;
 use crate::App;
 use crate::app::settings_record::teacher_name;
 use crate::jobs::asks::{AskedOn, asks_on};
+
+/// The learner's answer to an interactive Plan Card proposed by `propose_plan`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PlanAnswer {
+	Approved { selected_ids: Option<Vec<String>> },
+	Alternative { message: String },
+	Cancelled,
+}
+
+struct WaitingPlan {
+	id: String,
+	card: Json,
+	reply: oneshot::Sender<PlanAnswer>,
+}
 
 pub(super) struct TurnWork {
 	cause: TurnCause,
@@ -37,8 +52,10 @@ pub(super) struct TurnWork {
 	plan: Option<Json>,
 	/// Oldest first.
 	steps: VecDeque<Step>,
-	/// `{id, text, subject}`, oldest first.
+	/// `{id, kind, text, subject}`, oldest first.
 	approvals: Vec<Json>,
+	/// Interactive Plan Cards waiting for the learner's response, oldest first.
+	plan_approvals: Vec<WaitingPlan>,
 }
 
 struct Step {
@@ -49,9 +66,14 @@ struct Step {
 }
 
 /// Tells the window the lesson's work changed, and whether it waits for the learner to allow
-/// something (for its turn or one of its jobs), which lights the strip's "needs you" on any page.
+/// something (for its turn, a plan card, or one of its jobs), which lights the strip's "needs you" on any page.
 pub(crate) fn lesson_work_changed(app: &App, chat_id: &str) {
-	let turn_asks = app.turns.work.lock().get(chat_id).is_some_and(|work| !work.approvals.is_empty());
+	let turn_asks = app
+		.turns
+		.work
+		.lock()
+		.get(chat_id)
+		.is_some_and(|work| !work.approvals.is_empty() || !work.plan_approvals.is_empty());
 	let asking = turn_asks || !asks_on(app, &AskedOn::Lesson(chat_id.to_owned())).is_empty();
 	app.events.emit(EventKind::LessonWork, json!({ "chatId": chat_id, "asking": asking }));
 }
@@ -66,7 +88,10 @@ fn update(app: &App, chat_id: &str, change: impl FnOnce(&mut TurnWork) -> bool) 
 
 /// The turn began, for `cause`.
 pub(super) fn begin(app: &App, chat_id: &str, cause: TurnCause) {
-	app.turns.work.lock().insert(chat_id.to_owned(), TurnWork { cause, since: clock::now_ms(), writing: false, plan: None, steps: VecDeque::new(), approvals: Vec::new() });
+	app.turns.work.lock().insert(
+		chat_id.to_owned(),
+		TurnWork { cause, since: clock::now_ms(), writing: false, plan: None, steps: VecDeque::new(), approvals: Vec::new(), plan_approvals: Vec::new() },
+	);
 	lesson_work_changed(app, chat_id);
 	if cause == TurnCause::Talk {
 		round_changed(app);
@@ -161,10 +186,95 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>, ca
 	})
 }
 
-/// A permission question as the desk's card shows it: its id, its sentence and its subject.
+/// A permission question or plan card as the desk shows it: its id plus every field from `approval_card`.
 pub(crate) fn approval_view(app: &App, id: &str, ask: &Json) -> Json {
 	let card = approval_card(ask, &teacher_name(app));
-	json!({ "id": id, "text": card["text"].clone(), "subject": card["subject"].clone() })
+	let mut out = card.as_obj().cloned().unwrap_or_default();
+	out.insert("id", id);
+	Json::Obj(out)
+}
+
+/// Shows an interactive Plan Card on `chat_id`'s desk and waits until the learner approves,
+/// suggests an alternative, cancels, or stops the turn.
+pub(crate) async fn await_plan_approval(app: &Arc<App>, chat_id: &str, args: &Json) -> PlanAnswer {
+	let mut ask = args.as_obj().cloned().unwrap_or_default();
+	ask.insert("kind", "plan");
+	let id = ids::uuid_hex("plan", 12);
+	let card = approval_view(app, &id, &Json::Obj(ask));
+	let (reply, answer) = oneshot::channel();
+	let pushed = {
+		let mut work_map = app.turns.work.lock();
+		if let Some(work) = work_map.get_mut(chat_id) {
+			work.plan_approvals.push(WaitingPlan { id: id.clone(), card, reply });
+			true
+		} else {
+			false
+		}
+	};
+	if !pushed {
+		return PlanAnswer::Cancelled;
+	}
+	lesson_work_changed(app, chat_id);
+	let _cleanup = PlanCleanup { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), id };
+	answer.await.unwrap_or(PlanAnswer::Cancelled)
+}
+
+struct PlanCleanup {
+	app: Weak<App>,
+	chat_id: String,
+	id: String,
+}
+
+impl Drop for PlanCleanup {
+	fn drop(&mut self) {
+		let Some(app) = self.app.upgrade() else { return };
+		let removed = {
+			let mut map = app.turns.work.lock();
+			map.get_mut(&self.chat_id).is_some_and(|work| {
+				let before = work.plan_approvals.len();
+				work.plan_approvals.retain(|p| p.id != self.id);
+				work.plan_approvals.len() != before
+			})
+		};
+		if removed {
+			lesson_work_changed(&app, &self.chat_id);
+		}
+	}
+}
+
+/// Cancels every waiting Plan Card on `chat_id`'s desk when the turn is stopped.
+pub(super) fn cancel_plan_approvals(app: &App, chat_id: &str) {
+	let waiting: Vec<WaitingPlan> = {
+		let mut map = app.turns.work.lock();
+		map.get_mut(chat_id).map(|work| std::mem::take(&mut work.plan_approvals)).unwrap_or_default()
+	};
+	if waiting.is_empty() {
+		return;
+	}
+	for item in waiting {
+		let _ = item.reply.send(PlanAnswer::Cancelled);
+	}
+	lesson_work_changed(app, chat_id);
+}
+
+/// Resolves a waiting Plan Card on `chat_id`'s desk; false if none waits by `id`.
+pub(crate) fn answer_plan_approval(app: &App, chat_id: &str, id: &str, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>) -> bool {
+	let waiting = {
+		let mut map = app.turns.work.lock();
+		let Some(work) = map.get_mut(chat_id) else { return false };
+		let Some(at) = work.plan_approvals.iter().position(|p| p.id == id) else { return false };
+		work.plan_approvals.remove(at)
+	};
+	let answer = if allow {
+		PlanAnswer::Approved { selected_ids }
+	} else if let Some(msg) = message.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()) {
+		PlanAnswer::Alternative { message: msg }
+	} else {
+		PlanAnswer::Cancelled
+	};
+	let _ = waiting.reply.send(answer);
+	lesson_work_changed(app, chat_id);
+	true
 }
 
 /// Hears what the turn's agent does besides godspeed's tools: it runs one of its own tools (a
@@ -215,7 +325,8 @@ pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let turns = app.turns.work.lock();
 	Some(match turns.get(chat_id) {
 		Some(work) => {
-			let approvals = [work.approvals.clone(), job_asks].concat();
+			let plan_cards: Vec<Json> = work.plan_approvals.iter().map(|p| p.card.clone()).collect();
+			let approvals = [work.approvals.clone(), plan_cards, job_asks].concat();
 			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files })
 		}
 		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files }),
@@ -371,7 +482,7 @@ mod tests {
 		let mut events = app.events.subscribe();
 		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::Approval { id: "ap_1".to_owned(), ask: json!({ "kind": "tool", "name": "Read", "input": { "file_path": "/h/notes/week 3.md" } }) });
-		assert_eq!(lesson_work(&app, &chat).unwrap()["approvals"], json!([{ "id": "ap_1", "text": "Zed wants to read this file.", "subject": { "kind": "file", "text": "week 3.md" } }]));
+		assert_eq!(lesson_work(&app, &chat).unwrap()["approvals"], json!([{ "id": "ap_1", "kind": "permission", "text": "Zed wants to read this file.", "subject": { "kind": "file", "text": "week 3.md" } }]));
 		desk(&DeskEvent::ApprovalDone { id: "ap_1".to_owned() });
 		assert_eq!(lesson_work(&app, &chat).unwrap()["approvals"], json!([]));
 		assert_eq!(told(&mut events), [json!({ "chatId": chat, "asking": true }), json!({ "chatId": chat, "asking": false })], "the strip hears it wait and go");

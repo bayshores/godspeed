@@ -98,7 +98,11 @@ async fn post_sheet(State(app): State<Arc<App>>, Path((id, deadline_id)): Path<(
 		// The learner's answer to a permission question the sheet's agent waits on.
 		Some("approval") => {
 			let (Some(approval_id), Some(allow)) = (body["id"].as_str(), body["allow"].as_bool()) else { return Ok(error(400, "Give id and allow.")) };
-			if !answer_job_ask(&app, &AskedOn::Sheet(deadline_id), approval_id, allow) {
+			let message = match super::approvals::parse_approval_message(&body) {
+				Ok(message) => message,
+				Err(msg) => return Ok(error(400, msg)),
+			};
+			if !answer_job_ask(&app, &AskedOn::Sheet(deadline_id), approval_id, allow, message) {
 				return Ok(error(404, "no permission question waits by that id"));
 			}
 			Ok(reply::ok())

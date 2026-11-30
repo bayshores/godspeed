@@ -38,7 +38,7 @@ async fn a_talk_chat_opens_on_where_you_left_off_and_answers_with_godspeed_s_too
 	assert!(opens(&fx)[0]["systemPrompt"].str_or_empty().contains(TALK_KEY));
 	let opened = opens(&fx);
 	let tools: Vec<&str> = opened[0]["tools"].items().iter().filter_map(|t| t["name"].as_str()).collect();
-	assert_eq!(tools.len(), 25, "godspeed's data tools: {tools:?}");
+	assert_eq!(tools.len(), 26, "godspeed's data tools: {tools:?}");
 	let sends = fx.sends();
 	assert!(sends[0].starts_with("## Where you left off"), "{}", sends[0]);
 	assert!(sends[0].contains("Make a space for botany"));
@@ -129,9 +129,58 @@ async fn an_allowed_card_in_a_talk_chat_lets_the_turn_go_on_on_the_talk_desk() {
 	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
 	assert_eq!(work["cause"], json!("talk"));
 	assert_eq!(work["approvals"][0]["subject"], json!({ "kind": "command", "text": "ls" }));
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Your folder has two files."]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposed_plan_waits_on_the_desk_and_returns_selected_items_or_alternative() {
+	let plan_call = tool(
+		"propose_plan",
+		json!({
+			"title": "Update CSE 21",
+			"summary": "Check the syllabus and add new homework deadlines.",
+			"weight": "medium",
+			"scope": "2 files, ~8k tokens",
+			"items": [
+				{ "id": "hw7", "label": "Add HW 7", "detail": "Due Friday" },
+				{ "id": "syl", "label": "Link Syllabus.pdf" }
+			]
+		}),
+	);
+	let fx = talk("talk-plan", vec![vec![plan_call, text("Done with HW 7.")]]);
+	fx.say("Update CSE 21").await;
+	let id = fx.approval().await;
+	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
+	assert_eq!(work["approvals"][0]["kind"], json!("plan"));
+	assert_eq!(work["approvals"][0]["title"], json!("Update CSE 21"));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, Some(vec!["hw7".to_owned()])));
+	fx.settled().await;
+	assert_eq!(fx.replies(), ["Done with HW 7."]);
+	let result_text = fx.sent("tool_result")[0]["content"][0]["text"].str_or_empty().to_owned();
+	assert!(result_text.contains("hw7 (Add HW 7)") && result_text.contains("Do NOT do unchecked items: syl"), "{result_text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_alternative_returns_the_learner_s_note_to_the_agent() {
+	let plan_call = tool(
+		"propose_plan",
+		json!({
+			"title": "Update CSE 21",
+			"summary": "Check all files.",
+			"weight": "heavy",
+			"scope": "10 files, ~40k tokens",
+			"items": [{ "id": "all", "label": "Scan every file" }]
+		}),
+	);
+	let fx = talk("talk-plan-alt", vec![vec![plan_call, text("Got it, only checking the syllabus.")]]);
+	fx.say("Update CSE 21").await;
+	let id = fx.approval().await;
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, false, Some("Only read the syllabus.".to_owned()), None));
+	fx.settled().await;
+	let result_text = fx.sent("tool_result")[0]["content"][0]["text"].str_or_empty().to_owned();
+	assert!(result_text.contains("Only read the syllabus."), "{result_text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -145,7 +194,7 @@ async fn a_talk_turn_is_the_teacher_s_round_for_follow_with_the_desk_s_steps_unt
 	let words = |steps: &Json| steps.items().iter().map(|s| s["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
 	assert_eq!(words(&round["steps"]), ["Looking at your spaces", "Searching the web for \u{201c}slope\u{201d}"]);
 	assert_eq!(words(&round["steps"]), words(&lesson_work(&fx.app, &fx.chat_id).unwrap()["steps"]), "the slip lists the desk's steps");
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(teacher_work(&fx.app)["live"], json!(false), "the round ends with the turn");
 }
@@ -157,7 +206,7 @@ async fn stop_ends_a_talk_turn_and_denies_its_card() {
 	let id = fx.approval().await;
 	assert!(abort_turn(&fx.app, &fx.chat_id));
 	fx.settled().await;
-	assert!(!answer_approval(&fx.app, &fx.chat_id, &id, true), "denied by Stop");
+	assert!(!answer_approval(&fx.app, &fx.chat_id, &id, true, None, None), "denied by Stop");
 	assert_eq!(fx.sent("approval")[0]["allow"], json!(false));
 	assert_eq!(fx.replies(), ["Let me look."], "the words written stay");
 	for _ in 0..100 {

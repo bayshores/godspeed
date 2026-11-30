@@ -47,7 +47,7 @@ pub fn round_call(tool: &str, args: &Json, names: &dyn StepNames) -> Option<Roun
 	let some_space = || space().unwrap_or_else(|| "a space".to_owned());
 	let notes = || if names.obsidian() { "Obsidian" } else { "your notes folder" };
 	let words = match tool {
-		"import_notes" | "create_space" | "update_space" | "add_space_file" | "set_space_file_kind" | "add_space_deadline" | "update_space_deadline" | "remove_space_deadline" | "link_space_folder" | "unlink_space_folder" | "start_lesson" | "open_page" => {
+		"import_notes" | "create_space" | "update_space" | "add_space_file" | "set_space_file_kind" | "add_space_deadline" | "update_space_deadline" | "remove_space_deadline" | "link_space_folder" | "unlink_space_folder" | "start_lesson" | "open_page" | "propose_plan" => {
 			return Some(RoundCall::Logged);
 		}
 		"read_passage" => return Some(RoundCall::Step(read_passage(args, names))),

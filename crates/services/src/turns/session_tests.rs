@@ -142,9 +142,9 @@ async fn an_allowed_permission_question_lets_the_turn_go_on() {
 	let fx = lesson("session-allow", None, vec![vec![bash(), text("Listed.")]]);
 	fx.say("Look at my folder").await;
 	let id = fx.approval().await;
-	assert_eq!(lesson_work(&fx.app, &fx.chat_id).unwrap()["approvals"][0], json!({ "id": id, "text": "Teacher wants to run this command.", "subject": { "kind": "command", "text": "ls" } }));
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
-	assert!(!answer_approval(&fx.app, &fx.chat_id, &id, true), "answered once");
+	assert_eq!(lesson_work(&fx.app, &fx.chat_id).unwrap()["approvals"][0], json!({ "id": id, "kind": "permission", "text": "Teacher wants to run this command.", "subject": { "kind": "command", "text": "ls" } }));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
+	assert!(!answer_approval(&fx.app, &fx.chat_id, &id, true, None, None), "answered once");
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Listed."]);
 	assert_eq!(fx.sent("approval")[0]["allow"], json!(true));
@@ -172,7 +172,7 @@ async fn a_lesson_and_a_reading_run_together_each_in_a_session_of_its_own() {
 	assert_eq!(status(), json!("ready"));
 	assert!(is_turn_running(&fx.app, &fx.chat_id), "the lesson still waits on its question");
 
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Listed."]);
 	let opened = fx.sent("open");
@@ -207,7 +207,7 @@ async fn the_pdf_reader_s_lines_are_steps_on_the_lesson_s_desk() {
 	}
 	let step = step().expect("the reader's line is a step on the desk");
 	assert_eq!(step["reads"], json!({ "name": "lines.pdf", "path": path, "kind": "pdf", "from": null, "to": null, "page": 2 }));
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	let opened = fx.sent("open");
 	assert!(opened.iter().any(|m| m["systemPrompt"].str_or_empty().starts_with("You are a PDF reading specialist")), "the reader has a session of its own");
@@ -236,7 +236,7 @@ async fn a_message_sent_during_the_turn_goes_to_claude_code_as_the_next_turn() {
 	fx.say("Look at my folder").await;
 	let id = fx.approval().await;
 	assert!(steer_live_chat(&fx.app, &fx.chat_id, new_user_steer("also this", "steer_1")));
-	answer_approval(&fx.app, &fx.chat_id, &id, true);
+	answer_approval(&fx.app, &fx.chat_id, &id, true, None, None);
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["first", "second"]);
 	assert!(fx.sends()[1].contains("also this"));
@@ -256,7 +256,7 @@ async fn a_message_sent_during_the_turn_goes_to_codex_in_the_same_turn() {
 		}
 		clock::sleep(10).await;
 	}
-	answer_approval(&fx.app, &fx.chat_id, &id, true);
+	answer_approval(&fx.app, &fx.chat_id, &id, true, None, None);
 	fx.settled().await;
 	let steers = fx.requests("turn/steer");
 	assert_eq!(steers.len(), 1, "{:?}", fx.agent.sent());
@@ -391,7 +391,7 @@ async fn a_plot_sent_first_is_never_shown_before_its_guess() {
 	let seen: Arc<Mutex<Vec<Json>>> = Arc::default();
 	let sink = seen.clone();
 	running_turn(&fx.app, &fx.chat_id).unwrap().turn().subscribe(Arc::new(move |event: &AgentEvent| sink.lock().push(event.to_json())));
-	answer_approval(&fx.app, &fx.chat_id, &id, true);
+	answer_approval(&fx.app, &fx.chat_id, &id, true, None, None);
 	fx.settled().await;
 
 	let seen = seen.lock();
@@ -509,7 +509,7 @@ async fn a_turn_running_through_the_pick_closes_its_session_when_it_settles() {
 	let codex = Arc::downgrade(&crate::app::agents::runtime(&fx.app));
 	set_folder_agent(&fx.app, FolderAgent::Claude).unwrap();
 	assert!(fx.app.turns.sessions.lock().contains_key(&fx.chat_id), "the running turn keeps its session");
-	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true));
+	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["Listed."]);
 	assert!(!fx.app.turns.sessions.lock().contains_key(&fx.chat_id), "closed once the turn settled");

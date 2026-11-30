@@ -131,19 +131,17 @@ function JobRow({
 						{label}, <span data-testid="activity-blob-elapsed">{elapsed}</span>
 					</span>
 				</button>
-				{blob.process !== "request" && (
-					<button
-						type="button"
-						data-testid="activity-abort"
-						onClick={onAbort}
-						disabled={abortState === "pending"}
-						title={abortState === "failed" ? "Abort failed. Try again." : undefined}
-						aria-label={`Stop ${label} in ${blob.title}`}
-						className="lh-btn lh-btn-small shrink-0"
-					>
-						Stop
-					</button>
-				)}
+				<button
+					type="button"
+					data-testid="activity-abort"
+					onClick={onAbort}
+					disabled={abortState === "pending"}
+					title={abortState === "failed" ? "Abort failed. Try again." : undefined}
+					aria-label={`Stop ${label} in ${blob.title}`}
+					className="lh-btn lh-btn-small shrink-0"
+				>
+					Stop
+				</button>
 			</div>
 			{detail.mounted && (
 				<div className="lh-collapse" data-state={detail.state}>

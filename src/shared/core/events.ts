@@ -97,6 +97,8 @@ export interface ServerEvents {
 	"space-checked": { run: string; spaceId: string; agent: string; lines: string[]; said: string | null };
 	/** A space's linked folder changed on disk or through the file tree. */
 	"folder-tree-changed": { spaceId: string };
+	/** Waiting workspace proposals (new study files, pending space checks) changed (GET /api/proposals). */
+	"proposals-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -126,5 +128,6 @@ export const SERVER_EVENT_TYPES = [
 	"agent-health",
 	"agent-update",
 	"folder-tree-changed",
+	"proposals-changed",
 ] as const satisfies readonly ServerEventType[];
 

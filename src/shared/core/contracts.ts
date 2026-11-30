@@ -22,3 +22,4 @@ export * from "./contracts/teacher-work.ts";
 export * from "./contracts/agent-health.ts";
 export * from "./contracts/talk-chats.ts";
 export * from "./contracts/agent-models.ts";
+export * from "./contracts/proposals.ts";

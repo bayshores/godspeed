@@ -4,6 +4,7 @@
  * what it waits for the learner to allow, and the files on the desk.
  */
 import { isRecord, isText, oneOf } from "../is-record.ts";
+import { readWeight, type WorkWeight } from "./proposals.ts";
 
 /** Why a turn runs. The server decides it from the turn's input; the window words it. */
 const TURN_CAUSES = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"] as const;
@@ -40,17 +41,42 @@ interface DeskStep {
 	reads: DeskReading | null;
 }
 
+/** The kinds of desk approval cards (`APPROVAL_KINDS` in crates/core/src/session/approval_card.rs). */
+const APPROVAL_KINDS = ["permission", "plan"] as const;
+
 /** What a permission question is about, by name (`APPROVAL_SUBJECTS` in crates/core/src/session/approval_card.rs). */
 const APPROVAL_SUBJECTS = ["command", "file", "site", "search", "tool", "words"] as const;
 type ApprovalSubjectKind = (typeof APPROVAL_SUBJECTS)[number];
 
-/** A permission question the agent waits on, in the server's words: one sentence, and what it is
- *  about as its own object. `id` is what the answer is posted to. */
-export interface WorkApproval {
+/** One checkable step on an interactive Plan Card. */
+interface PlanApprovalItem {
 	id: string;
+	label: string;
+	detail: string | null;
+}
+
+/** An OS-level permission question (Bash, file edit/read, web fetch, Codex permissions). */
+export interface PermissionApproval {
+	id: string;
+	kind: "permission";
 	text: string;
 	subject: { kind: ApprovalSubjectKind; text: string } | null;
 }
+
+/** An interactive workspace plan proposed by the teacher in Ask chat. */
+export interface PlanApproval {
+	id: string;
+	kind: "plan";
+	/** Same as `title`, kept so jump-back bars have one sentence for every card kind. */
+	text: string;
+	title: string;
+	summary: string;
+	weight: WorkWeight;
+	items: PlanApprovalItem[];
+}
+
+/** A question or plan the agent waits on; `id` is what the answer is posted to. */
+export type WorkApproval = PermissionApproval | PlanApproval;
 
 interface WorkPlan {
 	items: string[];
@@ -91,11 +117,23 @@ function readPlan(raw: unknown): WorkPlan | null {
 	return { items: raw.items, done: Math.max(0, Math.min(Math.trunc(raw.done), raw.items.length)) };
 }
 
+function readPlanItem(raw: unknown): PlanApprovalItem | null {
+	if (!isRecord(raw) || !isText(raw.id) || !isText(raw.label)) return null;
+	return { id: raw.id, label: raw.label, detail: isText(raw.detail) ? raw.detail : null };
+}
+
 function readApproval(raw: unknown): WorkApproval | null {
 	if (!isRecord(raw) || !isText(raw.id) || !isText(raw.text)) return null;
-	const kind = isRecord(raw.subject) ? oneOf(APPROVAL_SUBJECTS, raw.subject.kind) : null;
-	const subject = isRecord(raw.subject) && kind && isText(raw.subject.text) ? { kind, text: raw.subject.text } : null;
-	return { id: raw.id, text: raw.text, subject };
+	const kind = oneOf(APPROVAL_KINDS, raw.kind) ?? "permission";
+	if (kind === "plan") {
+		const weight = readWeight(raw.weight);
+		if (!weight || !isText(raw.title) || !Array.isArray(raw.items)) return null;
+		const items = raw.items.flatMap((item) => readPlanItem(item) ?? []);
+		return { id: raw.id, kind: "plan", text: raw.text, title: raw.title, summary: isText(raw.summary) ? raw.summary : "", weight, items };
+	}
+	const subjectKind = isRecord(raw.subject) ? oneOf(APPROVAL_SUBJECTS, raw.subject.kind) : null;
+	const subject = isRecord(raw.subject) && subjectKind && isText(raw.subject.text) ? { kind: subjectKind, text: raw.subject.text } : null;
+	return { id: raw.id, kind: "permission", text: raw.text, subject };
 }
 
 /** The answer made safe to use. */

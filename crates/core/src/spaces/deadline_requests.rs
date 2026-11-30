@@ -317,6 +317,52 @@ fn reason_lines(reasons: &[Reason]) -> Vec<String> {
 	lines
 }
 
+/// Plain human-readable reason lines shown to the learner on a space-check proposal card (no ids).
+pub fn learner_reason_lines(reasons: &[Reason]) -> Vec<String> {
+	let mut lines = Vec::new();
+	let mut unweighed: Vec<(&str, usize)> = Vec::new();
+	for reason in reasons {
+		match reason {
+			Reason::Unlinked(d) => lines.push(format!("{} has no linked study files yet", d.name)),
+			Reason::Info { name, .. } => lines.push(format!("New or updated info file: {name}")),
+			Reason::Unweighed { deadline_name, .. } => match unweighed.iter_mut().find(|(n, _)| *n == deadline_name.as_str()) {
+				Some((_, count)) => *count += 1,
+				None => unweighed.push((deadline_name.as_str(), 1)),
+			},
+			Reason::Path { left, .. } => {
+				let suffix = if *left == 1 { "1 topic left" } else { "few topics left" };
+				lines.push(format!("Learning path is running low ({suffix})"));
+			}
+		}
+	}
+	for (name, count) in unweighed {
+		let files = if count == 1 { "1 new study file".to_owned() } else { format!("{count} new study files") };
+		lines.push(format!("{files} to check against {name}"));
+	}
+	lines
+}
+
+/// Rough extra tokens a space check will read for its reasons, using local file estimates when known.
+pub fn check_extra_tokens(reasons: &[Reason], space: &Json) -> u64 {
+	let file_tokens = |file_id: &str| {
+		space["files"]
+			.items()
+			.iter()
+			.find(|f| f["id"].as_str() == Some(file_id))
+			.and_then(|f| f["estimatedTokens"].as_f64())
+			.map_or(2_000, |t| (t as u64).min(12_000))
+	};
+	reasons
+		.iter()
+		.map(|r| match r {
+			Reason::Unlinked(_) => 2_000,
+			Reason::Info { file_id, .. } => file_tokens(file_id),
+			Reason::Unweighed { .. } => 1_200,
+			Reason::Path { .. } => 3_000,
+		})
+		.sum()
+}
+
 /// The check's request for the agent: fixed rules, the space's reasons and every deadline (done
 /// and past ones too, so one the files name again is not added twice).
 pub fn check_text(space: &Json, reasons: &[Reason]) -> String {

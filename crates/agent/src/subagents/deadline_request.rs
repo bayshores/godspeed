@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use gs_engine::turn::abort::Abort;
 use gs_engine::turn::job_session::RunError;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
@@ -25,13 +26,14 @@ pub struct DeadlineRequest {
 	pub label: String,
 	pub prompt: String,
 	pub tools: Vec<Arc<dyn Tool>>,
-	/// The learner pressed Ask on the page; godspeed's own check is not.
-	pub asked: bool,
+	/// Ends the request when the learner clicks Stop in Activity.
+	pub abort: Abort,
 }
 
 /// Runs the request to the end: its last text.
 pub async fn run_deadline_request(agent: &dyn JobAgent, request: DeadlineRequest) -> Result<String, RunError> {
 	let mut run = SubagentRunOptions::new(request.label, INSTRUCTIONS, Json::from(request.prompt), MAX_TURNS);
-	run.priority = if request.asked { Priority::Waited } else { Priority::Own };
+	run.priority = Priority::Waited;
+	run.abort_signal = Some(request.abort);
 	Ok(run_subagent(agent, request.tools, run).await?.text)
 }
