@@ -34,7 +34,7 @@ pub(super) fn now_of(progress: &SpaceProgress, (open, done): (&[&Deadline], &[&D
 		return Now::AllPast;
 	}
 	match progress.work_on_next.first() {
-		Some(topic) => Now::Topic { name: topic.name.clone(), status: status_word(topic.status), meter: status_segments(progress) },
+		Some(topic) => Now::Topic { topic_id: topic.topic_id.clone(), name: topic.name.clone(), status: status_word(topic.status), meter: status_segments(progress) },
 		None => Now::NoTopic,
 	}
 }
@@ -63,7 +63,7 @@ fn path_now(path: &Path) -> Option<PathNow> {
 	let (next, count) = (view.next?, view.count?);
 	let at = path.topics.iter().position(|topic| topic.id == next.id)?;
 	let marks = (0..path.topics.len()).map(|index| if index < at { PathMark::Done } else if index == at { PathMark::Here } else { PathMark::Ahead }).collect();
-	Some(PathNow { name: next.name.clone(), count, covers: next.covers.clone(), marks })
+	Some(PathNow { id: next.id.clone(), name: next.name.clone(), count, covers: next.covers.clone(), marks })
 }
 
 /// "Unfinished", then the finished lessons in their day groups; only the newest groups start open.
@@ -121,14 +121,14 @@ pub(super) fn needed(progress: &SpaceProgress, open: &[&Deadline], now_ms: i64) 
 		.filter_map(|deadline| progress.deadlines.iter().find(|each| each.id == deadline.id).map(|found| (deadline.name.clone(), found.topics.as_slice())))
 		.collect();
 	let needed = most_needed(&ahead)?;
-	Some(Needed { name: needed.name, line: format!("Most needed for {}", join_and(&needed.deadlines)) })
+	Some(Needed { topic_id: needed.topic_id, name: needed.name, line: format!("Most needed for {}", join_and(&needed.deadlines)) })
 }
 
 pub(super) fn path_side(path: &Path, whole: bool) -> PathSide {
 	let view = path_view(path, whole);
 	PathSide {
 		head: view.count.as_ref().map_or_else(|| "Path".to_owned(), |count| format!("Path, {count}")),
-		next: view.next.filter(|_| !view.all_strong).map(|next| next.name.clone()),
+		next: view.next.filter(|_| !view.all_strong).map(|next| (next.id.clone(), next.name.clone())),
 		rows: view.rows.iter().map(|topic| topic.name.clone()).collect(),
 		show_all: view.show_all,
 	}
@@ -139,7 +139,7 @@ pub(super) fn confidence(progress: &SpaceProgress) -> Option<Confidence> {
 	has_calibration(&progress.levels).then(|| Confidence {
 		takeaway: takeaway(&progress.levels),
 		bars: progress.levels.iter().map(|level| Bar { level: level.level, share: level.rate.unwrap_or(0.) as f32, target: (level.target / 100.) as f32, short: is_overconfident(level), tip: level_words(level) }).collect(),
-		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| answer.question.clone()).collect(),
+		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone())).collect(),
 	})
 }
 

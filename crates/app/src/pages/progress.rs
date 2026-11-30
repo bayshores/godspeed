@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, HashSet};
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
 use gs_core::study::progress::TopicStatus;
 
-use super::Place;
 use super::home::{Meter, SpaceRef};
 use super::progress_parts::{confidence, detail, facts, lessons, needed, note, now_of, path_side};
 use crate::records::deadlines::{Deadline, Deadlines};
@@ -168,7 +167,7 @@ pub(crate) enum Now {
 	/// No deadline ahead, and the path's next topic.
 	Path(PathNow),
 	/// No deadline and no path: the topic to work on, by its status word.
-	Topic { name: SharedString, status: &'static str, meter: Vec<(TopicStatus, u32)> },
+	Topic { topic_id: SharedString, name: SharedString, status: &'static str, meter: Vec<(TopicStatus, u32)> },
 	/// No deadline, no path and no topic yet.
 	NoTopic,
 	/// Deadlines, all past.
@@ -198,6 +197,7 @@ pub(crate) enum Tone {
 }
 
 pub(crate) struct PathNow {
+	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
 	/// "3 of 7".
 	pub(crate) count: String,
@@ -264,6 +264,7 @@ pub(crate) enum Facts {
 }
 
 pub(crate) struct Needed {
+	pub(crate) topic_id: SharedString,
 	pub(crate) name: SharedString,
 	/// "Most needed for Midterm 2 and Quiz 4".
 	pub(crate) line: String,
@@ -272,8 +273,8 @@ pub(crate) struct Needed {
 pub(crate) struct PathSide {
 	/// "Path, 3 of 7".
 	pub(crate) head: String,
-	/// The next topic; none once every topic is strong.
-	pub(crate) next: Option<SharedString>,
+	/// The next topic (id and name); none once every topic is strong.
+	pub(crate) next: Option<(SharedString, SharedString)>,
 	pub(crate) rows: Vec<SharedString>,
 	pub(crate) show_all: Option<usize>,
 }
@@ -281,7 +282,8 @@ pub(crate) struct PathSide {
 pub(crate) struct Confidence {
 	pub(crate) takeaway: Option<String>,
 	pub(crate) bars: Vec<Bar>,
-	pub(crate) sure_but_wrong: Vec<SharedString>,
+	/// Each sure-but-wrong answer as `(chat_id, question)`.
+	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString)>,
 }
 
 pub(crate) struct Bar {
@@ -305,11 +307,6 @@ pub(crate) struct Detail {
 }
 
 impl ProgressModel {
-	/// Where every way into a lesson on this page leads: the recorded lesson, in this space.
-	pub(crate) fn lesson(&self) -> Place {
-		Place::Lesson(Some(self.space.id.clone()))
-	}
-
 	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), folds: &BTreeMap<String, bool>, cx: &App) -> ProgressModel {
 		let data = feed.data();
 		let found = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));

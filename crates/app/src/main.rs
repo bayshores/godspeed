@@ -25,7 +25,6 @@ mod route;
 mod self_test;
 mod sound;
 mod start;
-mod trial;
 mod view_state;
 mod writing;
 
@@ -114,6 +113,11 @@ fn main() -> ExitCode {
 				std::process::exit(1);
 			}
 		}
+	});
+	// Tell the services the window closed so any open lesson queues its vault notes pass.
+	runtime.block_on(async {
+		let app = services.app.clone();
+		let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
 	});
 	ExitCode::SUCCESS
 }

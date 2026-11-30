@@ -43,7 +43,7 @@ fn study_with_nothing_typed_stays_and_with_a_topic_opens_the_lesson() {
 	})
 	.unwrap();
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson(Some("spc_prob".into())), "Enter with a topic typed did not open the lesson in the chip's space");
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "Enter with a topic typed did not open a lesson");
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn a_blocks_card_ticks_studies_and_opens() {
 	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_mid"), (true, false), "the card's Mark done did not tick the midterm");
 	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
 	click_and_settle(&mut cx, window, ctl("card", "main"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Lesson(Some("spc_prob".into())), "the card's main key did not open the lesson in its space");
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the card's main key did not open the lesson");
 	click_and_settle(&mut cx, window, ctl("nav", "home"));
 	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
 	click_and_settle(&mut cx, window, ctl("card", "open"));

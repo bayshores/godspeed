@@ -4,7 +4,8 @@ pub(crate) mod activity;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
-mod lesson_play;
+mod lesson_find;
+mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod progress;
 mod progress_parts;
@@ -32,9 +33,7 @@ pub(crate) enum Place {
 	CheatSheet(SharedString),
 	/// A mock exam, by its space and its own id.
 	Mock { space: SharedString, mock: SharedString },
-	/// The recorded lesson that "Study" opens, in a space or none, which the scripted teacher plays.
-	Lesson(Option<SharedString>),
-	/// A saved lesson, by its id.
+	/// A lesson, by its chat id.
 	SavedLesson(SharedString),
 	/// An address that leads to no page.
 	Gone(SharedString),
@@ -52,7 +51,7 @@ impl Place {
 			Place::Deadline(_) => "Deadline",
 			Place::CheatSheet(_) => "Cheat sheet",
 			Place::Mock { .. } => "Mock",
-			Place::Lesson(_) | Place::SavedLesson(_) => "Lesson",
+			Place::SavedLesson(_) => "Lesson",
 			Place::Gone(_) => GONE,
 		};
 		name.into()
@@ -62,7 +61,6 @@ impl Place {
 	pub(crate) fn space(&self) -> Option<&SharedString> {
 		match self {
 			Place::Space { id: space, .. } | Place::Plugin { space, .. } | Place::Mock { space, .. } => Some(space),
-			Place::Lesson(space) => space.as_ref(),
 			_ => None,
 		}
 	}

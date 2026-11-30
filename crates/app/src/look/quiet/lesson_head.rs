@@ -23,7 +23,6 @@ use crate::look::compose::Width;
 use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
-use crate::trial::recorded::TITLE;
 
 pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Option<&Space>, &Entity<LessonPage>, Option<&Entity<LessonBar>>), width: Width, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -33,12 +32,16 @@ pub(super) fn lesson_head(frame: &Entity<Frame>, (space, lesson, plugins): (Opti
 		let link = Key::new(ctl("head", "space"), KeyKind::Flat).flex_shrink(1.).min_w_0().h(tokens.size.bar_key).px(px(6.)).gap(px(8.)).child(square(space.color_index, cx)).child(name).on_click(go_to(frame, progress, window));
 		h_flex().min_w_0().max_w(relative(0.4)).flex_shrink(1.).gap(px(4.)).child(link).child(Words::new("/", Role::Body, tokens.text.four).named("head", "slash"))
 	});
-	let finding = lesson.read(cx).find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at));
+	let (lesson_title, finding) = {
+		let state = lesson.read(cx);
+		(state.title().clone(), state.find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at)))
+	};
 	let middle = match &finding {
 		Some((field, count, at)) => find_row(lesson, field, *count, *at, cx),
 		None => {
-			let title = Words::new(TITLE, Role::Body, tokens.text.one).named("head", "where").medium().cut();
-			div().id("lesson-title").min_w_0().max_w(relative(0.5)).px(px(6.)).child(title).tooltip(|window, cx| Tooltip::new(TITLE).build(window, cx)).into_any_element()
+			let tip_title = lesson_title.clone();
+			let title = Words::new(lesson_title, Role::Body, tokens.text.one).named("head", "where").medium().cut();
+			div().id("lesson-title").min_w_0().max_w(relative(0.5)).px(px(6.)).child(title).tooltip(move |window, cx| Tooltip::new(tip_title.clone()).build(window, cx)).into_any_element()
 		}
 	};
 	let plugins = plugins.filter(|_| width != Width::Narrow).map(|plugins| plugin_words(plugins, cx));

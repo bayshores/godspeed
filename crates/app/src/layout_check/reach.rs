@@ -19,7 +19,7 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
 		(vec![ctl("nav", "ask")], Place::Ask),
-		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::Lesson(Some("spc_prob".into()))),
+		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::SavedLesson("chat_new".into())),
 		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
 		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
 		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
@@ -51,6 +51,8 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 		let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
 		if !found.visible() || wanted.top() < shown.top() || wanted.bottom() > shown.bottom() {
 			window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-2000.))), cx);
+			window.render_frame(cx);
+			window.render_frame(cx);
 		}
 	})
 	.unwrap();

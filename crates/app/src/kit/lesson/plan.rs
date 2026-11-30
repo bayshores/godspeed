@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
@@ -19,11 +19,11 @@ use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::LessonPage;
-use crate::trial::recorded::PLAN;
 
-/// Where the plan is: steps done, the current one, the one lit and since when.
+/// Where the plan is: its steps, steps done, the current one, the one lit and since when.
 #[derive(Clone, Copy)]
-pub(crate) struct PlanAt {
+pub(crate) struct PlanAt<'a> {
+	pub(crate) steps: &'a [SharedString],
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -40,8 +40,11 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Opt
 	(share > 0.).then_some((step, share))
 }
 
-/// The plan's row, folded or open, in `color` for the current step.
-pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, color: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The plan's row, folded or open, in `color` for the current step. None when the lesson has no plan.
+pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if at.steps.is_empty() {
+		return None;
+	}
 	let lit = lit_share(at.lit, window, cx);
 	let tokens = &cx.look().tokens;
 	let tone = |step: usize| {
@@ -54,7 +57,7 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, color: Hsla, window: &
 		}
 	};
 	let content = if at.open {
-		let cells = PLAN.iter().enumerate().map(|(step, name)| {
+		let cells = at.steps.iter().enumerate().map(|(step, name)| {
 			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
 			let check = (step < at.done).then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.three));
 			let head = h_flex().gap(px(6.)).child(Words::new((step + 1).to_string(), Role::Ui, tokens.text.three).named("lesson", &format!("plan-{step}-number"))).children(check);
@@ -67,17 +70,17 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, color: Hsla, window: &
 				.rounded(tokens.radius.row)
 				.bg(fill)
 				.child(head)
-				.child(Words::new(*name, Role::Body, tokens.text.one).named("lesson", &format!("plan-{step}")).wraps())
+				.child(Words::new(name.clone(), Role::Body, tokens.text.one).named("lesson", &format!("plan-{step}")).wraps())
 				.child(div().h(px(4.)).w_full().rounded(px(2.)).bg(tone(step)))
 		});
 		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
 	} else {
-		let segments = PLAN.iter().enumerate().map(|(step, name)| {
-			let tip = (*name).to_owned();
+		let segments = at.steps.iter().enumerate().map(|(step, name)| {
+			let tip = name.to_string();
 			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(4.)).rounded(px(2.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		});
 		// With every step done, the last one keeps its name in the row.
-		let name = at.current.or(at.done.checked_sub(1)).and_then(|step| PLAN.get(step)).map(|name| Words::new(*name, Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
+		let name = at.current.or(at.done.checked_sub(1)).and_then(|step| at.steps.get(step)).map(|name| Words::new(name.clone(), Role::Body, tokens.text.two).named("lesson", "plan-current").cut());
 		h_flex().min_w_0().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(segments)).children(name).into_any_element()
 	};
 	// Folded, the whole row lights, since its one name is the current step's.
@@ -85,5 +88,5 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt, color: Hsla, window: &
 	let page = page.clone();
 	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content);
 	let key = Key::new(ctl("lesson", "plan"), KeyKind::Flat).w_full().min_w_0().child(lit_row).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_plan));
-	glide("lesson:plan", key, window, cx)
+	Some(glide("lesson:plan", key, window, cx))
 }

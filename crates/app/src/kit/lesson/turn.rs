@@ -1,7 +1,6 @@
 //! Your turn's content: what waits (a question with its answer control, or "Your turn" with the
-//! "Try asking" lines), the stuck keys, the key that moves the lesson on, and the writing well
-//! with the keys the state table gives it. The look places the two parts; the well stays at the
-//! foot while what is above it scrolls.
+//! "Try asking" lines), the stuck keys, the key that moves the lesson on, any turn failure line
+//! with "Try again", and the writing well with the keys the state table gives it.
 
 use std::time::Duration;
 
@@ -12,17 +11,17 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, Test
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choices::choices;
-use super::record::{RIGHT, drawn};
+use super::record::drawn;
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::pages::lesson::{Answer, Asking, LessonPage, Question, Waits};
+use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
 use crate::pages::lesson_state::{BoxAction, BoxView, TRY_ASKING};
 use crate::reading::math_line;
-use crate::writing::WritingBox;
+use crate::writing::{TypedMath, WritingBox};
 
 /// What Your turn is drawn from.
 pub(crate) struct TurnParts<'a> {
@@ -33,6 +32,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) busy: bool,
 	/// An Allow card waits, and holds the bright key.
 	pub(crate) allow: bool,
+	/// Error line from the last failed turn or refused input.
+	pub(crate) failure: Option<&'a SharedString>,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
 	/// Docked at the page's foot, with the key that folds it to its well.
@@ -64,26 +65,46 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 	if folded {
 		return v_flex().w_full().children(head).into_any_element();
 	}
-	let body: Vec<AnyElement> = match parts.waits {
+	let mut body: Vec<AnyElement> = match parts.waits {
 		Waits::Asking(asking) => asking_parts(parts, asking, fold_beside, window, cx),
 		Waits::Nothing(next) => {
-			let next = next.filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
+			let next = next.as_ref().filter(|_| !parts.busy).map(|next| next_row(parts.page, next.words(), next.line(), cx));
 			let ideas = (!parts.busy).then(|| try_asking(parts.page, cx));
 			next.into_iter().chain(ideas).collect()
 		}
 	};
+	if let Some(error) = parts.failure.filter(|_| !parts.busy) {
+		body.push(error_row(parts.page, error, cx));
+	}
 	v_flex().w_full().gap(px(16.)).pt(cx.look().moves.lesson.rise * (1. - risen)).opacity(shown).children(head).children(body).into_any_element()
+}
+
+/// The failed-turn error line with its "Try again" key.
+fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let page = page.clone();
+	let retry = keys::plain("lesson", "retry", "Try again", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
+	h_flex()
+		.id(reg("lesson:error"))
+		.w_full()
+		.gap(px(12.))
+		.items_center()
+		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Body, tokens.status.wrong).named("lesson", "error").wraps()))
+		.child(retry)
+		.test_support()
+		.into_any_element()
 }
 
 /// A waiting question: its words, with the fold key beside them when docked, its choices or its
 /// drawn answer, and the stuck keys.
 fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let question = in_role(Role::Question, tokens.text.one, cx).id(reg("lesson:question")).flex_1().min_w_0().child(math_line("lesson-question", asking.question.words())).test_support();
+	let question = in_role(Role::Question, tokens.text.one, cx).id(reg("lesson:question")).flex_1().min_w_0().child(math_line("lesson-question", asking.question.question.clone())).test_support();
 	let question = h_flex().w_full().items_start().gap(px(8.)).child(question).children(fold).into_any_element();
-	let control = match asking.question {
-		Question::Choice => Some(choices(parts.page, asking, parts.busy, parts.width, window, cx)),
-		Question::Typed => asking.sent.as_ref().map(|(answer, _)| typed_answer(answer, asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict), cx)),
+	let control = if asking.question.is_choice() {
+		Some(choices(parts.page, asking, parts.busy, parts.width, window, cx))
+	} else {
+		asking.sent.as_ref().map(|(answer, _)| typed_answer(answer, asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict), asking.typed_right.as_ref(), cx))
 	};
 	let stuck = (asking.sent.is_none() || parts.busy).then(|| stuck_keys(parts.page, parts.busy || asking.sent.is_some(), cx));
 	[question].into_iter().chain(control).chain(stuck).collect()
@@ -91,7 +112,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 
 /// A typed answer as it was sent, drawn, with the verdict beside it once given and, for a wrong
 /// one, the right answer drawn under it.
-fn typed_answer(answer: &Answer, verdict: Option<Verdict>, cx: &App) -> AnyElement {
+fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&TypedMath>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let given = match answer {
 		Answer::Typed(source) => drawn(source, tokens.text.one),
@@ -105,7 +126,10 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, cx: &App) -> AnyEleme
 		};
 		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")
 	});
-	let right = verdict.filter(|verdict| *verdict != Verdict::Right).map(|_| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(&RIGHT, tokens.text.one)));
+	let right = verdict
+		.filter(|verdict| *verdict != Verdict::Right)
+		.and(typed_right)
+		.map(|right| h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).child(drawn(right, tokens.text.one)));
 	v_flex()
 		.id(reg("lesson:typed-answer"))
 		.w_full()

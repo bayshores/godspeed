@@ -51,7 +51,7 @@ impl Frame {
 	}
 
 	fn in_lesson(&self) -> bool {
-		matches!(self.place.shown(), Place::Lesson(_) | Place::SavedLesson(_))
+		matches!(self.place.shown(), Place::SavedLesson(_))
 	}
 
 	fn say_in_lesson(&mut self, id: &str, cx: &mut Context<Self>) {

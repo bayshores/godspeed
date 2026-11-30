@@ -93,8 +93,7 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 	}
 }
 
-/// The address of `place` and the space it is in, as the window page tells the services. The
-/// recorded lesson stands on Study's page, where a lesson starts.
+/// The address of `place` and the space it is in, as the window page tells the services.
 pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	let page = |page: SpacePage| match page {
 		SpacePage::Progress => Route::Progress,
@@ -112,7 +111,6 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 		Place::Deadline(id) => (fill(Route::Deadline, &[id]), None),
 		Place::CheatSheet(id) => (fill(Route::CheatSheet, &[id]), None),
 		Place::Mock { space, mock } => (fill(Route::Mock, &[space, mock]), Some(space.clone())),
-		Place::Lesson(space) => (fill(Route::Study, &[]), space.clone()),
 		Place::SavedLesson(id) => (fill(Route::Lesson, &[id]), None),
 		Place::Gone(path) => (path.to_string(), None),
 	}

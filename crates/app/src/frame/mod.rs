@@ -45,7 +45,6 @@ use crate::records::feed::Feed;
 use crate::records::feed::Snapshot;
 use crate::records::spaces::Space;
 use crate::sound::Audio;
-use crate::trial::recorded::TITLE;
 #[cfg(all(test, target_os = "macos"))]
 use crate::view_state::ViewState;
 use crate::view_state::{ViewStateStore, progress_fold_key};
@@ -66,13 +65,16 @@ pub(crate) struct Frame {
 	activity_changed: Option<Moment>,
 	/// The navigation is slid in over a narrow page.
 	nav_out: bool,
-	/// What the scripted teacher did since the last stay-and-watch key or lesson turn, as Activity
-	/// lists it, each row with the number it was added as, which its fade is kept by.
+	/// Live lesson work and job rows listed in Activity, each with its monotonic row number.
 	watched: Vec<(u64, ActivityRow)>,
 	/// How many rows Activity has been given.
 	rows_added: u64,
 	/// The space whose page was open last.
 	last_space: Option<SharedString>,
+	/// The space of the lesson currently opening, before its record load finishes.
+	lesson_space_hint: Option<SharedString>,
+	/// First prompt owed by a newly created lesson so opening it starts Turn 1 immediately.
+	lesson_initial_prompt: Option<String>,
 	/// The window the frame fills, which Home's field is focused in.
 	window: AnyWindowHandle,
 	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
@@ -104,9 +106,13 @@ pub(crate) struct Frame {
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 2],
+	_pages: [Subscription; 3],
 	_clock: Task<()>,
 	_watching: Task<()>,
+	/// In-flight lesson creation or deadline/files start task.
+	_starting: Task<()>,
+	/// Background Activity event listener for live jobs and lesson work.
+	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
 	_telling: Task<()>,
 	/// The pages the teacher opens.
@@ -132,14 +138,15 @@ impl Frame {
 	/// Opens on Home with the services' data and `view_state`.
 	pub(crate) fn launch(app: Arc<gs_services::App>, view_state: ViewStateStore, live_audio: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
-		let bar = cx.new(|cx| LessonBar::new(app.clone(), TITLE, cx));
+		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", cx));
 		let opened = bridge::on_event(&app.events, &[EventKind::AgentAction], cx, |frame: &mut Frame, event, cx| frame.opened(&event.payload, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let audio = if live_audio { Audio::live() } else { Audio::silent() };
-		let mut frame = Frame::holding(Some(app), feed, Some(bar), view_state, audio, window, cx);
+		let mut frame = Frame::holding(Some(app.clone()), feed, Some(bar), view_state, audio, window, cx);
 		frame.startup_due = live_audio;
 		frame._opened = opened;
 		frame._settled = settled;
+		frame._activity_events = frame.watch_activity_events(app, cx);
 		frame.tell(cx);
 		frame
 	}
@@ -175,8 +182,15 @@ impl Frame {
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
-		let lesson = cx.new(|cx| LessonPage::new(this, window, cx));
-		let _pages = [cx.observe(&home, |frame, _, _| frame.changes.home += 1), cx.observe(&progress, |frame, _, _| frame.changes.progress += 1)];
+		let lesson = cx.new(|cx| LessonPage::new(this, feed.clone(), app.clone(), window, cx));
+		let _pages = [
+			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
+			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
+			cx.observe(&lesson, |frame, _, cx| {
+				frame.changes.lesson += 1;
+				cx.notify();
+			}),
+		];
 		let mut history = History::new();
 		history.push(Place::Home);
 		let mut frame = Frame {
@@ -191,6 +205,8 @@ impl Frame {
 			watched: Vec::new(),
 			rows_added: 0,
 			last_space: None,
+			lesson_space_hint: None,
+			lesson_initial_prompt: None,
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
 			field_waits: true,
@@ -211,6 +227,8 @@ impl Frame {
 			_pages,
 			_clock: Task::ready(()),
 			_watching: Task::ready(()),
+			_starting: Task::ready(()),
+			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
 			_opened: Task::ready(()),
 			_activation,
@@ -290,6 +308,12 @@ impl Frame {
 
 	pub(crate) fn bar(&self) -> Option<&Entity<LessonBar>> {
 		self.bar.as_ref()
+	}
+
+	pub(crate) fn set_lesson_topic(&mut self, topic: &str, cx: &mut Context<Self>) {
+		if let Some(bar) = &self.bar {
+			bar.update(cx, |bar, _| bar.set_topic(topic));
+		}
 	}
 
 	pub(crate) fn last_space(&self) -> Option<&SharedString> {

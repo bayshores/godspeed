@@ -60,7 +60,7 @@ fn lands(data: Data, space: &str, keys: &[(&str, Place)]) {
 #[test]
 fn every_key_of_the_full_page_goes_where_it_says() {
 	let space = |page| Place::Space { id: FULL.into(), page };
-	let lesson = Place::Lesson(Some(FULL.into()));
+	let lesson = Place::SavedLesson("chat_new".into());
 	lands(
 		progress_full,
 		FULL,
@@ -82,10 +82,11 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 #[test]
 fn the_sparse_pages_keys_go_where_they_say() {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
-	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", Place::Lesson(Some(SPARSE.into()))), ("fact-0", space(SPARSE, SpacePage::Graph))]);
+	let lesson = Place::SavedLesson("chat_new".into());
+	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", lesson.clone()), ("fact-0", space(SPARSE, SpacePage::Graph))]);
 	lands(no_topics, SPARSE, &[("now-main", space(SPARSE, SpacePage::Deadlines))]);
 	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Home)]);
-	lands(views::no_deadlines, ON_A_PATH, &[("now-main", Place::Lesson(Some(ON_A_PATH.into()))), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
+	lands(views::no_deadlines, ON_A_PATH, &[("now-main", lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
 }
 
 /// The keys that ask the teacher open Activity, where the scripted teacher's rows land.

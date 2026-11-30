@@ -13,15 +13,16 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels};
 use gs_base::clock;
 
+use super::lesson_fixture::{CHOICE_RIGHT, REPLY_STREAM};
+use super::lesson_views::load_arrival;
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::screens::{self, Screen};
 use super::{HEIGHT, check_frame_rules, open, settle};
+use crate::derive::lesson::Verdict;
 use crate::kit::ctl;
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::trial::recorded::CHOICE;
-use crate::trial::teacher::{self, Turn};
 
 /// How long after a cause the frame is read again: longer than a frame, and shorter than any two
 /// of the script's events are apart.
@@ -84,27 +85,25 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 		("progress", "lesson-chat_c".into()),
 		("progress", "detail-close".into()),
 		("progress", "now-main".into()),
-		("lesson", "plan".into()),
-		("lesson", format!("choice-{}", (CHOICE.right + 2) % CHOICE.choices.len())),
-		("lesson", "sure-3".into()),
 	];
 	for (page, thing) in &walk {
 		press(&mut cx, window, page, thing);
 		at_rest(&mut cx, window, &format!("{page}'s {thing}"));
 	}
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Lesson(_)), "the walk did not reach the lesson");
-	// The answer is sent, and each event of the teacher's turn is a cause of its own.
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the walk did not reach the lesson");
+	let lesson = load_arrival(&mut cx, &frame);
+	at_rest(&mut cx, window, "lesson loaded");
+	let wrong = (CHOICE_RIGHT + 2) % 4;
+	for (page, thing) in [("lesson", "plan".to_owned()), ("lesson", format!("choice-{wrong}")), ("lesson", "sure-3".to_owned())] {
+		press(&mut cx, window, page, &thing);
+		at_rest(&mut cx, window, &format!("{page}'s {thing}"));
+	}
 	press(&mut cx, window, "lesson", "submit");
 	still(&mut cx, window, false, "Submit answer");
-	let mut played = LATER;
-	// Events sent at one time are one cause, read once.
-	for (at, event) in teacher::turn(Turn::Answer { second: false, right: false }) {
-		let Some(wait) = at.checked_sub(played) else { continue };
-		cx.background_executor.advance_clock(wait);
-		cx.run_until_parked();
-		still(&mut cx, window, false, &format!("the teacher's {event:?} at {at:?}"));
-		played = at + LATER;
-	}
+	cx.update(|cx| lesson.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
+	still(&mut cx, window, false, "streamed reply");
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
+	at_rest(&mut cx, window, "lesson verdict");
 	press(&mut cx, window, "nav", "home");
 	at_rest(&mut cx, window, "Home in the sidebar");
 	// The shortcuts list comes and goes with a fade alone.

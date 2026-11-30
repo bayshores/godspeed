@@ -1,9 +1,10 @@
 //! How godspeed-app starts: on the data folder the server would use (`LH_DATA_DIR`, else `data`
 //! in the working folder), in a window the learner sees, or hidden for the self-test or the
-//! measure run. It sets no agent working, as its teacher is scripted. Until the app takes over
-//! from today's, it refuses a data folder or a godspeed folder that is, holds or lies inside the
-//! owner's own, under `$HOME` or under the account's own home folder, so a made-up `HOME` cannot
-//! hide the real folders.
+//! measure run. Until the app takes over from today's, it refuses a data folder or a godspeed
+//! folder that is, holds or lies inside the owner's own, under `$HOME` or under the account's own
+//! home folder, so a made-up `HOME` cannot hide the real folders. Live lesson turns run safely on
+//! copies because `gs_runtime` strips all `GODSPEED_*` variables and talks to the agent only over
+//! in-band stdin/stdout pipes.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -62,10 +63,8 @@ pub(crate) async fn start() -> Result<Started, String> {
 	let app = gs_services::App::new(paths, None);
 	let folder = gs_services::app::agent_folder::agent_folder_view(&app)["folder"].str_or_empty().to_owned();
 	guard(Path::new(&folder), "its godspeed folder", &homes)?;
-	// Of the server's own start, only the upgrade of old data runs here. Its other steps set the
-	// teacher's agent working (the mocks waiting on it, its health check, the lessons' catch-up),
-	// and an agent started on a copy of the data can reach the real godspeed's tool server; the
-	// deadline reminders and the menu bar countdown go through the desktop shell.
+	// Upgrade old prep records on start. Background startup catch-up (pending mocks, health check,
+	// lesson catch-up) stays deferred until the native app replaces the desktop shell.
 	let upgraded = gs_services::spaces::upgrade_old_preps(&app);
 	if upgraded > 0 {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");

@@ -24,10 +24,9 @@ use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, SharedString};
 
 use super::browser::until;
 use crate::frame::Frame;
-use crate::pages::lesson::{LessonPage, Question, Waits};
+use crate::pages::lesson::{LessonPage, Waits};
 use crate::pages::lesson_state::BoxAction;
 use crate::pages::{Place, SpacePage};
-use crate::trial::recorded::CHOICE;
 
 /// The run draws, or once idle looks at the window, this long after the last time: the display's
 /// usual rate.
@@ -38,11 +37,10 @@ const LESSONS: usize = 10;
 const ON_HOME: Duration = Duration::from_secs(1);
 const ON_PROGRESS: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(10);
-/// A scripted turn plays in a few seconds; one that has not ended by this stops the walk.
+/// A turn that has not ended by this stops the walk.
 const TURN: Duration = Duration::from_secs(60);
-/// Typed in Home's box before "Study". The scripted teacher plays its one recorded lesson whatever is
-/// typed.
-const TOPIC: &str = "Bayes' rule";
+/// Typed in Home's box before "Study".
+const TOPIC: &str = "Two-step equations";
 
 /// What the drawing has done, which the lines report.
 #[derive(Default)]
@@ -87,15 +85,15 @@ async fn steps(walk: &Walk, cx: &mut AsyncApp) -> Result<(), String> {
 	});
 	for number in 1..=LESSONS {
 		cx.update(|cx| walk.window.update(cx, |_, window, cx| home.update(cx, |home, cx| home.type_and_study(TOPIC, window, cx)))).map_err(|why| format!("the window is gone: {why}"))?;
-		until(cx, "end of the lesson's first turn", TURN, |cx| asks(&lesson, Question::Choice, cx).then_some(())).await?;
-		// The keys of "Your turn": a choice, then "Submit answer".
+		until(cx, "end of the lesson's first turn", TURN, |cx| asks_choice(&lesson, cx).then_some(())).await?;
+		// The keys of "Your turn": pick the first choice, then "Submit answer".
 		cx.update(|cx| {
 			lesson.update(cx, |page, cx| {
-				page.pick(CHOICE.right, cx);
+				page.pick(0, cx);
 				page.press(BoxAction::Submit, cx);
 			});
 		});
-		until(cx, "end of the reply to the answer", TURN, |cx| asks(&lesson, Question::Typed, cx).then_some(())).await?;
+		until(cx, "end of the reply to the answer", TURN, |cx| (!lesson.read(cx).busy()).then_some(())).await?;
 		go(walk, Place::Home, ON_HOME, cx).await;
 		cx.update(|cx| walk.mark(&format!("lesson {number} done"), cx));
 	}
@@ -117,10 +115,10 @@ async fn go(walk: &Walk, place: Place, stay: Duration, cx: &mut AsyncApp) {
 	cx.background_executor().timer(stay).await;
 }
 
-/// The teacher's turn is over and "Your turn" asks the `question`, not yet answered.
-fn asks(lesson: &Entity<LessonPage>, question: Question, cx: &App) -> bool {
+/// The teacher's turn is over and "Your turn" asks a choice question, not yet answered.
+fn asks_choice(lesson: &Entity<LessonPage>, cx: &App) -> bool {
 	let page = lesson.read(cx);
-	!page.busy() && matches!(&page.waits, Waits::Asking(asking) if asking.question == question && asking.sent.is_none())
+	!page.busy() && matches!(&page.waits, Waits::Asking(asking) if asking.question.is_choice() && asking.sent.is_none())
 }
 
 fn first_space(frame: &Entity<Frame>, cx: &App) -> Option<SharedString> {

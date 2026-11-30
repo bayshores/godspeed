@@ -40,7 +40,12 @@ struct Seen {
 	waits: Waits,
 	work: Option<Work>,
 	steps: Vec<SharedString>,
-	plan: PlanAt,
+	plan_steps: Vec<SharedString>,
+	plan_done: usize,
+	plan_current: Option<usize>,
+	plan_lit: Option<(usize, crate::motion::moment::Moment)>,
+	plan_open: bool,
+	failure: Option<SharedString>,
 	folded: bool,
 	printed: bool,
 	column: ScrollHandle,
@@ -57,19 +62,40 @@ impl Seen {
 			waits: page.waits.clone(),
 			work: page.work.clone(),
 			steps: page.steps.clone(),
-			plan: PlanAt { done: page.done, current: page.current, lit: page.lit, open: page.plan_open },
+			plan_steps: page.plan_steps.clone(),
+			plan_done: page.done,
+			plan_current: page.current,
+			plan_lit: page.lit,
+			plan_open: page.plan_open,
+			failure: page.failure.clone(),
 			folded: page.folded,
 			printed: page.printed,
 			column: page.column.clone(),
-			turn_scroll: page.turn.clone(),
+			turn_scroll: page.turn_scroll.clone(),
 			writing: page.writing.clone(),
 			view: page.box_view(&model.teacher, cx),
 		}
 	}
 
+	fn plan_at(&self) -> PlanAt<'_> {
+		PlanAt { steps: &self.plan_steps, done: self.plan_done, current: self.plan_current, lit: self.plan_lit, open: self.plan_open }
+	}
+
 	fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<crate::motion::moment::Moment>, width: Pixels) -> TurnParts<'a> {
-		let allow = self.work.as_ref().is_some_and(|work| work.allow);
-		TurnParts { page, scroll: &self.turn_scroll, waits: &self.waits, busy: self.work.is_some(), allow, view: self.view.clone(), writing: &self.writing, docked: docked.then_some(self.folded), changed, width }
+		let allow = self.work.as_ref().is_some_and(|work| !work.approvals.is_empty());
+		TurnParts {
+			page,
+			scroll: &self.turn_scroll,
+			waits: &self.waits,
+			busy: self.work.is_some(),
+			allow,
+			failure: self.failure.as_ref(),
+			view: self.view.clone(),
+			writing: &self.writing,
+			docked: docked.then_some(self.folded),
+			changed,
+			width,
+		}
 	}
 }
 
@@ -84,7 +110,7 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 		Width::Narrow | Width::Medium => reg_fills(&format!("lesson:{}", room.width.name()), "docks Your turn at the foot while the lesson grows"),
 		Width::Wide | Width::VeryWide => reg(&format!("lesson:{}", room.width.name())),
 	};
-	let plan = plan(&model.page, seen.plan, color, window, cx);
+	let plan = plan(&model.page, seen.plan_at(), color, window, cx);
 	let column = column(model, &seen, gutter, color, window, cx);
 	match room.width {
 		Width::Wide | Width::VeryWide => {
@@ -92,7 +118,7 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 			let turn_width = px(if wide { TURN } else { TURN_VERY_WIDE });
 			let card = card(&seen.turn(&model.page, false, changed, turn_width - px(40.)), room.size.height - px(24.), px(20.), false, window, cx);
 			let bottom = cx.look().tokens.space.section;
-			let reading = v_flex().h_full().min_w_0().child(div().pl(side + gutter - px(8.)).pr(side).pt(px(8.)).child(plan)).child(scrolling(&seen.column, &model.page, column, (side, bottom), cx));
+			let reading = v_flex().h_full().min_w_0().children(plan.map(|plan| div().pl(side + gutter - px(8.)).pr(side).pt(px(8.)).child(plan))).child(scrolling(&seen.column, &model.page, column, (side, bottom), cx));
 			let turn = div().w(turn_width).flex_none().pt(px(8.)).pb(px(8.)).pr(px(16.)).child(card);
 			let group = if wide {
 				h_flex().size_full().items_start().child(reading.flex_1()).child(turn)
@@ -106,9 +132,9 @@ pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &
 		Width::Narrow | Width::Medium => {
 			let measure = gutter + px(MEASURE);
 			let centred = |content: AnyElement| div().w_full().max_w(measure).mx_auto().child(content).into_any_element();
-			let plan = div().w_full().px(side).child(centred(div().pl(gutter - px(8.)).pt(px(8.)).child(plan).into_any_element()));
+			let plan = plan.map(|plan| div().w_full().px(side).child(centred(div().pl(gutter - px(8.)).pt(px(8.)).child(plan).into_any_element())));
 			let column = column.into_iter().map(centred).collect();
-			let reading = v_flex().w_full().flex_1().min_h_0().child(plan).child(scrolling(&seen.column, &model.page, column, (side, px(24.)), cx));
+			let reading = v_flex().w_full().flex_1().min_h_0().children(plan).child(scrolling(&seen.column, &model.page, column, (side, px(24.)), cx));
 			let padding = px(if room.width == Width::Narrow { 16. } else { 20. });
 			let dock_width = (room.size.width - px(12.)).min(measure + side * 2.);
 			let card = card(&seen.turn(&model.page, true, changed, dock_width - padding * 2.), room.size.height * 0.5, padding, true, window, cx);
@@ -155,9 +181,9 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, window:
 	for (at, block) in seen.blocks.iter().enumerate() {
 		let (number, content, apart) = match block {
 			Block::Passage { number, text } => (*number, in_role(Role::Reading, cx.look().tokens.text.one, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(), if number.is_some() { STEPS_APART } else { BLOCKS_APART }),
-			Block::Figure => (None, figure(&model.page, seen.printed, cx), BLOCKS_APART),
+			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
 			Block::Plate(words) => (None, plate(words, at, cx), BLOCKS_APART),
-			Block::Answered { question, answer, verdict } => (None, answered(*question, answer, *verdict, at, cx), BLOCKS_APART),
+			Block::Answered(block) => (None, answered(block, at, cx), BLOCKS_APART),
 		};
 		let apart = if at == 0 { 0. } else { apart };
 		items.push(hanging(number, newest, content, gutter, color, cx).pt(px(apart)).into_any_element());

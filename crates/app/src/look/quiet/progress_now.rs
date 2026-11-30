@@ -52,10 +52,12 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 	let body = match now {
 		Now::Deadline(deadline) => deadline_body(model, deadline, window, cx),
 		Now::Path(path) => path_body(model, path, window, cx),
-		Now::Topic { name, status, meter: segments } => {
+		Now::Topic { topic_id, name, status, meter: segments } => {
 			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, model.space.color_index, cx))).collect();
 			let tokens = &cx.look().tokens;
-			let keys = h_flex().gap(px(4.)).child(add_deadline(model, false, window, cx)).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(div().flex_1()).child(study(model, window, cx));
+			let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), topic_id.to_string());
+			let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
+			let keys = h_flex().gap(px(4.)).child(add_deadline(model, false, window, cx)).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(div().flex_1()).child(study_key);
 			v_flex()
 				.child(title_row(Words::new(name.clone(), Role::Display, tokens.text.one).named(PAGE, "now-title").clamped(2).into_any_element(), Some(Words::new(*status, Role::Display, tokens.text.three).named(PAGE, "now-status").into_any_element())))
 				.child(line("No deadlines yet.", cx))
@@ -134,14 +136,14 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		Meter::None => Vec::new(),
 	};
 	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
-	let keys = deadline_keys(model, deadline, window, cx);
+	let keys = deadline_keys(model, deadline, cx);
 	let title = focus::take(title, &ctl(PAGE, &format!("now-open-{}", deadline.id)), cx.look().tokens.radius.key, window, cx);
 	v_flex().child(title_row(title.into_any_element(), Some(beside))).child(line(deadline.words.line.clone(), cx)).children(how_far).child(keys.pt(px(24.))).into_any_element()
 }
 
 /// "Next" at the left when another deadline follows; "Mark done" and the main key at the right;
 /// only "Undo" once it is done.
-fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Window, cx: &App) -> Div {
+fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, cx: &App) -> Div {
 	let tick = |page: &Entity<ProgressPage>, id: &SharedString, done: bool| {
 		let (page, id) = (page.clone(), id.clone());
 		move |_: &ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.set_done(id.clone(), done, cx))
@@ -162,7 +164,11 @@ fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.turn_to(id.clone(), cx)))
 	});
 	let done = keys::quiet(PAGE, "now-done", "Mark done", cx).on_click(tick(&model.page, &deadline.id, true));
-	let main = deadline.words.key.map(|key| keys::main(PAGE, "now-main", key.words(), cx).on_click(go_to(&model.frame, model.lesson(), window)));
+	let main = deadline.words.key.map(|key| {
+		let (frame, space_id, dl_id) = (model.frame.clone(), model.space.id.clone(), deadline.id.clone());
+		let homework = key == crate::derive::home::MainKey::WorkOnIt;
+		keys::main(PAGE, "now-main", key.words(), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), dl_id.clone(), homework, cx)))
+	});
 	h_flex().w_full().gap(px(4.)).children(next).child(div().flex_1()).child(done).children(main)
 }
 
@@ -182,7 +188,9 @@ fn path_body(model: &ProgressModel, path: &PathNow, window: &mut Window, cx: &mu
 	let title = Words::new(path.name.clone(), Role::Display, tokens.text.one).named(PAGE, "now-title").clamped(2).into_any_element();
 	let count = Words::new(path.count.clone(), Role::Display, tokens.text.three).named(PAGE, "now-count").into_any_element();
 	let covers = (!path.covers.is_empty()).then(|| line(path.covers.clone(), cx));
-	let keys = h_flex().w_full().gap(px(4.)).child(div().flex_1()).child(ask_path(model, CHANGE_PATH_LINE, "now-change-path", cx)).child(study(model, window, cx));
+	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), path.id.to_string());
+	let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space_id.clone(), topic_id.clone(), cx)));
+	let keys = h_flex().w_full().gap(px(4.)).child(div().flex_1()).child(ask_path(model, CHANGE_PATH_LINE, "now-change-path", cx)).child(study_key);
 	v_flex().child(title_row(title, Some(count))).children(covers).child(meter_row(meter("progress:now:path", &shares, 1., window, cx), None, cx)).child(keys.pt(px(24.))).into_any_element()
 }
 
@@ -202,9 +210,4 @@ pub(super) fn ask_words(asked: &str, teacher: &str) -> String {
 pub(super) fn ask_path(model: &ProgressModel, asked: &'static str, thing: &str, cx: &App) -> Key {
 	let frame = model.frame.clone();
 	keys::quiet(PAGE, thing, ask_words(asked, &model.teacher), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asked.into(), cx)))
-}
-
-/// "Study", the main key: the scripted teacher's one recorded lesson.
-fn study(model: &ProgressModel, window: &Window, cx: &App) -> Key {
-	keys::main(PAGE, "now-main", "Study", cx).on_click(go_to(&model.frame, model.lesson(), window))
 }

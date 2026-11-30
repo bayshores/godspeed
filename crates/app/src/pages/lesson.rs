@@ -1,55 +1,25 @@
-//! The lesson page, with no look in it: the recorded lesson as far as it has gone, what waits in
-//! Your turn, and the scripted teacher's turn while it plays (`lesson_play`). Every way into a
-//! lesson opens the recorded lesson at its first question, in the space it was opened from; a
-//! topic typed on Home opens it at its first moment, where the teacher gets the first step ready.
+//! The lesson page's state and model, with no look in it. `LessonPage` holds the open lesson's
+//! persisted blocks, live work, waiting question or next key, writing box, find state and scroll
+//! handles. `lesson_stream` owns the live `gs_services` turn stream and mutations.
 
-use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
-use gs_core::session::turn_cause::TurnCause;
+use std::sync::Arc;
 
-use super::{Place, SpacePage};
-use super::home::SpaceRef;
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE, TurnCause};
+
+use super::activity::Doing;
+use super::lesson_find::Find;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
+use super::{Place, SpacePage};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
-use crate::records::feed::Snapshot;
-use crate::trial::recorded::{CHOICE, PLAN, STEP_ONE, STEP_TWO, TYPED};
-use crate::trial::teacher::{Timeline, Turn};
+use crate::records::feed::{Feed, Snapshot};
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
-/// A block of the reading column, in order.
-#[derive(Clone)]
-pub(crate) enum Block {
-	/// The teacher's words. A step's first passage has the step's number, which hangs in the gutter.
-	Passage { number: Option<usize>, text: Entity<TeacherText> },
-	/// The printed page the step reads.
-	Figure,
-	/// The learner's own words, sent to the teacher.
-	Plate(SharedString),
-	/// An answered question as the record keeps it, with its verdict once the teacher gives it.
-	Answered { question: Question, answer: Answer, verdict: Option<Verdict> },
-}
-
-/// The recorded lesson's two questions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Question {
-	/// Four choices, side by side.
-	Choice,
-	/// Math typed in the box.
-	Typed,
-}
-
-impl Question {
-	pub(crate) fn words(self) -> &'static str {
-		match self {
-			Question::Choice => CHOICE.question,
-			Question::Typed => TYPED.question,
-		}
-	}
-}
-
+/// The answer the learner sent to a waiting question, kept until the next record reload lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
 	Picked(usize),
@@ -57,217 +27,199 @@ pub(crate) enum Answer {
 	DontKnow,
 }
 
-/// A question waiting in Your turn.
+/// An answered question drawn in the reading column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredBlock {
+	pub(crate) question: SharedString,
+	pub(crate) answer_text: Option<SharedString>,
+	pub(crate) typed_answer: Option<TypedMath>,
+	pub(crate) dont_know: bool,
+	pub(crate) verdict: Option<Verdict>,
+	pub(crate) right_text: Option<SharedString>,
+	pub(crate) typed_right: Option<TypedMath>,
+}
+
+impl AnsweredBlock {
+	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
+		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
+			(record.given_text, None)
+		} else {
+			(None, record.given_text.map(TypedMath::new))
+		};
+		let (right_text, typed_right) = if record.is_choice {
+			(record.right_text, None)
+		} else {
+			(None, record.right_text.map(TypedMath::new))
+		};
+		Self { question: record.question, answer_text, typed_answer, dont_know: record.dont_know, verdict: record.verdict, right_text, typed_right }
+	}
+}
+
+/// What sits in the reading column, in order.
+#[derive(Clone)]
+pub(crate) enum Block {
+	Passage { number: Option<usize>, text: Entity<TeacherText> },
+	Figure(FigureData),
+	Plate(SharedString),
+	Answered(AnsweredBlock),
+}
+
+/// A waiting question in Your turn: its question and options, the learner's pick, how sure they
+/// are, and once sent the answer and when the verdict arrived.
 #[derive(Clone)]
 pub(crate) struct Asking {
-	pub(crate) question: Question,
+	pub(crate) question: PendingQuestion,
 	pub(crate) picked: Option<usize>,
-	/// How sure, from 1 to 5; none is unrated.
 	pub(crate) sure: Option<usize>,
-	/// The answer sent, and the verdict it will get.
 	pub(crate) sent: Option<(Answer, Verdict)>,
-	/// When the teacher gave the verdict, which shows from then.
 	pub(crate) judged: Option<Moment>,
+	pub(crate) typed_right: Option<TypedMath>,
 }
 
-/// What waits in Your turn.
-#[derive(Clone)]
-pub(crate) enum Waits {
-	Asking(Asking),
-	/// Nothing: the next step's key above the box, if there is one.
-	Nothing(Option<NextKey>),
+impl Asking {
+	pub(crate) fn new(question: PendingQuestion) -> Self {
+		let typed_right = question.typed_right().cloned().map(TypedMath::new);
+		Self { question, picked: None, sure: None, sent: None, judged: None, typed_right }
+	}
 }
 
-/// The key above the box when the lesson can move on, with today's words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The key that moves the lesson on when nothing waits to be answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NextKey {
-	Continue,
+	Continue { stop_of: Option<SharedString>, next_title: Option<SharedString> },
 	DoneForToday,
-	/// A first reply stopped: the lesson starts over.
 	StartAgain,
 }
 
 impl NextKey {
-	pub(crate) fn words(self) -> &'static str {
+	pub(crate) fn words(&self) -> &'static str {
 		match self {
-			NextKey::Continue => "Continue",
+			NextKey::Continue { .. } => "Continue",
 			NextKey::DoneForToday => DONE_FOR_TODAY,
 			NextKey::StartAgain => "Start again",
 		}
 	}
 
-	/// The line before the key: what comes next, or that nothing does.
-	pub(crate) fn line(self) -> Option<String> {
+	pub(crate) fn line(&self) -> Option<String> {
 		match self {
-			NextKey::Continue => PLAN.last().map(|next| stop_line(next)),
+			NextKey::Continue { next_title: Some(title), .. } => Some(stop_line(title)),
+			NextKey::Continue { next_title: None, .. } => None,
 			NextKey::DoneForToday => Some(LAST_TOPIC.to_owned()),
 			NextKey::StartAgain => None,
 		}
 	}
 }
 
-/// The teacher working on a turn.
+/// What Your turn holds above the writing box.
+#[derive(Clone)]
+pub(crate) enum Waits {
+	Asking(Asking),
+	Nothing(Option<NextKey>),
+}
+
+/// What the wait shows while the teacher works.
 #[derive(Clone)]
 pub(crate) struct Work {
 	pub(crate) cause: TurnCause,
-	/// The step that opens the printed page has come.
-	pub(crate) reads: bool,
-	/// When its words began; the wait's sentence goes from then.
-	pub(crate) writing: Option<Moment>,
-	/// An Allow card waits for the learner.
-	pub(crate) allow: bool,
-	/// When it began, for the wait block's rise.
-	pub(crate) since: Moment,
-	/// The number of the step it writes, shown in the gutter while it waits.
 	pub(crate) number: Option<usize>,
-}
-
-/// Find in the lesson's text: the field in the head, and each place found as its passage's block
-/// and its place among that passage's.
-pub(crate) struct Find {
-	pub(crate) field: Entity<InputState>,
-	pub(crate) places: Vec<(usize, usize)>,
-	pub(crate) at: Option<usize>,
-	_typing: Subscription,
+	pub(crate) opened: Moment,
+	pub(crate) writing: Option<Moment>,
+	pub(crate) approvals: Vec<ApprovalItem>,
+	pub(crate) reading: Option<FigureData>,
 }
 
 pub(crate) struct LessonPage {
 	pub(super) frame: WeakEntity<Frame>,
+	feed: Entity<Feed>,
+	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(crate) chat_id: Option<SharedString>,
+	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
-	pub(crate) blocks: Vec<Block>,
-	pub(crate) waits: Waits,
-	/// When what waits last changed, for Your turn's move.
-	pub(crate) waits_changed: Option<Moment>,
-	pub(crate) work: Option<Work>,
-	/// The last turn's steps, in the server's words: the wait lists them while the teacher works.
-	pub(crate) steps: Vec<SharedString>,
-	/// How many of the plan's steps are done, and the one being worked on.
+	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
-	/// The plan step marked done last, and when, for its lit row.
 	pub(crate) lit: Option<(usize, Moment)>,
 	pub(crate) plan_open: bool,
-	/// Your turn, docked at the foot, folded to its writing box.
-	pub(crate) folded: bool,
-	/// The printed page shown as printed, not in the look's ink.
 	pub(crate) printed: bool,
-	pub(crate) find: Option<Find>,
+	pub(crate) folded: bool,
+	pub(crate) blocks: Vec<Block>,
+	pub(crate) steps: Vec<SharedString>,
+	pub(crate) work: Option<Work>,
+	pub(crate) waits: Waits,
+	pub(crate) waits_changed: Option<Moment>,
+	pub(crate) failure: Option<SharedString>,
+	pub(crate) sending: bool,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) column: ScrollHandle,
-	/// What waits in Your turn, where it scrolls above the writing box.
-	pub(crate) turn: ScrollHandle,
-	/// The column keeps its end in sight as the wait and the words grow, from the start of a turn
-	/// until the learner scrolls up or finds a word.
+	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
-	/// The turn being played and its task; what is left of it while an Allow card waits; the
-	/// passage its words go into.
-	pub(super) playing: Option<Turn>,
-	pub(super) task: Task<()>,
-	pub(super) rest: Timeline,
-	pub(super) writing_to: Option<usize>,
-	/// What the passages say: a source mark clicked, or places found again.
-	heard: Vec<Subscription>,
-	_box: Subscription,
+	pub(crate) find: Option<Find>,
+	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
+	pub(super) stream_chat: Option<SharedString>,
+	pub(super) _events: Task<()>,
+	pub(super) _load: Task<()>,
+	pub(super) _stream: Task<()>,
+	pub(super) _send: Task<()>,
+	_writing: Subscription,
+	_opened: Vec<Subscription>,
 }
 
 impl LessonPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> LessonPage {
+	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| WritingBox::new(window, cx));
-		let _box = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
+		let _writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
 			BoxEvent::Changed => cx.notify(),
 			BoxEvent::Enter => page.enter(cx),
 		});
-		let mut page = LessonPage {
+		Self {
 			frame,
+			feed,
+			app,
+			chat_id: None,
+			title: SharedString::from("Lesson"),
 			space: None,
-			blocks: Vec::new(),
-			waits: Waits::Nothing(None),
-			waits_changed: None,
-			work: None,
-			steps: Vec::new(),
+			plan_steps: Vec::new(),
 			done: 0,
 			current: None,
 			lit: None,
 			plan_open: false,
-			folded: false,
 			printed: false,
-			find: None,
+			folded: false,
+			blocks: Vec::new(),
+			steps: Vec::new(),
+			work: None,
+			waits: Waits::Nothing(None),
+			waits_changed: None,
+			failure: None,
+			sending: false,
 			writing,
 			column: ScrollHandle::new(),
-			turn: ScrollHandle::new(),
-			following: false,
-			playing: None,
-			task: Task::ready(()),
-			rest: Vec::new(),
-			writing_to: None,
-			heard: Vec::new(),
-			_box,
-		};
-		page.open(None, cx);
-		page
-	}
-
-	/// Opens the recorded lesson in `space`, at its first question: step one done, step two and
-	/// its printed page shown.
-	pub(crate) fn open(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		self.reset(space, cx);
-		let (one, two) = (self.passage(Some(1), STEP_ONE, cx), self.passage(Some(2), STEP_TWO, cx));
-		self.blocks = vec![one, two, Block::Figure];
-		(self.done, self.current) = (1, Some(1));
-		self.waits = Waits::Asking(Asking::new(Question::Choice));
-		// The newest step is what the learner sees first.
-		self.column.scroll_to_top_of_item(1);
-	}
-
-	/// A topic typed on Home: the lesson's first moment, with only the wait for the first step.
-	pub(crate) fn begin(&mut self, cx: &mut Context<Self>) {
-		self.reset(self.space.clone(), cx);
-		self.current = Some(0);
-		self.play(Turn::First, cx);
-	}
-
-	fn reset(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		self.space = space;
-		(self.blocks, self.heard, self.steps, self.rest) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-		(self.waits, self.waits_changed, self.work, self.lit, self.find) = (Waits::Nothing(None), None, None, None, None);
-		(self.done, self.current, self.playing, self.writing_to) = (0, None, None, None);
-		(self.plan_open, self.folded, self.printed, self.following) = (false, false, false, false);
-		self.task = Task::ready(());
-		self.writing.update(cx, |writing, cx| writing.clear(cx));
-		self.column.set_offset(point(px(0.), px(0.)));
-		self.settle_box(cx);
-		cx.notify();
-	}
-
-	/// A passage of the teacher's words. A source mark in it leads to the Files page of the
-	/// lesson's space, where its file is, until the file has a page of its own.
-	pub(super) fn passage(&mut self, number: Option<usize>, text: &str, cx: &mut Context<Self>) -> Block {
-		let reveal = reveal_in(self.column.clone());
-		let text = cx.new(|cx| TeacherText::new(text, Some(reveal), cx));
-		self.heard.push(cx.subscribe(&text, |page, _, SourceOpened(source): &SourceOpened, cx| page.open_source(source, cx)));
-		self.heard.push(cx.subscribe(&text, |page, _, _: &FoundAgain, cx| page.count_found(cx)));
-		Block::Passage { number, text }
-	}
-
-	/// A source mark naming `source` was pressed: the Files page of the lesson's space, where the
-	/// file is. A lesson with no space has no files to show.
-	fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
-		match self.space.clone() {
-			Some(id) => self.go(Place::Space { id, page: SpacePage::Files }, cx),
-			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
+			turn_scroll: ScrollHandle::new(),
+			following: true,
+			find: None,
+			stream_passage: None,
+			stream_chat: None,
+			_events: Task::ready(()),
+			_load: Task::ready(()),
+			_stream: Task::ready(()),
+			_send: Task::ready(()),
+			_writing,
+			_opened: Vec::new(),
 		}
 	}
 
-	pub(super) fn go(&self, place: Place, cx: &mut App) {
-		if let Some(frame) = self.frame.upgrade() {
-			frame.update(cx, |frame, cx| frame.go(place, cx));
-		}
+	pub(crate) fn title(&self) -> &SharedString {
+		&self.title
 	}
 
-	/// Step one's text, for the self-test's count of its formulas.
-	pub(crate) fn first_passage(&self) -> Option<&Entity<TeacherText>> {
+	pub(crate) fn space(&self) -> Option<&SharedString> {
+		self.space.as_ref()
+	}
+
+	/// Readout of any teacher passage in the reading column that carries laid-out math, for the self-test.
+	pub(crate) fn passage_readout(&self, cx: &App) -> Option<Result<usize, String>> {
 		self.blocks.iter().find_map(|block| match block {
-			Block::Passage { text, .. } => Some(text),
+			Block::Passage { text, .. } => text.read(cx).readout(cx),
 			_ => None,
 		})
 	}
@@ -276,166 +228,201 @@ impl LessonPage {
 		self.work.is_some()
 	}
 
-	/// Your turn's writing box as the state table has it.
-	pub(crate) fn box_view(&self, teacher: &str, cx: &App) -> BoxView {
-		let typed = !self.writing.read(cx).text(cx).trim().is_empty();
-		// An answer sent leaves nothing to answer until the next question comes.
-		let turn = match &self.waits {
-			Waits::Asking(asking) if asking.sent.is_none() && asking.question == Question::Choice => BoxTurn::Choice { picked: asking.picked.is_some() },
-			Waits::Asking(asking) if asking.sent.is_none() => BoxTurn::Written,
-			Waits::Asking(_) => BoxTurn::Ask { next_key: false },
-			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() && !self.busy() },
-		};
-		lesson_box(teacher, self.busy(), typed, turn)
+	/// Whether an approval card is waiting in the wait block.
+	pub(crate) fn has_approval(&self) -> bool {
+		self.work.as_ref().is_some_and(|work| !work.approvals.is_empty())
 	}
 
-	/// The writing box's placeholder, and whether its words are math, for what waits and the
-	/// teacher's work now. It is set once the work at hand is over, as the teacher's name is read
-	/// from the frame, which may be what called.
-	pub(super) fn settle_box(&mut self, cx: &mut Context<Self>) {
-		let page = cx.weak_entity();
-		cx.defer(move |cx| {
-			// The page is gone only once its window has closed, and the box with it.
-			page.update(cx, |page, cx| {
-				let teacher = page.frame.upgrade().map(|frame| frame.read(cx).feed().read(cx).data().teacher_name()).unwrap_or_default();
-				let math = matches!(&page.waits, Waits::Asking(asking) if asking.question == Question::Typed && asking.sent.is_none());
-				let placeholder = SharedString::from(page.box_view(&teacher, cx).placeholder);
-				page.writing.update(cx, |writing, cx| writing.set_state(placeholder, math, cx));
-			})
-			.unwrap_or_default();
-		});
-	}
-
-	/// Enter in the box presses what the state table says.
-	fn enter(&mut self, cx: &mut Context<Self>) {
-		match self.box_view("", cx).enter {
-			Some(BoxAction::Submit) => self.submit(cx),
-			Some(BoxAction::Send) => self.send(cx),
-			None => {}
-		}
-	}
-
-	/// A key of the box.
-	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
-		match action {
-			BoxAction::Submit => self.submit(cx),
-			BoxAction::Send => self.send(cx),
-		}
-	}
-
-	pub(crate) fn pick(&mut self, at: usize, cx: &mut Context<Self>) {
-		let busy = self.busy();
-		if let Waits::Asking(asking) = &mut self.waits
-			&& asking.sent.is_none()
-			&& !busy
-		{
-			asking.picked = Some(at);
-			cx.notify();
-		}
-	}
-
-	/// "How sure?": a level from 1 to 5.
-	pub(crate) fn rate(&mut self, level: usize, cx: &mut Context<Self>) {
-		if let Waits::Asking(asking) = &mut self.waits
-			&& asking.sent.is_none()
-		{
-			asking.sure = Some(level);
-			cx.notify();
-		}
-	}
-
-	/// "Submit answer": the pick, or the box's words for the typed question. Words typed under a
-	/// pick go with it as the learner's reasoning.
-	fn submit(&mut self, cx: &mut Context<Self>) {
-		let typed: SharedString = self.writing.read(cx).text(cx).trim().to_owned().into();
-		let Waits::Asking(asking) = &self.waits else { return };
-		if asking.sent.is_some() || self.busy() {
-			return;
-		}
-		let (answer, right, reasoning) = match (asking.question, asking.picked) {
-			(Question::Choice, Some(at)) => (Answer::Picked(at), at == CHOICE.right, (!typed.is_empty()).then_some(typed)),
-			(Question::Typed, _) if !typed.is_empty() => (Answer::Typed(TypedMath::new(typed.clone())), TYPED.takes(&typed), None),
-			_ => return,
-		};
-		self.send_answer(answer, if right { Verdict::Right } else { Verdict::Wrong }, reasoning, cx);
-	}
-
-	/// "I don't know".
-	pub(crate) fn dont_know(&mut self, cx: &mut Context<Self>) {
-		if let Waits::Asking(asking) = &self.waits
-			&& asking.sent.is_none()
-			&& !self.busy()
-		{
-			self.send_answer(Answer::DontKnow, Verdict::DidntKnow, None, cx);
-		}
-	}
-
-	fn send_answer(&mut self, answer: Answer, verdict: Verdict, reasoning: Option<SharedString>, cx: &mut Context<Self>) {
-		let Waits::Asking(asking) = &mut self.waits else { return };
-		let question = asking.question;
-		asking.sent = Some((answer.clone(), verdict));
-		self.blocks.extend(reasoning.map(Block::Plate));
-		self.blocks.push(Block::Answered { question, answer, verdict: None });
-		self.writing.update(cx, |writing, cx| writing.clear(cx));
-		self.settle_box(cx);
-		self.play(Turn::Answer { second: question == Question::Typed, right: verdict == Verdict::Right }, cx);
-	}
-
-	/// The box's words: while the teacher works they steer its reply, and otherwise they ask it.
-	fn send(&mut self, cx: &mut Context<Self>) {
-		let typed = self.writing.read(cx).text(cx).trim().to_owned();
-		if typed.is_empty() {
-			return;
-		}
-		self.writing.update(cx, |writing, cx| writing.clear(cx));
-		self.say(typed.into(), cx);
-	}
-
-	/// Words sent as if typed: a stuck key's line, a "Try asking" line or the box's words.
-	pub(crate) fn say(&mut self, words: SharedString, cx: &mut Context<Self>) {
-		self.blocks.push(Block::Plate(words));
-		if self.busy() {
-			self.steps.push("Read your note".into());
-			self.show_work(cx);
+	/// What the teacher is doing now, for the sidebar indicator.
+	pub(crate) fn doing(&self) -> Doing {
+		if self.has_approval() {
+			Doing::NeedsYou
+		} else if self.busy() {
+			Doing::Working(self.steps.last().cloned())
 		} else {
-			self.play(Turn::Ask, cx);
+			Doing::Idle
 		}
-		self.follow_newest();
+	}
+
+	/// Opens a real saved lesson `chat_id` (or resets in fixed-snapshot mode when `app` is None).
+	pub(crate) fn open_chat(&mut self, chat_id: SharedString, space_hint: Option<SharedString>, initial_prompt: Option<String>, cx: &mut Context<Self>) {
+		if self.chat_id.as_ref() == Some(&chat_id) && self.app.is_none() {
+			return;
+		}
+		self.reset_view(Some(chat_id.clone()), space_hint, cx);
+		if self.app.is_some() {
+			self.watch_chat(chat_id.clone(), cx);
+			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+				self.start_initial_turn(prompt, cx);
+			} else {
+				self.reload_chat(chat_id, cx);
+			}
+		}
 		cx.notify();
 	}
 
-	/// The key above the box.
-	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
-		let Waits::Nothing(Some(key)) = self.waits else { return };
-		match key {
-			NextKey::Continue => {
-				self.waits_now(Waits::Nothing(None), cx);
-				self.play(Turn::Next, cx);
+	/// Detaches live listeners when leaving the lesson page.
+	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) {
+		self._events = Task::ready(());
+		self._load = Task::ready(());
+		self._stream = Task::ready(());
+		self.stream_passage = None;
+		self.stream_chat = None;
+		self.tell_frame_work(cx);
+	}
+
+	pub(super) fn reset_view(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &mut Context<Self>) {
+		self.chat_id = chat_id;
+		self.title = SharedString::from("Lesson");
+		self.space = space;
+		self.plan_steps.clear();
+		self.done = 0;
+		self.current = None;
+		self.lit = None;
+		self.plan_open = false;
+		self.printed = false;
+		self.folded = false;
+		self.blocks.clear();
+		self.steps.clear();
+		self.work = None;
+		self.waits = Waits::Nothing(None);
+		self.waits_changed = None;
+		self.failure = None;
+		self.sending = false;
+		self.following = true;
+		self.find = None;
+		self.stream_passage = None;
+		self.stream_chat = None;
+		self._events = Task::ready(());
+		self._load = Task::ready(());
+		self._stream = Task::ready(());
+		self._send = Task::ready(());
+		self._opened.clear();
+		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		self.tell_frame_work(cx);
+	}
+
+	/// Applies a loaded snapshot of a persisted lesson and its live work.
+	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
+		self.failure = load.failure;
+		if let Some(record) = load.record {
+			self.apply_record(record, load.running, cx);
+		}
+		self.apply_work(load.work, load.running, cx);
+		self.refresh_frame(cx);
+		cx.notify();
+	}
+
+	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
+		let prev_done = self.done;
+		self.title = record.title;
+		if record.space_id.is_some() {
+			self.space = record.space_id;
+		}
+		self.plan_steps = record.plan.steps.into_iter().map(|s| s.title).collect();
+		self.done = record.plan.done;
+		self.current = record.plan.current;
+		if self.done > prev_done && prev_done > 0 {
+			self.lit = Some((self.done - 1, Moment::now(cx)));
+		}
+		// Rebuild reading column from the authoritative record (preserving live streaming block if
+		// a turn is still actively streaming text into it).
+		self._opened.clear();
+		self.blocks.clear();
+		let mut step_num: usize = 0;
+		for item in record.items {
+			match item {
+				RecordItem::Teacher(text) => {
+					let passage = self.new_passage(&text, cx);
+					step_num += 1;
+					self.blocks.push(Block::Passage { number: Some(step_num), text: passage });
+				}
+				RecordItem::Learner(text) => self.blocks.push(Block::Plate(text)),
+				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
+				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
 			}
-			NextKey::DoneForToday => self.go(Place::Home, cx),
-			NextKey::StartAgain => self.begin(cx),
+		}
+		if running && let Some((passage, _)) = &self.stream_passage {
+			self.blocks.push(Block::Passage { number: None, text: passage.clone() });
+		}
+		let next_waits = derive_waits(record.pending, record.stop, record.has_teacher_words, running);
+		let same_question = match (&self.waits, &next_waits) {
+			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
+			_ => false,
+		};
+		if !same_question {
+			self.waits = next_waits;
+			self.waits_changed = Some(Moment::now(cx));
+		}
+		self.sync_writing_box(cx);
+		if let Some(frame) = self.frame.upgrade() {
+			let title = self.title.clone();
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| frame.set_lesson_topic(&title, cx));
+			});
 		}
 	}
 
-	pub(super) fn waits_now(&mut self, waits: Waits, cx: &mut Context<Self>) {
-		self.waits = waits;
-		self.waits_changed = Some(Moment::now(cx));
-		self.settle_box(cx);
+	pub(super) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
+		let live = running || work.live;
+		if !live {
+			self.work = None;
+			if !work.steps.is_empty() {
+				self.steps = work.steps.into_iter().map(|s| s.text).collect();
+			}
+			self.tell_frame_work(cx);
+			return;
+		}
+		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
+		let number = self.work.as_ref().and_then(|w| w.number);
+		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
+		let writing = self.work.as_ref().and_then(|w| w.writing);
+		let reading = self.work.as_ref().and_then(|w| w.reading.clone());
+		self.steps = work.steps.into_iter().map(|s| s.text).collect();
+		self.work = Some(Work { cause, number, opened, writing, approvals: work.approvals, reading });
+		self.follow_end();
+		self.sync_writing_box(cx);
+		self.tell_frame_work(cx);
 	}
 
-	/// The reading column shows its end, where the newest words are, and keeps it in sight.
-	pub(super) fn follow_newest(&mut self) {
-		self.following = true;
-		self.column.scroll_to_bottom();
+	pub(super) fn follow_end(&self) {
+		if self.following {
+			self.column.scroll_to_bottom();
+		}
+	}
+
+	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks and find updates.
+	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone())), cx));
+		let opened = cx.subscribe(&passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
+		let found = cx.subscribe(&passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
+		self._opened.push(opened);
+		self._opened.push(found);
+		passage
+	}
+
+	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
+		let teacher = self.feed.read(cx).data().teacher_name();
+		let view = self.box_view(&teacher, cx);
+		let math = matches!(&self.waits, Waits::Asking(asking) if !asking.question.is_choice() && asking.sent.is_none());
+		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, cx));
+	}
+
+	fn open_source(&self, source: &str, cx: &mut Context<Self>) {
+		match self.space.clone() {
+			Some(space) => {
+				if let Some(frame) = self.frame.upgrade() {
+					cx.defer(move |cx| {
+						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Files }, cx));
+					});
+				}
+			}
+			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
+		}
 	}
 
 	pub(crate) fn toggle_plan(&mut self, cx: &mut Context<Self>) {
 		self.plan_open = !self.plan_open;
-		cx.notify();
-	}
-
-	pub(crate) fn toggle_fold(&mut self, cx: &mut Context<Self>) {
-		self.folded = !self.folded;
 		cx.notify();
 	}
 
@@ -444,99 +431,192 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// The head's Find key: the field takes the title's place and the keys, or goes.
-	pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.find.take().is_some() {
-			self.mark_found("", cx);
-			cx.notify();
+	pub(crate) fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+		self.folded = !self.folded;
+		cx.notify();
+	}
+
+	pub(crate) fn pick(&mut self, at: usize, cx: &mut Context<Self>) {
+		if self.busy() {
 			return;
 		}
-		let field = cx.new(|cx| InputState::new(window, cx).placeholder("Find in this lesson"));
-		let _typing = cx.subscribe(&field, |page, field, event: &InputEvent, cx| match event {
-			InputEvent::Change => {
-				let word = field.read(cx).value();
-				page.mark_found(&word, cx);
-			}
-			InputEvent::PressEnter { shift, .. } => page.find_step(!shift, cx),
-			InputEvent::Focus | InputEvent::Blur => {}
-		});
-		field.update(cx, |field, cx| field.focus(window, cx));
-		self.find = Some(Find { field, places: Vec::new(), at: None, _typing });
-		cx.notify();
-	}
-
-	/// Marks every place `word` shows in the passages, and shows the first.
-	fn mark_found(&mut self, word: &str, cx: &mut Context<Self>) {
-		let mut places = Vec::new();
-		for (at, block) in self.blocks.iter().enumerate() {
-			if let Block::Passage { text, .. } = block {
-				text.update(cx, |text, cx| text.mark(word, cx));
-				places.extend((0..text.read(cx).found()).map(|place| (at, place)));
-			}
-		}
-		if let Some(find) = &mut self.find {
-			(find.at, find.places) = ((!places.is_empty()).then_some(0), places);
-		}
-		self.show_found(cx);
-	}
-
-	/// A passage found its places again as its words grew: Find's count follows, still on the place
-	/// it showed, and nothing scrolls.
-	fn count_found(&mut self, cx: &mut Context<Self>) {
-		let Some(find) = &mut self.find else { return };
-		let shown = find.at.and_then(|at| find.places.get(at)).copied();
-		let counts = self.blocks.iter().enumerate().filter_map(|(at, block)| match block {
-			Block::Passage { text, .. } => Some((at, text.read(cx).found())),
-			_ => None,
-		});
-		find.places = counts.flat_map(|(at, count)| (0..count).map(move |place| (at, place))).collect();
-		find.at = shown.and_then(|shown| find.places.iter().position(|place| *place == shown));
-		cx.notify();
-	}
-
-	/// The next place found, or the one before; past the last it starts again.
-	pub(crate) fn find_step(&mut self, forward: bool, cx: &mut Context<Self>) {
-		if let Some(find) = &mut self.find
-			&& let Some(at) = find.at
+		if let Waits::Asking(asking) = &mut self.waits
+			&& asking.sent.is_none()
+			&& at < asking.question.choices().len()
 		{
-			let count = find.places.len();
-			find.at = Some(if forward { (at + 1) % count } else { (at + count - 1) % count });
+			asking.picked = Some(at);
+			cx.notify();
 		}
-		self.show_found(cx);
 	}
 
-	fn show_found(&mut self, cx: &mut Context<Self>) {
-		self.following = false;
-		let shown = self.find.as_ref().and_then(|find| find.places.get(find.at?)).copied();
-		for (at, block) in self.blocks.iter().enumerate() {
-			if let Block::Passage { text, .. } = block {
-				let place = shown.filter(|(block, _)| *block == at).map(|(_, place)| place);
-				text.update(cx, |text, cx| text.show(place, cx));
+	pub(crate) fn rate(&mut self, level: usize, cx: &mut Context<Self>) {
+		if self.busy() {
+			return;
+		}
+		if let Waits::Asking(asking) = &mut self.waits
+			&& asking.sent.is_none()
+		{
+			asking.sure = Some(level);
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn box_view(&self, teacher: &str, cx: &App) -> BoxView {
+		let turn = match &self.waits {
+			Waits::Asking(asking) if asking.sent.is_none() => match asking.question.is_choice() {
+				true => BoxTurn::Choice { picked: asking.picked.is_some() },
+				false => BoxTurn::Written,
+			},
+			Waits::Asking(_) => BoxTurn::Ask { next_key: false },
+			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() },
+		};
+		let typed = !self.writing.read(cx).text(cx).trim().is_empty();
+		lesson_box(teacher, self.busy() || self.sending, typed, turn)
+	}
+
+	fn enter(&mut self, cx: &mut Context<Self>) {
+		let teacher = self.feed.read(cx).data().teacher_name();
+		if let Some(action) = self.box_view(&teacher, cx).enter {
+			self.press(action, cx);
+		}
+	}
+
+	/// Presses a key of the writing box: Submit sends the waiting question's answer; Send sends
+	/// a question, side question, or mid-turn steer.
+	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
+		if self.sending {
+			return;
+		}
+		match action {
+			BoxAction::Submit => self.submit_answer(cx),
+			BoxAction::Send => {
+				let words: SharedString = self.writing.read(cx).text(cx).trim().to_owned().into();
+				if words.is_empty() {
+					return;
+				}
+				self.writing.update(cx, |box_, cx| box_.clear(cx));
+				if self.busy() {
+					self.send_steer(words, cx);
+				} else {
+					self.say(words, cx);
+				}
 			}
 		}
-		cx.notify();
+	}
+
+	pub(crate) fn dont_know(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		self.send_dont_know(cx);
+	}
+
+	pub(crate) fn say(&mut self, words: SharedString, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		let cause = if words.as_ref() == HINT_LINE {
+			TurnCause::Hint
+		} else if words.as_ref() == SIMPLER_LINE {
+			TurnCause::Simpler
+		} else {
+			TurnCause::Message
+		};
+		self.send_learner_text(words, cause, cx);
+	}
+
+	pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
+		if !self.busy() {
+			return;
+		}
+		self.send_stop(cx);
+	}
+
+	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
+		self.send_approval(approval_id, allow, cx);
+	}
+
+	pub(crate) fn press_next(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		let next = match &self.waits {
+			Waits::Nothing(Some(next)) => next.clone(),
+			_ => return,
+		};
+		match next {
+			NextKey::DoneForToday => {
+				if let Some(frame) = self.frame.upgrade() {
+					cx.defer(move |cx| {
+						frame.update(cx, |frame, cx| frame.go(Place::Home, cx));
+					});
+				}
+			}
+			NextKey::StartAgain => self.send_retry(cx),
+			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
+		}
+	}
+
+	pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending {
+			return;
+		}
+		self.send_retry(cx);
+	}
+
+	pub(super) fn tell_frame_work(&self, cx: &mut Context<Self>) {
+		let Some(frame) = self.frame.upgrade() else { return };
+		let cause = self.work.as_ref().map(|work| work.cause);
+		let steps = self.steps.clone();
+		cx.defer(move |cx| {
+			frame.update(cx, |frame, cx| frame.lesson_work(cause, steps, cx));
+		});
+	}
+
+	pub(super) fn refresh_frame(&self, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |_, cx| cx.notify());
+			});
+		}
+	}
+
+	/// Suppresses unused-constant warning for `DONT_KNOW` re-export clarity when checking answers.
+	pub(super) fn dont_know_words() -> &'static str {
+		DONT_KNOW
 	}
 }
 
-/// What the lesson's look is handed each frame besides the page itself.
+fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, has_teacher_words: bool, running: bool) -> Waits {
+	if let Some(question) = pending {
+		return Waits::Asking(Asking::new(question));
+	}
+	if running {
+		return Waits::Nothing(None);
+	}
+	if let Some(stop) = stop.filter(|s| !s.kept_going) {
+		return match stop.kind {
+			StopKind::End => Waits::Nothing(Some(NextKey::DoneForToday)),
+			StopKind::Topic | StopKind::Problem => Waits::Nothing(Some(NextKey::Continue { stop_of: Some(stop.stop_of), next_title: stop.next_title })),
+		};
+	}
+	if !has_teacher_words {
+		return Waits::Nothing(Some(NextKey::StartAgain));
+	}
+	Waits::Nothing(None)
+}
+
+/// What the look draws the lesson page from.
 pub(crate) struct LessonModel {
 	pub(crate) page: Entity<LessonPage>,
-	/// The space it was opened from, once the spaces are read; none for a lesson with no space.
-	pub(crate) space: Option<SpaceRef>,
 	pub(crate) teacher: SharedString,
-	/// Activity is open, so the wait's steps show there and not on the page.
+	pub(crate) space: Option<crate::pages::home::SpaceRef>,
 	pub(crate) activity_open: bool,
 }
 
 impl LessonModel {
 	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, page: Entity<LessonPage>, activity_open: bool) -> LessonModel {
-		let found = space.and_then(|id| data.spaces.ready()?.iter().find(|open| &open.id == id));
-		LessonModel { page, space: found.map(SpaceRef::of), teacher: data.teacher_name(), activity_open }
-	}
-}
-
-impl Asking {
-	pub(super) fn new(question: Question) -> Asking {
-		Asking { question, picked: None, sure: None, sent: None, judged: None }
+		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
+		LessonModel { page, teacher: data.teacher_name(), space, activity_open }
 	}
 }

@@ -48,6 +48,11 @@ impl LessonBar {
 		Self { app, topic: topic.to_owned(), plugins: None, plugin: None, demo: None, failed: None, _reading }
 	}
 
+	/// Updates the lesson topic exposed to lesson plugins.
+	pub(crate) fn set_topic(&mut self, topic: &str) {
+		self.topic = topic.to_owned();
+	}
+
 	/// The installed lesson plugins, once read.
 	pub(crate) fn plugins(&self) -> Option<&Result<Vec<Json>, String>> {
 		self.plugins.as_ref()
