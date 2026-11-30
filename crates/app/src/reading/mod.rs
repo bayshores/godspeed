@@ -1,6 +1,7 @@
 //! Reading the teacher's text: GPUI Kit's Markdown view with the math, source marks, code-block
 //! Copy key, C++ highlights and find the lesson page needs.
 
+mod bold_mark;
 pub(crate) mod cite;
 mod code_copy;
 mod diagram;

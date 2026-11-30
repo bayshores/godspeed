@@ -48,7 +48,7 @@ impl CalcPreview {
 	}
 }
 
-/// Draws the Quiet grey inline `=` calculator answer chip; Tab or click inserts it.
+/// Draws the `v0.6.83` inline `=` calculator chip in Literata/DotGothic16; Tab or click inserts it.
 pub(crate) fn draw_calc_preview(
 	preview: Option<&CalcPreview>,
 	on_keep: impl Fn(&mut Window, &mut App) + 'static,
@@ -57,19 +57,20 @@ pub(crate) fn draw_calc_preview(
 	let preview = preview?;
 	let tokens = &cx.look().tokens;
 	let value_el: AnyElement = match &preview.laid {
-		Some(laid) => Formula::new(laid.clone(), px(CALC_SIZE), tokens.text.two).into_any_element(),
-		None => Words::new(preview.fallback.clone(), Role::Ui, tokens.text.two).named("lesson", "calc-ans").into_any_element(),
+		Some(laid) => Formula::new(laid.clone(), px(CALC_SIZE), tokens.text.one).into_any_element(),
+		None => Words::new(preview.fallback.clone(), Role::Ui, tokens.text.one).named("lesson", "calc-ans").into_any_element(),
 	};
-	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::Flat)
+	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::OnRaised)
 		.h_auto()
 		.min_h(px(28.))
-		.px(px(8.))
+		.px(px(10.))
 		.py(px(4.))
 		.gap(px(8.))
-		.bg(tokens.surface.hover)
+		.corner(tokens.radius.block)
 		.tip("Keep the answer")
+		.child(Words::new("=", Role::Count, tokens.text.three).named("lesson", "calc-eq"))
 		.child(value_el)
-		.child(Words::new("Tab", Role::Ui, tokens.text.three).named("lesson", "calc-tab"))
+		.child(Words::new("Tab", Role::Count, tokens.text.three).named("lesson", "calc-tab"))
 		.on_click(move |_, window, cx| on_keep(window, cx));
 	Some(
 		h_flex()

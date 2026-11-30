@@ -11,16 +11,17 @@ use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, div};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, Subscription, Task, Window, div};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use super::bold_mark::bold_ranges;
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
 use super::repair::transform_math_delimiters;
-use crate::look::ActiveLook as _;
+use crate::look::{ActiveLook as _, Look};
 
 /// How long a streamed piece takes to reach its full color.
 const STREAM_FADE: Duration = Duration::from_millis(140);
@@ -76,9 +77,12 @@ pub(crate) struct TeacherText {
 	found: Vec<Range<usize>>,
 	searched: usize,
 	at: Option<usize>,
+	/// Memoized `(shown_len, rendered_len, mark_color, find_count, find_at)` to avoid highlight loops.
+	highlight_sig: Option<(usize, usize, Hsla, usize, Option<usize>)>,
 	reveal: Option<Reveal>,
 	_opening: Task<()>,
 	_changes: Subscription,
+	_look: Subscription,
 }
 
 impl EventEmitter<SourceOpened> for TeacherText {}
@@ -108,12 +112,35 @@ impl TeacherText {
 				}
 			}
 		});
-		// A parse that lands changes what the counts and find see.
+		// A parse that lands changes what the counts, bold marks and find see.
 		let _changes = cx.observe(&state, |text, _, cx| {
 			text.find_again(cx);
+			text.highlight(cx);
 			cx.notify();
 		});
-		Self { state, written: text.to_owned(), shown, finished, math: Arc::default(), width: Arc::new(AtomicU32::new(0)), sources, marks: opened, word: String::new(), found: Vec::new(), searched: 0, at: None, reveal, _opening, _changes }
+		let _look = cx.observe_global::<Look>(|text, cx| {
+			text.highlight_sig = None;
+			text.highlight(cx);
+		});
+		Self {
+			state,
+			written: text.to_owned(),
+			shown,
+			finished,
+			math: Arc::default(),
+			width: Arc::new(AtomicU32::new(0)),
+			sources,
+			marks: opened,
+			word: String::new(),
+			found: Vec::new(),
+			searched: 0,
+			at: None,
+			highlight_sig: None,
+			reveal,
+			_opening,
+			_changes,
+			_look,
+		}
 	}
 
 	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
@@ -156,6 +183,7 @@ impl TeacherText {
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
+		self.highlight_sig = None;
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		(self.shown, self.sources) = (shown, sources);
 	}
@@ -176,6 +204,7 @@ impl TeacherText {
 	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) {
 		let text = self.state.read(cx).rendered_text();
 		(self.word, self.found, self.searched) = (word.to_owned(), places(text.as_str(), word), text.len());
+		self.highlight_sig = None;
 		self.show(None, cx);
 	}
 
@@ -197,8 +226,23 @@ impl TeacherText {
 	}
 
 	fn highlight(&mut self, cx: &mut Context<Self>) {
-		let (found, at, tone) = (self.found.clone(), self.at, cx.look().tokens.status.soon);
-		let highlights = found.into_iter().enumerate().map(|(place, range)| RangeHighlight::new(range, tone.opacity(if Some(place) == at { 0.6 } else { 0.25 })));
+		let rendered = self.state.read(cx).rendered_text();
+		let tokens = &cx.look().tokens;
+		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
+		let sig = (self.shown.len(), rendered.len(), mark_bg, self.found.len(), self.at);
+		if self.highlight_sig == Some(sig) {
+			return;
+		}
+		self.highlight_sig = Some(sig);
+		let mut highlights: Vec<RangeHighlight> = bold_ranges(&self.shown, rendered.as_str()).into_iter().map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		let at = self.at;
+		highlights.extend(
+			self.found
+				.iter()
+				.cloned()
+				.enumerate()
+				.map(|(place, range)| RangeHighlight::new(range, find_tone.opacity(if Some(place) == at { 0.6 } else { 0.25 }))),
+		);
 		if let Err(err) = self.state.update(cx, |state, cx| state.set_range_highlights(highlights, cx)) {
 			eprintln!("[reading] find could not mark its places: {err:?}");
 		}
@@ -216,6 +260,7 @@ impl TeacherText {
 		}
 		(self.found, self.searched) = (places(text.as_str(), &self.word), text.len());
 		self.at = self.at.filter(|at| *at < self.found.len());
+		self.highlight_sig = None;
 		self.highlight(cx);
 		cx.emit(FoundAgain);
 	}
@@ -432,5 +477,18 @@ mod tests {
 		settle(&mut cx, window);
 		let shown = cx.update(|cx| teacher.read(cx).state.read(cx).rendered_text().as_str().to_owned());
 		assert!(shown.trim_end().ends_with("Then [[f_0123"), "the unclosed mark was lost: {shown:?}");
+	}
+
+	#[test]
+	fn find_repaints_when_a_new_query_has_the_same_match_count() {
+		let mut cx = headless::context();
+		let (window, teacher, _) = open(&mut cx, "alpha first line\n\nomega second line", 200.);
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("alpha", cx)));
+		settle(&mut cx, window);
+		let first = headless::picture(&mut cx, window, "find-alpha");
+		cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("omega", cx)));
+		settle(&mut cx, window);
+		let second = headless::picture(&mut cx, window, "find-omega");
+		assert_ne!(first.image.as_raw(), second.image.as_raw(), "changing Find query with equal match count must repaint highlights");
 	}
 }

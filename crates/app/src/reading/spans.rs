@@ -55,7 +55,7 @@ pub(super) fn parse_mdast(source: &str, options: &ParseOptions) -> Option<Node> 
 		.and_then(Result::ok)
 }
 
-fn markdown_math_options() -> ParseOptions {
+pub(super) fn markdown_math_options() -> ParseOptions {
 	ParseOptions {
 		constructs: Constructs { math_flow: true, math_text: true, ..Constructs::gfm() },
 		math_text_single_dollar: true,

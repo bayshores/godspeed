@@ -101,8 +101,8 @@ fn open_lesson_with_question(width: f32, question: PendingQuestion, store: Optio
 	};
 	let mut rec = arrival_record();
 	rec.items = vec![
-		RecordItem::Teacher(SharedString::from("A test for a rare condition is right $99\\%$ of the time, and $1\\%$ of people have the condition. Out of $10{,}000$ people, $99$ sick people test positive, while $99$ healthy people also test positive.")),
-		RecordItem::Teacher(SharedString::from("Bayes' rule combines the test's accuracy with the base rate:\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$")),
+		RecordItem::Teacher(SharedString::from("A test for a **rare condition** is right $99\\%$ of the time, and $1\\%$ of people have the condition. Out of $10{,}000$ people, $99$ sick people test positive, while $99$ **healthy people** also test positive.")),
+		RecordItem::Teacher(SharedString::from("**Bayes' rule** combines the test's accuracy with the **base rate**:\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$")),
 	];
 	rec.pending = Some(question);
 	cx.update(|cx| {

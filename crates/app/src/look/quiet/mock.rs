@@ -89,9 +89,10 @@ pub(super) fn mock_bar_clock(page: &Entity<MockPage>, cx: &App) -> Option<AnyEle
 /// Composes the Mock Exam page for `room`.
 pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	page.update(cx, |state, cx| state.apply_pending_inputs(window, cx));
-	let (teacher, lesson_start) = {
+	let (teacher, lesson_start, spaces) = {
 		let f = frame.read(cx);
-		(f.feed().read(cx).data().teacher_name(), f.lesson_start_state().clone())
+		let data = f.feed().read(cx).data();
+		(data.teacher_name(), f.lesson_start_state().clone(), data.spaces.clone())
 	};
 	let view = page.read(cx).view.clone();
 	match view {
@@ -120,12 +121,15 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 				.test_support()
 				.into_any_element()
 		}
-		Read::Ready(ready) => match ready.mock.state {
-			MockState::Writing | MockState::Ready | MockState::Grading => centered_scroll(page, room, mock_waiting(page, &ready, &teacher, cx), cx),
-			MockState::Paused => centered_scroll(page, room, mock_paused(page, &ready, cx), cx),
-			MockState::Running => mock_run(page, &ready, &teacher, room, window, cx),
-			MockState::Graded => mock_results(page, &ready, &teacher, &lesson_start, room, window, cx),
-		},
+		Read::Ready(ready) => {
+			let space_color = spaces.ready().and_then(|list| list.iter().find(|s| s.id == ready.space_id)).map(|s| s.color_index);
+			match ready.mock.state {
+				MockState::Writing | MockState::Ready | MockState::Grading => centered_scroll(page, room, mock_waiting(page, &ready, &teacher, space_color, cx), cx),
+				MockState::Paused => centered_scroll(page, room, mock_paused(page, &ready, space_color, cx), cx),
+				MockState::Running => mock_run(page, &ready, &teacher, space_color, room, window, cx),
+				MockState::Graded => mock_results(page, &ready, (&teacher, space_color), &lesson_start, room, window, cx),
+			}
+		}
 	}
 }
 

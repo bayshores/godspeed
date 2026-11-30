@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Hsla, TestSupportExt as _, div, px, rgb};
 
 use crate::kit::reg;
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, VaultNoteCard};
@@ -39,34 +40,32 @@ fn note_card(card: &VaultNoteCard, at: usize, fallback_accent: Hsla, cx: &App) -
 			.p(px(12.))
 			.gap(px(8.))
 			.rounded(tokens.radius.row)
-			.border_1()
+			.border_2()
 			.border_dashed()
-			.border_color(tokens.surface.track)
+			.border_color(tokens.surface.border)
 			.bg(tokens.surface.page)
 			.child(Words::new(card.name.clone(), Role::Body, tokens.text.two).named("lesson", &format!("note-name-{at}")).clamped(2))
-			.child(Words::new("Saving", Role::Ui, tokens.text.three).named("lesson", &format!("note-saving-{at}")))
-			.child(div().w(px(64.)).h(px(4.)).rounded(px(2.)).bg(tokens.surface.track))
+			.child(Words::new("Saving", Role::Count, tokens.text.three).named("lesson", &format!("note-saving-{at}")))
+			.child(div().w(px(64.)).h(px(4.)).bg(tokens.surface.border))
 			.test_support()
 			.into_any_element();
 	}
 	let recall = card.recall.as_ref().map(|q| Words::new(q.clone(), Role::Ui, tokens.text.two).named("lesson", &format!("note-recall-{at}")).clamped(3));
-	let mark = (card.kind == NoteKind::Mine).then(|| Words::new("Yours", Role::Ui, tokens.text.three).named("lesson", &format!("note-mark-{at}")));
-	v_flex()
+	let mark = (card.kind == NoteKind::Mine).then(|| Words::new("Yours", Role::Count, tokens.text.three).named("lesson", &format!("note-mark-{at}")));
+	sheet(None, cx)
 		.id(reg(&format!("lesson:note-page-{at}")))
 		.min_w(px(152.))
 		.w(px(156.))
 		.flex_none()
+		.flex()
+		.flex_col()
 		.p(px(12.))
 		.gap(px(8.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page)
-		.border_1()
-		.border_color(tokens.surface.track)
 		.child(Words::new(card.name.clone(), Role::Body, tokens.text.one).named("lesson", &format!("note-name-{at}")).clamped(2))
 		.children(recall)
 		.child(div().flex_1())
 		.children(mark)
-		.child(div().w_full().h(px(4.)).rounded(px(2.)).bg(band_color))
+		.child(div().w_full().h(px(4.)).bg(band_color))
 		.test_support()
 		.into_any_element()
 }

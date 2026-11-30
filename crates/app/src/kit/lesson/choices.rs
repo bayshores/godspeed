@@ -16,6 +16,7 @@ use crate::derive::lesson::{Verdict, answer_was, letter};
 use crate::derive::progress::CONFIDENCE_WORDS;
 use crate::kit::focus;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -171,7 +172,7 @@ pub(crate) fn parse_choice_key(event: &KeyDownEvent) -> Option<ChoiceKeyInput> {
 
 /// Draws the answer control above the writing box for `asking`: code editor, settled From earlier
 /// card, or single/multi-select choices with optional "How sure?" and verdict lines.
-pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, width: Pixels, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if asking.question.is_code() {
 		return code_question::draw(page, asking, busy, cx);
 	}
@@ -184,7 +185,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	let right = asking.question.right_indices();
 	let multi = asking.question.is_multi();
 	let has_descriptions = (0..options.len()).any(|at| asking.question.option_description(at).is_some());
-	let max_per_row = if multi || has_descriptions { 1 } else { options.len().clamp(1, 4) };
+	let short_only = !multi && !has_descriptions && options.len() <= 4 && options.iter().all(|o| o.label.len() <= 12);
+	let max_per_row = if short_only { options.len().clamp(1, 4) } else { 1 };
 	let per_row = if max_per_row <= 2 || (width - px(APART) * (max_per_row - 1) as f32) / max_per_row as f32 >= px(SIDE_BY_SIDE) { max_per_row } else { 2 };
 	let beside = (width - px(APART) * (per_row - 1) as f32) / per_row as f32 >= px(WORD_BESIDE);
 	let open = asking.sent.is_none() && (!busy || asking.question.is_review());
@@ -210,7 +212,7 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 			let (rise_alpha, rise_place) = opened.map_or((1., 1.), |m| (m.at(moves.turn, delay, Travel::Tone, window, cx), m.at(moves.turn, delay, Travel::Place, window, cx)));
 			let desc = asking.question.option_description(at).map(AsRef::as_ref);
 			let walked = open && asking.walked == Some(at);
-			let inner = row(page, at, option.label.as_ref(), desc, (picked, multi, open, walked), (mark, judged.map(|(_, moment)| moment), beside), window, cx);
+			let inner = row(page, at, option.label.as_ref(), desc, (picked, multi, open, walked), (mark, judged.map(|(_, moment)| moment), beside, space_color), window, cx);
 			div().w_full().flex_1().flex().flex_col().pt(px(6. * (1. - rise_place))).opacity(rise_alpha).child(inner).into_any_element()
 		})
 		.collect();
@@ -263,87 +265,120 @@ fn row(
 	label: &str,
 	description: Option<&str>,
 	(picked, multi, open, walked): (bool, bool, bool, bool),
-	(mark, judged, beside): (Mark, Option<Moment>, bool),
+	(mark, judged, beside, space_color): (Mark, Option<Moment>, bool, Option<usize>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let thing = format!("choice-{at}");
 	let moves = cx.look().moves.lesson;
 	let tokens = &cx.look().tokens;
-	let (tile_fill, tile_ink) = if picked && mark == Mark::None { (tokens.text.one, tokens.text.on_main) } else { (tokens.surface.track, tokens.text.two) };
-	let (tile_fill, tile_ink) = window.with_element_namespace(ctl("lesson", &thing), |window| {
-		(motion::to("tile", tile_fill, moves.verdict, Travel::Tone, window, cx), motion::to("ink", tile_ink, moves.verdict, Travel::Tone, window, cx))
-	});
-	let tokens = &cx.look().tokens;
+	let on_ink = open && picked;
 	let (shown, slid) = judged.map_or((1., 1.), |j| (j.at(moves.verdict, Duration::ZERO, Travel::Tone, window, cx), j.at(moves.verdict, Duration::ZERO, Travel::Place, window, cx)));
-	let tile_mark = match mark {
-		Mark::None if multi && picked => Icon::new(IconName::Check).size(px(14.)).text_color(tile_ink).into_any_element(),
-		Mark::None => Words::new(letter(at).to_string(), Role::Key, tile_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
+	let mark_ink = if on_ink { tokens.text.on_main } else { tokens.text.two };
+	let text_ink = if on_ink {
+		tokens.text.on_main
+	} else if !open && !picked && mark == Mark::None {
+		tokens.text.two
+	} else {
+		tokens.text.one
+	};
+	let desc_ink = if on_ink { tokens.text.on_main.opacity(0.78) } else { tokens.text.two };
+	let lead_mark: AnyElement = match mark {
+		Mark::None if multi && picked && open => Icon::new(IconName::Check).size(px(14.)).text_color(mark_ink).into_any_element(),
+		Mark::None => Words::new(letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
 		Mark::Right => div().opacity(shown).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.status.right)).into_any_element(),
 		Mark::Wrong => div().opacity(shown).child(Icon::new(IconName::Close).size(px(14.)).text_color(tokens.status.wrong)).into_any_element(),
 	};
-	let tile = div().size(px(24.)).flex_none().flex().items_center().justify_center().rounded(px(6.)).bg(tile_fill).child(tile_mark);
+	let lead = div().w(px(20.)).flex_none().flex().items_center().justify_center().child(lead_mark);
 	let has_math = label.contains('$') || label.contains("\\(") || label.contains("\\[");
 	let label_el: AnyElement = if has_math {
-		in_role(Role::Talk, tokens.text.one, cx).child(math_line(("lesson-choice", at), label.to_owned())).into_any_element()
+		in_role(Role::Talk, text_ink, cx).child(math_line(("lesson-choice", at), label.to_owned())).into_any_element()
 	} else {
-		Words::new(label.to_owned(), Role::Talk, tokens.text.one).named("lesson", &thing).wraps().into_any_element()
+		Words::new(label.to_owned(), Role::Talk, text_ink).named("lesson", &thing).wraps().into_any_element()
 	};
-	let desc_el = description.map(|d| Words::new(d.to_owned(), Role::Body, tokens.text.two).named("lesson", &format!("{thing}-desc")).wraps());
-	let word = (picked && mark != Mark::None).then(|| {
-		let (said, color) = if mark == Mark::Right { (Verdict::Right.word(), tokens.status.right) } else { (Verdict::Wrong.word(), tokens.status.wrong) };
-		div().flex_none().ml(px(4. * (1. - slid))).opacity(shown).child(Words::new(said, Role::Key, color).named("lesson", &format!("{thing}-verdict")))
-	});
+	let desc_el = description.map(|d| Words::new(d.to_owned(), Role::Body, desc_ink).named("lesson", &format!("{thing}-desc")).wraps());
+	let word = (picked && mark != Mark::None).then(|| choice_verdict(&thing, mark, slid, shown, cx));
 	let (words, word) = if beside {
 		(v_flex().flex_1().min_w_0().gap(px(2.)).child(label_el).children(desc_el), word)
 	} else {
 		(v_flex().flex_1().min_w_0().gap(px(2.)).child(label_el).children(desc_el).children(word), None)
 	};
-	let parts: Vec<AnyElement> = [tile.into_any_element(), words.into_any_element()].into_iter().chain(word.map(IntoElement::into_any_element)).collect();
+	let parts: Vec<AnyElement> = [lead.into_any_element(), words.into_any_element()].into_iter().chain(word.map(IntoElement::into_any_element)).collect();
 	if open {
 		let page = page.clone();
-		let key = Key::new(ctl("lesson", &thing), KeyKind::Flat)
+		let mut key = Key::new(ctl("lesson", &thing), KeyKind::Flat)
 			.selected(picked)
 			.w_full()
-			.min_h(px(48.))
-			.px(px(14.))
-			.py(px(12.))
-			.gap(px(10.))
-			.corner(tokens.radius.row)
+			.min_h(px(56.))
+			.px(px(16.))
+			.py(px(14.))
+			.gap(px(12.))
+			.corner(tokens.radius.raised)
 			.children(parts)
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(at, cx)));
-		let ring = walked.then_some(tokens.text.two);
-		return div()
+		if picked {
+			key = key.fill(tokens.text.one);
+			return div()
+				.w_full()
+				.flex_1()
+				.flex()
+				.flex_col()
+				.rounded(tokens.radius.raised)
+				.border_1()
+				.border_color(tokens.text.one)
+				.child(key.flex_1())
+				.into_any_element();
+		}
+		let plate = sheet(space_color, cx)
 			.w_full()
 			.flex_1()
 			.flex()
 			.flex_col()
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.page)
-			.when_some(ring, |el, color| el.border_1().border_color(color))
-			.child(key.flex_1())
-			.into_any_element();
+			.when(walked, |el| el.border_2().border_color(tokens.text.three))
+			.child(key.flex_1());
+		return plate.into_any_element();
 	}
 	let wash = match mark {
 		Mark::Right => tokens.status.right_wash,
 		Mark::Wrong => tokens.status.wrong_wash,
 		Mark::None if picked => tokens.surface.selected,
-		Mark::None => tokens.surface.page,
+		Mark::None => tokens.surface.sheet,
 	};
 	let fill = window.with_element_namespace(ctl("lesson", &thing), |window| motion::to("wash", wash, moves.verdict, Travel::Tone, window, cx));
-	h_flex()
+	sheet(space_color, cx)
 		.id(reg(&format!("lesson:{thing}")))
 		.w_full()
 		.flex_1()
-		.min_h(px(48.))
-		.px(px(14.))
-		.py(px(12.))
-		.gap(px(10.))
-		.rounded(cx.look().tokens.radius.row)
+		.flex()
+		.items_center()
+		.min_h(px(56.))
+		.px(px(16.))
+		.py(px(14.))
+		.gap(px(12.))
 		.bg(fill)
 		.children(parts)
 		.test_support()
 		.into_any_element()
+}
+
+fn choice_verdict(thing: &str, mark: Mark, slid: f32, shown: f32, cx: &App) -> gpui_kit::Div {
+	let tokens = &cx.look().tokens;
+	let (said, bg, fg) = if mark == Mark::Right {
+		(Verdict::Right.word(), tokens.status.right_wash, tokens.status.right)
+	} else {
+		(Verdict::Wrong.word(), tokens.status.wrong_wash, tokens.status.wrong)
+	};
+	div()
+		.flex_none()
+		.ml(px(4. * (1. - slid)))
+		.opacity(shown)
+		.h(tokens.size.chip)
+		.px(px(8.))
+		.rounded(tokens.radius.block)
+		.bg(bg)
+		.flex()
+		.items_center()
+		.child(Words::new(said, Role::Small, fg).named("lesson", &format!("{thing}-verdict")).medium())
 }
 
 fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -366,8 +401,8 @@ fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &
 fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let lit = asking.sure.is_some_and(|sure| level <= sure);
-	let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.track };
-	let block = div().w(px(28.)).h(px(16.)).rounded(px(3.)).bg(fill);
+	let fill: Hsla = if lit { tokens.text.one } else { tokens.surface.border };
+	let block = div().w(px(28.)).h(px(16.)).rounded(tokens.radius.block).bg(fill);
 	let id = ctl("lesson", &format!("sure-{level}"));
 	if asking.sent.is_some() {
 		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
@@ -380,7 +415,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx)))
 		.test_support();
-	focus::take(key, &id, px(3.), window, cx).into_any_element()
+	focus::take(key, &id, tokens.radius.block, window, cx).into_any_element()
 }
 
 fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, cx: &App) -> Option<AnyElement> {

@@ -58,8 +58,10 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
 		.size_full()
 		.min_h_0()
-		.bg(tokens.surface.raised)
-		.rounded(tokens.radius.panel)
+		.bg(tokens.surface.sheet)
+		.border_1()
+		.border_color(tokens.surface.border)
+		.rounded(tokens.radius.raised)
 		.overflow_hidden()
 		.child(header)
 		.child(body)
@@ -100,7 +102,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 			.gap(px(8.))
 			.items_center()
 			.child(div().flex_1().min_w_0().child(picker))
-			.children(count.map(|text| Words::new(text, Role::Ui, tokens.text.two).named("doc-panel", "page-count")))
+			.children(count.map(|text| Words::new(text, Role::Count, tokens.text.two).named("doc-panel", "page-count")))
 			.into_any_element()
 	} else {
 		let tokens = &cx.look().tokens;
@@ -110,7 +112,7 @@ fn doc_header(page: &Entity<LessonPage>, pdfs: &[LessonDocument], shown: &Lesson
 			.gap(px(8.))
 			.items_center()
 			.child(Words::new(shown.name.clone(), Role::Body, tokens.text.one).named("doc-panel", "name").medium().cut())
-			.children(count.map(|text| Words::new(text, Role::Ui, tokens.text.two).named("doc-panel", "page-count")))
+			.children(count.map(|text| Words::new(text, Role::Count, tokens.text.two).named("doc-panel", "page-count")))
 			.into_any_element()
 	};
 	let close_page = page.clone();

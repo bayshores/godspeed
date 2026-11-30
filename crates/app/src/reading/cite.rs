@@ -2,12 +2,13 @@
 //! web address in double brackets after a sentence (gs-core reads the marks). The text shows each
 //! source as a small number that can be clicked, numbered in the order the sources first appear.
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, TestSupportExt as _, Window, div};
+use gpui_kit::{App, TestSupportExt as _, Window, div, px};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
+
+use crate::look::ActiveLook as _;
 
 /// The inline HTML a mark becomes on its way into the Markdown view, which parses it as one node.
 const TAG: &str = "<lh-cite n=\"";
@@ -89,14 +90,19 @@ impl MarkdownPlugin for SourceMarks {
 	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, _: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		let number = *node.data::<usize>()?;
 		let opened = self.0.clone();
+		let tokens = &cx.look().tokens;
 		let mark = div()
 			.id(("source-mark", number))
 			.test_support()
-			.ml_0p5()
-			.px_1()
-			.rounded_sm()
-			.bg(cx.theme().secondary)
-			.text_size(context.font_size() * 0.75)
+			.ml(px(2.))
+			.px(px(4.))
+			.rounded(tokens.radius.block)
+			.bg(tokens.surface.sheet)
+			.border_1()
+			.border_color(tokens.surface.border)
+			.font_family(tokens.fonts.pixel)
+			.text_color(tokens.text.two)
+			.text_size(context.font_size() * 0.72)
 			.cursor_pointer()
 			.child(number.to_string())
 			.on_click(move |_, _, _| {

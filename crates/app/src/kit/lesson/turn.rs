@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choices::choices;
@@ -38,6 +38,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) failure: Option<&'a SharedString>,
 	/// End-of-lesson vault notes shown at the last topic when notes arrive.
 	pub(crate) end_notes: Option<&'a EndNotesData>,
+	/// Active space color index for `.lh-sheet` bottom lips and focused well accent.
+	pub(crate) space_color: Option<usize>,
 	/// Space accent color for end-of-lesson note bands.
 	pub(crate) accent: Hsla,
 	pub(crate) view: BoxView,
@@ -56,8 +58,8 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 	let (shown, risen) = parts.changed.map_or((1., 1.), |changed| (changed.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), changed.at(moves.turn, Duration::ZERO, Travel::Place, window, cx)));
 	let tokens = &cx.look().tokens;
 	let label = match parts.waits {
-		Waits::Nothing(_) => Some(Words::new("Your turn", Role::Body, tokens.text.two).named("lesson", "your-turn").into_any_element()),
-		Waits::Asking(_) => None,
+		Waits::Nothing(_) if parts.docked == Some(true) => Some(Words::new("Your turn", Role::Ui, tokens.text.two).named("lesson", "your-turn").into_any_element()),
+		_ => None,
 	};
 	let folded = parts.docked == Some(true);
 	let fold = parts.docked.map(|folded| {
@@ -65,8 +67,8 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 		let icon = if folded { IconName::ChevronUp } else { IconName::ChevronDown };
 		keys::icon("lesson", "fold", icon, if folded { "Show Your turn" } else { "Fold Your turn" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
 	});
-	// While a question waits, the fold key sits beside its first line; otherwise it heads the card.
-	let (fold_head, fold_beside) = if label.is_some() || folded { (fold, None) } else { (None, fold) };
+	// While a question waits, the fold key sits beside its first line; otherwise it heads the panel.
+	let (fold_head, fold_beside) = if label.is_some() || folded || matches!(parts.waits, Waits::Nothing(_)) { (fold, None) } else { (None, fold) };
 	let head = (label.is_some() || fold_head.is_some()).then(|| h_flex().w_full().min_h(tokens.size.bar_key).gap(px(8.)).children(label).child(div().flex_1()).children(fold_head));
 	if folded {
 		return v_flex().w_full().children(head).into_any_element();
@@ -90,26 +92,65 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Any
 fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let retry = keys::plain("lesson", "retry", "Try again", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
+	let retry = keys::main("lesson", "retry", "Try again", cx).h(tokens.size.small_key).on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
 	h_flex()
 		.id(reg("lesson:error"))
 		.w_full()
+		.px(px(14.))
+		.py(px(10.))
 		.gap(px(12.))
 		.items_center()
-		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Body, tokens.status.wrong).named("lesson", "error").wraps()))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.well)
+		.border_1()
+		.border_color(tokens.surface.border)
+		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Ui, tokens.status.wrong).named("lesson", "error").wraps()))
 		.child(retry)
 		.test_support()
 		.into_any_element()
 }
 
-/// A waiting question: its words, with the fold key beside them when docked, its choices or its
-/// drawn answer, and the stuck keys.
+/// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
+/// DotGothic16 tag under it, its choices or drawn answer, and the `"Stuck?"` row.
 fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let question = in_role(Role::Question, tokens.text.one, cx).id(reg("lesson:question")).flex_1().min_w_0().child(math_line("lesson-question", asking.question.question.clone())).test_support();
-	let question = h_flex().w_full().items_start().gap(px(8.)).child(question).children(fold).into_any_element();
+	let short = asking.question.question.len() <= 140;
+	let own_wide = parts.docked.is_none() && window.viewport_size().width >= px(1280.);
+	let (q_size, q_line) = if short && own_wide {
+		(px(34.), px(44.))
+	} else if short {
+		(px(28.), px(36.))
+	} else {
+		(px(22.), px(31.))
+	};
+	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
+	let prompt = in_role(Role::Question, q_ink, cx)
+		.id(reg("lesson:question"))
+		.flex_1()
+		.min_w_0()
+		.font_family(tokens.fonts.display)
+		.text_size(q_size)
+		.line_height(q_line)
+		.font_weight(FontWeight::LIGHT)
+		.child(math_line("lesson-question", asking.question.question.clone()))
+		.test_support();
+	let kind_tag = asking.question.tag().map(|tag| {
+		div()
+			.px(px(8.))
+			.py(px(2.))
+			.rounded(tokens.radius.block)
+			.bg(tokens.surface.highlight)
+			.child(Words::new(tag, Role::Count, tokens.text.one).named("lesson", "question-kind"))
+	});
+	let question = v_flex()
+		.w_full()
+		.items_start()
+		.gap(px(10.))
+		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).children(fold))
+		.children(kind_tag)
+		.into_any_element();
 	let control = if asking.question.is_choice() {
-		Some(choices(parts.page, asking, parts.busy, parts.width, window, cx))
+		Some(choices(parts.page, asking, parts.busy, parts.width, parts.space_color, window, cx))
 	} else {
 		asking.sent.as_ref().map(|(answer, _)| typed_answer(answer, asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict), asking.typed_right.as_ref(), cx))
 	};
@@ -140,33 +181,48 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 	v_flex()
 		.id(reg("lesson:typed-answer"))
 		.w_full()
-		.p(px(12.))
+		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page)
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.sheet)
+		.border_1()
+		.border_color(tokens.surface.border)
 		.child(h_flex().gap(px(12.)).child(given).children(word))
 		.children(right)
 		.test_support()
 		.into_any_element()
 }
 
-/// "I don't know" and the two keys that send a line, not pressable while `off`.
+/// `"Stuck?"` row over the writing well: "I don't know", "Give me a hint", and "Make it simpler".
 fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).h(tokens.size.bar_key);
+	let label = Words::new("Stuck?", Role::Ui, tokens.text.two).named("lesson", "stuck-label");
+	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).h(tokens.size.small_key);
 	let dont_know = key("dont-know", DONT_KNOW);
 	let hint = (HINT_LINE, key("hint", HINT_LINE));
 	let simpler = (SIMPLER_LINE, key("simpler", SIMPLER_LINE));
-	let row = h_flex().flex_wrap().gap(px(4.)).opacity(if off { 0.5 } else { 1. });
-	if off {
-		return row.child(dont_know).child(hint.1).child(simpler.1).into_any_element();
-	}
-	let said = |line: &'static str| {
-		let page = page.clone();
-		move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.say(line.into(), cx))
+	let keys_row = h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.));
+	let keys_row = if off {
+		keys_row.child(dont_know).child(hint.1).child(simpler.1)
+	} else {
+		let said = |line: &'static str| {
+			let page = page.clone();
+			move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.say(line.into(), cx))
+		};
+		let knows = page.clone();
+		keys_row
+			.child(dont_know.on_click(move |_, _, cx| knows.update(cx, LessonPage::dont_know)))
+			.child(hint.1.on_click(said(hint.0)))
+			.child(simpler.1.on_click(said(simpler.0)))
 	};
-	let knows = page.clone();
-	row.child(dont_know.on_click(move |_, _, cx| knows.update(cx, LessonPage::dont_know))).child(hint.1.on_click(said(hint.0))).child(simpler.1.on_click(said(simpler.0))).into_any_element()
+	h_flex()
+		.w_full()
+		.items_baseline()
+		.gap(px(10.))
+		.opacity(if off { 0.5 } else { 1. })
+		.child(label)
+		.child(keys_row)
+		.into_any_element()
 }
 
 /// The key that moves the lesson on, at the right, with the line of what comes next before it.
@@ -174,31 +230,36 @@ fn next_row(page: &Entity<LessonPage>, words: &str, line: Option<String>, cx: &A
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = keys::main("lesson", "next", words.to_owned(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
-	let line = line.map(|line| div().flex_1().min_w_0().child(Words::new(line, Role::Body, tokens.text.two).named("lesson", "next-line").wraps()));
-	h_flex().w_full().gap(px(12.)).justify_end().children(line).child(key).into_any_element()
+	let line = line.map(|line| div().flex_1().min_w_0().child(Words::new(line, Role::Section, tokens.text.one).named("lesson", "next-line").wraps()));
+	h_flex().w_full().items_center().gap(px(12.)).justify_end().children(line).child(key).into_any_element()
 }
 
-/// The "Try asking" lines, each a row that sends its line as if typed.
+/// `"Try asking"` row over the writing well: compact quiet keys that send their prompt on click.
 fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let icons = [IconName::Pencil, IconName::Play, IconName::Globe, IconName::CircleCheck];
-	let rows = TRY_ASKING.iter().zip(icons).enumerate().map(|(at, (line, icon))| {
+	let keys = TRY_ASKING.iter().zip(icons).enumerate().map(|(at, (line, icon))| {
 		let page = page.clone();
 		let thing = format!("try-{at}");
 		Key::new(ctl("lesson", &thing), KeyKind::Flat)
-			.w_full()
-			.h(tokens.size.starter_row)
-			.px(px(12.))
-			.gap(px(12.))
-			.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tokens.text.three))
-			.child(Words::new(*line, Role::Body, tokens.text.one).named("lesson", &thing).cut())
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.gap(px(6.))
+			.child(Icon::new(icon).size(px(14.)).flex_none().text_color(tokens.text.two))
+			.child(Words::new(*line, Role::Key, tokens.text.two).named("lesson", &thing))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.say(SharedString::from(*line), cx)))
 	});
-	v_flex().w_full().gap(px(2.)).child(div().pb(px(4.)).child(Words::new("Try asking", Role::Ui, tokens.text.three).named("lesson", "try-asking"))).children(rows).into_any_element()
+	h_flex()
+		.w_full()
+		.items_baseline()
+		.gap(px(10.))
+		.child(Words::new("Try asking", Role::Ui, tokens.text.two).named("lesson", "try-asking"))
+		.child(h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.)).children(keys))
+		.into_any_element()
 }
 
-/// The writing well: the box, and under it "Stop" while the teacher works and the box's keys.
-pub(crate) fn well(parts: &TurnParts, cx: &mut App) -> AnyElement {
+/// The pinned `.lh-well` writing row: framed answer box (`2px` edge) and action keys.
+pub(crate) fn well(parts: &TurnParts, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let stop = parts.busy.then(|| {
 		let page = parts.page.clone();
@@ -223,9 +284,11 @@ pub(crate) fn well(parts: &TurnParts, cx: &mut App) -> AnyElement {
 		.w_full()
 		.flex_none()
 		.p(px(12.))
-		.gap(px(8.))
+		.gap(px(10.))
 		.rounded(tokens.radius.field)
-		.bg(tokens.surface.page)
+		.bg(tokens.surface.well)
+		.border_2()
+		.border_color(tokens.surface.edge)
 		.child(div().id(ctl("lesson", "box")).w_full().child(parts.writing.clone()).test_support())
 		.child(row)
 		.test_support()

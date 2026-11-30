@@ -113,7 +113,9 @@ impl Render for CodeEditorBox {
 			.id(reg("lesson:code-editor"))
 			.w_full()
 			.rounded(tokens.radius.field)
-			.bg(tokens.surface.page)
+			.bg(tokens.surface.well)
+			.border_1()
+			.border_color(tokens.surface.edge)
 			.overflow_hidden()
 			.child(
 				h_flex()
@@ -121,8 +123,8 @@ impl Render for CodeEditorBox {
 					.px(px(12.))
 					.py(px(6.))
 					.border_b_1()
-					.border_color(tokens.surface.track)
-					.child(Words::new(lang_badge, Role::Ui, tokens.text.three).named("lesson", "code-language")),
+					.border_color(tokens.surface.border)
+					.child(Words::new(lang_badge, Role::Count, tokens.text.two).named("lesson", "code-language")),
 			)
 			.child(
 				div()
@@ -147,7 +149,6 @@ impl Render for CodeEditorBox {
 /// Draws the `write_code` question body inside Your turn.
 pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let tag_el = asking.question.tag().map(|tag| Words::new(tag, Role::Ui, tokens.text.three).named("lesson", "code-tag"));
 	let details = asking.question.details().map(|d| Words::new(d.clone(), Role::Body, tokens.text.two).named("lesson", "code-details").wraps());
 	let body: AnyElement = match &asking.sent {
 		None => page.read(cx).code_editor().clone().into_any_element(),
@@ -156,14 +157,16 @@ pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, cx: 
 			.id(reg("lesson:code-sent"))
 			.w_full()
 			.p(px(12.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.page)
+			.rounded(tokens.radius.field)
+			.bg(tokens.surface.sheet)
+			.border_1()
+			.border_color(tokens.surface.border)
 			.child(div().w_full().font_family(tokens.fonts.mono).text_size(px(13.)).text_color(tokens.text.one).child(code.clone()))
 			.test_support()
 			.into_any_element(),
 		Some(_) => div().into_any_element(),
 	};
-	v_flex().id(reg("lesson:code-question")).w_full().gap(px(10.)).children(tag_el).children(details).child(body).test_support().into_any_element()
+	v_flex().id(reg("lesson:code-question")).w_full().gap(px(10.)).children(details).child(body).test_support().into_any_element()
 }
 
 /// Pure helper: omits untouched starter code or blank code from saved drafts.
