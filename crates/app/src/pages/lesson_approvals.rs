@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, FocusHandle, SharedString, Subscription, Window};
+use gs_services::turns::turn_runs::answer_approval;
 
 use super::lesson::LessonPage;
+use crate::bridge;
 use crate::records::lesson_approvals::{ApprovalKind, PlanApprovalItem};
 
 /// Active inline steering box ("Instead…" / "Do it differently") for one waiting approval card.
@@ -142,5 +144,49 @@ impl LessonPage {
 			self.approvals.steer = None;
 		}
 		self.send_approval(approval_id, allow, None, None, cx);
+	}
+
+	pub(super) fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else {
+			if let Some(work) = &mut self.work {
+				work.approvals.retain(|item| item.id != approval_id);
+			}
+			let step = if allow && selected_ids.is_some() {
+				SharedString::from("Approved the plan")
+			} else if allow {
+				SharedString::from("Allowed the request")
+			} else if message.is_some() {
+				SharedString::from("Sent an alternative")
+			} else {
+				SharedString::from("Didn't run the request")
+			};
+			self.steps.push(step);
+			self.tell_frame_work(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		if let Some(work) = &mut self.work {
+			work.approvals.retain(|item| item.id != approval_id);
+		}
+		cx.notify();
+		let (chat, id) = (chat_id.to_string(), approval_id.to_string());
+		let _task = bridge::read(
+			cx,
+			"lesson-approval",
+			move || answer_approval(&app, &chat, &id, allow, message, selected_ids),
+			move |page, result, cx| match result {
+				Ok(true) => {}
+				Ok(false) => {
+					eprintln!("[lesson] answer_approval returned false for {approval_id}; reloading work");
+					page.reload_work(chat_id, cx);
+				}
+				Err(why) => {
+					eprintln!("[lesson] answer_approval failed: {why}");
+					page.reload_work(chat_id, cx);
+				}
+			},
+		);
+		_task.detach();
 	}
 }

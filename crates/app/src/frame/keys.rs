@@ -32,8 +32,10 @@ impl Frame {
 			}))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
-			.on_action(cx.listener(|frame, _: &Find, _, cx| {
-				if frame.in_lesson() || matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
+			.on_action(cx.listener(|frame, _: &Find, window, cx| {
+				if frame.in_lesson() {
+					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
+				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
 					frame.say("find", cx);
 				}
 			}))

@@ -1,6 +1,6 @@
 //! Home's keys, pressed as a learner would: "Study" with and without a topic, a week block's "Mark
 //! done" and "Undo" with the tick held in memory, a block's card and its keys, and the
-//! stay-and-watch key that opens Activity while the scripted teacher works.
+//! stay-and-watch key that opens Activity while the teacher works.
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 //! `godspeed-app --measure`: the app opened hidden as for the self-test, on its data folder,
 //! walking by itself through what a learner does, for whoever reads its memory
-//! from outside at each line it prints. It says when its first frame was drawn, waits 20 s, plays
-//! the recorded lesson ten times with one answer sent from "Your turn", opens the first space's
+//! from outside at each line it prints. It says when its first frame was drawn, waits 20 s, opens
+//! a lesson ten times with one answer sent from "Your turn", opens the first space's
 //! Progress for 5 s, goes Home, says it is idle, says 10 s later how quiet it stayed, and stays
 //! open until it is killed. Each line goes to stdout at once with the milliseconds since the
 //! program started. The walk saves nothing in the data folder: only the services' start writes

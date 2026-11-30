@@ -424,7 +424,7 @@ impl Render for Frame {
 			focus_field(&self.home, self.window, cx);
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
-		let lesson_modal = lesson_dialog(&frame, &self.lesson, &spaces, &teacher, window, cx);
+		let lesson_modal = lesson_dialog(&self.lesson, &spaces, &teacher, window, cx);
 		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
 		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
 		let doing = self.lesson.read(cx).doing();

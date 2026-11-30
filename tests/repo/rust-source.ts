@@ -457,11 +457,16 @@ export function discardedResults(code: string): { line: number; text: string }[]
 		.sort((a, b) => a.line - b.line);
 }
 
-/** A Rust file's size as the size check counts it: the characters of the code the app builds that are not blank, strings included. `code` is `text` as `readAppCode` reads it. */
-export function rustSize(text: string, code: string): number {
+/** Production Rust code with comments and `#[cfg(test)]` items blanked, but string literals kept intact. */
+export function appCodeWithStrings(text: string, code = readAppCode(text).code): string {
 	const kept = code.split("");
 	for (const [from, to] of stringSpans(code)) for (let i = from; i < to; i++) kept[i] = text[i]!;
-	return kept.join("").replace(/\s/g, "").length;
+	return kept.join("");
+}
+
+/** A Rust file's size as the size check counts it: the characters of the code the app builds that are not blank, strings included. `code` is `text` as `readAppCode` reads it. */
+export function rustSize(text: string, code: string): number {
+	return appCodeWithStrings(text, code).replace(/\s/g, "").length;
 }
 
 /**

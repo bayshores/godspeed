@@ -141,18 +141,22 @@ impl LessonPage {
 				if matches!(&page.waits, Waits::Asking(asking) if !asking.question.is_review()) {
 					return;
 				}
-				if let Ok(Ok(ReviewReply::Next(Some(raw)))) = result
-					&& let Some(question) = review_pending_question(&raw)
-				{
-					let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
-					if !already {
-						let mut asking = Asking::new(question);
-						asking.opened = Some(Moment::now(cx));
-						page.waits = Waits::Asking(Box::new(asking));
-						page.waits_changed = Some(Moment::now(cx));
-						page.sync_writing_box(cx);
-						cx.notify();
+				match result {
+					Ok(Ok(ReviewReply::Next(Some(raw)))) => {
+						if let Some(question) = review_pending_question(&raw) {
+							let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
+							if !already {
+								let mut asking = Asking::new(question);
+								asking.opened = Some(Moment::now(cx));
+								page.waits = Waits::Asking(Box::new(asking));
+								page.waits_changed = Some(Moment::now(cx));
+								page.sync_writing_box(cx);
+								cx.notify();
+							}
+						}
 					}
+					Ok(Ok(_)) => {}
+					Ok(Err(why)) | Err(why) => eprintln!("[lesson] could not load review question for {chat_id}: {why}"),
 				}
 			},
 		);

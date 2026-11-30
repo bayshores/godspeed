@@ -1,0 +1,265 @@
+//! Lesson More menu dialogs (Skip question, Discard problem, Move space, Delete lesson) and
+//! Markdown export for `LessonPage`.
+
+use std::rc::Rc;
+
+use gpui_kit::{App, ClipboardItem, Context, SharedString, Task, Window};
+use gs_base::fsx::write_atomic;
+use gs_core::session::download_slug::slugify;
+use gs_core::session::session_markdown::session_markdown;
+use gs_services::spaces::move_chat_to_space;
+
+use super::lesson::LessonPage;
+use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
+use super::{Place, SpacePage};
+use crate::bridge;
+use crate::kit::dialog::Open;
+use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::notice::NoticeSpec;
+use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
+
+impl LessonPage {
+	/// Opens one of the Lesson More confirmation or Move dialogs.
+	pub(crate) fn open_dialog(&mut self, kind: LessonDialogKind, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		self.panels.dialog = Some(LessonDialogModal { open: Open::new(back_to, window, cx), kind, busy: false, error: None, _task: Task::ready(()) });
+		cx.notify();
+	}
+
+	pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.panels.dialog
+			&& !modal.busy
+		{
+			modal.open.close(window, cx);
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn set_move_target(&mut self, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.panels.dialog
+			&& let LessonDialogKind::MoveSpace { picked } = &mut modal.kind
+		{
+			*picked = space_id;
+			cx.notify();
+		}
+	}
+
+	/// Confirms the active Lesson dialog with a single-send busy guard.
+	pub(crate) fn confirm_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		if modal.busy || modal.open.closing() {
+			return;
+		}
+		match &modal.kind {
+			LessonDialogKind::SkipQuestion => {
+				modal.open.close(window, cx);
+				self.send_skip_question(cx);
+			}
+			LessonDialogKind::DiscardProblem => {
+				modal.open.close(window, cx);
+				if self.busy() {
+					self.send_stop(cx);
+				}
+				self.discard_open_problem(cx);
+			}
+			LessonDialogKind::MoveSpace { picked } => {
+				let target = picked.clone();
+				self.run_move_space(target, window, cx);
+			}
+			LessonDialogKind::DeleteLesson => self.run_delete_lesson(window, cx),
+		}
+	}
+
+	fn discard_open_problem(&mut self, cx: &mut Context<Self>) {
+		let Some(problem) = self.homework.open_problem.clone() else { return };
+		let Some(app) = self.app.clone() else {
+			self.homework.open_problem = None;
+			self.homework.problem_picked.clear();
+			self.sync_writing_box(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let (id, call_id) = (chat_id.to_string(), problem.tool_call_id.to_string());
+		bridge::read(
+			cx,
+			"lesson-discard-problem",
+			move || dismiss_problem_now(&app, &id, &call_id),
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(()) => {
+					page.homework.open_problem = None;
+					page.homework.problem_picked.clear();
+					page.sync_writing_box(cx);
+					cx.notify();
+				}
+				Err(why) => {
+					eprintln!("[lesson] discard problem failed: {why}");
+					page.push_notice(why, true, cx);
+				}
+			},
+		)
+		.detach();
+	}
+
+	fn run_move_space(&mut self, target: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		if target == self.space {
+			modal.open.close(window, cx);
+			cx.notify();
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			self.space = target;
+			modal.open.close(window, cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		modal.busy = true;
+		modal.error = None;
+		let (id, dst, window_handle) = (chat_id.to_string(), target.as_ref().map(ToString::to_string), window.window_handle());
+		let task = bridge::run(
+			cx,
+			"lesson-move-space",
+			async move { move_chat_to_space(&app, &id, dst.as_deref()).await.map_err(|f| f.error) },
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(moved_space) => {
+					page.space = moved_space.map(SharedString::from);
+					page.panels.picked_sheet_id = None;
+					page.panels.sheet_view = None;
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
+					}
+					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
+					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id, cx);
+					cx.notify();
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.panels.dialog {
+			modal._task = task;
+		}
+		cx.notify();
+	}
+
+	fn run_delete_lesson(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		let return_place = self.space.clone().map_or(Place::Home, |id| Place::Space { id, page: SpacePage::Progress });
+		let Some(app) = self.app.clone() else {
+			modal.open.close(window, cx);
+			if let Some(frame) = self.frame.upgrade() {
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+			}
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		modal.busy = true;
+		modal.error = None;
+		let (id, window_handle) = (chat_id.to_string(), window.window_handle());
+		let task = bridge::run(
+			cx,
+			"lesson-delete",
+			async move { delete_lesson_now(&app, &id).await },
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(()) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
+					}
+					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
+					if let Some(frame) = page.frame.upgrade() {
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+					}
+					cx.notify();
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.panels.dialog {
+			modal._task = task;
+		}
+		cx.notify();
+	}
+
+	/// Exports the lesson to Markdown: reads the chat off the UI thread, copies to clipboard, and
+	/// opens a folder picker via `kit::files_in::pick_paths` when running live so the learner can
+	/// save `<slug>.md` off the UI thread.
+	pub(crate) fn export_markdown(&mut self, cx: &mut Context<Self>) {
+		let title = self.title.to_string();
+		let filename = format!("{}.md", slugify(&title));
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else {
+			let markdown = format!("# {title}\n");
+			cx.write_to_clipboard(ClipboardItem::new_string(markdown));
+			self.push_notice("Copied lesson Markdown.".to_owned(), false, cx);
+			return;
+		};
+		let id = chat_id.to_string();
+		self.panels._export = bridge::read(
+			cx,
+			"lesson-export-read",
+			move || app.stores.chats.get_chat(&id).map(|rec| session_markdown(rec["messages"].items(), Some(&title))).unwrap_or_else(|| format!("# {title}\n")),
+			move |page, result, cx| {
+				let markdown = match result {
+					Ok(md) => md,
+					Err(why) => {
+						eprintln!("[lesson-panels] could not export {chat_id}: {why}");
+						page.push_notice("Couldn't export this lesson.".to_owned(), true, cx);
+						return;
+					}
+				};
+				cx.write_to_clipboard(ClipboardItem::new_string(markdown.clone()));
+				let entity = cx.entity();
+				let on_pick = Rc::new(move |paths: Vec<std::path::PathBuf>, cx: &mut App| {
+					let Some(dir) = paths.into_iter().next() else { return };
+					let (file, md) = (filename.clone(), markdown.clone());
+					entity.update(cx, |page, cx| {
+						let target = dir.join(&file);
+						page.panels._export = bridge::read(
+							cx,
+							"lesson-export-save",
+							move || write_atomic(&target, md.as_bytes(), None),
+							move |page, saved, cx| match saved {
+								Ok(Ok(())) => page.push_notice(format!("Saved {file}."), false, cx),
+								Ok(Err(err)) => {
+									eprintln!("[lesson-panels] could not save {file}: {err}");
+									page.push_notice(format!("Couldn't save {file}: {err}"), true, cx);
+								}
+								Err(err) => {
+									eprintln!("[lesson-panels] could not save {file}: {err}");
+									page.push_notice(format!("Couldn't save {file}."), true, cx);
+								}
+							},
+						);
+					});
+				});
+				page.panels._export = pick_paths(PickOptions { files: false, directories: true, multiple: false, prompt: Some("Save lesson Markdown".into()) }, on_pick, cx);
+			},
+		);
+	}
+
+	fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| {
+					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: words.into(), error, undo: None }, cx);
+				});
+			});
+		}
+	}
+}

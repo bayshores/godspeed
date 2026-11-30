@@ -1,23 +1,21 @@
 //! Service reads and typed projections for Lesson stats, Document panel files, Cheat sheet views,
-//! and problem dismissal (`dismiss_appends` / `park_dismissal`).
+//! and problem dismissal (`dismiss_problem`).
 
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_base::events::EventKind;
-use gs_base::locks::LockKey;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_core::messages::input_events::{ChatInput, DismissInput, dismiss_appends};
+use gs_core::messages::input_events::{ChatInput, DismissInput};
+use gs_core::session::compaction::measured_context_tokens;
 use gs_core::session::prices::session_cost;
 use gs_json::{Json, json};
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::cheat_sheets::space_sheets_view;
 use gs_services::spaces::citations::cited_page;
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
-use gs_services::turns::compaction::summarize_at_tokens;
-use gs_services::turns::dismissal_park::park_dismissal;
+use gs_services::turns::compaction::agent_summarize_at_tokens;
+use gs_services::turns::lesson_events::{DismissOutcome, dismiss_problem};
 use gs_services::turns::lesson_problems::documents_view;
-use gs_services::turns::turn_liveness::is_turn_running;
 
 use crate::derive::lesson_dock::LessonDocument;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
@@ -88,20 +86,11 @@ pub(crate) async fn delete_lesson_now(app: &Arc<gs_services::App>, chat_id: &str
 /// Discards the open problem `call_id` in `chat_id`, parking it when a turn is currently running.
 pub(crate) fn dismiss_problem_now(app: &Arc<gs_services::App>, chat_id: &str, call_id: &str) -> Result<(), String> {
 	let input = DismissInput { problem_call_id: call_id.to_owned() };
-	{
-		let _guard = app.locks.lock(LockKey::Chat(chat_id));
-		let chat = app.stores.chats.get_chat(chat_id).ok_or_else(|| "Unknown chat".to_owned())?;
-		if is_turn_running(app, chat_id) {
-			park_dismissal(app, chat_id, input);
-			return Ok(());
-		}
-		let appends = dismiss_appends(&chat, &input).map_err(|err| err.0)?;
-		let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
-		messages.extend(appends);
-		app.stores.chats.save_messages(chat_id, &messages)?;
+	match dismiss_problem(app, chat_id, input)? {
+		DismissOutcome::Done | DismissOutcome::Parked => Ok(()),
+		DismissOutcome::UnknownLesson => Err("Unknown chat".to_owned()),
+		DismissOutcome::Refused(why) => Err(why),
 	}
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
-	Ok(())
 }
 
 /// Builds the `ChatInput` that skips/dismisses a waiting question without recording a graded miss:
@@ -112,9 +101,7 @@ pub(crate) fn build_skip_input(question: &PendingQuestion) -> ChatInput {
 		return ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: None };
 	}
 	let kind = match &question.kind {
-		QuestionKind::Choice { .. } => "quiz",
 		QuestionKind::MultiChoice(spec) => if spec.allow_other { "ask" } else { "quiz" },
-		QuestionKind::Typed { kind_name, .. } => kind_name,
 		QuestionKind::Written(spec) => spec.kind_name,
 		QuestionKind::Code(_) => "code",
 	};
@@ -149,10 +136,22 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 	let chat = app.stores.chats.get_chat(chat_id)?;
 	let cost = session_cost(&chat);
 	let providers = cost["subscriptionProviders"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-	let replies = chat["usage"]["turns"].items().len();
-	let context_tokens = chat["usage"]["contextTokens"].as_f64();
-	let summarize_at = app.stores.settings.effective_settings().ok().map(|eff| summarize_at_tokens(&eff, &Json::Null));
-	let cov = session_coverage(app, &chat).ok();
+	let replies = chat["turns"].items().len();
+	let context_tokens = measured_context_tokens(chat["messages"].items());
+	let summarize_at = match app.stores.settings.effective_settings() {
+		Ok(eff) => Some(agent_summarize_at_tokens(&eff)),
+		Err(err) => {
+			eprintln!("[lesson-panels] could not read settings for {chat_id}: {err}");
+			None
+		}
+	};
+	let cov = match session_coverage(app, &chat) {
+		Ok(cov) => Some(cov),
+		Err(err) => {
+			eprintln!("[lesson-panels] could not read coverage for {chat_id}: {err}");
+			None
+		}
+	};
 	let stats = LessonStatsData {
 		replies,
 		context_tokens,
@@ -179,7 +178,13 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 	let sheet_deadlines = chat["spaceId"]
 		.as_str()
 		.filter(|s| !s.is_empty())
-		.and_then(|space_id| space_sheets_view(app, space_id).ok())
+		.and_then(|space_id| match space_sheets_view(app, space_id) {
+			Ok(view) => Some(view),
+			Err(err) => {
+				eprintln!("[lesson-panels] could not load cheat sheets for space {space_id}: {err:?}");
+				None
+			}
+		})
 		.map(|view| parse_sheet_deadlines(&view))
 		.unwrap_or_default();
 	let default_deadline_id = chat["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
@@ -216,7 +221,6 @@ mod tests {
 	use gs_core::study::cheat_sheet::sheet_cards;
 
 	use super::*;
-	use crate::records::lesson::ChoiceOption;
 
 	#[test]
 	fn parse_sheet_deadlines_reads_real_sheet_cards_payload() {
@@ -259,12 +263,12 @@ mod tests {
 
 	#[test]
 	fn build_skip_input_dismisses_pending_questions_and_openers() {
-		let choice = PendingQuestion {
-			tool_call_id: SharedString::from("q1"),
-			opener_call_id: None,
-			question: SharedString::from("What is $P(D \\mid +)$?"),
-			kind: QuestionKind::Choice { choices: vec![ChoiceOption { label: "50%".into(), value: "50%".into() }], right: vec![0] },
-		};
+		let choice = super::super::lesson_questions::build_pending_question(
+			"q1",
+			None,
+			"quiz",
+			&json!({ "question": "What is $P(D \\mid +)$?", "options": [{ "label": "50%" }], "correctAnswer": "50%" }),
+		);
 		match build_skip_input(&choice) {
 			ChatInput::Answer { tool_call_id, answer, attachments } => {
 				assert_eq!(tool_call_id, "q1");
@@ -276,12 +280,12 @@ mod tests {
 			}
 			other => panic!("expected Answer, got {other:?}"),
 		}
-		let opener = PendingQuestion {
-			tool_call_id: SharedString::from("op1"),
-			opener_call_id: Some(SharedString::from("t1")),
-			question: SharedString::from("Ready for base rates?"),
-			kind: QuestionKind::Typed { correct_answer: None, kind_name: "explain" },
-		};
+		let opener = super::super::lesson_questions::build_pending_question(
+			"op1",
+			Some("t1"),
+			"explain",
+			&json!({ "question": "Ready for base rates?" }),
+		);
 		assert_eq!(build_skip_input(&opener), ChatInput::OpenerAnswer { topic_done_call_id: "t1".to_owned(), answer: None });
 	}
 }

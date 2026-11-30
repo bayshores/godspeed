@@ -89,7 +89,7 @@ fn the_sparse_pages_keys_go_where_they_say() {
 	lands(views::no_deadlines, ON_A_PATH, &[("now-main", lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
 }
 
-/// The keys that ask the teacher open Activity, where the scripted teacher's rows land.
+/// The keys that ask the teacher open Activity, where the teacher's work rows land.
 #[test]
 fn asking_the_teacher_opens_activity() {
 	let asks: [(Data, &str, &str); 5] = [(progress_full, FULL, "path-change"), (no_facts_studied, SPARSE, "now-ask-path"), (no_topics, SPARSE, "now-ask-path"), (new_space, SPARSE, "start-path"), (views::no_deadlines, ON_A_PATH, "now-change-path")];

@@ -182,7 +182,7 @@ pub(crate) fn read_ask_work(app: &App, chat_id: &str) -> AskDesk {
 /// Parses `GET /api/chats/{id}/work` JSON into `AskDesk`.
 pub(crate) fn parse_ask_work(raw: &Json) -> AskDesk {
 	let live = raw["live"].truthy();
-	let cause = raw["cause"].as_str().and_then(parse_cause);
+	let cause = raw["cause"].as_str().and_then(TurnCause::parse);
 	let steps: Vec<SharedString> = raw["steps"]
 		.items()
 		.iter()
@@ -190,20 +190,6 @@ pub(crate) fn parse_ask_work(raw: &Json) -> AskDesk {
 		.collect();
 	let approvals: Vec<AskApproval> = raw["approvals"].items().iter().filter_map(parse_approval).collect();
 	AskDesk { live, cause, steps, approvals }
-}
-
-fn parse_cause(raw: &str) -> Option<TurnCause> {
-	match raw {
-		"first" => Some(TurnCause::First),
-		"answer" => Some(TurnCause::Answer),
-		"hint" => Some(TurnCause::Hint),
-		"simpler" => Some(TurnCause::Simpler),
-		"next" => Some(TurnCause::Next),
-		"retry" => Some(TurnCause::Retry),
-		"talk" => Some(TurnCause::Talk),
-		"message" => Some(TurnCause::Message),
-		_ => None,
-	}
 }
 
 fn parse_approval(raw: &Json) -> Option<AskApproval> {

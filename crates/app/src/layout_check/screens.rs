@@ -51,7 +51,7 @@ pub(super) struct Screen {
 	pub(super) prepare: Prepare,
 	/// True when the screen holds a live loop at rest (pulsing placeholders or a working teacher).
 	pub(super) animating: bool,
-	/// True for the recorded lesson, where Activity opens after preparation when it takes the page.
+	/// True for a lesson screen, where Activity opens after preparation when it takes the page.
 	pub(super) lesson: bool,
 }
 
@@ -260,8 +260,8 @@ fn now_screen_name(now: &Now) -> &'static str {
 fn lesson_state_screen(waits: &Waits) -> &'static str {
 	match waits {
 		Waits::Asking(asking) => match asking.question.kind {
-			QuestionKind::Choice { .. } | QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
-			QuestionKind::Typed { .. } | QuestionKind::Written(_) => "c-lesson-typed-band",
+			QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => "c-lesson-arrival",
+			QuestionKind::Written(_) => "c-lesson-typed-band",
 		},
 		Waits::Nothing(next) => match next {
 			Some(NextKey::Continue { .. }) => "c-lesson-continue",

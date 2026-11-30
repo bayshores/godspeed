@@ -59,7 +59,7 @@ pub(crate) struct CodeSpec {
 impl PendingQuestion {
 	/// True when the answer control sits above the writing box (choices, code editor, or review).
 	pub(crate) fn is_choice(&self) -> bool {
-		matches!(self.kind, QuestionKind::Choice { .. } | QuestionKind::MultiChoice(_) | QuestionKind::Code(_))
+		matches!(self.kind, QuestionKind::MultiChoice(_) | QuestionKind::Code(_))
 	}
 
 	pub(crate) fn is_code(&self) -> bool {
@@ -83,9 +83,8 @@ impl PendingQuestion {
 
 	pub(crate) fn show_confidence(&self) -> bool {
 		match &self.kind {
-			QuestionKind::Choice { .. } => true,
 			QuestionKind::MultiChoice(spec) => spec.show_confidence,
-			_ => false,
+			QuestionKind::Written(_) | QuestionKind::Code(_) => false,
 		}
 	}
 
@@ -117,9 +116,8 @@ impl PendingQuestion {
 	pub(crate) fn takes_files(&self) -> bool {
 		match &self.kind {
 			QuestionKind::Written(spec) => spec.takes_files,
-			QuestionKind::Typed { .. } => self.opener_call_id.is_none(),
 			QuestionKind::MultiChoice(spec) => spec.allow_other && spec.review_of.is_none(),
-			QuestionKind::Choice { .. } | QuestionKind::Code(_) => false,
+			QuestionKind::Code(_) => false,
 		}
 	}
 
@@ -128,7 +126,6 @@ impl PendingQuestion {
 			QuestionKind::MultiChoice(spec) => spec.details.as_ref(),
 			QuestionKind::Written(spec) => spec.details.as_ref(),
 			QuestionKind::Code(spec) => spec.details.as_ref(),
-			QuestionKind::Choice { .. } | QuestionKind::Typed { .. } => None,
 		}
 	}
 
@@ -137,15 +134,13 @@ impl PendingQuestion {
 			QuestionKind::MultiChoice(spec) => Some(spec.tag),
 			QuestionKind::Written(spec) => Some(spec.tag),
 			QuestionKind::Code(spec) => Some(spec.tag),
-			QuestionKind::Choice { .. } | QuestionKind::Typed { .. } => None,
 		}
 	}
 
 	pub(crate) fn choices(&self) -> &[ChoiceOption] {
 		match &self.kind {
-			QuestionKind::Choice { choices, .. } => choices,
 			QuestionKind::MultiChoice(spec) => &spec.choices,
-			QuestionKind::Typed { .. } | QuestionKind::Written(_) | QuestionKind::Code(_) => &[],
+			QuestionKind::Written(_) | QuestionKind::Code(_) => &[],
 		}
 	}
 
@@ -158,17 +153,15 @@ impl PendingQuestion {
 
 	pub(crate) fn right_indices(&self) -> &[usize] {
 		match &self.kind {
-			QuestionKind::Choice { right, .. } => right,
 			QuestionKind::MultiChoice(spec) => &spec.right,
-			QuestionKind::Typed { .. } | QuestionKind::Written(_) | QuestionKind::Code(_) => &[],
+			QuestionKind::Written(_) | QuestionKind::Code(_) => &[],
 		}
 	}
 
 	pub(crate) fn typed_right(&self) -> Option<&SharedString> {
 		match &self.kind {
-			QuestionKind::Typed { correct_answer, .. } => correct_answer.as_ref(),
 			QuestionKind::Written(spec) => spec.correct_answer.as_ref(),
-			QuestionKind::Choice { .. } | QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => None,
+			QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => None,
 		}
 	}
 }
@@ -434,8 +427,7 @@ pub(crate) fn build_code_answer(question: &PendingQuestion, code: &str, dont_kno
 pub(crate) fn build_written_answer(question: &PendingQuestion, text: &str, dont_know: bool) -> Json {
 	let (kind_name, tool, committed) = match &question.kind {
 		QuestionKind::Written(spec) => (spec.kind_name, spec.tool, spec.correct_answer.as_deref()),
-		QuestionKind::Typed { kind_name, correct_answer } => (*kind_name, *kind_name, correct_answer.as_deref()),
-		_ => ("ask", "ask_user_question", None),
+		QuestionKind::MultiChoice(_) | QuestionKind::Code(_) => ("ask", "ask_user_question", None),
 	};
 	let mut out = json!({
 		"kind": kind_name,
