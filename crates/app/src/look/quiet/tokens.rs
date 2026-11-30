@@ -6,8 +6,8 @@ use std::time::Duration;
 use gpui_kit::{FontWeight, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
-use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Roll, SpringSpec, SwapMoves};
-use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Radii, Ring, Shadows, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
+use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, SpringSpec, SwapMoves};
+use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
 
 pub(crate) fn tokens() -> Tokens {
 	let bar_fill = hex(0x000000);
@@ -81,14 +81,13 @@ pub(crate) fn tokens() -> Tokens {
 		type_: type_scale(),
 		space: spacing(),
 		size: sizes(),
-		radius: Radii { panel: px(0.), key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },
+		radius: Radii { key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x171716), hover: hex(0x171716), pressed: hex(0x262624) },
 			plain: KeyTones { rest: hex(0x1e1e1d), hover: hex(0x2c2c2a), pressed: hex(0x363633) },
 			on_raised: KeyTones { rest: hex(0x252524), hover: hex(0x31312f), pressed: hex(0x3b3b39) },
 			main: KeyTones { rest: hex(0xc7c4bd), hover: hex(0xdad7d0), pressed: hex(0xb0ada6) },
 		},
-		shadow: Shadows { raised: Vec::new(), float: Vec::new() },
 		ring: Ring { color: hex(0x9e9b94), width: px(2.), outside: px(2.) },
 		dialog,
 		menu,
@@ -201,7 +200,6 @@ pub(crate) fn moves() -> Moves {
 		page: SwapMoves { leave: Move::ms(80, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(160, out) },
-		roll: Roll { step: Move::ms(220, out), travel: px(8.) },
 		fill: Move::ms(160, across),
 		activity: ActivityMoves {
 			width: Move::ms(220, across),

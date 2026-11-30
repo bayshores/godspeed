@@ -14,8 +14,6 @@ pub(crate) struct Moves {
 	/// The next thing, as Home's starter rows, when it becomes another one.
 	pub(crate) next: SwapMoves,
 	pub(crate) placeholder: Pulse,
-	/// A countdown's changed digits.
-	pub(crate) roll: Roll,
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
 	pub(crate) activity: ActivityMoves,
@@ -149,13 +147,6 @@ pub(crate) struct Pulse {
 	pub(crate) low: f32,
 	pub(crate) high: f32,
 	pub(crate) reveal: Move,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Roll {
-	pub(crate) step: Move,
-	/// How far a digit travels up and out.
-	pub(crate) travel: Pixels,
 }
 
 #[derive(Clone, Copy)]

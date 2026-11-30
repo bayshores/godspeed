@@ -18,7 +18,6 @@ use super::rules::{self, Found};
 use super::{frames_asked_at_rest, open, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::headless;
-use crate::kit::countdown::countdown;
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -87,10 +86,10 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
-	let Moves { hover, press, page, next, placeholder, roll, fill, activity, meter, done, glide, focus, nudge, arrive, turn, lesson, pop, dialog } = moves;
+	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, nudge, arrive, turn, lesson, pop, dialog } = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
-		placeholder.reveal.length, roll.step.length, fill.length, activity.width.length,
+		placeholder.reveal.length, fill.length, activity.width.length,
 		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
 	]
@@ -101,7 +100,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 18);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -238,17 +237,6 @@ fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "dialog leave at rest asked for frames");
 }
 
-struct RollProbe {
-	label: SharedString,
-}
-
-impl Render for RollProbe {
-	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let color = cx.look().tokens.text.one;
-		div().id(reg("roll-probe")).p(px(16.)).child(countdown("probe", "time", self.label.clone(), (Role::Body, color), window, cx)).test_support()
-	}
-}
-
 struct RevealProbe {
 	frame: gpui_kit::Entity<crate::frame::Frame>,
 	read: Read<SharedString>,
@@ -270,19 +258,9 @@ impl Render for RevealProbe {
 	}
 }
 
-/// Covers `roll` (countdown digit roll) and `placeholder` (pulse and reveal).
+/// Covers `placeholder` (pulse and reveal).
 #[test]
-fn roll_and_placeholder_reveal_break_no_rule_and_rest_quietly() {
-	let mut cx = headless::context();
-	let (window, probe) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| RollProbe { label: "in 12 min".into() }));
-	draw(&mut cx, window);
-	cx.update(|cx| {
-		probe.update(cx, |probe, cx| {
-			probe.label = "in 11 min".into();
-			cx.notify();
-		});
-	});
-	check_stages(&mut cx, window, 110, 350, "countdown roll", check_drawn);
+fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 	let (mut cx, _home_window, frame) = open(400., |_| views::with_data(clock::now_ms()), Place::Home);
 	let since = cx.background_executor.now() - Duration::from_secs(1);
 	let (window, probe) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| RevealProbe { frame: frame.clone(), read: Read::Waiting { since } }));

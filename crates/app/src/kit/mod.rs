@@ -14,7 +14,6 @@ pub(crate) mod ask;
 pub(crate) mod cheat_sheet;
 pub(crate) mod choice;
 pub(crate) mod confidence;
-pub(crate) mod countdown;
 pub(crate) mod date;
 pub(crate) mod deadline_keys;
 pub(crate) mod deadlines;

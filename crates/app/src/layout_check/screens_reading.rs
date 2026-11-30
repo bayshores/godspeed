@@ -62,13 +62,12 @@ impl ReadingHarness {
 impl Render for ReadingHarness {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
-		let (frame_bg, page_bg, raised, text_one, text_two, radius, card_radius) = (
+		let (frame_bg, page_bg, raised, text_one, text_two, card_radius) = (
 			tokens.surface.frame,
 			tokens.surface.page,
 			tokens.surface.raised,
 			tokens.text.one,
 			tokens.text.two,
-			tokens.radius.panel,
 			tokens.radius.raised,
 		);
 		let column = v_flex()
@@ -81,7 +80,6 @@ impl Render for ReadingHarness {
 			.p(px(24.))
 			.gap(px(16.))
 			.bg(page_bg)
-			.rounded(radius)
 			.child(Words::new("Reading and math", Role::Title, text_one).named(PAGE, "title"))
 			.child(div().id("reading-passage").w_full().min_w_0().test_support().child(self.text.clone()))
 			.child(

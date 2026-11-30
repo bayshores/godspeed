@@ -2,7 +2,7 @@
 //! fills one `Tokens` from `v0.6.83` ("Book + Color"), and `derive_theme` adapts it to Paper light
 //! or any custom background color.
 
-use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, SharedString, rgb};
+use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
@@ -22,7 +22,6 @@ pub(crate) struct Tokens {
 	pub(crate) size: Sizes,
 	pub(crate) radius: Radii,
 	pub(crate) keys: Keys,
-	pub(crate) shadow: Shadows,
 	/// The keyboard focus ring: 2 px in `--ring` outside a control.
 	pub(crate) ring: Ring,
 	pub(crate) dialog: DialogLook,
@@ -275,8 +274,7 @@ pub(crate) struct Sizes {
 }
 
 pub(crate) struct Radii {
-	/// Sharp 2 px geometry throughout v0.6.83 (0 px for full-bleed panels and squares).
-	pub(crate) panel: Pixels,
+	/// Sharp 2 px geometry throughout v0.6.83 (0 px for squares).
 	pub(crate) key: Pixels,
 	/// A space's color square (sharp 0 px).
 	pub(crate) square: Pixels,
@@ -311,12 +309,6 @@ pub(crate) struct Keys {
 	pub(crate) on_raised: KeyTones,
 	/// The view's one main key (`.lh-btn-main`, solid warm ink `#c7c4bd` / `#0c0c0c`).
 	pub(crate) main: KeyTones,
-}
-
-pub(crate) struct Shadows {
-	/// v0.6.83 uses crisp rims and lips, never blurred drop shadows.
-	pub(crate) raised: Vec<BoxShadow>,
-	pub(crate) float: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.

@@ -168,7 +168,7 @@ impl Render for FieldsHarness {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let entity = cx.entity();
 		let tokens = &cx.look().tokens;
-		let (frame_bg, page_bg, panel_radius, text_one, text_three) = (tokens.surface.frame, tokens.surface.page, tokens.radius.panel, tokens.text.one, tokens.text.three);
+		let (frame_bg, page_bg, text_one, text_three) = (tokens.surface.frame, tokens.surface.page, tokens.text.one, tokens.text.three);
 		let plain_input = field(PAGE, "name", &self.name_field, None, window, cx);
 		let errored_input = field(PAGE, "code", &self.error_field, self.field_error.clone(), window, cx);
 		let date_input = date_field(PAGE, "due-date", &self.date_picker, "Pick a date", None, window, cx);
@@ -177,7 +177,7 @@ impl Render for FieldsHarness {
 		let folds_and_drop = self.render_folds_and_drop(&entity, window, cx);
 		let form = v_flex()
 			.id(reg_fills("fields:form", "main form column fills the page beside the resizable pane"))
-			.flex_1().min_w_0().h_full().p(px(24.)).gap(px(16.)).bg(page_bg).rounded(panel_radius)
+			.flex_1().min_w_0().h_full().p(px(24.)).gap(px(16.)).bg(page_bg)
 			.child(Words::new("Fields and choices", Role::Title, text_one).named(PAGE, "title"))
 			.child(h_flex().w_full().gap(px(12.)).items_start().child(div().flex_1().min_w_0().child(plain_input)).child(div().flex_1().min_w_0().child(errored_input)))
 			.child(h_flex().w_full().gap(px(12.)).items_center().child(div().flex_1().min_w_0().child(date_input)).child(time_input))
@@ -186,7 +186,7 @@ impl Render for FieldsHarness {
 			.test_support();
 		let pane_body = v_flex()
 			.id(reg_fills("fields:pane", "docked side pane stretches to the window's height"))
-			.size_full().p(px(20.)).gap(px(8.)).bg(page_bg).rounded(panel_radius)
+			.size_full().p(px(20.)).gap(px(8.)).bg(page_bg)
 			.child(Words::new("Side pane", Role::Section, text_one).named(PAGE, "pane-title"))
 			.child(Words::new(format!("{} pt wide", self.pane_width.round() as i32), Role::Ui, text_three).named(PAGE, "pane-width"))
 			.test_support();
