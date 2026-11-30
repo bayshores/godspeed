@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
 
 use super::sparse;
@@ -12,7 +12,6 @@ use crate::frame::{Frame, go_to};
 use crate::kit::ctl;
 use crate::kit::error_line::error_line;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::marks::square;
 use crate::kit::mock::results::mock_results;
 use crate::kit::mock::run::{mock_paused, mock_run};
 use crate::kit::mock::waiting::mock_waiting;
@@ -20,73 +19,71 @@ use crate::kit::placeholder::block;
 use crate::kit::{reg, reg_fills};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{Room, Width};
+use crate::look::compose::Room;
 use crate::pages::mock::MockPage;
 use crate::records::Read;
-use crate::records::spaces::Space;
 
-/// Mock exam head: space square + deadline link, slash, "Mock N", and the live countdown clock
-/// when a timed mock is running or paused.
-pub(super) fn mock_head(
+/// Mock exam Top Bar crumb: optional `<deadline> › ` link plus `Mock N` on the active space block.
+pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
-	space: Option<&Space>,
 	page: &Entity<MockPage>,
-	width: Width,
-	window: &mut Window,
-	cx: &mut App,
+	(ink, block_bg): (Hsla, Hsla),
+	narrow: bool,
+	window: &Window,
+	cx: &App,
 ) -> AnyElement {
-	let (back_place, deadline_name, mock_n, clock_left, is_running) = {
+	let (back_place, deadline_name, mock_n) = {
 		let state = page.read(cx);
 		let ready = state.view.ready();
-		(
-			state.back_place(),
-			ready.and_then(|v| v.deadline_name.clone()),
-			ready.map(|v| v.mock.n),
-			state.clock_left,
-			ready.is_some_and(|v| v.mock.state == MockState::Running),
-		)
+		(state.back_place(), ready.and_then(|v| v.deadline_name.clone()), ready.map(|v| v.mock.n))
 	};
-	let tokens = &cx.look().tokens;
-	let narrow = width == Width::Narrow;
 	let crumb = deadline_name.map(|name| {
-		let sq = space.map(|s| square(s.color_index, cx));
-		let label = Words::new(name, Role::Body, tokens.text.two).named("head", "mock-deadline").cut();
-		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Flat)
+		let label = Words::new(name, Role::Ui, ink).named("head", "mock-deadline").cut();
+		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
+			.fill(block_bg)
 			.flex_shrink(1.)
 			.min_w_0()
-			.h(tokens.size.bar_key)
-			.px(px(6.))
-			.gap(px(8.))
-			.children(sq)
+			.max_w(px(if narrow { 110. } else { 180. }))
+			.h(px(44.))
+			.px(px(4.))
+			.corner(px(0.))
 			.child(label)
 			.on_click(go_to(frame, back_place, window));
 		h_flex()
 			.min_w_0()
-			.max_w(relative(if narrow { 0.42 } else { 0.48 }))
 			.flex_shrink(1.)
+			.items_center()
 			.gap(px(4.))
 			.child(link)
-			.child(Words::new("/", Role::Body, tokens.text.four).named("head", "mock-slash"))
+			.child(Words::new("›", Role::Ui, ink).named("head", "mock-slash"))
 	});
 	let title_text = match mock_n {
 		Some(n) => format!("Mock {n}"),
 		None => "Mock".to_owned(),
 	};
-	let title = Words::new(title_text, Role::Body, tokens.text.one).named("head", "where").medium().cut();
-	let clock_el = clock_left.map(|secs| {
-		let color = if is_running && secs < 300 { tokens.status.soon } else { tokens.text.two };
-		Words::new(format!("{} left", clock_text(secs)), Role::Code, color).named("head", "mock-clock")
-	});
-	h_flex()
-		.flex_1()
-		.min_w_0()
-		.items_center()
-		.gap(px(6.))
-		.children(crumb)
-		.child(div().min_w_0().child(title))
-		.child(div().flex_1())
-		.children(clock_el)
-		.into_any_element()
+	let title = Words::new(title_text, Role::Ui, ink).named("head", "where").medium().cut();
+	h_flex().min_w_0().items_center().gap(px(4.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
+}
+
+/// Mock exam countdown clock shown in the Top Bar's right-side actions slot while timed mock runs.
+pub(super) fn mock_bar_clock(page: &Entity<MockPage>, cx: &App) -> Option<AnyElement> {
+	let (clock_left, is_running) = {
+		let state = page.read(cx);
+		(state.clock_left, state.view.ready().is_some_and(|v| v.mock.state == MockState::Running))
+	};
+	let secs = clock_left?;
+	let bar = cx.look().tokens.bar;
+	let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
+	Some(
+		div()
+			.flex_none()
+			.h(px(44.))
+			.px(px(10.))
+			.flex()
+			.items_center()
+			.child(Words::new(format!("{} left", clock_text(secs)), Role::Count, color).named("head", "mock-clock"))
+			.into_any_element(),
+	)
 }
 
 /// Composes the Mock Exam page for `room`.

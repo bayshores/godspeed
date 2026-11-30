@@ -44,6 +44,8 @@ const APART_MEDIUM: f32 = 32.;
 const APART: f32 = 48.;
 /// Under the page's head, before Now.
 const TOP: f32 = 8.;
+/// Scroll room at the page's foot so bottom controls clear any floating corner card.
+const PAGE_END: f32 = 148.;
 /// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
 const START_NARROW_SIDES: f32 = 32.;
 
@@ -107,7 +109,7 @@ impl Layout {
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (side, section) = (tokens.space.page_side.at(room.width), tokens.space.section);
+	let (side, page_end) = (tokens.space.page_side.at(room.width), px(PAGE_END));
 	let inner = room.size.width - side * 2.;
 	let scroll = model.scroll.clone();
 	let layout = Layout::of(room.width, (inner, room.size.height), scroll.clone());
@@ -121,7 +123,7 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let page = part((PAGE, "page"), &model.shown, |cx| waiting(&layout, cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
 	let modal = progress_dialog(model, window, cx);
 	let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-	let scroll_el = v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(section).children(page)).test_support();
+	let scroll_el = v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(page_end).children(page)).test_support();
 	div().size_full().relative().child(scroll_el).children(modal).into_any_element()
 }
 
@@ -222,7 +224,7 @@ fn side_column(model: &ProgressModel, shown: &Shown, continue_main: bool, layout
 	let held = shown.detail.as_ref().map(|detail| detail.chat_id.clone());
 	let room = layout.height - px(TOP * 2.);
 	// The page's content, its bottom padding left out, as tall as the scroll says it is.
-	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - cx.look().tokens.space.section;
+	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - px(PAGE_END);
 	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, kept.held != held, bottom - kept.top - kept.height));
 	let scroll = layout.scroll.clone();
 	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.

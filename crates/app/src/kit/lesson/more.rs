@@ -53,10 +53,29 @@ impl RenderOnce for StatsAnchor {
 
 /// Renders the More button (anchored `kit::menu::menu`) and its companion Lesson stats pop-up card.
 pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (waiting_question, has_open_problem, stats) = {
+	let stats = lesson.read(cx).panels.stats.clone();
+	let items = lesson_more_items(lesson, cx);
+	let bar = cx.look().tokens.bar;
+	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
+	let mut trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
+		.h(px(44.))
+		.px(px(10.))
+		.corner(px(0.))
+		.selected(open)
+		.child(Words::new("More", Role::Ui, if open { bar.fill } else { bar.ink }).named("head", "more"));
+	if open {
+		trigger = trigger.fill(bar.ink);
+	}
+	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
+	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
+}
+
+fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
+	let (waiting_question, has_open_problem) = {
 		let state = lesson.read(cx);
 		let waiting_question = matches!(&state.waits, Waits::Asking(asking) if asking.sent.is_none());
-		(waiting_question, state.homework.open_problem.is_some(), state.panels.stats.clone())
+		(waiting_question, state.homework.open_problem.is_some())
 	};
 	let mut items = Vec::new();
 	if waiting_question {
@@ -144,11 +163,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 			move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DeleteLesson, window, cx))
 		}),
 	});
-
-	let trigger = keys::icon("head", "more", IconName::Ellipsis, "More", cx);
-	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
-	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
+	items
 }
 
 fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {

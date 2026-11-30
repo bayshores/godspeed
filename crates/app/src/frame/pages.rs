@@ -8,7 +8,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window, container_query, div};
 
 use super::Frame;
-use crate::derive::home::date_words;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
@@ -18,7 +17,7 @@ use crate::look::{ActiveLook as _, quiet};
 use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::graph::GraphModel;
-use crate::pages::home::{HomeModel, studied_of};
+use crate::pages::home::HomeModel;
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
 use crate::pages::study::StudyModel;
@@ -28,10 +27,7 @@ use crate::records::spaces::Space;
 impl Frame {
 	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {
 		match self.place.shown() {
-			Place::Home => {
-				let open: Vec<&Space> = spaces.iter().collect();
-				Head::Home { long: date_words(self.now, false).into(), short: date_words(self.now, true).into(), studied: studied_of(self.feed.read(cx).data(), &open, self.now) }
-			}
+			Place::Home => Head::Home,
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
@@ -67,7 +63,16 @@ impl Frame {
 			},
 			Place::CheatSheet(_) => {
 				let (deadline_id, deadline_name, can_export, printing) = self.cheat_sheet.read(cx).head_info();
-				Head::CheatSheet { deadline_id, deadline_name, can_export, printing, page: self.cheat_sheet.clone() }
+				let space = self.feed.read(cx).data().deadlines.ready().and_then(|lists| {
+					lists
+						.open
+						.iter()
+						.chain(&lists.done_today)
+						.find(|d| d.id == deadline_id)
+						.and_then(|d| spaces.iter().find(|s| s.id == d.space_id))
+						.cloned()
+				});
+				Head::CheatSheet { space, deadline_id, deadline_name, can_export, printing, page: self.cheat_sheet.clone() }
 			}
 			other => Head::Named { title: other.name() },
 		}

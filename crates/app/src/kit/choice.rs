@@ -45,7 +45,7 @@ pub(crate) fn switch(
 	let look = &cx.look().tokens.switch;
 	let (width, height, off, on, knob_size, knob_off, knob_on, slide) = (look.width, look.height, look.off, look.on, look.knob, look.knob_off, look.knob_on, look.slide);
 	let inset = (height - knob_size) / 2.;
-	let radius = height / 2.;
+	let radius = cx.look().tokens.radius.key;
 	let (track_bg, knob_x, knob_bg) = window.with_element_namespace(id.clone(), |window| {
 		let track_bg = motion::to("track", if checked { on } else { off }, slide, Travel::Tone, window, cx);
 		let knob_x = motion::to("knob-x", if checked { width - inset - knob_size } else { inset }, slide, Travel::Place, window, cx);
@@ -53,7 +53,7 @@ pub(crate) fn switch(
 		(track_bg, knob_x, knob_bg)
 	});
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, radius, window, cx);
-	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).rounded(knob_size / 2.).bg(knob_bg);
+	let knob = div().absolute().top(inset).left(knob_x).size(knob_size).rounded(px(1.)).bg(knob_bg);
 	let track = SwitchTrack::new(ElementId::Name(format!("switch-track:{page}:{thing}").into()))
 		.checked(checked)
 		.relative()
@@ -91,11 +91,11 @@ pub(crate) fn segmented(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let look = &tokens.choice;
-	let (height, fill, picked_tone, radius, gap) = (look.height, look.fill, look.picked, look.radius, look.gap);
+	let (height, fill, border, picked_tone, radius, gap) = (look.height, look.fill, look.border, look.picked, look.radius, look.gap);
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
 	let handles: Vec<gpui_kit::FocusHandle> = options.iter().map(|opt| focus::handle(&ctl(page, &opt.id), window, cx)).collect();
-	let inner_h = (height - gap * 2.).max(px(20.));
+	let inner_h = (height - gap * 2. - px(2.)).max(px(20.));
 	let items: Vec<AnyElement> = options
 		.into_iter()
 		.enumerate()
@@ -108,7 +108,7 @@ pub(crate) fn segmented(
 				.slid(is_picked)
 				.h(inner_h)
 				.px(px(10.))
-				.corner((radius - gap).max(px(4.)))
+				.corner(px(1.))
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx))
 				.into_any_element()
@@ -121,6 +121,8 @@ pub(crate) fn segmented(
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.p(gap)
 		.rounded(radius)
+		.border_1()
+		.border_color(border)
 		.bg(fill)
 		.flex()
 		.flex_none()
@@ -172,7 +174,7 @@ impl RenderOnce for SelectTrigger {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.select;
-		let (height, fill_rest, fill_open, radius) = (look.height, look.fill, look.open, look.radius);
+		let (height, fill_rest, fill_open, border, radius) = (look.height, look.fill, look.open, look.border, look.radius);
 		let move_hover = cx.look().moves.hover.enter;
 		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", if self.open { fill_open } else { fill_rest }, move_hover, Travel::Tone, window, cx));
 		let tokens = &cx.look().tokens;
@@ -180,12 +182,14 @@ impl RenderOnce for SelectTrigger {
 			.id(self.id.clone())
 			.w_full()
 			.h(height)
-			.px(px(10.))
+			.px(px(12.))
 			.gap(px(8.))
 			.flex()
 			.items_center()
 			.justify_between()
 			.rounded(radius)
+			.border_1()
+			.border_color(if self.open { tokens.ring.color } else { border })
 			.bg(fill)
 			.cursor_pointer()
 			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label, Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))

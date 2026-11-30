@@ -13,7 +13,7 @@ use super::home_next::{Starter, continue_lessons, starters};
 use crate::derive::gap_card::overdue_to_ask;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
-use crate::derive::studied::{Studied, studied};
+use crate::derive::studied::studied_line;
 use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
 use crate::kit::home_continue::ContinueLesson;
@@ -184,6 +184,8 @@ pub(crate) struct HomeModel {
 	pub(crate) lesson_error: Option<SharedString>,
 	/// Deadline id highlighted once on return from a lesson.
 	pub(crate) lit_deadline: Option<(SharedString, Moment)>,
+	/// "You studied 4 of the last 7 days and answered 31 questions.", once every open space has loaded.
+	pub(crate) studied: Option<SharedString>,
 }
 
 #[derive(Clone)]
@@ -311,6 +313,7 @@ impl HomeModel {
 			lesson_busy: start_state.busy_on.clone(),
 			lesson_error: start_state.error.clone(),
 			lit_deadline: state.lit_deadline.clone(),
+			studied: studied_of(data, &open, now_ms),
 			open: refs,
 			frame,
 			page,
@@ -329,14 +332,16 @@ fn studied_in<'a>(chosen: Option<&SharedString>, last: Option<&SharedString>, op
 	chosen.and_then(named).or_else(|| last.and_then(named)).or(open.first())
 }
 
-/// The studied days, once every open space's progress and the lessons' with no space have come
-/// back. A space whose progress failed is left out of the count, as today.
-pub(crate) fn studied_of(data: &Snapshot, open: &[&Space], now_ms: i64) -> Option<Studied> {
+/// The 7-day studying summary once every open space's progress and unspaced lessons have come back.
+fn studied_of(data: &Snapshot, open: &[&Space], now_ms: i64) -> Option<SharedString> {
+	if open.is_empty() {
+		return None;
+	}
 	let reads: Vec<_> = open.iter().map(|space| data.progress.get(&space.id)).chain([Some(&data.no_space)]).collect::<Option<_>>()?;
 	if reads.iter().any(|read| matches!(read, Read::Waiting { .. })) {
 		return None;
 	}
-	Some(studied(&reads.iter().filter_map(|read| read.ready()).collect::<Vec<_>>(), now_ms))
+	Some(studied_line(&reads.iter().filter_map(|read| read.ready()).collect::<Vec<_>>(), now_ms).into())
 }
 
 /// Every open space's deadline progress, by deadline id.

@@ -213,14 +213,6 @@ pub(crate) fn starter_label(key: MainKey, name: &str) -> String {
 	}
 }
 
-/// Home's date, "Friday, November 27", or "Fri, Nov 27" on a narrow page.
-pub(crate) fn date_words(now_ms: i64, short: bool) -> String {
-	let local = time::local(now_ms);
-	let day = weekday(now_ms);
-	let month = MONTH_NAMES[usize::try_from(local.month() - 1).unwrap_or(0)];
-	if short { format!("{}, {} {}", &day[..3], &month[..3], local.day()) } else { format!("{day}, {month} {}", local.day()) }
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_base::time::parse_date;
@@ -396,11 +388,5 @@ mod tests {
 		let ids = |list: &[&Deadline]| list.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
 		assert_eq!((ids(&home.today), ids(&home.done), ids(&home.later)), (vec!["soon".to_owned()], vec!["ticked".to_owned()], vec!["far".to_owned(), "someday".to_owned()]));
 		assert_eq!(no_deadlines_line("Halley"), "No deadlines yet. Halley can add them from your files.");
-	}
-
-	#[test]
-	fn the_date_in_full_and_short() {
-		assert_eq!(date_words(now(), false), "Wednesday, November 11");
-		assert_eq!(date_words(now(), true), "Wed, Nov 11");
 	}
 }

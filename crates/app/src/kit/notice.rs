@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, SharedString, Task, TestSupportExt as _, Window,
 
 use super::keys;
 use super::marks::square;
-use super::popup::{OnAction, faded_shadow};
+use super::popup::OnAction;
 use super::reg;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -105,8 +105,9 @@ impl NoticeStack {
 			stack = if has_corner { stack.items_end() } else { stack.items_center() };
 			slot = slot.child(stack.test_support());
 		}
+		let strip_w = cx.look().tokens.size.strip_w;
 		let mut host = div().w(room.width).h(room.height).flex().flex_col().justify_end().pb(px(MARGIN));
-		host = if has_corner { host.items_end().pr(px(MARGIN)) } else { host.items_center() };
+		host = if has_corner { host.items_end().pr(px(MARGIN) + strip_w) } else { host.items_center().pr(strip_w) };
 		let host = host.child(slot.test_support());
 		Some(deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element())
 	}
@@ -122,13 +123,16 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let tokens = &cx.look().tokens;
 	let look = &tokens.notice;
 	let id = entry.id;
-	let word_color = if entry.error { tokens.status.wrong } else { tokens.text.one };
+	let word_color = if entry.error { tokens.bar.wrong } else { tokens.bar.ink };
 	let mark = entry.space_color.map(|color| square(color, cx).size(look.square));
 	let words = div().flex_shrink_1().min_w_0().child(Words::new(entry.words.clone(), Role::Body, word_color).named("notice", &format!("words-{id}")).wraps());
 	let undo = entry.undo.clone().map(|act| {
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
-		let mut key = keys::quiet("notice", &format!("undo-{id}"), "Undo", cx);
+		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::Bar)
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.child(Words::new("Undo", Role::Key, tokens.bar.ink).named("notice", &format!("undo-{id}")));
 		if !leaving {
 			key = key.on_click(move |_, window, cx| {
 				dismiss(id, cx);
@@ -140,7 +144,11 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let close = {
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
-		let mut key = keys::icon("notice", &format!("close-{id}"), IconName::Close, "Close", cx);
+		let mut key = keys::Key::new(super::ctl("notice", &format!("close-{id}")), keys::KeyKind::Bar)
+			.size(tokens.size.small_key)
+			.justify_center()
+			.tip("Close")
+			.child(gpui_kit::component::Icon::new(IconName::Close).size(px(15.)).text_color(tokens.bar.muted));
 		if !leaving {
 			key = key.on_click(move |_, _, cx| dismiss(id, cx));
 		}
@@ -156,9 +164,10 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		.py(px(6.))
 		.gap(px(10.))
 		.items_center()
-		.bg(look.fill)
+		.bg(tokens.bar.fill)
+		.border_1()
+		.border_color(tokens.bar.rim)
 		.rounded(look.radius)
-		.shadow(faded_shadow(&tokens.shadow.float, opacity))
 		.opacity(opacity)
 		.children(mark)
 		.child(words)

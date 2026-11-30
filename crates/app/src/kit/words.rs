@@ -9,13 +9,17 @@ use crate::look::tokens::{Tokens, TypeRole};
 /// Which of the look's type roles a line takes.
 #[derive(Clone, Copy)]
 pub(crate) enum Role {
+	/// Shortcut hints, tags, compact marks (`text-sm`, 13 px).
+	Small,
 	Ui,
 	Body,
 	Key,
 	Section,
 	Title,
-	/// A page's one large title, in the display face.
+	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
 	Display,
+	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
+	Count,
 	/// The teacher's note, in italic.
 	Note,
 	/// Home's wordmark, in the display face; `narrow` on a narrow page.
@@ -31,12 +35,14 @@ pub(crate) enum Role {
 impl Role {
 	pub(crate) fn of(self, tokens: &Tokens) -> TypeRole {
 		match self {
+			Role::Small => tokens.type_.small,
 			Role::Ui => tokens.type_.ui,
 			Role::Body => tokens.type_.body,
 			Role::Key => tokens.type_.key,
 			Role::Section => tokens.type_.section,
 			Role::Title => tokens.type_.title,
 			Role::Display => tokens.type_.display,
+			Role::Count => tokens.type_.count,
 			Role::Note => tokens.type_.note,
 			Role::Mark { narrow: false } => tokens.type_.mark,
 			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
@@ -49,10 +55,11 @@ impl Role {
 
 	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Display => SharedString::from(tokens.fonts.display),
+			Role::Mark { .. } | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
+			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Ui | Role::Body | Role::Key | Role::Section | Role::Title | Role::Question | Role::Talk => SharedString::from(tokens.fonts.ui),
+			Role::Small | Role::Ui | Role::Body | Role::Key | Role::Section | Role::Question | Role::Talk => SharedString::from(tokens.fonts.ui),
 		}
 	}
 }

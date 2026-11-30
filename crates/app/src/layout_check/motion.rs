@@ -87,10 +87,10 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
-	let Moves { hover, press, page, next, placeholder, roll, fill, slide, activity, meter, done, glide, focus, nudge, arrive, turn, lesson, pop, dialog } = moves;
+	let Moves { hover, press, page, next, placeholder, roll, fill, activity, meter, done, glide, focus, nudge, arrive, turn, lesson, pop, dialog } = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
-		placeholder.reveal.length, roll.step.length, fill.length, slide.length, activity.width.length,
+		placeholder.reveal.length, roll.step.length, fill.length, activity.width.length,
 		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
 	]
@@ -101,7 +101,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 20);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -138,21 +138,7 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	check_stages(&mut cx, window, 100, 350, "home next swap", check_drawn);
 	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("head", "sidebar"));
-	let check_slide = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
-		// Mid-slide the sidebar travels in from off the left edge; start and end lie inside.
-		if label.ends_with("(middle)") {
-			let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
-			let breaches = [rules::no_text_cut_off(&found), rules::hollow_boxes(&found)].concat();
-			assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
-			return;
-		}
-		check_overlay(cx, window, None, label);
-	};
-	check_stages(&mut cx, window, 110, 350, "narrow slide", check_slide);
-	click(&mut cx, window, ElementId::Name("dim".into()));
-	settle(&mut cx, window);
-	click(&mut cx, window, ctl("head", "teacher"));
+	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
 	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);

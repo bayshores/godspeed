@@ -102,7 +102,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Option<Pixels>, cx: &Ap
 		.child(actions);
 	card = if model.floating {
 		let width = max_w.unwrap_or(px(292.)).min(px(292.));
-		card.w(width).bg(tokens.notice.fill).rounded(tokens.card.radius).shadow(tokens.shadow.float.clone()).occlude()
+		card.w(width).bg(tokens.notice.fill).border_1().border_color(tokens.notice.rim).rounded(tokens.card.radius).occlude()
 	} else {
 		card.w_full().bg(tokens.surface.hover).rounded(tokens.radius.raised)
 	};

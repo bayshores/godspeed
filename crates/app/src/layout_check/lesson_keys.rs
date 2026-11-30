@@ -95,7 +95,7 @@ impl Opened {
 #[test]
 fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press_on("head", "space");
+	lesson.press_on("nav", &format!("space-{SPACE}"));
 	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "more");

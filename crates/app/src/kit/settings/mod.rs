@@ -16,7 +16,7 @@ use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRe
 
 pub(crate) const PAGE: &str = "settings";
 
-/// Curated reading fonts offered alongside the Quiet default (`Mona Sans`).
+/// Curated reading fonts offered alongside the default (`Literata`).
 pub(crate) const CURATED_FONTS: [&str; 10] = [
 	"Arial",
 	"CMU Serif",
@@ -45,17 +45,19 @@ pub(crate) fn filter_fonts(query: &str) -> Vec<Option<&'static str>> {
 	out
 }
 
-/// One Quiet Settings group card: raised surface with section title and stacked rows.
+/// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.
 pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	v_flex()
+	crate::kit::sheet::sheet(None, cx)
 		.id(reg(&format!("settings:group-{id}")))
+		.flex()
+		.flex_col()
 		.w_full()
-		.p(px(18.))
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
 		.gap(px(14.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.raised)
-		.child(Words::new(title, Role::Section, tokens.text.one).named(PAGE, &format!("grp-{id}")))
+		.child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}")))
 		.children(rows)
 		.test_support()
 		.into_any_element()

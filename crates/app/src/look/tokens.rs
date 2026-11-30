@@ -1,18 +1,20 @@
-//! What the look is made of that is plain data: colors, faces, sizes and corners. Quiet fills one
-//! `Tokens` in its `tokens.rs`, and kit code reads them. A field joins when something draws with
-//! it.
+//! What the look is made of that is plain data: colors, faces, sizes and corners. `quiet::tokens`
+//! fills one `Tokens` from `v0.6.83` ("Book + Color"), and `derive_theme` adapts it to Paper light
+//! or any custom background color.
 
-use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, SharedString, point, px, rgb, rgba};
+use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, SharedString, rgb};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 
 pub(crate) struct Tokens {
+	pub(crate) is_light: bool,
 	pub(crate) surface: Surfaces,
 	pub(crate) text: TextTiers,
+	pub(crate) bar: BarTones,
 	pub(crate) status: Status,
-	/// The eight space colors, in today's stored order (Blue, Plum, Green, Red, Yellow, Teal,
-	/// Olive, Clay).
+	/// The eight space colors (and their readable second-ink spot colors), in stored order
+	/// (Blue, Plum, Green, Red, Yellow, Teal, Olive, Clay).
 	pub(crate) spaces: [SpaceColors; 8],
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
@@ -21,7 +23,7 @@ pub(crate) struct Tokens {
 	pub(crate) radius: Radii,
 	pub(crate) keys: Keys,
 	pub(crate) shadow: Shadows,
-	/// The keyboard focus ring: the one stroke the look draws around a thing.
+	/// The keyboard focus ring: 2 px in `--ring` outside a control.
 	pub(crate) ring: Ring,
 	pub(crate) dialog: DialogLook,
 	pub(crate) menu: MenuLook,
@@ -36,6 +38,39 @@ pub(crate) struct Tokens {
 	pub(crate) drop: DropLook,
 }
 
+impl Tokens {
+	/// The active space's readable second ink (`--lh-spot`), or main text ink outside a space.
+	pub(crate) fn spot(&self, space_color: Option<usize>) -> Hsla {
+		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)
+	}
+
+	/// Sheet bottom lip color: space color on dark pages when inside a space, plain lip on Paper.
+	pub(crate) fn sheet_lip_for(&self, space_color: Option<usize>) -> Hsla {
+		match space_color {
+			Some(i) if !self.is_light => self.spaces[i % self.spaces.len()].fill,
+			_ => self.surface.sheet_lip,
+		}
+	}
+}
+
+/// Colors for surfaces made of the dark top bar (`.lh-app-bar`, `.lh-strip`, `.lh-popup`,
+/// `.lh-follow-slip`), readable on both dark Graphite and light Paper.
+#[derive(Clone, Copy)]
+pub(crate) struct BarTones {
+	pub(crate) fill: Hsla,
+	pub(crate) ink: Hsla,
+	pub(crate) muted: Hsla,
+	pub(crate) hover: Hsla,
+	pub(crate) card: Hsla,
+	pub(crate) border: Hsla,
+	pub(crate) edge: Hsla,
+	pub(crate) rim: Hsla,
+	pub(crate) highlight: Hsla,
+	pub(crate) right: Hsla,
+	pub(crate) wrong: Hsla,
+	pub(crate) soon: Hsla,
+}
+
 /// A ring of `width` in `color`, `outside` the thing it rings, for keyboard focus only.
 #[derive(Clone, Copy)]
 pub(crate) struct Ring {
@@ -44,11 +79,12 @@ pub(crate) struct Ring {
 	pub(crate) outside: Pixels,
 }
 
-/// A dialog's card, centred over the dimmed page.
+/// A dialog's card (`.lh-popup`), centred over the dimmed page.
 pub(crate) struct DialogLook {
 	pub(crate) fill: Hsla,
+	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
-	/// Its width, where the window leaves room for it. The shortcuts list is wider, as today's.
+	/// Its width, where the window leaves room for it (`560` normal, `780` wide).
 	pub(crate) width: Pixels,
 	/// Its empty sides, and the least room kept between it and the window's edges.
 	pub(crate) padding: Pixels,
@@ -56,73 +92,99 @@ pub(crate) struct DialogLook {
 }
 
 pub(crate) struct Surfaces {
-	/// Behind everything: the window and the bars around the page.
+	/// Behind everything: the dark top bar and right strip (`--lh-bar`).
 	pub(crate) frame: Hsla,
-	/// Where the page sits.
+	/// The top bar and right strip fill (`--lh-bar`).
+	pub(crate) bar: Hsla,
+	/// Words on the top bar and strip (`--lh-bar-ink`).
+	pub(crate) bar_ink: Hsla,
+	/// Where the page sits (`--background`).
 	pub(crate) page: Hsla,
-	/// The navigation column.
-	pub(crate) side: Hsla,
-	/// The selected row of the navigation.
-	pub(crate) nav_selected: Hsla,
-	/// A selected tab or picked row.
+	/// A sheet or card fill (`--lh-sheet` / `--card`).
+	pub(crate) sheet: Hsla,
+	/// The bottom lip under a sheet (`--lh-sheet-lip`).
+	pub(crate) sheet_lip: Hsla,
+	/// A field's fill on the page (`--lh-well`, same as `sheet`; on a sheet use `page`).
+	pub(crate) well: Hsla,
+	/// Standard border (`--border`).
+	pub(crate) border: Hsla,
+	/// Field borders and empty bars (`--lh-edge`, 3:1 contrast).
+	pub(crate) edge: Hsla,
+	/// Highlighter fill (`--lh-highlight` / `--lh-mark-bg`).
+	pub(crate) highlight: Hsla,
+	/// Main accent / primary button fill (`--lh-tint`).
+	pub(crate) tint: Hsla,
+	/// The Done stamp color (`--lh-stamp`).
+	pub(crate) stamp: Hsla,
+	/// A selected tab or picked row (`--accent`).
 	pub(crate) selected: Hsla,
-	/// Menus, popovers and tooltips.
+	/// Menus, popovers and tooltips (`--lh-bar`).
 	pub(crate) overlay: Hsla,
-	/// The blocks that stand where a part of a page will be while its read is out.
+	/// Loading placeholder blocks (`sheet`).
 	pub(crate) placeholder: Hsla,
-	/// Behind the navigation sliding in over a narrow page.
+	/// Behind dialogs.
 	pub(crate) dim: Hsla,
-	/// The page's one raised object, such as Home's box.
+	/// Raised sheet surface (`sheet`).
 	pub(crate) raised: Hsla,
-	/// A raised object while its field has the keys, or stepped up for a moment.
+	/// Hovered sheet or focused well (`selected`).
 	pub(crate) raised_hover: Hsla,
-	/// The empty part of a meter, an unlit day square. A fill, never a line.
+	/// Empty meter track (`border`).
 	pub(crate) track: Hsla,
-	/// Today's column in the week, a group's head row and a confidence bar's track: the tone a
-	/// row has under the pointer.
+	/// Subtle hover tone (`selected`).
 	pub(crate) hover: Hsla,
 }
 
 pub(crate) struct TextTiers {
-	/// Titles, content, reading text.
+	/// Main interface ink (`--foreground`).
 	pub(crate) one: Hsla,
-	/// Supporting lines, navigation at rest.
+	/// Lesson body prose ink (`--lh-ink-body`).
+	pub(crate) body: Hsla,
+	/// Supporting lines, muted ink (`--muted-foreground`).
 	pub(crate) two: Hsla,
-	/// Times, counts, placeholders.
+	/// Quietest text, labels, hints (`--lh-ink-3`).
 	pub(crate) three: Hsla,
-	/// Marks that are not words, as a fact studied but not answered yet. Never words.
+	/// Non-word marks / quiet edge ink (`--lh-edge`).
 	pub(crate) four: Hsla,
-	/// Words on the main key.
+	/// Strongest ink (`--lh-ink-max`).
+	pub(crate) max: Hsla,
+	/// Words on the main key (`--primary-foreground`).
 	pub(crate) on_main: Hsla,
+	/// Words on any of the eight space colors (`--lh-on-space`, `#0c0c0c`).
+	pub(crate) on_space: Hsla,
 	/// A mark beside the main key's words, such as its return mark.
 	pub(crate) main_mark: Hsla,
 }
 
 pub(crate) struct Status {
-	/// A right answer, a sure level that holds up.
+	/// A right answer, a sure level that holds up (`--lh-ans-right`).
 	pub(crate) right: Hsla,
-	/// A wrong answer, an error and a late deadline.
+	/// A wrong answer, an error and a late deadline (`--lh-ans-wrong`).
 	pub(crate) wrong: Hsla,
-	/// Due within the hour.
+	/// Due within the hour / warning (`--lh-ramp-3`).
 	pub(crate) soon: Hsla,
-	/// The five steps from a fact answered wrong to one answered right.
+	/// The five steps from a fact answered wrong to one answered right (`--lh-ramp-1..5`).
 	pub(crate) ramp: [Hsla; 5],
-	/// The dark fills of a choice found right, and of one found wrong.
+	/// Subtle fills for right / wrong verdicts.
 	pub(crate) right_wash: Hsla,
 	pub(crate) wrong_wash: Hsla,
 }
 
 pub(crate) struct SpaceColors {
+	/// The space's index color (`--lh-space-N`).
 	pub(crate) fill: Hsla,
+	/// The space's readable second ink (`--lh-spot-N`).
+	pub(crate) spot: Hsla,
 }
 
 /// Family names as the bundled files give them (reading may carry a saved user family).
 pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
-	/// The face of the largest words, such as Home's wordmark.
+	/// Display headings (Literata Light).
 	pub(crate) display: &'static str,
 	pub(crate) reading: SharedString,
 	pub(crate) mono: &'static str,
+	/// Pixel face for dates, clocks and counts (`DotGothic16`).
+	pub(crate) pixel: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -133,26 +195,34 @@ pub(crate) struct TypeRole {
 }
 
 pub(crate) struct TypeScale {
-	/// Navigation rows, keys, times and counts in rows.
+	/// Shortcut marks, page numbers, small tags (`text-sm`, 13 px).
+	pub(crate) small: TypeRole,
+	/// Interface words: tabs, rows, keys, fields (`text-ui`, 15 px).
 	pub(crate) ui: TypeRole,
-	/// Row titles, list text, supporting lines.
+	/// Running interface sentences (`text-ui`, 15 px, 1.6 leading).
 	pub(crate) body: TypeRole,
-	/// The words on a key.
+	/// The words on a key (`15 px`, medium).
 	pub(crate) key: TypeRole,
-	/// What is typed in Home's box.
+	/// What is typed in a field (`15 px`).
 	pub(crate) field: TypeRole,
-	/// Titles of things: a pop-up's deadline name.
+	/// Inner headings and item names (`.lh-inner-title` / `text-item`, 17 px).
 	pub(crate) section: TypeRole,
-	/// A finished lesson's title over its detail.
+	/// Long questions / subheadings (`text-head`, 22 px).
 	pub(crate) title: TypeRole,
-	/// The one large title of a page, in the display face: Progress's Now and its time left.
+	/// Card & section titles (`.lh-card-title` / `text-xl`, 28 px light).
 	pub(crate) display: TypeRole,
+	/// Page title h1 wide (`.lh-page-title`, 64 px light).
+	pub(crate) page_title: TypeRole,
+	/// Page title h1 narrow under 900 px (`.lh-page-title`, 44 px light).
+	pub(crate) page_title_narrow: TypeRole,
+	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
+	pub(crate) count: TypeRole,
 	/// The teacher's note, in the reading face's italic.
 	pub(crate) note: TypeRole,
-	/// Home's wordmark, in the display face, and on a narrow page.
+	/// Wordmark wide and narrow.
 	pub(crate) mark: TypeRole,
 	pub(crate) mark_narrow: TypeRole,
-	/// The teacher's text in a lesson, in the reading face.
+	/// The teacher's text in a lesson (`--lh-prose-size: 17px`, 1.65 leading).
 	pub(crate) reading: TypeRole,
 	/// The question that waits in Your turn.
 	pub(crate) question: TypeRole,
@@ -161,9 +231,7 @@ pub(crate) struct TypeScale {
 }
 
 pub(crate) struct Spacing {
-	/// From the window's edge to the page's panel.
-	pub(crate) inset: ByWidth<Pixels>,
-	/// The page's empty sides, by the page's own width.
+	/// The page's empty sides (`.lh-page-side`: 24 narrow, 32 wide).
 	pub(crate) page_side: ByWidth<Pixels>,
 	/// A key's empty sides around its words.
 	pub(crate) key_side: Pixels,
@@ -176,49 +244,53 @@ pub(crate) struct Spacing {
 }
 
 pub(crate) struct Sizes {
-	/// The navigation column's width; nothing at a width where it is hidden.
-	pub(crate) nav: ByWidth<Option<Pixels>>,
-	/// The navigation's width when it slides in over a narrow page.
-	pub(crate) nav_over: Pixels,
+	/// Top bar height at wide (`>= 1100`, 48 px) and narrow (`< 1100`, 96 px).
+	pub(crate) bar_h: Pixels,
+	pub(crate) bar_h_narrow: Pixels,
+	/// Right-edge teacher strip width (`--lh-strip`, 28 px).
+	pub(crate) strip_w: Pixels,
+	/// Centered page column max width (`--lh-page-w`, 1460 px).
+	pub(crate) page_max_w: Pixels,
 	/// Activity docked beside the page.
 	pub(crate) activity: Pixels,
 	pub(crate) nav_row: Pixels,
-	/// The page head along the panel's top.
+	/// Page sub-head height (when a page draws a head row).
 	pub(crate) head: Pixels,
 	pub(crate) starter_row: Pixels,
 	pub(crate) spaces_row: Pixels,
-	/// A key with words, outside bars.
+	/// Standard key height (`.lh-btn`, 40 px).
 	pub(crate) key: Pixels,
-	/// A key in a bar, and an icon key's side.
+	/// Small key height (`.lh-btn-small`, 30 px).
+	pub(crate) small_key: Pixels,
+	/// A compact action/icon key in a row or bar.
 	pub(crate) bar_key: Pixels,
 	/// A block in the week.
 	pub(crate) block: Pixels,
 	/// The square key over a block's color square, "Mark done" and "Undo".
 	pub(crate) mark_key: Pixels,
-	/// A chip, such as "2 new files since Monday".
+	/// A chip tag height (`24 px`).
 	pub(crate) chip: Pixels,
 	/// A meter's height.
 	pub(crate) meter: Pixels,
-	/// One studied day's square.
-	pub(crate) day: Pixels,
 }
 
 pub(crate) struct Radii {
+	/// Sharp 2 px geometry throughout v0.6.83 (0 px for full-bleed panels and squares).
 	pub(crate) panel: Pixels,
 	pub(crate) key: Pixels,
-	/// A space's color square.
+	/// A space's color square (sharp 0 px).
 	pub(crate) square: Pixels,
-	/// Menus and popovers.
+	/// Menus and popovers (2 px).
 	pub(crate) menu: Pixels,
-	/// Home's box, the writing box.
+	/// Fields and wells (2 px).
 	pub(crate) field: Pixels,
-	/// A block in the week, a chip.
+	/// A block in the week, a chip (2 px).
 	pub(crate) block: Pixels,
-	/// The square key over a block's color square, a studied day's square.
+	/// Check/mark square (2 px).
 	pub(crate) mark_key: Pixels,
-	/// The one raised object of a page, as Progress's Now.
+	/// Sheets and cards (2 px).
 	pub(crate) raised: Pixels,
-	/// A row of a list, as a lesson's.
+	/// A row of a list (2 px).
 	pub(crate) row: Pixels,
 }
 
@@ -233,22 +305,18 @@ pub(crate) struct KeyTones {
 pub(crate) struct Keys {
 	/// Rows, tabs and icon keys: no fill at rest.
 	pub(crate) flat: KeyTones,
-	/// The ordinary key with words, such as "Try again".
+	/// The ordinary key with words (`.lh-btn`), with a 1 px `--lh-edge` border.
 	pub(crate) plain: KeyTones,
-	/// An ordinary key on a raised object.
+	/// An ordinary key on a sheet.
 	pub(crate) on_raised: KeyTones,
-	/// The view's one main key.
+	/// The view's one main key (`.lh-btn-main`, solid warm ink `#c7c4bd` / `#0c0c0c`).
 	pub(crate) main: KeyTones,
 }
 
 pub(crate) struct Shadows {
-	/// Under an ordinary key and a block in the week.
-	pub(crate) lift: Vec<BoxShadow>,
-	/// Under the page's one raised object.
+	/// v0.6.83 uses crisp rims and lips, never blurred drop shadows.
 	pub(crate) raised: Vec<BoxShadow>,
-	/// Under a thing that floats over the page: a menu, a pop-up, a tooltip.
 	pub(crate) float: Vec<BoxShadow>,
-	pub(crate) dialog: Vec<BoxShadow>,
 }
 
 /// One value for each of the four widths.
@@ -270,7 +338,7 @@ impl<T: Copy> ByWidth<T> {
 	}
 }
 
-/// A color written as the design files write it, `0x101010`.
+/// A color written as hex, `0x0c0c0c`.
 pub(crate) fn hex(value: u32) -> Hsla {
 	rgb(value).into()
 }
@@ -280,12 +348,25 @@ pub(crate) fn clear(tone: u32) -> Hsla {
 	hex(tone).opacity(0.)
 }
 
-/// A shadow of `color` (RGBA), `down` below its object, blurred by `blur`.
-pub(crate) fn shadow(color: u32, down: f32, blur: f32) -> BoxShadow {
-	BoxShadow { color: rgba(color).into(), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false }
+/// The eight space colors paired with their readable spot inks.
+pub(crate) fn space_palette(pairs: [(u32, u32); 8]) -> [SpaceColors; 8] {
+	pairs.map(|(fill, spot)| SpaceColors { fill: hex(fill), spot: hex(spot) })
 }
 
-/// The eight space colors from their fills.
-pub(crate) fn space_fills(fills: [u32; 8]) -> [SpaceColors; 8] {
-	fills.map(|fill| SpaceColors { fill: hex(fill) })
+/// Standard v0.6.83 bar/popup tones derived from `bar` fill and `bar_ink`.
+pub(crate) fn bar_tones(bar: Hsla, ink: Hsla, rim: Hsla, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsla)) -> BarTones {
+	BarTones {
+		fill: bar,
+		ink,
+		muted: bar.blend(ink.opacity(0.76)),
+		hover: bar.blend(ink.opacity(0.14)),
+		card: bar.blend(ink.opacity(0.08)),
+		border: bar.blend(ink.opacity(0.22)),
+		edge: bar.blend(ink.opacity(0.50)),
+		rim,
+		highlight,
+		right,
+		wrong,
+		soon,
+	}
 }

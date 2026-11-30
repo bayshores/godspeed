@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, px};
 
-use crate::derive::studied::Studied;
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
@@ -75,22 +74,22 @@ pub(crate) struct DeadlineHead {
 	pub(crate) detail: Entity<DeadlineDetailPage>,
 }
 
-/// What the head along the page says about where you are.
+/// What the top bar and page sub-head show about where you are.
 pub(crate) enum Head {
-	/// Home's date, in full and short for a narrow page, and the days studied once they are read.
-	Home { long: SharedString, short: SharedString, studied: Option<Studied> },
-	/// A space's pages: its square and name, its built-in tabs, and any enabled Space plugin tabs.
+	/// Home: date and clock live in the Top Bar on every page.
+	Home,
+	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
-	/// A mock exam: its space (for the square), deadline link, mock number, and live countdown clock.
+	/// A mock exam: its space, deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
-	/// A deadline detail page: its space crumb, deadline title, Cheat sheet link (unless interview),
-	/// and Edit deadline key.
+	/// A deadline detail page: its space, deadline title, Cheat sheet link (unless interview),
+	/// and Edit deadline word.
 	Deadline(DeadlineHead),
 	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
-	CheatSheet { deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
+	CheatSheet { space: Option<Space>, deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }
@@ -100,18 +99,18 @@ pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) place: Place,
+	/// Current epoch ms (frozen in tests) for the Top Bar's DotGothic16 date and clock.
+	pub(crate) now: i64,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Vec<Space>,
-	/// Closed spaces, offered inside the "+ Add a space" menu to reopen.
+	/// Closed spaces, offered inside the "+" menu to reopen.
 	pub(crate) closed_spaces: Vec<Space>,
-	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+ Add a space").
+	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+").
 	pub(crate) has_no_space_lessons: bool,
-	/// The spaces were read, and none is open.
-	pub(crate) new_learner: bool,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,
-	/// The teacher's name, for its key and Activity, and what it is doing.
+	/// The teacher's name, for the strip and Activity, and what it is doing.
 	pub(crate) teacher: SharedString,
 	pub(crate) doing: Doing,
 	pub(crate) activity: ActivityState,
@@ -123,19 +122,17 @@ pub(crate) struct FrameParts {
 	pub(crate) activity_live: ActivityPanelModel,
 	/// Follow slip shown at the page's foot while Activity is shut and a round is live or just finished.
 	pub(crate) follow_slip: Option<FollowSlipModel>,
-	/// Live sidebar teacher popover data (waiting approvals, ready lessons, Go to, last-day deadline).
+	/// Live right-edge strip teacher peek data (waiting approvals, ready lessons, Go to, last-day deadline).
 	pub(crate) teacher_popover: TeacherPopoverModel,
 	/// Whether Activity's Follow switch is on.
 	pub(crate) follow: bool,
 	/// Saved Activity pane width when the learner resized it; `None` uses the look's default.
 	pub(crate) activity_width: Option<f32>,
-	/// The navigation is slid in over a narrow page.
-	pub(crate) nav_out: bool,
 	/// Current page magnifier zoom (`1.0` at rest).
 	pub(crate) magnifier_zoom: f32,
 	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
 	pub(crate) page_bounds: Rc<Cell<Bounds<Pixels>>>,
-	/// Whether Settings -> General's Sounds switch is on (controls the sidebar Noise icon).
+	/// Whether Settings -> General's Sounds switch is on (controls the Top Bar Noise word).
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,

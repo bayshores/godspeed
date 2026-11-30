@@ -12,18 +12,16 @@ pub(super) fn apply(tokens: &Tokens, is_light: bool, cx: &mut App) {
 		theme.background = tokens.surface.page;
 		theme.foreground = tokens.text.one;
 		theme.muted_foreground = tokens.text.two;
-		// The look draws no lines between things.
 		theme.border = transparent_black();
 		theme.input = transparent_black();
 		theme.accent = tokens.keys.flat.hover;
 		theme.list_hover = tokens.keys.flat.hover;
 		theme.list_active = tokens.surface.selected;
-		theme.popover = tokens.surface.overlay;
-		// The Kit's tooltip reads its fill from here.
-		theme.tokens.popover = tokens.surface.overlay.into();
-		theme.popover_foreground = tokens.text.one;
-		// The Kit's switch, off: a selected-tone track and a thumb in the supporting text's tone.
-		theme.tokens.switch = tokens.surface.selected.into();
+		theme.popover = tokens.bar.fill;
+		// The Kit's tooltip reads its fill from here (bar-dark .lh-popup).
+		theme.tokens.popover = tokens.bar.fill.into();
+		theme.popover_foreground = tokens.bar.ink;
+		theme.tokens.switch = tokens.surface.border.into();
 		theme.tokens.switch_thumb = tokens.text.two.into();
 		theme.font_family = tokens.fonts.ui.into();
 		theme.font_size = tokens.type_.body.size;

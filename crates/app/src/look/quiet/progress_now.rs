@@ -122,9 +122,9 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		Tone::Soon => tokens.status.soon,
 		Tone::Late => tokens.status.wrong,
 	};
-	let fill = tokens.spaces[color_index].fill;
+	let stamp = tokens.surface.stamp;
 	let left = countdown(PAGE, "now-left", deadline.left.clone().into(), (Role::Display, left_color), window, cx);
-	let done_mark = h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(CHECK)).text_color(fill)).child(Words::new("Done", Role::Display, cx.look().tokens.text.two).named(PAGE, "now-done-mark"));
+	let done_mark = h_flex().gap(px(8.)).child(Icon::new(IconName::Check).size(px(CHECK)).text_color(stamp)).child(Words::new("Done", Role::Display, stamp).named(PAGE, "now-done-mark"));
 	// The time left gives way to the check as the deadline is ticked done, and back on "Undo". The
 	// one it turns to holds the place from the start, so the title beside it does not move, and the
 	// other fades out over it; at rest only one of them is there.

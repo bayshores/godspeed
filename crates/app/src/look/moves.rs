@@ -18,8 +18,6 @@ pub(crate) struct Moves {
 	pub(crate) roll: Roll,
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
-	/// The navigation sliding in over a narrow page, and the dim behind it.
-	pub(crate) slide: Move,
 	pub(crate) activity: ActivityMoves,
 	/// A meter's segments on first show, and gliding to a new share later.
 	pub(crate) meter: MeterMoves,

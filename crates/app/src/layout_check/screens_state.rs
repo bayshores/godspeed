@@ -43,12 +43,12 @@ fn pinch_and_mod_scroll_over_page_zoom_and_sidebar_ignores_and_reset_returns_to_
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 
-	let (page_bounds, nav_center) = cx
+	let (page_bounds, bar_center) = cx
 		.update_window(window, |_, window, _| {
 			let elements = window.elements();
 			let page = elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:page"))).expect("page region").bounds();
-			let nav = elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:nav"))).expect("nav region").bounds();
-			(page, nav.center())
+			let bar = elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:top-bar"))).expect("top-bar region").bounds();
+			(page, bar.center())
 		})
 		.unwrap();
 
@@ -68,13 +68,13 @@ fn pinch_and_mod_scroll_over_page_zoom_and_sidebar_ignores_and_reset_returns_to_
 	assert!((held.0 - local.0).abs() < 1e-2 && (held.1 - local.1).abs() < 1e-2, "point under fingers drifted to {held:?} from {local:?}");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_some()).unwrap(), "reset indicator did not show");
 
-	// A pinch over the sidebar must not change the page magnifier.
+	// A pinch over the top bar must not change the page magnifier.
 	cx.update_window(window, |_, window, cx| {
-		window.dispatch_event(pinch_event(nav_center, 0.5, TouchPhase::Moved), cx);
+		window.dispatch_event(pinch_event(bar_center, 0.5, TouchPhase::Moved), cx);
 		window.render_frame(cx);
 	})
 	.unwrap();
-	assert_eq!(cx.update(|cx| frame.read(cx).magnifier()), cam, "pinch over sidebar changed magnifier");
+	assert_eq!(cx.update(|cx| frame.read(cx).magnifier()), cam, "pinch over top bar changed magnifier");
 
 	// Clicking the reset indicator puts the page back to 100% and hides the indicator.
 	click_and_settle(&mut cx, window, ctl("head", "zoom"));

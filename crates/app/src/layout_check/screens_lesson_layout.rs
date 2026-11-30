@@ -143,7 +143,7 @@ fn check_open_homework_split_and_pin() {
 			assert!(breaches.is_empty(), "homework problem breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
 			let is_left = cx.update_window(window, |_, window, _| window.try_find(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column")).is_some()).unwrap();
-			if window_width >= 1500. {
+			if window_width >= 1100. {
 				assert!(is_left, "wide window {window_width} should use 58% Left split");
 				let (split_w, left_w) = cx
 					.update_window(window, |_, window, _| {

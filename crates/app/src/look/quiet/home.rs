@@ -58,7 +58,12 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		Width::Wide | Width::VeryWide => inner.min(px(COLUMN)),
 	};
 	let (section, inside) = (tokens.space.section, tokens.space.inside);
-	let mut stack = v_flex().w_full().items_center().child(wordmark(room.width == Width::Narrow, cx)).child(div().h(inside).flex_none()).child(study_box(model, column, window, cx));
+	let studied = model.studied.as_ref().map(|line| {
+		div()
+			.pt(px(6.))
+			.child(Words::new(line.clone(), Role::Ui, tokens.text.two).named("home", "studied"))
+	});
+	let mut stack = v_flex().w_full().items_center().child(wordmark(room.width == Width::Narrow, cx)).children(studied).child(div().h(inside).flex_none()).child(study_box(model, column, window, cx));
 	stack = match model.form {
 		HomeForm::NewLearner => {
 			let cont = continue_card(&model.continue_lessons, &model.frame, window, cx).map(|card| div().w(column).child(card));

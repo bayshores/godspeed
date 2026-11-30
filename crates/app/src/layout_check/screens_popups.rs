@@ -63,12 +63,6 @@ fn focused_handle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Optio
 	cx.update_window(window, |_, window, cx| window.focused(cx)).unwrap()
 }
 
-fn open_sidebar_if_narrow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
-	if width < 800. {
-		click_and_settle(cx, window, ctl("head", "sidebar"));
-	}
-}
-
 #[test]
 fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
@@ -245,12 +239,8 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| {
-		window.hover(ctl("nav", "space-spc_span"), cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	click_and_settle(&mut cx, window, ctl("nav", "more-spc_span"));
+	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_span", window, cx)).unwrap());
+	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("menu", "delete-space"));
 	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "Delete space Ask first dialog did not open");
 	headless::picture(&mut cx, window, "popups-ask-delete-1500");
@@ -355,8 +345,9 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("nav", "search"));
-	assert!(shows(&mut cx, window, reg("dialog:search")), "magnifier did not open Search lessons");
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	click_and_settle(&mut cx, window, ctl("menu", "search-lessons"));
+	assert!(shows(&mut cx, window, reg("dialog:search")), "Menu -> Search lessons did not open Search lessons");
 	// Type "e" — matches across Probability, Spanish, and Linear algebra; verify ordering and Enter.
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
@@ -384,7 +375,6 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		// 1. App menu at 4 widths.
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
-		open_sidebar_if_narrow(&mut cx, window, width);
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
 

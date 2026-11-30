@@ -25,9 +25,10 @@ mod progress_lessons;
 mod progress_now;
 mod progress_side;
 mod settings;
-mod sidebar;
+mod strip;
 mod study;
 mod tokens;
+mod top_bar;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, IntoElement, Pixels, div};

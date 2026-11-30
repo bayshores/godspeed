@@ -164,7 +164,7 @@ fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window
 		close_key = close_key.opacity(0.4);
 	}
 	let label = card.title.clone();
-	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Title, tokens.text.one).named(card.name, "title"))).child(close_key);
+	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, tokens.text.one).named(card.name, "title"))).child(close_key);
 	let body = v_flex()
 		.id(reg(&format!("dialog:{}", card.name)))
 		.relative()
@@ -174,8 +174,9 @@ fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window
 		.p(look.padding)
 		.gap(px(16.))
 		.bg(look.fill)
+		.border_1()
+		.border_color(look.rim)
 		.rounded(look.radius)
-		.shadow(tokens.shadow.dialog.clone())
 		.opacity(shown)
 		.child(title)
 		.child(card.body)

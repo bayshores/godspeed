@@ -16,7 +16,7 @@ use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, Sh
 
 use super::ctl;
 use super::marks::square;
-use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, faded_shadow};
+use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::home::SpaceRef;
@@ -102,7 +102,7 @@ where
 	popup::host(
 		HostSpec { id, anchor, on_open: Some(on_open), on_key: Some(on_key) },
 		trigger,
-		move |control, opacity, window, cx| {
+		move |control, _opacity, window, cx| {
 			let picked = cursor.read(cx).picked.min(count.saturating_sub(1));
 			let rows: Vec<AnyElement> = items
 				.into_iter()
@@ -118,8 +118,9 @@ where
 				.w(width)
 				.p(look.padding)
 				.bg(look.fill)
+				.border_1()
+				.border_color(look.rim)
 				.rounded(look.radius)
-				.shadow(faded_shadow(&tokens.shadow.float, opacity))
 				.children(rows)
 				.test_support()
 				.into_any_element()
@@ -140,14 +141,14 @@ fn menu_row(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let look = &tokens.menu;
-	let word_color = if item.danger { tokens.status.wrong } else { tokens.text.one };
-	let icon_color = if item.danger { tokens.status.wrong } else { tokens.text.two };
+	let word_color = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
+	let icon_color = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
 	let lead = match item.lead {
 		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
 		MenuLead::Square(color_index) => square(color_index, cx).into_any_element(),
 		MenuLead::Blank => div().size(px(15.)).flex_none().into_any_element(),
 	};
-	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Ui, tokens.text.three).named("menu", &format!("{}-key", item.id))));
+	let hint = item.hint.map(|hint| div().flex_none().child(Words::new(hint, Role::Small, tokens.bar.muted).named("menu", &format!("{}-key", item.id))));
 	let cursor = cursor.clone();
 	let control = control.clone();
 	let on_pick = item.on_pick;

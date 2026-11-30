@@ -7,13 +7,13 @@ use std::borrow::Cow;
 use gpui_kit::App;
 
 const FILES: [&[u8]; 9] = [
-	include_bytes!("../../fonts/mona-sans/MonaSans-Regular.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSans-Italic.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSans-Medium.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSans-MediumItalic.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSans-SemiBold.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSansDisplay-Medium.ttf"),
-	include_bytes!("../../fonts/mona-sans/MonaSansDisplay-SemiBold.ttf"),
+	include_bytes!("../../fonts/literata/Literata-Light.ttf"),
+	include_bytes!("../../fonts/literata/Literata-Regular.ttf"),
+	include_bytes!("../../fonts/literata/Literata-Medium.ttf"),
+	include_bytes!("../../fonts/literata/Literata-SemiBold.ttf"),
+	include_bytes!("../../fonts/literata/Literata-Italic.ttf"),
+	include_bytes!("../../fonts/literata/Literata-SemiBoldItalic.ttf"),
+	include_bytes!("../../fonts/dotgothic16/DotGothic16-Regular.ttf"),
 	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf"),
 	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Medium.otf"),
 ];
@@ -30,7 +30,7 @@ mod tests {
 	fn every_family_the_look_names_is_bundled() {
 		let mut cx = headless::context();
 		let names = cx.update(|cx| cx.text_system().all_font_names());
-		for family in ["Mona Sans", "Mona Sans Display", "Monaspace Neon"] {
+		for family in ["Literata", "DotGothic16", "Monaspace Neon"] {
 			assert!(names.iter().any(|name| name == family), "{family} is not registered: {names:?}");
 		}
 	}

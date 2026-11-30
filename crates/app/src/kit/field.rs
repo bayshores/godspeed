@@ -22,14 +22,20 @@ pub(crate) struct WellSpec<'a> {
 	pub(crate) error: Option<SharedString>,
 }
 
-/// Quiet's shared field well: `tokens.field` height, padding, corner radius, `moves.focus` fill
-/// glide, and optional error line `error_gap` below.
+/// Shared `.lh-well` field box: 40 px tall, 2 px corners, `--lh-well` fill, crisp 1 px `--lh-edge`
+/// border at rest, 2 px `--ring` border when focused, and optional error line below.
 pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, spec.thing);
 	let move_focus = cx.look().moves.focus;
 	let look = &cx.look().tokens.field;
-	let (fill_rest, fill_focused, height, side, radius, error_color, error_gap) = (look.fill, look.focused, look.height, look.side, look.radius, look.error, look.error_gap);
-	let fill = window.with_element_namespace(id.clone(), |window| motion::to("fill", if spec.focused { fill_focused } else { fill_rest }, move_focus, Travel::Tone, window, cx));
+	let (fill_rest, fill_focused, edge, ring, height, side, radius, error_color, error_gap) =
+		(look.fill, look.focused, look.border, look.focus_border, look.height, look.side, look.radius, look.error, look.error_gap);
+	let (fill, border_color) = window.with_element_namespace(id.clone(), |window| {
+		(
+			motion::to("fill", if spec.focused { fill_focused } else { fill_rest }, move_focus, Travel::Tone, window, cx),
+			motion::to("edge", if spec.focused { ring } else { edge }, move_focus, Travel::Tone, window, cx),
+		)
+	});
 	let box_el = div()
 		.id(id)
 		.when(spec.full_width, |el| el.w_full())
@@ -39,6 +45,9 @@ pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Win
 		.items_center()
 		.rounded(radius)
 		.bg(fill)
+		.when(spec.focused, |el| el.border_2())
+		.when(!spec.focused, |el| el.border_1())
+		.border_color(border_color)
 		.child(inner)
 		.test_support();
 	let error_line = spec.error.map(|text| Words::new(text, Role::Ui, error_color).named(spec.page, &format!("{}-error", spec.thing)));

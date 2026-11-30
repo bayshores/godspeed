@@ -67,15 +67,10 @@ impl SettingsHarness {
 impl Render for SettingsHarness {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let viewport = window.viewport_size();
-		let class = Width::of(viewport.width);
 		let tokens = &cx.look().tokens;
-		let inset = tokens.space.inset.at(class);
-		let nav_w = tokens.size.nav.at(class);
-		let page_w = match nav_w {
-			Some(n) => viewport.width - n - inset,
-			None => viewport.width - inset * 2.,
-		};
-		let page_h = viewport.height - inset * 2.;
+		let strip_w = tokens.size.strip_w;
+		let page_w = viewport.width - strip_w;
+		let page_h = viewport.height;
 		let room = Room { size: size(page_w, page_h - px(52.)), width: Width::of(page_w) };
 
 		let tab_bar = draw_tab_bar(self.tab, cx);
@@ -98,27 +93,12 @@ impl Render for SettingsHarness {
 		};
 
 		let tokens = &cx.look().tokens;
-		let sidebar = nav_w.map(|w| {
-			v_flex()
-				.w(w)
-				.h_full()
-				.flex_none()
-				.p(px(14.))
-				.gap(px(4.))
-				.bg(tokens.surface.side)
-				.child(div().pb(px(10.)).px(px(8.)).child(Words::new("godspeed", Role::Section, tokens.text.one).named("nav", "brand")))
-				.child(nav_row("Home", false, cx))
-				.child(nav_row("Ask", false, cx))
-				.child(nav_row("Settings", true, cx))
-		});
-
 		let page_box = v_flex()
-			.id(reg_fills("page", "settings host page fills the Quiet window"))
+			.id(reg_fills("page", "settings host page fills the window"))
 			.flex_1()
 			.min_w_0()
 			.h_full()
 			.min_h_0()
-			.rounded(tokens.radius.panel)
 			.bg(tokens.surface.page)
 			.overflow_hidden()
 			.child(tab_bar)
@@ -128,20 +108,9 @@ impl Render for SettingsHarness {
 		h_flex()
 			.size_full()
 			.bg(tokens.surface.frame)
-			.children(sidebar)
-			.child(div().flex_1().min_w_0().h_full().p(inset).child(page_box))
+			.child(div().flex_1().min_w_0().h_full().child(page_box))
+			.child(div().w(strip_w).h_full().flex_none().bg(tokens.surface.bar))
 	}
-}
-
-fn nav_row(label: &'static str, active: bool, cx: &gpui_kit::App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("nav", label), KeyKind::Nav)
-		.selected(active)
-		.w_full()
-		.h(px(34.))
-		.px(px(10.))
-		.child(Words::new(label, Role::Ui, if active { tokens.text.one } else { tokens.text.two }).named("nav", label))
-		.into_any_element()
 }
 
 fn draw_tab_bar(active: Tab, cx: &gpui_kit::App) -> AnyElement {

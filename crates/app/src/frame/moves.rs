@@ -29,11 +29,9 @@ impl Frame {
 		self.tell(cx);
 	}
 
-	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
-	/// slid in over a narrow page slides away.
+	/// Goes to `place`: the page there comes in with the look's page change.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
 		self.pending_space = None;
-		self.nav_out = false;
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}

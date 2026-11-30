@@ -12,7 +12,7 @@ use gpui_kit::base::{Interpolate as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AbsoluteLength, AnyElement, App, BoxShadow, ClickEvent, DefiniteLength, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AbsoluteLength, AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, px};
 
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
@@ -21,11 +21,11 @@ use crate::motion::{self, Travel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyKind {
-	/// A row, tab or icon key on a page or in its head; picked, it has the look's `selected` fill.
+	/// A row, tab or icon key on a page; picked, it has the look's `selected` fill.
 	Flat,
-	/// A row of the navigation; picked, it has the look's `nav_selected` fill.
-	Nav,
-	/// An ordinary key with words, on its own fill and the look's lift.
+	/// A flat word or tab on the dark bar/strip/popup, hovering in `tokens.bar.hover` on every theme.
+	Bar,
+	/// An ordinary key with words, on its own fill and crisp edge border.
 	Plain,
 	/// An ordinary key on a raised object, a step lighter than the object.
 	OnRaised,
@@ -63,6 +63,8 @@ pub(crate) struct Key {
 	fill_share: f32,
 	/// Its corner, where it is not the look's key corner.
 	corner: Option<Pixels>,
+	/// Caller-owned solid rest fill (lit space tab, active bar word, pop-up key).
+	custom_fill: Option<Hsla>,
 	on_click: Option<OnClick>,
 	tip: Option<SharedString>,
 	/// Caller-owned focus handle when a parent control moves focus between its child keys directly.
@@ -72,7 +74,7 @@ pub(crate) struct Key {
 impl Key {
 	/// A key laid out as a row: its content in a line, centred down its height.
 	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
-		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, keep_end: false, children: Vec::new(), fill_share: 1., corner: None, on_click: None, tip: None, focus: None }
+		Key { id, kind, picked: false, slid: false, base: div().flex().items_center().flex_none().cursor_pointer(), lead: None, end: None, keep_end: false, children: Vec::new(), fill_share: 1., corner: None, custom_fill: None, on_click: None, tip: None, focus: None }
 	}
 
 	/// Uses `handle` instead of creating a separate keyed focus handle inside `Key::render`.
@@ -84,6 +86,12 @@ impl Key {
 	/// Rounds it by `corner` in place of the look's key corner.
 	pub(crate) fn corner(mut self, corner: Pixels) -> Key {
 		self.corner = Some(corner);
+		self
+	}
+
+	/// Uses `color` as this key's solid surface fill instead of the default kind tones.
+	pub(crate) fn fill(mut self, color: Hsla) -> Key {
+		self.custom_fill = Some(color);
 		self
 	}
 
@@ -129,15 +137,6 @@ impl Key {
 		self.tip = Some(tip.into());
 		self
 	}
-
-	/// Drops the tooltip while the key is covered: gpui keeps a tip it began to show, or shows one
-	/// it was waiting on, as long as the pointer is inside the key's bounds, covered or not.
-	pub(crate) fn covered(mut self, covered: bool) -> Key {
-		if covered {
-			self.tip = None;
-		}
-		self
-	}
 }
 
 impl Styled for Key {
@@ -173,30 +172,38 @@ impl RenderOnce for Key {
 			KeyKind::Main => tokens.keys.main,
 			KeyKind::Danger => crate::look::tokens::KeyTones {
 				rest: tokens.status.wrong,
-				hover: tokens.status.wrong.blend(tokens.text.one.opacity(0.12)),
+				hover: tokens.status.wrong.blend(tokens.text.max.opacity(0.20)),
 				pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
 			},
-			KeyKind::Flat | KeyKind::Nav => tokens.keys.flat,
+			KeyKind::Flat => tokens.keys.flat,
+			KeyKind::Bar => crate::look::tokens::KeyTones { rest: tokens.bar.hover.opacity(0.), hover: tokens.bar.hover, pressed: tokens.bar.border },
 		};
-		let picked = if self.kind == KeyKind::Nav { tokens.surface.nav_selected } else { tokens.surface.selected };
+		let picked = if self.kind == KeyKind::Bar { tokens.bar.hover } else { tokens.surface.selected };
 		let share = self.fill_share;
-		let lift = if self.kind == KeyKind::Plain { tokens.shadow.lift.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(share), ..shadow.clone() }).collect() } else { Vec::new() };
+		let border_edge = matches!(self.kind, KeyKind::Plain | KeyKind::OnRaised).then_some(tokens.surface.edge.opacity(share));
 		let radius = self.corner.unwrap_or(tokens.radius.key);
+		let press_tint = tokens.surface.frame.opacity(0.12);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = *pointer.read(cx);
 		let keys = self.focus.unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = over || focus::within(&keys, window, cx);
+		let custom_fill = self.custom_fill;
 		let (fill, sink) = window.with_element_namespace(self.id.clone(), |window| {
 			// A spring may pass its end; the content never rises above its place.
 			let sink = motion::pressed(held, &press, window, cx).clamp(0., 1.);
-			let (target, mv) = match (self.picked, over) {
-				(true, _) if self.slid => (tones.rest, hover.leave),
-				(true, _) => (picked, hover.enter),
-				(false, true) => (tones.hover, hover.enter),
-				(false, false) => (tones.rest, hover.leave),
+			let fill = if let Some(solid) = custom_fill {
+				solid.interpolate(&solid.blend(press_tint), sink).opacity(share)
+			} else {
+				let (target, mv) = match (self.picked, over) {
+					(true, _) if self.slid => (tones.rest, hover.leave),
+					(true, _) => (picked, hover.enter),
+					(false, true) => (tones.hover, hover.enter),
+					(false, false) => (tones.rest, hover.leave),
+				};
+				let fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
+				fill.interpolate(&tones.pressed, sink).opacity(share)
 			};
-			let fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			(fill.interpolate(&tones.pressed, sink).opacity(share), sink)
+			(fill, sink)
 		});
 		let set = move |change: fn(&mut Pointer)| {
 			let pointer = pointer.clone();
@@ -226,7 +233,7 @@ impl RenderOnce for Key {
 			.id(self.id)
 			.bg(fill)
 			.rounded(radius)
-			.shadow(lift)
+			.when_some(border_edge, |el, color| el.border_1().border_color(color))
 			.pt(given + px(2. * sink))
 			.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) })
 			.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))

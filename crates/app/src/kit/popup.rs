@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::base::{Popup, Selectable};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, BoxShadow, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px};
 
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -173,12 +173,6 @@ fn travel_offset(anchor: Anchor, travel: Pixels, near: f32) -> Pixels {
 	}
 }
 
-/// `shadows` scaled by `share`, so a fading surface does not show a dark slab under it.
-pub(crate) fn faded_shadow(shadows: &[BoxShadow], share: f32) -> Vec<BoxShadow> {
-	let alpha = share * share;
-	shadows.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(alpha), ..shadow.clone() }).collect()
-}
-
 /// Shared callback for pop-up, menu and notice actions.
 pub(crate) type OnAction = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Key-down handler attached directly to an open pop-up's focused host.
@@ -314,7 +308,7 @@ where
 	host(
 		HostSpec { id, anchor, on_open: None, on_key: None },
 		trigger,
-		move |control, opacity, window, cx| {
+		move |control, _opacity, window, cx| {
 			let tokens = &cx.look().tokens;
 			let look = &tokens.card;
 			let max_w = (window.viewport_size().width - px(16.)).max(px(160.));
@@ -324,8 +318,9 @@ where
 				.w(width)
 				.p(look.padding)
 				.bg(look.fill)
+				.border_1()
+				.border_color(look.rim)
 				.rounded(look.radius)
-				.shadow(faded_shadow(&tokens.shadow.float, opacity))
 				.child(body(control, window, cx))
 				.test_support()
 				.into_any_element()

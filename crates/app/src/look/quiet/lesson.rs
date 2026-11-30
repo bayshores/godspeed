@@ -421,7 +421,7 @@ fn column(model: &LessonModel, seen: &Seen, gutter: Pixels, color: Hsla, show_re
 		let (label, content, apart) = match block {
 			Block::Passage { label, text } => (
 				label.clone(),
-				in_role(Role::Reading, cx.look().tokens.text.one, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(),
+				in_role(Role::Reading, cx.look().tokens.text.body, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(),
 				if label.is_some() { STEPS_APART } else { BLOCKS_APART },
 			),
 			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),

@@ -11,18 +11,8 @@ use crate::records::progress::SpaceProgress;
 
 const DAYS: usize = 7;
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct Studied {
-	/// Each of the last 7 days, oldest first: whether it has an answer.
-	pub(crate) days: [bool; DAYS],
-	/// "4 of 7 days".
-	pub(crate) count: String,
-	/// "You studied 4 of the last 7 days and answered 31 questions."
-	pub(crate) line: String,
-}
-
 /// A lesson listed twice in one payload counts once.
-pub(crate) fn studied(payloads: &[&SpaceProgress], now_ms: i64) -> Studied {
+pub(crate) fn studied_line(payloads: &[&SpaceProgress], now_ms: i64) -> String {
 	let today = local_day(now_ms);
 	let days: Vec<String> = (0..DAYS).rev().map(|back| add_days(&today, -(back as i64))).collect();
 	let mut answers = [0_u32; DAYS];
@@ -38,12 +28,11 @@ pub(crate) fn studied(payloads: &[&SpaceProgress], now_ms: i64) -> Studied {
 	}
 	let lit = answers.map(|n| n > 0);
 	let (studied, total) = (lit.iter().filter(|day| **day).count(), answers.iter().sum::<u32>());
-	let line = if total == 0 {
+	if total == 0 {
 		"No studying in the last 7 days.".to_owned()
 	} else {
 		format!("You studied {studied} of the last 7 days and answered {total} {}.", if total == 1 { "question" } else { "questions" })
-	};
-	Studied { days: lit, count: format!("{studied} of 7 days"), line }
+	}
 }
 
 #[cfg(test)]
@@ -69,7 +58,7 @@ mod tests {
 	}
 
 	fn line(payloads: &[SpaceProgress], now: i64) -> String {
-		studied(&payloads.iter().collect::<Vec<_>>(), now).line
+		studied_line(&payloads.iter().collect::<Vec<_>>(), now)
 	}
 
 	#[test]
@@ -77,8 +66,6 @@ mod tests {
 		// Friday the 13th: the window starts Saturday the 7th at 00:00.
 		let payloads = [space(vec![lesson("l", &[at(6, 23, 55), at(7, 0, 5), at(13, 9, 0)])])];
 		assert_eq!(line(&payloads, at(13, 12, 0)), "You studied 2 of the last 7 days and answered 2 questions.");
-		let shown = studied(&payloads.iter().collect::<Vec<_>>(), at(13, 12, 0));
-		assert_eq!((shown.days, shown.count.as_str()), ([true, false, false, false, false, false, true], "2 of 7 days"));
 	}
 
 	#[test]
@@ -105,7 +92,6 @@ mod tests {
 
 	#[test]
 	fn no_answers_in_the_last_7_days() {
-		let shown = studied(&[&space(vec![lesson("old", &[at(2, 12, 0)])])], at(13, 12, 0));
-		assert_eq!((shown.line.as_str(), shown.count.as_str(), shown.days), ("No studying in the last 7 days.", "0 of 7 days", [false; 7]));
+		assert_eq!(line(&[space(vec![lesson("old", &[at(2, 12, 0)])])], at(13, 12, 0)), "No studying in the last 7 days.");
 	}
 }

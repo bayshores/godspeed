@@ -87,8 +87,6 @@ pub(crate) struct Frame {
 	activity: ActivityState,
 	/// When Activity last opened or closed, for its move; none if it never has.
 	activity_changed: Option<Moment>,
-	/// The navigation is slid in over a narrow page.
-	nav_out: bool,
 	/// Live lesson work and job rows listed in Activity, each with its monotonic row number.
 	watched: Vec<(u64, ActivityRow)>,
 	/// How many rows Activity has been given.
@@ -276,7 +274,6 @@ impl Frame {
 			now: clock::now_ms(),
 			activity: ActivityState::default(),
 			activity_changed: None,
-			nav_out: false,
 			watched: Vec::new(),
 			rows_added: 0,
 			last_space: None,
@@ -555,10 +552,11 @@ impl Frame {
 		window.focus(&self.focus, cx);
 	}
 
-	/// Slides the navigation in over a narrow page, or away.
-	pub(crate) fn slide_nav(&mut self, out: bool, cx: &mut Context<Self>) {
-		self.nav_out = out;
-		cx.notify();
+	/// Opens the configured godspeed folder in the OS file manager when running with live services.
+	pub(crate) fn open_godspeed_folder(&self) {
+		if let Some(app) = &self.app {
+			crate::os::menus::open_godspeed_folder(app.clone());
+		}
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -661,8 +659,7 @@ impl Render for Frame {
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
 		let page_modals = self.page_modals_drawn(&frame, &spaces, &teacher, window, cx);
-		let (activity, activity_changed, nav_out, watched) = (self.activity, self.activity_changed, self.nav_out, self.watched.clone());
-		let new_learner = self.feed.read(cx).data().spaces.ready().is_some() && spaces.is_empty();
+		let (activity, activity_changed, watched) = (self.activity, self.activity_changed, self.watched.clone());
 		let doing = self.teacher_doing(cx);
 		let follow = self.view_state.state().follow;
 		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
@@ -673,10 +670,10 @@ impl Render for Frame {
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
+			now: self.now,
 			spaces,
 			closed_spaces,
 			has_no_space_lessons,
-			new_learner,
 			head,
 			page,
 			teacher,
@@ -689,7 +686,6 @@ impl Render for Frame {
 			teacher_popover,
 			follow,
 			activity_width,
-			nav_out,
 			magnifier_zoom: self.magnifier.zoom,
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),

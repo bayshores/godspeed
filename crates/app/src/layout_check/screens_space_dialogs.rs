@@ -32,6 +32,7 @@ use crate::records::spaces::Space;
 
 #[test]
 pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
+	LazyLock::force(&RUNTIME);
 	check_progress_continue_and_more_menu();
 	check_add_and_edit_space_dialogs();
 	check_sidebar_add_space_menu_and_no_space_progress();

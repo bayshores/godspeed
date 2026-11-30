@@ -300,7 +300,7 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		.child(Words::new(detail.line.clone(), Role::Body, tokens.text.two).named(PAGE, "detail-line"))
 		.child(v_flex().w_full().gap(px(10.)).children(questions))
 		.child(keys.pt(px(8.)));
-	let detail = div().id(reg("progress:detail")).w_full().child(body).test_support();
+	let detail = div().id(reg("progress:detail")).w_full().when(beside.is_some(), |el| el.pb(px(140.))).child(body).test_support();
 	match beside {
 		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).test_support().into_any_element(),
 		None => detail.into_any_element(),

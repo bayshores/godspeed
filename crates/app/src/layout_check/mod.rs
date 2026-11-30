@@ -70,16 +70,9 @@ const WIDTHS: [(f32, Width); 4] = [(720., Width::Narrow), (1100., Width::Medium)
 /// When set in the environment, each checked screen also writes a PNG to the temporary folder.
 const GS_LAYOUT_PICTURES: &str = "GS_LAYOUT_PICTURES";
 
-/// The page area the frame leaves in a window of `window` with the navigation `nav` wide at each
-/// width: less the navigation when it shows, and the inset on each side it is not.
+/// The page area the frame leaves in a window of `window`: the window less the 28 px right-edge strip.
 fn predicted_page(window: Size<Pixels>, cx: &App) -> Pixels {
-	let tokens = &cx.look().tokens;
-	let class = Width::of(window.width);
-	let inset = tokens.space.inset.at(class);
-	match tokens.size.nav.at(class) {
-		Some(nav) => window.width - nav - inset,
-		None => window.width - inset * 2.,
-	}
+	window.width - cx.look().tokens.size.strip_w
 }
 
 /// A frame `width` wide drawing `data` at `place`, with no change of page in motion. The records are
@@ -123,9 +116,9 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	}
 }
 
-/// The teacher's key: its row in the sidebar, or its dot in the head where the sidebar is hidden.
-fn teacher_key(width: f32) -> ElementId {
-	if Width::of(px(width)) == Width::Narrow { ctl("head", "teacher") } else { ctl("nav", "teacher") }
+/// The teacher's key in the right-edge strip, identical at every window width.
+fn teacher_key(_width: f32) -> ElementId {
+	ctl("nav", "teacher")
 }
 
 /// How many animation frames the settled window asks for on one fresh draw.
@@ -141,13 +134,13 @@ fn frames_asked_at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle) ->
 
 /// Checks every geometric rule (rules 1 to 3, 5, 6, 8 and hollow box) on the current frame.
 fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width, activity: bool) -> Vec<String> {
-	let (found, viewport, without, beside, inset) = cx
+	let (found, viewport, without, beside) = cx
 		.update_window(window, |_, window, cx| {
 			let tokens = &cx.look().tokens;
-			(Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx), tokens.size.activity, tokens.space.inset.at(class))
+			(Found::all(&window.elements()), window.viewport_size(), predicted_page(window.viewport_size(), cx), tokens.size.activity)
 		})
 		.unwrap();
-	let room = activity.then(|| ActivityRoom::of(without, beside, inset));
+	let room = activity.then(|| ActivityRoom::of(without, beside, px(0.)));
 	// With Activity beside, the page is what it leaves; where it takes the page, no page is drawn.
 	let page = match room {
 		None => Some((without, class)),

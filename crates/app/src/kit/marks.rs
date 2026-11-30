@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Hsla, Window, div, px};
+use gpui_kit::{App, Div, Window, div, px};
 
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -14,11 +14,6 @@ use crate::motion::moment::Moment;
 pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
-}
-
-/// The 8 pt round dot of a status, in `color`: the one round thing the look draws.
-pub(crate) fn dot(color: Hsla) -> Div {
-	div().size(px(8.)).flex_none().rounded_full().bg(color)
 }
 
 /// How far a thing is in its done form, 0 to 1, for its check and for its strike: one marked done

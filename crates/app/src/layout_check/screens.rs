@@ -241,12 +241,11 @@ pub(super) fn all() -> Vec<Screen> {
 /// Opens `screen` in a window `width` by `height` with Activity open when `activity`, runs its
 /// preparation, and returns the settled context, window and frame.
 pub(super) fn open_screen(screen: &Screen, width: f32, height: f32, activity: bool) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
-	let class = crate::look::compose::Width::of(px(width));
 	let (mut cx, window, frame) = open_in(size(px(width), px(height)), screen.data, screen.place.clone());
 	// A lesson plays its turn with Activity already open beside it. Where Activity takes the page,
 	// the lesson cannot be answered under it, so Activity opens once the lesson has got there.
 	let takes_page = cx
-		.update_window(window, |_, window, cx| ActivityRoom::of(predicted_page(window.viewport_size(), cx), cx.look().tokens.size.activity, cx.look().tokens.space.inset.at(class)) == ActivityRoom::TakesPage)
+		.update_window(window, |_, window, cx| ActivityRoom::of(predicted_page(window.viewport_size(), cx), cx.look().tokens.size.activity, px(0.)) == ActivityRoom::TakesPage)
 		.unwrap();
 	let open_first = activity && !(screen.lesson && takes_page);
 	if open_first {

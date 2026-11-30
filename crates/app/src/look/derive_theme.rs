@@ -1,20 +1,20 @@
-//! Dynamic Quiet theme derivation: ports `src/shared/core/ink.ts` and
-//! `src/frontend/components/settings/appearance-model.ts` to derive full Quiet `Tokens` for all 6
-//! background presets (Graphite, Night, Black, Midnight, Forest, Paper light), any custom `#rrggbb`
-//! color, reading font override, and text size scaling while preserving WCAG contrast minimums.
+//! Dynamic `v0.6.83` ("Book + Color") theme derivation: exact port of `src/shared/core/ink.ts` and
+//! `src/frontend/components/settings/appearance-model.ts` for all 6 background presets (Graphite,
+//! Night, Black, Midnight, Forest, Paper light), any custom `#rrggbb` color, reading font override,
+//! and text size scaling while preserving WCAG contrast minimums.
 
 use gpui_kit::{Hsla, SharedString, px, rgb};
 
 use super::quiet;
-use super::tokens::{KeyTones, Keys, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale};
+use super::tokens::{KeyTones, Keys, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, hex};
 use crate::view_state::{DEFAULT_TEXT_SIZE, snap_text_size};
 
-/// Graphite: Quiet's default background (stored as `None` in settings).
+/// Graphite: default background (stored as `None` in settings).
 pub(crate) const GRAPHITE_HEX: &str = "#0c0c0c";
-/// Paper: the one light background preset, hand-picked for warm contrast.
+/// Paper: the one light background preset, hand-picked for warm book contrast.
 pub(crate) const PAPER_HEX: &str = "#c9c7bd";
 
-/// All six Background presets in today's order.
+/// All six Background presets in stored order.
 pub(crate) const BACKGROUND_PRESETS: [(&str, Option<&str>); 6] = [
 	("Graphite", None),
 	("Night", Some("#1b1b19")),
@@ -24,17 +24,22 @@ pub(crate) const BACKGROUND_PRESETS: [(&str, Option<&str>); 6] = [
 	("Paper", Some(PAPER_HEX)),
 ];
 
-/// App icon choices in today's order (`None` = Graphite default).
+/// App icon choices in stored order (`None` = Graphite default).
 pub(crate) const ICON_CHOICES: [(&str, Option<&str>); 3] = [
 	("Graphite", None),
 	("Paper", Some("paper")),
 	("Classic", Some("classic")),
 ];
 
-/// Default Quiet reading family when no reading font override is saved.
-pub(crate) const DEFAULT_READING_FONT: &str = "Mona Sans";
+/// Default reading family when no reading font override is saved.
+pub(crate) const DEFAULT_READING_FONT: &str = "Literata";
 
-/// Active appearance parameters that drive Quiet's live `Tokens`.
+/// The eight space colors (`--lh-space-1..8`), identical on every background.
+const SPACE_HEX: [&str; 8] = ["#6f8da6", "#957b94", "#6f9a7e", "#b3665c", "#c2aa5c", "#6e9c9a", "#8e9467", "#a9836a"];
+/// The one ink that reads on all eight space colors (`--lh-on-space`).
+const ON_SPACE: u32 = 0x0c0c0c;
+
+/// Active appearance parameters that drive live `Tokens`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearanceSpec {
 	pub(crate) background: Option<String>,
@@ -56,7 +61,9 @@ impl AppearanceSpec {
 
 #[derive(Clone, Copy)]
 enum InkLevel {
+	Max,
 	Text,
+	Body,
 	Muted,
 	Faint,
 	Edge,
@@ -65,7 +72,9 @@ enum InkLevel {
 impl InkLevel {
 	fn spec(self) -> (f64, f64) {
 		match self {
+			InkLevel::Max => (7.0, 0.92),
 			InkLevel::Text => (7.0, 0.82),
+			InkLevel::Body => (6.0, 0.76),
 			InkLevel::Muted => (4.5, 0.68),
 			InkLevel::Faint => (4.5, 0.62),
 			InkLevel::Edge => (3.0, 0.47),
@@ -171,6 +180,17 @@ fn soft_ink(bg: Oklch, l: f64) -> RgbF {
 	from_oklch(Oklch { l, c: a.hypot(b), h: b.atan2(a) })
 }
 
+fn spot_ink(color: RgbF, dark: bool) -> RgbF {
+	let ok = to_oklch(color);
+	from_oklch(if dark { Oklch { l: 0.8, c: ok.c * 1.35, h: ok.h } } else { Oklch { l: 0.4, c: ok.c * 1.4, h: ok.h } })
+}
+
+fn tint_for(bg: RgbF) -> RgbF {
+	let ok = to_oklch(bg);
+	let tinted = if ok.c < 0.01 { soft_ink(ok, 0.86) } else { from_oklch(Oklch { l: 0.82, c: 0.08, h: ok.h }) };
+	reach(tinted, &[bg], 7.0)
+}
+
 fn reach(color: RgbF, surfaces: &[RgbF], min_contrast: f64) -> RgbF {
 	let start = to_oklch(color);
 	let lighter = surfaces.first().is_none_or(|s| luminance(*s) < 0.4);
@@ -203,7 +223,7 @@ fn readable_accent(color: RgbF, surfaces: &[RgbF]) -> RgbF {
 	reach(color, surfaces, 4.5)
 }
 
-/// Ensures any non-Paper picked color is dark enough for Quiet's light text on all derived surfaces.
+/// Ensures any non-Paper picked color is dark enough for light text on all derived surfaces.
 pub(crate) fn readable_background(hex: &str) -> String {
 	if hex.eq_ignore_ascii_case(PAPER_HEX) {
 		return PAPER_HEX.to_owned();
@@ -218,7 +238,7 @@ pub(crate) fn readable_background(hex: &str) -> String {
 		start_rgb
 	};
 	for _ in 0..64 {
-		let panels = [shift_rgb(bg, 14.0), shift_rgb(bg, 25.0), shift_rgb(bg, 32.0)];
+		let panels = [shift_rgb(bg, 8.0), shift_rgb(bg, 22.0), shift_rgb(bg, 39.0)];
 		let muted = ink_for(bg, InkLevel::Muted, &panels);
 		if std::iter::once(bg).chain(panels).all(|s| contrast_ratio(muted, s) >= 4.5) {
 			break;
@@ -242,9 +262,9 @@ pub(crate) fn preset_swatch(hex: &str) -> (Hsla, Hsla, Hsla) {
 	}
 	let safe = readable_background(hex);
 	let bg = parse_hex_rgb(&safe).unwrap_or([0.05, 0.05, 0.05]);
-	let raised = shift_rgb(bg, 16.0);
-	let fg = ink_for(bg, InkLevel::Text, &[raised]);
-	(rgb_to_hsla(bg), rgb_to_hsla(raised), rgb_to_hsla(fg))
+	let card = shift_rgb(bg, 8.0);
+	let fg = ink_for(bg, InkLevel::Text, &[card, shift_rgb(bg, 22.0), shift_rgb(bg, 39.0)]);
+	(rgb_to_hsla(bg), rgb_to_hsla(card), rgb_to_hsla(fg))
 }
 
 fn scale_role(role: TypeRole, factor: f32) -> TypeRole {
@@ -256,6 +276,7 @@ fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 		return base;
 	}
 	TypeScale {
+		small: scale_role(base.small, factor),
 		ui: scale_role(base.ui, factor),
 		body: scale_role(base.body, factor),
 		key: scale_role(base.key, factor),
@@ -263,6 +284,9 @@ fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 		section: scale_role(base.section, factor),
 		title: scale_role(base.title, factor),
 		display: scale_role(base.display, factor),
+		page_title: scale_role(base.page_title, factor),
+		page_title_narrow: scale_role(base.page_title_narrow, factor),
+		count: scale_role(base.count, factor),
 		note: scale_role(base.note, factor),
 		mark: scale_role(base.mark, factor),
 		mark_narrow: scale_role(base.mark_narrow, factor),
@@ -272,169 +296,241 @@ fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 	}
 }
 
+fn derive_spaces(surfaces: &[RgbF], dark: bool) -> [SpaceColors; 8] {
+	std::array::from_fn(|i| {
+		let base = parse_hex_rgb(SPACE_HEX[i]).unwrap_or([0.5, 0.5, 0.5]);
+		let spot = readable_accent(spot_ink(base, dark), surfaces);
+		SpaceColors { fill: rgb_to_hsla(base), spot: rgb_to_hsla(spot) }
+	})
+}
+
 fn apply_palette(tokens: &mut Tokens, background: &str) {
 	if background.eq_ignore_ascii_case(PAPER_HEX) {
 		apply_paper_palette(tokens);
 		return;
 	}
 	let safe = readable_background(background);
-	let bg = parse_hex_rgb(&safe).unwrap_or([0.06, 0.06, 0.06]);
-	let frame = shift_rgb(bg, -11.0);
-	let hover = shift_rgb(bg, 7.0);
-	let raised = shift_rgb(bg, 14.0);
-	let raised_hover = shift_rgb(bg, 21.0);
-	let overlay = shift_rgb(bg, 18.0);
-	let selected = shift_rgb(bg, 25.0);
-	let track = shift_rgb(bg, 32.0);
-	let panels = [raised, overlay, selected];
+	let bg = parse_hex_rgb(&safe).unwrap_or([0.05, 0.05, 0.05]);
+	let card = shift_rgb(bg, 8.0);
+	let accent = shift_rgb(bg, 22.0);
+	let sheet_lip = shift_rgb(bg, 46.0);
+	let border = shift_rgb(bg, 47.0);
+	let bar_rgb = shift_rgb(bg, -12.0);
+	let panels = [card, accent, shift_rgb(bg, 39.0)];
 
-	let text_one = ink_for(bg, InkLevel::Text, &panels);
-	let text_two = ink_for(bg, InkLevel::Muted, &panels);
-	let text_three = ink_for(bg, InkLevel::Faint, &[raised, selected]);
-	let text_four = ink_for(bg, InkLevel::Edge, &[raised]);
-	let surfaces = [bg, raised, selected];
+	let fg = ink_for(bg, InkLevel::Text, &panels);
+	let body = ink_for(bg, InkLevel::Body, &panels);
+	let muted = ink_for(bg, InkLevel::Muted, &panels);
+	let quiet = ink_for(bg, InkLevel::Faint, &[card, accent]);
+	let edge = ink_for(bg, InkLevel::Edge, &[card]);
+	let max = ink_for(bg, InkLevel::Max, &panels);
+	let tint = tint_for(bg);
+	let surfaces = [bg, card, accent];
 
+	let bar_hsla = rgb_to_hsla(bar_rgb);
+	let fg_hsla = rgb_to_hsla(fg);
+	let border_hsla = rgb_to_hsla(border);
+	let highlight_hsla = hex(0x5a5332);
+
+	let status_rgb = |hex_str: &str| readable_accent(parse_hex_rgb(hex_str).unwrap_or([0.5, 0.5, 0.5]), &surfaces);
+	let right = rgb_to_hsla(status_rgb("#5c9f76"));
+	let wrong = rgb_to_hsla(status_rgb("#c05c51"));
+	let soon = rgb_to_hsla(status_rgb("#c9a938"));
+
+	tokens.is_light = false;
 	tokens.surface = Surfaces {
-		frame: rgb_to_hsla(frame),
+		frame: bar_hsla,
+		bar: bar_hsla,
+		bar_ink: fg_hsla,
 		page: rgb_to_hsla(bg),
-		side: rgb_to_hsla(frame),
-		nav_selected: rgb_to_hsla(raised),
-		selected: rgb_to_hsla(selected),
-		overlay: rgb_to_hsla(overlay),
-		placeholder: rgb_to_hsla(raised),
-		dim: rgb_to_hsla(frame).opacity(0.6),
-		raised: rgb_to_hsla(raised),
-		raised_hover: rgb_to_hsla(raised_hover),
-		track: rgb_to_hsla(track),
-		hover: rgb_to_hsla(hover),
+		sheet: rgb_to_hsla(card),
+		sheet_lip: rgb_to_hsla(sheet_lip),
+		well: rgb_to_hsla(card),
+		border: border_hsla,
+		edge: rgb_to_hsla(edge),
+		highlight: highlight_hsla,
+		tint: rgb_to_hsla(tint),
+		stamp: hex(0xb3665c),
+		selected: rgb_to_hsla(accent),
+		overlay: bar_hsla,
+		placeholder: rgb_to_hsla(card),
+		dim: bar_hsla.opacity(0.6),
+		raised: rgb_to_hsla(card),
+		raised_hover: rgb_to_hsla(accent),
+		track: border_hsla,
+		hover: rgb_to_hsla(accent),
 	};
 	tokens.text = TextTiers {
-		one: rgb_to_hsla(text_one),
-		two: rgb_to_hsla(text_two),
-		three: rgb_to_hsla(text_three),
-		four: rgb_to_hsla(text_four),
-		on_main: rgb_to_hsla(frame),
-		main_mark: rgb_to_hsla(text_four),
+		one: fg_hsla,
+		body: rgb_to_hsla(body),
+		two: rgb_to_hsla(muted),
+		three: rgb_to_hsla(quiet),
+		four: rgb_to_hsla(edge),
+		max: rgb_to_hsla(max),
+		on_main: rgb_to_hsla(bg),
+		on_space: hex(ON_SPACE),
+		main_mark: rgb_to_hsla(edge),
 	};
-	let status_rgb = |hex_str: &str| readable_accent(parse_hex_rgb(hex_str).unwrap_or([0.5, 0.5, 0.5]), &surfaces);
-	let right = status_rgb("#76cf8a");
-	let wrong = status_rgb("#ec7b74");
-	let soon = status_rgb("#f2b966");
+	tokens.bar = bar_tones(bar_hsla, fg_hsla, border_hsla, highlight_hsla, (right, wrong, soon));
 	tokens.status = Status {
-		right: rgb_to_hsla(right),
-		wrong: rgb_to_hsla(wrong),
-		soon: rgb_to_hsla(soon),
+		right,
+		wrong,
+		soon,
 		ramp: [
-			rgb_to_hsla(wrong),
-			rgb_to_hsla(status_rgb("#ee9a6c")),
-			rgb_to_hsla(soon),
-			rgb_to_hsla(status_rgb("#b9c97a")),
-			rgb_to_hsla(right),
+			wrong,
+			rgb_to_hsla(status_rgb("#cc8141")),
+			soon,
+			rgb_to_hsla(status_rgb("#8e9650")),
+			right,
 		],
 		right_wash: rgb_to_hsla(shift_rgb(bg, 14.0)),
 		wrong_wash: rgb_to_hsla(shift_rgb(bg, 16.0)),
 	};
+	tokens.spaces = derive_spaces(&surfaces, true);
+	let plain_rest = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.15));
+	let plain_hover = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.26));
+	let plain_press = rgb_to_hsla(bg).blend(fg_hsla.opacity(0.32));
+	let tint_hsla = rgb_to_hsla(tint);
 	tokens.keys = Keys {
-		flat: KeyTones { rest: rgb_to_hsla(hover).opacity(0.), hover: rgb_to_hsla(hover), pressed: rgb_to_hsla(raised_hover) },
-		plain: KeyTones { rest: rgb_to_hsla(raised), hover: rgb_to_hsla(raised_hover), pressed: rgb_to_hsla(selected) },
-		on_raised: KeyTones { rest: rgb_to_hsla(raised_hover), hover: rgb_to_hsla(selected), pressed: rgb_to_hsla(track) },
-		main: KeyTones { rest: rgb_to_hsla(text_one), hover: rgb_to_hsla([1.0, 1.0, 1.0]), pressed: rgb_to_hsla(text_two) },
+		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(shift_rgb(bg, 30.0)) },
+		plain: KeyTones { rest: plain_rest, hover: plain_hover, pressed: plain_press },
+		on_raised: KeyTones { rest: rgb_to_hsla(card).blend(fg_hsla.opacity(0.15)), hover: rgb_to_hsla(card).blend(fg_hsla.opacity(0.26)), pressed: rgb_to_hsla(card).blend(fg_hsla.opacity(0.32)) },
+		main: KeyTones { rest: tint_hsla, hover: tint_hsla.blend(hex(0xffffff).opacity(0.18)), pressed: fg_hsla },
 	};
 	sync_control_looks(tokens);
 }
 
 fn apply_paper_palette(tokens: &mut Tokens) {
-	let rgb_of = |s: &str| parse_hex_rgb(s).unwrap_or([0.8, 0.8, 0.76]);
-	let (frame, page, hover, raised, raised_hover, overlay, selected, track) = (
-		rgb_of("#c4c2b8"),
-		rgb_of("#d7d5cb"),
-		rgb_of("#cfcdc3"),
-		rgb_of("#e2e0d7"),
-		rgb_of("#ebe9e1"),
-		rgb_of("#e8e6dd"),
-		rgb_of("#c4c2b8"),
-		rgb_of("#b0aea5"),
-	);
-	let (one, two, three, four, on_main) = (rgb_of("#24231f"), rgb_of("#4f4d45"), rgb_of("#535149"), rgb_of("#6d6b62"), rgb_of("#f4f2ea"));
-	let surfaces = [page, raised, selected];
+	let rgb_of = |s: &str| parse_hex_rgb(s).unwrap_or([0.79, 0.78, 0.74]);
+	let bg = rgb_of(PAPER_HEX);
+	let card = rgb_of("#d7d5cb");
+	let accent = rgb_of("#cfcdc3");
+	let sheet_lip = rgb_of("#b0aea5");
+	let border = rgb_of("#a9a79d");
+	let edge = rgb_of("#6d6b62");
+	let bar_rgb = rgb_of("#24231f");
+	let bar_ink_rgb = rgb_of("#d7d5cb");
+	let highlight = rgb_of("#d8cb8e");
+	let fg = rgb_of("#24231f");
+	let body = rgb_of("#33322c");
+	let muted = rgb_of("#4f4d45");
+	let quiet = rgb_of("#535149");
+	let max = rgb_of("#000000");
+	let surfaces = [bg, card, accent];
 
+	let bar_hsla = rgb_to_hsla(bar_rgb);
+	let bar_ink_hsla = rgb_to_hsla(bar_ink_rgb);
+	let fg_hsla = rgb_to_hsla(fg);
+
+	let status_rgb = |hex_str: &str| readable_accent(rgb_of(hex_str), &surfaces);
+	let right = rgb_to_hsla(status_rgb("#5c9f76"));
+	let wrong = rgb_to_hsla(status_rgb("#c05c51"));
+	let soon = rgb_to_hsla(status_rgb("#c9a938"));
+
+	tokens.is_light = true;
 	tokens.surface = Surfaces {
-		frame: rgb_to_hsla(frame),
-		page: rgb_to_hsla(page),
-		side: rgb_to_hsla(frame),
-		nav_selected: rgb_to_hsla(page),
-		selected: rgb_to_hsla(selected),
-		overlay: rgb_to_hsla(overlay),
-		placeholder: rgb_to_hsla(hover),
-		dim: rgb_to_hsla(one).opacity(0.45),
-		raised: rgb_to_hsla(raised),
-		raised_hover: rgb_to_hsla(raised_hover),
-		track: rgb_to_hsla(track),
-		hover: rgb_to_hsla(hover),
+		frame: bar_hsla,
+		bar: bar_hsla,
+		bar_ink: bar_ink_hsla,
+		page: rgb_to_hsla(bg),
+		sheet: rgb_to_hsla(card),
+		sheet_lip: rgb_to_hsla(sheet_lip),
+		well: rgb_to_hsla(card),
+		border: rgb_to_hsla(border),
+		edge: rgb_to_hsla(edge),
+		highlight: rgb_to_hsla(highlight),
+		tint: fg_hsla,
+		stamp: hex(0xb3665c),
+		selected: rgb_to_hsla(accent),
+		overlay: bar_hsla,
+		placeholder: rgb_to_hsla(card),
+		dim: fg_hsla.opacity(0.45),
+		raised: rgb_to_hsla(card),
+		raised_hover: rgb_to_hsla(accent),
+		track: rgb_to_hsla(border),
+		hover: rgb_to_hsla(accent),
 	};
 	tokens.text = TextTiers {
-		one: rgb_to_hsla(one),
-		two: rgb_to_hsla(two),
-		three: rgb_to_hsla(three),
-		four: rgb_to_hsla(four),
-		on_main: rgb_to_hsla(on_main),
-		main_mark: rgb_to_hsla(track),
+		one: fg_hsla,
+		body: rgb_to_hsla(body),
+		two: rgb_to_hsla(muted),
+		three: rgb_to_hsla(quiet),
+		four: rgb_to_hsla(edge),
+		max: rgb_to_hsla(max),
+		on_main: rgb_to_hsla(bg),
+		on_space: hex(ON_SPACE),
+		main_mark: rgb_to_hsla(edge),
 	};
-	let status_rgb = |hex_str: &str| readable_accent(rgb_of(hex_str), &surfaces);
-	let right = status_rgb("#2e7a4b");
-	let wrong = status_rgb("#a83c32");
-	let soon = status_rgb("#9a6210");
+	// On Paper, floating pop-ups use bar-dark fill with readable status inks from globals.css `:root:not(.dark) .lh-popup`.
+	tokens.bar = bar_tones(bar_hsla, bar_ink_hsla, bar_hsla, hex(0x5a5332), (hex(0x7db290), hex(0xda958b), hex(0xc9a938)));
 	tokens.status = Status {
-		right: rgb_to_hsla(right),
-		wrong: rgb_to_hsla(wrong),
-		soon: rgb_to_hsla(soon),
+		right,
+		wrong,
+		soon,
 		ramp: [
-			rgb_to_hsla(wrong),
-			rgb_to_hsla(status_rgb("#a85820")),
-			rgb_to_hsla(soon),
-			rgb_to_hsla(status_rgb("#5e6d24")),
-			rgb_to_hsla(right),
+			wrong,
+			rgb_to_hsla(status_rgb("#cc8141")),
+			soon,
+			rgb_to_hsla(status_rgb("#8e9650")),
+			right,
 		],
-		right_wash: rgb_to_hsla(rgb_of("#c8d7c6")),
-		wrong_wash: rgb_to_hsla(rgb_of("#dfc5be")),
+		right_wash: rgb_to_hsla(rgb_of("#c4d2c0")),
+		wrong_wash: rgb_to_hsla(rgb_of("#d8bfb8")),
 	};
+	tokens.spaces = derive_spaces(&surfaces, false);
+	let page_hsla = rgb_to_hsla(bg);
+	let card_hsla = rgb_to_hsla(card);
 	tokens.keys = Keys {
-		flat: KeyTones { rest: rgb_to_hsla(hover).opacity(0.), hover: rgb_to_hsla(hover), pressed: rgb_to_hsla(selected) },
-		plain: KeyTones { rest: rgb_to_hsla(hover), hover: rgb_to_hsla(selected), pressed: rgb_to_hsla(track) },
-		on_raised: KeyTones { rest: rgb_to_hsla(page), hover: rgb_to_hsla(hover), pressed: rgb_to_hsla(selected) },
-		main: KeyTones { rest: rgb_to_hsla(one), hover: rgb_to_hsla(rgb_of("#12110f")), pressed: rgb_to_hsla(two) },
+		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(sheet_lip) },
+		plain: KeyTones { rest: page_hsla.blend(fg_hsla.opacity(0.12)), hover: page_hsla.blend(fg_hsla.opacity(0.22)), pressed: page_hsla.blend(fg_hsla.opacity(0.28)) },
+		on_raised: KeyTones { rest: card_hsla.blend(fg_hsla.opacity(0.12)), hover: card_hsla.blend(fg_hsla.opacity(0.22)), pressed: card_hsla.blend(fg_hsla.opacity(0.28)) },
+		main: KeyTones { rest: fg_hsla, hover: hex(0x000000), pressed: rgb_to_hsla(muted) },
 	};
 	sync_control_looks(tokens);
 }
 
 fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.ring.color = tokens.text.two;
-	tokens.dialog.fill = tokens.surface.overlay;
-	tokens.menu.fill = tokens.surface.overlay;
-	tokens.menu.row_hover = tokens.surface.selected;
-	tokens.card.fill = tokens.surface.raised;
-	tokens.notice.fill = tokens.surface.raised;
-	tokens.field.fill = tokens.surface.raised;
-	tokens.field.focused = tokens.surface.raised_hover;
+	// Floating pop-ups that own all their text (menus, notices) always use bar-dark `.lh-popup`.
+	// Dialogs and pop-up cards host caller content drawn in `tokens.text.one`, so on Paper light
+	// they sit on the sheet surface with a crisp border while dark themes stay bar-dark `#000000`.
+	let (container_fill, container_rim) = if tokens.is_light { (tokens.surface.sheet, tokens.surface.border) } else { (tokens.bar.fill, tokens.bar.rim) };
+	tokens.dialog.fill = container_fill;
+	tokens.dialog.rim = container_rim;
+	tokens.menu.fill = tokens.bar.fill;
+	tokens.menu.rim = tokens.bar.rim;
+	tokens.menu.row_hover = tokens.bar.hover;
+	tokens.card.fill = container_fill;
+	tokens.card.rim = container_rim;
+	tokens.notice.fill = container_fill;
+	tokens.notice.rim = container_rim;
+	tokens.field.fill = tokens.surface.well;
+	tokens.field.focused = tokens.surface.well;
+	tokens.field.border = tokens.surface.edge;
+	tokens.field.focus_border = tokens.ring.color;
 	tokens.field.error = tokens.status.wrong;
-	tokens.switch.off = tokens.surface.track;
-	tokens.switch.on = tokens.keys.main.rest;
+	tokens.switch.off = tokens.surface.border;
+	tokens.switch.on = tokens.surface.tint;
 	tokens.switch.knob_off = tokens.text.two;
 	tokens.switch.knob_on = tokens.text.on_main;
-	tokens.choice.fill = tokens.surface.hover;
+	if !tokens.is_light {
+		tokens.bar.highlight = tokens.surface.highlight;
+	}
+	tokens.choice.fill = tokens.surface.well;
+	tokens.choice.border = tokens.surface.edge;
 	tokens.choice.picked = tokens.surface.selected;
-	tokens.select.fill = tokens.surface.raised;
-	tokens.select.open = tokens.surface.raised_hover;
+	tokens.select.fill = tokens.surface.well;
+	tokens.select.border = tokens.surface.edge;
+	tokens.select.open = tokens.surface.selected;
 	tokens.fold.fill = tokens.surface.hover;
-	tokens.pane_edge.rest = tokens.surface.track.opacity(0.);
-	tokens.pane_edge.hover = tokens.surface.track;
-	tokens.drop.fill = tokens.surface.raised_hover;
+	tokens.pane_edge.rest = tokens.surface.border.opacity(0.);
+	tokens.pane_edge.hover = tokens.surface.border;
+	tokens.drop.fill = tokens.surface.selected;
 	tokens.drop.words = tokens.text.two;
 }
 
-/// Builds Quiet `Tokens` for `spec`, keeping the exact hand-tuned dark Quiet default when
-/// `background` is `None` or Graphite (`#0c0c0c`), and dynamically deriving Paper light or any
-/// dark/custom palette otherwise.
+/// Builds `Tokens` for `spec`, keeping the exact Graphite default when `background` is `None` or
+/// `#0c0c0c`, and dynamically deriving Paper light or any dark/custom palette otherwise.
 pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 	let mut tokens = quiet::tokens();
 	if let Some(bg) = spec.background.as_deref()
@@ -459,7 +555,7 @@ mod tests {
 		for sample in ["#1b1b19", "#000000", "#0d1320", "#0e1712", "#f4f1ea", "#4a2060", "#777777"] {
 			let safe = readable_background(sample);
 			let bg = parse_hex_rgb(&safe).unwrap();
-			let panels = [shift_rgb(bg, 14.0), shift_rgb(bg, 25.0)];
+			let panels = [shift_rgb(bg, 8.0), shift_rgb(bg, 22.0), shift_rgb(bg, 39.0)];
 			let fg = ink_for(bg, InkLevel::Text, &panels);
 			let muted = ink_for(bg, InkLevel::Muted, &panels);
 			assert!(contrast_ratio(fg, bg) >= 7.0, "{sample} -> {safe}: primary text contrast too low");
@@ -478,6 +574,8 @@ mod tests {
 		assert_eq!(tokens.type_.body.size, px(19.));
 		assert!(tokens.surface.page.l > 0.7, "Paper page should be light, got l={}", tokens.surface.page.l);
 		assert!(tokens.text.one.l < 0.25, "Paper ink should be dark, got l={}", tokens.text.one.l);
+		assert!(tokens.bar.fill.l < 0.2, "Paper top bar should stay ink dark");
+		assert!(tokens.bar.ink.l > 0.7, "Paper top bar ink should stay light");
 	}
 
 	#[test]
@@ -488,6 +586,8 @@ mod tests {
 		assert_eq!(derived.surface.frame, default_tokens.surface.frame);
 		assert_eq!(derived.text.one, default_tokens.text.one);
 		assert_eq!(derived.fonts.reading, default_tokens.fonts.reading);
+		assert_eq!(derived.fonts.ui, "Literata");
+		assert_eq!(derived.fonts.pixel, "DotGothic16");
 	}
 
 	#[test]

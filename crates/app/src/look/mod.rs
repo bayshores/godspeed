@@ -85,8 +85,8 @@ mod tests {
 
 	#[test]
 	fn the_kit_text_view_reads_in_the_face_of_the_box_around_it() {
-		let (sans, mono) = (probe("Mona Sans"), probe("Monaspace Neon"));
-		let differ = sans.image.pixels().zip(mono.image.pixels()).filter(|(a, b)| a != b).count();
-		assert!(differ > 1000, "the paragraph looks the same in Mona Sans and in Monaspace Neon ({differ} pixels differ)");
+		let (serif, mono) = (probe("Literata"), probe("Monaspace Neon"));
+		let differ = serif.image.pixels().zip(mono.image.pixels()).filter(|(a, b)| a != b).count();
+		assert!(differ > 1000, "the paragraph looks the same in Literata and in Monaspace Neon ({differ} pixels differ)");
 	}
 }

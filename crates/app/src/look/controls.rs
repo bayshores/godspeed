@@ -1,15 +1,16 @@
-//! The looks of the controls filled from Quiet's design file with the rest of its tokens, so each
-//! control reads its look from one place: menus, pop-up cards, notices, fields with their error
-//! line, switches, segmented choices, select lists, folds, pane edges and file drops. Nothing here
-//! is a line: a control's shape comes from a tone step.
+//! The looks of the controls filled from the `v0.6.83` ("Book + Color") tokens: `.lh-popup`
+//! menus, pop-up cards and notices (bar-dark with crisp 1 px rim, zero drop shadow), `.lh-well`
+//! fields with 1 px `--lh-edge` border and 2 px `--ring` focus edge, switches, segmented choices,
+//! select lists, folds, pane edges and file drops.
 
 use gpui_kit::{Hsla, Pixels};
 
 use super::moves::Move;
 
-/// A menu: the app menu, a space's menu, a lesson's More, a select's list.
+/// A menu (`.lh-popup`): bar-dark surface, 1 px rim, 2 px corners.
 pub(crate) struct MenuLook {
 	pub(crate) fill: Hsla,
+	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
 	/// Between its edge and its rows.
 	pub(crate) padding: Pixels,
@@ -19,27 +20,32 @@ pub(crate) struct MenuLook {
 	pub(crate) width: Pixels,
 }
 
-/// A card that pops up from a thing on the page, as a block's card in the week.
+/// A card that pops up from a thing on the page (`.lh-popup`).
 pub(crate) struct CardLook {
 	pub(crate) fill: Hsla,
+	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
 	pub(crate) padding: Pixels,
 	pub(crate) width: Pixels,
 }
 
-/// The slim notice row at the window's foot, with its space's square.
+/// The slim notice row at the window's foot (`.lh-popup`), with its space's square.
 pub(crate) struct NoticeLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
+	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
 	pub(crate) square: Pixels,
 }
 
-/// A one-line field, a filled well whose fill steps up while it has the keys, and its error line.
+/// A one-line field (`.lh-well`): 40 px tall, 2 px corners, 1 px `--lh-edge` border, 2 px `--ring`
+/// border when focused.
 pub(crate) struct FieldLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
 	pub(crate) focused: Hsla,
+	pub(crate) border: Hsla,
+	pub(crate) focus_border: Hsla,
 	pub(crate) radius: Pixels,
 	/// Its empty sides around what is typed.
 	pub(crate) side: Pixels,
@@ -64,6 +70,7 @@ pub(crate) struct SwitchLook {
 pub(crate) struct ChoiceLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
+	pub(crate) border: Hsla,
 	pub(crate) picked: Hsla,
 	pub(crate) radius: Pixels,
 	/// Between its parts.
@@ -74,6 +81,7 @@ pub(crate) struct ChoiceLook {
 pub(crate) struct SelectLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
+	pub(crate) border: Hsla,
 	/// While its list is open.
 	pub(crate) open: Hsla,
 	pub(crate) radius: Pixels,
