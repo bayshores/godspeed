@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, SharedString, TestSupportExt as _, TextAlign, TextRun, Window, canvas, div, fill, point, px, size};
 use gs_core::study::progress::TopicStatus;
 
+use super::reveal::ConstellationReveal;
 use super::{PAGE, paint_moon, star_hsla, topic_hsla};
 use crate::derive::graph::{Cam, CamFrame, FindMatches, MOON_PITCH, Proj, STAR_CAP, fact_is_lit, is_near, pitch_of, project};
 use crate::derive::graph_figures::{EdgeSeg, Figures, fact_path, rest_lines, route_topic_link};
@@ -36,9 +37,10 @@ struct PaintState {
 	matches: Option<FindMatches>,
 	hide_names: bool,
 	note: Option<String>,
+	reveal: ConstellationReveal,
 }
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, cam: Cam, note: Option<String>) -> PaintState {
+fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, cam: Cam, note: Option<String>, reveal: ConstellationReveal) -> PaintState {
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
@@ -74,6 +76,7 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, c
 		matches: model.matches.clone(),
 		hide_names: names_hidden(scene.frame.scale),
 		note,
+		reveal,
 	}
 }
 
@@ -84,9 +87,10 @@ pub(crate) fn constellation_canvas(
 	scene: CachedScene,
 	cam: Cam,
 	note: Option<String>,
+	reveal: ConstellationReveal,
 	cx: &App,
 ) -> AnyElement {
-	let paint_state = build_paint_state(model, data, scene, cam, note);
+	let paint_state = build_paint_state(model, data, scene, cam, note, reveal);
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();
@@ -185,10 +189,14 @@ fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 	};
 
 	for k in &st.sky.clusters {
-		let topic_alpha = cluster_alpha(st, k);
-		paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), bounds }, window, cx);
-		if !k.muted {
-			paint_cluster_name(st, k, topic_alpha, bounds, window, cx);
+		let base_alpha = cluster_alpha(st, k);
+		let topic_alpha = base_alpha * st.reveal.cluster_alpha(&k.topic_id);
+		if topic_alpha > 0.005 {
+			paint_cluster_stars(st, k, StarCtx { topic_alpha, active_fact, active_path: active_path.as_ref(), bounds }, window, cx);
+		}
+		let name_alpha = base_alpha * st.reveal.name_alpha(&k.topic_id);
+		if !k.muted && name_alpha > 0.005 {
+			paint_cluster_name(st, k, name_alpha, bounds, window, cx);
 		}
 	}
 
@@ -247,14 +255,22 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window
 	let has_lit = !st.lit_edges.is_empty();
 	let rest_color = tokens.text.four.opacity(if has_lit { 0.12 } else { 0.32 });
 	for seg in &st.rest_edges {
-		stroke_polyline(&seg.pts, st.proj, origin, px(1.1), rest_color, window);
+		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
+		if progress > 0.005 {
+			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color, window);
+		}
 	}
 	let lit_color = tokens.text.two.opacity(0.85);
 	for seg in &st.lit_edges {
-		stroke_polyline(&seg.pts, st.proj, origin, px(1.5), lit_color, window);
-		if let Some(&(ex, ey)) = seg.pts.last() {
-			let (sx, sy) = st.proj.screen(ex, ey);
-			paint_arrow(origin + point(px(sx), px(sy)), seg.ux, seg.uy, 6., lit_color, window);
+		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
+		if progress > 0.005 {
+			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.5), lit_color, window);
+			if progress >= 0.99
+				&& let Some(&(ex, ey)) = seg.pts.last()
+			{
+				let (sx, sy) = st.proj.screen(ex, ey);
+				paint_arrow(origin + point(px(sx), px(sy)), seg.ux, seg.uy, 6., lit_color, window);
+			}
 		}
 	}
 }
@@ -437,14 +453,30 @@ fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixels>, window
 	let _ = shaped.paint(bounds.origin + point(px(left + 8.), px(top + 4.)), px(16.), TextAlign::Left, None, window, cx);
 }
 
-fn stroke_polyline(pts: &[(f32, f32)], proj: Proj, origin: Point<Pixels>, width: Pixels, color: Hsla, window: &mut Window) {
+fn stroke_polyline_partial(pts: &[(f32, f32)], proj: Proj, origin: Point<Pixels>, progress: f32, width: Pixels, color: Hsla, window: &mut Window) {
 	let Some(&(x0, y0)) = pts.first() else { return };
-	let (sx0, sy0) = proj.screen(x0, y0);
+	let screen: Vec<(f32, f32)> = pts.iter().map(|&(x, y)| proj.screen(x, y)).collect();
 	let mut path = PathBuilder::stroke(width);
-	path.move_to(origin + point(px(sx0), px(sy0)));
-	for &(x, y) in &pts[1..] {
-		let (sx, sy) = proj.screen(x, y);
-		path.line_to(origin + point(px(sx), px(sy)));
+	path.move_to(origin + point(px(screen[0].0), px(screen[0].1)));
+	if progress >= 0.999 {
+		for &(sx, sy) in &screen[1..] {
+			path.line_to(origin + point(px(sx), px(sy)));
+		}
+	} else {
+		let total: f32 = screen.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+		let mut remain = total * progress.clamp(0., 1.);
+		for seg in screen.windows(2) {
+			let len = (seg[1].0 - seg[0].0).hypot(seg[1].1 - seg[0].1);
+			if remain >= len {
+				path.line_to(origin + point(px(seg[1].0), px(seg[1].1)));
+				remain -= len;
+			} else if len > 0.001 {
+				let t = (remain / len).clamp(0., 1.);
+				path.line_to(origin + point(px(seg[0].0 + (seg[1].0 - seg[0].0) * t), px(seg[0].1 + (seg[1].1 - seg[0].1) * t)));
+				break;
+			}
+		}
+		let _ = (x0, y0);
 	}
 	if let Ok(built) = path.build() {
 		window.paint_path(built, color);

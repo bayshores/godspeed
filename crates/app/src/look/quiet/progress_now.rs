@@ -142,7 +142,14 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 	};
 	let (num, unit) = split_left_words(&deadline.left);
 	let left_block = count_block(PAGE, ("now-left", "now-left-unit"), (num, unit), (block_bg, tokens.text.on_space), BlockSize::Band, cx).into_any_element();
-	let done_mark = done_block(PAGE, "now-done-mark", BlockSize::Band, cx).into_any_element();
+	let stamp_key = format!("progress-now:{}", deadline.id);
+	let tick_moment = model.ticks.moment(&deadline.id);
+	let done_mark = if deadline.done {
+		done_block(PAGE, "now-done-mark", BlockSize::Band, (&stamp_key, tick_moment.as_ref()), window, cx).into_any_element()
+	} else {
+		let _ = crate::kit::deadlines::cards::done_print_share(&stamp_key, false, None, window, cx);
+		done_block(PAGE, "now-done-mark", BlockSize::Band, (&format!("{stamp_key}:idle"), None), window, cx).into_any_element()
+	};
 	// The count block gives way to the Done stamp as the deadline is ticked done, and back on "Undo".
 	let (to, from, share) = if deadline.done { (done_mark, left_block, check) } else { (left_block, done_mark, 1. - check) };
 	let edge_block = if share >= 1. {

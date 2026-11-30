@@ -14,7 +14,9 @@ use crate::derive::progress::{ALL_STRONG, CHANGE_PATH_LINE};
 use crate::frame::go_to;
 use crate::kit::confidence::confidence_bars;
 use crate::kit::fact_grid::{fact_grid, overflows};
+use crate::kit::files_tab::cards::{NOTE_PAGE_H, NOTE_PAGE_W, folded_note_backdrop};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
@@ -26,9 +28,8 @@ use crate::records::space_study::NotePage;
 
 /// The space between the side column's cards (`--lh-gap`).
 pub(super) const SECTIONS: f32 = 24.;
-/// A notes page.
-const NOTE_PAGE: (f32, f32) = (92., 116.);
-const NOTE_GAP: f32 = 8.;
+/// Gap between `.lh-note-page` cards (`globals.css:658`).
+const NOTE_GAP: f32 = 12.;
 /// What the info mark beside the confidence label explains, in today's words.
 const CONFIDENCE_EXPLAINED: [&str; 2] = ["How sure you were, from 1 (guessing) to 5 (certain).", "The fill is how often you were right. The line is where it would be if your confidence matched."];
 
@@ -113,7 +114,9 @@ fn most_needed(model: &ProgressModel, needed: &Needed, color_index: Option<usize
 	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Section, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.two).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
 	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), needed.topic_id.to_string());
+	let spot = tokens.spot(color_index);
 	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat)
+		.row_accent(spot)
 		.w_full()
 		.py(px(8.))
 		.px(px(8.))
@@ -182,27 +185,52 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, color_inde
 			let thing = format!("sure-wrong-{at}");
 			let line = in_role(Role::Body, cx.look().tokens.text.two, cx).flex_1().min_w_0().child(math_line(SharedString::from(thing.clone()), question.clone()).max_lines(1));
 			let target = if chat_id.is_empty() { Place::SavedLesson("chat_new".into()) } else { Place::SavedLesson(chat_id.clone()) };
-			Key::new(ctl(PAGE, &thing), KeyKind::Flat).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, target, window)).into_any_element()
+			let spot = cx.look().tokens.spot(color_index);
+			Key::new(ctl(PAGE, &thing), KeyKind::Flat).row_accent(spot).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, target, window)).into_any_element()
 		})
 		.collect();
 	let bars = confidence_bars(PAGE, &confidence.bars, window, cx);
 	section("confidence", color_index, pad_x, cx).child(head).children(takeaway).child(bars).children((!wrong.is_empty()).then(|| v_flex().w_full().children(wrong))).test_support().into_any_element()
 }
 
-/// "Notes" with "All", and one row of pages, weakest topic first; "All" grows the row into a grid.
+/// "Notes" with "All", and `168×212 px` `.lh-note-page` folded cards with a `22 px` dog-ear
+/// corner (or `2 px` dashed outline while saving); "All" grows the row into a grid.
 fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, color_index: Option<usize>, pad_x: Pixels, width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let fits = ((f32::from(width) + NOTE_GAP) / (NOTE_PAGE.0 + NOTE_GAP)).floor().max(1.) as usize;
+	let page_w = f32::from(width).clamp(120., NOTE_PAGE_W);
+	let page_h = (NOTE_PAGE_H * (page_w / NOTE_PAGE_W)).round();
+	let fits = ((f32::from(width) + NOTE_GAP) / (page_w + NOTE_GAP)).floor().max(1.) as usize;
 	let shown = if whole { pages.len() } else { pages.len().min(fits) };
+	let band = color_index.map_or(tokens.surface.edge, |i| tokens.spaces[i % tokens.spaces.len()].fill);
 	let page_of = |at: usize, note: &NotePage| {
 		let thing = format!("note-page-{at}");
-		let mut key = Key::new(ctl(PAGE, &thing), KeyKind::OnRaised)
-			.w(px(NOTE_PAGE.0))
-			.h(px(NOTE_PAGE.1))
-			.p(px(10.))
-			.items_start()
+		let saving = note.path.is_none();
+		let title_ink = if saving { tokens.text.two } else { tokens.text.one };
+		let foot = (!saving).then(|| {
+			h_flex()
+				.w_full()
+				.items_end()
+				.justify_between()
+				.pb(px(6.))
+				.child(Words::new("Open", Role::Ui, tokens.text.two).named(PAGE, &format!("{thing}-open")))
+				.child(PixelIcon::new(PixelGlyph::Crystal).size(px(12.)).color(tokens.text.one))
+		});
+		let body = v_flex()
+			.size_full()
+			.justify_between()
+			.gap(px(8.))
+			.child(div().w_full().pr(px(14.)).child(Words::new(note.name.clone(), Role::Section, title_ink).named(PAGE, &thing).clamped(5)))
+			.children(foot);
+		let backdrop = folded_note_backdrop(tokens.surface.hover, tokens.surface.border, band, saving);
+		let mut key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
+			.relative()
+			.w(px(page_w))
+			.h(px(page_h))
+			.p(px(16.))
+			.items_stretch()
 			.corner(px(0.))
-			.child(Words::new(note.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &thing).clamped(5));
+			.child(backdrop)
+			.child(body);
 		if let Some(path) = &note.path {
 			let (page, name, path) = (model.page.clone(), note.name.clone(), path.clone());
 			key = key.tip("Open note").on_click(move |_, window, cx| page.update(cx, |p, cx| p.open_note(name.clone(), path.clone(), window, cx)));
@@ -212,6 +240,6 @@ fn notes(model: &ProgressModel, pages: &[NotePage], whole: bool, color_index: Op
 	let shown_pages: Vec<AnyElement> = pages.iter().take(shown).enumerate().map(|(at, note)| page_of(at, note)).collect();
 	let page = model.page.clone();
 	let all = (pages.len() > fits).then(|| keys::quiet(PAGE, "notes-all", if whole { "Fewer" } else { "All" }, cx).h(tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, ProgressPage::toggle_notes)));
-	let head = h_flex().w_full().items_center().child(div().flex_1().min_w_0().child(label("notes", "Notes", cx))).children(all);
+	let head = h_flex().w_full().min_h(px(48.)).items_center().child(div().flex_1().min_w_0().child(label("notes", "Notes", cx))).children(all);
 	section("notes", color_index, pad_x, cx).child(head).child(h_flex().w_full().flex_wrap().gap(px(NOTE_GAP)).children(shown_pages)).test_support().into_any_element()
 }

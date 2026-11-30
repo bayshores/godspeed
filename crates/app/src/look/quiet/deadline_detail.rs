@@ -223,7 +223,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 }
 
 fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, saving: bool, mute_primary: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let block_el = deadline_block(DETAIL_PAGE, &detail.deadline, model.color_index, model.now_ms, BlockSize::Head, false, cx);
+	let block_el = deadline_block(DETAIL_PAGE, &detail.deadline, (model.color_index, model.now_ms, BlockSize::Head, false), window, cx);
 	let strip_el = head_readiness_strip(detail, model.color_index, window, cx);
 	let actions_el = head_actions(model, detail, past, saving, mute_primary, cx);
 	let tokens = &cx.look().tokens;

@@ -201,8 +201,10 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &mut Ap
 	let more_thing = format!("more-{}", row.chat_id);
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &row.chat_id, title: &row.title, menu_id: &menu_id, thing: &more_thing, icon_size: px(ICON_KEY) }, window, cx);
 	let tokens = &cx.look().tokens;
+	let spot = tokens.spot(model.has_space.then_some(model.space.color_index));
 	let title = Words::new(row.title.clone(), Role::Body, tokens.text.one).named(PAGE, &thing).cut();
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
+		.row_accent(spot)
 		.w_full()
 		.h(px(ROW))
 		.px(px(fold::HEAD_SIDE))

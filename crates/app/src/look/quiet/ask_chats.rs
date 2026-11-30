@@ -121,6 +121,7 @@ fn chat_row(model: &AskModel, chat: &crate::records::ask::TalkChatSummary, at: u
 	};
 	let title_color = if is_picked { tokens.text.one } else { tokens.text.body };
 	Key::new(ctl(PAGE, &format!("chat-{at}")), KeyKind::Flat)
+		.row_accent(tokens.active_spot)
 		.slid(is_picked)
 		.w_full()
 		.h(px(38.))

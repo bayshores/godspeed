@@ -5,6 +5,7 @@ pub(crate) mod bar;
 pub(crate) mod canvas;
 pub(crate) mod chain_table;
 pub(crate) mod panels;
+pub(crate) mod reveal;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, Point, Window, canvas, div, fill, point, px, size};
@@ -52,12 +53,14 @@ fn outcome_hsla(outcome: Outcome, cx: &App) -> Hsla {
 	}
 }
 
-/// Paints a 9x9 pixel moon for `fact` centered at `center` with total width/height `diameter`.
-pub(crate) fn paint_moon(fact: &GraphFactRecord, center: Point<Pixels>, diameter: f32, alpha: f32, window: &mut Window, cx: &App) {
+/// Paints a 9x9 pixel moon for `fact` centered at `center` with total width/height `diameter`,
+/// clipping rows top-to-bottom by `reveal_share` (`0..=1`, 9 hard steps for `.lh-print`).
+pub(crate) fn paint_moon_revealed(fact: &GraphFactRecord, center: Point<Pixels>, diameter: f32, alpha: f32, reveal_share: f32, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
 	let cell = (diameter / MOON_N as f32).max(1.);
 	let left = f32::from(center.x) - (cell * MOON_N as f32) / 2.;
 	let top = f32::from(center.y) - (cell * MOON_N as f32) / 2.;
+	let max_rows = ((MOON_N as f32) * reveal_share.clamp(0., 1.)).round() as usize;
 	let asked = fact.latest.is_some();
 	let lit_color = fact.latest.map_or(tokens.text.three, |o| outcome_hsla(o, cx));
 	let rim_color = if !asked {
@@ -70,6 +73,9 @@ pub(crate) fn paint_moon(fact: &GraphFactRecord, center: Point<Pixels>, diameter
 	let dark_color = tokens.text.four.opacity(0.28);
 
 	for (i, j, kind) in moon_cells(asked, fact.in_lessons, fact.moon_phase) {
+		if j >= max_rows {
+			continue;
+		}
 		let tone = match kind {
 			MoonCellKind::Lit => lit_color,
 			MoonCellKind::Rim | MoonCellKind::Center => rim_color,
@@ -80,8 +86,13 @@ pub(crate) fn paint_moon(fact: &GraphFactRecord, center: Point<Pixels>, diameter
 	}
 }
 
-/// Renders a standalone pixel moon element of `diameter` points (used in TopicMoons, FactPane, and chips).
-pub(crate) fn moon_element(fact: &GraphFactRecord, diameter: f32) -> AnyElement {
+/// Paints a 9x9 pixel moon for `fact` centered at `center` with total width/height `diameter`.
+pub(crate) fn paint_moon(fact: &GraphFactRecord, center: Point<Pixels>, diameter: f32, alpha: f32, window: &mut Window, cx: &App) {
+	paint_moon_revealed(fact, center, diameter, alpha, 1.0, window, cx);
+}
+
+/// Renders a standalone pixel moon element of `diameter` points with top-to-bottom row reveal.
+pub(crate) fn moon_element_revealed(fact: &GraphFactRecord, diameter: f32, reveal_share: f32) -> AnyElement {
 	let fact = fact.clone();
 	div()
 		.flex_none()
@@ -91,12 +102,17 @@ pub(crate) fn moon_element(fact: &GraphFactRecord, diameter: f32) -> AnyElement 
 				|_, _, _| {},
 				move |bounds, (), window, cx| {
 					let center = point(bounds.origin.x + bounds.size.width / 2., bounds.origin.y + bounds.size.height / 2.);
-					paint_moon(&fact, center, diameter, 1.0, window, cx);
+					paint_moon_revealed(&fact, center, diameter, 1.0, reveal_share, window, cx);
 				},
 			)
 			.size_full(),
 		)
 		.into_any_element()
+}
+
+/// Renders a standalone pixel moon element of `diameter` points (used in TopicMoons, FactPane, and chips).
+pub(crate) fn moon_element(fact: &GraphFactRecord, diameter: f32) -> AnyElement {
+	moon_element_revealed(fact, diameter, 1.0)
 }
 
 /// Small colored topic status square used in topic link chips and tabs.

@@ -120,7 +120,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 		.child(
 			v_flex()
 				.w_full()
-				.max_w(page_max_w)
+				.max_w(page_max_w + side * 2.)
 				.mx_auto()
 				.px(side)
 				.pt(px(40.))
