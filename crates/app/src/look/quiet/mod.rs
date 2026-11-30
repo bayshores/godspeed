@@ -12,6 +12,7 @@ mod progress_lessons;
 mod progress_now;
 mod progress_side;
 mod sidebar;
+mod study;
 mod tokens;
 
 use gpui_kit::prelude::*;
@@ -25,6 +26,7 @@ pub(crate) use self::frame::frame;
 pub(crate) use self::home::home;
 pub(crate) use self::lesson::lesson;
 pub(crate) use self::progress::progress;
+pub(crate) use self::study::study;
 pub(crate) use self::tokens::{moves, tokens};
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its

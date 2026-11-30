@@ -28,7 +28,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go(route::place_of(GRAPH, frame.active_space(cx).as_deref()), cx)))
 			.on_action(cx.listener(|frame, _: &Study, _, cx| match frame.active_space(cx) {
 				Some(space) => frame.study_in(space, cx),
-				None => frame.go(Place::Home, cx),
+				None => frame.go(Place::Study, cx),
 			}))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.say("toggle-file-tree", cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
@@ -138,6 +138,10 @@ impl Frame {
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if *self.place.shown() == Place::Study && self.study.read(cx).is_picker_open() {
+			self.study.update(cx, |study, cx| study.close_picker(window, cx));
+			return;
+		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
 			return;

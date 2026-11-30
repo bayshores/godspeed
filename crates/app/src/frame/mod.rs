@@ -41,6 +41,7 @@ use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
+use crate::pages::study::StudyPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
@@ -76,6 +77,8 @@ pub(crate) struct Frame {
 	lesson_space_hint: Option<SharedString>,
 	/// First prompt owed by a newly created lesson so opening it starts Turn 1 immediately.
 	lesson_initial_prompt: Option<String>,
+	/// Attachments added on Study that ride with the first message of a newly created lesson.
+	lesson_initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
 	/// The window the frame fills, which Home's field is focused in.
 	window: AnyWindowHandle,
 	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
@@ -103,11 +106,12 @@ pub(crate) struct Frame {
 	changes: Changes,
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
+	study: Entity<StudyPage>,
 	lesson: Entity<LessonPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 3],
+	_pages: [Subscription; 4],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -183,10 +187,15 @@ impl Frame {
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
+		let study = cx.new(|cx| StudyPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this, feed.clone(), app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
+			cx.observe(&study, |frame, _, cx| {
+				frame.changes.study += 1;
+				cx.notify();
+			}),
 			cx.observe(&lesson, |frame, _, cx| {
 				frame.changes.lesson += 1;
 				cx.notify();
@@ -208,6 +217,7 @@ impl Frame {
 			last_space: None,
 			lesson_space_hint: None,
 			lesson_initial_prompt: None,
+			lesson_initial_attachments: None,
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
 			field_waits: true,
@@ -222,6 +232,7 @@ impl Frame {
 			changes: Changes::default(),
 			home,
 			progress,
+			study,
 			lesson,
 			bar,
 			_feed,
@@ -267,6 +278,16 @@ impl Frame {
 			if frame.gone(frame.place.shown(), cx) {
 				frame.go(Place::Home, cx);
 			}
+			if *frame.place.shown() == Place::Study {
+				let current = frame.study.read(cx).space.clone();
+				let still_open = current.as_ref().is_some_and(|id| !frame.gone(&Place::Space { id: id.clone(), page: crate::pages::SpacePage::Progress }, cx));
+				if !still_open {
+					let next = frame.default_study_space(cx);
+					if next != current {
+						frame.study.update(cx, |study, cx| study.open(next, cx));
+					}
+				}
+			}
 			frame.tick(cx);
 			cx.notify();
 		})
@@ -296,6 +317,11 @@ impl Frame {
 
 	pub(crate) fn home(&self) -> &Entity<HomePage> {
 		&self.home
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn study(&self) -> &Entity<StudyPage> {
+		&self.study
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -409,6 +435,9 @@ impl Render for Frame {
 		if self.field_waits && drawn == Place::Home {
 			self.field_waits = false;
 			focus_field(&self.home, self.window, cx);
+		} else if self.field_waits && drawn == Place::Study {
+			self.field_waits = false;
+			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let lesson_modal = lesson_dialog(&frame, &self.lesson, &spaces, &teacher, window, cx);

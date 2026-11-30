@@ -496,7 +496,7 @@ impl LessonPage {
 					});
 				}
 			}
-			NextKey::Start => self.start_initial_turn(self.title.to_string(), cx),
+			NextKey::Start => self.start_initial_turn(self.title.to_string(), None, cx),
 			NextKey::StartAgain => self.send_retry(cx),
 			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
 		}

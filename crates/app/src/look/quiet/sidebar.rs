@@ -37,8 +37,8 @@ const MENU: [(&str, IconName, Option<&str>, bool); 5] = [
 	("Release notes", IconName::FileText, None, false),
 	("Report a bug", IconName::Bug, None, false),
 ];
-/// The rows under the sliding fill before the spaces: Home, Ask and the room between.
-const ROWS_BEFORE_SPACES: usize = 3;
+/// The rows under the sliding fill before the spaces: Home, Study, Ask and the room between.
+const ROWS_BEFORE_SPACES: usize = 4;
 
 /// A row of the sidebar, picked while it is the place you are.
 fn nav_row(thing: &str, picked: bool, cx: &App) -> Key {
@@ -86,9 +86,10 @@ fn is_picked_space(place: &Place, id: &SharedString) -> bool {
 	matches!(place, Place::Space { id: at, .. } | Place::Plugin { space: at, .. } | Place::Mock { space: at, .. } if at == id)
 }
 
-/// Home, Ask, the open spaces and "Add a space", with the picked one's fill sliding between them.
+/// Home, Study, Ask, the open spaces and "Add a space", with the picked one's fill sliding between them.
 fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let home = place_row(parts, "home", "Home", IconName::House, Place::Home, window, cx);
+	let study = place_row(parts, "study", "Study", IconName::Pencil, Place::Study, window, cx);
 	let ask = place_row(parts, "ask", "Ask", IconName::MessageCircle, Place::Ask, window, cx);
 	// While no space exists, the row points at the step Home asks for, a tone brighter.
 	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
@@ -97,10 +98,11 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
 		.tip(not_built::tip("Add a space"));
 	let spaces: Vec<AnyElement> = parts.spaces.iter().map(|space| space_row(parts, space, window, cx)).collect();
-	let list = v_flex().child(home).child(ask).child(div().h(px(20.)).flex_none()).children(spaces).child(add);
+	let list = v_flex().child(home).child(study).child(ask).child(div().h(px(20.)).flex_none()).children(spaces).child(add);
 	let picked = match &parts.place {
 		Place::Home => Some(0),
-		Place::Ask => Some(1),
+		Place::Study => Some(1),
+		Place::Ask => Some(2),
 		place => parts.spaces.iter().position(|space| is_picked_space(place, &space.id)).map(|at| ROWS_BEFORE_SPACES + at),
 	};
 	let tone = cx.look().tokens.surface.nav_selected;

@@ -110,7 +110,7 @@ mod tests {
 	}
 
 	fn item(id: &str, status: TopicStatus, rate: Option<f64>) -> WorkItem {
-		WorkItem { topic_id: id.into(), name: id.into(), status, rate }
+		WorkItem { topic_id: id.into(), name: id.into(), status, rate, right: 0, hinted: 0, answered: 0 }
 	}
 
 	fn space(lessons: Vec<LessonRow>, work_on_next: Vec<WorkItem>) -> SpaceProgress {
@@ -162,7 +162,7 @@ mod tests {
 	#[test]
 	fn an_upcoming_deadline_with_files_gives_its_own_list() {
 		let mut progress = space(vec![], vec![item("whole", TopicStatus::Weak, None)]);
-		let deadline = DeadlineProgress { id: "d".into(), date: String::new(), days_until: 2, done: false, has_files: true, topics: vec![], ready: None, problems: None, continue_study: None, continue_next: None, continue_in: None, study_ended_today: false, work_on_next: vec![item("ahead", TopicStatus::Shaky, None)] };
+		let deadline = DeadlineProgress { id: "d".into(), date: String::new(), days_until: 2, done: false, has_files: true, topics: vec![], ready: None, problems: None, continue_study: None, continue_next: None, continue_in: None, continue_chat_id: None, study_ended_today: false, work_on_next: vec![item("ahead", TopicStatus::Shaky, None)] };
 		progress.deadlines.push(deadline);
 		assert_eq!(topics_to_work_on(&[Source { id: None, color_index: Some(1), progress: &progress }])[0].topic.topic_id.as_ref(), "ahead");
 	}

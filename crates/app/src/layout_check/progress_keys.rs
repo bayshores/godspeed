@@ -67,7 +67,7 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 		&[
 			("now-open-dl_mid", Place::Deadline("dl_mid".into())),
 			("now-main", lesson.clone()),
-			("study-new", Place::Home),
+			("study-new", Place::Study),
 			("fact-0", space(SpacePage::Graph)),
 			("needed", lesson.clone()),
 			("path-study", lesson.clone()),
@@ -85,7 +85,7 @@ fn the_sparse_pages_keys_go_where_they_say() {
 	let lesson = Place::SavedLesson("chat_new".into());
 	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", lesson.clone()), ("fact-0", space(SPARSE, SpacePage::Graph))]);
 	lands(no_topics, SPARSE, &[("now-main", space(SPARSE, SpacePage::Deadlines))]);
-	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Home)]);
+	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Study)]);
 	lands(views::no_deadlines, ON_A_PATH, &[("now-main", lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
 }
 
@@ -101,19 +101,19 @@ fn asking_the_teacher_opens_activity() {
 	}
 }
 
-/// "Study something new" opens Home's box on this space, ready for the topic: the chip shows the
-/// Spanish space's color, though the first space is the probability one.
+/// "Study something new" opens the Study page on this space, ready for the topic: the chip shows
+/// the Spanish space's color, though the first space is the probability one.
 #[test]
-fn study_something_new_opens_home_on_this_space() {
+fn study_something_new_opens_study_on_this_space() {
 	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), progress(ON_A_PATH));
 	settle(&mut cx, window);
 	press(&mut cx, window, "study-new");
-	assert_eq!(place(&mut cx, &frame), Place::Home);
-	let (chip, teal) = cx.update_window(window, |_, window, cx| (window.find(ctl("home", "space")).bounds(), headless::pixel_of(cx.look().tokens.spaces[5].fill))).unwrap();
+	assert_eq!(place(&mut cx, &frame), Place::Study);
+	let (chip, teal) = cx.update_window(window, |_, window, cx| (window.find(ctl("study", "space")).bounds(), headless::pixel_of(cx.look().tokens.spaces[5].fill))).unwrap();
 	let picture = headless::picture(&mut cx, window, "progress-study-new");
 	// Every drawn pixel is opaque, so none is the clear tone: that count is all of the chip's.
 	let all = headless::differing(&picture, chip, image::Rgba([0, 0, 0, 0]), 0);
-	assert!(all - headless::differing(&picture, chip, teal, 6) > 20, "Home's chip is not on the Spanish space");
+	assert!(all - headless::differing(&picture, chip, teal, 6) > 20, "Study's chip is not on the Spanish space");
 }
 
 #[test]

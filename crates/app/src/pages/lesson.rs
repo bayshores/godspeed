@@ -315,6 +315,7 @@ impl LessonPage {
 		chat_id: SharedString,
 		space_hint: Option<SharedString>,
 		initial_prompt: Option<String>,
+		initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
 		saved_draft: Option<LessonDraft>,
 		cx: &mut Context<Self>,
 	) {
@@ -327,7 +328,7 @@ impl LessonPage {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
 			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
-				self.start_initial_turn(prompt, cx);
+				self.start_initial_turn(prompt, initial_attachments, cx);
 			} else {
 				self.reload_chat(chat_id.clone(), cx);
 				self.refresh_review(chat_id, cx);

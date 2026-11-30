@@ -78,7 +78,7 @@ impl Frame {
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
-		self.field_waits = *place == Place::Home;
+		self.field_waits = matches!(*place, Place::Home | Place::Study);
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {
 			// An error means the window has closed, and nothing is left to focus.
@@ -92,11 +92,16 @@ impl Frame {
 				self.last_space = Some(id.clone());
 				self.progress.update(cx, |progress, _| progress.open(id));
 			}
+			Place::Study => {
+				let active = self.default_study_space(cx);
+				self.study.update(cx, |study, cx| study.open(active, cx));
+			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
+				let attachments = self.lesson_initial_attachments.take();
 				let saved = self.lesson_draft(chat_id);
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, saved, cx));
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, attachments, saved, cx));
 			}
 			_ => {}
 		}
@@ -125,7 +130,19 @@ impl Frame {
 
 	/// A topic typed on Home: creates a real lesson through `gs_services` and opens it.
 	pub(crate) fn study_topic(&mut self, space: Option<SharedString>, topic: String, cx: &mut Context<Self>) {
-		if topic.trim().is_empty() {
+		self.study_topic_with(space, topic, Vec::new(), Vec::new(), cx);
+	}
+
+	/// A topic typed on Study (or Home) with optional picked graph facts and attached files.
+	pub(crate) fn study_topic_with(
+		&mut self,
+		space: Option<SharedString>,
+		topic: String,
+		picks: Vec<Json>,
+		attachments: Vec<gs_core::messages::attachments::ChatAttachment>,
+		cx: &mut Context<Self>,
+	) {
+		if topic.trim().is_empty() && picks.is_empty() {
 			return;
 		}
 		let Some(app) = self.app.clone() else {
@@ -133,11 +150,12 @@ impl Frame {
 			return;
 		};
 		let sp = space.as_ref().map(|s| s.to_string());
+		let attachments = (!attachments.is_empty()).then_some(attachments);
 		self._starting = bridge::run(
 			cx,
 			"create-typed-lesson",
 			async move {
-				let start = LessonStart::typed(&app, sp.as_deref(), &topic, Vec::new()).await?;
+				let start = LessonStart::typed(&app, sp.as_deref(), &topic, picks).await?;
 				let input = CreateLessonInput { space_id: sp, start, for_deadline: None };
 				match create_lesson(&app, input)? {
 					Ok(created) => Ok((created.chat["id"].str_or_empty().to_owned(), created.title)),
@@ -145,7 +163,15 @@ impl Frame {
 				}
 			},
 			move |frame, result, cx| match result {
-				Ok(Ok((chat_id, title))) => frame.open_started_lesson(space, chat_id, Some(title), cx),
+				Ok(Ok((chat_id, title))) => {
+					frame.lesson_initial_attachments = attachments;
+					let window = frame.window;
+					let study = frame.study.clone();
+					cx.defer(move |cx| {
+						let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
+					});
+					frame.open_started_lesson(space, chat_id, Some(title), cx);
+				}
 				Ok(Err(why)) | Err(why) => frame.lesson_start_failed(space.as_ref(), why, cx),
 			},
 		);
@@ -183,7 +209,6 @@ impl Frame {
 	}
 
 	/// Starts or continues a lesson on files in `space`.
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "wired by the Files tab next; tested by live lesson integration tests"))]
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			self.open_fixed_lesson(space, cx);
@@ -241,15 +266,37 @@ impl Frame {
 
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
-		let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
-		self.notify_notice(NoticeSpec { space_color, words: why.into(), error: true, undo: None }, cx);
+		let words: SharedString = why.into();
+		self.study.update(cx, |study, cx| study.fail_start(words.clone(), cx));
+		if *self.place.shown() != Place::Study {
+			let space_color = space.and_then(|id| self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)).map(|s| s.color_index);
+			self.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
+		}
 	}
 
-	/// "Study something new" on a space's page: Home opens with that space in its box's chip, and
-	/// the box takes the keys, so there is one place to type a new topic.
+	/// Default open space for `/new`: `last_space` when it is still open, otherwise the first open
+	/// space so fresh launches land on a real space instead of "No space".
+	pub(super) fn default_study_space(&self, cx: &App) -> Option<SharedString> {
+		let open: Vec<_> = self.feed.read(cx).data().spaces.ready()?.iter().filter(|s| !s.closed).collect();
+		if let Some(last) = &self.last_space
+			&& open.iter().any(|s| &s.id == last)
+		{
+			return Some(last.clone());
+		}
+		open.first().map(|s| s.id.clone())
+	}
+
+	/// Updates the active space remembered across Study and global shortcuts.
+	pub(crate) fn set_active_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+		self.last_space = space;
+		cx.notify();
+	}
+
+	/// "Study something new" on a space's page, or `⌘N` with an active space: opens `/new` on that
+	/// space with its topic box ready for input.
 	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.home.update(cx, |home, cx| home.choose(space, cx));
-		self.go(Place::Home, cx);
+		self.last_space = Some(space);
+		self.go(Place::Study, cx);
 	}
 }
 

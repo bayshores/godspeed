@@ -16,6 +16,7 @@ use crate::look::{ActiveLook as _, quiet};
 use crate::pages::home::{HomeModel, studied_of};
 use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
+use crate::pages::study::StudyModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
@@ -48,6 +49,12 @@ impl Frame {
 				let last = self.last_space.clone();
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone()), || HomeModel::new(feed, now, entities, last.as_ref(), cx));
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
+			}
+			Place::Study => {
+				let (frame_ref, study) = (frame.clone(), self.study.clone());
+				let space = study.read(cx).space.clone();
+				let model = self.models.study.of((changes.feed, changes.study, now, space), || StudyModel::new(feed, now, frame_ref, study, cx));
+				container_query(move |size, window, cx| quiet::study(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
@@ -87,6 +94,7 @@ pub(super) struct Changes {
 	pub(super) feed: u64,
 	pub(super) home: u64,
 	pub(super) progress: u64,
+	pub(super) study: u64,
 	pub(super) lesson: u64,
 }
 
@@ -98,6 +106,7 @@ type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
 pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
+	study: Kept<(u64, u64, i64, Option<SharedString>), StudyModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 }
 

@@ -25,6 +25,7 @@ use crate::motion::moment::Moment;
 const LAYER: usize = 10;
 
 /// An open dialog, from the moment it opened to the end of its leave.
+#[derive(Clone)]
 pub(crate) struct Open {
 	keys: FocusHandle,
 	/// Where the keys were when it opened.

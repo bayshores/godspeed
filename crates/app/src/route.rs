@@ -77,7 +77,8 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 	let part = |at: usize| parts.get(at).cloned();
 	let in_space = |page: SpacePage| Some(space.clone().map_or(Place::NoSpace(page), |id| Place::Space { id, page }));
 	match route {
-		Route::Home | Route::Study => Some(Place::Home),
+		Route::Home => Some(Place::Home),
+		Route::Study => Some(Place::Study),
 		// Ask's page holds no chat, so an address with a chat's id leads to Ask itself.
 		Route::Ask => Some(Place::Ask),
 		Route::Settings => Some(Place::Settings),
@@ -103,6 +104,7 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	};
 	match place {
 		Place::Home => (fill(Route::Home, &[]), None),
+		Place::Study => (fill(Route::Study, &[]), None),
 		Place::Ask => (fill(Route::Ask, &[]), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
@@ -145,6 +147,7 @@ mod tests {
 		let id = |text: &str| SharedString::from(text.to_owned());
 		let places = [
 			Place::Home,
+			Place::Study,
 			Place::Ask,
 			Place::Settings,
 			Place::Space { id: id("s1"), page: SpacePage::Progress },
@@ -171,8 +174,8 @@ mod tests {
 	}
 
 	#[test]
-	fn the_start_page_is_home_and_a_space_page_needs_its_space() {
-		assert_eq!(place_of("/new", None), Place::Home);
+	fn the_start_page_is_study_and_a_space_page_needs_its_space() {
+		assert_eq!(place_of("/new", None), Place::Study);
 		assert_eq!(place_of("/space?space=s1", Some("s1")), Place::Space { id: "s1".into(), page: SpacePage::Progress });
 		assert_eq!(place_of("/graph", Some("none")), Place::NoSpace(SpacePage::Graph));
 		for needs_one in ["/space/files", "/space/deadlines", "/space/plugin/memes"] {

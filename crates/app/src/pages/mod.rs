@@ -13,6 +13,7 @@ mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod progress;
 mod progress_parts;
+pub(crate) mod study;
 
 use gpui_kit::SharedString;
 
@@ -21,6 +22,8 @@ use gpui_kit::SharedString;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
 	Home,
+	/// The dedicated Study start page (`/new`).
+	Study,
 	/// The teacher's chats, where a question is typed.
 	Ask,
 	Settings,
@@ -48,6 +51,7 @@ impl Place {
 	pub(crate) fn name(&self) -> SharedString {
 		let name = match self {
 			Place::Home => "Home",
+			Place::Study => "Study",
 			Place::Ask => "Ask",
 			Place::Settings => "Settings",
 			Place::Space { page, .. } | Place::NoSpace(page) => page.name(),

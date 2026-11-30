@@ -18,6 +18,7 @@ use crate::pages::{Place, SpacePage};
 fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
+		(vec![ctl("nav", "study")], Place::Study),
 		(vec![ctl("nav", "ask")], Place::Ask),
 		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::SavedLesson("chat_new".into())),
 		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),

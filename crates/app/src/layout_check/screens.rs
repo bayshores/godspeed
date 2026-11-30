@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_fields, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -36,7 +36,7 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 17;
+const PLACE_ARMS: usize = 18;
 const HOME_ARMS: usize = 5;
 const PROGRESS_ARMS: usize = 5;
 
@@ -89,6 +89,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
+	("study:all", screens_study::study_page_screens_pass_at_all_four_widths),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
@@ -100,7 +101,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Ask, Place::Settings,
+		Place::Home, Place::Study, Place::Ask, Place::Settings,
 		sp(SpacePage::Progress), sp(SpacePage::Files), sp(SpacePage::Deadlines), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::NoSpace(SpacePage::Progress), Place::NoSpace(SpacePage::Files),
@@ -116,26 +117,27 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	match place {
 		Place::Home => (0, home_screens()),
-		Place::Ask => (1, one("ask", Place::Ask)),
-		Place::Settings => (2, one("settings", Place::Settings)),
+		Place::Study => (1, one("study", Place::Study)),
+		Place::Ask => (2, one("ask", Place::Ask)),
+		Place::Settings => (3, one("settings", Place::Settings)),
 		Place::Space { page, .. } => match page {
-			SpacePage::Progress => (3, progress_screens()),
-			SpacePage::Files => (4, one("space-files", sp(SpacePage::Files))),
-			SpacePage::Deadlines => (5, one("space-deadlines", sp(SpacePage::Deadlines))),
-			SpacePage::Graph => (6, one("space-graph", sp(SpacePage::Graph))),
+			SpacePage::Progress => (4, progress_screens()),
+			SpacePage::Files => (5, one("space-files", sp(SpacePage::Files))),
+			SpacePage::Deadlines => (6, one("space-deadlines", sp(SpacePage::Deadlines))),
+			SpacePage::Graph => (7, one("space-graph", sp(SpacePage::Graph))),
 		},
-		Place::Plugin { .. } => (7, one("plugin", Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() })),
+		Place::Plugin { .. } => (8, one("plugin", Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() })),
 		Place::NoSpace(page) => match page {
-			SpacePage::Progress => (8, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
-			SpacePage::Files => (9, one("no-space-files", Place::NoSpace(SpacePage::Files))),
-			SpacePage::Deadlines => (10, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
-			SpacePage::Graph => (11, one("no-space-graph", Place::NoSpace(SpacePage::Graph))),
+			SpacePage::Progress => (9, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
+			SpacePage::Files => (10, one("no-space-files", Place::NoSpace(SpacePage::Files))),
+			SpacePage::Deadlines => (11, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
+			SpacePage::Graph => (12, one("no-space-graph", Place::NoSpace(SpacePage::Graph))),
 		},
-		Place::Deadline(_) => (12, one("deadline", Place::Deadline("dl_mid".into()))),
-		Place::CheatSheet(_) => (13, one("cheat-sheet", Place::CheatSheet("dl_mid".into()))),
-		Place::Mock { .. } => (14, one("mock", Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() })),
-		Place::SavedLesson(_) => (15, lesson_screens()),
-		Place::Gone(_) => (16, one("gone", Place::Gone("/missing".into()))),
+		Place::Deadline(_) => (13, one("deadline", Place::Deadline("dl_mid".into()))),
+		Place::CheatSheet(_) => (14, one("cheat-sheet", Place::CheatSheet("dl_mid".into()))),
+		Place::Mock { .. } => (15, one("mock", Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() })),
+		Place::SavedLesson(_) => (16, lesson_screens()),
+		Place::Gone(_) => (17, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 

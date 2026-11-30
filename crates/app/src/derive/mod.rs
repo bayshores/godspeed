@@ -10,5 +10,6 @@ pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod spaces;
 pub(crate) mod studied;
+pub(crate) mod study_suggestions;
 pub(crate) mod time_left;
 pub(crate) mod week;

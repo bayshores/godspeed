@@ -28,6 +28,7 @@ mod screens_questions;
 mod screens_reading;
 mod screens_sound;
 mod screens_state;
+mod screens_study;
 mod shortcuts;
 mod tab_order;
 mod views;

@@ -536,9 +536,11 @@ impl LessonPage {
 		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Next, cx);
 	}
 
-	/// Sends the opening prompt owed by a newly created lesson so Turn 1 starts immediately.
-	pub(super) fn start_initial_turn(&mut self, prompt: String, cx: &mut Context<Self>) {
-		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments: None, about: None }, Vec::new(), TurnCause::First, cx);
+	/// Sends the opening prompt (and any attachments added on the Study page) owed by a newly
+	/// created lesson so Turn 1 starts immediately.
+	pub(super) fn start_initial_turn(&mut self, prompt: String, attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>, cx: &mut Context<Self>) {
+		let attachments = attachments.filter(|files| !files.is_empty());
+		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, Vec::new(), TurnCause::First, cx);
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {

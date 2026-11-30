@@ -36,6 +36,7 @@ pub(crate) mod scroll_edges;
 pub(crate) mod search;
 pub(crate) mod shortcuts;
 pub(crate) mod study;
+pub(crate) mod study_page;
 pub(crate) mod week;
 pub(crate) mod week_card;
 pub(crate) mod words;
