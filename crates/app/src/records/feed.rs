@@ -78,8 +78,7 @@ pub(crate) struct Feed {
 impl Feed {
 	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
 		let _changes = bridge::on_event(&app.events, CHANGES, cx, |feed, event, cx| feed.changed(event.kind, cx));
-		let mut initial = Snapshot::waiting(cx.background_executor().now());
-		initial.sounds = read_sound_settings(&app);
+		let initial = Snapshot::waiting(cx.background_executor().now());
 		let mut feed = Feed::holding(Some(app), initial, _changes);
 		feed.read_spaces(cx);
 		feed.read_deadlines(cx);
@@ -105,15 +104,17 @@ impl Feed {
 	}
 
 	/// "Mark done", or with `done` false "Undo": shown at once, and saved as the deadline's own
-	/// save. A fixed feed holds it, as it saves nothing.
-	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) {
+	/// save. Returns `false` when a save for `id` is already in flight. A fixed feed holds it, as
+	/// it saves nothing.
+	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) -> bool {
 		let space = self.read_deadlines.as_ref().and_then(|read| read.open.iter().chain(&read.done_today).find(|deadline| deadline.id == *id).map(|deadline| deadline.space_id.to_string()));
 		if !self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx)) {
-			return;
+			return false;
 		}
 		self.lay_ticks(cx);
 		let (deadline, words) = (id.to_string(), if done { "Couldn't mark it done. Try again." } else { "Couldn't undo that. Try again." });
 		self.save(id, words, cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::update_space_deadline(app, &space, &deadline, &gs_json::json!({ "done": done })).map(|_| ()).map_err(|failure| failure.error)));
+		true
 	}
 
 	/// What the learner ticked, with each tick's moment.
@@ -335,8 +336,12 @@ impl Feed {
 
 /// Reads Settings -> General's `sounds` and `startupSound` switches, defaulting both to `true`.
 fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
-	let Ok(settings) = app.stores.settings.effective_settings() else {
-		return SoundSettings::default();
+	let settings = match app.stores.settings.effective_settings() {
+		Ok(settings) => settings,
+		Err(err) => {
+			eprintln!("[feed] couldn't read sound settings: {err}");
+			return SoundSettings::default();
+		}
 	};
 	SoundSettings {
 		sounds: settings["general"]["sounds"].as_bool().unwrap_or(true),

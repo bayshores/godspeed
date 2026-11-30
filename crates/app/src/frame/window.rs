@@ -122,29 +122,24 @@ impl Frame {
 		}
 	}
 
-	/// Handles `mod+scroll` zoom and magnified panning over the page area.
+	/// Handles `mod+scroll` zoom over the page area. Plain scrolling is left to the page's own
+	/// scroll container because GPUI does not scale arbitrary flex subtrees (`look/quiet/frame.rs`),
+	/// so swallowing plain scroll here would block scrolling without moving the rendered view.
 	pub(crate) fn scroll_page(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+		if !event.modifiers.secondary(cx) {
+			return;
+		}
 		let bounds = self.page_bounds.get();
 		let room = Room { w: f32::from(bounds.size.width), h: f32::from(bounds.size.height) };
 		let delta = event.delta.pixel_delta(px(20.));
-		if event.modifiers.secondary(cx) {
-			let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
-			let by = magnifier::scroll_zoom_factor(f32::from(delta.y));
-			let next = magnifier::pinch_at(self.magnifier, by, at, room);
-			if next != self.magnifier {
-				self.magnifier = next;
-				cx.notify();
-			}
-			cx.stop_propagation();
-			return;
-		}
-		if self.magnifier.zoom > 1.
-			&& let Some(next) = magnifier::pan_by(self.magnifier, -f32::from(delta.x), -f32::from(delta.y), room)
-		{
+		let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
+		let by = magnifier::scroll_zoom_factor(f32::from(delta.y));
+		let next = magnifier::pinch_at(self.magnifier, by, at, room);
+		if next != self.magnifier {
 			self.magnifier = next;
-			cx.stop_propagation();
 			cx.notify();
 		}
+		cx.stop_propagation();
 	}
 
 	/// Resets the page magnifier back to 100%.

@@ -62,7 +62,7 @@ pub(crate) fn decode_mp3(sound: Sound) -> Result<Decoder<Cursor<&'static [u8]>>,
 	Decoder::new_mp3(Cursor::new(sound.bytes()))
 }
 
-/// Settings -> General sound switches read from `gs_services::settings`.
+/// Settings -> General sound switches read from `app.stores.settings` in `records/feed.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SoundSettings {
 	pub(crate) sounds: bool,

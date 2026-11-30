@@ -121,7 +121,7 @@ impl Frame {
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if window.context_stack().iter().any(|context| context.contains("Input")) {
+		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
 			return;
 		}

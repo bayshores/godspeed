@@ -56,7 +56,11 @@ fn check_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str
 fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: Option<&str>, label: &str) {
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 	let scope = match region {
-		Some(name) => rules::within(found, name),
+		Some(name) => {
+			let part = rules::within(found, name);
+			assert!(!part.is_empty(), "{label}: region {name} not drawn");
+			part
+		}
 		None => found,
 	};
 	let mut breaches = [rules::inside_the_window(&scope, viewport), rules::no_text_cut_off(&scope), rules::hollow_boxes(&scope)].concat();
@@ -219,9 +223,9 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 /// Covers `pop` (`Said` tip enter, travel and leave) and `dialog` (shortcuts card enter and leave).
 #[test]
 fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Settings);
+	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
 	settle(&mut cx, window);
-	press_key(&mut cx, window, "secondary-shift-f");
+	press_key(&mut cx, window, "secondary-f");
 	draw(&mut cx, window);
 	check_overlay(&mut cx, window, Some("reg:said"), "pop enter (start)");
 	step_draw(&mut cx, window, 70);

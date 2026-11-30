@@ -122,6 +122,8 @@ pub(crate) struct Frame {
 	page_bounds: Rc<Cell<Bounds<Pixels>>>,
 	/// Sound effects and procedural brown Noise controller (silent in hidden runs and tests).
 	audio: Audio,
+	/// Plays the startup cue once the first async settings read lands in `Feed`.
+	startup_due: bool,
 	/// Teacher reply settlement listener for the done sound.
 	_settled: Task<()>,
 }
@@ -135,9 +137,9 @@ impl Frame {
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let audio = if live_audio { Audio::live() } else { Audio::silent() };
 		let mut frame = Frame::holding(Some(app), feed, Some(bar), view_state, audio, window, cx);
+		frame.startup_due = live_audio;
 		frame._opened = opened;
 		frame._settled = settled;
-		frame.play_startup();
 		frame.tell(cx);
 		frame
 	}
@@ -218,6 +220,7 @@ impl Frame {
 			magnifier: magnifier::UNMAGNIFIED,
 			page_bounds: Rc::new(Cell::new(Bounds::default())),
 			audio,
+			startup_due: false,
 			_settled: Task::ready(()),
 		};
 		frame._bounds = frame.watch_window_state(window, cx);
@@ -230,7 +233,15 @@ impl Frame {
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
 			frame.changes.feed += 1;
-			frame.sync_sound_settings(feed.read(cx).data().sounds);
+			let (sounds, teacher_ready) = {
+				let data = feed.read(cx).data();
+				(data.sounds, data.teacher.ready().is_some())
+			};
+			frame.sync_sound_settings(sounds);
+			if frame.startup_due && teacher_ready {
+				frame.startup_due = false;
+				frame.play_startup();
+			}
 			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 			}
@@ -330,11 +341,11 @@ impl Frame {
 /// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its
 /// move starts from.
 pub(crate) fn mark_done(frame: &Entity<Frame>, id: &SharedString, done: bool, cx: &mut App) {
-	if done {
+	let feed = frame.read(cx).feed().clone();
+	let accepted = feed.update(cx, |feed, cx| feed.set_done(id, done, cx));
+	if done && accepted {
 		frame.update(cx, |frame, _| frame.play_done());
 	}
-	let feed = frame.read(cx).feed().clone();
-	feed.update(cx, |feed, cx| feed.set_done(id, done, cx));
 }
 
 /// A click handler that takes the window to `place`.

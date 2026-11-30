@@ -27,7 +27,7 @@ pub(crate) struct CardLook {
 	pub(crate) width: Pixels,
 }
 
-/// The one slim notice row at the top of the page, with its space's square.
+/// The slim notice row at the window's foot, with its space's square.
 pub(crate) struct NoticeLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,

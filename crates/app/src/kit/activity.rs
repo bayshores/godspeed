@@ -3,15 +3,16 @@
 //! today's line for an empty list. Each row fades in as it lands. Where Activity takes the page's
 //! place, the two swap there.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::choice;
 use super::keys::{self, Key, KeyKind};
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -31,11 +32,9 @@ pub(crate) fn content(frame: &Entity<Frame>, teacher: &SharedString, watched: &[
 	} else {
 		keys::icon("activity", "close", IconName::Close, "Close", cx)
 	};
-	let follow = Switch::new(ctl("activity", "follow"))
-		.small()
-		.checked(follow_on)
-		.accessibility_label("Follow")
-		.on_change(window.listener_for(frame, |frame, on: &bool, _, cx| frame.set_follow(*on, cx)));
+	let follow_frame = frame.clone();
+	let follow = choice::switch("activity", "follow", follow_on, "Follow", Rc::new(move |on, _, cx| follow_frame.update(cx, |frame, cx| frame.set_follow(on, cx))), window, cx);
+	let tokens = &cx.look().tokens;
 	let head = h_flex()
 		.id(reg("activity:head"))
 		.h(tokens.size.head)

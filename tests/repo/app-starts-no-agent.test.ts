@@ -14,6 +14,9 @@ const STARTS_AN_AGENT = [
 	"ask_waiting_mocks",
 	"check_health",
 	"health_view",
+	"use_runtime",
+	"start_login",
+	"start_update",
 	"catch_up",
 	// A lesson's notes pass, queued when the window leaves a lesson.
 	"queue_lesson",
@@ -23,6 +26,7 @@ const STARTS_AN_AGENT = [
 	"handle_chat_input",
 	"list_jobs",
 	"list_all_jobs",
+	"activity_feed",
 ];
 
 describe("the gpui app", () => {

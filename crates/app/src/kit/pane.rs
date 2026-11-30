@@ -63,11 +63,11 @@ impl Render for DragGhost {
 }
 
 /// Callback invoked whenever dragging, double-clicking, or pressing a key changes the pane's width.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by resizable panes and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by resizable panes and layout_check::screens_fields"))]
 pub(crate) type OnResize = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 /// What `resizable_pane` needs to draw a pane with a leading draggable edge.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by resizable panes and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by resizable panes and layout_check::screens_fields"))]
 pub(crate) struct PaneSpec {
 	pub(crate) page: &'static str,
 	pub(crate) thing: SharedString,
@@ -94,7 +94,7 @@ fn quiet_appearance(id: ElementId) -> ResizeHandleRenderer {
 /// A pane wrapped with its leading draggable edge on the left. Dragging the edge, double-clicking
 /// it (reset to `spec.bounds.initial`), or focusing it with Tab and pressing Left/Right/Home/End
 /// calls `on_resize` with the clamped width.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by resizable docked panes and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by resizable docked panes and layout_check::screens_fields"))]
 pub(crate) fn resizable_pane(
 	spec: PaneSpec,
 	content: impl IntoElement,

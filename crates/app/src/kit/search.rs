@@ -83,6 +83,8 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 	let count: usize = groups.iter().flat_map(|gs| gs.iter()).map(|group| group.lessons.len()).sum();
 	let active = view.picked.min(count.saturating_sub(1));
 	let tokens = &cx.look().tokens;
+	// The palette sits on `surface.overlay` and always holds focus, so its 40 pt search bar steps
+	// down onto `surface.page` with a leading magnifier instead of using form `tokens.field`.
 	let field_row = h_flex()
 		.id(ctl(NAME, "field"))
 		.w_full()

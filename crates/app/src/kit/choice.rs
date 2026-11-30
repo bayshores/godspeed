@@ -18,14 +18,13 @@ use crate::motion::fill::sliding;
 use crate::motion::{self, Travel};
 
 /// Callback invoked when a switch toggles to a new state.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by pages with switches and layout_check::screens_fields"))]
 pub(crate) type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Callback invoked when a segmented choice or select picks option index `usize`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by pages with choices/selects and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by pages with choices/selects and layout_check::screens_fields"))]
 pub(crate) type OnPickIndex = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// One option in a segmented choice or select list.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by pages with choices/selects and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by pages with choices/selects and layout_check::screens_fields"))]
 pub(crate) struct ChoiceOption {
 	/// Suffix for its control id (`ctl:<page>:<id>` or `ctl:menu:<id>`).
 	pub(crate) id: SharedString,
@@ -34,7 +33,6 @@ pub(crate) struct ChoiceOption {
 
 /// A binary switch built on `gpui_kit::base::{Switch, SwitchTrack}` and painted from
 /// `tokens.switch` with no border. Space, Enter, and click toggle it; Tab shows Quiet's ring.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Settings, Follow, and layout_check::screens_fields"))]
 pub(crate) fn switch(
 	page: &str,
 	thing: &str,
@@ -84,7 +82,7 @@ pub(crate) fn switch(
 
 /// A segmented choice: flat option keys inside a `tokens.choice` well with `motion::fill::sliding`
 /// gliding the picked fill behind the options. Supports Tab, Left/Right arrows, Enter, and Space.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -201,7 +199,7 @@ impl RenderOnce for SelectTrigger {
 }
 
 /// What `select` needs to draw a Quiet select list trigger and menu.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
 pub(crate) struct SelectSpec {
 	pub(crate) id: SharedString,
 	pub(crate) page: &'static str,
@@ -213,7 +211,7 @@ pub(crate) struct SelectSpec {
 
 /// A select list: a `tokens.select` trigger opening its choices through `kit::menu::menu`
 /// (reusing Quiet's menu motion, arrow keys, Enter, Esc, and focus return).
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Settings and layout_check::screens_fields"))]
 pub(crate) fn select(spec: SelectSpec, on_pick: OnPickIndex, window: &mut Window, cx: &mut App) -> AnyElement {
 	let label = spec.picked.and_then(|at| spec.options.get(at)).map(|opt| opt.label.clone()).unwrap_or(spec.placeholder);
 	let trigger = SelectTrigger { id: ctl(spec.page, &spec.thing), page: spec.page, thing: spec.thing, label, open: false };

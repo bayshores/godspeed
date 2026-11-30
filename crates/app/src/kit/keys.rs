@@ -76,7 +76,7 @@ impl Key {
 	}
 
 	/// Uses `handle` instead of creating a separate keyed focus handle inside `Key::render`.
-	#[cfg_attr(not(test), expect(dead_code, reason = "used by segmented choices and layout_check::screens_fields"))]
+	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by segmented choices and layout_check::screens_fields"))]
 	pub(crate) fn with_focus(mut self, handle: FocusHandle) -> Key {
 		self.focus = Some(handle);
 		self

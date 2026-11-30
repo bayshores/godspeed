@@ -25,6 +25,7 @@ use crate::kit::date::{self, date_field, time_field};
 use crate::kit::field::field;
 use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
 use crate::kit::fold::{FoldSpec, fold};
+use crate::kit::keymap::Dismiss;
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::words::{Role, Words};
@@ -35,6 +36,7 @@ const PAGE: &str = "fields";
 const PANE_BOUNDS: PaneBounds = PaneBounds { initial: 240., min: 180., max: 360. };
 
 struct FieldsHarness {
+	focus: FocusHandle,
 	name_field: Entity<InputState>,
 	error_field: Entity<InputState>,
 	field_error: Option<SharedString>,
@@ -47,7 +49,6 @@ struct FieldsHarness {
 	fold_open: bool,
 	fold_shut: bool,
 	pane_width: f32,
-	drop_highlight: bool,
 	dropped: Vec<PathBuf>,
 	last_date_change: Option<SharedString>,
 	last_time_change: Option<Time>,
@@ -78,9 +79,9 @@ impl FieldsHarness {
 			}),
 		];
 		Self {
-			name_field, error_field, field_error: Some("Enter a course code before saving.".into()),
+			focus: cx.focus_handle(), name_field, error_field, field_error: Some("Enter a course code before saving.".into()),
 			date_picker, time_state, switch_on: true, switch_off: false, segment: 0, select_picked: Some(0),
-			fold_open: true, fold_shut: false, pane_width: PANE_BOUNDS.initial, drop_highlight: false,
+			fold_open: true, fold_shut: false, pane_width: PANE_BOUNDS.initial,
 			dropped: Vec::new(), last_date_change: None, last_time_change: None, _pick: Task::ready(()), _subs,
 		}
 	}
@@ -152,7 +153,7 @@ impl FieldsHarness {
 		});
 		let e4 = entity.clone();
 		let drop_box = drop_zone(
-			DropSpec { id: ElementId::Name("drop-zone:fields:files".into()), page: PAGE, thing: "files".into(), label: "Drop files to add them".into(), highlight: self.drop_highlight },
+			DropSpec { id: ElementId::Name("drop-zone:fields:files".into()), page: PAGE, thing: "files".into(), label: "Drop files to add them".into() },
 			h_flex().w_full().p(px(16.)).gap(px(12.)).items_center().justify_between().rounded(px(8.)).bg(raised_bg)
 				.child(Words::new("Drag PDFs, slides or notes here.", Role::Body, text_two).named(PAGE, "drop-hint"))
 				.child(pick_btn),
@@ -195,7 +196,17 @@ impl Render for FieldsHarness {
 			Rc::new(move |next, _, cx| entity.update(cx, |this, cx| { this.pane_width = next; cx.notify(); })),
 			window, cx,
 		);
-		h_flex().id(reg_fills("fields:shell", "outer window frame fills the viewport")).size_full().p(px(8.)).gap(px(8.)).bg(frame_bg).child(form).child(pane).test_support()
+		h_flex()
+			.id(reg_fills("fields:shell", "outer window frame fills the viewport"))
+			.key_context(crate::kit::keymap::FRAME)
+			.test_support()
+			.track_focus(&self.focus)
+			.on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+				if window.context_stack().iter().any(|c| c.contains("Input") || c.contains("TimeField")) {
+					window.focus(&this.focus, cx);
+				}
+			}))
+			.size_full().p(px(8.)).gap(px(8.)).bg(frame_bg).child(form).child(pane)
 	}
 }
 
@@ -258,7 +269,6 @@ fn date_and_time_open_calendar_pick_date_edit_time_and_esc_restores_focus() {
 	cx.update_window(window, |_, window, cx| trigger_focus.focus(window, cx)).unwrap();
 	settle(&mut cx, window);
 	press(&mut cx, window, "enter");
-	cx.update(|cx| view.update(cx, |this, cx| { this.drop_highlight = true; cx.notify(); }));
 	settle(&mut cx, window);
 	headless::picture(&mut cx, window, "fields-date-open-1500");
 	cx.update_window(window, |_, window, cx| {

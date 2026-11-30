@@ -82,6 +82,10 @@ pub(super) fn sidebar(parts: &FrameParts, width: Pixels, window: &mut Window, cx
 		.into_any_element()
 }
 
+fn is_picked_space(place: &Place, id: &SharedString) -> bool {
+	matches!(place, Place::Space { id: at, .. } | Place::Plugin { space: at, .. } | Place::Mock { space: at, .. } if at == id)
+}
+
 /// Home, Ask, the open spaces and "Add a space", with the picked one's fill sliding between them.
 fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let home = place_row(parts, "home", "Home", IconName::House, Place::Home, window, cx);
@@ -97,8 +101,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picked = match &parts.place {
 		Place::Home => Some(0),
 		Place::Ask => Some(1),
-		Place::Space { id, .. } | Place::Plugin { space: id, .. } | Place::Mock { space: id, .. } => parts.spaces.iter().position(|space| &space.id == id).map(|at| ROWS_BEFORE_SPACES + at),
-		_ => None,
+		place => parts.spaces.iter().position(|space| is_picked_space(place, &space.id)).map(|at| ROWS_BEFORE_SPACES + at),
 	};
 	let tone = cx.look().tokens.surface.nav_selected;
 	fill::sliding("nav", list, picked, tone, window, cx)
@@ -113,7 +116,7 @@ fn place_row(parts: &FrameParts, thing: &str, words: &'static str, icon: IconNam
 fn space_row(parts: &FrameParts, space: &Space, window: &mut Window, cx: &mut App) -> AnyElement {
 	let thing = format!("space-{}", space.id);
 	let menu_id = format!("space-more:{}", space.id);
-	let picked = matches!(&parts.place, Place::Space { id, .. } if *id == space.id);
+	let picked = is_picked_space(&parts.place, &space.id);
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	let open = popup::is_shown(&menu_id, cx);
 	let more = space_more_menu(&parts.frame, space, &menu_id, window, cx);

@@ -15,11 +15,11 @@ use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
 /// Callback invoked when files are picked or dropped.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by file pickers, drop zones, and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by file pickers, drop zones, and layout_check::screens_fields"))]
 pub(crate) type OnPaths = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 
 /// Options for opening the native file or folder picker.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
 pub(crate) struct PickOptions {
 	pub(crate) files: bool,
 	pub(crate) directories: bool,
@@ -29,7 +29,7 @@ pub(crate) struct PickOptions {
 
 /// Opens the native path picker and calls `on_pick` with the chosen paths when confirmed.
 /// Platform errors are logged on stderr with `[files-in]`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "used by Files, Progress, Settings, and tests"))]
 pub(crate) fn pick_paths(options: PickOptions, on_pick: OnPaths, cx: &mut App) -> Task<()> {
 	let receiver = cx.prompt_for_paths(PathPromptOptions {
 		files: options.files,
@@ -48,25 +48,24 @@ pub(crate) fn pick_paths(options: PickOptions, on_pick: OnPaths, cx: &mut App) -
 }
 
 /// What `drop_zone` needs to draw a Quiet drop target.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Files, lesson pages, and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Files, lesson pages, and layout_check::screens_fields"))]
 pub(crate) struct DropSpec {
 	pub(crate) id: ElementId,
 	pub(crate) page: &'static str,
 	pub(crate) thing: SharedString,
 	pub(crate) label: SharedString,
-	pub(crate) highlight: bool,
 }
 
 /// Wraps `content` as a drop zone accepting `ExternalPaths`. While an external file drag hovers
-/// over it (or when `spec.highlight` is true), Quiet's `tokens.drop` fill and words overlay paint
-/// on top of `content`; at rest no overlay is mounted so clicks pass straight through.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by Files, lesson pages, and layout_check::screens_fields"))]
+/// over it, Quiet's `tokens.drop` fill and words overlay paint on top of `content`; at rest no
+/// overlay is mounted so clicks pass straight through.
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Files, lesson pages, and layout_check::screens_fields"))]
 pub(crate) fn drop_zone(spec: DropSpec, content: impl IntoElement, on_drop: OnPaths, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let look = &tokens.drop;
 	let (fill, words, radius) = (look.fill, look.words, tokens.radius.row);
-	let overlay = (spec.highlight || cx.has_active_drag()).then(|| {
-		let layer = div()
+	let overlay = cx.has_active_drag().then(|| {
+		div()
 			.absolute()
 			.inset_0()
 			.rounded(radius)
@@ -74,12 +73,9 @@ pub(crate) fn drop_zone(spec: DropSpec, content: impl IntoElement, on_drop: OnPa
 			.flex()
 			.items_center()
 			.justify_center()
-			.child(Words::new(spec.label, Role::Key, words).named(spec.page, &format!("{}-drop", spec.thing)));
-		if spec.highlight {
-			layer
-		} else {
-			layer.opacity(0.).drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(1.))
-		}
+			.opacity(0.)
+			.drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(1.))
+			.child(Words::new(spec.label, Role::Key, words).named(spec.page, &format!("{}-drop", spec.thing)))
 	});
 	div()
 		.id(spec.id)

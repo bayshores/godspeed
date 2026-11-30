@@ -74,7 +74,7 @@ pub(crate) fn parse_date_time(text: &str) -> Option<DateTime> {
 
 /// A Quiet date (or date-and-time) picker styled with `field::well` and zero trigger border.
 /// Esc closes its calendar pop-up and returns focus to the trigger.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
 pub(crate) fn date_field(
 	page: &str,
 	thing: &str,
@@ -94,15 +94,14 @@ pub(crate) fn date_field(
 		.text_size(tokens.type_.body.size)
 		.line_height(tokens.type_.body.line)
 		.text_color(tokens.text.one);
-	field::well(WellSpec { page, thing, focused, blur_on_esc: None, full_width: true, error }, div().flex_1().min_w_0().child(picker), window, cx)
+	field::well(WellSpec { page, thing, focused, full_width: true, error }, div().flex_1().min_w_0().child(picker), window, cx)
 }
 
 /// A Quiet segmented time field built on `gpui_kit::base::TimeField` (zero border), using
 /// `field::well`, tabular figures (`tnum`), and `tokens.surface.selected` on the active segment.
-#[cfg_attr(not(test), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
+#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by deadline forms and layout_check::screens_fields"))]
 pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let focus_handle = state.read(cx).focus_handle(cx);
-	let focused = focus_handle.is_focused(window);
+	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
 	let (selected_bg, text_one, text_two, text_three, ui_font, body_size, body_line) = (
 		tokens.surface.selected,
@@ -128,7 +127,7 @@ pub(crate) fn time_field(page: &str, thing: &str, state: &Entity<TimeFieldState>
 			let seg_el = if seg.is_selected() { seg_el.bg(selected_bg) } else { seg_el };
 			seg_el.into_any_element()
 		});
-	field::well(WellSpec { page, thing, focused, blur_on_esc: Some(focus_handle), full_width: false, error }, inner, window, cx)
+	field::well(WellSpec { page, thing, focused, full_width: false, error }, inner, window, cx)
 }
 
 #[cfg(test)]

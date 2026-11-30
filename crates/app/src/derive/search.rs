@@ -6,10 +6,9 @@
 use std::ops::Range;
 
 use gpui_kit::SharedString;
-use gs_base::time::{DAY_MS, parse_date};
-use gs_core::spaces::today_note::local_day;
 use gs_json::Json;
 
+use crate::derive::progress::day_word;
 use crate::records::spaces::Space;
 
 /// One lesson's summary as `app.stores.chats.list_chats()` sends it.
@@ -124,27 +123,6 @@ pub(crate) fn match_ranges(query: &str, title: &str) -> Vec<Range<usize>> {
 	merged
 }
 
-/// Formats a lesson's day for its tooltip: "Today", "Yesterday", or its short date ("Nov 5").
-pub(crate) fn lesson_day(updated_at: &str, now_ms: i64) -> String {
-	let Some(at_ms) = parse_date(updated_at) else { return String::new() };
-	let day = local_day(at_ms);
-	if day == local_day(now_ms) {
-		return "Today".to_owned();
-	}
-	if day == local_day(now_ms - DAY_MS) {
-		return "Yesterday".to_owned();
-	}
-	let same_year = day.get(..4) == local_day(now_ms).get(..4);
-	let parts: Vec<&str> = day.split('-').collect();
-	if parts.len() == 3
-		&& let (Ok(month), Ok(num)) = (parts[1].parse::<usize>(), parts[2].parse::<u32>())
-		&& let Some(name) = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].get(month.saturating_sub(1))
-	{
-		return if same_year { format!("{name} {num}") } else { format!("{name} {num}, {}", parts[0]) };
-	}
-	day
-}
-
 /// Filters `lessons` by `query` (keeping scored order, ties in services' order) and groups them by
 /// space in the order each space first appears among the matches.
 pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: &str, now_ms: i64) -> Vec<SearchGroup> {
@@ -159,7 +137,7 @@ pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: 
 			id: lesson.id.clone(),
 			title: lesson.title.clone(),
 			highlights: match_ranges(query, &lesson.title),
-			day_tip: lesson_day(&lesson.updated_at, now_ms).into(),
+			day_tip: day_word(&lesson.updated_at, now_ms).into(),
 		};
 		if let Some(group) = groups.iter_mut().find(|group| group.space_id == lesson.space_id) {
 			group.lessons.push(matched);
