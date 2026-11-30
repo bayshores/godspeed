@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gs_base::clock;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::is_upcoming;
 use gs_core::study::homework::has_problems;
 use gs_json::Json;
@@ -18,12 +19,13 @@ use crate::graph::progress::progress_for;
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 /// Most files one lesson works from.
-pub const MAX_LESSON_FILES: usize = 8;
+pub(crate) const MAX_LESSON_FILES: usize = 8;
 
 /// The lesson on `file_ids` (first file first) in `space_id`, or in the space that holds them;
-/// `deadline_id` ties a new one to that deadline. Ok(Err) is the refusal, in words for the
-/// learner's agent; the lesson comes with its space id.
-pub fn files_lesson(app: &Arc<App>, space_id: Option<&str>, file_ids: &[String], deadline_id: Option<&str>) -> Result<Result<(String, DeadlineLesson), String>, String> {
+/// `deadline_id` ties a new one to that deadline, and `title` names a new lesson instead of the
+/// first file. Ok(Err) is the refusal, in words for the learner's agent; the lesson comes with its
+/// space id.
+pub fn files_lesson(app: &Arc<App>, space_id: Option<&str>, file_ids: &[String], deadline_id: Option<&str>, title: Option<&str>) -> Result<Result<(String, DeadlineLesson), String>, String> {
 	let space = match space_of(app, space_id, file_ids) {
 		Ok(space) => space,
 		Err(refused) => return Ok(Err(refused)),
@@ -55,7 +57,7 @@ pub fn files_lesson(app: &Arc<App>, space_id: Option<&str>, file_ids: &[String],
 			_ => None,
 		}
 	});
-	let made = create_lesson(app, CreateLessonInput { space_id: Some(space_id.clone()), start: LessonStart::Files(file_ids.to_vec()), for_deadline: tie })?;
+	let made = create_lesson(app, CreateLessonInput { space_id: Some(space_id.clone()), start: LessonStart::Files { file_ids: file_ids.to_vec(), title: title.map(str::to_owned) }, for_deadline: tie })?;
 	Ok(created(made).map(|lesson| (space_id, lesson)))
 }
 
@@ -111,7 +113,7 @@ fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<Stri
 		.chats
 		.list_chats()
 		.into_iter()
-		.filter(|c| c["spaceId"].as_str() == Some(space_id) && c["kind"].as_str() == Some("study") && c["fileIds"][0].as_str() == Some(file_id))
+		.filter(|c| c["spaceId"].as_str() == Some(space_id) && ChatKind::of(c) == ChatKind::Study && c["fileIds"][0].as_str() == Some(file_id))
 		.filter_map(|c| c["id"].as_str().map(str::to_owned))
 		.collect();
 	if on_file.is_empty() {
@@ -145,7 +147,7 @@ mod tests {
 	}
 
 	fn start(app: &Arc<App>, files: &[&str], deadline_id: Option<&str>) -> DeadlineLesson {
-		files_lesson(app, None, &ids(files), deadline_id).unwrap().unwrap().1
+		files_lesson(app, None, &ids(files), deadline_id, None).unwrap().unwrap().1
 	}
 
 	fn chat_of(app: &App, lesson: &DeadlineLesson) -> Json {
@@ -209,7 +211,7 @@ mod tests {
 		let space_id = space(&app);
 		let other = app.stores.spaces.create_space(&json!({ "name": "History" })).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.spaces.save_files(&other, vec![file("f_essay", "Essay.md")], &[]).unwrap();
-		let refused = |space: Option<&str>, files: &[&str], deadline_id: Option<&str>| files_lesson(&app, space, &ids(files), deadline_id).unwrap().unwrap_err();
+		let refused = |space: Option<&str>, files: &[&str], deadline_id: Option<&str>| files_lesson(&app, space, &ids(files), deadline_id, None).unwrap().unwrap_err();
 		assert_eq!(refused(None, &["f_gone"], None), "No file \"f_gone\". Use read_space with files: true.");
 		assert_eq!(refused(None, &["f_test", "f_essay"], None), "The files are in more than one space. A lesson works from files of one space.");
 		assert_eq!(refused(Some(&other), &["f_test"], None), format!("The files are not in space \"{other}\". Use read_space with files: true."));

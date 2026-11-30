@@ -55,7 +55,7 @@ The release workflow's package job runs these steps on each OS.
 3. `node scripts/fetch-pdfium.mjs` downloads pdfium's library into `.stage/` and checks its sha256.
 4. Linux and Intel Macs: `node scripts/fetch-onnxruntime.mjs` downloads Microsoft's ONNX Runtime library (from its NuGet package) into `.stage/` the same way.
 5. Mac: `node scripts/compile-icon.mjs` compiles the icon into `.stage/Assets.car`.
-6. `TAURI_APP_PATH=crates/shell node scripts/stage-app.mjs --app --config crates/shell/tauri.bundle.conf.json --config crates/shell/tauri.bundle.<macos|windows|linux>.conf.json --target <triple>` builds the UI (`dist-ui/`), copies the pdf.js files to `.stage/pdfjs-dist/`, then builds the release server and the app's binary side by side, and copies the server to `crates/shell/binaries/`. It refuses a UI folder holding `data/` or a secrets file. The Intel Mac build adds `--config crates/shell/tauri.bundle.macos-intel.conf.json`.
+6. `TAURI_APP_PATH=crates/shell node scripts/stage-app.mjs --app --config crates/shell/tauri.bundle.conf.json --config crates/shell/tauri.bundle.<macos|windows|linux>.conf.json --target <triple>` builds the UI (`dist-ui/`), copies the pdf.js files to `.stage/pdfjs-dist/`, bundles the Claude helper into `.stage/agent/`, then builds the release server and the app's binary side by side, and copies the server to `crates/shell/binaries/`. It refuses a UI folder holding `data/` or a secrets file. The Intel Mac build adds `--config crates/shell/tauri.bundle.macos-intel.conf.json`.
 7. `node scripts/smoke-server.mjs` starts that server from a folder of the staged files, with a throwaway home and data folder, and checks `/`, `/api/boot`, `/api/graph`, `/api/settings` and a pdf.js file.
 8. `npx tauri bundle`, with step 6's options and `--bundles <app,dmg | nsis | appimage,deb>`, packs, signs and notarizes what step 6 built. It compiles nothing.
 9. `node scripts/release-assets.mjs <mac|mac-intel|windows|linux>` copies the bundler's files into `dist/` under the download names, with their `.sig` files. For `mac` it also zips the app for Electron installs.
@@ -115,14 +115,14 @@ It then fetches the model and pdfium, compiles the icon, runs `stage-app.mjs --a
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to main and on pull requests. Changes to only `docs/**` and `README.md` skip it.
+`.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)). `desktop` and `window` run on `main` and on pull requests, and not for a change to only `docs/**` and `README.md`.
 
 - `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, lint, knip, then cargo test, clippy and cargo machete) and the skill's Python tests.
 - `desktop` (macOS 15, Windows, Ubuntu 22.04 container): build pipeline steps 1 to 4, then `stage-app.mjs` and `smoke-server.mjs`, and on Windows and Linux `cargo test -p gs-shell` and the self-test. It does not compile the Mac icon.
-- `window` (macOS 15): `cargo test -p gs-shell`, the self-test and `npm run layout` (the screens in the real app window, see [development.md](development.md)), beside the Mac desktop job.
+- `window` (macOS 15, four runners): each runs one of the four parts of `npm run layout` (the screens in the real app window, see [development.md](development.md)), beside the Mac desktop job. The fourth also runs `cargo test -p gs-shell` and the self-test.
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
 
-The Ubuntu job keeps the downloaded Linux packages in the cache, because the runner's package mirror is sometimes very slow. Pull requests restore caches but save none.
+The Ubuntu job keeps the downloaded Linux packages in the cache, because the runner's package mirror is sometimes very slow. Only runs on `main` save caches; other branches and pull requests restore them.
 
 ## Release workflow
 
@@ -242,7 +242,7 @@ Add these under the repository's **Settings → Secrets and variables → Action
 ## Release runbook
 
 1. If the change touches `crates/shell`, the bundle config, the updater or the workflows, run the manual Desktop release workflow first.
-2. Install the Windows and Linux artifacts by hand and open them. Check window buttons and dragging, the top bar at narrow widths, zoom, onboarding and the agent connection, a lesson and resume, and a demo.
+2. Install the Windows and Linux artifacts by hand and open them. Check window buttons and dragging, the top bar at narrow widths, zoom, onboarding and the teacher's setup card, a lesson and resume, and a demo.
 3. Read the `none:` rows of `docs/features.md`, then open the Home control of each row added or changed since the last release in the real app.
 4. Bump `package.json` and the lockfile to the release version.
 5. Add its notes to `src/shared/changelog.json`.

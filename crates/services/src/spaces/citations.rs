@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use gs_core::messages::citations::{CheckedMarks, CiteMark, DroppedQuote, MARK_MAX, cut_unreadable_quotes, file_cite_mark, replace_cite_marks};
 use gs_base::{fsx, text};
-use gs_core::contracts::space::{extension_of, plain_text_extensions};
+use gs_core::contracts::space::{extension_of, name_of, plain_text_extensions};
 use gs_core::messages::quote_find::{QuoteMiss, check_quote, find_once};
 use gs_json::lone::{from_utf16, to_utf16};
 use gs_json::{Json, json};
-use gs_search::chunks::{range_point, unix_lines};
+use gs_search::chunks::{range_span, unix_lines};
 use gs_search::index::PassageRef;
 
 use super::space_card::space_file_path;
@@ -27,10 +27,6 @@ fn find_file<'a>(records: &'a [Json], file_id: &str) -> Option<(&'a Json, &'a Js
 	})
 }
 
-fn name_of(file: &Json) -> &str {
-	file["name"].str_or_empty()
-}
-
 /// The text of the passages at `at`, joined as a click shows them.
 fn passage_text(passages: &[Json]) -> String {
 	passages.iter().map(|p| p["text"].str_or_empty().to_owned()).collect::<Vec<_>>().join("\n")
@@ -41,7 +37,7 @@ fn passage_text(passages: &[Json]) -> String {
 /// passage); a mark that
 /// points at nothing is taken out and listed once, and a quote that does not hold (or would make the
 /// stored mark too long to read) is dropped and listed once. Web marks stay as written.
-pub fn check_cites(app: &App, text: &str) -> CheckedMarks {
+pub(crate) fn check_cites(app: &App, text: &str) -> CheckedMarks {
 	let (text, mut dropped) = cut_unreadable_quotes(text);
 	let mut removed: Vec<String> = Vec::new();
 	let records = LazyCell::new(|| app.stores.spaces.list_space_records());
@@ -97,7 +93,7 @@ pub async fn cited_passage(app: &App, file_id: &str, range: &str, quote: Option<
 	let records = app.stores.spaces.list_space_records();
 	let (record, file) = find_file(&records, file_id).ok_or(ReadingError::Refused(404, "No space has that file"))?;
 	let on_disk = space_file_path(app, record, file).filter(|p| Path::new(p).exists());
-	let page = if is_pdf(Path::new(name_of(file))) && on_disk.is_some() { range_point(range) } else { None };
+	let page = if is_pdf(Path::new(name_of(file))) && on_disk.is_some() { range_span(range).map(|(from, _)| from) } else { None };
 	let at = PassageRef::Place { file_id: file_id.to_owned(), range: range.to_owned() };
 	let passages = app.search.passages_at(record["id"].str_or_empty(), &at);
 	let text = passage_text(&passages);
@@ -114,6 +110,13 @@ pub async fn cited_passage(app: &App, file_id: &str, range: &str, quote: Option<
 		(Some(quote), _) => find_once(&text, quote).ok().map(|(start, end)| json!({ "kind": "passage", "start": start, "end": end })),
 	};
 	Ok(json!({ "name": file["name"], "range": range, "page": page.map_or(Json::Null, Json::from), "text": text, "marks": marks.unwrap_or(Json::Null) }))
+}
+
+/// What the teacher is told about the marks its text lost: removed marks, then dropped quotes.
+pub(crate) fn mark_notes(checked: &CheckedMarks) -> String {
+	let removed = (!checked.removed.is_empty()).then(|| format!("Removed source marks that don't point at a passage of a space file: {}. Use ids from search_space_files.", checked.removed.join(", ")));
+	let dropped = checked.dropped.iter().map(|d| format!("Dropped quote \"{}\" from {}: {}", d.quote, d.mark, d.miss.reason()));
+	removed.into_iter().chain(dropped).collect::<Vec<_>>().join(" ")
 }
 
 /// The place of passage `n` of a space file (its id is `<file_id>:<n>`), as `cited_passage`
@@ -259,6 +262,28 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[test]
+	fn the_note_names_removed_marks_then_each_dropped_quote() {
+		let drop = |quote: &str, miss| DroppedQuote { mark: "f_1a2b3c4d5e6f:7".to_owned(), quote: quote.to_owned(), miss };
+		let checked = CheckedMarks {
+			text: String::new(),
+			removed: vec!["f_000000000000:9".to_owned()],
+			dropped: vec![drop("degree 12", QuoteMiss::Absent), drop("p + 1", QuoteMiss::Twice), drop("a[i]", QuoteMiss::Unsafe), drop("degree", QuoteMiss::Shape)],
+		};
+		assert_eq!(
+			mark_notes(&checked),
+			[
+				"Removed source marks that don't point at a passage of a space file: f_000000000000:9. Use ids from search_space_files.",
+				"Dropped quote \"degree 12\" from f_1a2b3c4d5e6f:7: not in that passage. Copy the words exactly.",
+				"Dropped quote \"p + 1\" from f_1a2b3c4d5e6f:7: found twice in that passage; quote a few more words.",
+				"Dropped quote \"a[i]\" from f_1a2b3c4d5e6f:7: no [ ] backtick or $ in a quote; quote nearby plain words.",
+				"Dropped quote \"degree\" from f_1a2b3c4d5e6f:7: a quote is 2 or more words, or one code expression, at most 80 characters.",
+			]
+			.join(" ")
+		);
+		assert_eq!(mark_notes(&CheckedMarks::default()), "");
+	}
 
 	const NOTES: &str = "f_aaaaaaaaaaaa";
 	const SLIDES: &str = "f_bbbbbbbbbbbb";

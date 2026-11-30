@@ -31,7 +31,6 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 
 - Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below). An open modal dialog keeps Tab inside itself (`trapTabInDialog`).
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
-- In the agent's terminal every key goes to the agent. Shift+Enter is sent as Ctrl+J (a line feed), which Claude Code and Codex read as a new line, so it adds a line instead of sending. On a Mac, Cmd+Backspace is sent as Ctrl+U, which clears the line.
 - One Esc does one thing. The top open layer handles it first: the shortcuts list, a popover, menu or dialog, or the focused field's own action.
 - With nothing open, Esc stops the running reply at once, like the Stop button, and what it wrote stays. On a waiting question or an open problem it asks first (Skip question, Discard problem). A turn the server started has no browser request to stop, so the lesson decides what Esc can stop.
 - The focus ring shows after Tab, or after an arrow key that moves focus, and hides on the next mouse press (`showFocusRingAfterTab`, drawn in `src/frontend/globals.css`). A hidden color picker rings its tile instead.
@@ -51,7 +50,7 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Lessons), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward). Those keys never reach the page there; the menu pushes the item to the page, which runs it through the same code as the key. In a browser the page's listener handles ⌘N, ⌘⇧F, ⌘G and ⌘, (comma), and ⌘[ and ⌘] do nothing. Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It sends the same event as the `?` key, on every system.
 
-Search lessons opens a popup over every space. In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
+Search lessons opens a dialog over every space. In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
 
 ## Keys that are only listed
 
@@ -76,19 +75,19 @@ The Graph page's picture (`src/frontend/components/graph/constellation.tsx`) is 
 
 ## Question rows
 
-While a question is open, `src/frontend/components/question-dock.tsx` owns these keys. The rows of a choice problem (`open-problem-pane.tsx`) use the same keys through `use-choice-keys.ts`; there Enter sends and Tab moves to the "Your work" box. They work only when focus is not in a text field, and never with a modifier held.
+While a question is open, `src/frontend/components/question-dock.tsx` owns these keys. The rows of a choice problem (`open-problem-pane.tsx`) use the same keys through `use-choice-keys.ts`; there Enter sends and Tab moves to the field in the lesson's writing row. They work only when focus is not in a text field, and never with a modifier held.
 
 | Key | What it does |
 |---|---|
 | 1 to 9 | Picks that option. Pressed again on a one-answer question, clears the pick. |
 | ↑/↓ | Walk the options. Stops at the ends. |
-| ←/→ | Change the "How sure are you?" level on a quiz, once an answer is picked. |
+| ←/→ | Change the "How sure?" level on a quiz, once an answer is picked. |
 | Space | Acts on the walked row like a click. |
 | Enter | Submits, once a row is walked and there is an answer. |
-| Tab | From the rows, moves focus to the lesson's writing box. With nothing focused, moves focus into the rows. |
+| Tab | From the rows, moves focus to the field in the lesson's writing row. With nothing focused, moves focus into the rows. |
 
-From the writing box, Tab moves on as usual, so it reaches Submit.
+From the field, Tab moves on as usual, so it reaches Submit answer.
 
-## The next key in Your turn
+## The next key in the writing row
 
-With no question or problem open, Enter away from a text field presses "Your turn"'s one key ("Continue", "Next problem", "Start problem N", "Done for today" or "Start again"), also at a stop.
+With no question or problem open, Enter away from a text field presses the next key at the end of the writing row ("Continue", "Next problem", "Start problem N", "Done for today" or "Start again"), also at a stop. Enter in the field submits, asks, sends or saves as `lessonBox` (`lesson-box-model.ts`) says, and makes a new line while it has nothing to do.

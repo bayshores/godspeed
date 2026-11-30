@@ -1,5 +1,5 @@
 /**
- * The corner notice when an outside agent saves a rule from the terminal:
+ * The corner notice when the teacher saves a rule from the Ask page's chat:
  * "Teacher saved a rule" (by the teacher's name), the rule, where it applies, Undo and Edit.
  * It hides after a while, but not while the pointer is on it, focus is
  * in it or the rule is being edited.
@@ -14,6 +14,7 @@ import { useServerEvent } from "@/frontend/components/server-events";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { useHeld } from "@/frontend/components/use-held";
 import { cn } from "@/frontend/lib/utils";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 const SHOW_MS = 12_000;
 const AFTER_UNDO_MS = 3_000;
@@ -48,7 +49,6 @@ function Card({ saved, onDone }: { saved: Saved; onDone: () => void }) {
 	return (
 		<NoticeCard
 			data-testid="rule-notice"
-			role="status"
 			timed
 			{...handlers}
 			title={mode.kind === "removed" ? "Rule removed" : `${teacher} saved a rule`}
@@ -66,20 +66,16 @@ function Card({ saved, onDone }: { saved: Saved; onDone: () => void }) {
 			}
 		>
 			{mode.kind === "editing" ? (
-				<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-ink">
+				<div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-(length:--text-sm) text-ink">
 					<RuleEditBox api={api} draft={mode.draft} />
 				</div>
 			) : (
 				<>
-					<p className={cn("lh-well rounded px-2.5 py-2 text-[15px] text-ink", mode.kind === "removed" && "text-ink-2 line-through")}>{api.rule}</p>
+					<p className={cn("lh-well lh-notch px-2.5 py-2 text-ui text-ink", mode.kind === "removed" && "text-ink-2 line-through")}>{api.rule}</p>
 					<NoticeText>{saved.label}</NoticeText>
 				</>
 			)}
-			{mode.kind === "error" && (
-				<p role="alert" className="text-[13px] text-ans-wrong">
-					{mode.message}
-				</p>
-			)}
+			<ErrorLine error={mode.kind === "error" ? mode.message : null} className="text-(length:--text-sm) text-ans-wrong" />
 		</NoticeCard>
 	);
 }

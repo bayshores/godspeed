@@ -3,7 +3,6 @@ import { Link } from "react-router";
 import type { FileCoverage, GraphContextPick, TopicProgress } from "@/shared/core";
 import { useMinute } from "@/frontend/components/countdown";
 import { spaceColorVar } from "@/frontend/components/space-color";
-import { NoAgentLine } from "@/frontend/components/agent-folder/no-agent-line";
 import { useSpaces } from "@/frontend/components/space-context";
 import { useWaited } from "@/frontend/components/loading";
 import { useProgress } from "@/frontend/components/use-progress";
@@ -16,6 +15,7 @@ import { TopicBox } from "@/frontend/components/study-page/topic-box";
 import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import { useAttachmentDraft } from "@/frontend/components/lesson/attachment-tray";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /**
  * THE STUDY PAGE ("/new"): where every study session starts, in the
@@ -64,14 +64,14 @@ export function NewLesson() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="@container/page lh-page flex flex-col gap-(--lh-head-gap) pt-(--lh-page-top) pb-(--lh-page-end)">
 					<div className="flex flex-col items-start gap-2.5">
-						<Link to="/space" data-testid="page-back" className="lh-btn lh-btn-quiet">
+						<Link to="/space" data-testid="page-back" className="lh-btn lh-btn-quiet lh-btn-flush">
 							<PixelIcon name="chevron" className="-scale-x-100" />
 							Progress
 						</Link>
 						<h1 className="lh-page-title">What do you want to study?</h1>
 					</div>
 					{/* Wide, the topic box with the suggestions under it is the left half and the deadlines are the right. */}
-					<div className="grid items-start gap-(--lh-gap) @[1100px]/page:grid-cols-2 @[1100px]/page:grid-rows-[auto_auto_1fr]">
+					<div className="grid grid-cols-1 items-start gap-(--lh-gap) @[1100px]/page:grid-cols-2 @[1100px]/page:grid-rows-[auto_auto_1fr]">
 						<TopicBox
 							text={topic}
 							onText={(t) => {
@@ -87,14 +87,7 @@ export function NewLesson() {
 							onClearPicks={() => setPicks([])}
 							attachments={attachments}
 						/>
-						<div className="flex flex-col gap-3.5 empty:hidden">
-							<NoAgentLine />
-							{lesson.error && (
-								<p role="alert" data-testid="lesson-start-error" className="text-[15px] text-ans-wrong">
-									{lesson.error}
-								</p>
-							)}
-						</div>
+						<ErrorLine error={lesson.error} data-testid="lesson-start-error" className="text-ui text-ans-wrong" />
 						{nowMs !== null && deadlines.length > 0 && (
 							<div className="flex flex-col @[1100px]/page:col-start-2 @[1100px]/page:row-span-3 @[1100px]/page:row-start-1 @[1100px]/page:self-stretch">
 								<DeadlineRows deadlines={deadlines} color={activeSpace ? spaceColorVar(activeSpace.color) : "var(--border)"} nowMs={nowMs} busyOn={lesson.busyOn} onStudy={(d) => void studyDeadline(d)} onWork={(d) => void workOnHomework(d)} />

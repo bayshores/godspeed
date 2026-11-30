@@ -4,6 +4,7 @@ import { cn } from "@/frontend/lib/utils";
 import { usePanZoomViewport, ZoomControls } from "@/frontend/components/pan-zoom-viewport";
 import { renderMermaid } from "@/frontend/components/mermaid-render";
 import { MermaidError } from "@/frontend/components/mermaid-error";
+import { LoadingLine } from "@/frontend/components/loading";
 import { SvgImage } from "@/frontend/components/artifacts/svg-image";
 import { useDialogFocus } from "@/frontend/components/use-dialog-focus";
 
@@ -22,13 +23,13 @@ import { useDialogFocus } from "@/frontend/components/use-dialog-focus";
  */
 
 /** The expand seam: md-blocks' mermaid hover button calls openMermaid with
- *  the chart source; the figure card's fullscreen button calls openFigure
- *  with the raw svg (+ its invert state). The chat page (which provides
+ *  the chart source; a figure's fullscreen button calls openFigure with
+ *  the svg as shown, and whether it is drawn on white. The chat page (which provides
  *  this context) opens the overlay. Null when no chat page is mounted
  *  (outside a chat page), the buttons simply don't render there. */
 export const SessionMermaidContext = createContext<{
 	openMermaid: (chart: string) => void;
-	openFigure: (svg: string, inverted: boolean) => void;
+	openFigure: (svg: string, onWhite: boolean) => void;
 } | null>(null);
 
 export function useSessionMermaid() {
@@ -64,18 +65,17 @@ export function chartSize(svg: string): { w: number; h: number } {
  *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart (mermaid
  *  ids are per-render), not the injected inline svg. FIGURE MODE: pass a
  *  raw `svg` instead of a mermaid `chart` — the same
- *  shell then focuses a figure card's svg on a white stage, with the
- *  caller's invert state carried over (the filter rides the white stage,
- *  exactly like the in-card holder). */
+ *  shell then focuses a figure's svg, on white when it brings its own
+ *  colors (`onWhite`), exactly like the figure in the text. */
 export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
-	inverted = false,
+	onWhite = false,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
-	inverted?: boolean;
+	onWhite?: boolean;
 	onClose: () => void;
 }) {
 	// ── chart render (own instance, own ids); figure mode uses the raw svg ──
@@ -133,16 +133,15 @@ export function MermaidOverlay({
 			className="absolute inset-0 z-40 flex flex-col bg-background/95 p-4 lh-fade"
 			role="dialog"
 			aria-modal="true"
-			aria-label="Diagram focus"
+			aria-label={`${rawSvg === undefined ? "Diagram" : "Figure"} focus`}
 		>
 			<div className="mb-2 flex items-center gap-2">
-				<span className="text-[15px] font-medium text-ink">Diagram</span>
-				<span className="text-sm text-ink-2">from this lesson</span>
+				<span className="text-ui font-medium text-ink">{rawSvg === undefined ? "Diagram" : "Figure"}</span>
 				<button
 					type="button"
 					onClick={onClose}
 					data-testid="mermaid-overlay-close"
-					className="lh-btn lh-btn-quiet ml-auto gap-2 px-2.5"
+					className="lh-btn lh-btn-quiet lh-btn-small ml-auto"
 				>
 					<PixelIcon name="close" />
 					Close
@@ -151,7 +150,7 @@ export function MermaidOverlay({
 			<div
 				ref={viewportRef}
 				className={cn(
-					"relative min-h-0 flex-1 touch-none lh-well overflow-hidden rounded select-none",
+					"relative min-h-0 flex-1 touch-none lh-well overflow-hidden lh-notch select-none",
 					atFloor ? "cursor-default" : "cursor-grab",
 				)}
 				onPointerDown={startDrag}
@@ -179,18 +178,14 @@ export function MermaidOverlay({
 								transition:
 									panning || !settled
 										? "none"
-										: "transform 180ms ease-out, opacity 160ms ease-out",
+										: "transform var(--lh-dur) var(--lh-ease-out), opacity var(--lh-dur) var(--lh-ease-out)",
 							}}
 						>
-							{/* Figures share the card's image boundary and white backing.
-							    Mermaid keeps its inline renderer; globals.css removes
-							    its max-width cap so it fills the natural-size box. */}
+							{/* A figure stays in its image document here too. Mermaid keeps
+							    its inline renderer; globals.css removes its max-width cap
+							    so it fills the natural-size box. */}
 							{rawSvg !== undefined ? (
-								<div
-									data-lh-overlay-chart
-									className="bg-white"
-									style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
-								>
+								<div data-lh-overlay-chart className={onWhite ? "bg-white" : undefined}>
 									<SvgImage svg={svg} className="block h-auto w-full" />
 								</div>
 							) : (
@@ -204,9 +199,8 @@ export function MermaidOverlay({
 						<ZoomControls fitLabel="Fit diagram to view" onStep={stepZoom} onFit={fitView} />
 					</>
 				) : (
-					<div className="flex h-full items-center justify-center gap-2 text-[15px] text-ink-2">
-						<span className="inline-block size-4 animate-spin motion-reduce:animate-none rounded-full border border-current border-b-2" />
-						Rendering diagram…
+					<div className="flex h-full items-center justify-center text-ui">
+						<LoadingLine>Rendering diagram…</LoadingLine>
 					</div>
 				)}
 			</div>

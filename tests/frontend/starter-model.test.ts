@@ -1,43 +1,35 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { everything, startersFor, takesLine, type IdeaFacts } from "../../src/frontend/components/terminal/starter-model.ts";
-import type { TerminalFacts, TerminalRecord } from "../../src/frontend/components/terminal/terminal-model.ts";
+import { everything, startersFor, type IdeaFacts } from "../../src/frontend/components/teacher/starter-model.ts";
 
 const CSE = { id: "s1", name: "CSE 21", files: 3 };
 const deadline = (id: string, name: string, kind: IdeaFacts["deadlines"][number]["kind"], date: string, spaceId = "s1") => ({ id, name, kind, date, spaceId });
 const HW = deadline("hw 6", "HW 6", "homework", "2026-11-20");
 const MIDTERM = deadline("mt", "Midterm 2", "exam", "2026-11-25");
-const facts = (over: Partial<IdeaFacts> = {}): IdeaFacts => ({ path: "/", space: CSE, spaces: 1, deadlines: [MIDTERM, HW], notesFolder: false, ...over });
-const on = (path: string, over: Partial<IdeaFacts> = {}) => startersFor(facts({ path, ...over }));
+const facts = (over: Partial<IdeaFacts> = {}): IdeaFacts => ({ space: CSE, spaces: 1, gaps: [], deadlines: [MIDTERM, HW], notesFolder: false, ...over });
+const starters = (over: Partial<IdeaFacts> = {}) => startersFor(facts(over));
 
-describe("the lines for a page", () => {
-	it("a deadline's page names it and leaves out what the page has keys for", () => {
-		assert.deepEqual(on("/space/deadline/hw%206"), ["Get me ready for HW 6", "What am I weakest at for HW 6?", "What's due?"]);
+describe("the lines to try", () => {
+	it("an open space's lines name the space, and Find only shows when it has files", () => {
+		assert.deepEqual(starters(), ["What should I study in CSE 21?", "What do I know in CSE 21?", "Find something in my files", "Teach me a new topic"]);
+		assert.deepEqual(starters({ space: { ...CSE, files: 0 } }), ["What should I study in CSE 21?", "What do I know in CSE 21?", "Teach me a new topic"], "no files to look in");
 	});
 
-	it("a space's pages name the space; the Graph leaves out what it shows", () => {
-		assert.deepEqual(on("/space"), ["What should I study in CSE 21?", "What do I know in CSE 21?", "Find something in my files", "Teach me a new topic"]);
-		assert.deepEqual(on("/space/files"), ["What should I study in CSE 21?", "What do I know in CSE 21?", "Teach me a new topic"], "Files has its own key for looking inside");
-		assert.deepEqual(on("/space/deadline/done-one"), on("/space"), "a deadline no longer open is just a space page");
-		assert.deepEqual(on("/graph"), ["What should I study in CSE 21?", "Find something in my files", "Teach me a new topic"]);
-		assert.ok(!on("/space", { space: { ...CSE, files: 0 } }).includes("Find something in my files"), "no files to look in");
+	it("with spaces but none open the plain ones, and with no space yet the ones that start one", () => {
+		assert.deepEqual(starters({ space: null }), ["What should I study?", "Teach me a new topic", "Add a deadline"]);
+		assert.deepEqual(starters({ space: null, spaces: 0, deadlines: [] }), ["Set up a space from my files", "Teach me a new topic", "Build me a path to a goal"]);
 	});
 
-	it("anywhere else the plain ones, and with no space yet the ones that start one", () => {
-		assert.deepEqual(on("/"), ["What should I study?", "Teach me a new topic", "Add a deadline", "Find something in my files"]);
-		assert.deepEqual(on("/settings"), on("/"));
-		assert.deepEqual(on("/terminal-window"), on("/"), "the terminal window is on no page");
-		assert.deepEqual(on("/space", { space: null }), ["What should I study?", "Teach me a new topic", "Add a deadline"], "no space picked");
-		assert.deepEqual(on("/", { space: null, spaces: 0, deadlines: [] }), ["Set up a space from my files", "Teach me a new topic", "Build me a path to a goal"]);
+	it("an update line comes first when a space looks out of date: that space's, or one for all of them", () => {
+		assert.deepEqual(starters({ gaps: [{ id: "s1", name: "CSE 21" }] }), ["Update CSE 21", "What should I study in CSE 21?", "What do I know in CSE 21?", "Find something in my files"], "the last one drops out");
+		assert.deepEqual(starters({ space: null, gaps: [{ id: "s2", name: "CSE 29" }] }), ["Update CSE 29", "What should I study?", "Teach me a new topic", "Add a deadline"], "another space's gap, none open");
+		const two = [{ id: "s1", name: "CSE 21" }, { id: "s2", name: "CSE 29" }];
+		assert.equal(starters({ gaps: two })[0], "Update my spaces");
+		assert.equal(starters({ space: null, gaps: two })[0], "Update my spaces");
 	});
 
-	it("none on a lesson or a cheat sheet, where a typed line goes to the page", () => {
-		assert.deepEqual(on("/chat/abc"), []);
-		assert.deepEqual(on("/space/deadline/hw%206/cheat-sheet"), []);
-	});
-
-	it("never more than four, and each one is sent as it reads", () => {
-		for (const path of ["/", "/space", "/graph", "/space/deadline/mt", "/settings"]) assert.ok(on(path).length <= 4, path);
+	it("never more than four", () => {
+		for (const f of [facts(), facts({ space: null }), facts({ spaces: 0, space: null }), facts({ gaps: [{ id: "s1", name: "CSE 21" }] })]) assert.ok(startersFor(f).length <= 4);
 	});
 });
 
@@ -85,6 +77,13 @@ describe("everything the teacher can be asked", () => {
 		assert.equal(idea(facts({ space: null, deadlines: [other, HW] }), "Get me ready")?.line, "Get me ready for Essay");
 	});
 
+	it("Spaces and files always holds the update line: the open space's, or all spaces' with none open", () => {
+		const group = (f: IdeaFacts) => everything(f).find((g) => g.name === "Spaces and files")!.ideas.map((i) => i.line);
+		assert.deepEqual(group(facts()), ["Update CSE 21", "Set up a space from my files", "Find something in my files"]);
+		assert.deepEqual(group(facts({ space: null }))[0], "Update my spaces");
+		assert.deepEqual(group(facts({ space: null, spaces: 0, deadlines: [] })), ["Set up a space from my files", "Find something in my files"], "no space to update");
+	});
+
 	it("no line twice", () => {
 		for (const f of [facts(), facts({ space: null, spaces: 0, deadlines: [] })]) {
 			const all = lines(f).map((i) => i.line);
@@ -93,20 +92,3 @@ describe("everything the teacher can be asked", () => {
 	});
 });
 
-describe("when a terminal takes a line", () => {
-	const term = (over: Partial<TerminalRecord> = {}): TerminalRecord => ({ id: "t1", role: "teacher", agent: "claude", startedAt: 1, ended: null, prompt: null, url: false, ...over });
-	const now = (over: Partial<TerminalFacts> = {}, t: Partial<TerminalRecord> = {}): TerminalFacts => ({ term: term(t), checkedIn: true, outsideHere: false, teaching: true, now: 2, quietSince: null, helperBusy: false, turnWaits: false, ...over });
-
-	it("running and checked in, with nothing asked", () => {
-		assert.ok(takesLine(now()));
-	});
-
-	it("not before the check-in, while the screen asks, while a turn waits or after the end", () => {
-		assert.ok(!takesLine(null));
-		assert.ok(!takesLine(now({ checkedIn: false })));
-		assert.ok(!takesLine(now({}, { prompt: "menu" })));
-		assert.ok(!takesLine(now({}, { url: true })), "a sign-in link");
-		assert.ok(!takesLine(now({ turnWaits: true })));
-		assert.ok(!takesLine(now({}, { ended: { stopped: true, code: null } })));
-	});
-});

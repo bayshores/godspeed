@@ -1,4 +1,4 @@
-//! /api/boot, /api/settings, /api/settings/{section} (PUT and PATCH), /api/settings/prompts, /api/settings/prompts/{*segment}, /api/agent-folder, /api/agent-notes, /api/agent-actions, /api/teacher-chats, /api/rules, /api/reading, /api/cited/{file_id}, /api/cited/{file_id}/page/{n}.
+//! /api/boot, /api/settings, /api/settings/{section} (PUT and PATCH), /api/settings/prompts, /api/settings/prompts/{*segment}, /api/agent-folder (GET, POST and PATCH), /api/agent-notes, /api/agent-actions, /api/rules, /api/reading, /api/cited/{file_id}, /api/cited/{file_id}/page/{n}.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use gs_core::records::agent_rules::parse_where;
 use gs_json::{Json, json};
 use gs_services::App;
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_services::app::agent_folder::{SetUpError, agent_folder_view, dismiss_folder_notice, set_start_command, set_up_agent_folder};
+use gs_services::app::agent_folder::{SetUpError, agent_folder_view, dismiss_folder_notice, set_agent_models, set_folder_agent, set_start_command, set_up_agent_folder};
 use gs_services::app::agent_memory::agent_notes_view;
 use gs_services::app::agent_rules::{RuleFailure, agent_saved_rules, edit_rule, remove_rule};
 use gs_services::app::boot::boot_info;
@@ -26,17 +26,16 @@ use crate::http::paths::{param, query};
 use crate::http::reply::{self, Unhandled, error, fields, json_body};
 use crate::http::route::ApiRoute;
 
-pub fn routes() -> Router<Arc<App>> {
+pub(crate) fn routes() -> Router<Arc<App>> {
 	Router::new()
 		.route("/api/boot", ApiRoute::new().get(boot).into_route())
 		.route("/api/settings", ApiRoute::new().get(settings).into_route())
 		.route("/api/settings/prompts", ApiRoute::new().get(prompts).into_route())
 		.route("/api/settings/prompts/{*segment}", ApiRoute::new().put(save_prompt).delete(reset_prompt).into_route())
 		.route("/api/settings/{section}", ApiRoute::new().put(put_section).patch(patch_section).into_route())
-		.route("/api/agent-folder", ApiRoute::new().get(agent_folder).post(change_agent_folder).into_route())
+		.route("/api/agent-folder", ApiRoute::new().get(agent_folder).post(change_agent_folder).patch(pick_agent).into_route())
 		.route("/api/agent-notes", ApiRoute::new().get(notes).delete(remove_note).into_route())
 		.route("/api/agent-actions", ApiRoute::new().get(actions).into_route())
-		.route("/api/teacher-chats", ApiRoute::new().get(teacher_chats).delete(forget_teacher_chat).into_route())
 		.route("/api/rules", ApiRoute::new().get(rules).post(change_rule).into_route())
 		.route("/api/reading", ApiRoute::new().get(reading).into_route())
 		.route("/api/cited/{file_id}", ApiRoute::new().get(cited).into_route())
@@ -74,9 +73,9 @@ async fn save_prompt(State(app): State<Arc<App>>, Path(segment): Path<String>, b
 	Ok(reply::json(status, &answer))
 }
 
-async fn reset_prompt(State(app): State<Arc<App>>, Path(segment): Path<String>) -> Response {
-	let (status, answer) = reset_prompt_segment(&app, &segment);
-	reply::json(status, &answer)
+async fn reset_prompt(State(app): State<Arc<App>>, Path(segment): Path<String>) -> Result<Response, Unhandled> {
+	let (status, answer) = reset_prompt_segment(&app, &segment)?;
+	Ok(reply::json(status, &answer))
 }
 
 async fn agent_folder(State(app): State<Arc<App>>) -> Response {
@@ -95,11 +94,7 @@ async fn change_agent_folder(State(app): State<Arc<App>>, body: Body) -> Result<
 			Err(message) => error(500, &format!("Couldn't remove it: {message}")),
 		}),
 		Some("set-start-command") => {
-			let agent = match body["agent"].as_str() {
-				Some("claude") => Some(FolderAgent::Claude),
-				Some("codex") => Some(FolderAgent::Codex),
-				_ => None,
-			};
+			let agent = body["agent"].as_str().and_then(FolderAgent::from_name);
 			match (agent, body["command"].as_str()) {
 				(Some(agent), Some(command)) => changed(set_start_command(&app, agent, command)),
 				_ => Ok(error(400, "agent must be \"claude\" or \"codex\", and command a string")),
@@ -115,6 +110,18 @@ async fn change_agent_folder(State(app): State<Arc<App>>, body: Body) -> Result<
 		}
 		_ => Ok(error(400, "action must be \"setup\", \"set-start-command\", \"dismiss-notice\" or \"remove-old-setup\"")),
 	}
+}
+
+/// PATCH /api/agent-folder, one field: `{agent}`, the agent that runs the lessons ("claude" or
+/// "codex"), or `{model: {claude?, codex?}}`, the model each named agent's new lessons start on
+/// (null: the agent's own default).
+async fn pick_agent(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
+	let body = fields(body).await?;
+	if let Some(models) = body.get("model") {
+		return changed(set_agent_models(&app, models));
+	}
+	let Some(agent) = body["agent"].as_str().and_then(FolderAgent::from_name) else { return Ok(error(400, "agent must be \"claude\" or \"codex\"")) };
+	Ok(reply::json_no_store(200, &set_folder_agent(&app, agent)?))
 }
 
 /// The folder after a change, or why it couldn't be made.
@@ -140,20 +147,6 @@ async fn remove_note(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, 
 		return Ok(reply::no_store(error(404, "No such note.")));
 	}
 	Ok(reply::json_no_store(200, &json!({ "notes": agent_notes_view(&app) })))
-}
-
-/// The teacher's chats the terminal offers to go back to.
-async fn teacher_chats(State(app): State<Arc<App>>) -> Response {
-	reply::json_no_store(200, &json!({ "chats": gs_services::app::teacher_chats::shown(&app) }))
-}
-
-/// ?id=: the agent said that chat is gone.
-async fn forget_teacher_chat(State(app): State<Arc<App>>, uri: Uri) -> Response {
-	let params = query(&uri);
-	if let Some(id) = param(&params, "id") {
-		gs_services::app::teacher_chats::forget(&app, id);
-	}
-	reply::json_no_store(200, &json!({ "chats": gs_services::app::teacher_chats::shown(&app) }))
 }
 
 async fn actions(State(app): State<Arc<App>>) -> Response {
@@ -209,7 +202,7 @@ impl AsRef<[u8]> for SharedPng {
 }
 
 /// A PDF page as a PNG the window may keep for five minutes, or why there is none.
-fn page_png(outcome: Result<Arc<Vec<u8>>, ReadingError>) -> Result<Response, Unhandled> {
+pub(super) fn page_png(outcome: Result<Arc<Vec<u8>>, ReadingError>) -> Result<Response, Unhandled> {
 	match outcome {
 		Ok(png) => {
 			let mut res = reply::typed(200, Bytes::from_owner(SharedPng(png)), "image/png");

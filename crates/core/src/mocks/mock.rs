@@ -20,7 +20,7 @@ use gs_base::re::Re;
 use gs_base::{num, text, time};
 use gs_json::{Json, Obj, js_number, json, parse, quote};
 
-use crate::records::teaching_areas::one_line;
+use crate::records::teaching_areas::clean_line;
 
 /// The languages a code question can be answered (and run) in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +61,8 @@ impl MockLanguage {
 /// The record format this build writes, stamped as "version".
 pub const MOCK_FORMAT_VERSION: u32 = 2;
 
-pub const MOCK_QUESTIONS: RangeInclusive<i64> = 1..=10;
-pub const MOCK_MINUTES: RangeInclusive<i64> = 5..=240;
+const MOCK_QUESTIONS: RangeInclusive<i64> = 1..=10;
+const MOCK_MINUTES: RangeInclusive<i64> = 5..=240;
 
 /// The deadline kinds a mock can be taken for: the ones with a sitting to practice.
 pub fn takes_mocks(kind: &Json) -> bool {
@@ -189,11 +189,6 @@ pub fn mock_state(mock: &Json) -> MockState {
 	}
 }
 
-/// `Date.parse`, NaN for text it can't read.
-fn date_ms(v: &Json) -> f64 {
-	v.as_str().and_then(time::parse_date).map_or(f64::NAN, |ms| ms as f64)
-}
-
 /// `Math.max(low, x)`: NaN stays NaN.
 fn at_least(low: f64, x: f64) -> f64 {
 	if x.is_nan() { x } else { x.max(low) }
@@ -211,7 +206,7 @@ pub fn seconds_left(mock: &Json, now_ms: f64) -> Option<f64> {
 	Some(match mock_state(mock) {
 		MockState::Writing | MockState::Ready => minutes * 60.0,
 		MockState::Paused => mock["paused"]["left"].as_f64().unwrap_or(0.0),
-		_ if mock["endsAt"].truthy() => at_least(0.0, ((date_ms(&mock["endsAt"]) - now_ms) / 1000.0).ceil()),
+		_ if mock["endsAt"].truthy() => at_least(0.0, ((time::date_ms(&mock["endsAt"]) - now_ms) / 1000.0).ceil()),
 		_ => 0.0,
 	})
 }
@@ -253,7 +248,7 @@ pub fn take_questions(written: &[Json], format: &Json, fact_ids: &HashSet<String
 	let mut out = Vec::new();
 	for (i, w) in written.iter().enumerate() {
 		let at = format!("Question {}", i + 1);
-		let title = one_line(w["title"].str_or_empty(), TITLE_MAX);
+		let title = clean_line(w["title"].str_or_empty(), TITLE_MAX);
 		let statement = text::slice16(text::trim(w["statement"].str_or_empty()), 0, Some(STATEMENT_MAX));
 		if title.is_empty() {
 			return Err(format!("{at}: title is empty."));
@@ -303,15 +298,6 @@ pub fn take_questions(written: &[Json], format: &Json, fact_ids: &HashSet<String
 		out.push(Json::Obj(q));
 	}
 	Ok(out)
-}
-
-/// What the editor starts with for a code question (`function` is its `fn`).
-pub fn starter_code(function: &Json, language: MockLanguage) -> String {
-	let (name, params) = (function["name"].str_or_empty(), strings(&function["params"]).join(", "));
-	match language {
-		MockLanguage::Python => format!("def {name}({params}):\n    pass\n"),
-		MockLanguage::Javascript => format!("function {name}({params}) {{\n\t\n}}\n"),
-	}
 }
 
 // ─── taking it ───────────────────────────────────────────────────────────────
@@ -466,10 +452,10 @@ pub fn mock_answers(mock: &Json) -> Vec<Json> {
 
 /// How many times the mock was paused and for how long in all (ms), an open pause up to
 /// `now_ms`.
-pub fn pause_total(mock: &Json, now_ms: i64) -> (usize, f64) {
-	let mut spans: Vec<(f64, f64)> = mock["pauses"].items().iter().map(|p| (date_ms(&p["from"]), date_ms(&p["to"]))).collect();
+pub(crate) fn pause_total(mock: &Json, now_ms: i64) -> (usize, f64) {
+	let mut spans: Vec<(f64, f64)> = mock["pauses"].items().iter().map(|p| (time::date_ms(&p["from"]), time::date_ms(&p["to"]))).collect();
 	if mock["paused"].truthy() {
-		spans.push((date_ms(&mock["paused"]["at"]), now_ms as f64));
+		spans.push((time::date_ms(&mock["paused"]["at"]), now_ms as f64));
 	}
 	let ms = spans.iter().map(|(from, to)| to - from).filter(|ms| ms.is_finite() && *ms > 0.0).sum();
 	(spans.len(), ms)
@@ -481,9 +467,9 @@ pub fn minutes_used(mock: &Json) -> Option<f64> {
 	if !mock["startedAt"].truthy() || !mock["endedAt"].truthy() {
 		return None;
 	}
-	let ended = date_ms(&mock["endedAt"]);
+	let ended = time::date_ms(&mock["endedAt"]);
 	let (_, paused) = pause_total(mock, ended as i64);
-	let minutes = at_least(1.0, ((ended - date_ms(&mock["startedAt"]) - paused) / 60_000.0).ceil());
+	let minutes = at_least(1.0, ((ended - time::date_ms(&mock["startedAt"]) - paused) / 60_000.0).ceil());
 	Some(match mock["format"]["minutes"].as_f64() {
 		Some(most) if !minutes.is_nan() => most.min(minutes),
 		_ => minutes,

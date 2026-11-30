@@ -15,7 +15,7 @@ import {
 	type SpacesProgress,
 } from "../../src/frontend/components/home-page/home-page-model.ts";
 
-const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null };
+const EMPTY: SpacesProgress = { progress: new Map(), errors: new Map(), noSpace: null, noSpaceError: null, read: false };
 const payload = (tag: string) => ({ tag }) as unknown as ProgressPayload;
 
 describe("foldSpacesProgress", () => {
@@ -59,6 +59,14 @@ describe("foldSpacesProgress", () => {
 		assert.ok(failed.noSpace === none);
 		assert.equal(failed.errors.size, 0, "a failed read of the lessons with no space marks no space");
 	});
+
+	it("keeps why the read of the lessons with no space failed, until a read of them succeeds", () => {
+		const failed = foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }]);
+		assert.equal(failed.noSpaceError, "offline");
+		assert.equal(failed.noSpace, null);
+		const back = foldSpacesProgress(failed, [], [{ spaceId: null, payload: payload("none1") }]);
+		assert.equal(back.noSpaceError, null);
+	});
 });
 
 describe("spacesSettled", () => {
@@ -73,6 +81,11 @@ describe("spacesSettled", () => {
 
 	it("waits while a space has neither data nor an error", () => {
 		assert.equal(spacesSettled(["a", "b", "c"], state), false);
+	});
+
+	it("with no space, waits for the first round, which reads the lessons with no space", () => {
+		assert.equal(spacesSettled([], EMPTY), false);
+		assert.equal(spacesSettled([], foldSpacesProgress(EMPTY, [], [{ spaceId: null, error: "offline" }])), true);
 	});
 });
 
@@ -235,12 +248,13 @@ describe("nextCard", () => {
 describe("homeEmpty", () => {
 	const far = d("Final", "exam", "2026-12-08", { id: "far" });
 
-	it("speaks only with no deadline at all, as Later shows in the week block", () => {
-		assert.equal(homeEmpty(homeLists([], [], NOW), "Halley"), "None yet. Halley can add them from your files.");
-		assert.equal(homeEmpty(homeLists([far], [], NOW), "Halley"), null);
-		assert.equal(homeEmpty(homeLists([d("quiz", "quiz", "2026-11-12"), far], [], NOW), "Halley"), null);
+	it("speaks only with no deadline and no outline at all, as Later shows in the week block", () => {
+		assert.equal(homeEmpty(homeLists([], [], NOW), 0, "Halley"), "None yet. Halley can add them from your files.");
+		assert.equal(homeEmpty(homeLists([far], [], NOW), 0, "Halley"), null);
+		assert.equal(homeEmpty(homeLists([d("quiz", "quiz", "2026-11-12"), far], [], NOW), 0, "Halley"), null);
 		const done = d("PS1", "homework", "2026-11-10", { done: true, doneAt: new Date(NOW - 60_000).toISOString() });
-		assert.equal(homeEmpty(homeLists([], [done], NOW), "Halley"), null, "one done today still shows in the week");
+		assert.equal(homeEmpty(homeLists([], [done], NOW), 0, "Halley"), null, "one done today still shows in the week");
+		assert.equal(homeEmpty(homeLists([], [], NOW), 1, "Halley"), null, "an outline of a deadline that looks missing shows in the week");
 	});
 });
 
@@ -274,17 +288,23 @@ describe("shownCard: the deadline the card shows", () => {
 describe("overdueToAsk", () => {
 	const open = [d("old", "homework", "2026-11-06"), d("recent", "homework", "2026-11-10"), d("future", "homework", "2026-11-14"), d("ancient", "homework", "2026-10-20"), d("ticked", "homework", "2026-11-08", { done: true })];
 
-	it("is the oldest one past due by at most a week that is not done", () => {
-		assert.equal(overdueToAsk(open, [], NOW)?.id, "old");
+	it("returns all open deadlines past due by at most a week, oldest first", () => {
+		assert.deepEqual(
+			overdueToAsk(open, [], NOW).map((x) => x.id),
+			["old", "recent"],
+		);
 	});
 
-	it("goes on to the next after one is answered Not yet", () => {
-		assert.equal(overdueToAsk(open, ["old"], NOW)?.id, "recent");
-		assert.equal(overdueToAsk(open, ["old", "recent"], NOW), null);
+	it("leaves out ones already answered Not yet", () => {
+		assert.deepEqual(
+			overdueToAsk(open, ["old"], NOW).map((x) => x.id),
+			["recent"],
+		);
+		assert.deepEqual(overdueToAsk(open, ["old", "recent"], NOW), []);
 	});
 
 	it("skips one more than a week late, one not due yet and one with nothing open", () => {
-		assert.equal(overdueToAsk([open[2]!, open[3]!], [], NOW), null);
-		assert.equal(overdueToAsk([], [], NOW), null);
+		assert.deepEqual(overdueToAsk([open[2]!, open[3]!], [], NOW), []);
+		assert.deepEqual(overdueToAsk([], [], NOW), []);
 	});
 });

@@ -5,7 +5,7 @@ import { MathBox } from "@/frontend/components/math-box";
 import { useTeacher } from "@/frontend/components/teacher/teacher-provider";
 import { barWord } from "@/frontend/components/top-bar/bar-look";
 import { Travel } from "@/frontend/components/travel/travel";
-import { BIG_BUTTON } from "@/frontend/components/ui/big-button";
+import { MAIN_KEY } from "@/frontend/components/ui/big-key";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { readStorage, writeStorage } from "@/frontend/lib/storage";
 import { cn } from "@/frontend/lib/utils";
@@ -13,6 +13,9 @@ import { CodeAnswer } from "./mock-answer";
 import { MockBar } from "./mock-bar";
 import { MOCK_LANGUAGE_KEY, answerOf, clockText, exampleCall, nextOpen, parseMockLanguage, submittedLine, workOf, type Work } from "./mock-model";
 import { postMock } from "./use-mock";
+import { ErrorLine } from "@/frontend/components/error-line";
+import { riseMotion } from "@/frontend/components/motion";
+import { usePresence } from "@/frontend/components/presence";
 
 /** How often what is typed is saved. */
 const SAVE_EVERY_MS = 4000;
@@ -39,6 +42,7 @@ export function MockRun({ view }: { view: MockView }) {
 	const [at, setAt] = useState(() => Math.max(0, questions.findIndex((q) => !mock.answers[q.id]?.submitted)));
 	const [resets, setResets] = useState(0);
 	const [confirmEnd, setConfirmEnd] = useState(false);
+	const endAsk = usePresence(confirmEnd);
 	const [ending, setEnding] = useState(false);
 	/** A pause or resume is on its way. */
 	const [switching, setSwitching] = useState(false);
@@ -157,11 +161,7 @@ export function MockRun({ view }: { view: MockView }) {
 		change({ language });
 	};
 
-	const errorLine = error && (
-		<p role="alert" data-testid="mock-run-error-line" className="min-w-0 flex-1 text-[15px] text-ans-wrong">
-			{error}
-		</p>
-	);
+	const errorLine = <ErrorLine error={error} data-testid="mock-run-error-line" className="min-w-0 flex-1 text-ui text-ans-wrong" />;
 
 	return (
 		<div data-testid={paused ? "mock-paused" : "mock-run"} className="flex h-full flex-col">
@@ -182,12 +182,12 @@ export function MockRun({ view }: { view: MockView }) {
 										title={q.title}
 										onClick={() => go(i)}
 										className={cn(
-											"lh-press flex h-8 min-w-8 items-center justify-center gap-1 rounded-sm border-[1.5px] border-bar-ink px-1.5 font-count text-lg leading-none",
+											"lh-press flex h-8 min-w-8 items-center justify-center gap-1 lh-notch border-2 border-bar-ink px-1.5 font-count leading-none",
 											i === at ? "bg-bar-ink text-bar" : "text-bar-ink hover:bg-bar-ink/15",
 										)}
 									>
 										{i + 1}
-										{submitted[i] && <PixelIcon name="check" className="h-[7px]" />}
+										{submitted[i] && <PixelIcon name="check" size={10} />}
 									</button>
 								</li>
 							))}
@@ -209,26 +209,26 @@ export function MockRun({ view }: { view: MockView }) {
 			</MockBar>
 			{paused ? (
 				<div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto p-8 text-center">
-					<p className="text-[28px] leading-tight text-ink">Mock {mock.n} is paused</p>
-					<p className="max-w-[520px] text-lg leading-snug text-ink-2">
+					<p className="text-ask leading-tight text-ink">Mock {mock.n} is paused</p>
+					<p className="max-w-[520px] text-item leading-snug text-ink-2">
 						The questions are hidden and nothing is saved until you resume.
 					</p>
-					<button ref={resumeButton} type="button" data-testid="mock-resume" disabled={switching} onClick={() => void pauseOrResume()} className={cn("lh-btn lh-btn-main", BIG_BUTTON)}>
+					<button ref={resumeButton} type="button" data-testid="mock-resume" disabled={switching} onClick={() => void pauseOrResume()} className={`lh-btn ${MAIN_KEY}`}>
 						Resume
 					</button>
 					{errorLine}
 				</div>
 			) : (
 				<>
-					{confirmEnd && (
-						<div role="alertdialog" aria-label="End the mock" data-testid="mock-end-confirm" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-highlight px-6 py-2.5 text-[15px] text-ink">
+					{endAsk.mounted && (
+						<div role="alertdialog" aria-label="End the mock" data-testid="mock-end-confirm" {...riseMotion(endAsk.state, "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 bg-highlight px-6 py-2.5 text-ui text-ink")}>
 							<p className="min-w-0 flex-1">
 								{submittedLine(questions.length, notSubmitted)} End Mock {mock.n} now? {teacher} grades what you have written.
 							</p>
 							<button type="button" data-testid="mock-end-keep" onClick={() => setConfirmEnd(false)} className="lh-btn">
 								Keep going
 							</button>
-							<button type="button" data-testid="mock-end-yes" disabled={ending} onClick={() => void end()} className="lh-btn lh-btn-main">
+							<button type="button" data-testid="mock-end-yes" disabled={ending} onClick={() => void end()} className="lh-btn">
 								End mock
 							</button>
 						</div>
@@ -301,7 +301,7 @@ function Clock({ mock, onTimeUp }: { mock: Mock; onTimeUp: () => void }) {
 		return () => clearInterval(timer);
 	}, [mock, onTimeUp]);
 	return (
-		<span data-testid="mock-clock" role="timer" className="shrink-0 font-count text-xl">
+		<span data-testid="mock-clock" role="timer" className="shrink-0 font-count">
 			{clockText(left)} left
 		</span>
 	);
@@ -315,20 +315,20 @@ function QuestionPanel({ question: q, n, teacher }: { question: MockQuestion; n:
 			<h2 className="lh-card-title">
 				Question {n}: {q.title}
 			</h2>
-			<div className="font-prose text-[17px] leading-relaxed text-ink">
+			<div className="font-prose text-item leading-relaxed text-ink">
 				<MessageResponse>{q.statement}</MessageResponse>
 			</div>
 			{q.kind === "code" &&
 				q.examples.map((e, i) => (
 					<div key={i} className="flex flex-col gap-1">
-						<p className="text-[15px] text-ink-2">Example {i + 1}</p>
-						<pre className="overflow-x-auto lh-well rounded-sm px-3 py-2 font-mono text-[13.5px] leading-relaxed text-ink">
+						<p className="text-ui text-ink-2">Example {i + 1}</p>
+						<pre className="overflow-x-auto lh-well lh-notch px-3 py-2 font-mono text-sm leading-relaxed text-ink">
 							{exampleCall(q.fn, e.args)}
 							{"\n"}returns {e.expected}
 						</pre>
 					</div>
 				))}
-			<p className="mt-auto pt-4 text-[15px] text-balance text-ink-3">{teacher} stays quiet until the mock ends.</p>
+			<p className="mt-auto pt-4 text-ui text-balance text-ink-3">{teacher} stays quiet until the mock ends.</p>
 		</section>
 	);
 }

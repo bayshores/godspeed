@@ -89,8 +89,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 	#[cfg(target_os = "linux")]
 	let window_menu = Submenu::with_items(app, "Window", true, &[&item("minimize", "Minimize", None)?, &item("close-window", "Close Window", None)?])?;
 
-	// Windows and Linux leave these out: their keys would be Ctrl keys, which the agent's
-	// terminal needs (Ctrl+[ is Esc).
+	// Only the Mac has a File menu.
 	#[cfg(target_os = "macos")]
 	let file = Submenu::with_items(
 		app,
@@ -108,6 +107,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 			&item("page:forward", "Forward", Some("CmdOrCtrl+]"))?,
 			&separator()?,
 			&item("page:go:/", "Home", None)?,
+			&item("page:go:/ask", "Ask", None)?,
 			&item("page:jump-graph", "Graph", Some("CmdOrCtrl+G"))?,
 			&item("page:go:/space", "Progress", None)?,
 			&item("page:go:/space/files", "Files", None)?,
@@ -168,10 +168,9 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
 				let _ = main.minimize();
 			}
 		}
-		// Whichever window the learner is in.
 		"close-window" => {
-			if let Some(window) = window::focused(app).or(main) {
-				let _ = window.close();
+			if let Some(main) = main {
+				let _ = main.close();
 			}
 		}
 		"report-bug" => bug_report::open(app),

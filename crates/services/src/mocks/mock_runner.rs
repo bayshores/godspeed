@@ -11,25 +11,26 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use gs_base::tasks::detach;
-use gs_base::{clock, fsx, ids, text};
+use gs_base::{child_env, clock, fsx, ids, text};
 use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::{RUN_SECONDS, read_run, run_file, runner_source};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
+use gs_runtime::process::hide_window;
 use gs_transcribe::programs::{HOMEBREW_BIN_DIRS, find_in};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 
-/// The server's environment (`vars`) without godspeed's own settings: LH_DESKTOP_API_SECRET
-/// opens the app's whole API, and the learner's program has no use for any of them.
+/// The server's environment (`vars`) without the app's own variables (`child_env::app_variable`):
+/// LH_DESKTOP_API_SECRET opens the app's whole API, and the learner's program has no use for any.
 fn run_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(OsString, OsString)> {
 	let mut env: Vec<(OsString, OsString)> = vars
 		.filter(|(key, _)| {
 			let key = key.to_string_lossy();
 			// The compile cache would gain a file for every run's new temp folder.
-			!key.to_uppercase().starts_with("LH_") && key != "NODE_COMPILE_CACHE" && key != "NODE_OPTIONS" && key != "PYTHONIOENCODING"
+			!child_env::app_variable(&key, std::env::consts::OS) && key != "NODE_COMPILE_CACHE" && key != "NODE_OPTIONS" && key != "PYTHONIOENCODING"
 		})
 		.collect();
 	// Python on Windows prints to a pipe in the old code page, so "→" would crash.
@@ -49,7 +50,7 @@ fn platform() -> &'static str {
 /// A Python that only stands in for one: without Apple's developer tools the Mac's
 /// /usr/bin/python3 opens their install dialog, and without Python Windows' WindowsApps
 /// python.exe opens the Store.
-pub fn is_stand_in_python(file: &str, platform: &str, has_dev_tools: &dyn Fn() -> bool) -> bool {
+pub(crate) fn is_stand_in_python(file: &str, platform: &str, has_dev_tools: &dyn Fn() -> bool) -> bool {
 	match platform {
 		"darwin" => file == "/usr/bin/python3" && !has_dev_tools(),
 		"win32" => file.to_lowercase().contains("\\windowsapps\\"),
@@ -94,12 +95,12 @@ fn command_for(language: MockLanguage) -> Result<Vec<PathBuf>, &'static str> {
 /// Linux the run leads its own process group, so the whole group; on Windows its process tree,
 /// only while the program runs, since once it has ended its pid may already be another program's.
 #[derive(Debug, PartialEq)]
-pub enum Stop {
+pub(crate) enum Stop {
 	Group(u32),
 	Command(Vec<String>),
 }
 
-pub fn stop_command(pid: u32, platform: &str, running: bool) -> Option<Stop> {
+pub(crate) fn stop_command(pid: u32, platform: &str, running: bool) -> Option<Stop> {
 	if platform != "win32" {
 		return Some(Stop::Group(pid));
 	}
@@ -125,15 +126,6 @@ async fn stop_all(pid: u32, running: bool) {
 	// Every process of it may have ended already.
 	let _ = stop.status().await;
 }
-
-#[cfg(windows)]
-fn hide_window(command: &mut Command) {
-	const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-	command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_window(_command: &mut Command) {}
 
 /// `fs.mkdtempSync(path.join(tmp, "godspeed-run-"))`, by its real path: it is the one the error
 /// text names.
@@ -228,7 +220,7 @@ async fn aborted(signal: Option<&Abort>) {
 
 /// Runs the learner's code on a code question's examples: a run outcome (core `read_run`).
 /// `signal` stops it, as does dropping the future.
-pub async fn run_examples(tmp: &Path, question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
+pub(crate) async fn run_examples(tmp: &Path, question: &Json, code: &str, language: MockLanguage, signal: Option<&Abort>) -> Result<Json, String> {
 	let command = match command_for(language) {
 		Ok(command) => command,
 		Err(missing) => return Ok(stopped(missing)),
@@ -238,7 +230,7 @@ pub async fn run_examples(tmp: &Path, question: &Json, code: &str, language: Moc
 	let dir = make_run_dir(tmp)?;
 	let file = dir.join(run_file(language));
 	if let Err(err) = fsx::write_text_atomic(&file, &runner_source(code, &question["fn"], examples, language, &mark)) {
-		let _ = std::fs::remove_dir_all(&dir);
+		fsx::remove_leftover(&dir);
 		return Err(fsx::node_error_message(&err, "open", &file));
 	}
 	let mut spawn = Command::new(&command[0]);
@@ -249,7 +241,7 @@ pub async fn run_examples(tmp: &Path, question: &Json, code: &str, language: Moc
 	let mut child = match spawn.spawn() {
 		Ok(child) => child,
 		Err(_) => {
-			let _ = std::fs::remove_dir_all(&dir);
+			fsx::remove_leftover(&dir);
 			return Ok(read_run("", "", &mark, examples));
 		}
 	};

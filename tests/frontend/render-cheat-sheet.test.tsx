@@ -2,9 +2,8 @@
  * The cheat sheet's screens: the studio's status (the paper), the
  * older-sheet notice, the sheet's chat (its rules, the learner's messages
  * with what they pointed at, the agent's answers with "Made version N" and
- * saved rules, the working and failed lines; its box, and a terminal line,
- * sent with the part pointed at, a refused one kept or passed on, Stop, Try
- * again, removing a rule),
+ * saved rules, the working and failed lines; its box, sent with the part
+ * pointed at, a refused line kept, Stop, Try again, removing a rule),
  * the canvas (each version's pages as labeled artboards, the narrow layout,
  * the toolbar with Point at the sheet), the lesson top
  * bar's Cheat sheet button, and the sheet beside a session (which sheet,
@@ -55,10 +54,7 @@ const { CheatSheetStudio } = await import("../../src/frontend/components/cheat-s
 const { SpaceProvider } = await import("../../src/frontend/components/space-context.tsx");
 const { BarHost } = await import("../bar-host.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-// The window's events: a test sends one by name.
-const listeners = new Map<string, (data: string) => void>();
-const noEvents = () => ({ onEvent: (name: string, cb: (data: string) => void) => void listeners.set(name, cb), onOpen() {}, close() {} });
-const sendEvent = (name: string, payload: unknown) => act(async () => listeners.get(name)?.(JSON.stringify(payload)));
+const noEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
 const inEvents = (node: React.ReactNode) => <ServerEventsProvider connect={noEvents as never}>{node}</ServerEventsProvider>;
 
 let host: HTMLElement | null = null;
@@ -91,6 +87,7 @@ const view = (over: Partial<CheatSheetView> = {}): CheatSheetView => ({
 	date: "2026-11-04",
 	sheet: newCheatSheet("ddl_1", "t"),
 	running: null,
+	approvals: [],
 	error: null,
 	...over,
 });
@@ -105,7 +102,6 @@ describe("the studio's status", () => {
 		assert.match(versionLabel({ ...versions[1]!, fromFolder: true }, false), /^Nov 3, .*, From the working folder$/);
 		assert.match(emptyChatLine(false), /^Say which paper, one side or both, and what must be on it\./);
 		assert.match(emptyChatLine(true), /^Ask about the sheet, point at a part that confuses you/);
-		assert.doesNotMatch(emptyChatLine(false) + emptyChatLine(true), /terminal/, "the page has its own box");
 	});
 
 	it("the box has one key that asks the teacher: for the sheet, about it, or with only a part pointed at", () => {
@@ -121,7 +117,7 @@ describe("the studio's status", () => {
 		const blocked = box({ hasText: true, blocked: true });
 		assert.equal(blocked.keys[0]!.disabled, true, "the sheet is being worked on");
 		assert.equal(blocked.enter, null);
-		assert.deepEqual([box().attach, box().size, box().help, box().exit], [true, "line", null, null]);
+		assert.deepEqual([box().attach, box().help], [true, null]);
 	});
 });
 
@@ -141,17 +137,17 @@ const chatView = view({
 describe("the sheet's chat", () => {
 	const render = (v: CheatSheetView, over: Partial<React.ComponentProps<typeof SheetChat>> = {}) =>
 		renderToStaticMarkup(
-			inEvents(<SheetChat view={v} spaceId="cls_1" deadlineId="ddl_1" act={async () => null} agentName="Claude Code" agentGone={false} pointed={null} onClearPointed={() => {}} empty="Say what you want on it." {...over} />),
+			inEvents(<SheetChat view={v} spaceId="cls_1" deadlineId="ddl_1" act={async () => null} agentName="Claude Code" pointed={null} onClearPointed={() => {}} empty="Say what you want on it." {...over} />),
 		);
 
 	it("shows the sheet's rules, the learner's messages with what they pointed at and their files, and the agent's answers", () => {
 		const html = render(chatView, { onShowVersion: () => {} });
 		assert.match(html, /This sheet&#x27;s rules \(1\).*American spelling.*Saved by Claude Code.*aria-label="Remove rule: American spelling"/);
-		assert.match(html, /data-testid="sheet-you"[^>]*>this card is confusing/);
-		assert.match(html, /data-testid="sheet-pointed"[^>]*>.*Pointed at the back of version 2/);
+		assert.match(html, /data-testid="user-message"[^>]*>.*this card is confusing/, "the learner's words lie on a plate, as in the Ask page's chat");
+		assert.match(html, /data-testid="user-message"[^>]*><p data-testid="sheet-pointed"[^>]*>Pointed at the back of version 2/, "what was pointed at is inside the plate");
 		assert.match(html, /data-testid="sheet-picture" src="\/api\/spaces\/cls_1\/deadlines\/ddl_1\/cheat-sheet\/files\/abc-Version%202%2C%20Back\.png"/);
 		assert.match(html, /data-testid="sheet-file".*notes\.pdf/);
-		assert.match(html, /data-testid="sheet-agent".*<strong[^>]*>card 8<\/strong>/);
+		assert.match(html, /data-testid="thread-teacher".*<strong[^>]*>card 8<\/strong>/);
 		assert.match(html, /data-testid="sheet-made"[^>]*>.*Made version 2, the sheet now.*Show/);
 		assert.match(html, /Saved a rule for this sheet: .*American spelling/);
 		assert.match(html, /data-testid="sheet-box".*data-testid="composer".*data-testid="composer-send"[^>]*disabled[^>]*>Ask Claude Code</, "the learner writes in the chat's own box");
@@ -159,11 +155,10 @@ describe("the sheet's chat", () => {
 		assert.doesNotMatch(render(view(), { empty: undefined }), /sheet-chat-empty/, "the studio says it on the canvas instead");
 	});
 
-	it("says the agent is on a message or waiting for one, why one failed with Try again, and shows Stop while it works", () => {
+	it("says the agent is on a message, why one failed with Try again, and shows Stop while it works", () => {
 		const working = render({ ...chatView, running: { messageId: "m3" } });
 		assert.match(working, /according to the cheat sheet.*Claude Code is on it/);
 		assert.match(working, /Claude Code is on it<\/span><button[^>]*data-testid="sheet-stop"[^>]*>Stop</, "Stop beside the working line");
-		assert.match(render({ ...chatView, running: { messageId: "m3" } }, { agentGone: true }), />Waiting</);
 		const failed = render({ ...chatView, error: { messageId: "m3", text: "the agent never answered" } });
 		assert.match(failed, /according to the cheat sheet.*Claude Code couldn&#x27;t finish that\..*the agent never answered.*Try again/);
 	});
@@ -176,42 +171,6 @@ describe("the sheet's chat", () => {
 		assert.match(html, /data-testid="sheet-pointed-chip".*src="data:image\/png;base64,QUJD".*Pointing at the back of version 2/);
 	});
 
-	it("a line from the terminal is sent with the part pointed at first; a refused one goes on to the agent", async () => {
-		const posted: Record<string, unknown>[] = [];
-		const confirmed: { url: string; body: unknown }[] = [];
-		const originalFetch = globalThis.fetch;
-		globalThis.fetch = (async (url: string, init?: RequestInit) => {
-			confirmed.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
-			return Response.json({});
-		}) as typeof fetch;
-		let answer: string | null = "The teacher is still answering your last message about this sheet.";
-		let cleared = 0;
-		const pointed = { region: { n: 2, page: 2, x: 0.1, y: 0.2, w: 0.3, h: 0.1 }, picture: { name: "Version 2, Back.png", mimeType: "image/png", data: "QUJD" } };
-		const act_ = async (body: Record<string, unknown>) => {
-			posted.push(body);
-			return answer;
-		};
-		try {
-			const el = mount(<SheetChat view={chatView} spaceId="cls_1" deadlineId="ddl_1" act={act_} agentName="Claude Code" agentGone={false} pointed={pointed} onClearPointed={() => cleared++} empty="" />);
-			await settle();
-			assert.deepEqual(confirmed.at(-1), { url: "/api/talk-page", body: { page: "cheat sheet", path: null, space: null } }, "the page says it takes lines");
-			const picture = { name: "graph.png", mimeType: "image/png", data: "R1JB" };
-			await sendEvent("terminal-line", { id: 7, text: "that's what I did ", attachments: [picture] });
-			await settle();
-			assert.deepEqual(posted[0], { action: "ask", text: "that's what I did", attachments: [pointed.picture, picture], region: pointed.region });
-			assert.match(el.innerHTML, /role="alert"[^>]*>The teacher is still answering/);
-			assert.deepEqual(confirmed.at(-1), { url: "/api/terminal-lines/7", body: { sent: false } });
-			assert.equal(cleared, 0);
-			answer = null;
-			await sendEvent("terminal-line", { id: 8, text: "again", attachments: [] });
-			await settle();
-			assert.deepEqual(confirmed.at(-1), { url: "/api/terminal-lines/8", body: { sent: true } });
-			assert.equal(cleared, 1, "the part pointed at went with it");
-		} finally {
-			globalThis.fetch = originalFetch;
-		}
-	});
-
 	it("the box sends what is typed with the part pointed at, and keeps a refused line", async () => {
 		const posted: Record<string, unknown>[] = [];
 		let answer: string | null = "The teacher is still answering your last message about this sheet.";
@@ -220,7 +179,7 @@ describe("the sheet's chat", () => {
 		const originalFetch = globalThis.fetch;
 		globalThis.fetch = (async () => Response.json({})) as typeof fetch;
 		try {
-			const el = mount(<SheetChat view={chatView} spaceId="cls_1" deadlineId="ddl_1" act={async (b) => (posted.push(b), answer)} agentName="Claude Code" agentGone={false} pointed={pointed} onClearPointed={() => cleared++} empty="" />);
+			const el = mount(<SheetChat view={chatView} spaceId="cls_1" deadlineId="ddl_1" act={async (b) => (posted.push(b), answer)} agentName="Claude Code" pointed={pointed} onClearPointed={() => cleared++} empty="" />);
 			const box = await mathBoxView(el);
 			const send = () => el.querySelector<HTMLButtonElement>("[data-testid=composer-send]")!;
 			assert.equal(send().disabled, false, "the part pointed at can go alone");
@@ -241,30 +200,18 @@ describe("the sheet's chat", () => {
 		}
 	});
 
-	it("while the agent works on the sheet the box's key is off and a terminal line goes on to the agent", async () => {
-		const posted: Record<string, unknown>[] = [];
-		const confirmed: unknown[] = [];
-		const originalFetch = globalThis.fetch;
-		globalThis.fetch = (async (_url: string, init?: RequestInit) => (confirmed.push(init?.body ? JSON.parse(String(init.body)) : null), Response.json({}))) as typeof fetch;
-		try {
-			const el = mount(<SheetChat view={{ ...chatView, running: { messageId: "m3" } }} spaceId="cls_1" deadlineId="ddl_1" act={async (b) => (posted.push(b), null)} agentName="Claude Code" agentGone={false} pointed={null} onClearPointed={() => {}} empty="" />);
-			const box = await mathBoxView(el);
-			await act(async () => box.dispatch({ changes: { from: 0, insert: "hurry" } }));
-			assert.equal(el.querySelector<HTMLButtonElement>("[data-testid=composer-send]")!.disabled, true);
-			await sendEvent("terminal-line", { id: 9, text: "hurry", attachments: [] });
-			await settle();
-			assert.equal(posted.length, 0);
-			assert.deepEqual(confirmed.at(-1), { sent: false });
-		} finally {
-			globalThis.fetch = originalFetch;
-		}
+	it("while the agent works on the sheet the box's key is off", async () => {
+		const el = mount(<SheetChat view={{ ...chatView, running: { messageId: "m3" } }} spaceId="cls_1" deadlineId="ddl_1" act={async () => null} agentName="Claude Code" pointed={null} onClearPointed={() => {}} empty="" />);
+		const box = await mathBoxView(el);
+		await act(async () => box.dispatch({ changes: { from: 0, insert: "hurry" } }));
+		assert.equal(el.querySelector<HTMLButtonElement>("[data-testid=composer-send]")!.disabled, true);
 	});
 
 	it("removes rules and shows a version", async () => {
 		const posted: Record<string, unknown>[] = [];
 		const shown: number[] = [];
 		const el = mount(
-			<SheetChat view={chatView} spaceId="cls_1" deadlineId="ddl_1" act={async (b) => (posted.push(b), null)} agentName="Claude Code" agentGone={false} pointed={null} onClearPointed={() => {}} onShowVersion={(n) => shown.push(n)} empty="" />,
+			<SheetChat view={chatView} spaceId="cls_1" deadlineId="ddl_1" act={async (b) => (posted.push(b), null)} agentName="Claude Code" pointed={null} onClearPointed={() => {}} onShowVersion={(n) => shown.push(n)} empty="" />,
 		);
 		await click(el.querySelector("[aria-label='Remove rule: American spelling']"));
 		await click(el.querySelector("[data-testid='sheet-made']"));
@@ -272,10 +219,20 @@ describe("the sheet's chat", () => {
 		assert.deepEqual(shown, [2]);
 	});
 
+	it("shows what the agent waits to be allowed under the working line, and posts the answer", async () => {
+		const posted: Record<string, unknown>[] = [];
+		const ask = { id: "approval_1", kind: "permission" as const, text: "Claude Code wants to run a command.", subject: { kind: "command" as const, text: "latexmk -pdf sheet.tex" } };
+		const props = { spaceId: "cls_1", deadlineId: "ddl_2", act: async (b: Record<string, unknown>) => (posted.push(b), null), agentName: "Claude Code", pointed: null, onClearPointed: () => {}, empty: "" };
+		const el = mount(<SheetChat view={{ ...chatView, running: { messageId: "m3" }, approvals: [ask] }} {...props} />);
+		assert.match(el.querySelector("[data-testid=approval-card]")!.textContent!, /wants to run a command\.latexmk -pdf sheet\.tex/);
+		await click(el.querySelector("[data-testid='approval-allow']"));
+		assert.deepEqual(posted, [{ action: "approval", id: "approval_1", allow: true }]);
+	});
+
 	it("Stop and Try again post their actions", async () => {
 		const posted: Record<string, unknown>[] = [];
 		const act_ = async (body: Record<string, unknown>) => (posted.push(body), null);
-		const props = { spaceId: "cls_1", deadlineId: "ddl_2", act: act_, agentName: "Claude Code", agentGone: false, pointed: null, onClearPointed: () => {}, empty: "" };
+		const props = { spaceId: "cls_1", deadlineId: "ddl_2", act: act_, agentName: "Claude Code", pointed: null, onClearPointed: () => {}, empty: "" };
 		const el = mount(<SheetChat view={{ ...chatView, running: { messageId: "m3" } }} {...props} />);
 		await click(el.querySelector("[data-testid='sheet-stop']"));
 		act(() => root!.render(inEvents(<SheetChat view={{ ...chatView, error: { messageId: "m3", text: "x" } }} {...props} />)));

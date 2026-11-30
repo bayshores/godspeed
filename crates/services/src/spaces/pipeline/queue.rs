@@ -4,16 +4,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::tasks::detach;
 use gs_base::fsx;
 use gs_core::contracts::space::{DOCUMENT_EXTENSIONS, FILE_NOT_FOUND, extension_of, is_recording_file, is_transcript_file};
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::spaces::lecture_transcript::transcript_for;
 use gs_core::spaces::tex_source::tex_output_for;
+use gs_core::spaces::work_weight::{count_local_pages, estimate_file_tokens};
 use gs_files::fingerprint::fingerprint_file;
 use gs_files::text::file_to_text;
 use gs_agent::extraction::extraction::NotesImportInput;
-use gs_json::Json;
+use gs_json::{Json, json};
 use gs_transcribe::run::{TranscribeError, transcribe_recording};
 
 use super::indexing::index_for_search;
@@ -26,7 +28,7 @@ use crate::graph::extraction::extraction;
 use crate::graph::topics::schedule_whole_topic_grouping;
 
 /// Queues one file for processing (once while it waits).
-pub fn enqueue_file(app: &Arc<App>, space_id: &str, file_id: &str) {
+pub(crate) fn enqueue_file(app: &Arc<App>, space_id: &str, file_id: &str) {
 	if !app.spaces.queued.lock().insert(format!("{space_id}:{file_id}")) {
 		return;
 	}
@@ -152,14 +154,10 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	let fp_json = Some(Json::from(fp.as_str()));
 
 	if FileKind::of(file) == Some(FileKind::Info) {
-		if let Some(source_id) = file["sourceId"].as_str().filter(|s| !s.is_empty()) {
-			drop_source_facts(app, space_id, source_id)?;
-		}
-		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("statSig", sig), ("sourceId", None), ("transcriptId", None), ("error", None)]);
-		index_for_search(app, space_id, file, abs, &fp, None).await;
-		return Ok(());
+		return process_info_file(app, space_id, file, abs, &fp, fp_json, sig).await;
 	}
-	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && file["sourceId"].truthy() {
+	let approved = file["approvedForFacts"].truthy() || file["written"].truthy();
+	if file["contentFp"].str_or_empty() == fp && FileStatus::of(file) == Some(FileStatus::Ready) && (file["sourceId"].truthy() || (file["factsSkipped"].truthy() && !approved)) {
 		// Touched, not changed.
 		if file["statSig"] != sig.clone().unwrap_or_default() {
 			patch_file(app, space_id, file_id, &[("statSig", sig)]);
@@ -172,29 +170,121 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 		return Ok(());
 	}
 
-	patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig), ("error", None)]);
+	if approved {
+		patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Extracting.into())), ("statSig", sig.clone()), ("error", None)]);
+	}
 	let text = match file_text(app, space_id, file, abs, &fp).await {
 		Ok(text) => text,
 		Err(TextError::WhisperMissing(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::NeedsWhisper.into())), ("contentFp", fp_json), ("error", Some(message.into()))]);
+			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::NeedsWhisper.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
 			return Ok(());
 		}
 		Err(TextError::Failed(message)) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("error", Some(message.into()))]);
+			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("approvedForFacts", None), ("error", Some(message.into()))]);
 			return Ok(());
 		}
 	};
 	// Removed, or its space deleted, while the text was read: undo what the read wrote back.
 	if !still_there(app, space_id, file_id) {
 		if app.spaces.cancelled.lock().contains(space_id) {
-			let _ = app.stores.spaces.delete_space(space_id);
+			if let Err(err) = app.stores.spaces.delete_space(space_id) {
+				eprintln!("[spaces] could not delete space {space_id} after its file was read: {err}");
+			}
 		} else {
 			drop_file_texts(app, space_id, file_id);
 		}
 		return Ok(());
 	}
 	index_for_search(app, space_id, file, abs, &fp, Some(&text)).await;
+	let local_pages = count_local_pages(&text).map(|p| Json::from(p as f64));
+	let estimated_tokens = Some(Json::from(estimate_file_tokens(&text) as f64));
 
+	// Zero-token gate: new or changed study files stay searchable locally and wait for learner
+	// approval before spending AI tokens on fact extraction.
+	if !approved {
+		patch_file(
+			app,
+			space_id,
+			file_id,
+			&[
+				("status", Some(FileStatus::WaitingApproval.into())),
+				("contentFp", fp_json),
+				("statSig", sig),
+				("localPages", local_pages),
+				("estimatedTokens", estimated_tokens),
+				("factsSkipped", None),
+				("error", None),
+			],
+		);
+		app.events.emit(EventKind::ProposalsChanged, json!({}));
+		return Ok(());
+	}
+
+	import_study_facts(app, space_id, file, &fp_json, text, &local_pages, &estimated_tokens).await
+}
+
+async fn process_info_file(
+	app: &Arc<App>,
+	space_id: &str,
+	file: &Json,
+	abs: &Path,
+	fp: &str,
+	fp_json: Option<Json>,
+	sig: Option<Json>,
+) -> Result<(), String> {
+	let file_id = file["id"].str_or_empty();
+	if let Some(source_id) = file["sourceId"].as_str().filter(|s| !s.is_empty()) {
+		drop_source_facts(app, space_id, source_id)?;
+	}
+	let name = file["name"].str_or_empty();
+	// Recordings are never transcribed for search or space info alone; read an existing transcript if one is present.
+	let text = if is_recording_file(name) {
+		transcript_path_of(app, space_id, file_id).filter(|t| t.exists()).and_then(|t| fsx::read_text(&t).ok())
+	} else {
+		match file_text(app, space_id, file, abs, fp).await {
+			Ok(text) => Some(text),
+			Err(TextError::WhisperMissing(message) | TextError::Failed(message)) => {
+				eprintln!("[spaces] could not read info file {name}: {message}");
+				None
+			}
+		}
+	};
+	let pages = text.as_deref().and_then(count_local_pages).map(|p| Json::from(p as f64));
+	let tokens = text.as_deref().map(|t| Json::from(estimate_file_tokens(t) as f64));
+	patch_file(
+		app,
+		space_id,
+		file_id,
+		&[
+			("status", Some(FileStatus::Ready.into())),
+			("contentFp", fp_json),
+			("statSig", sig),
+			("sourceId", None),
+			("transcriptId", None),
+			("localPages", pages),
+			("estimatedTokens", tokens),
+			("approvedForFacts", None),
+			("factsSkipped", None),
+			("error", None),
+		],
+	);
+	if let Some(text) = text.as_deref() {
+		index_for_search(app, space_id, file, abs, fp, Some(text)).await;
+	}
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	Ok(())
+}
+
+async fn import_study_facts(
+	app: &Arc<App>,
+	space_id: &str,
+	file: &Json,
+	fp_json: &Option<Json>,
+	text: String,
+	local_pages: &Option<Json>,
+	estimated_tokens: &Option<Json>,
+) -> Result<(), String> {
+	let file_id = file["id"].str_or_empty();
 	// REBUILD: the old version's facts go first; shared facts survive by the deletion law.
 	let source_id = source_id_for(space_id, file_id);
 	if !still_there(app, space_id, file_id) {
@@ -213,12 +303,23 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 						app,
 						space_id,
 						file_id,
-						&[("kind", Some(FileKind::Info.into())), ("sortedAsInfo", Some(true.into())), ("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("sourceId", None), ("error", None)],
+						&[
+							("kind", Some(FileKind::Info.into())),
+							("sortedAsInfo", Some(true.into())),
+							("status", Some(FileStatus::Ready.into())),
+							("contentFp", fp_json.clone()),
+							("sourceId", None),
+							("localPages", local_pages.clone()),
+							("estimatedTokens", estimated_tokens.clone()),
+							("approvedForFacts", None),
+							("factsSkipped", None),
+							("error", None),
+						],
 					);
 				}
 				// Picked as study material by hand during the read: read it again as that.
 				Some(now) if FileKind::of(&now) == Some(FileKind::Study) => {
-					patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("error", None)]);
+					patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Pending.into())), ("approvedForFacts", Some(true.into())), ("error", None)]);
 					enqueue_file(app, space_id, file_id);
 				}
 				// Switched to space info meanwhile: its own queued run settles it.
@@ -226,14 +327,42 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 			}
 		}
 		Ok(_) => {
-			patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Ready.into())), ("contentFp", fp_json), ("sourceId", Some(source_id.as_str().into())), ("error", None)]);
+			patch_file(
+				app,
+				space_id,
+				file_id,
+				&[
+					("status", Some(FileStatus::Ready.into())),
+					("contentFp", fp_json.clone()),
+					("sourceId", Some(source_id.as_str().into())),
+					("localPages", local_pages.clone()),
+					("estimatedTokens", estimated_tokens.clone()),
+					("approvedForFacts", None),
+					("factsSkipped", None),
+					("error", None),
+				],
+			);
 		}
 		Err(err) => {
 			if app.stores.spaces.get_space(space_id).is_some() {
-				patch_file(app, space_id, file_id, &[("status", Some(FileStatus::Failed.into())), ("contentFp", fp_json), ("sourceId", Some(source_id.as_str().into())), ("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into()))]);
+				patch_file(
+					app,
+					space_id,
+					file_id,
+					&[
+						("status", Some(FileStatus::Failed.into())),
+						("contentFp", fp_json.clone()),
+						("sourceId", Some(source_id.as_str().into())),
+						("localPages", local_pages.clone()),
+						("estimatedTokens", estimated_tokens.clone()),
+						("approvedForFacts", None),
+						("error", Some(format!("{}: {}", err.outcome.as_str(), err.message).into())),
+					],
+				);
 			}
 		}
 	}
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
 	// Removed while it was imported: the facts it merged go too.
 	if app.stores.spaces.get_space(space_id).is_some() && !still_there(app, space_id, file_id) {
 		drop_source_facts(app, space_id, &source_id)?;
@@ -241,12 +370,13 @@ async fn read_and_import(app: &Arc<App>, space_id: &str, file: &Json, abs: &Path
 	Ok(())
 }
 
-/// Whether this read may sort a study file into space info: only its first read, never a kind set on
-/// purpose (`kindChosen`), and never a lecture's transcript or recording (whose sort would undo
-/// other files' work). Linked and hand-added files alike.
+/// Whether this read may sort a study file into space info: only its first extraction, never a kind
+/// set on purpose (`kindChosen`), and never a lecture's transcript or recording (whose sort would
+/// undo other files' work). Linked and hand-added files alike.
 fn sorts_on_read(file: &Json) -> bool {
 	let name = file["name"].str_or_empty();
-	!file["kindChosen"].truthy() && !file["contentFp"].truthy() && !is_transcript_file(name) && !is_recording_file(name)
+	let first_extract = !file["sourceId"].truthy() && (!file["contentFp"].truthy() || file["approvedForFacts"].truthy());
+	!file["kindChosen"].truthy() && first_extract && !is_transcript_file(name) && !is_recording_file(name)
 }
 
 /// A file whose facts come from another (a recording from its lecture's transcript, a .tex from
@@ -299,10 +429,11 @@ pub(super) async fn file_text(app: &Arc<App>, space_id: &str, file: &Json, abs: 
 #[cfg(test)]
 mod tests {
 	use gs_base::clock;
-	use gs_engine::bridge::{AgentReply, ReplyCall, WaitOptions};
-	use gs_json::{json, stringify};
+	use gs_json::json;
+	use gs_runtime::fake::{FakeAgent, FakeStep};
 
 	use super::*;
+	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::{add_copied_file, add_file_from_path, set_file_kind, write_agent_file};
 
@@ -345,25 +476,34 @@ mod tests {
 		assert!(!sorts_on_read(&file(json!({ "name": "Lecture 1.mp3" }))));
 	}
 
-	/// The stand-in agent reads the next file: logistics whenever it is asked whether the file is.
-	/// Gives the file's name and whether it was asked.
-	async fn read_as_logistics(app: &App, names: &[&str]) -> (String, bool) {
-		let view = app.bridge.wait_for_work(10_000, WaitOptions { full: true, helper: true, ..WaitOptions::default() }).await.expect("a file to read");
-		let asked = view.instructions.as_deref().expect("the reading's instructions").contains("spaceInfo: true");
-		let sent = stringify(&Json::Arr(view.messages.clone()));
-		let name = names.iter().find(|n| sent.contains(**n)).expect("the file's name in the reading");
-		let mut findings = json!({ "propositions": [], "chains": [], "reteaches": [] });
-		if asked {
-			findings.as_obj_mut().unwrap().insert("spaceInfo", true);
+	/// Where a reading is asked whether its file is logistics.
+	const ASKS_IF_LOGISTICS: &str = "spaceInfo: true";
+
+	/// The stand-in agent reads `files` files: logistics whenever it is asked whether the file is.
+	fn reads_as_logistics(app: &Arc<App>, files: usize) -> FakeAgent {
+		let agent = FakeAgent::default();
+		let submit = |findings: Json| vec![FakeStep::Tool { name: "submit_findings".to_owned(), args: findings }];
+		for _ in 0..files {
+			agent.push(submit(json!({ "propositions": [], "chains": [], "reteaches": [] })));
+			agent.push_for(ASKS_IF_LOGISTICS, submit(json!({ "propositions": [], "chains": [], "reteaches": [], "spaceInfo": true })));
 		}
-		app.bridge.respond_to_work(&view.work_id, AgentReply { text: None, tool_calls: vec![ReplyCall { name: "submit_findings".into(), arguments: findings }] }, 0).unwrap();
-		((*name).to_owned(), asked)
+		use_runtime(app, agent.runtime());
+		agent
+	}
+
+	/// The files among `names` whose reading asked whether they are logistics.
+	fn asked_if_logistics(agent: &FakeAgent, names: &[&str]) -> Vec<String> {
+		let sent = agent.sent();
+		let sessions = sent.iter().filter(|m| m["type"].as_str() == Some("open") && m["systemPrompt"].str_or_empty().contains(ASKS_IF_LOGISTICS)).map(|m| m["session"].clone());
+		let read = |session: Json| sent.iter().find(|m| m["type"].as_str() == Some("send") && m["session"] == session).map(|m| m["content"][0]["text"].str_or_empty().to_owned()).unwrap_or_default();
+		sessions.map(|session| names.iter().find(|n| read(session.clone()).contains(**n)).expect("the file's name in the reading").to_string()).collect()
 	}
 
 	#[tokio::test]
 	async fn a_file_the_learner_added_is_sorted_on_its_first_read_and_a_kind_set_on_purpose_is_not() {
 		let root = scratch_dir("sorting");
 		let app = test_app(&root);
+		let agent = reads_as_logistics(&app, 5);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Biology" })).unwrap()["id"].as_str().unwrap().to_owned();
 		let id = |file: Json| file["id"].as_str().unwrap().to_owned();
 		let syllabus = id(add_copied_file(&app, &space_id, "Syllabus.md", b"Office hours move to Tuesday.").unwrap());
@@ -375,22 +515,22 @@ mod tests {
 		let from_path = id(add_file_from_path(&app, &space_id, reading.to_str().unwrap(), FileKind::Study).unwrap());
 		let transcript = id(add_copied_file(&app, &space_id, "Lecture 1.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\nCells divide.\n").unwrap());
 
-		let names = ["Syllabus.md", "Week 1.md", "Study guide.md", "Reading.md", "Lecture 1.vtt"];
-		let mut asked = Vec::new();
-		for _ in names {
-			let (name, sorts) = read_as_logistics(&app, &names).await;
-			if sorts {
-				asked.push(name);
-			}
-		}
-		assert_eq!(asked, ["Syllabus.md"]);
 		let file = |file_id: &str| file_in(&app.stores.spaces.get_space(&space_id).unwrap(), file_id).unwrap().clone();
+		for _ in 0..400 {
+			if [&syllabus, &moved, &from_path, &transcript].iter().all(|f| file(f)["status"] == json!("waiting-approval")) && file(&written)["status"] == json!("ready") {
+				break;
+			}
+			clock::sleep(10).await;
+		}
+		crate::spaces::proposals::decide_files(&app, &space_id, &[syllabus.clone(), moved.clone(), from_path.clone(), transcript.clone()], &[]).unwrap();
 		for _ in 0..400 {
 			if [&syllabus, &moved, &written, &from_path, &transcript].iter().all(|f| file(f)["status"] == json!("ready")) {
 				break;
 			}
 			clock::sleep(10).await;
 		}
+		let names = ["Syllabus.md", "Week 1.md", "Study guide.md", "Reading.md", "Lecture 1.vtt"];
+		assert_eq!(asked_if_logistics(&agent, &names), ["Syllabus.md"]);
 		assert_eq!((&file(&syllabus)["kind"], &file(&syllabus)["sortedAsInfo"]), (&json!("info"), &json!(true)));
 		for kept in [&moved, &written, &from_path, &transcript] {
 			let kept = file(kept);

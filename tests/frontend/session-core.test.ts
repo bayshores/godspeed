@@ -1,5 +1,5 @@
 /**
- * SESSION MODEL tests (src/frontend/components/session-core.ts — Wave D): the pure state
+ * SESSION MODEL tests (src/frontend/components/session-core.ts): the pure state
  * machine that replaced useChat + the AI-SDK transport. Everything the old
  * transport/merge suites pinned survives here on the native wire:
  *
@@ -350,95 +350,7 @@ describe("send (one input event, verbatim consumption)", () => {
 		assert.equal(m.status, "error");
 	});
 
-	it("every input taken, and only those, tells the adapter at once, before its turn ends (which starts the teacher when none is here)", async () => {
-		// The turn never ends (no agent takes it) until the Stop below ends the view's stream.
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url === "/api/chat") return Response.json({ ok: true });
-			if (url === "/api/chats/chat_x") return Response.json({ messages: [] });
-			const body = new ReadableStream({
-				start: (c) => init?.signal?.addEventListener("abort", () => c.error(new DOMException("stopped", "AbortError"))),
-			});
-			return new Response(body);
-		}) as typeof globalThis.fetch;
-		const quiz = {
-			id: "call-1",
-			role: "assistant",
-			content: [{ type: "toolCall", id: "call-1", name: "quiz", arguments: { question: "Q?", choices: ["a", "b"] } }],
-			stopReason: "toolUse",
-			usage: { input: 0, output: 0, total: 0, cacheReads: 0, cacheWrites: 0 },
-			provider: "openrouter",
-			model: "test",
-			timestamp: 0,
-		} as unknown as LhMessage;
-		const sends: Array<(m: SessionModel) => Promise<boolean>> = [
-			(m) => m.send({ type: "text", text: "a lesson message" }),
-			(m) => m.send({ type: "side", text: "a side question" }),
-			(m) => m.submitAnswer("call-1", { correct: true } as never),
-		];
-		for (const sendIt of sends) {
-			let told = 0;
-			const m = model({ initialMessages: [newUserMessage("hi"), quiz] });
-			m.onSent = () => told++;
-			const sent = sendIt(m);
-			for (let i = 0; i < 50 && told === 0; i++) await new Promise((r) => setTimeout(r, 10));
-			assert.equal(told, 1, "told while the turn still waits");
-			m.stop();
-			await sent;
-			assert.equal(told, 1);
-		}
-		// A steer into a turn godspeed started by itself tells it too.
-		globalThis.fetch = (async () => Response.json({ ok: true })) as typeof globalThis.fetch;
-		let steered = 0;
-		const steering = model();
-		steering.onSent = () => steered++;
-		assert.equal(await steering.steer("wait, why?"), true);
-		assert.equal(steered, 1);
-		globalThis.fetch = (async () => new Response("scan.pdf is not a PDF.", { status: 400 })) as typeof globalThis.fetch;
-		let told = 0;
-		const refused = model();
-		refused.onSent = () => told++;
-		assert.equal(await refused.send({ type: "text", text: "q" }), false);
-		assert.equal(told, 0, "a refused send starts nothing");
-	});
-
-	it("an answer that leaves a sibling question open makes no turn and starts nothing; the last one does", async () => {
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-			const url = String(input);
-			if (url === "/api/chat") return Response.json({ ok: true });
-			if (url === "/api/chats/chat_x") return Response.json({ messages: [] });
-			const body = new ReadableStream({
-				start: (c) => init?.signal?.addEventListener("abort", () => c.error(new DOMException("stopped", "AbortError"))),
-			});
-			return new Response(body);
-		}) as typeof globalThis.fetch;
-		const call = (id: string) => ({ type: "toolCall", id, name: "quiz", arguments: { question: `${id}?`, choices: ["a", "b"] } });
-		const two = {
-			id: "two",
-			role: "assistant",
-			content: [call("call-1"), call("call-2")],
-			stopReason: "toolUse",
-			usage: { input: 0, output: 0, total: 0, cacheReads: 0, cacheWrites: 0 },
-			provider: "openrouter",
-			model: "test",
-			timestamp: 0,
-		} as unknown as LhMessage;
-		let told = 0;
-		const m = model({ initialMessages: [newUserMessage("hi"), two] });
-		m.onSent = () => told++;
-		const first = m.submitAnswer("call-1", { correct: true } as never);
-		await new Promise((r) => setTimeout(r, 50));
-		assert.equal(told, 0, "the second question still waits, so no teacher is needed yet");
-		m.stop();
-		await first;
-		const last = m.submitAnswer("call-2", { correct: false } as never);
-		for (let i = 0; i < 50 && told === 0; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.equal(told, 1, "the last answer makes the turn");
-		m.stop();
-		await last;
-	});
-
-	it("an answer sent again after a lost ack tells the adapter when its turn is already running", async () => {
+	it("an answer whose ack was lost is unknown, not refused, and sent again it reattaches to its running turn", async () => {
 		const quiz = {
 			id: "call-1",
 			role: "assistant",
@@ -463,16 +375,13 @@ describe("send (one input event, verbatim consumption)", () => {
 			});
 			return new Response(body);
 		}) as typeof globalThis.fetch;
-		let told = 0;
 		const m = model({ initialMessages: [newUserMessage("hi"), quiz] });
-		m.onSent = () => told++;
 		assert.equal(await m.submitAnswer("call-1", { correct: true } as never), true, "unknown, not refused");
 		assert.equal(m.status, "error");
-		assert.equal(told, 0);
 		lost = false;
 		const again = m.submitAnswer("call-1", { correct: true } as never);
-		for (let i = 0; i < 50 && told === 0; i++) await new Promise((r) => setTimeout(r, 10));
-		assert.equal(told, 1, "the running turn waits for the teacher");
+		for (let i = 0; i < 50 && m.status === "error"; i++) await new Promise((r) => setTimeout(r, 10));
+		assert.notEqual(m.status, "error", "attached to the turn already running");
 		m.stop();
 		await again;
 	});
@@ -614,7 +523,7 @@ describe("send (one input event, verbatim consumption)", () => {
 		await done;
 	});
 
-it("Wave C: markers injected mid-run (custom role, follow-up delivery) append to the tail by id", () => {
+it("markers injected mid-run (custom role, follow-up delivery) append to the tail by id", () => {
 	// A never-settling fetch: the send only needs to flip the model into its
 	// streaming status synchronously — its POST floats (never rejects) while
 	// the injected wire events are asserted.
@@ -1670,6 +1579,17 @@ describe("needsContinuation (the native lastAssistantMessageIsCompleteWithToolCa
 		assert.equal(needsContinuation([...asked, resultMsg("call-q1", "quiz")]), true, "his answer is owed its reaction");
 	});
 
+	it("a turn the agent ended on a drawn figure owes nothing, and a refused figure or an old job's receipt does", () => {
+		const figure = (details: unknown, isError = false) => [userText("u1", "topic"), assistantWithCall("a1", "call-v1", "visual"), { ...resultMsg("call-v1", "visual"), details, isError } as unknown as LhMessage];
+		assert.equal(needsContinuation(figure({ svg: "<svg/>" })), false);
+		assert.equal(needsContinuation(figure({ problems: ["svg: the root needs a view box."] }, true)), true, "the teacher is owed the refusal");
+		assert.equal(needsContinuation(figure({ jobId: "job_1" })), true, "a receipt from before the teacher drew figures itself");
+		const quiz = assistantWithCall("a0", "call-q1", "quiz");
+		const asked = [userText("u1", "topic"), quiz, newSideQuestion("Draw it"), ...figure({ svg: "<svg/>" }).slice(1)];
+		assert.equal(needsContinuation(asked), false);
+		assert.equal(needsContinuation([...asked, resultMsg("call-q1", "quiz")]), true, "his answer is owed its reaction");
+	});
+
 	it("an orphan result (no asking assistant) never continues", () => {
 		assert.equal(needsContinuation([userText("u1", "topic"), resultMsg("call-x")]), false);
 	});
@@ -1978,7 +1898,7 @@ describe("Keep going and the opener", () => {
 		const m = model({ initialMessages: regularizationEnds(), fetch });
 		await m.keepGoing("c1");
 		assert.equal(m.getState().error?.message, "Keep going failed: status 400");
-		assert.deepEqual(retryAction(lessonError(m.getState().error!.message).kind, { boxHasText: true, lastText: null }), { type: "resync" }, "Try again never sends his draft");
+		assert.deepEqual(retryAction(lessonError(m.getState().error!.message).kind, { boxHasText: true }), { type: "resync" }, "Try again never sends his draft");
 	});
 
 	it("a refused opener answer shows the plain send failure", async () => {
@@ -1998,6 +1918,68 @@ describe("Keep going and the opener", () => {
 		assert.equal(findPendingToolCall(m.getState().messages), null, "answered before the server replies");
 		await sending;
 		assert.deepEqual(posts(calls, "/api/chat"), [{ type: "opener-answer", topicDoneCallId: "t1", answer }]);
+	});
+});
+
+describe("Stop is final", () => {
+	// Keep going is stored and its stop has no opener: the go-ahead is owed.
+	const kept = [...regularizationEnds().slice(0, 4), text("w", "Solid.", 48.2), keepGoing("c1", 50)];
+	function scripted(running: () => boolean) {
+		const posted: string[] = [];
+		const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/chat") {
+				posted.push((JSON.parse(String(init?.body)) as { input: ChatInput }).input.type);
+				return running() ? new Response("busy", { status: 409 }) : Response.json({ ok: true });
+			}
+			if (url.startsWith("/api/jobs")) return Response.json({ turnInFlight: running() });
+			if (url === "/api/chats/chat_x/keep-going") return Response.json({ ok: true, opener: false, running: running() });
+			if (url === "/api/chats/chat_x") return Response.json({ messages: kept });
+			if (url === "/api/chats/chat_x/stream") return sseResponse("[DONE]");
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		return { posted, fetch };
+	}
+	const nextLines = (m: SessionModel) => m.getState().nativeMessages.filter((x) => x.role === "custom" && x.customType === "practice-next").length;
+
+	it("a go-ahead waiting out the turn he stopped is never posted again, and its line goes", async () => {
+		let running = true;
+		const { posted, fetch } = scripted(() => running);
+		const m = model({ initialMessages: kept, fetch, pollMs: 5, waitMaxMs: 2000 });
+		const sending = m.send({ type: "next" });
+		for (let i = 0; i < 200 && posted.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+		assert.equal(nextLines(m), 1, "the line shows while it waits");
+		m.halt();
+		running = false;
+		assert.equal(await sending, false, "not taken");
+		await new Promise((r) => setTimeout(r, 40));
+		assert.deepEqual(posted, ["next"], "posted once, and not again when the stopped turn ended");
+		assert.equal(nextLines(m), 0);
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().error, null, "no banner: he stopped it");
+	});
+
+	it("an owed go-ahead that meets a running turn goes quietly, and is not posted when that turn ends", async () => {
+		let running = true;
+		const { posted, fetch } = scripted(() => running);
+		const m = model({ initialMessages: kept, fetch, pollMs: 5, waitMaxMs: 2000 });
+		await m.continueIfOwed(kept);
+		running = false;
+		await new Promise((r) => setTimeout(r, 40));
+		assert.deepEqual(posted, ["next"]);
+		assert.equal(nextLines(m), 0);
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().error, null);
+	});
+
+	it("after Stop nothing goes out on its own; his Keep going is his go-ahead", async () => {
+		const { posted, fetch } = scripted(() => false);
+		const m = model({ initialMessages: kept, fetch });
+		m.halt();
+		await m.continueIfOwed(kept);
+		assert.deepEqual(posted, [], "the owed go-ahead waits for him");
+		await m.keepGoing("c1");
+		assert.deepEqual(posted, ["next"]);
 	});
 });
 
@@ -2064,7 +2046,7 @@ describe("Drop this analogy and the phrase", () => {
 			assert.equal(card(m)?.analogyDropped, false);
 			assert.equal(m.getState().error?.message, message);
 			assert.deepEqual(lessonError(message), { text: "That change didn't save.", kind: "sync" });
-			assert.deepEqual(retryAction("sync", { boxHasText: true, lastText: null }), { type: "resync" }, "Try again never sends his draft");
+			assert.deepEqual(retryAction("sync", { boxHasText: true }), { type: "resync" }, "Try again never sends his draft");
 		}
 	});
 });

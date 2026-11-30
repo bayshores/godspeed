@@ -241,7 +241,8 @@ describe("the deadline page", () => {
 		const html = render(deadline({ files: [], topics: [], topicIds: [], ready: null, counts: { strong: 0, shaky: 0, weak: 0, untested: 0 } }));
 		assert.match(html, /data-testid="deadline-no-files"/);
 		assert.match(html, /Nothing is linked yet\. marco can work it out from your files/);
-		assert.match(html, /data-testid="deadline-ask"[^>]*lh-btn-main[^>]*>Ask marco<\/button>.*>Pick files</);
+		assert.match(html, /data-testid="deadline-ask"[^>]*>Ask marco<\/button>.*>Pick files</);
+		assert.doesNotMatch(html, /data-testid="deadline-ask"[^>]*lh-btn-main/, "the page's one main key is Study, in its head");
 		assert.ok(!html.includes('data-testid="deadline-day-row"'), "no list of every file");
 		assert.match(html, /A plan shows up once it knows what&#x27;s on it\./);
 		assert.ok(!html.includes('data-testid="deadline-progress"'), "nothing measured, nothing said");
@@ -358,6 +359,7 @@ describe("a deadline's lessons", () => {
 		renameFailedId: null,
 		deleting: null,
 		moving: null,
+		keepMoved: false,
 		onMenu: none,
 		closeMenu: none,
 		startRename: none,
@@ -370,7 +372,7 @@ describe("a deadline's lessons", () => {
 
 	it("sit under the path in the order given, each opening its lesson, with no key of their own", () => {
 		const lessons = [lesson("c2", "Practice test", { done: 2, total: 7 }), lesson("c1", "Study for Midterm", { done: 1, total: 3 })];
-		const html = render(deadline(), { lessons: <LessonCard title="Lessons" name="deadline" lessons={lessons} actions={actions} /> });
+		const html = render(deadline(), { lessons: <LessonCard lessons={lessons} actions={actions} /> });
 		const at = html.indexOf('data-testid="deadline-lessons"');
 		assert.ok(at > html.indexOf('data-testid="deadline-path"'), "after the path");
 		const card = html.slice(at);

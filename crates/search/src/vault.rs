@@ -8,7 +8,9 @@ use crate::keyword::{KeywordIndex, keyword_index, keyword_ranking};
 
 /// Text kept per note, so a big vault stays small in memory (about 20 MB at 5,000 notes).
 pub const MAX_NOTE_CHARS: usize = 4_000;
-const SNIPPET_CHARS: usize = 200;
+
+/// How many characters of a note a search hit shows.
+const NOTE_SNIPPET_CHARS: usize = 200;
 
 /// Whose note it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,18 +48,20 @@ pub struct VaultIndex {
 	words: KeywordIndex,
 }
 
-fn first_chars(text: &str, n: usize) -> String {
+/// A note's text cut to its first `n` characters.
+pub fn first_chars(text: &str, n: usize) -> String {
 	text.chars().take(n).collect()
 }
 
 impl VaultIndex {
 	/// The index of `entries`. A later entry with the same path replaces an earlier one.
+	#[expect(clippy::expect_used, reason = "the texts are a map keyed by path, so no path comes twice")]
 	pub fn new(entries: Vec<VaultEntry>) -> VaultIndex {
 		let mut hits = HashMap::with_capacity(entries.len());
 		let mut texts: HashMap<String, String> = HashMap::with_capacity(entries.len());
 		for entry in entries {
 			let body = entry.text.trim();
-			let snippet = first_chars(&body.split_whitespace().collect::<Vec<_>>().join(" "), SNIPPET_CHARS);
+			let snippet = first_chars(&body.split_whitespace().collect::<Vec<_>>().join(" "), NOTE_SNIPPET_CHARS);
 			texts.insert(entry.path.clone(), format!("{}\n{}", entry.title, first_chars(body, MAX_NOTE_CHARS)));
 			hits.insert(entry.path.clone(), VaultHit { name: entry.title, path: entry.path, owner: entry.owner, snippet });
 		}

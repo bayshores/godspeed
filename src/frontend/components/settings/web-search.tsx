@@ -2,11 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { LoadingLine } from "@/frontend/components/loading";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import { chip } from "@/frontend/components/ui/chip";
 import { FIELD } from "@/frontend/components/ui/field";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
+import { ProgressBar } from "@/frontend/components/ui/progress-bar";
 import { send, serverError } from "@/frontend/lib/api";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { cn } from "@/frontend/lib/utils";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /** GET /api/web-search: the saved key's last characters and its searches
  *  this month, as Tavily says right now. All null with no key. */
@@ -60,41 +63,37 @@ export function WebSearch() {
 	return (
 		<section data-testid="web-search" aria-label="Who searches" className="flex flex-col gap-4 pt-1 pb-4">
 			{!view ? (
-				error ? <p className="text-[15px] text-ink-2">{error}</p> : <LoadingLine className="text-[15px]" />
+				error ? <p className="lh-rise text-ui text-ink-2">{error}</p> : <LoadingLine className="text-ui" />
 			) : (
 				<div className="grid items-start gap-4 min-[860px]:grid-cols-[290px_1fr]">
 					<Choice testid="web-search-agent" name={`${teacher} searches`} picked={!works}>
-						<p className="text-[15px] text-ink-2">Free, nothing to set up. Works with Claude Code and Codex.</p>
+						<p className="text-ui text-ink-2">Free, nothing to set up. Works with Claude Code and Codex.</p>
 					</Choice>
 					<Choice testid="web-search-tavily" name="godspeed searches with Tavily" picked={works}>
 						{hasKey ? (
 							<>
 								{view.used !== null && (
 									<div className="flex items-center gap-4">
-										<span data-testid="web-search-used" className="font-count text-[40px] leading-none text-ink">
+										<span data-testid="web-search-used" className="font-count text-[48px] leading-none text-ink">
 											{view.used.toLocaleString("en-US")}
 										</span>
 										<div className="flex min-w-0 flex-1 flex-col gap-1.5">
-											<span className="text-[15px] text-ink-2">{usageLine(view.limit)}</span>
-											{view.limit !== null && view.limit > 0 && (
-												<span aria-hidden className="block h-2 bg-tone">
-													<span className="block h-full bg-ink" style={{ width: `${Math.min(1, view.used / view.limit) * 100}%` }} />
-												</span>
-											)}
+											<span className="text-ui text-ink-2">{usageLine(view.limit)}</span>
+											{view.limit !== null && view.limit > 0 && <ProgressBar share={view.used / view.limit} />}
 										</div>
 									</div>
 								)}
 								{view.error && (
-									<p role="alert" data-testid="web-search-error" className="text-[15px] text-ans-wrong">
+									<p role="alert" data-testid="web-search-error" className="text-ui text-ans-wrong">
 										{view.error} {teacher}'s own search is used until it works again.
 									</p>
 								)}
 								<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-									<PixelIcon name="key" className="h-2.5 text-ink" />
-									<span data-testid="web-search-key" className="text-base text-ink">
+									<PixelIcon name="key" size={10} className="text-ink" />
+									<span data-testid="web-search-key" className="text-ui text-ink">
 										Key ending in {view.keyEnd}
 									</span>
-									{works && <span className="bg-ans-right px-2 py-0.5 text-sm text-background">Works</span>}
+									{works && <span className={chip("right", "tag")}>Works</span>}
 									<button type="button" data-testid="web-search-remove" disabled={busy} onClick={() => run(() => request("/api/web-search/key", { method: "DELETE" }))} className="lh-btn ml-auto shrink-0">
 										Remove key
 									</button>
@@ -108,7 +107,7 @@ export function WebSearch() {
 									run(() => request("/api/web-search/key", { method: "PUT", body: JSON.stringify({ key }) }));
 								}}
 							>
-								<label htmlFor="web-search-key-input" className="text-[15px] text-ink-2">
+								<label htmlFor="web-search-key-input" className="text-ui text-ink-2">
 									Paste a Tavily key and godspeed runs the searches itself.
 								</label>
 								<div className="flex items-center gap-2.5">
@@ -117,18 +116,14 @@ export function WebSearch() {
 										Save key
 									</button>
 								</div>
-								{busy && <p className="text-[15px] text-ink-2">Checking the key…</p>}
+								{busy && <p className="text-ui text-ink-2">Checking the key…</p>}
 							</form>
 						)}
-						{error && (
-							<p role="alert" data-testid="web-search-failed" className="text-[15px] text-ans-wrong">
-								{error}
-							</p>
-						)}
+						<ErrorLine error={error} data-testid="web-search-failed" className="text-ui text-ans-wrong" />
 					</Choice>
 				</div>
 			)}
-			<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-ink-2">
+			<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-ui text-ink-2">
 				<p className="mr-auto">With a key, your search words go to Tavily. godspeed still opens the pages itself.</p>
 				<a href="https://tavily.com" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-ink">
 					Get a free key at tavily.com
@@ -141,13 +136,13 @@ export function WebSearch() {
 /** One of the two ways to search: the one in use is filled and ticked. */
 function Choice({ testid, name, picked, children }: { testid: string; name: string; picked: boolean; children: ReactNode }) {
 	return (
-		<div data-testid={testid} data-picked={picked || undefined} className="lh-well flex min-w-0 flex-col gap-3 rounded p-4">
+		<div data-testid={testid} data-picked={picked || undefined} className="lh-well flex min-w-0 flex-col gap-3 lh-notch p-4">
 			<div className="flex items-center gap-2.5">
 				<span aria-hidden className={cn("flex size-[18px] shrink-0 items-center justify-center border-2", picked ? "border-ink bg-ink text-background" : "border-edge")}>
-					{picked && <PixelIcon name="check" className="h-2" />}
+					{picked && <PixelIcon name="check" size={10} />}
 				</span>
-				<h3 className={cn("min-w-0 flex-1 text-[17px] leading-tight", picked ? "font-medium text-ink" : "text-ink-2")}>{name}</h3>
-				{picked && <span className="shrink-0 bg-highlight px-2 py-0.5 text-sm text-ink">In use</span>}
+				<h3 className={cn("lh-inner-title flex-1", picked ? "font-medium" : "text-ink-2")}>{name}</h3>
+				{picked && <span className={chip("lit", "tag")}>In use</span>}
 			</div>
 			{children}
 		</div>

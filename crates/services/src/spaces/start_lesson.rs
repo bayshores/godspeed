@@ -73,7 +73,19 @@ impl SpaceActions {
 		};
 		let space_json = space_id.map_or(Json::Null, Json::from);
 		let shown = self.opened(change(format!("{verb} {title}"), &space_json, "lesson", &chat_id, &format!("/chat/{chat_id}")));
-		self.done(json!({ "status": status, "lessonId": chat_id, "title": title }), vec![shown])
+		let mut answer = json!({ "status": status, "lessonId": chat_id, "title": title });
+		if args.get("file_ids").is_some()
+			&& let Some(given) = topic
+			&& title != given
+		{
+			let note = if status == "continued" {
+				format!("An existing lesson on this file opened (\"{title}\"), so topic \"{given}\" was not used.")
+			} else {
+				format!("Started homework lesson \"{title}\" for this file, so topic \"{given}\" was not used.")
+			};
+			answer.set("note", note);
+		}
+		self.done(answer, vec![shown])
 	}
 
 	/// A new lesson on a typed topic, for the deadline when one is named: its space, and the lesson.
@@ -110,15 +122,15 @@ impl SpaceActions {
 
 	/// A lesson on files, tied to the deadline when one is named.
 	fn files_lesson(&self, args: &Json, topic: Option<&str>, deadline_id: Option<&str>) -> Result<(Option<String>, DeadlineLesson), String> {
-		if topic.is_some() || args["homework"].truthy() {
-			return Err("file_ids takes no topic and no homework: the first file names the lesson.".to_owned());
+		if args["homework"].truthy() {
+			return Err("homework takes deadline_id alone, not file_ids. Leave homework out for a lesson on files, or leave file_ids out to work on a deadline's homework.".to_owned());
 		}
 		let space_id = match args["space_id"].as_str() {
 			Some(given) => Some(parse_space_scope(Some(given)).flatten().ok_or_else(|| format!("\"{given}\" is not a space id. Use list_spaces."))?),
 			None => None,
 		};
 		let file_ids: Vec<String> = args["file_ids"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
-		let (space_id, lesson) = files_lesson(&self.app, space_id.as_deref(), &file_ids, deadline_id)??;
+		let (space_id, lesson) = files_lesson(&self.app, space_id.as_deref(), &file_ids, deadline_id, topic)??;
 		Ok((Some(space_id), lesson))
 	}
 

@@ -9,13 +9,14 @@ use gs_json::{Json, Obj};
 
 use super::answers::{Tally, answer_ref, facts_by_message, facts_for_answer, is_overconfident};
 use super::calibration::calibration;
-use super::continue_study::{continue_study_for, ended_today_for, plan_finished};
+use super::continue_study::{continue_study_for, ended_today_for, insert_stopping_place, plan_finished};
 use super::fact_progress::{file_coverage, from_lesson, next_up_file};
 use super::homework::{latest_homework, problems_done};
 use super::path_progress::path_progress;
 use super::progress::{days_between, ramp_color, topic_status};
 use super::topic_links::{TopicLink, topic_columns, topic_links};
 use super::work_on_next::{TopicView, status_counts, work_on_next};
+use crate::contracts::chat::ChatKind;
 use crate::contracts::space::compare_deadlines;
 use crate::graph::session_clusters::birth_session_of;
 use crate::graph::topics::{MIN_FACTS_FOR_TOPICS, resolve_topics};
@@ -197,8 +198,8 @@ fn lesson_problems<'a>(lesson: &Json, deadlines: &HashMap<&str, &'a Json>, files
 }
 
 /// One row per lesson, newest first, each tallied over its own answers, with where its plan
-/// stands (`step`), how many of its problems are done (`problems`), whether it is `unfinished`,
-/// and the deadline it was started from.
+/// stands (`step`), how many of its problems are done (`problems`), whether it is `unfinished`
+/// and then where it stopped (`stop`, `inTopic`), and the deadline it was started from.
 fn lesson_rows(input: &Json, by_lesson: &[&[Json]], lesson_at: &HashMap<&str, usize>) -> Vec<Json> {
 	let deadlines: HashMap<&str, &Json> = input["deadlines"].items().iter().map(|d| (d["id"].str_or_empty(), d)).collect();
 	let files: HashMap<&str, &Json> = input["files"].items().iter().map(|f| (f["id"].str_or_empty(), f)).collect();
@@ -227,6 +228,7 @@ fn lesson_rows(input: &Json, by_lesson: &[&[Json]], lesson_at: &HashMap<&str, us
 			let problems = problems_done(&Json::Arr(lesson_problems(l, &deadlines, &files).to_vec()));
 			if is_unfinished(l, &tally, input, &deadlines, problems.as_ref()) {
 				o.insert("unfinished", true);
+				insert_stopping_place(&mut o, plan);
 			}
 			o.insert_present("problems", problems.as_ref());
 			o.insert_present("deadlineId", l.get("deadlineId"));
@@ -275,7 +277,7 @@ fn file_work(input: &Json, rows: &[Json]) -> Vec<Json> {
 fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap<&str, &Json>, problems: Option<&Json>) -> bool {
 	let all_done = problems.is_some_and(|p| p["done"] == p["total"]);
 	if let Some(deadline_id) = lesson["deadlineId"].as_str()
-		&& lesson["kind"].as_str() == Some("homework")
+		&& ChatKind::of(lesson) == ChatKind::Homework
 	{
 		// No problems posted yet is not every problem done.
 		let open = deadlines.get(deadline_id).is_some_and(|d| !d["done"].truthy() && !all_done);
@@ -412,15 +414,18 @@ mod tests {
 			json!([
 				lesson("mid", "study", json!({ "plan": { "done": 1, "total": 3, "inTopic": "Regularization" } })),
 				lesson("ended", "study", json!({ "plan": { "done": 2, "total": 3, "endedAt": "2026-11-16T11:00:00.000Z" } })),
-				lesson("out", "teach", json!({ "plan": { "done": 3, "total": 3 } })),
-				lesson("skipped", "study", json!({ "plan": { "done": 3, "total": 3, "stop": stop } })),
+				lesson("out", "teach", json!({ "plan": { "done": 2, "step": 3, "total": 3, "inTopic": "Model selection" } })),
+				lesson("skipped", "study", json!({ "plan": { "done": 3, "step": 3, "total": 3, "stop": stop } })),
 			]),
 			json!([]), json!([]), json!([]),
 		);
 		assert_eq!((r["mid"]["step"].clone(), r["mid"]["unfinished"].clone()), (json!({ "done": 1, "total": 3 }), json!(true)), "mid-way");
 		assert_eq!((r["ended"]["step"].clone(), r["ended"].get("unfinished")), (json!({ "done": 2, "total": 3 }), None), "reached its end");
-		assert_eq!(r["out"].get("unfinished"), None, "counted out");
+		assert_eq!((r["out"]["step"].clone(), r["out"].get("unfinished")), (json!({ "done": 2, "total": 3 }), None), "at its last step: the blocks are the ticked steps");
 		assert_eq!(r["skipped"]["unfinished"], json!(true), "a stop with a skipped topic left");
+		assert_eq!((r["mid"]["inTopic"].clone(), r["mid"].get("stop")), (json!("Regularization"), None), "the topic it is in");
+		assert_eq!(r["skipped"]["stop"], stop, "the stop it waits at");
+		assert_eq!(r["out"].get("inTopic"), None, "a finished lesson says no place");
 		assert_eq!(r["mid"].get("deadlineId"), None);
 	}
 

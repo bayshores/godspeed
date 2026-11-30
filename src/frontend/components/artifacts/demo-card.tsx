@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { InvertButton } from "@/frontend/components/artifacts/invert-button";
 import { CARD, SMALL_BTN } from "@/frontend/components/ui/card-parts";
-import { ResultTag } from "@/frontend/components/result-tag";
+import { Toggle } from "@/frontend/components/ui/toggle";
+import { chip } from "@/frontend/components/ui/chip";
 import { cn } from "@/frontend/lib/utils";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
 import { useArtifactInvert } from "@/frontend/components/artifacts/use-artifact-invert";
@@ -103,7 +103,7 @@ export function DemoOutputCard({
 	const result = output as DemoResult | undefined;
 	if (!result || typeof result.html !== "string" || typeof result.title !== "string") {
 		return (
-			<div className={cn(CARD, "text-[15px] text-ink-2")}>
+			<div className={cn(CARD, "text-ui text-ink-2")}>
 				Demo completed, but the result could not be displayed.
 			</div>
 		);
@@ -112,11 +112,11 @@ export function DemoOutputCard({
 	if (failed) {
 		return (
 			<div className={cn(CARD, "flex flex-col gap-2 text-card-foreground")} data-testid="demo-card-failed">
-				<div className="flex items-center gap-2.5 text-sm text-ink-2">
+				<div className="flex items-center gap-2.5 text-ui text-ink-2">
 					Interactive demo
-					<ResultTag tone="wrong">failed</ResultTag>
+					<span className={chip("wrong", "tag")}>failed</span>
 				</div>
-				<p className="text-[15px] text-ink-2">{result.notes ?? "The demo could not be built."}</p>
+				<p className="text-ui text-ink-2">{result.notes ?? "The demo could not be built."}</p>
 			</div>
 		);
 	}
@@ -158,13 +158,10 @@ function DemoFrame({
 
 	return (
 		<div className={cn(CARD, "flex flex-col gap-2 px-4 py-3 text-card-foreground")} data-testid="demo-card">
-			{/* Caption row: the kind and the demo's name left, the controls right. */}
+			{/* Caption row: the demo's name left, the controls right. */}
 			<div className="flex flex-wrap items-center gap-2.5">
-				<span className="flex min-w-0 flex-1 items-baseline gap-2 text-sm text-ink-2">
-					<span className="shrink-0">Demo</span>
-					<span className="truncate text-ink">{title}</span>
-				</span>
-				<InvertButton label="Invert demo brightness" checked={inverted} onToggle={() => toggleInverted(!inverted)} />
+				<span className="min-w-0 flex-1 truncate text-ui text-ink">{title}</span>
+				<Toggle checked={inverted} onChange={toggleInverted} label="Invert demo brightness" showLabel />
 				<button
 					type="button"
 					onClick={() => saveText(`${slugFilename(title)}.html`, html, "text/html")}
@@ -194,13 +191,10 @@ function DemoFrame({
 				// the wheel (session scrolling stalls over the demo). With
 				// scrolling disabled the wheel chains straight to the session.
 				scrolling="no"
-				className="w-full border border-border bg-white"
-				// content-box: the bridge reports the CONTENT height — with the
-				// preflight's border-box the 2px border would eat into it and clip
-				// the bottom of the demo.
+				// No edge or padding: the bridge reports the content's height, which is then the frame's.
+				className="w-full bg-white"
 				style={{
 					height: state.height ?? 360,
-					boxSizing: "content-box",
 					filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
 				}}
 				data-testid="demo-iframe"
@@ -221,7 +215,7 @@ function DemoErrorChip({
 }) {
 	return (
 		<div
-			className="flex flex-wrap items-center gap-2.5 rounded-sm bg-tone px-3 py-2 text-[15px] text-ans-wrong"
+			className="flex flex-wrap items-center gap-2.5 lh-notch bg-tone px-3 py-2 text-ui text-ans-wrong"
 			data-testid="demo-error-chip"
 		>
 			<span className="font-medium">This demo threw an error</span>

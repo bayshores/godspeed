@@ -23,12 +23,16 @@ Object.assign(globalThis, {
 	Node: dom.window.Node,
 	CustomEvent: dom.window.CustomEvent,
 	IS_REACT_ACT_ENVIRONMENT: true,
+	// A pick (Segmented) follows its fill's box.
+	ResizeObserver: class {
+		observe() {}
+		disconnect() {}
+	},
 });
 
 const { createRoot } = await import("react-dom/client");
 const { PluginsSection } = await import("../../src/frontend/components/settings/plugins-section.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
-const { AgentStatusProvider } = await import("../../src/frontend/components/agent-status.tsx");
 import type { InstalledPlugin, ListedPlugin } from "../../src/frontend/lib/plugins-api.ts";
 
 const quietEvents = () => ({ onEvent() {}, onOpen() {}, close() {} });
@@ -86,7 +90,6 @@ function serve(initial: InstalledPlugin[], install?: (body: unknown) => Response
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 		calls.push({ method, url: String(url), body });
 		const id = String(url).split("/")[3];
-		if (String(url).startsWith("/api/mcp-access")) return Response.json({ agentConnected: true, agentName: "Claude" });
 		if (String(url) === "/api/plugin-list") return Response.json({ plugins: listed });
 		if (method === "POST") return install!(body);
 		if (method === "DELETE") {
@@ -111,9 +114,7 @@ async function mount() {
 	await act(async () =>
 		root!.render(
 			<ServerEventsProvider connect={quietEvents as never}>
-				<AgentStatusProvider>
-					<PluginsSection />
-				</AgentStatusProvider>
+				<PluginsSection />
 			</ServerEventsProvider>,
 		),
 	);
@@ -123,6 +124,8 @@ async function mount() {
 }
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const click = (id: string) => act(async () => q(id)!.click());
+/** Past a leaving thing's exit (--lh-dur-fast), when presence lets it go. */
+const exitPlayed = () => act(() => new Promise((r) => setTimeout(r, 200)));
 
 afterEach(async () => {
 	await act(async () => root?.unmount());
@@ -177,6 +180,8 @@ describe("Settings, Plugins", () => {
 		await click("plugin-remove");
 		await click("plugin-remove-confirm-go");
 		assert.deepEqual(server.calls.at(-1), { method: "DELETE", url: "/api/plugins/memes", body: undefined });
+		assert.equal(q("plugin-memes")?.getAttribute("data-state"), "closed", "its row fades out in its place");
+		await exitPlayed();
 		assert.ok(q("plugin-memes") === null);
 	});
 
@@ -224,6 +229,7 @@ describe("Settings, Plugins", () => {
 		await click("plugin-remove");
 		await click("plugin-remove-confirm-go");
 		assert.deepEqual(server.calls.at(-1), { method: "DELETE", url: "/api/plugins/old-quiz", body: undefined });
+		await exitPlayed();
 		assert.ok(q("plugin-old-quiz") === null);
 		assert.equal(q("plugin-sheet")!.querySelector("h2")!.textContent, "Memes");
 	});
@@ -243,6 +249,7 @@ describe("Settings, Plugins", () => {
 		assert.deepEqual(server.calls.find((c) => c.method === "POST"), { method: "POST", url: "/api/plugins", body: { from: "folder", folder: "/Users/me/plugin" } });
 		assert.equal(q("plugins-add-error")!.textContent, "The folder has no manifest.json.");
 		await click("plugin-memes");
+		await exitPlayed();
 		assert.ok(q("plugins-add-error") === null, "picking a plugin clears it");
 	});
 

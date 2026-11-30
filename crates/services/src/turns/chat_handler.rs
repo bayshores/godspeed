@@ -1,8 +1,10 @@
-//! One chat turn over the server-owned record (chat-handler.ts). POST /api/chat carries one input
-//! event (text, answer, side, next, continue, opener-answer), never a client transcript; the wake
-//! pipeline's steers come through here too. The event becomes record appends (written ahead, before
-//! the turn runs), the agent is built from the record, and the turn runs as a background object
-//! that views attach to through GET /api/chats/{id}/stream. The POST only acknowledges.
+//! One chat turn over the server-owned record (chat-handler.ts), a lesson's or a talk chat's. POST
+//! /api/chat carries one input event (text, answer, side, next, continue, opener-answer), never a
+//! client transcript; the wake pipeline's steers come through here too. The event becomes record
+//! appends (written ahead, before the turn runs), the turn's instructions and tools are built from
+//! the record (a talk chat's are `talk_setup`), and the turn runs on the chat's agent session as a
+//! background object that views attach to through GET /api/chats/{id}/stream. The POST only
+//! acknowledges.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -11,37 +13,49 @@ use std::sync::{Arc, Weak};
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::{ids, time};
-use gs_core::contracts::chat::extracts_facts;
+use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID, extracts_facts};
 use gs_core::messages::app_notes::app_note_for;
-use gs_core::messages::attachments::ChatAttachment;
+use gs_core::messages::attachments::{ChatAttachment, PdfReader};
 use gs_core::messages::input_events::{About, ChatInput, ChatInputError, TurnInput, input_appends};
 use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, retry_context};
 use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
+use gs_core::session::lesson_steps::{lesson_call, talk_call};
 use gs_core::session::prices::CallUsage;
-use gs_engine::turn::agent::Agent;
+use gs_core::session::turn_cause::{TurnCause, turn_cause};
+use gs_core::spaces::agent_folder::FolderAgent;
+use gs_engine::turn::messages::{agent_model, agent_model_id};
+use gs_engine::turn::tool_host::{BeforeToolCall, BeforeToolCallFn};
 use gs_engine::turn::call_ids::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
-use gs_engine::turn::models::agent_engine;
+use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec, TextCheck};
 use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 
 use super::attachments::{AttachmentError, store_attachments};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
-use super::dismissal_park::apply_parked_dismissal;
+use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
+use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
-use super::lesson_agent::{TurnAgent, build_lesson_agent};
+use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_session};
+use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
+use super::reply_nudges::{add_notes, call_refusal, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
-use super::turn_runs::{register_turn, remember_turn_failure, unregister_turn};
+use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
 use super::turn_service::{persist_turn, trigger_extraction};
+use super::turn_work;
 use crate::App;
 use crate::app::agent_actions::record_answer;
+use crate::app::agent_folder::{chat_model, start_model, working_folder};
+use crate::app::agents;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
+use crate::spaces::citations::{check_cites, mark_notes};
 use crate::spaces::space_actions::SendFirstMessage;
+use crate::talk::{talk_opening, talk_setup};
 use crate::jobs::{note_steers_durable, reconcile_user_steers, register_live_agent, settle_steers, unregister_live_agent};
 
 /// The live update window of a turn's stream.
@@ -99,12 +113,14 @@ impl ChatReply {
 }
 
 /// What a message to the old Talk chat answers.
-const TALK_REPLACED: &str = "Talk was replaced by your agent's screen";
+const TALK_REPLACED: &str = "Talk was replaced by the Ask page's chats";
+/// What a talk chat answers an input that is not a message or Try again.
+const TALK_TAKES_TEXT: &str = "A talk chat takes a message or Try again";
 
-pub type ReplyFuture = Pin<Box<dyn Future<Output = ChatReply> + Send>>;
+type ReplyFuture = Pin<Box<dyn Future<Output = ChatReply> + Send>>;
 
 /// A new lesson's first message, sent as the learner's text; Err holds the refusal's body text.
-pub fn send_first_message(app: &Arc<App>) -> SendFirstMessage {
+pub(crate) fn send_first_message(app: &Arc<App>) -> SendFirstMessage {
 	let app = app.clone();
 	Arc::new(move |chat_id, text| {
 		let sent = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text, attachments: None, about: None }));
@@ -132,10 +148,14 @@ fn input_files(input: &TurnInput) -> Option<&[ChatAttachment]> {
 }
 
 async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return ChatReply::error(404, "Unknown chat") };
-	// An older build's Talk chat is kept as it was; the learner talks to the agent in its screen.
-	if record["kind"].as_str() == Some("talk") {
+	// An older build's Talk chat is kept as it was.
+	if chat_id == TALK_CHAT_ID {
 		return ChatReply::error(404, TALK_REPLACED);
+	}
+	let Some(record) = app.stores.chats.get_chat(chat_id) else { return ChatReply::error(404, "Unknown chat") };
+	let talks = matches!(input, TurnInput::Steers(_) | TurnInput::Chat(ChatInput::Text { about: None, .. } | ChatInput::Continue));
+	if ChatKind::of(&record) == ChatKind::Talk && !talks {
+		return ChatReply::error(400, TALK_TAKES_TEXT);
 	}
 
 	// The learner's files first: nothing may run between the record read below and the
@@ -143,7 +163,9 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	let mut attachments = Vec::new();
 	if let Some(files) = input_files(&input) {
 		let mut save = |name: &str, bytes: &[u8]| app.stores.chats.save_attachment(chat_id, name, bytes).map(|p| p.to_string_lossy().into_owned());
-		match store_attachments(files, &mut save) {
+		// The Ask page's chat has no pdf tool of godspeed's.
+		let reader = if ChatKind::of(&record) == ChatKind::Talk { PdfReader::OwnTools } else { PdfReader::PdfTool };
+		match store_attachments(files, reader, &mut save) {
 			Ok(parts) => attachments = parts,
 			Err(AttachmentError::Input(err)) => return ChatReply::error(400, &err.0),
 			Err(AttachmentError::Save(err)) => return ChatReply::thrown(err),
@@ -156,7 +178,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 
 	// The compaction gate: a record still over the threshold is shortened now, at once (no
 	// model). It runs before the appends and begin_turn, and the record is read again after it.
-	ensure_compacted(app, &compaction_deps(app, &effective), chat_id);
+	ensure_compacted(app, &compaction_deps(&effective), chat_id);
 
 	let accepted = match write_ahead(app, chat_id, &input, &attachments) {
 		Ok(accepted) => accepted,
@@ -173,25 +195,6 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 			eprintln!("[chat {chat_id}] turn failed to start: {err}");
 			ChatReply::error(500, "Failed to start the turn")
 		}
-	}
-}
-
-/// A turn that began but never started, however `start_turn` ends (a panic included): nothing
-/// settles it, so this releases the chat. Left marked, it would refuse every later turn, delete
-/// and move, and a view attaching to it would wait for good.
-struct Unstarted<'a> {
-	app: &'a Arc<App>,
-	chat_id: &'a str,
-}
-
-impl Drop for Unstarted<'_> {
-	fn drop(&mut self) {
-		let (app, chat_id) = (self.app, self.chat_id);
-		if let Err(park) = apply_parked_dismissal(app, chat_id) {
-			eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
-		}
-		end_turn(app, chat_id);
-		unregister_live_agent(app, chat_id);
 	}
 }
 
@@ -271,6 +274,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(ChatReply::error(409, "A turn is already running for this session"));
 	}
+	turn_work::begin(app, chat_id, if ChatKind::of(&record) == ChatKind::Talk { TurnCause::Talk } else { turn_cause(input, &messages) });
 	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
 		// The begun turn is announced and settled, as Node's begin and end did.
@@ -286,28 +290,90 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	Ok(Accepted { record, appends, merged })
 }
 
-/// Builds the turn's agent and starts the turn as a background object.
+/// A Study call whose words read as a curve is refused once a topic.
+fn study_call_check(app: &Arc<App>, chat_id: &str) -> BeforeToolCallFn {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
+	Box::new(move |ctx: &BeforeToolCall| -> Option<String> {
+		let app = app.upgrade()?;
+		call_refusal(&app, &chat_id, ctx.message, ctx.call["name"].str_or_empty(), ctx.args)
+	})
+}
+
+/// Each finished text has its source marks checked. A lesson notes what the text lost for its
+/// next reply; an Ask page chat (`noted` false) is sent no notes, so it keeps none.
+fn cites_check(app: &Arc<App>, chat_id: &str, noted: bool) -> TextCheck {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
+	Box::new(move |text: &str| {
+		let Some(app) = app.upgrade() else { return text.to_owned() };
+		let checked = check_cites(&app, text);
+		if noted {
+			add_notes(&app, &chat_id, [mark_notes(&checked)]);
+		}
+		checked.text
+	})
+}
+
+/// Builds the turn on the chat's agent session and starts it as a background object.
 fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, accepted: Accepted) -> Result<(), String> {
 	let Accepted { record, appends, merged } = accepted;
-	// A continue (Try again) runs again from before a failed or stopped reply.
-	let context: Vec<Json> = if matches!(input, TurnInput::Chat(ChatInput::Continue)) { retry_context(&merged).to_vec() } else { merged.clone() };
-	let persist_base = context.len();
+	let kind = ChatKind::of(&record);
+	let talk = kind == ChatKind::Talk;
+	let study = kind == ChatKind::Study;
+	// Try again runs again from before a failed or stopped reply, on a new session.
+	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
+	let context: Vec<Json> = if fresh { retry_context(&merged).to_vec() } else { merged.clone() };
 	let side_turn = is_side_turn(&context);
-	let engine = agent_engine(&app.bridge);
-	let model_id = model_id_of(&engine.model);
-	let teaching = has_probe_done(&merged);
-	let agent = build_lesson_agent(app, &record, effective, TurnAgent { chat_id: chat_id.to_owned(), messages: context, teaching, side_turn, engine: engine.clone() });
+	let model = agent_model();
+	let model_id = agent_model_id();
+	let runtime = agents::runtime(app);
+	let agent = runtime.agent();
+	let setup = if talk {
+		talk_setup(app, agent, chat_id)
+	} else {
+		let teaching = has_probe_done(&merged);
+		lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, call_check: study.then(|| study_call_check(app, chat_id)) })
+	};
+	let figures = draws_figures(&setup);
+	let plan = SessionPlan {
+		chat_id: chat_id.to_owned(),
+		runtime,
+		cwd: working_folder(app)?,
+		attachments: app.stores.chats.attachments_dir(chat_id)?,
+		model: chat_model(&record, agent, start_model(app, agent)),
+		tools: setup.host.specs(),
+		prompt: setup.prompt,
+		stored: record["agentSession"].clone(),
+		messages: context.clone(),
+		fresh,
+		notes: if talk { None } else { take_notes(app, chat_id) },
+		opening: talk.then(|| talk_opening(app)),
+		rules: (!talk).then(|| every_turn_rules_for(app, &record, effective, figures)),
+		due_today: if talk { None } else { due_today_line_for(app, &record) },
+	};
+	let facts = plan.facts();
+	let parts = setup.parts;
+	let turn = SessionTurn::new(SessionTurnSpec { open: opener(app, plan), host: setup.host, check_text: cites_check(app, chat_id, !talk), before: context, model, folds_steers: agent == FolderAgent::Codex });
 
-	// One collector per turn, fed by the agent's finished assistant messages.
+	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str(), if talk { talk_call } else { lesson_call }));
+	turn.on_desk(turn_work::desk_listener(app, chat_id));
+
+	// One collector per turn, fed by the finished assistant messages; a reply's words are
+	// checked for the notes before the next one.
 	let steps: Arc<Mutex<Vec<Json>>> = Arc::default();
 	let sink = steps.clone();
-	agent.subscribe(Arc::new(move |event: &AgentEvent| {
-		if let AgentEvent::MessageEnd(message) = event
-			&& Role::Assistant.is(message)
-			&& message.get("usage").is_some()
-			&& message["stopReason"].as_str() != Some("aborted")
-		{
+	let (notes_app, notes_chat) = (Arc::downgrade(app), chat_id.to_owned());
+	turn.subscribe(Arc::new(move |event: &AgentEvent| {
+		let AgentEvent::MessageEnd(message) = event else { return };
+		if !Role::Assistant.is(message) {
+			return;
+		}
+		if message.get("usage").is_some() && message["stopReason"].as_str() != Some("aborted") {
 			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
+		}
+		let text: String = message["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty()).collect();
+		// The prose checks are a Study lesson's.
+		if let Some(app) = notes_app.upgrade().filter(|_| study && !text.trim().is_empty()) {
+			add_notes(&app, &notes_chat, reply_notes(&app, &notes_chat, message, &text));
 		}
 	}));
 
@@ -316,10 +382,10 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	if !side_turn {
 		let wake_ids = matches!(input, TurnInput::Steers(_)).then(|| appends.iter().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect());
 		let allow_deferred = !matches!(input, TurnInput::Steers(_) | TurnInput::Chat(ChatInput::Continue));
-		register_live_agent(app, chat_id, &agent, allow_deferred, wake_ids.as_ref())?;
+		register_live_agent(app, chat_id, &turn, allow_deferred, wake_ids.as_ref())?;
 	}
 
-	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), agent: Arc::downgrade(&agent) };
+	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), turn: Arc::downgrade(&turn), session: Arc::new(facts) };
 	let failure = settle.clone();
 	let finish = settle.clone();
 	let kind = record["kind"].as_str().map(str::to_owned);
@@ -328,7 +394,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let chunk_tokens = effective["graph"]["extractionChunkTokens"].as_f64().unwrap_or_default();
 	let turn_usage_id = ids::uuid();
 	let handle = run_pi_turn(TurnSpec {
-		agent: agent.clone(),
+		turn,
 		on_error: Box::new({
 			let chat_id = chat_id.to_owned();
 			move |err| {
@@ -340,9 +406,11 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		on_settle_failure: Box::new(move |err, reported| failure.failed(err, reported)),
 		on_finish: Box::new(move |turn_messages| {
 			let Some(app) = finish.app.upgrade() else { return Ok(()) };
+			// A plot or guess still held for its other half is dropped; the next reply hears so.
+			add_notes(&app, &finish.chat_id, parts.as_ref().and_then(|parts| parts.dropped_note()));
 			let steps = steps.lock().clone();
 			let usage = Usage { id: &turn_usage_id, model: &model_id, steps: &steps };
-			finish.finished(&app, persist_base, &turn_messages, usage, extracts.then_some((scope.as_deref(), chunk_tokens)))
+			finish.finished(&app, &turn_messages, usage, extracts.then_some((scope.as_deref(), chunk_tokens)))
 		}),
 		used_tool_call_ids: collect_tool_call_ids(&merged),
 		update_flush_ms: UPDATE_FLUSH_MS,
@@ -360,32 +428,32 @@ fn settlement_error_text(err: &SettleError) -> String {
 	}
 }
 
-fn model_id_of(model: &Json) -> String {
-	format!("{}:{}", model["provider"].str_or_empty(), model["id"].str_or_empty())
-}
-
 struct Usage<'a> {
 	id: &'a str,
 	model: &'a str,
 	steps: &'a [Json],
 }
 
-/// The turn's settle paths. Weak links: the running turn must not keep the app or its own agent
-/// alive.
+/// The turn's settle paths. Weak links: the running turn must not keep the app or itself alive.
 #[derive(Clone)]
 struct Settle {
 	app: Weak<App>,
 	chat_id: String,
-	agent: Weak<Agent>,
+	turn: Weak<SessionTurn>,
+	session: Arc<SessionPlanFacts>,
 }
 
 impl Settle {
 	/// Persist and finish, in the order that makes "turn-settled" imply durable truth: persist,
 	/// usage, extraction, the parked dismissal, then end_turn and unregister, then the steers, then
 	/// the compaction kick.
-	fn finished(&self, app: &Arc<App>, base: usize, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), SettleError> {
+	fn finished(&self, app: &Arc<App>, turn_messages: &[Json], usage: Usage, extraction: Option<(Option<&str>, f64)>) -> Result<(), SettleError> {
 		let chat_id = self.chat_id.as_str();
-		let stamped = persist_turn(app, chat_id, base, turn_messages)?;
+		let stamped = persist_turn(app, chat_id, 0, turn_messages)?;
+		let turn = self.turn.upgrade();
+		// The session saw the turn's own messages, up to its last.
+		let seen = stamped.last().and_then(|m| m["id"].as_str());
+		settle_session(app, chat_id, &self.session, turn.as_ref().and_then(|t| t.native_id()), seen, turn.as_ref().is_some_and(|t| t.compacted()));
 		let durable = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned());
 		note_steers_durable(app, chat_id, durable.as_deref().unwrap_or(&stamped));
 		// The provenance message is the turn's first new assistant message.
@@ -403,10 +471,10 @@ impl Settle {
 			crate::vault::queue_lesson(app, chat_id);
 		}
 		end_turn(app, chat_id);
+		apply_parked_dismissal(app, chat_id)?;
 		unregister_turn(app, chat_id);
 		unregister_live_agent(app, chat_id);
-		let agent = self.agent.upgrade();
-		settle_steers(app, chat_id, &stamped, false, agent.as_ref());
+		settle_steers(app, chat_id, &stamped, false, turn.as_ref());
 		reconcile_user_steers(app, chat_id, &stamped);
 		kick(app, chat_id);
 		Ok(())
@@ -416,18 +484,18 @@ impl Settle {
 	fn failed(&self, err: &SettleError, reported: Option<&str>) {
 		let Some(app) = self.app.upgrade() else { return };
 		let chat_id = self.chat_id.as_str();
-		if let Err(park) = apply_parked_dismissal(&app, chat_id) {
-			eprintln!("[chat {chat_id}] parked dismissal failed: {park}");
-		}
+		log_parked_dismissal(&app, chat_id);
 		remember_turn_failure(&app, chat_id, reported.map_or_else(|| settlement_error_text(err), str::to_owned).as_str());
+		settle_session(&app, chat_id, &self.session, None, None, false);
 		end_turn(&app, chat_id);
+		log_parked_dismissal(&app, chat_id);
 		unregister_turn(&app, chat_id);
 		unregister_live_agent(&app, chat_id);
 		// The save may have landed before later bookkeeping failed: reconcile against what is on disk.
 		let persisted = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned()).unwrap_or_default();
 		reconcile_user_steers(&app, chat_id, &persisted);
-		let agent = self.agent.upgrade();
-		settle_steers(&app, chat_id, &persisted, true, agent.as_ref());
+		let turn = self.turn.upgrade();
+		settle_steers(&app, chat_id, &persisted, true, turn.as_ref());
 	}
 }
 
@@ -440,16 +508,14 @@ fn kick(app: &Arc<App>, chat_id: &str) {
 		let app = weak.upgrade()?;
 		app.stores.chats.get_chat(&id)?;
 		let effective = app.stores.settings.effective_settings().ok()?;
-		Some(compaction_deps(&app, &effective))
+		Some(compaction_deps(&effective))
 	});
 	kick_compaction(app, build, chat_id);
 }
 
 /// The compaction settings for a lesson, shared by the turn-start gate and the settle kick.
-fn compaction_deps(app: &Arc<App>, effective: &Json) -> CompactionDeps {
-	let engine = agent_engine(&app.bridge);
-	let threshold_tokens = summarize_at_tokens(effective, &engine.model);
-	CompactionDeps { model_id: model_id_of(&engine.model), engine, threshold_tokens }
+fn compaction_deps(effective: &Json) -> CompactionDeps {
+	CompactionDeps { model_id: agent_model_id(), threshold_tokens: summarize_at_tokens(effective, &agent_model()) }
 }
 
 /// Wires the wake pipeline to this composition at start-up: its steers run turns through

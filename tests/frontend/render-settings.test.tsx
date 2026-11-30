@@ -39,21 +39,22 @@ describe("the Settings page (SSR)", () => {
 			</ServerEventsProvider>,
 		);
 
-	it("a page, not a dialog: \"Settings\", then one tab per section, General first and Connection last", () => {
+	it("a page, not a dialog: \"Settings\", then one tab per section, General first and Teacher last", () => {
 		const html = page();
 		assert.ok(html.includes(">Settings</h1>"));
 		assert.ok(!html.includes('role="dialog"'));
 		assert.ok(!html.includes("settings-close"), "nothing to close");
 		const ids = [...html.matchAll(/data-testid="settings-nav-(\w+)"/g)].map((m) => m[1]);
-		assert.deepEqual(ids, ["general", "appearance", "teaching", "plugins", "connection"], "no Keyboard tab");
+		assert.deepEqual(ids, ["general", "appearance", "teaching", "plugins", "teacher"], "no Keyboard tab");
 		assert.ok(tagOf(html, "settings-nav-general").includes('aria-current="true"'));
-		assert.ok(tagOf(html, "settings-nav-connection").includes('aria-current="false"'));
+		assert.ok(tagOf(html, "settings-nav-teacher").includes('aria-current="false"'));
 		// Fetches don't run under SSR: the loading state is the SSR state.
 		assert.ok(html.includes("Loading settings…"));
 	});
 
-	it("opens on the section the address asks for; an unknown one, the old Keyboard included, lands on General", () => {
-		assert.ok(tagOf(page("connection"), "settings-nav-connection").includes('aria-current="true"'));
+	it("opens on the section the address asks for; an unknown one, the old Keyboard and Connection included, lands on General", () => {
+		assert.ok(tagOf(page("teacher"), "settings-nav-teacher").includes('aria-current="true"'));
+		assert.equal(sectionFor("connection"), "general");
 		assert.equal(sectionFor("keyboard"), "general");
 		assert.equal(sectionFor("teaching"), "teaching");
 		assert.equal(sectionFor("nope"), "general");
@@ -159,9 +160,10 @@ describe("GeneralSection (SSR)", () => {
 			</UpdateStateProvider>,
 		);
 
-	it("teacher name and sounds, with no sliders and no graph switch", () => {
+	it("sounds, with no teacher name (it is in Teacher), no sliders and no graph switch", () => {
 		const html = render({ version: 1 });
-		assert.ok(tagOf(html, "teacher-name").includes('placeholder="Teacher"'));
+		assert.ok(html.includes('data-testid="group-sounds"'));
+		assert.ok(!html.includes('data-testid="teacher-name"'));
 		assert.doesNotMatch(html, /slider-|Summarize long lessons|Add to the graph|toggle-build-the-graph/);
 	});
 
@@ -226,7 +228,7 @@ describe("AppearanceSection (SSR)", () => {
 	});
 
 	it("Graphite saved as a color lights the Graphite tile, and Paper its own", () => {
-		const saved = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#161616" }} onSectionChange={() => {}} />);
+		const saved = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#0c0c0c" }} onSectionChange={() => {}} />);
 		assert.ok(tagOf(saved, "theme-graphite").includes('aria-pressed="true"'));
 		assert.doesNotMatch(tagOf(saved, "theme-custom"), /border-2/);
 		const paper = renderToStaticMarkup(<AppearanceSection appearance={{ background: "#c9c7bd" }} onSectionChange={() => {}} />);

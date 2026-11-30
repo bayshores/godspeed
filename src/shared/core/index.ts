@@ -17,6 +17,7 @@ export * from "./code-question.ts";
 export * from "./events.ts";
 // The godspeed folder's agents (the "Start Claude Code" button).
 export type { FolderAgent, OldSetup, StartCommands } from "./agent-folder.ts";
+export { isFolderAgent } from "./agent-folder.ts";
 export * from "./phases.ts";
 export * from "./pending.ts";
 export * from "./tool-switches.ts";
@@ -58,8 +59,10 @@ export type { ChatDeleteMode } from "./graph-deletion.ts";
 export * from "./settings-resolution.ts";
 export * from "./math-typing.ts";
 export * from "./calculator.ts";
+export * from "./brown-noise.ts";
 export * from "./file-series.ts";
 export * from "./file-groups.ts";
+export * from "./file-tree.ts";
 export * from "./new-files.ts";
 export * from "./linked-folder.ts";
 export * from "./deadline-plan.ts";

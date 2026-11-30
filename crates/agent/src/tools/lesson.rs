@@ -14,7 +14,7 @@ use gs_json::Json;
 use super::fn_tool::FnTool;
 use super::heal::heal_tool_record;
 use super::homework::ProblemList;
-use super::jobs::{JobToolContext, demo_tool, pdf_tool, research_tool, visual_tool};
+use super::jobs::{JobToolContext, demo_tool, pdf_tool, research_tool};
 use super::lesson_parts::LessonParts;
 use super::plan::{PlanContext, plan_init_tool};
 use super::plot::plot_tool;
@@ -130,7 +130,7 @@ fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, questi
 		tools.push(plan_init_tool(&ctx.plan));
 	}
 	tools.push(work_plan_tool());
-	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), visual_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
+	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
 	filter_enabled(tools, without_mechanics(enabled).as_ref())
 }
@@ -147,11 +147,11 @@ pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<L
 	let gate = TurnGate::new(problem_is_active(&record.chat_store, &record.chat_id));
 	let order = PlanOrder::new(&record);
 	let recall = free_recall(enabled);
-	let question = if recall { study_explain_tool(&ctx.teacher.plan, &order) } else { study_quiz_tool(&ctx.teacher.plan, &order) };
+	let question = if recall { study_explain_tool(&ctx.teacher.plan, &order) } else { parts.guessing(study_quiz_tool(&ctx.teacher.plan, &order)) };
 	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan);
 	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref()));
 	if !recall {
-		tools.push(plot_tool(record.clone(), parts));
+		tools.push(plot_tool(parts));
 	}
 	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes, !recall));
 	heal_tool_record(tools)

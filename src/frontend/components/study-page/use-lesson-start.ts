@@ -3,7 +3,6 @@ import { useNavigate } from "react-router";
 import { lessonStop, type ChatAttachment, type DeadlineProgress, type GraphContextPick, type LhMessage } from "@/shared/core";
 import { useSpaces } from "@/frontend/components/space-context";
 import { holdStartFiles } from "@/frontend/components/lesson/start-files";
-import { useWake } from "@/frontend/components/teacher/use-wake";
 import { getJson, jsonInit, send, type WriteResult } from "@/frontend/lib/api";
 
 /** What `busyOn` names while the typed-topic start runs. */
@@ -29,9 +28,7 @@ type StartBody =
 /**
  * Every Study start (the start page, its suggestions, a deadline, the
  * Graph, the Overview) goes through here, in the active space. The lesson
- * runs on the outside agent; with no agent connected it waits in the agent
- * queue (the lesson shows "Waiting for Teacher") and, in the desktop
- * app, starts the agent last started there (TerminalsApi.wake). The session's title,
+ * runs on the picked agent in a session of its own. The session's title,
  * as the server returns it, is its first message, with any pictures and
  * PDFs added to the topic. A start that fails sets `error`, the server's
  * reason, for the screen to show, and resolves to it. `busyOn` is the id of the start in flight (a deadline, topic,
@@ -44,7 +41,6 @@ export function useLessonStart() {
 	const { active } = useSpaces();
 	const [busyOn, setBusyOn] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const wake = useWake();
 
 	const post = useCallback(
 		async (startId: string, body: StartBody, files: readonly ChatAttachment[] = [], spaceId = active): Promise<WriteResult> => {
@@ -64,19 +60,28 @@ export function useLessonStart() {
 				return null;
 			}
 			holdStartFiles(id, files);
-			wake?.();
 			navigate(`/chat/${id}?prompt=${encodeURIComponent(title)}`);
 			return null;
 		},
-		[busyOn, active, navigate, wake],
+		[busyOn, active, navigate],
+	);
+
+	/** Open a lesson that is already there: its key is busy until the page shows, as a start's is. */
+	const reopen = useCallback(
+		(startId: string, chatId: string) => {
+			if (busyOn !== null) return;
+			setBusyOn(startId);
+			navigate(`/chat/${chatId}`);
+		},
+		[busyOn, navigate],
 	);
 
 	/** Study a typed topic, with any facts picked for it and any files added,
 	 *  or the picked facts alone. `id` names the start in `busyOn` when a key
 	 *  other than the topic box's starts it; `spaceId` is the space it goes
-	 *  in when that isn't the active one (Home). */
+	 *  in when that isn't the active one (Home), and null puts it in none. */
 	const start = useCallback(
-		(req: { title: string; picks?: readonly GraphContextPick[]; files?: readonly ChatAttachment[]; id?: string; spaceId?: string }) => {
+		(req: { title: string; picks?: readonly GraphContextPick[]; files?: readonly ChatAttachment[]; id?: string; spaceId?: string | null }) => {
 			const title = req.title.trim();
 			const picks = req.picks ?? [];
 			if (title || picks.length > 0) return post(req.id ?? TYPED_START, { title, ...(picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }, req.files, req.spaceId);
@@ -109,10 +114,10 @@ export function useLessonStart() {
 	 *  deadline's space when it isn't the active one (Home). */
 	const studyDeadline = useCallback(
 		(deadline: Pick<DeadlineProgress, "id" | "continueStudy">, spaceId?: string) => {
-			if (deadline.continueStudy) navigate(`/chat/${deadline.continueStudy.chatId}`);
+			if (deadline.continueStudy) reopen(deadline.id, deadline.continueStudy.chatId);
 			else return post(deadline.id, { deadlineId: deadline.id }, [], spaceId ?? active);
 		},
-		[post, navigate, active],
+		[post, reopen, active],
 	);
 
 	/** Continue a Study session at its stop: Keep going is stored first, so
@@ -136,10 +141,10 @@ export function useLessonStart() {
 	 *  else starts one on its next problem not done. */
 	const workOnHomework = useCallback(
 		(deadline: Pick<DeadlineProgress, "id" | "continueHomework">, spaceId?: string) => {
-			if (deadline.continueHomework) navigate(`/chat/${deadline.continueHomework}`);
+			if (deadline.continueHomework) reopen(homeworkStartId(deadline.id), deadline.continueHomework);
 			else return post(homeworkStartId(deadline.id), { deadlineId: deadline.id, homework: true }, [], spaceId ?? active);
 		},
-		[post, navigate, active],
+		[post, reopen, active],
 	);
 
 	return {

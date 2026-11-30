@@ -6,7 +6,7 @@
 pub mod mock_end;
 pub mod mock_runner;
 pub mod mock_runs;
-#[allow(clippy::module_inception)]
+#[expect(clippy::module_inception, reason = "the file that holds the folder's main job carries the folder's name")]
 pub mod mocks;
 
 /// The live state inside `App`.

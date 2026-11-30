@@ -1,8 +1,6 @@
 import { Fragment, memo, useContext } from "react";
 import { FiledCard } from "@/frontend/components/filed-card";
 import { ChatActionsContext } from "@/frontend/components/chat-actions-context";
-import { paleSpaceColor } from "@/frontend/components/space-color";
-import { useSpaceColor } from "@/frontend/components/space-context";
 import { Message, MessageContent } from "@/frontend/components/ai-elements/message";
 import { excerptParts } from "@/frontend/components/citations/page-excerpt-model";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/frontend/components/ai-elements/reasoning";
@@ -29,10 +27,10 @@ import {
 	type LhViewPart,
 	type QuestionAnswerData,
 } from "@/shared/core";
-import { STEP_TOOLS } from "./agent-at-work-model";
-import type { Arrive } from "./arrivals";
+import type { Arrive } from "@/frontend/components/presence";
 import { isSubagentSteer } from "./chat-helpers";
 import { MessageAttachments } from "./message-attachments";
+import { LearnerPlate } from "./learner-plate";
 import { drawnSeparators } from "./message-row-model";
 import { FromEarlierCard } from "./from-earlier-card";
 import { KeptCard } from "./kept-card";
@@ -40,8 +38,6 @@ import { ReplyPassage } from "./reply-passage";
 
 interface MessageRowProps {
 	message: LhViewMessage;
-	/** The lesson's space: the learner's bubbles wear its color. */
-	spaceId: string | undefined;
 	/** The message's position — arrival slots and the step-boundary rule. */
 	index: number;
 	/** The learner's first message only repeats the lesson's title: its words show no bubble. */
@@ -50,10 +46,13 @@ interface MessageRowProps {
 	teachSeam: boolean;
 	/** This is the last message and its turn is streaming right now. */
 	streamingLast: boolean;
-	/** The desk stands in for this message's step cards. */
-	hideSteps: boolean;
+	/** While the desk shows, the calls its steps stand for, whose cards it hides; null with no desk. */
+	hiddenCalls: ReadonlySet<string> | null;
 	/** Each Study topic's stored page mark, by the text it sits in (topicPageMarks). */
 	pageMarks: ReadonlyMap<string, string>;
+	/** What came during the session rises in once. Its slots are named by position (message, part), not id: a message
+	 *  sent before the server named it keeps its slot when its id changes, so it does not rise again. The teacher's
+	 *  words are drawn as they are written and need no arrival. */
 	arrive: Arrive;
 	/** The parts this row draws, for a reply that runs over two sheets (stepSheets): `from` up to, not including, `to`. All of them when left out. */
 	from?: number;
@@ -71,7 +70,7 @@ const UNDRAWN: ReadonlySet<string> = new Set(["data-graph-context", "data-space-
  * which is drawn there only.
  */
 export function messageShows(m: LhViewMessage, echo: boolean, inTurn: string | null): boolean {
-	if (m.role !== "user") return m.parts.some((p) => partShows(p, false) && (inTurn === null || p.toolCallId !== inTurn));
+	if (m.role !== "user") return m.parts.some((p) => partShows(p, null, inTurn));
 	if (m.parts.every((p) => UNDRAWN.has(p.type))) return false;
 	return !(echo && m.parts.every((p) => p.type === "text"));
 }
@@ -81,7 +80,8 @@ export function messageShows(m: LhViewMessage, echo: boolean, inTurn: string | n
  * streams only the message being written redraws — every other row keeps
  * its previous message object (reuseUnchangedMessages) and skips.
  */
-export const MessageRow = memo(function MessageRow({ message: m, spaceId, index: mi, echo, teachSeam, streamingLast, hideSteps, pageMarks, arrive, from = 0, to = m.parts.length }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({ message: m, index: mi, echo, teachSeam, streamingLast, hiddenCalls, pageMarks, arrive, from = 0, to = m.parts.length }: MessageRowProps) {
+	const inTurn = useContext(ChatActionsContext)?.inTurn ?? null;
 	if (m.role === "user" && isSubagentSteer(m)) {
 		// Sub-agent delivery: no bubble — the artifact card sits in the column.
 		return (
@@ -113,7 +113,7 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 		);
 	}
 	if (m.role === "user") {
-		return <UserMessage message={m} spaceId={spaceId} echo={echo} className={arrive(`${mi}`)} />;
+		return <UserMessage message={m} echo={echo} className={arrive(`${mi}`)} />;
 	}
 	// The teach seam's step: -1 = before the whole group; a later index =
 	// at that step boundary, in place of its room.
@@ -121,7 +121,8 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 	// A native message lives in exactly one view group, so the row can pick
 	// its anchors alone.
 	const anchors = new Set(firstSourceTextParts([m]).values());
-	const separators = drawnSeparators(m.parts, (part) => partShows(part, hideSteps));
+	// A task "Your turn" still shows is not drawn here, so it leaves no room either.
+	const separators = drawnSeparators(m.parts, (part) => partShows(part, hiddenCalls, inTurn));
 	const pages = excerptParts(m.parts, pageMarks);
 	return (
 		<Fragment>
@@ -138,7 +139,8 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 						anchor={part.type === "text" && part.id && anchors.has(part.id) ? part.id : undefined}
 						page={pages.get(pi)}
 						streaming={streamingLast && pi === m.parts.length - 1}
-						hideSteps={hideSteps}
+						hiddenCalls={hiddenCalls}
+						inTurn={inTurn}
 						arrive={arrive}
 					/>
 				))}
@@ -148,25 +150,15 @@ export const MessageRow = memo(function MessageRow({ message: m, spaceId, index:
 	);
 });
 
-/** The learner's message: a bubble on the right in the lesson's space color.
- *  Plain text, since learner text never goes through the model's LaTeX
- *  pipeline; the learner's files sit under it. An `echo` of the title shows
- *  only its files. */
-function UserMessage({ message, spaceId, echo, className }: { message: LhViewMessage; spaceId: string | undefined; echo: boolean; className?: string }) {
-	const color = useSpaceColor(spaceId);
+/** The learner's message on its plate, with the learner's files under it. An `echo` of the title
+ *  shows only its files. */
+function UserMessage({ message, echo, className }: { message: LhViewMessage; echo: boolean; className?: string }) {
 	const text = echo ? "" : message.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
 	if (echo && !message.parts.some(isAttachmentPart)) return null;
 	return (
-		<div className={cn("my-2 flex w-full justify-end", className)}>
-			<div
-				data-testid="user-message"
-				className="flex w-[520px] max-w-full flex-col gap-2 rounded-sm bg-tone px-3.5 py-2.5"
-				style={color ? { background: paleSpaceColor(color) } : undefined}
-			>
-				{text && <div className="whitespace-pre-wrap font-prose text-ink" style={{ fontSize: "calc(var(--lh-prose-size) - 2px)" }}>{text}</div>}
-				<MessageAttachments parts={message.parts} />
-			</div>
-		</div>
+		<LearnerPlate text={text} className={className}>
+			<MessageAttachments parts={message.parts} />
+		</LearnerPlate>
 	);
 }
 
@@ -183,12 +175,16 @@ function MarkerPart({ part }: { part: LhViewPart }) {
 	}
 }
 
-/** Whether AssistantPart draws anything for this part (kept in step with it). */
-function partShows(part: LhViewPart, hideSteps: boolean): boolean {
+/** The desk shows this tool call as one of its steps. */
+const onDesk = (part: LhViewPart, hiddenCalls: ReadonlySet<string> | null): boolean => !!hiddenCalls && !!part.toolCallId && hiddenCalls.has(part.toolCallId);
+
+/** Whether AssistantPart draws anything for this part (kept in step with it); the task "Your turn" shows (`inTurn`) is drawn there only. */
+function partShows(part: LhViewPart, hiddenCalls: ReadonlySet<string> | null, inTurn: string | null): boolean {
+	if (inTurn !== null && part.toolCallId === inTurn) return false;
 	if (part.type === "text" || part.type === "reasoning") return true;
 	if (!part.type.startsWith("tool-")) return false;
 	const tool = part.type.slice("tool-".length);
-	if (hideSteps && STEP_TOOLS.has(tool)) return false;
+	if (onDesk(part, hiddenCalls)) return false;
 	if (part.state === "output-error" && part.errorText !== "Operation aborted") return true;
 	if (isQuestionTool(tool)) return part.state === "output-available";
 	return part.state === "input-streaming" || tool in artifactRenderers;
@@ -202,7 +198,8 @@ function AssistantPart({
 	anchor,
 	page,
 	streaming,
-	hideSteps,
+	hiddenCalls,
+	inTurn,
 	arrive,
 }: {
 	part: LhViewPart;
@@ -214,18 +211,19 @@ function AssistantPart({
 	/** The topic's stored page mark this text draws the page of. */
 	page?: string;
 	streaming: boolean;
-	hideSteps: boolean;
+	hiddenCalls: ReadonlySet<string> | null;
+	/** The call of the task "Your turn" shows. */
+	inTurn: string | null;
 	arrive: Arrive;
 }) {
-	const inTurn = useContext(ChatActionsContext)?.inTurn ?? null;
-	if (hideSteps && STEP_TOOLS.has(part.type.slice("tool-".length))) return null;
+	if (onDesk(part, hiddenCalls)) return null;
 	// A tool call that errored back to the agent is the agent's own work: it
 	// reads the error and tries again, so the lesson shows nothing for it.
 	if (part.state === "output-error" && part.type.startsWith("tool-")) return null;
 	switch (part.type) {
 		case "text": {
 			const sourceId = textPartMessageId(part.id);
-			return <ReplyPassage id={anchor && sourceId ? messageAnchorId(sourceId) : undefined} sourceId={sourceId ?? undefined} text={part.text ?? ""} page={page} streaming={streaming} landed={!!arrive(slot)} />;
+			return <ReplyPassage id={anchor && sourceId ? messageAnchorId(sourceId) : undefined} sourceId={sourceId ?? undefined} text={part.text ?? ""} page={page} streaming={streaming} />;
 		}
 		case "reasoning":
 			return (
@@ -241,7 +239,7 @@ function AssistantPart({
 						<PhaseDivider phase="teach" />
 					</div>
 				);
-			return separator && !hideSteps ? <div aria-hidden className="h-3" /> : null;
+			return separator && !hiddenCalls ? <div aria-hidden className="h-3" /> : null;
 		case "tool-quiz":
 		case "tool-probe":
 		case "tool-ask_user_question":

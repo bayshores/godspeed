@@ -5,6 +5,7 @@ import { Pane } from "@/frontend/components/ui/pane";
 import { cn } from "@/frontend/lib/utils";
 import type { Material, TopicTally } from "./deadline-model";
 import { RampRow } from "./ramp-row";
+import { RequestLine } from "./request-line";
 
 /**
  * THE PATH TO A DEADLINE: the topics that need work, weakest first, one
@@ -48,7 +49,7 @@ export function PathSheet({
 				<h2 className="lh-card-title">Path</h2>
 			</div>
 			{ahead && (
-				<p data-testid="deadline-path-note" className="text-base text-ink-2">
+				<p data-testid="deadline-path-note" className="text-ui text-ink-2">
 					{needsGuide
 						? `Nothing is planned yet. A plan needs study files, and the posting only tells ${teacherName} about the interview.`
 						: pathNote(d, plan.length > 0, allStrong, material)}
@@ -59,19 +60,15 @@ export function PathSheet({
 					<span className="min-w-0 truncate">Ask {teacherName} for a study guide</span>
 				</button>
 			)}
-			{needsGuide && guideLine && (
-				<p role="alert" data-testid="deadline-request-line" className="text-[15px] text-ink">
-					{guideLine}
-				</p>
-			)}
+			{needsGuide && guideLine && <RequestLine line={guideLine} />}
 			{ahead && plan.length > 0 && (
 				<>
 					<ol className="flex flex-col">
 						{plan.map((day, i) => (
 							<li key={day.day} data-testid="deadline-day" className="flex flex-col gap-1 py-1">
-								<span className={cn("text-[15px] text-ink", i > 0 && "font-count")}>{i === 0 ? "Today" : deadlineDateLabel(day.day)}</span>
+								<span className={cn("text-ink", i === 0 ? "text-ui" : "font-count")}>{i === 0 ? "Today" : deadlineDateLabel(day.day)}</span>
 								{day.topics.length === 0 && (
-									<p data-testid="deadline-day-empty" className="text-base text-ink-2">
+									<p data-testid="deadline-day-empty" className="text-ui text-ink-2">
 										{nothingMorePlannedLine()}
 									</p>
 								)}
@@ -84,7 +81,7 @@ export function PathSheet({
 								</ul>
 							</li>
 						))}
-						<li data-testid="deadline-day-due" className="mt-3 flex items-baseline gap-2.5 text-[15px] font-medium text-ink">
+						<li data-testid="deadline-day-due" className="mt-3 flex items-baseline gap-2.5 text-ui font-medium text-ink">
 							<span className="shrink-0 font-count">{deadlineDateLabel(d.date)}</span>
 							<span className="min-w-0 truncate">{d.time ? `${d.name}, ${clockLabel(d.time)}` : d.name}</span>
 						</li>

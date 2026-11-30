@@ -19,6 +19,7 @@ gs-search = { path = "crates/search" }
 gs-media = { path = "crates/media" }
 gs-web = { path = "crates/web" }
 gs-transcribe = { path = "crates/transcribe" }
+gs-runtime = { path = "crates/runtime" }
 gs-engine = { path = "crates/engine" }
 gs-agent = { path = "crates/agent" }
 gs-services = { path = "crates/services" }
@@ -42,6 +43,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 indexmap = "2.14"
 jiff = "0.2.42"
 markdown = "=1.0.0"
+notify = "8"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
@@ -51,7 +53,6 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "ndarray", "tracing"] }
 os_info = { version = "3.15.0", default-features = false }
 parking_lot = "0.12.5"
-portable-pty = "=0.9.0"
 pdfium-render = { version = "0.9.5", default-features = false, features = ["image_latest", "thread_safe", "pdfium_latest"] }
 regress = { version = "0.12", features = ["utf16"] }
 rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
@@ -71,11 +72,12 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 tower = { version = "0.5.3", default-features = false }
+trash = "5.2"
 url = "2.5.8"
-vt100 = "=0.18.1"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "io-util", "io-std", "net", "process", "fs"] }
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 webview2-com = "=0.39.1"
+win32job = "2.1.0"
 windows = "=0.62.2"
 
 [workspace.lints.rust]
@@ -85,6 +87,12 @@ unsafe_code = "deny"
 dbg_macro = "deny"
 # stdout is the line protocol to the desktop shell (gs-shell-rpc).
 print_stdout = "deny"
+# An exception to a lint says why, and fails once nothing needs it any more.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# `.ok();` reads like a check but throws the error away.
+unused_result_ok = "deny"
+too_many_lines = "deny"
 
 # A panic in one request must answer an empty 500 and keep the server up (the HTTP layer catches it).
 [profile.dev]

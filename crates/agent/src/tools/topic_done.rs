@@ -13,7 +13,7 @@ use gs_core::messages::quote_find::QuoteMiss;
 use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::question_core::{quiz_input_object, quiz_input_problems};
 use gs_core::session::schema::{described, object, string};
-use gs_core::study::topic_end::{finished_topic, topic_done_stored, topic_stop};
+use gs_core::study::topic_end::{finished_topics, topic_done_stored, topic_stop};
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
 use gs_engine::turn::validate::argument_problems;
@@ -181,17 +181,20 @@ impl TopicDone {
 	fn run(&self, args: &Json) -> Result<Json, String> {
 		let messages = record_messages(&self.record.chat_store, &self.record.chat_id);
 		let node_id = args["nodeId"].str_or_empty();
-		// The topic this turn's conclude finished, else the one the record's newest graded event did;
-		// one whose topic_done is already stored counts as none.
-		let finished = match self.gate.topic_ended() {
-			Some(turn) => (!turn.stored).then_some((turn.node_id, false)),
-			None => finished_topic(&messages),
+		// Every finished topic whose topic_done is not stored, the newest last: the record's, then
+		// the one this turn's conclude finished (the record holds this turn only once it ends).
+		let mut waiting: Vec<(String, bool)> = finished_topics(&messages).into_iter().filter(|(done, _)| !topic_done_stored(&messages, done)).collect();
+		if let Some(turn) = self.gate.topic_ended() {
+			waiting.retain(|(done, _)| *done != turn.node_id);
+			if !turn.stored {
+				waiting.push((turn.node_id, false));
+			}
 		}
-		.filter(|(done, _)| !topic_done_stored(&messages, done));
 		let mut problems = Vec::new();
-		match &finished {
+		let finished = waiting.iter().find(|(done, _)| done == node_id).cloned();
+		match waiting.last() {
 			None => problems.push(NOTHING_FINISHED.to_owned()),
-			Some((done, _)) if done != node_id => problems.push(format!("nodeId: \"{node_id}\" is not the topic you just finished (\"{done}\").")),
+			Some((done, _)) if finished.is_none() => problems.push(format!("nodeId: \"{node_id}\" is not the topic you just finished (\"{done}\").")),
 			Some(_) => {}
 		}
 		let lead = args["opener"]["lead"].as_str().map(|lead| {
@@ -247,7 +250,7 @@ impl Tool for TopicDone {
 }
 
 /// The tool for one Study turn, under the gate the study problem and conclude share.
-pub fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_marks: CheckMarks, plan_nodes: PlanNodes, multiple_choice: bool) -> FnTool {
+pub(crate) fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_marks: CheckMarks, plan_nodes: PlanNodes, multiple_choice: bool) -> FnTool {
 	let (parameters, check_schema) = (parameters(multiple_choice, false), parameters(multiple_choice, true));
 	FnTool::from_tool(Arc::new(TopicDone { description: description(multiple_choice), parameters, check_schema, multiple_choice, record, gate: gate.clone(), check_marks, plan_nodes }))
 }
@@ -255,12 +258,9 @@ pub fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_marks: C
 #[cfg(test)]
 mod tests {
 	use gs_engine::turn::abort::Abort;
-	use gs_engine::turn::agent::{Agent, AgentOptions};
-	use gs_engine::turn::faux::{Engine, Scripted, faux_model};
-	use gs_engine::turn::messages::faux_assistant_message;
+	use gs_engine::turn::tool_host::{Reply, ToolHost};
 	use gs_base::re::Re;
 	use gs_core::messages::citations::DroppedQuote;
-	use gs_core::messages::role::Role;
 
 	use super::*;
 	use crate::tools::test_record::record;
@@ -428,6 +428,26 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn an_earlier_finished_topic_left_without_its_topic_done_still_takes_one() {
+		let n4_quiz = quiz("check", "n4");
+		let record = [quiz_ended(), vec![
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": n4_quiz }], "timestamp": 3_000 }),
+			json!({ "role": "toolResult", "toolCallId": "q2", "toolName": "quiz", "details": { "kind": "quiz", "correct": true }, "isError": false, "timestamp": 4_000 }),
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t0", "name": "topic_done", "arguments": { "nodeId": "n4" } }], "timestamp": 5_000 }),
+			json!({ "role": "toolResult", "toolCallId": "t0", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": 5_000 }),
+		]].concat();
+		let (tool, _) = tool_on(record.clone(), true);
+		let later = with(with(sent(), &["nodeId"], json!("n5")), &["opener", "quiz", "nodeId"], json!("n4"));
+		assert_eq!(call(&tool, later).await.unwrap_err(), "nodeId: \"n5\" is not the topic you just finished (\"n3\").", "n5 never finished");
+		let done = call(&tool, sent()).await.unwrap();
+		assert_eq!(done["details"]["stop"]["nodeId"], json!("n3"), "n3 finished by a quiz before n4 did, and its stop comes now");
+
+		let (tool, gate) = tool_on(record, true);
+		gate.set_topic_ended("n5", false);
+		assert!(call(&tool, sent()).await.is_ok(), "this turn's conclude on n5 leaves n3 waiting too");
+	}
+
+	#[tokio::test]
 	async fn a_stored_topic_ends_the_turn_and_a_quiz_ended_one_carries_its_stop() {
 		let (tool, gate) = tool_on(Vec::new(), true);
 		concluded_now(&gate);
@@ -469,21 +489,14 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn the_stored_call_is_what_was_sent() {
+	async fn options_sent_as_text_are_taken_and_end_the_turn() {
 		let (tool, gate) = tool_on(Vec::new(), true);
 		concluded_now(&gate);
 		let sent_args = with(sent(), &["review", "options"], Json::from(stringify(&quiz("check", "n3")["options"])));
-		let scripted = Scripted::new();
-		scripted.reply(faux_assistant_message(vec![json!({ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": sent_args.clone() })], "toolUse"));
-		let mut options = AgentOptions::new(Engine { model: faux_model("m", "p", "faux", "Faux", 1000.0, 100.0), respond: scripted });
-		options.tools = vec![tool.into_arc()];
-		let agent = Agent::new(options);
-		agent.prompt(vec![json!({ "role": "user", "content": "go", "timestamp": 1 })], Abort::new()).await.unwrap();
-		let messages = agent.messages();
-		let assistant = messages.iter().find(|m| Role::Assistant.is(m)).unwrap();
-		assert_eq!(stringify(&assistant["content"][0]["arguments"]), stringify(&sent_args));
-		let result = messages.iter().find(|m| Role::ToolResult.is(m)).unwrap();
-		assert_eq!((result["isError"].as_bool(), result["content"][0]["text"].as_str()), (Some(false), Some(TOPIC_DONE_STORED_TEXT)));
-		assert_eq!(messages.last().unwrap()["role"].as_str(), Some("toolResult"), "its result ends the run");
+		let host = ToolHost::new(vec![tool.into_arc()], None, Default::default());
+		let call = json!({ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": sent_args });
+		let reply = host.call(&call, Reply { before: &[], message: &Json::Null }, &Abort::new()).await;
+		assert_eq!((reply.is_error, reply.result["content"][0]["text"].as_str()), (false, Some(TOPIC_DONE_STORED_TEXT)));
+		assert!(reply.ends_turn, "its result ends the turn");
 	}
 }

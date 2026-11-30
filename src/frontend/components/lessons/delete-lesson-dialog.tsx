@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { forgetLessonDraft } from "@/frontend/components/lesson/use-lesson-drafts";
 import { CheckRow } from "@/frontend/components/ui/check-row";
 import { DeleteFoot, FailureRow } from "@/frontend/components/ui/delete-dialog-parts";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import type { ChatDeleteMode, ChatListItem } from "@/shared/core";
 import { send, serverError } from "@/frontend/lib/api";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
@@ -102,11 +103,11 @@ export function DeleteLessonBody({
 			onClose={onClose}
 			foot={<DeleteFoot cancelTestid="delete-cancel" confirmTestid="delete-confirm" busy={busy} onClose={onClose} onRun={onRun} />}
 		>
-			<p data-testid="delete-lesson-name" title={chat.title} className="truncate text-lg text-ink">
+			<p data-testid="delete-lesson-name" title={chat.title} className="truncate text-item text-ink">
 				{chat.title}
 			</p>
 			<CheckRow testid="delete-traces-checkbox" label="Also remove what it added to the graph" checked={traces} disabled={busy} onToggle={() => onTraces(!traces)} />
-			<p className="text-lg text-ink">This cannot be undone.</p>
+			<p className="text-item text-ink">This cannot be undone.</p>
 			{failure && <FailureRow testid="delete-failure" retryTestid="delete-retry" failure={failure} busy={busy} onRun={onRun} />}
 		</DialogSheet>
 	);

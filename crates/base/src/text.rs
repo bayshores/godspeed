@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 
 use gs_json::lone;
 
+use crate::re::collapse_spaces;
+
 /// UTF-16 units of one char: 2 above U+FFFF, 1 for a stand-in (it is one lone unit).
 fn units(c: char) -> usize {
 	if lone::unit_of(c).is_some() { 1 } else { c.len_utf16() }
@@ -100,9 +102,24 @@ pub fn from_utf8_lossy(bytes: &[u8]) -> String {
 	String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// `raw` on one line, cut to at most `max` UTF-16 units with "…".
+pub fn one_line(raw: &str, max: usize) -> String {
+	let spaced = collapse_spaces(raw);
+	let line = trim(&spaced);
+	if len16(line) <= max { line.to_owned() } else { format!("{}…", trim_end(&slice16(line, 0, Some(max as i64 - 1)))) }
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn one_line_joins_the_lines_and_cuts_a_long_one() {
+		assert_eq!(one_line("  why is   the sky\nblue?", 40), "why is the sky blue?");
+		let cut = one_line(&"word ".repeat(20), 40);
+		assert_eq!(cut.chars().count(), 40);
+		assert!(cut.ends_with("word…"));
+	}
 
 	#[test]
 	fn utf16_order_puts_astral_before_the_top_of_the_bmp() {

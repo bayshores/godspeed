@@ -20,7 +20,7 @@ pub enum Json {
 static NULL: Json = Json::Null;
 
 /// Largest integer an f64 holds exactly (`Number.MAX_SAFE_INTEGER`).
-const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+pub const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
 impl Json {
 	pub fn is_null(&self) -> bool {
@@ -99,7 +99,8 @@ impl Json {
 		}
 	}
 
-	/// Sets `key` on an object that the caller just built or read as one; anything else is a bug.
+	/// Sets `key` on an object that the caller just built or read as one.
+	#[expect(clippy::expect_used, reason = "a record that is not an object was read wrong; stopping here keeps it from being changed and saved, which is safer for the learner's data than going on")]
 	pub fn set(&mut self, key: impl Into<String>, value: impl Into<Json>) {
 		self.as_obj_mut().expect("an object").insert(key, value);
 	}

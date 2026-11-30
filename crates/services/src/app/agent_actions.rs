@@ -1,23 +1,23 @@
-//! The activity log: what changed lately, and who did it. Every MCP tool that changes something
-//! records one action here, as do the app (a linked folder's new files) and the learner (answers,
-//! deadlines saved in the app). The newest `ACTIONS_MAX` are saved to disk and served by
+//! The activity log: what changed lately, and who did it. Every Ask page chat tool that changes
+//! something records one action here, as do the app (a linked folder's new files) and the learner
+//! (answers, deadlines saved in the app). The newest `ACTIONS_MAX` are saved to disk and served by
 //! GET /api/agent-actions; each new one goes out as the "agent-action" event so Follow can open
 //! the page an agent changed.
 
 use std::sync::LazyLock;
 
 use gs_base::events::EventKind;
-use gs_base::re::{Re, collapse_spaces};
+use gs_base::re::Re;
 use gs_base::{clock, ids, text, time};
+use gs_core::records::agent_actions::LABEL_MAX;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
 
 const ACTIONS_MAX: usize = 200;
 /// The same label on the same target within this window updates the newest entry instead of
-/// adding one (a lesson turn calls respond many times).
+/// adding one (a lesson turn calls the same tool many times).
 const COALESCE_MS: i64 = 2 * 60_000;
-const LABEL_MAX: usize = 80;
 /// The `agent` of the app's own entries, which the teacher never flies to.
 const APP_SOURCE: &str = "godspeed";
 /// The `agent` of what the learner did in the app.
@@ -34,13 +34,6 @@ fn save(app: &App, list: &[Json]) {
 	if let Err(err) = app.stores.agent_actions.write_agent_actions(list) {
 		eprintln!("[agent-action] saving failed: {err}");
 	}
-}
-
-/// A label cut to a readable length.
-fn short_label(raw: &str) -> String {
-	let spaced = collapse_spaces(raw);
-	let one = text::trim(&spaced);
-	if text::len16(one) > LABEL_MAX { format!("{}…", text::trim_end(&text::slice16(one, 0, Some(LABEL_MAX as i64 - 1)))) } else { one.to_owned() }
 }
 
 fn same_target(a: &Json, b: &Json) -> bool {
@@ -72,9 +65,9 @@ fn update_newest(app: &App, list: &mut [Json], label: Option<&str>, now: i64) ->
 /// Record one action and announce it. A repeat of the newest action (same label, agent and
 /// target, within `COALESCE_MS`) only refreshes its time and is not announced again, except a
 /// removal or an open: asked twice, the window opens twice. `input` has `label`, `spaceId`,
-/// `target`, `page` and optionally `removed`, `open` and `background`.
+/// `target`, `page` and optionally `removed`, `open`, `background` and `stay`.
 fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -> Json {
-	let label = short_label(input["label"].str_or_empty());
+	let label = text::one_line(input["label"].str_or_empty(), LABEL_MAX);
 	let agent = agent.map(text::trim).filter(|a| !a.is_empty()).unwrap_or("Your agent");
 	let removed = input["removed"].truthy();
 	with_list(app, |list| {
@@ -95,7 +88,7 @@ fn record_agent_action(app: &App, agent: Option<&str>, input: &Json, now: i64) -
 		if removed {
 			action.insert("removed", true);
 		}
-		for mark in ["open", "background"] {
+		for mark in ["open", "background", "stay"] {
 			if input[mark].truthy() {
 				action.insert(mark, true);
 			}
@@ -117,7 +110,7 @@ fn extend_newest(app: &App, label: &str, now: i64) {
 	app.events.emit(EventKind::AgentAction, action);
 }
 
-/// Record what an outside agent changed, for the teacher's panel.
+/// Record what the agent changed, for the teacher's panel.
 pub fn note_agent_action(app: &App, caller: Option<&str>, change: &Json) {
 	record_agent_action(app, caller, change, clock::now_ms());
 }
@@ -202,7 +195,7 @@ pub fn record_deadline_change(app: &App, space_id: &str, deadline: &Json, change
 }
 
 /// The learner undid what a space check changed: "Undid the check of CSE 21".
-pub fn record_check_undo(app: &App, space_id: &str, space_name: &str) {
+pub(crate) fn record_check_undo(app: &App, space_id: &str, space_name: &str) {
 	let target = json!({ "kind": "space", "id": space_id });
 	record_agent_action(app, Some(LEARNER_SOURCE), &json!({ "label": format!("Undid the check of {space_name}"), "spaceId": space_id, "target": target, "page": "/space" }), clock::now_ms());
 }

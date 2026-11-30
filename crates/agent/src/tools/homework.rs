@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use gs_core::contracts::space::MAX_FILE_PROBLEMS;
-use gs_core::messages::native_messages::active_problem_of;
+use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, active_problem_of};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
 use gs_base::clock;
 use gs_core::study::homework::{conclude_marks_done, picked_problem};
@@ -196,9 +196,9 @@ fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) 
 	let open = open.clone();
 	let parameters = object(&["part"], vec![("part", string("REQUIRED \u{2014} the part as the problem labels it, e.g. \"a\", \"b\", \"2\"."))]);
 	let description = "For a problem with parts: mark the part the learner works on now, when they start it. Their panel opens that part and folds the others. Doesn't end the turn.";
-	FnTool::immediate("part", description, parameters, move |args| {
+	FnTool::immediate(HOMEWORK_PART_TOOL, description, parameters, move |args| {
 		let Some(number) = open.lock().clone() else {
-			return invalid_input_result("part", &["no problem is open".to_owned()]);
+			return invalid_input_result(HOMEWORK_PART_TOOL, &["no problem is open".to_owned()]);
 		};
 		// A problem cut from its page knows its parts' labels.
 		let labels: Vec<String> = stored_problem(&homework, &number).map(|p| p["piece"]["labels"].items().iter().map(|l| l["label"].str_or_empty().to_owned()).collect()).unwrap_or_default();
@@ -206,7 +206,7 @@ fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) 
 		// "(a)", "a" and "A" are one part, as the learner's panel reads them.
 		let bare = |label: &str| label.trim().trim_start_matches('(').trim_end_matches(')').to_lowercase();
 		if !labels.is_empty() && !labels.iter().any(|label| bare(label) == bare(part)) {
-			return invalid_input_result("part", &[format!("no part {}; the parts are {}", quote(part), labels.join(", "))]);
+			return invalid_input_result(HOMEWORK_PART_TOOL, &[format!("no part {}; the parts are {}", quote(part), labels.join(", "))]);
 		}
 		json!({ "content": [text_block("Marked.")], "details": null })
 	})

@@ -4,9 +4,10 @@ pub mod chains;
 pub mod clusters;
 pub mod coverage;
 pub mod duplicates;
+#[expect(clippy::module_inception, reason = "mod.rs only lists the folder's modules and re-exports, so the folder's main job sits in a file of its own")]
 pub mod graph;
 pub mod graph_deletion;
-mod ledger_lines;
+pub mod ledger_lines;
 #[cfg(feature = "test-support")]
 pub mod memory;
 mod merge;

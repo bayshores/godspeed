@@ -23,18 +23,18 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 		<Pane data-testid="space-facts" className="lh-card">
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">
-					Facts{total > 0 && <span className="font-count text-base whitespace-nowrap text-ink-2">{` ${studied} of ${total} studied`}</span>}
+					Facts{total > 0 && <span className="font-count whitespace-nowrap text-ink-2">{` ${studied} of ${total} studied`}</span>}
 				</h2>
 			</div>
 			{progress.files.length === 0 ? (
 				<div className="flex flex-col items-start gap-3">
-					<p className="text-[15px] text-ink-2">No study files yet.</p>
+					<p className="text-ui text-ink-2">No study files yet.</p>
 					<Link to="/space/files" data-testid="space-facts-add-files" className="lh-btn">
 						Add files
 					</Link>
 				</div>
 			) : total === 0 ? (
-				<p className="text-[15px] text-ink-2">No facts yet. They show up once your agent reads the files.</p>
+				<p className="text-ui text-ink-2">No facts yet. They show up once your agent reads the files.</p>
 			) : (
 				<div className="flex flex-col gap-4">
 					<div role="img" aria-label={`${studied} of ${total} facts studied`} className="flex flex-wrap gap-[3px]">
@@ -56,7 +56,7 @@ export const SpaceFacts = memo(function SpaceFacts({ progress }: { progress: Pic
 /** What the squares' colors mean. */
 function FactKey() {
 	return (
-		<p data-testid="fact-key" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-2">
+		<p data-testid="fact-key" className="flex flex-wrap items-center gap-x-5 gap-y-1 text-ui text-ink-2">
 			<span>One square is one fact</span>
 			<span className="flex items-center gap-[3px]">
 				{RAMP_COLORS.map((c) => (

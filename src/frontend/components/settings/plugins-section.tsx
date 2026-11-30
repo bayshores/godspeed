@@ -4,8 +4,10 @@
  * folder chooser itself and installs from the folder.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LoadingLine } from "@/frontend/components/loading";
+import { rowMotion } from "@/frontend/components/motion";
+import { useListMotion } from "@/frontend/components/presence";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
 import { Pane } from "@/frontend/components/ui/pane";
@@ -14,8 +16,9 @@ import { changePlugin, fetchListed, fetchPlugins, installListed, installPlugin, 
 import { cn } from "@/frontend/lib/utils";
 import { addAction, addable, updateFor } from "./plugins-model.ts";
 import { AddSheet, BrokenSheet, PluginSheet } from "./plugins-sheet.tsx";
+import { ErrorLine } from "@/frontend/components/error-line";
 
-const ROW = "lh-press flex items-center gap-2 px-3.5 py-3 text-left text-base text-ink";
+const ROW = "lh-press lh-row flex items-center gap-2 px-3.5 py-3 text-left text-ui text-ink";
 
 /** Where an action runs and where its failure shows: Add (the folder chooser), the open sheet,
  *  its Update key, or a row of the Add sheet. */
@@ -30,6 +33,12 @@ export function PluginsSection() {
 	const [showAdd, setShowAdd] = useState(false);
 	const [running, setRunning] = useState<Place | null>(null);
 	const [problem, setProblem] = useState<{ at: Place; text: string } | null>(null);
+
+	// A removed plugin's row fades out in its place, an added one steps in.
+	const heldPlugins = useListMotion(
+		useMemo(() => (plugins ?? []).map((plugin) => ({ key: plugin.id, plugin })), [plugins]),
+		{ drawn: !!plugins },
+	);
 
 	const load = useCallback(() => fetchPlugins().then(setPlugins), []);
 	// Both first, so a sheet shows once with its Update key, not before it.
@@ -73,7 +82,7 @@ export function PluginsSection() {
 			return folder ? added(await installPlugin(folder)) : null;
 		});
 
-	if (!plugins) return plugins === null ? <p className="text-xs text-ink-2">Plugins could not be loaded.</p> : <LoadingLine className="text-xs" />;
+	if (!plugins) return plugins === null ? <p className="lh-rise text-ui text-ink-2">Plugins could not be loaded.</p> : <LoadingLine className="text-ui" />;
 	const rows = addable(listed, plugins);
 	const addDoes = addAction(rows.length, !!pickFolder);
 	const sheetOpen = showAdd && rows.length > 0;
@@ -82,9 +91,9 @@ export function PluginsSection() {
 	const busy = running !== null;
 	return (
 		<>
-			<div className="flex items-start gap-(--lh-gap)">
-				<Pane aria-label="Plugins" data-testid="plugins-list" className="flex w-[260px] shrink-0 flex-col p-2">
-					{plugins.map((p) => {
+			<div className="flex flex-col gap-(--lh-gap) @[760px]/page:flex-row @[760px]/page:items-start">
+				<Pane aria-label="Plugins" data-testid="plugins-list" className="flex shrink-0 flex-col p-2 @[760px]/page:w-[260px]">
+					{heldPlugins.map(({ item: { plugin: p }, leaving, joined }) => {
 						const on = !sheetOpen && p === picked;
 						const off = "manifest" in p && !p.enabled;
 						return (
@@ -98,7 +107,7 @@ export function PluginsSection() {
 									setShowAdd(false);
 									setPick(p.id);
 								}}
-								className={cn(ROW, on ? "bg-highlight font-medium" : "hover:bg-tone")}
+								{...rowMotion(leaving, joined, cn(ROW, on ? "bg-highlight font-medium" : "hover:bg-tone"))}
 							>
 								<span className="min-w-0 flex-1 truncate">{"manifest" in p ? p.manifest.name : p.id}</span>
 								{/* Picked, the sheet's switch says it. */}
@@ -106,7 +115,7 @@ export function PluginsSection() {
 							</button>
 						);
 					})}
-					{plugins.length > 0 && <div className="h-4" aria-hidden />}
+					{heldPlugins.length > 0 && <div className="h-4" aria-hidden />}
 					{addDoes && (
 						<button
 							type="button"
@@ -121,15 +130,11 @@ export function PluginsSection() {
 							}}
 							className={cn(ROW, sheetOpen ? "bg-highlight font-medium" : "hover:bg-tone")}
 						>
-							<PixelIcon name="plus" className="h-[9px]" />
+							<PixelIcon name="plus" size={10} />
 							Add
 						</button>
 					)}
-					{!sheetOpen && problem?.at === "add" && (
-						<p role="alert" data-testid="plugins-add-error" className="px-3.5 pt-2 text-[15px] whitespace-pre-wrap text-ans-wrong">
-							{problem.text}
-						</p>
-					)}
+					<ErrorLine error={!sheetOpen && problem?.at === "add" ? problem.text : null} data-testid="plugins-add-error" className="px-3.5 pt-2 text-ui whitespace-pre-wrap text-ans-wrong" />
 				</Pane>
 				<div className="min-w-0 flex-1">
 					{sheetOpen ? (
@@ -145,7 +150,7 @@ export function PluginsSection() {
 						/>
 					) : !picked ? (
 						<Pane data-testid="plugins-empty" className="lh-card">
-							<p className="text-base text-ink-2">No plugins yet.</p>
+							<p className="text-ui text-ink-2">No plugins yet.</p>
 						</Pane>
 					) : "manifest" in picked ? (
 						<PluginSheet

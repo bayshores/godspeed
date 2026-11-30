@@ -1,7 +1,7 @@
 import { DispatchCard } from "@/frontend/components/artifacts/dispatch-card";
 import { MessageResponse } from "@/frontend/components/ai-elements/message";
 import { CARD } from "@/frontend/components/ui/card-parts";
-import { ResultTag } from "@/frontend/components/result-tag";
+import { chip } from "@/frontend/components/ui/chip";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 import { cn } from "@/frontend/lib/utils";
 import type { ArtifactPartProps, PdfResult, ResearchResult } from "@/shared/core";
@@ -40,7 +40,7 @@ export function PdfBriefCard({ output }: { output: unknown }) {
 	const result = output as PdfResult | undefined;
 	if (!result || typeof result.brief !== "string") {
 		return (
-			<div className={cn(CARD, "text-[15px] text-ink-2")}>
+			<div className={cn(CARD, "text-ui text-ink-2")}>
 				PDF reading completed, but the result could not be displayed.
 			</div>
 		);
@@ -55,18 +55,18 @@ export function PdfBriefCard({ output }: { output: unknown }) {
 		<div className={cn(CARD, "flex flex-col gap-2.5 text-card-foreground")} data-testid="pdf-brief-card">
 			<div className="flex items-center gap-2.5">
 				<span className={LABEL_TEXT}>PDF brief</span>
-				{failed && <ResultTag tone="wrong">failed</ResultTag>}
+				{failed && <span className={chip("wrong", "tag")}>failed</span>}
 			</div>
 			<div className="[&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
 				<MessageResponse>{result.brief}</MessageResponse>
 			</div>
 			{!failed && readList.length > 0 && (
-				<div className="pt-2 text-[15px] text-ink-2">
+				<div className="pt-2 text-ui text-ink-2">
 					Pages read: {readList.join(", ")}
 				</div>
 			)}
 			{!failed && consultedList.length > readList.length && (
-				<div className="pt-2 text-[15px] text-ink-2">
+				<div className="pt-2 text-ui text-ink-2">
 					Pages consulted: {consultedList.join(", ")}
 				</div>
 			)}
@@ -82,7 +82,7 @@ export function ResearchBriefCard({ output }: { output: unknown }) {
 	const result = output as ResearchResult | undefined;
 	if (!result || typeof result.brief !== "string") {
 		return (
-			<div className={cn(CARD, "text-[15px] text-ink-2")}>
+			<div className={cn(CARD, "text-ui text-ink-2")}>
 				Research completed, but the result could not be displayed.
 			</div>
 		);
@@ -92,7 +92,7 @@ export function ResearchBriefCard({ output }: { output: unknown }) {
 		<div className={cn(CARD, "flex flex-col gap-2.5 text-card-foreground")} data-testid="research-brief-card">
 			<div className="flex items-center gap-2.5">
 				<span className={LABEL_TEXT}>Research brief</span>
-				{failed && <ResultTag tone="wrong">failed</ResultTag>}
+				{failed && <span className={chip("wrong", "tag")}>failed</span>}
 			</div>
 			<div className="[&_p:first-child]:mt-0 [&_p:last-child]:mb-0">
 				<MessageResponse>{result.brief}</MessageResponse>
@@ -100,7 +100,7 @@ export function ResearchBriefCard({ output }: { output: unknown }) {
 			{result.sources.length > 0 && (
 				<div className="flex flex-col gap-1 pt-2">
 					<div className={LABEL_TEXT}>Sources</div>
-					<ul className="flex flex-col gap-0.5 text-[15px]">
+					<ul className="flex flex-col gap-0.5 text-ui">
 						{result.sources.map((s) => (
 							<li key={s.url} className="truncate">
 								<a

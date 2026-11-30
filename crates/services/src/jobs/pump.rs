@@ -9,7 +9,7 @@ use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
 use gs_core::messages::role::is_custom;
 use gs_core::messages::native_messages::{dangling_question_of, open_question_held};
-use gs_core::session::jobs::steer_delivered;
+use gs_core::session::jobs::{JobKind, steer_delivered};
 use gs_json::{Json, json};
 
 use super::wake::{QueuedSteer, Wake, complete_entry, hand_off_eligible, held_by, is_probe_handoff, job_id_of, live_agent, note_steers_durable, steer_id};
@@ -52,6 +52,29 @@ pub(super) fn pump(app: &Arc<App>, chat_id: String) {
 			pump(&app, chat_id);
 		}
 	});
+}
+
+/// Marks the markers in `fire` as on their way in a wake turn, and returns them.
+fn start_waking(app: &App, chat_id: &str, fire: &[u64]) -> Vec<Json> {
+	let mut wake = app.jobs.wake.lock();
+	fire.iter()
+		.filter_map(|seq| {
+			let entry = wake.entry(chat_id, *seq)?;
+			entry.waking = true;
+			Some(entry.steer.clone())
+		})
+		.collect()
+}
+
+/// The wake turn was refused or is busy: its markers wait again for the next wake.
+fn stop_waking(app: &App, chat_id: &str, owned: &[u64]) {
+	let mut wake = app.jobs.wake.lock();
+	for seq in owned {
+		if let Some(entry) = wake.entry(chat_id, *seq) {
+			entry.waking = false;
+			entry.wake_agent = None;
+		}
+	}
 }
 
 /// The pump's loop; true when it parked (the queue waits for something other than time).
@@ -117,16 +140,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 		if fire.is_empty() {
 			return false;
 		}
-		let steers: Vec<Json> = {
-			let mut wake = app.jobs.wake.lock();
-			fire.iter()
-				.filter_map(|seq| {
-					let entry = wake.entry(chat_id, *seq)?;
-					entry.waking = true;
-					Some(entry.steer.clone())
-				})
-				.collect()
-		};
+		let steers = start_waking(app, chat_id, &fire);
 		let status = runner(chat_id.to_owned(), json!({ "type": "steers", "steers": steers })).await;
 		if let Some(saved) = app.stores.chats.get_chat(chat_id) {
 			note_steers_durable(app, chat_id, saved["messages"].items());
@@ -136,15 +150,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 			fire.into_iter().filter(|seq| wake.queue(chat_id).iter().any(|e| e.seq == *seq)).collect()
 		};
 		if status == 403 || status == 409 {
-			{
-				let mut wake = app.jobs.wake.lock();
-				for seq in &owned {
-					if let Some(entry) = wake.entry(chat_id, *seq) {
-						entry.waking = false;
-						entry.wake_agent = None;
-					}
-				}
-			}
+			stop_waking(app, chat_id, &owned);
 			if status == 403 {
 				return true;
 			}
@@ -182,7 +188,7 @@ fn defer_or_reject(app: &App, chat_id: &str, seq: u64, error: &str) {
 }
 
 /// Waits until the chat can take a wake turn: no turn running and no open question (its answer
-/// arrives as the call's result, and no turn may run in between). Meanwhile a figure or demo
+/// arrives as the call's result, and no turn may run in between). Meanwhile a demo
 /// finished while a side question holds the open question is shown at once (`show_held_artifacts`). The
 /// record is parsed again only when its file changed.
 async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
@@ -217,18 +223,18 @@ async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
 	}
 }
 
-/// A finished figure's or demo's result marker (not its abort notice): what the window draws.
+/// A finished demo's result marker (not its abort notice): what the window draws.
 fn is_artifact(steer: &Json) -> bool {
-	is_custom(steer, "subagent-steer") && matches!(steer["details"]["kind"].as_str(), Some("visual" | "demo"))
+	is_custom(steer, "subagent-steer") && steer["details"]["kind"].as_str() == Some(JobKind::Demo.name())
 }
 
-/// Writes the waiting figures and demos into the lesson with no turn while a side question holds
+/// Writes the waiting demos into the lesson with no turn while a side question holds
 /// the open question: the learner sees each at once, the question stays as it is, and the teacher
 /// reads them with the answer. Under the chat lock the turn start takes, so no turn begins in
 /// between. True when it wrote any.
 fn show_held_artifacts(app: &App, chat_id: &str) -> bool {
 	let waiting = |wake: &Wake| -> Vec<Json> { wake.queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none() && is_artifact(&e.steer)).map(|e| e.steer.clone()).collect() };
-	// Other markers can wait here for long: the record is read only when a figure or demo waits.
+	// Other markers can wait here for long: the record is read only when a demo waits.
 	if waiting(&app.jobs.wake.lock()).is_empty() {
 		return false;
 	}
@@ -248,7 +254,7 @@ fn show_held_artifacts(app: &App, chat_id: &str) -> bool {
 		}
 		messages.extend(artifacts);
 		if let Err(err) = app.stores.chats.save_messages(chat_id, &messages) {
-			eprintln!("[chat {chat_id}] figure or demo could not be saved: {err}");
+			eprintln!("[chat {chat_id}] demo could not be saved: {err}");
 			return false;
 		}
 		note_steers_durable(app, chat_id, &messages);

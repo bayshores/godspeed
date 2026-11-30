@@ -173,6 +173,12 @@ pub fn collapse_spaces(text: &str) -> String {
 	SPACES.replace(text, " ")
 }
 
+/// `text.replace(/<[^>]+>/g, "")`: drops every tag, such as a caption line's `<i>` or `<c.red>`.
+pub fn strip_tags(text: &str) -> String {
+	static TAG: LazyLock<Re> = LazyLock::new(|| Re::new(r"<[^>]+>", "g"));
+	TAG.replace(text, "")
+}
+
 /// GetSubstitution: the replacement text for one match.
 fn substitute(caps: &Caps, replacement: &str) -> String {
 	let r = caps.range();
@@ -181,7 +187,7 @@ fn substitute(caps: &Caps, replacement: &str) -> String {
 	let mut i = 0;
 	while i < b.len() {
 		if b[i] != b'$' || i + 1 == b.len() {
-			let c = replacement[i..].chars().next().expect("in bounds");
+			let Some(c) = replacement[i..].chars().next() else { break };
 			out.push(c);
 			i += c.len_utf8();
 			continue;

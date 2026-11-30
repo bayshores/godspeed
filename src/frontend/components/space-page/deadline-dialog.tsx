@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { SpaceDeadline, SpaceFile, WaitingDeadline } from "@/shared/core";
+import type { SpaceDeadline, SpaceFile } from "@/shared/core";
 import {
 	addBody,
 	draftChanged,
 	draftFrom,
-	draftFromWaiting,
+	draftFromSeed,
 	draftProblem,
 	FILE_FILTER_FROM,
 	fileDayLabel,
@@ -16,25 +16,28 @@ import {
 	toggleFile,
 	updateBody,
 	type DeadlineDraft,
+	type DeadlineSeed,
 } from "@/frontend/components/space-deadlines-model";
 import { mocksRemovedLine, takesMocks } from "@/frontend/components/deadline/mocks-model";
 import { useMockCount } from "@/frontend/components/deadline/use-deadline-mocks";
 import { jsonInit, send } from "@/frontend/lib/api";
 import { CheckRow } from "@/frontend/components/ui/check-row";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import { FIELD } from "@/frontend/components/ui/field";
 import { FootQuestion } from "@/frontend/components/ui/foot-question";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { Segmented } from "@/frontend/components/ui/segmented";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /** What the dialog opens on. One object per open: the dialog compares it by identity. */
 interface DeadlineDialogMode {
 	spaceId: string;
 	/** The deadline to edit; null adds one. */
 	deadline: SpaceDeadline | null;
-	/** Adds the deadline that was waiting for its date, under its id. */
-	waiting?: WaitingDeadline;
+	/** A new one opens filled in with what is known of it (seedFromWaiting, seedFromGap). */
+	seed?: DeadlineSeed;
 	/** Every space file, in space order. */
 	files: readonly SpaceFile[];
 }
@@ -58,7 +61,7 @@ const isGone = (body: unknown) => (body as { code?: string } | null)?.code === "
 function DeadlineDialogInner({ mode, state, onClose, onRemoved }: { mode: DeadlineDialogMode; state: "open" | "closed"; onClose: () => void; onRemoved: () => void }) {
 	// The deadline as it was when the dialog opened: Save sends what differs from it.
 	const [saved] = useState(mode.deadline);
-	const [seed] = useState<DeadlineDraft>(() => (saved ? draftFrom(saved) : mode.waiting ? draftFromWaiting(mode.waiting) : NEW_DEADLINE));
+	const [seed] = useState<DeadlineDraft>(() => (saved ? draftFrom(saved) : mode.seed ? draftFromSeed(mode.seed) : NEW_DEADLINE));
 	const [draft, setDraft] = useState(seed);
 	const [filter, setFilter] = useState("");
 	const { busy, error, setError, run } = useGuardedAction();
@@ -89,7 +92,7 @@ function DeadlineDialogInner({ mode, state, onClose, onRemoved }: { mode: Deadli
 		const ok = await run(async () => {
 			const { error: failed, body } = saved
 				? await send(`${base}/${encodeURIComponent(saved.id)}`, jsonInit("PUT", updateBody(saved, draft)))
-				: await send(base, jsonInit("POST", addBody(draft, mode.waiting)));
+				: await send(base, jsonInit("POST", addBody(draft, mode.seed)));
 			if (!failed) return null;
 			return saved && isGone(body) ? `${saved.name} was removed while you were editing it, so your changes weren't saved.` : failed;
 		});
@@ -129,7 +132,7 @@ function DeadlineDialogInner({ mode, state, onClose, onRemoved }: { mode: Deadli
 					</button>
 				)}
 				<span className="flex-1" />
-				<button type="button" data-testid="deadline-save" disabled={busy} onClick={() => void save()} className="lh-btn lh-btn-main px-[22px]">
+				<button type="button" data-testid="deadline-save" disabled={busy} onClick={() => void save()} className="lh-btn lh-btn-main">
 					{saved ? "Save" : "Add deadline"}
 				</button>
 			</>
@@ -164,7 +167,7 @@ function DeadlineDialogInner({ mode, state, onClose, onRemoved }: { mode: Deadli
 					<input type="time" data-testid="deadline-time" value={draft.time} disabled={busy} onChange={(e) => change({ time: e.target.value })} className={FIELD} />
 				</label>
 				{draft.time !== "" && (
-					<button type="button" data-testid="deadline-time-clear" disabled={busy} onClick={() => change({ time: "" })} className="lh-btn lh-btn-quiet h-10 shrink-0">
+					<button type="button" data-testid="deadline-time-clear" disabled={busy} onClick={() => change({ time: "" })} className="lh-btn lh-btn-quiet shrink-0">
 						Clear time
 					</button>
 				)}
@@ -185,20 +188,16 @@ function DeadlineDialogInner({ mode, state, onClose, onRemoved }: { mode: Deadli
 						/>
 					)}
 					{/* Its own scroll, so Done and Save stay in sight under a long list. */}
-					<div role="group" aria-label="Files this covers" className="flex max-h-[212px] flex-col overflow-y-auto lh-well rounded px-3 py-1.5">
+					<div role="group" aria-label="Files this covers" className="flex max-h-[212px] flex-col overflow-y-auto lh-well lh-notch px-3 py-1.5">
 						{listed.map((f) => (
 							<CheckRow key={f.id} testid={`deadline-file-${f.id}`} label={f.name} note={fileDayLabel(f.name)} checked={draft.fileIds.includes(f.id)} disabled={busy} onToggle={() => change({ fileIds: toggleFile(draft.fileIds, f.id, order) })} />
 						))}
-						{listed.length === 0 && <p className="py-1.5 text-[15px] text-ink-2">No file matches.</p>}
+						{listed.length === 0 && <p className="py-1.5 text-ui text-ink-2">No file matches.</p>}
 					</div>
 				</div>
 			)}
 			{saved && <CheckRow testid="deadline-done" label="Done" checked={draft.done} disabled={busy} onToggle={() => change({ done: !draft.done })} />}
-			{error && (
-				<p key={error} ref={(el) => el?.scrollIntoView({ block: "nearest" })} role="alert" data-testid="deadline-dialog-error" className="text-[15px] whitespace-pre-wrap text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} ref={(el) => el?.scrollIntoView({ block: "nearest" })} data-testid="deadline-dialog-error" className="text-ui whitespace-pre-wrap text-ans-wrong" />
 		</DialogSheet>
 	);
 }

@@ -17,7 +17,6 @@ pub enum EventKind {
 	ActivityChanged,
 	ChatsChanged,
 	SpacesChanged,
-	AgentChanged,
 	RecordChanged,
 	AgentAction,
 	RulesChanged,
@@ -27,10 +26,13 @@ pub enum EventKind {
 	SpaceChecked,
 	FilesAdded,
 	FilesRemoved,
-	TerminalLine,
-	AgentEvent,
-	TeacherChatsChanged,
 	VaultNotesChanged,
+	TeacherWork,
+	LessonWork,
+	AgentHealth,
+	AgentUpdate,
+	FolderTreeChanged,
+	ProposalsChanged,
 }
 
 impl EventKind {
@@ -42,7 +44,6 @@ impl EventKind {
 			EventKind::ActivityChanged => "activity-changed",
 			EventKind::ChatsChanged => "chats-changed",
 			EventKind::SpacesChanged => "spaces-changed",
-			EventKind::AgentChanged => "agent-changed",
 			EventKind::RecordChanged => "record-changed",
 			EventKind::AgentAction => "agent-action",
 			EventKind::RulesChanged => "rules-changed",
@@ -52,10 +53,13 @@ impl EventKind {
 			EventKind::SpaceChecked => "space-checked",
 			EventKind::FilesAdded => "files-added",
 			EventKind::FilesRemoved => "files-removed",
-			EventKind::TerminalLine => "terminal-line",
-			EventKind::AgentEvent => "agent-event",
-			EventKind::TeacherChatsChanged => "teacher-chats-changed",
 			EventKind::VaultNotesChanged => "vault-notes-changed",
+			EventKind::TeacherWork => "teacher-work",
+			EventKind::LessonWork => "lesson-work",
+			EventKind::AgentHealth => "agent-health",
+			EventKind::AgentUpdate => "agent-update",
+			EventKind::FolderTreeChanged => "folder-tree-changed",
+			EventKind::ProposalsChanged => "proposals-changed",
 		}
 	}
 }

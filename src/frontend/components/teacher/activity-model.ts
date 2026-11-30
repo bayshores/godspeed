@@ -6,7 +6,7 @@
  * The context line is the LAST model call's footprint against the model's
  * limit, never a running sum. Absent data shows "–", never zero.
  */
-import type { JobKind } from "@/shared/core";
+import type { AgentAction, JobKind } from "@/shared/core";
 import type { ActivityFeed } from "@/frontend/components/activity-dock";
 
 /** One running background job: a sub-agent job, a fact-building run or a deadline's or plugin's request. */
@@ -100,7 +100,6 @@ export function formatElapsed(ms: number): string {
 const JOB_LABEL: Record<JobKind, string> = {
 	research: "Research",
 	demo: "Demo builder",
-	visual: "Figure maker",
 	pdf: "PDF reader",
 };
 
@@ -118,6 +117,8 @@ interface RecentRow {
 	/** The space's name, when the row says it. */
 	space: string | null;
 	at: string;
+	/** The newest underlying action in the group, so a click can jump to it. */
+	action: AgentAction;
 	/** How many changes in a row it stands for. */
 	times: number;
 }

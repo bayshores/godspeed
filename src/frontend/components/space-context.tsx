@@ -11,8 +11,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { SpaceColor, SpaceSummary } from "@/shared/core";
-import { useServerEvent } from "@/frontend/components/server-events";
 import { useSettings } from "@/frontend/components/settings-context";
+import { useServerResource } from "@/frontend/components/use-server-resource";
 import { getJson } from "@/frontend/lib/api";
 
 interface SpacesState {
@@ -54,8 +54,13 @@ export function SpaceProvider({
 	 *  the space's name and nav (undefined: read it after mount). */
 	initialSpaces?: SpaceSummary[];
 }) {
-	const [spaces, setSpaces] = useState<SpaceSummary[]>(initialSpaces ?? []);
-	const [loaded, setLoaded] = useState(initialSpaces !== undefined);
+	const initial = useMemo(() => (initialSpaces === undefined ? undefined : { spaces: initialSpaces }), [initialSpaces]);
+	const { value: spacesData, error: spacesError, reload: refresh } = useServerResource<{ spaces?: SpaceSummary[] }>("/api/spaces", {
+		on: { "spaces-changed": true },
+		initial,
+	});
+	const spaces = useMemo(() => (Array.isArray(spacesData?.spaces) ? spacesData.spaces : []), [spacesData]);
+	const loaded = spacesData !== null || spacesError !== null;
 	const [active, setActiveState] = useState<string | null>(initialActive);
 	// Follow the server's value when it changes on a refresh (e.g. onboarding
 	// finishing with a new space), without overriding client switches.
@@ -64,19 +69,6 @@ export function SpaceProvider({
 		setServerActive(initialActive);
 		setActiveState(initialActive);
 	}
-
-	const refresh = useCallback(async () => {
-		const { body } = await getJson<{ spaces?: SpaceSummary[] }>("/api/spaces");
-		// Offline or refused: keep what we have.
-		if (body) setSpaces(Array.isArray(body.spaces) ? body.spaces : []);
-		setLoaded(true);
-	}, []);
-
-	// Boot already read the list when it could.
-	useEffect(() => {
-		if (initialSpaces === undefined) void refresh();
-	}, [refresh, initialSpaces]);
-	useServerEvent("spaces-changed", () => void refresh());
 
 	const { patchGeneral } = useSettings();
 	const setActive = useCallback(

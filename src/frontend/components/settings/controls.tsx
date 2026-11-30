@@ -8,6 +8,7 @@
  */
 
 import { useRef, useState, type ReactNode } from "react";
+import { isImeComposing } from "@/shared/core";
 import { cn } from "@/frontend/lib/utils";
 
 /** A section block: the page's tab names the section, so the block is
@@ -46,8 +47,8 @@ export function SettingsGroup({
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">{label}</h2>
 			</div>
-			{about && <p className="text-base text-ink-2">{about}</p>}
-			<div className="flex flex-col [&>p]:py-3 [&>p]:text-base">{children}</div>
+			{about && <p className="text-ui text-ink-2">{about}</p>}
+			<div className="flex flex-col [&>p]:py-3 [&>p]:text-ui">{children}</div>
 		</section>
 	);
 }
@@ -69,53 +70,11 @@ export function SettingsRow({
 	return (
 		<div data-testid={testid} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3.5">
 			<span className={cn("min-w-0", hint ? "flex-[1_1_14rem]" : "flex-[1_1_7rem]")}>
-				<span className="block text-[17px] leading-snug text-ink">{label}</span>
-				{hint && <span className="block pt-0.5 text-[15px] text-ink-2">{hint}</span>}
+				<span className="block text-item leading-snug text-ink">{label}</span>
+				{hint && <span className="block pt-0.5 text-ui text-ink-2">{hint}</span>}
 			</span>
 			{children}
 		</div>
-	);
-}
-
-/** The on/off switch: a plain button in the switch role, its state in words
- *  beside a small track. */
-export function Toggle({
-	checked,
-	onChange,
-	label,
-}: {
-	checked: boolean;
-	onChange: (next: boolean) => void;
-	/** Accessible name for the switch role. */
-	label: string;
-}) {
-	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={checked}
-			aria-label={label}
-			data-testid={`toggle-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-			onClick={() => onChange(!checked)}
-			className="lh-press group flex shrink-0 items-center gap-2"
-		>
-			<span className="text-base font-medium text-ink">{checked ? "On" : "Off"}</span>
-			<span
-				className={cn(
-					"relative h-[22px] w-10 rounded-[3px]",
-					// On is a filled track with the knob at the right; off is an
-					// empty track (a 3:1 edge) with the knob at the left.
-					checked ? "bg-ink" : "shadow-[inset_0_0_0_1.5px_var(--lh-edge)] group-hover:shadow-[inset_0_0_0_1.5px_var(--lh-ink-3)]",
-				)}
-			>
-				<span
-					className={cn(
-						"absolute left-0 top-[3px] size-4 rounded-sm transition-[translate,background-color] duration-(--lh-dur) ease-(--lh-ease-out) motion-reduce:transition-none",
-						checked ? "translate-x-[21px] bg-background" : "translate-x-[3px] bg-ink-2",
-					)}
-				/>
-			</span>
-		</button>
 	);
 }
 
@@ -166,9 +125,9 @@ export function Slider({
 				onKeyUp={commit}
 				onBlur={commit}
 				style={{ "--fill": `${((shown - min) / (max - min)) * 100}%` } as React.CSSProperties}
-				className="lh-press h-4 min-w-0 flex-1 cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-0.5 [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--foreground)_var(--fill),var(--lh-edge)_var(--fill))] [&::-webkit-slider-thumb]:-mt-1.5 [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-xs [&::-webkit-slider-thumb]:bg-ink"
+				className="lh-press h-4 min-w-0 flex-1 cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-0.5 [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--foreground)_var(--fill),var(--lh-edge)_var(--fill))] [&::-webkit-slider-thumb]:-mt-1.5 [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:bg-ink"
 			/>
-			<span className="w-[120px] shrink-0 whitespace-nowrap text-[15px] tabular-nums text-ink">{label(shown)}</span>
+			<span className="w-[120px] shrink-0 whitespace-nowrap text-ui tabular-nums text-ink">{label(shown)}</span>
 		</span>
 	);
 }
@@ -217,7 +176,7 @@ export function CommitInput({
 				if (next !== value) onCommit(next);
 			}}
 			onKeyDown={(e) => {
-				if (e.key === "Enter") e.currentTarget.blur();
+				if (e.key === "Enter" && !isImeComposing(e)) e.currentTarget.blur();
 				if (e.key === "Escape" && editing) {
 					// An edit only cancels: the dialog skips a prevented Escape.
 					e.preventDefault();
@@ -227,7 +186,7 @@ export function CommitInput({
 					e.currentTarget.blur();
 				}
 			}}
-			className="h-10 w-[200px] lh-well rounded px-3 font-ui text-[15px] text-ink placeholder:text-ink-3"
+			className="h-10 w-[200px] lh-well lh-notch px-3 font-ui text-ui text-ink placeholder:text-ink-3"
 		/>
 	);
 }

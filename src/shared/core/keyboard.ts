@@ -34,7 +34,8 @@ export type KeyAction =
 	| "calculator-keep"
 	| "page-magnify"
 	| "open-settings"
-	| "toggle-user-thinking";
+	| "toggle-user-thinking"
+	| "toggle-file-tree";
 
 /** Where the shortcuts list groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -63,6 +64,7 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "sessions-search", label: "Search lessons", scope: "global", binding: "mod+shift+f" },
 	{ id: "jump-graph", label: "Go to Graph", scope: "global", binding: "mod+g" },
 	{ id: "new-session", label: "Study", scope: "global", binding: "mod+n" },
+	{ id: "toggle-file-tree", label: "Show or hide File Tree", scope: "global", binding: "mod+b" },
 	{ id: "rename-session", label: "Rename lesson", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Show or hide all your thinking", scope: "chat", binding: "mod+t" },
 	// Mod+F is surface-scoped: the Files and Graph pages' Find and a lesson's
@@ -149,6 +151,17 @@ export function isTypingSurface(e: KeyboardEvent): boolean {
 	const tag = target.tagName;
 	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** True while an input method (Chinese, Japanese, Korean) is composing text,
+ *  including WebKit's confirmation Enter (isComposing false, keyCode 229). */
+export function isImeComposing(e: {
+	key?: string;
+	isComposing?: boolean;
+	keyCode?: number;
+	nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+	return Boolean(e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229 || e.nativeEvent?.keyCode === 229 || e.key === "Process");
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */

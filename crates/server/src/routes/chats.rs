@@ -13,21 +13,23 @@ use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::text;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::parse_space_scope;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{TurnInput, dismiss_appends, parse_chat_input, parse_dismiss_input, parse_user_steer_input};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::mocks::mock::is_mock_id;
 use gs_core::session::download_slug::slugify;
-use gs_core::session::jobs::set_steer_ui_inverted;
+use gs_core::session::jobs::{JobKind, set_steer_ui_inverted};
 use gs_core::session::prices::session_cost;
 use gs_core::session::session_markdown::session_markdown;
 use gs_core::study::kept::KeptPart;
-use gs_engine::bridge::agent_model;
+use gs_engine::turn::messages::agent_model;
 use gs_engine::turn::ui_stream::SSE_HEADERS;
 use gs_json::{Json, Obj, json};
 use gs_services::App;
 use gs_services::spaces::{move_chat_to_space, start_space_scanner};
+use gs_services::talk::{create_talk_chat, earlier_words, set_talk_model, talk_chats};
 use gs_services::jobs::steer_live_chat;
 use gs_services::turns::chat_handler::{ChatReply, REVIEW_NOT_OPEN, ReplyBody, handle_chat_input};
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
@@ -42,16 +44,18 @@ use gs_services::turns::lessons::{CreateLessonInput, LessonStart, create_lesson}
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{attach_turn, settled_turn_frames, turn_failure};
+use gs_services::turns::turn_work::lesson_work;
 
 use crate::http::paths::{param, query};
 use crate::http::reply::{self, Unhandled, error, fields, json_body};
 use crate::http::route::ApiRoute;
 
-pub fn routes() -> Router<Arc<App>> {
+pub(crate) fn routes() -> Router<Arc<App>> {
 	Router::new()
 		.route("/api/chat", ApiRoute::new().post(chat).into_route())
 		.route("/api/chats", ApiRoute::new().get(list).post(create).into_route())
-		.route("/api/chats/{id}", ApiRoute::new().get(read).put(rename).delete(remove).into_route())
+		.route("/api/chats/{id}", ApiRoute::new().get(read).put(rename).patch(set_model).delete(remove).into_route())
+		.route("/api/chats/{id}/approvals/{approval_id}", ApiRoute::new().post(super::approvals::chat_approval).into_route())
 		.route("/api/chats/{id}/artifact-ui", ApiRoute::new().post(artifact_ui).into_route())
 		.route("/api/chats/{id}/space", ApiRoute::new().put(move_space).into_route())
 		.route("/api/chats/{id}/dismiss", ApiRoute::new().post(dismiss).into_route())
@@ -63,6 +67,7 @@ pub fn routes() -> Router<Arc<App>> {
 		.route("/api/chats/{id}/review", ApiRoute::new().post(review).into_route())
 		.route("/api/chats/{id}/steer", ApiRoute::new().post(steer).into_route())
 		.route("/api/chats/{id}/stream", ApiRoute::new().get(stream).into_route())
+		.route("/api/chats/{id}/work", ApiRoute::new().get(work).into_route())
 }
 
 fn chat_reply(r: ChatReply) -> Response {
@@ -88,10 +93,14 @@ async fn chat(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhan
 	Ok(chat_reply(handle_chat_input(&app, chat_id, TurnInput::Chat(input)).await))
 }
 
-/// GET /api/chats[?space=<id|none>]: the lessons, all or one space's.
+/// GET /api/chats[?space=<id|none>]: the lessons, all or one space's. `?kind=talk`: the Ask
+/// page's chats instead.
 async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandled> {
-	start_space_scanner(&app);
 	let params = query(&uri);
+	if param(&params, "kind") == Some(ChatKind::Talk.name()) {
+		return Ok(reply::json_no_store(200, &json!({ "chats": talk_chats(&app) })));
+	}
+	start_space_scanner(&app);
 	let scope = match param(&params, "space") {
 		None => None,
 		Some(raw) => match parse_space_scope(Some(raw)) {
@@ -106,39 +115,46 @@ async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandl
 /// POST /api/chats: a study session (typed, picked facts, topics, a mock's
 /// question, a deadline or a path topic), or with `homework: true` a homework session on the
 /// deadline. With `fileIds` a lesson on files, which answers `continued: true` when an earlier
-/// lesson goes on, so the window sends no first message; refused with 400 and the reason.
+/// lesson goes on, so the window sends no first message; refused with 400 and the reason. With
+/// `kind: "talk"` an Ask page chat for its first message, `text`, which names it, on
+/// `model` when one was picked first.
 async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	let body = fields(body).await?;
+	if ChatKind::of(&body) == ChatKind::Talk {
+		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str()) {
+			Ok(created) => reply::json(200, &json!({ "id": created["id"], "title": created["title"] })),
+			Err(refused) => error(400, &refused),
+		});
+	}
 	let title = body["title"].as_str().unwrap_or_default();
 	let Some(space_id) = parse_space_scope(body["spaceId"].as_str()) else { return Ok(error(400, "bad spaceId")) };
 	let deadline_id = body["deadlineId"].as_str();
 	// A lesson on files may go on in an earlier lesson or be its deadline's homework.
 	if let Some(ids) = body["fileIds"].as_arr() {
-		return Ok(match files_lesson(&app, space_id.as_deref(), &strings(ids), deadline_id)? {
+		return Ok(match files_lesson(&app, space_id.as_deref(), &strings(ids), deadline_id, None)? {
 			Ok((_, DeadlineLesson::New { chat_id, title })) => reply::json(200, &json!({ "id": chat_id, "title": title, "continued": false })),
 			Ok((_, DeadlineLesson::Continued { chat_id, title })) => reply::json(200, &json!({ "id": chat_id, "title": title, "continued": true })),
 			Err(refused) => error(400, &refused),
 		});
 	}
-	if body["homework"] == Json::Bool(true) {
+	let created = if body["homework"] == Json::Bool(true) {
 		let (Some(space_id), Some(deadline_id)) = (space_id.as_deref(), deadline_id) else { return Ok(error(400, "homework needs a spaceId and a deadlineId")) };
-		return Ok(match create_homework(&app, space_id, deadline_id)? {
-			Ok(created) => reply::json(200, &json!({ "id": created.chat["id"], "title": created.title })),
-			Err(not_found) => reply::coded(404, not_found.error, not_found.code),
-		});
-	}
-	let start = if let Some(deadline_id) = deadline_id {
-		LessonStart::Deadline(deadline_id.to_owned())
-	} else if let Some((mock_id, question_id)) = mock_question_of(&body["mockQuestion"]) {
-		LessonStart::MockQuestion { mock_id, question_id }
-	} else if let Some(topic_id) = body["pathTopicId"].as_str() {
-		LessonStart::PathTopic(topic_id.to_owned())
-	} else if let Some(ids) = body["topicIds"].as_arr() {
-		LessonStart::Topics(strings(ids))
+		create_homework(&app, space_id, deadline_id)?
 	} else {
-		LessonStart::typed(&app, space_id.as_deref(), title, picks_of(&body["graphContext"])).await?
+		let start = if let Some(deadline_id) = deadline_id {
+			LessonStart::Deadline(deadline_id.to_owned())
+		} else if let Some((mock_id, question_id)) = mock_question_of(&body["mockQuestion"]) {
+			LessonStart::MockQuestion { mock_id, question_id }
+		} else if let Some(topic_id) = body["pathTopicId"].as_str() {
+			LessonStart::PathTopic(topic_id.to_owned())
+		} else if let Some(ids) = body["topicIds"].as_arr() {
+			LessonStart::Topics(strings(ids))
+		} else {
+			LessonStart::typed(&app, space_id.as_deref(), title, picks_of(&body["graphContext"])).await?
+		};
+		create_lesson(&app, CreateLessonInput { space_id, start, for_deadline: None })?
 	};
-	Ok(match create_lesson(&app, CreateLessonInput { space_id, start, for_deadline: None })? {
+	Ok(match created {
 		Ok(created) => reply::json(200, &json!({ "id": created.chat["id"], "title": created.title })),
 		Err(not_found) => reply::coded(404, not_found.error, not_found.code),
 	})
@@ -160,7 +176,9 @@ fn picks_of(graph_context: &Json) -> Vec<Json> {
 	graph_context["propositions"].as_arr().map_or_else(Vec::new, |picks| picks.iter().filter(is_pick).cloned().collect())
 }
 
-/// GET /api/chats/{id}: the record verbatim, with pricing, liveness, coverage and `summarizeAt`, the token count at which the lesson is summarized.
+/// GET /api/chats/{id}: the record verbatim, with pricing, liveness, coverage and `summarizeAt`, the
+/// token count at which the lesson is summarized; a talk chat from the teacher's terminal also with
+/// its `earlier` words.
 async fn read(State(app): State<Arc<App>>, Path(id): Path<String>) -> Result<Response, Unhandled> {
 	let Some(chat) = app.stores.chats.get_chat(&id) else { return Ok(error(404, "Not found")) };
 	let mut out: Obj = chat.as_obj().cloned().unwrap_or_default();
@@ -172,7 +190,20 @@ async fn read(State(app): State<Arc<App>>, Path(id): Path<String>) -> Result<Res
 	}
 	out.insert("coverage", session_coverage(&app, &chat)?);
 	out.insert("summarizeAt", summarize_at_tokens(&app.stores.settings.effective_settings()?, &agent_model()));
+	if let Some(earlier) = earlier_words(&app, &chat) {
+		out.insert("earlier", earlier);
+	}
 	Ok(reply::json(200, &Json::Obj(out)))
+}
+
+/// PATCH /api/chats/{id} `{model}`: the model a talk chat's next reply runs on.
+async fn set_model(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) -> Response {
+	let body = json_body(body).await.unwrap_or(Json::Null);
+	let Some(model) = body["model"].as_str() else { return error(400, "model must be a string") };
+	match set_talk_model(&app, &id, model) {
+		Ok(()) => reply::ok(),
+		Err(refused) => error(400, &refused),
+	}
 }
 
 /// GET /api/chats/{id}/problems: a homework lesson's or a lesson on files' problem list,
@@ -194,6 +225,15 @@ async fn documents(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respo
 	}
 }
 
+/// GET /api/chats/{id}/work: what the teacher does in the lesson's running turn, and the files on
+/// its desk.
+async fn work(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+	match lesson_work(&app, &id) {
+		Some(work) => reply::json_no_store(200, &work),
+		None => error(404, "Not found"),
+	}
+}
+
 /// PUT /api/chats/{id}: rename. `updatedAt` stays, so the lesson list order does not change.
 async fn rename(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) -> Result<Response, Unhandled> {
 	if app.stores.chats.get_chat(&id).is_none() {
@@ -206,9 +246,10 @@ async fn rename(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body)
 }
 
 /// DELETE /api/chats/{id}?mode=preserve-graph|delete-nodes. The mode is required: the two differ
-/// in what they destroy. An older build's Talk chat is not a lesson and is never deleted here.
+/// in what they destroy. A talk chat, and an older build's Talk chat, are not lessons and are
+/// never deleted here.
 async fn remove(State(app): State<Arc<App>>, Path(id): Path<String>, uri: Uri) -> Result<Response, Unhandled> {
-	if app.stores.chats.get_chat(&id).is_some_and(|chat| chat["kind"].as_str() == Some("talk")) {
+	if app.stores.chats.get_chat(&id).is_some_and(|chat| ChatKind::of(&chat) == ChatKind::Talk) {
 		return Ok(reply::coded(404, "No such lesson", "not_found"));
 	}
 	let params = query(&uri);
@@ -223,7 +264,7 @@ async fn remove(State(app): State<Arc<App>>, Path(id): Path<String>, uri: Uri) -
 	})
 }
 
-/// POST /api/chats/{id}/artifact-ui: saves the learner's invert switch on a demo or figure
+/// POST /api/chats/{id}/artifact-ui: saves the learner's invert switch on a demo
 /// steer. Silent: no wake, no event.
 async fn artifact_ui(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) -> Result<Response, Unhandled> {
 	let body = json_body(body).await.unwrap_or(Json::Null);
@@ -235,8 +276,8 @@ async fn artifact_ui(State(app): State<Arc<App>>, Path(id): Path<String>, body: 
 	};
 	let messages = chat["messages"].items();
 	let target = messages.iter().find(|m| m["id"].as_str() == Some(message_id));
-	if !target.is_some_and(|m| matches!(m["details"]["kind"].as_str(), Some("demo" | "visual"))) {
-		return Ok(error(400, "No demo/figure steer with that message id"));
+	if target.is_none_or(|m| m["details"]["kind"].as_str() != Some(JobKind::Demo.name())) {
+		return Ok(error(400, "No demo steer with that message id"));
 	}
 	app.stores.chats.save_messages(&id, &set_steer_ui_inverted(messages, message_id, inverted))?;
 	Ok(reply::ok())

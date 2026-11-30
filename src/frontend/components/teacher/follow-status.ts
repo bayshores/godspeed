@@ -2,15 +2,12 @@
  * What the agent is doing right now, as one line: the Follow chip and the
  * panel's Activity tab show it. Pure.
  *
- * In order: its newest change while fresh, whether it is teaching at all,
- * the lesson on screen, a file or lesson it is reading for facts, a
- * background job, other work, idle. No agent connected: nothing.
+ * In order: its round of work while it lasts, the lesson on screen, a file
+ * or lesson it is reading for facts, a background job, a lesson turn
+ * elsewhere, idle. Nothing before the first read of the turns running.
  */
-import { isAgentEntry, type AgentAction, type JobKind } from "@/shared/core";
+import type { JobKind } from "@/shared/core";
 
-/** The newest change counts as "what it's doing now" this long, ahead of
- *  live work; then reading a file or a lesson shows. */
-export const NOW_WINDOW_MS = 8_000;
 /** A screen reader hears a new line at most this often. */
 export const ANNOUNCE_GAP_MS = 8_000;
 
@@ -30,31 +27,24 @@ interface Extraction {
 }
 
 interface DoingInputs {
-	agent: { connected: boolean; teaching: boolean; helperHere: boolean; pendingWork: number; pendingTurns: number } | null;
-	/** The agent's newest change while it is fresh (freshAction). */
-	fresh: AgentAction | null;
+	/** The turns running now, in lessons and the Ask page's chats; null until read. */
+	turnsRunning: number | null;
+	/** What the teacher's live round says it does (its newest step or change, or "Working"); null with no live round. */
+	round: string | null;
 	/** The lesson on screen, if one is. */
-	lesson: { streaming: boolean; working: boolean } | null;
+	lesson: { working: boolean } | null;
 	/** Oldest first, as the activity feed lists them. */
 	extractions: readonly Extraction[];
 	jobs: readonly { kind: JobKind }[];
+	/** The Ask page's chats writing a reply, which Activity lists under "You asked": not work elsewhere. */
+	talkTurns: number;
 }
 
 const JOB_TEXT: Record<JobKind, string> = {
 	research: "Looking things up for a lesson",
 	demo: "Building a demo",
-	visual: "Drawing a figure",
 	pdf: "Reading a PDF",
 };
-
-/** The agent's newest change (never the app's or the learner's own
- *  entries) while it is fresh, and how long it stays fresh. */
-export function freshAction(recent: readonly AgentAction[], now: number): { action: AgentAction; leftMs: number } | null {
-	const action = recent.find(isAgentEntry);
-	if (!action) return null;
-	const leftMs = NOW_WINDOW_MS - (now - Date.parse(action.at));
-	return leftMs > 0 ? { action, leftMs } : null;
-}
 
 /** How long a new line waits before a screen reader hears it, given when
  *  the last one was announced. */
@@ -77,17 +67,13 @@ function readingLine(run: Extraction): Omit<AgentDoing, "working"> {
 }
 
 export function agentDoing(i: DoingInputs): AgentDoing | null {
-	const agent = i.agent;
-	if (!agent || !(agent.connected || agent.teaching)) return null;
-	if (i.fresh) return { text: i.fresh.label, working: true };
-	// Connected but not running the work loop: queued work isn't being done.
-	if (!agent.teaching) return { text: "Not teaching yet", working: false };
-	if (i.lesson?.streaming) return { text: "Writing the lesson", working: true };
-	if (i.lesson?.working) return { text: "Working on the lesson", working: true };
-	// A helper does the background work, so the teacher's line leaves it out.
-	const background = agent.helperHere ? null : backgroundLine(i.extractions, i.jobs);
+	if (i.turnsRunning === null) return null;
+	if (i.round) return { text: i.round, working: true };
+	// The lesson's desk says what the teacher does there, so the line says it once.
+	if (i.lesson?.working) return { text: "Working", working: true };
+	const background = backgroundLine(i.extractions, i.jobs);
 	if (background) return { ...background, working: true };
-	if ((agent.helperHere ? agent.pendingTurns : agent.pendingWork) > 0) return { text: "Working", working: true };
+	if (i.turnsRunning > i.talkTurns) return { text: "Working", working: true };
 	return { text: "Idle", working: false };
 }
 

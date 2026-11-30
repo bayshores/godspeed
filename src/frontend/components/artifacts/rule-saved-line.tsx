@@ -17,7 +17,7 @@ function Line({ saved }: { saved: SaveRuleResult }) {
 	const api = useSavedRule(saved.where, saved.rule);
 	const { mode } = api;
 	return (
-		<div data-testid="rule-saved" className="my-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[15px] text-ink">
+		<div data-testid="rule-saved" className="my-2 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 text-ui text-ink">
 			{mode.kind === "removed" ? (
 				<span>Removed the rule: {api.rule}</span>
 			) : mode.kind === "editing" ? (
@@ -31,7 +31,7 @@ function Line({ saved }: { saved: SaveRuleResult }) {
 						Saved a rule for {saved.for}: {api.rule}
 					</span>
 					{mode.kind === "error" ? (
-						<span role="alert" className="text-ans-wrong">
+						<span role="alert" className="lh-rise text-ans-wrong">
 							{mode.message}
 						</span>
 					) : (

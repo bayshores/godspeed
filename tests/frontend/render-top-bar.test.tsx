@@ -53,6 +53,7 @@ const { BarZoom } = await import("../../src/frontend/components/top-bar/bar-zoom
 const { MagnifiedPage, MagnifierProvider } = await import("../../src/frontend/components/magnifier/magnifier.tsx");
 const { PINCH } = await import("../../src/frontend/components/magnifier/magnifier-model.ts");
 const { SearchLessons } = await import("../../src/frontend/components/search-lessons.tsx");
+const { FAST_MS } = await import("../../src/frontend/components/presence.ts");
 const { KeyboardShortcuts } = await import("../../src/frontend/components/keyboard-shortcuts.tsx");
 const { SpaceHead } = await import("../../src/frontend/components/space-page/space-head.tsx");
 const { HeadSignature } = await import("../../src/frontend/components/space-page/head-signature.tsx");
@@ -142,14 +143,15 @@ const click = (el: HTMLElement) => act(async () => el.click());
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 10)));
 
 describe("the top bar's tabs", () => {
-	it("Home, then one tab per open space, then the +", async () => {
+	it("Home, then Ask, then one tab per open space, then the +", async () => {
 		await mount(<SpaceTabs selected="c29" />);
-		assert.deepEqual(texts("[data-testid='space-tabs'] a"), ["Home", "CSE 29", "CSE 212 left"]);
+		assert.deepEqual(texts("[data-testid='space-tabs'] a"), ["Home", "Ask", "CSE 29", "CSE 212 left"]);
 		assert.equal(q("nav-home")!.getAttribute("href"), "/");
+		assert.equal(q("nav-ask")!.getAttribute("href"), "/ask");
 		assert.ok(q("space-option-old") === null, "a closed space has no tab");
 		const strip = q("space-tabs-strip")!;
 		assert.ok(strip.lastElementChild!.firstElementChild === q("space-option-c21") && strip.nextElementSibling!.firstElementChild === q("spaces-plus"), "the + comes right after the last tab, outside the tabs' scroller");
-		assert.ok(strip.previousElementSibling === q("nav-home"), "Home sits before the scroller, so it never scrolls away");
+		assert.ok(strip.previousElementSibling === q("nav-ask") && q("nav-ask")!.previousElementSibling === q("nav-home"), "Home and Ask sit before the scroller, so they never scroll away");
 		assert.match(q("spaces-plus")!.className, /shrink-0/, "the + never squeezes; the tabs do");
 		assert.doesNotMatch(q("space-option-c21")!.className, /shrink-0/);
 		assert.match(q("space-option-c21")!.className, /grid-cols-\[auto_minmax\(auto,max-content\)_auto\]/, "a tab with a tag lets its name give way first");
@@ -170,7 +172,15 @@ describe("the top bar's tabs", () => {
 		assert.equal(q("space-option-c29")!.getAttribute("aria-current"), "page");
 		assert.equal(q("space-option-c21")!.hasAttribute("aria-current"), false);
 		assert.equal(q("nav-home")!.hasAttribute("aria-current"), false);
+		assert.equal(q("nav-ask")!.hasAttribute("aria-current"), false);
 		assert.equal(q("space-option-c29")!.getAttribute("data-teacher-target"), "space:c29");
+	});
+	it("Ask is lit on the Ask page and only there", async () => {
+		await mount(<SpaceTabs selected="ask" />);
+		assert.equal(q("nav-ask")!.getAttribute("aria-current"), "page");
+		assert.equal(q("nav-ask")!.hasAttribute("data-lit"), true);
+		assert.equal(q("nav-home")!.hasAttribute("aria-current"), false);
+		assert.equal(q("space-option-c29")!.hasAttribute("aria-current"), false);
 	});
 	it("a space's tab opens its Progress page and switches the window to it", async () => {
 		await mount(<SpaceTabs selected="today" />);
@@ -235,7 +245,10 @@ describe("the app's size in the bar", () => {
 		act(() => q("bar-zoom")!.click());
 		assert.deepEqual(set, [1]);
 		act(() => push(1));
-		assert.equal(q("bar-zoom"), null);
+		assert.equal(q("bar-zoom")?.getAttribute("data-state"), "closed", "back at 100%, it fades out");
+		assert.equal(q("bar-zoom")!.textContent, "150%", "with the last number it showed");
+		await act(() => new Promise((r) => setTimeout(r, 200)));
+		assert.ok(q("bar-zoom") === null);
 	});
 
 	it("shows nothing at 100%", async () => {
@@ -294,6 +307,8 @@ describe("Search lessons", () => {
 		await click(q("menu-search-lessons")!);
 		await act(async () => {});
 	};
+	// A closing dialog stays while its exit plays.
+	const exited = () => act(async () => new Promise((r) => setTimeout(r, FAST_MS + 10)));
 	const type = async (value: string) => {
 		const field = q("search-lessons-field") as HTMLInputElement;
 		// linkedom's input has no type until one is set, and React only
@@ -313,7 +328,7 @@ describe("Search lessons", () => {
 		assert.match(rows[1]!, /^InductionCSE 21/);
 		assert.match(rows[2]!, /^Loose notesNo space/);
 	});
-	it("typing keeps only the matches; a click opens the lesson and closes the popup", async () => {
+	it("typing keeps only the matches; a click opens the lesson and closes the dialog", async () => {
 		await open();
 		await type("induc");
 		assert.equal(texts("[data-testid='search-lessons-row']").length, 1);
@@ -322,11 +337,13 @@ describe("Search lessons", () => {
 		await type("point");
 		await click(q("search-lessons-row")!);
 		assert.deepEqual(pushed, ["/chat/l1"]);
+		await exited();
 		assert.ok(q("search-lessons") === null);
 	});
 	it("Close closes it", async () => {
 		await open();
 		await click(q("search-lessons-close")!);
+		await exited();
 		assert.ok(q("search-lessons") === null);
 	});
 });
@@ -385,6 +402,7 @@ describe("a space page's head", () => {
 });
 
 describe("the +", () => {
+	const STUDY_ROW = "Study something new" + keyText("new-session");
 	const openList = async () => {
 		await click(q("spaces-plus")!);
 		await act(async () => {});
@@ -408,20 +426,29 @@ describe("the +", () => {
 		await settle();
 		assert.ok(requests.includes("GET /api/chats"));
 	});
-	it("with no closed space and no lesson without one it only offers Add a space", async () => {
+	it("with no closed space and no lesson without one it offers Study something new and Add a space", async () => {
 		await mount(<SpaceTabs selected="c29" />, { spaces: SPACES.filter((s) => !s.closed), lessons: LESSONS.filter((l) => l.spaceId) });
-		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Add a space");
+		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Study something new or add a space");
 		await openList();
-		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), ["Add a space"]);
+		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), [STUDY_ROW, "Add a space"]);
 		assert.doesNotMatch(q("spaces-plus-list")!.textContent!, /Closed/);
 	});
-	it("Add a space, then the closed spaces, then the lessons with no space", async () => {
+	it("Study something new, Add a space, then the closed spaces, then the lessons with no space", async () => {
 		await mount(<SpaceTabs selected="c29" />);
-		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Add a space or reopen a closed one");
+		assert.equal(q("spaces-plus")!.getAttribute("aria-label"), "Study something new, add a space or reopen a closed one");
 		await openList();
 		await settle();
-		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), ["Add a space", "MATH 18", "Lessons with no space"]);
+		assert.deepEqual(texts("[data-testid='spaces-plus-list'] [role='menuitem']"), [STUDY_ROW, "Add a space", "MATH 18", "Lessons with no space"]);
 		assert.equal(document.querySelector("[data-testid='spaces-plus-list'] [role='group']")!.textContent, "ClosedMATH 18");
+	});
+	it("Study something new is a link to the Study page with its key, and closes the list", async () => {
+		await mount(<SpaceTabs selected="c29" />);
+		await openList();
+		assert.equal(q("plus-study")!.getAttribute("href"), "/new");
+		assert.equal(q("plus-study")!.getAttribute("aria-keyshortcuts"), ariaKey("new-session"));
+		await click(q("plus-study")!);
+		await act(async () => {});
+		assert.equal(q("spaces-plus-list")?.getAttribute("data-state") ?? "closed", "closed");
 	});
 	it("Lessons with no space leaves the space and opens Progress", async () => {
 		await mount(<SpaceTabs selected="c29" />);

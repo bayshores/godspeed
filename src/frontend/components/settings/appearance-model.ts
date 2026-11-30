@@ -6,7 +6,7 @@
  * hint of the background's color while staying readable (core/ink.ts).
  */
 
-import { darkBackground, inkFor, readableAccent, resolveSettings, shiftHex, tintFor, type AppIcon, type AppearanceSettings, type EffectiveAppearance } from "@/shared/core";
+import { darkBackground, inkFor, readableAccent, resolveSettings, shiftHex, spotInk, tintFor, type AppIcon, type AppearanceSettings, type EffectiveAppearance } from "@/shared/core";
 
 /** What an appearance write sends: the section without the retired
  *  heading weight and bold and italic colors an older version saved. */
@@ -21,7 +21,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined): Effect
 }
 
 /** Graphite, the stylesheet's background when none is chosen. */
-export const GRAPHITE = "#161616";
+export const GRAPHITE = "#0c0c0c";
 
 /** Paper, the one light background. */
 export const PAPER = "#c9c7bd";
@@ -44,36 +44,34 @@ export const APP_ICONS: ReadonlyArray<{ name: string; icon: AppIcon | null }> = 
 	{ name: "Classic", icon: "classic" },
 ];
 
-/** The app's status colors (right, wrong, delete, the confidence and topic
- *  ramps) before a palette adjusts them. Every palette keeps each one
+/** The app's status colors (right, wrong, delete, the topic ramp) before a
+ *  palette adjusts them. Every palette keeps each one
  *  readable as text on its background and panels, so a fill of one carries
  *  text-background. */
 const STATUS_COLORS: Record<string, string> = {
-	"--lh-ans-right": "#6f9a7e",
-	"--lh-ans-wrong": "#b3665c",
-	"--destructive": "#b3665c",
-	"--lh-conf-1": "#b3665c",
-	"--lh-conf-2": "#c0875a",
-	"--lh-conf-3": "#c2aa5c",
-	"--lh-conf-4": "#8e9467",
-	"--lh-conf-5": "#6f9a7e",
-	"--lh-ramp-1": "#b3665c",
-	"--lh-ramp-2": "#c0875a",
-	"--lh-ramp-3": "#c2aa5c",
-	"--lh-ramp-4": "#8e9467",
-	"--lh-ramp-5": "#6f9a7e",
+	"--lh-ans-right": "#5c9f76",
+	"--lh-ans-wrong": "#c05c51",
+	"--destructive": "#c05c51",
+	"--lh-ramp-1": "#c05c51",
+	"--lh-ramp-2": "#cc8141",
+	"--lh-ramp-3": "#c9a938",
+	"--lh-ramp-4": "#8e9650",
+	"--lh-ramp-5": "#5c9f76",
 };
 
-/** The surfaces and text a background implies. Dark: +8 panel, +16 sheet on a +34 lip, +20
- *  tooltip, +22 tone, +47 edge, a top bar
- *  12 below, text by contrast. Paper: picked by hand, with an ink top bar. */
+/** The eight space colors, the same on every background, and the one ink that reads on each. */
+const SPACE_COLORS: readonly string[] = ["#6f8da6", "#957b94", "#6f9a7e", "#b3665c", "#c2aa5c", "#6e9c9a", "#8e9467", "#a9836a"];
+const ON_SPACE = "#0c0c0c";
+
+/** The surfaces and text a background implies. Dark: a panel and a sheet at +8, the sheet on
+ *  a +46 lip, +22 tone, +47 edge, a top bar 12 below, text by contrast. Paper: picked by
+ *  hand, with an ink top bar. */
 function surfacesOf(background: string) {
 	if (background === PAPER) {
 		return {
 			card: "#d7d5cb",
 			sheet: "#d7d5cb",
 			sheetLip: "#b0aea5",
-			tip: "#dddbd1",
 			accent: "#cfcdc3",
 			border: "#a9a79d",
 			edge: "#6d6b62",
@@ -98,9 +96,8 @@ function surfacesOf(background: string) {
 	const quiet = inkFor(background, "faint", [card, accent]);
 	return {
 		card,
-		sheet: at(16),
-		sheetLip: at(34),
-		tip: at(20),
+		sheet: card,
+		sheetLip: at(46),
 		accent,
 		border: at(47),
 		edge: inkFor(background, "edge", [card]),
@@ -111,16 +108,31 @@ function surfacesOf(background: string) {
 		body: inkFor(background, "body", panels),
 		muted: inkFor(background, "muted", panels),
 		quiet,
-		max: "#ffffff",
+		max: inkFor(background, "max", panels),
 		tint: tintFor(background),
 		line: quiet,
 		wash: "#000000",
 	};
 }
 
+/** The surfaces and text of a resolved appearance. */
+function surfacesFor(a: EffectiveAppearance) {
+	return surfacesOf(a.background === null ? GRAPHITE : readableBackground(a.background));
+}
+
 /** The body text color of a resolved appearance: what `--lh-ink-body` is on the page. */
 export function bodyInkOf(a: EffectiveAppearance): string {
-	return surfacesOf(a.background === null ? GRAPHITE : readableBackground(a.background)).body;
+	return surfacesFor(a).body;
+}
+
+/** The one color a teacher's figure points with, before it is made readable on the sheet. */
+const FIGURE_ACCENT = "#6f8da6";
+
+/** What a teacher's figure is drawn in, in the order of `FIGURE_COLORS`: the text's ink, the
+ *  quiet ink, the accent, and the sheet the lesson's text lies on. */
+export function figureInksOf(a: EffectiveAppearance): string[] {
+	const s = surfacesFor(a);
+	return [s.fg, s.quiet, readableAccent(FIGURE_ACCENT, s.sheet), s.sheet];
 }
 
 /** The palette a background implies. Text must read on the background and
@@ -133,22 +145,15 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--card": s.card,
 		"--lh-sheet": s.sheet,
 		"--lh-sheet-lip": s.sheetLip,
-		"--popover": s.card,
-		"--secondary": s.card,
 		"--muted": s.card,
 		"--accent": s.accent,
-		"--lh-tip": s.tip,
 		"--border": s.border,
-		"--input": s.border,
 		"--lh-edge": s.edge,
 		"--lh-bar": s.bar,
 		"--lh-bar-ink": s.barInk,
 		"--lh-highlight": s.highlight,
 		"--foreground": s.fg,
 		"--card-foreground": s.fg,
-		"--popover-foreground": s.fg,
-		"--secondary-foreground": s.fg,
-		"--accent-foreground": s.fg,
 		"--primary": s.fg,
 		"--primary-foreground": background,
 		"--muted-foreground": s.muted,
@@ -160,6 +165,10 @@ export function derivedPalette(background: string): Record<string, string> {
 		"--lh-line": s.line,
 		"--lh-space-wash": s.wash,
 		...Object.fromEntries(status),
+		"--lh-on-space": ON_SPACE,
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-space-${i + 1}`, color])),
+		// A space's second ink is text too (a quiet count, a source mark), so it reads where text does.
+		...Object.fromEntries(SPACE_COLORS.map((color, i) => [`--lh-spot-${i + 1}`, readableAccent(spotInk(color, background !== PAPER), background, [s.card, s.accent])])),
 	};
 }
 

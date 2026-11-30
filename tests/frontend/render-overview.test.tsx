@@ -176,6 +176,8 @@ function body(props: Partial<Props> = {}, teacher: TeacherApi | null = null) {
 					onStudyPath={() => {}}
 					onStudyDeadline={() => {}}
 					onWorkDeadline={() => {}}
+					onDeadlineDone={() => {}}
+					onDeadlineUndo={() => {}}
 					onAddDeadline={() => {}}
 					{...props}
 				/>
@@ -233,7 +235,7 @@ describe("Progress, top to bottom", () => {
 	it("no space but an unfinished lesson: the side column holds only it", () => {
 		const loose = { ...lesson("u9", "Loose start", ""), unfinished: true as const };
 		const html = render({ hasSpace: false, data: { ...PAYLOAD, lessons: [loose] } });
-		assert.match(text(section(html, "progress-side", "</section>")), /Unfinished Continue Loose start More/);
+		assert.match(text(section(html, "progress-side", "</section>")), /Loose start .*More Continue/);
 		for (const id of ["next-deadline", "space-path", "most-needed"]) assert.ok(!html.includes(id));
 	});
 
@@ -305,7 +307,7 @@ describe("The teacher's note", () => {
 describe("The next deadline", () => {
 	it("the soonest open deadline still ahead: days left, name, day, its problems as blocks and in words, and its page", () => {
 		const html = section(render(), "next-deadline");
-		assert.match(text(html), /2 days HW 5 Thursday Oct 29 2 of 7 problems done/);
+		assert.match(text(html), /2 days HW 5 Thursday Oct 29 Next 2 of 7 problems done Mark done Study/);
 		assert.match(tag(html, "next-deadline-open"), /href="\/space\/deadline\/d1"/);
 		const blocks = section(html, "step-blocks", "</span></span>");
 		assert.equal(blocks.split("bg-ink").length - 1, 2, "two of seven blocks inked");
@@ -332,7 +334,7 @@ describe("The next deadline", () => {
 	it("nothing measured yet: name, day and key, with no blocks and no words", () => {
 		const html = section(render({ data: { ...PAYLOAD, deadlines: [deadline("d3", "Reading", "2026-11-06", { kind: "exam", topics: [], ready: null })] } }), "next-deadline");
 		assert.ok(!html.includes("next-deadline-progress") && !html.includes("Not measured"));
-		assert.match(text(html), /Reading Friday Nov 6 Study/);
+		assert.match(text(html), /Reading Friday Nov 6 Mark done Study/);
 	});
 
 	it("no deadlines and no path: one line over the ways to add them, with no key of its own", () => {
@@ -435,24 +437,36 @@ describe("Lessons", () => {
 
 	it("the unfinished ones in the side column, the finished ones in Lessons, never both, each newest first", () => {
 		const page = html();
-		assert.match(text(section(page, "unfinished-lessons")), /> Unfinished Continue Induction proofs More Work on Homework 4 More $/);
+		assert.match(text(section(page, "unfinished-lessons")), /> Induction proofs 1 hour ago 3 of 5 More Continue Work on Homework 4 More $/);
 		assert.match(text(section(page, "lesson-record")), new RegExp(`> Lessons Study something new ${studyKeyRe} Yesterday Big-O basics More Recursion More Oct 20 Just looked More $`));
 	});
 
-	it("an unfinished row opens its lesson and shows its steps as blocks, a homework its problems; the card's key opens the first", () => {
+	it("the newest unfinished lesson tops the card with its steps and the bright key; the older ones are rows, a homework with its problems", () => {
+		const card = section(html(), "unfinished-lessons");
+		assert.match(tag(card, "lesson-row"), /href="\/chat\/u1"/);
+		assert.match(card, /data-teacher-target="lesson:u1"/);
+		assert.match(tag(card, "step-blocks"), /aria-label="Step 3 of 5"/);
+		assert.match(tag(card, "unfinished-key"), /href="\/chat\/u1"/);
+		assert.match(tag(card, "unfinished-key"), /lh-btn-main/);
+		assert.match(section(card, "unfinished-key", "</a>"), />Continue(<|$)/);
 		const rows = rowsOf(html(), "unfinished-lessons");
-		assert.equal(rows.length, 2);
-		assert.match(tag(rows[0]!, "lesson-row"), /href="\/chat\/u1"/);
-		assert.match(tag(rows[0]!, "lesson-row"), /data-teacher-target="lesson:u1"/);
-		assert.match(tag(rows[0]!, "step-blocks"), /aria-label="Step 3 of 5"/);
-		assert.match(tag(html(), "unfinished-key"), /href="\/chat\/u1"/);
-		assert.match(section(html(), "unfinished-key", "</a>"), />Continue(<|$)/);
-		assert.match(tag(rows[1]!, "step-blocks"), /aria-label="2 of 7 problems done"/);
+		assert.equal(rows.length, 1);
+		assert.match(tag(rows[0]!, "lesson-row"), /href="\/chat\/u2"/);
+		assert.match(rows[0]!, /data-teacher-target="lesson:u2"/);
+		assert.match(tag(rows[0]!, "step-blocks"), /aria-label="2 of 7 problems done"/);
 	});
 
-	it("the key says Work on it when the first unfinished lesson is homework", () => {
+	it("the top lesson says when it was left and where it stopped", () => {
+		const left = (extra: Partial<LessonProgress>) => text(section(render({ data: { ...PAYLOAD, lessons: [{ ...LESSONS[1]!, ...extra }] } }), "unfinished-left", "</p>"));
+		assert.match(left({}), />1 hour ago$/);
+		assert.match(left({ inTopic: "Free list" }), />1 hour ago, in the middle of Free list$/);
+		assert.match(left({ stop: { at: hoursAgo(1), next: "Coalescing" } }), />1 hour ago, Coalescing is next$/);
+	});
+
+	it("a homework on top says Work on it and counts its problems", () => {
 		const only = render({ data: { ...PAYLOAD, lessons: LESSONS.filter((l) => l.chatId !== "u1") } });
 		assert.match(section(only, "unfinished-key", "</a>"), />Work on it(<|$)/);
+		assert.match(text(section(only, "unfinished-lessons")), /2 of 7 problems done More Work on it/);
 	});
 
 	it("a finished row: the day once where it changes, a square per answer in order, the title; no squares with no answers", () => {
@@ -485,8 +499,44 @@ describe("Lessons", () => {
 		assert.ok(!render({ data: { ...PAYLOAD, lessons: unfinished(4) } }).includes("unfinished-show-all"));
 	});
 
-	it("no unfinished lessons: no Unfinished sheet", () => {
+	it("no unfinished lessons: no card for them", () => {
 		assert.ok(!render().includes("unfinished-lessons"));
+	});
+});
+
+describe("Under the lesson to continue", () => {
+	const unfinished: LessonProgress = { ...lesson("u1", "Half done", ""), unfinished: true };
+	const withCard = (data: Partial<Props["data"]>) => render({ data: { ...PAYLOAD, lessons: [unfinished], ...data } });
+
+	it("it is first in the column, and every other key is plain", () => {
+		const page = withCard({ deadlines: DEADLINES, facts: FACTS, path: path(3, 0) });
+		assert.ok(page.indexOf('data-testid="unfinished-lessons"') < page.indexOf('data-testid="next-deadline"'));
+		assert.ok(page.includes('data-testid="deadline-study"') && page.includes('data-testid="deadline-work"'));
+		assert.equal(page.split("lh-btn-main").length - 1, 1);
+		assert.doesNotMatch(tag(withCard({ path: path(3, 0) }), "space-path-study"), /lh-btn-main/, "the path in the deadline card's place too");
+	});
+
+	it("a deadline key that would open the same lesson is left out", () => {
+		const homework = (extra: Partial<DeadlineProgress>) => withCard({ deadlines: [deadline("d1", "HW 5", "2026-10-29", extra)] });
+		const working = homework({ continueHomework: "u1" });
+		assert.ok(!working.includes('data-testid="deadline-work"') && working.includes('data-testid="deadline-study"'));
+		const studying = homework({ continueStudy: { chatId: "u1" } });
+		assert.ok(studying.includes('data-testid="deadline-work"') && !studying.includes('data-testid="deadline-study"'));
+		const exam = (chatId: string) => withCard({ deadlines: [deadline("d2", "Midterm 2", "2026-11-05", { kind: "exam", continueStudy: { chatId } })] });
+		assert.ok(!exam("u1").includes("next-deadline-start"));
+		assert.doesNotMatch(tag(exam("other"), "next-deadline-start"), /lh-btn-main/);
+	});
+
+	it("an interview's Add the date is the bright key only with none above it", () => {
+		const bright = (data: Props["data"]) => {
+			let main: boolean | undefined;
+			render({ data, waiting: (m) => void (main = m) });
+			return main;
+		};
+		assert.equal(bright(PAYLOAD), true);
+		assert.equal(bright({ ...PAYLOAD, deadlines: DEADLINES }), false);
+		assert.equal(bright({ ...PAYLOAD, path: path(3, 0) }), false);
+		assert.equal(bright({ ...PAYLOAD, lessons: [unfinished] }), false);
 	});
 });
 
@@ -594,6 +644,37 @@ describe("clicks", () => {
 		assert.equal(el.querySelector('[data-testid="space-path-show-all"]'), null);
 	});
 
+	it("Next turns the card to the deadline due after, and around to the soonest; with one ahead there is no Next", async () => {
+		const el = await mount({});
+		const name = () => el.querySelector('[data-testid="next-deadline-open"]')!.textContent;
+		assert.equal(name(), "HW 5");
+		await click(el, "next-deadline-next");
+		assert.equal(name(), "Midterm 2");
+		await click(el, "next-deadline-next");
+		assert.equal(name(), "HW 5");
+		assert.ok(!render({ data: { ...PAYLOAD, deadlines: [DEADLINES[0]!] } }).includes("next-deadline-next"));
+	});
+
+	it("Mark done keeps the card on that deadline: the stamp, Undo and no key to start, then Next moves on", async () => {
+		const ticked: string[] = [];
+		const unticked: string[] = [];
+		const props = { onDeadlineDone: (d: DeadlineProgress) => void ticked.push(d.id), onDeadlineUndo: (d: DeadlineProgress) => void unticked.push(d.id) };
+		const el = await mount(props);
+		await click(el, "next-deadline-done");
+		assert.deepEqual(ticked, ["d1"]);
+		// The save's answer: the same deadlines with that one done.
+		await act(async () => root!.render(body({ ...props, data: { ...PAYLOAD, deadlines: DEADLINES.map((d) => (d.id === "d1" ? { ...d, done: true } : d)) } })));
+		const card = el.querySelector('[data-testid="next-deadline"]')!;
+		assert.match(card.textContent!, /^Done\s*HW 5/);
+		assert.match(card.querySelector('[data-testid="next-deadline-open"]')!.className, /line-through/);
+		for (const gone of ["next-deadline-done", "deadline-keys"]) assert.equal(card.querySelector(`[data-testid="${gone}"]`), null);
+		await click(el, "next-deadline-undo");
+		assert.deepEqual(unticked, ["d1"]);
+		await click(el, "next-deadline-next");
+		assert.equal(el.querySelector('[data-testid="next-deadline-open"]')!.textContent, "Midterm 2");
+		assert.equal(el.querySelector('[data-testid="next-deadline-next"]'), null, "no other one is ahead");
+	});
+
 	it("Add a deadline, with none ahead", async () => {
 		let added = 0;
 		const el = await mount({ data: { ...PAYLOAD, deadlines: DEADLINES.slice(2) }, onAddDeadline: () => added++ });
@@ -681,15 +762,21 @@ describe("clicks", () => {
 			assert.equal(failed.getAttribute("role"), "alert");
 			await click(el, "lesson-row-menu");
 			await act(async () => (document.querySelector('[data-testid="ctx-rename"]') as HTMLButtonElement).click());
-			assert.equal(q(el, "lesson-rename-failed"), null);
+			assert.equal(q(el, "lesson-rename-failed")?.getAttribute("data-state"), "closed", "it fades out");
+			await act(() => new Promise((r) => setTimeout(r, 200)));
+			assert.ok(q(el, "lesson-rename-failed") === null);
 		});
 
-		it("a deleted lesson's row goes at once", async () => {
+		it("a deleted lesson's row fades out at once, out of reach, and then goes", async () => {
 			serve((_url, init) => (init?.method === "DELETE" ? Response.json({ graphRevision: 2 }) : Response.json({})));
 			const el = await mount({ data: { ...PAYLOAD, lessons: ROWS } });
 			await click(el, "lesson-row-menu");
 			await act(async () => (document.querySelector('[data-testid="ctx-delete"]') as HTMLButtonElement).click());
 			await act(async () => (document.querySelector('[data-testid="delete-confirm"]') as HTMLButtonElement).click());
+			const gone = el.querySelector('[data-testid="lesson-row"][title="Induction"]')!.closest("li")!;
+			assert.equal(gone.getAttribute("data-state"), "closed");
+			assert.ok(gone.hasAttribute("inert"), "a leaving row takes no click or focus");
+			await act(() => new Promise((r) => setTimeout(r, 200)));
 			assert.deepEqual(rowTitles(el), ["Pointers"]);
 		});
 	});

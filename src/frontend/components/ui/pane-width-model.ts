@@ -15,12 +15,16 @@ export function storedWidth(raw: string | null, bounds: PaneBounds): number {
 	return Number.isFinite(n) ? clampWidth(n, bounds) : bounds.initial;
 }
 
+/** Which edge of the pane the handle sits on: "left" for a right-docked pane, "right" for a left-docked one. */
+export type HandleSide = "left" | "right";
+
 /**
- * The width while dragging. The handle sits on the pane's left edge, so
- * the pane widens as the pointer moves left.
+ * The width while dragging. A left-edge handle widens the pane as the
+ * pointer moves left; a right-edge handle widens it as the pointer moves right.
  */
-export function draggedWidth(startWidth: number, startX: number, x: number, bounds: PaneBounds): number {
-	return clampWidth(startWidth + startX - x, bounds);
+export function draggedWidth(startWidth: number, startX: number, x: number, bounds: PaneBounds, side: HandleSide = "left"): number {
+	const delta = side === "left" ? startX - x : x - startX;
+	return clampWidth(startWidth + delta, bounds);
 }
 
 /** How far one arrow press moves a pane's border (px). */
@@ -31,9 +35,10 @@ const KEY_STEP = 16;
  * its keys. The arrows move the border the way they point; Home and End
  * jump to the narrowest and widest.
  */
-export function keyedWidth(width: number, key: string, bounds: PaneBounds): number | null {
+export function keyedWidth(width: number, key: string, bounds: PaneBounds, side: HandleSide = "left"): number | null {
 	if (key === "Home") return bounds.min;
 	if (key === "End") return bounds.max;
 	if (key !== "ArrowLeft" && key !== "ArrowRight") return null;
-	return clampWidth(width + (key === "ArrowLeft" ? KEY_STEP : -KEY_STEP), bounds);
+	const growKey = side === "left" ? "ArrowLeft" : "ArrowRight";
+	return clampWidth(width + (key === growKey ? KEY_STEP : -KEY_STEP), bounds);
 }

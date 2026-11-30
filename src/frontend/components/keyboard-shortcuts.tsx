@@ -23,8 +23,10 @@ import { actionForBinding, bindingForAction, bindingKeys, eventBinding, isTyping
 import { showFocusRingAfterTab, trapTabInDialog } from "@/frontend/components/focus-hygiene";
 import { usePresence } from "@/frontend/components/presence";
 import { useSpaces } from "@/frontend/components/space-context";
+import { ASK_PAGE, ASK_RESUME_STATE, isAskPage } from "@/frontend/components/teacher/ask-place";
 import { followMoves } from "@/frontend/components/teacher/follow";
 import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { KEYCAP } from "@/frontend/components/ui/key-hint";
 
 export function KeyboardShortcuts() {
 	const navigate = useNavigate();
@@ -91,8 +93,8 @@ export function KeyboardShortcuts() {
 			// pass through so the field keeps them.
 			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey)) return;
 
-			// Claim Mod+F so Chromium's whole-window finder cannot open too.
-			if (action === "find") e.preventDefault();
+			// Claim Mod+F (browser finder) and Mod+B (file tree) so defaults don't fire too.
+			if (action === "find" || action === "toggle-file-tree") e.preventDefault();
 			run(action);
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -117,7 +119,8 @@ export function KeyboardShortcuts() {
 					// With a space, the same switch Follow makes for a change's space.
 					const moves = followMoves({ page, spaceId: space === "none" ? null : (space ?? active) }, { path: location.pathname, activeSpace: active, lessonDraft: false, asked: true });
 					if (moves.switchSpace) setActive(moves.switchSpace.to);
-					navigateRef.current(page);
+					const resume = page === ASK_PAGE && !isAskPage(location.pathname);
+					navigateRef.current(page, resume ? { state: ASK_RESUME_STATE } : undefined);
 				} else run(item as KeyAction);
 			}),
 		[run],
@@ -134,7 +137,7 @@ export function KeyboardShortcuts() {
 
 	if (!presence.mounted) return null;
 	return createPortal(
-		<DialogSheet title="Keyboard shortcuts" state={presence.state} testid="shortcuts" onClose={() => setShortcutsOpen(false)} className="w-[780px]">
+		<DialogSheet title="Keyboard shortcuts" state={presence.state} testid="shortcuts" onClose={() => setShortcutsOpen(false)} wide>
 			<ShortcutList />
 		</DialogSheet>,
 		document.body,
@@ -147,13 +150,13 @@ function ShortcutList() {
 		<div className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
 			{KEY_SCOPES.map(({ scope, label }) => (
 				<div key={scope} className="flex flex-col gap-0.5">
-					<h3 className="text-lg text-ink">{label}</h3>
+					<h3 className="lh-inner-title">{label}</h3>
 					{KEYBOARD_ACTIONS.filter((a) => a.scope === scope).map((a) => (
-						<div key={a.id} className="flex items-center justify-between gap-4 py-1.5 text-[15px] text-ink">
+						<div key={a.id} className="flex items-center justify-between gap-4 py-1.5 text-ui text-ink">
 							{a.label}
 							<span className="flex shrink-0 gap-1.5">
 								{bindingKeys(bindingForAction(a.id)).map((key, i) => (
-									<kbd key={i} className="rounded-[2px] border-[1.5px] border-ink bg-background px-2 py-0.5 font-[inherit] text-sm">
+									<kbd key={i} className={KEYCAP}>
 										{key}
 									</kbd>
 								))}

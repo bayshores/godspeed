@@ -2,9 +2,9 @@
  * The strip down the window's right edge: what it marks at rest, the rows
  * its peek lists, and what a click on it does. Pure.
  */
-import type { AgentStatus } from "@/frontend/components/agent-status";
 import { DAY, dueAtMs } from "@/frontend/components/countdown-model";
-import type { TeacherTerminalState, TerminalRole } from "@/frontend/components/terminal/terminal-model";
+import { lessonHref } from "@/frontend/components/overview/overview-model";
+import { askHref } from "@/frontend/components/teacher/ask-place";
 import { plural } from "@/frontend/lib/plural";
 import type { WorkProgress } from "@/frontend/components/work/work-model";
 
@@ -55,68 +55,60 @@ export function dueSoon(deadlines: readonly DueSoon[], nowMs: number, pathname: 
 
 /** A row of the peek, under the teacher's status. */
 type PeekRow =
-	/** Background work's screen waits for the learner: the row shows it. */
-	| { kind: "background" }
 	/** A reply waits in another lesson: the row's Open goes there. */
 	| { kind: "ready"; lesson: ReadyLesson }
 	/** Background work under way, as plain words. */
 	| { kind: "work"; work: WorkProgress };
 
-/** The strip's square: it breathes while the teacher works, and is hollow while the teacher is off. */
-export type Square = "working" | "still" | "off";
+/** The strip's square: it breathes while the teacher works. */
+export type Square = "working" | "still";
 
 /** The words on the strip's highlighter. */
 type Flag = "needs you" | "your turn";
 
 interface StripView {
 	square: Square;
-	/** The agent's screen that waits for the learner, the teacher's first. */
-	need: TerminalRole | null;
+	/** The page of the chat whose teacher waits for the learner to allow something: a chat of
+	 *  the Ask page first, then a lesson. */
+	waitsAt: string | null;
 	/** What waits for the learner first, on the highlighter. */
 	flag: Flag | null;
 	/** First what waits for the learner, then what works. */
 	rows: PeekRow[];
 }
 
-/**
- * The strip from what is live. `panelOpen`: the open panel's head says what
- * the teacher and background work need, so the strip leaves both out and a
- * click closes the panel.
- */
+/** The strip from what is live. */
 export function stripView(i: {
-	agent: AgentStatus | null;
-	terminal: TeacherTerminalState | null;
+	/** The Ask page's chat whose card waits to be allowed. */
+	talkWaits: string | null;
 	/** The teacher works. */
 	working: boolean;
-	/** Background work's screen waits for the learner. */
-	background: boolean;
 	work: WorkProgress | null;
 	ready: readonly ReadyLesson[];
-	panelOpen: boolean;
+	/** The lessons whose teacher waits for the learner to allow something, oldest first. */
+	asking: readonly string[];
 }): StripView {
-	const teacherNeeds = i.terminal === "needsYou";
-	const need: TerminalRole | null = i.panelOpen ? null : teacherNeeds ? "teacher" : i.background ? "helper" : null;
-	const here = i.terminal !== null || !!i.agent?.connected || !!i.agent?.teaching;
+	const lesson = i.asking[0];
+	const waitsAt = i.talkWaits !== null ? askHref(i.talkWaits) : lesson !== undefined ? lessonHref(lesson) : null;
 	const rows: PeekRow[] = [
-		...(i.background && !i.panelOpen ? [{ kind: "background" } as const] : []),
 		...i.ready.map((lesson) => ({ kind: "ready", lesson }) as const),
 		...(i.work ? [{ kind: "work", work: i.work } as const] : []),
 	];
 	return {
-		square: !here ? "off" : i.working && !!i.agent && !teacherNeeds ? "working" : "still",
-		need,
-		flag: need ? "needs you" : i.ready.length > 0 ? "your turn" : null,
+		square: i.working && !waitsAt ? "working" : "still",
+		waitsAt,
+		flag: waitsAt ? "needs you" : i.ready.length > 0 ? "your turn" : null,
 		rows,
 	};
 }
 
 /**
- * What a click on the strip does: an agent's screen that needs the learner
- * shows (the teacher's wherever it is, its own window too); else the open
- * panel closes; else it opens.
+ * What a click on the strip does: the page of the chat whose teacher waits
+ * for the learner to allow something opens (`waitsAt`); else the open panel
+ * closes; else it opens.
  */
-export function stripClick(need: TerminalRole | null, panelOpen: boolean): { show: TerminalRole } | "open" | "close" {
-	if (need) return { show: need };
+export function stripClick(waitsAt: string | null, panelOpen: boolean): { go: string } | "open" | "close" {
+	if (waitsAt) return { go: waitsAt };
 	return panelOpen ? "close" : "open";
 }
 

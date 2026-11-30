@@ -1,43 +1,28 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
-import { prefersReducedMotion } from "@/frontend/components/presence";
-import { cn } from "@/frontend/lib/utils";
-import { textPages, type ReadingTarget } from "./agent-at-work-model";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import type { DeskReading } from "@/shared/core";
+import { EASE_OUT, prefersReducedMotion } from "@/frontend/components/presence";
+import { textPages } from "./page-stage-model";
 import { pdfPageUrl, useReadingDoc, type ReadingDoc } from "./use-reading-doc";
 
 /**
- * THE PAPER ON THE DESK: the file the teacher opened in this reply, as sheets of
- * paper in a well (globals.css .lh-desk-well) cut at its stepped corners. The
- * view drifts down through all of it once, then settles on the part being read,
- * whose lines the highlighter marks. The paper itself lies still. The plan
- * beside it names the file and the place, so the paper carries no label.
+ * THE PAPER ON THE DESK: one sheet lying on the page, with a page of the file the teacher reads.
+ * While the teacher reads it, the view drifts down through all of the file once, then settles on
+ * the part being read; in a text file the highlighter marks the lines. Before any read it lies
+ * still on the first page of the teacher's first file (`still`). The sheet is one page tall, and
+ * shorter in a room that is: the page is then cut at the sheet's foot. The step beside it names
+ * the file and the place, so the paper carries no label.
  */
 
 /** PDFs longer than this show only their first pages. */
 const MAX_PDF_PAGES = 80;
 
-/** A short text file is a US letter page. */
+/** A short text file is a US letter page, and the sheet is one such page whatever the file. */
 const LETTER = 8.5 / 11;
-
-/** The paper sits in the middle of the well, as tall as its pages are, and the well cuts it.
- *  It is a picture of the file, so screen readers skip it. */
-const INSET = "px-6 pt-8";
-
-/** A page is never wider than this, so its type keeps the size of a printed page. */
-const PAGE = "mx-auto w-full max-w-[560px]";
-
-/** The paper lies over the well, so however long the file is, the well is only as tall as the desk. */
-function PaperWell({ children }: { children: ReactNode }) {
-	return (
-		<div className="lh-desk-well lh-sheet relative min-h-0 flex-1">
-			<div className="absolute inset-0 overflow-hidden">{children}</div>
-		</div>
-	);
-}
 
 /** The file the teacher has open: its pages, which drift through the whole file the first time
  *  and then move to each new place it reads. The highlighter waits while the pages drift, so one
  *  thing moves at a time. */
-export function PageStage({ reading, className }: { reading: ReadingTarget; className?: string }) {
+export function PageStage({ reading, still, arrives }: { reading: DeskReading; still: boolean; arrives: boolean }) {
 	const doc = useReadingDoc(reading.path);
 	const scrollerRef = useRef<HTMLDivElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
@@ -49,7 +34,7 @@ export function PageStage({ reading, className }: { reading: ReadingTarget; clas
 	useLayoutEffect(() => {
 		const scroller = scrollerRef.current;
 		const stage = stageRef.current;
-		if (!doc || !scroller || !stage) return;
+		if (!doc || !scroller || !stage || still) return;
 		const target = scroller.querySelector<HTMLElement>("[data-reading-here]");
 		const room = Math.max(0, scroller.scrollHeight - stage.clientHeight);
 		const goal = target ? Math.min(room, Math.max(0, target.offsetTop - stage.clientHeight / 3)) : 0;
@@ -78,21 +63,21 @@ export function PageStage({ reading, className }: { reading: ReadingTarget; clas
 			if (!scroller.getAnimations().some((a) => a !== drift && a.playState === "running")) delete stage.dataset.drifting;
 		};
 		drift.finished.then(settle, settle);
-	}, [doc, anchor]);
+	}, [doc, anchor, still]);
+
+	// A file the teacher turns to steps in on the sheet; the one the desk opened on is simply there.
+	useLayoutEffect(() => {
+		if (doc && arrives && !prefersReducedMotion()) scrollerRef.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: EASE_OUT });
+	}, [doc, arrives]);
 
 	return (
 		// The file is not lesson text, and Find could never scroll into this stage.
-		<div data-session-find-exclude="" className={cn("flex min-h-0 min-w-0 flex-1 flex-col", className)}>
-			<PaperWell>
-				<div ref={stageRef} className="h-full overflow-hidden">
-					<div aria-hidden className={INSET}>
-						<div ref={scrollerRef} className={cn("relative flex flex-col gap-4 will-change-transform", PAGE)}>
-							{doc?.kind === "text" && <TextPages text={doc.text} from={from} to={to} />}
-							{doc?.kind === "pdf" && reading.kind === "pdf" && <PdfPages path={reading.path} doc={doc} page={reading.page} />}
-						</div>
-					</div>
-				</div>
-			</PaperWell>
+		<div ref={stageRef} data-testid="desk-paper" data-open={still ? undefined : ""} data-session-find-exclude="" className="lh-sheet lh-paper min-h-0 overflow-hidden" style={{ aspectRatio: LETTER }}>
+			{/* A picture of the file, so screen readers skip it. Between two pages the paper's edge shows as a band. */}
+			<div ref={scrollerRef} aria-hidden className="flex flex-col gap-1 bg-(--lh-paper-lip) will-change-transform">
+				{doc?.kind === "text" && <TextPages text={doc.text} from={from} to={to} />}
+				{doc?.kind === "pdf" && reading.kind === "pdf" && <PdfPages path={reading.path} doc={doc} page={reading.page} />}
+			</div>
 		</div>
 	);
 }
@@ -109,15 +94,15 @@ function TextPage({ start, lines, from, to }: { start: number; lines: string[]; 
 			</div>
 		);
 	};
-	if (!ranged) return <div className="text-[12px] leading-[1.55]">{lines.map(row)}</div>;
+	if (!ranged) return <div className="text-sm leading-normal">{lines.map(row)}</div>;
 	const a = Math.max(0, from - start);
 	const b = Math.min(lines.length, to - start + 1);
-	const faded = "opacity-40 transition-opacity duration-500";
+	const faded = "opacity-40 transition-opacity duration-(--lh-dur-page)";
 	return (
-		<div className="text-[12px] leading-[1.55]">
+		<div className="text-sm leading-normal">
 			{a > 0 && <div className={faded}>{lines.slice(0, a).map(row)}</div>}
 			{b > a && (
-				<div className="lh-read-mark -ml-5 pl-5 text-[#111]">
+				<div className="lh-read-mark -ml-5 pl-5">
 					{lines.slice(a, b).map((line, i) => row(line, a + i))}
 				</div>
 			)}
@@ -130,7 +115,7 @@ function TextPage({ start, lines, from, to }: { start: number; lines: string[]; 
 const TextPages = memo(function TextPages({ text, from, to }: { text: string; from: number | null; to: number | null }) {
 	const pages = useMemo(() => textPages(text), [text]);
 	return pages.map((page) => (
-		<div key={page.start} className="lh-sheet lh-paper px-6 py-5" style={{ aspectRatio: LETTER }}>
+		<div key={page.start} className="bg-(--lh-paper) px-6 py-5" style={{ aspectRatio: LETTER }}>
 			<TextPage start={page.start} lines={page.lines} from={from} to={to} />
 		</div>
 	));
@@ -138,9 +123,10 @@ const TextPages = memo(function TextPages({ text, from, to }: { text: string; fr
 
 function PdfPages({ path, doc, page }: { path: string; doc: Extract<ReadingDoc, { kind: "pdf" }>; page: number | null }) {
 	return Array.from({ length: Math.min(doc.pageCount, MAX_PDF_PAGES) }, (_, i) => i + 1).map((n) => (
-		<div key={n} data-reading-here={n === page ? "" : undefined} className="lh-sheet lh-paper relative overflow-hidden" style={{ aspectRatio: doc.aspect }}>
-			<img src={pdfPageUrl(path, n)} alt={`Page ${n}`} loading={page !== null && Math.abs(n - page) <= 1 ? "eager" : "lazy"} className="size-full object-contain" />
-			{n === page && <span className="lh-read-mark absolute top-0 bottom-0 left-0 w-1.5" />}
+		// The page's white takes the paper's color: the picture is multiplied onto it. The picture
+		// is laid into the page's box, so a picture that is late or missing never changes that box.
+		<div key={n} data-reading-here={n === page ? "" : undefined} className="relative bg-(--lh-paper)" style={{ aspectRatio: doc.aspect }}>
+			<img src={pdfPageUrl(path, n)} alt={`Page ${n}`} loading={page !== null && Math.abs(n - page) <= 1 ? "eager" : "lazy"} className="absolute inset-0 size-full object-contain mix-blend-multiply" />
 		</div>
 	));
 }

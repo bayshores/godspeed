@@ -5,10 +5,10 @@ import { FIELD } from "@/frontend/components/ui/field";
 import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 import { jsonInit, send, serverError } from "@/frontend/lib/api";
 import { cn } from "@/frontend/lib/utils";
-import { AgentNeed } from "./agent-need";
 import { pickedLabel, type Picked } from "./space-step-model";
 import { StepSheet } from "./step-sheet";
 import { useReturn } from "./use-return";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /** Step 2: name the first space and optionally add its notes (a folder to
  *  link or files to copy in). Skip goes on without a space. */
@@ -20,7 +20,6 @@ export function SpaceStep({ onDone }: { onDone: (spaceId: string | null) => void
 	const [error, setError] = useState<string | null>(null);
 	// Set when the space was made but some files failed: Continue goes on.
 	const [madeId, setMadeId] = useState<string | null>(null);
-	const [screen, setScreen] = useState(false);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const canSave = (name.trim() !== "" || madeId !== null) && !busy;
 
@@ -79,8 +78,7 @@ export function SpaceStep({ onDone }: { onDone: (spaceId: string | null) => void
 
 	const summary = pickedLabel(picked);
 	return (
-		<StepSheet at={2} wide={screen} title="Add your first space" sub="Each space gets its own lessons and knowledge graph. You can add more later.">
-			<AgentNeed open={screen} onOpen={() => setScreen(true)} />
+		<StepSheet at={2} title="Add your first space" sub="Each space gets its own lessons and knowledge graph. You can add more later.">
 			<div className="flex flex-col gap-1.5">
 				<label className={LABEL_TEXT} htmlFor="onboarding-space-name">
 					Space name
@@ -120,21 +118,17 @@ export function SpaceStep({ onDone }: { onDone: (spaceId: string | null) => void
 					onDragLeave={() => setOver(false)}
 					onDrop={(e) => void onDrop(e)}
 					className={cn(
-						"lh-press lh-well flex h-[150px] w-full flex-col items-center justify-center gap-1.5 rounded px-6 text-center",
+						"lh-press lh-well flex h-[150px] w-full flex-col items-center justify-center gap-1.5 lh-notch px-6 text-center",
 						over ? "bg-highlight" : "hover:bg-tone",
 					)}
 				>
-					<span className="text-[17px] text-ink">{summary ? "Drop to replace, or click to choose again" : "Drop files or a folder here"}</span>
-					<span data-testid="onboarding-drop-hint" className="max-w-full truncate text-sm text-ink-2">
+					<span className="text-item text-ink">{summary ? "Drop to replace, or click to choose again" : "Drop files or a folder here"}</span>
+					<span data-testid="onboarding-drop-hint" className="max-w-full truncate text-ui text-ink-2">
 						{summary ?? "A linked folder keeps adding new notes by itself."}
 					</span>
 				</button>
 			</div>
-			{error && (
-				<p role="alert" className="whitespace-pre-wrap text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} className="whitespace-pre-wrap text-ui text-ans-wrong" />
 			<div className="flex items-center pt-2">
 				{!madeId && (
 					<button type="button" data-testid="onboarding-skip" className="lh-btn lh-btn-quiet" onClick={() => onDone(null)}>

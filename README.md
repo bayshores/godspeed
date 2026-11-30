@@ -28,7 +28,6 @@
   <a href="https://github.com/bayshores/godspeed/releases/latest"><img src="https://img.shields.io/github/v/release/bayshores/godspeed?label=version&color=b85c57" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/stage-alpha-b85c57" alt="Stage: alpha">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-b85c57" alt="License AGPL-3.0"></a>
-  <a href="https://m8ven.ai/mcp/bayshores-godspeed-1epilf?s=readme"><img src="https://m8ven.ai/badge/mcp/bayshores-godspeed-1epilf" alt="M8ven Score"></a>
 </p>
 
 <p align="center">
@@ -54,13 +53,13 @@ After a right answer the teacher can give you one sentence to keep, and it shows
 
 I was using Claude to study for discrete math and it kept going in circles. I'd get stuck on a counting problem, work through it with Claude, and then ten days later I'd get stuck on basically the same problem in a new chat that had no idea we'd already done this. I even wrote a tutoring skill so it would give me hints instead of answers, but that didn't really help because every new chat still knew nothing about me.
 
-So godspeed keeps all of that outside the chat. It saves your lessons, your answers, how sure you were on each one and a graph of what you know, and whatever agent you use (Claude Code, Codex or anything else with MCP) teaches from that.
+So godspeed keeps all of that outside the chat. It saves your lessons, your answers, how sure you were on each one and a graph of what you know, and the agent you already use (Claude Code or Codex) teaches from that.
 
 ## Where it came from
 
 godspeed is a fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) by Amos Blomqvist, and the way it teaches comes from there. Working out where your understanding stops, building up from that one step at a time and saving what you learn as a graph were all in LearnHarness before I touched anything.
 
-I forked it in late October because I couldn't hook it up to the Claude plan I was already paying for, and I didn't want to buy API credits on top of that. So the first thing I changed was who does the teaching. godspeed has no model built in, and the agent you already use connects to it over MCP and teaches from there.
+I forked it in late October because I couldn't hook it up to the Claude plan I was already paying for, and I didn't want to buy API credits on top of that. So the first thing I changed was who does the teaching. godspeed has no model built in, and it runs the agent you already use on your own plan to teach you.
 
 After that I kept changing it to fit how I actually study, and about 1,500 commits later it's pretty much its own app. Spaces, files, deadlines, homework, mocks, cheat sheets, paths, plugins, the calculator and the look all got added here.
 
@@ -82,7 +81,7 @@ It isn't noticeably faster to use, it's just a lot smaller and lighter on your c
 | Part | What it does |
 | --- | --- |
 | Spaces | One for each thing you study, like a course, a certification or a language. Each has its own lessons, files, graph, deadlines and cheat sheets. |
-| Files | PDFs, Word and PowerPoint files, EPUB books, notes, code, transcripts and lecture recordings. Or link a folder, Google Drive works too. |
+| Files | PDFs, Word and PowerPoint files, EPUB books, notes, code, transcripts and lecture recordings. Link (or unlink) a folder — Google Drive works too — and browse it live in the Folders view with inline previews or the `⌘B` file tree drawer. |
 | Deadlines | Exams, homework, quizzes, projects and interviews. Home shows the next one big, with a button to start studying for it, and the week ahead as seven day columns with a Later column after them. |
 | Paths | No syllabus? Tell your agent your goal, like "I want to become a backend developer", and it writes a path of topics in order. Study takes the next one you haven't got down yet. |
 | Knowledge graph | What your files and lessons cover, as one picture of the space that zooms like a map. Each topic is a figure of its facts, and a fact lights up as you get it right. |
@@ -91,8 +90,9 @@ It isn't noticeably faster to use, it's just a lot smaller and lighter on your c
 | Mocks | Take a mock on any exam, quiz or interview deadline, timed or not. |
 | Cheat sheets | Your agent makes a PDF cheat sheet for a deadline, and you tell it what to change. |
 | Plugins | Small add-ons for a lesson or a space, like one that turns the question you're on into a meme. A plugin can't open your files. Add one in Settings or [make your own](docs/plugins/README.md). They're new, so how they work can still change. |
+| Noise | Click Noise in the top bar for soft brown noise while you study. Your computer makes it, so there's no audio to download. |
 | Calculator | End a calculation with `=` in any box and the answer shows up in grey. It does algebra, derivatives and integrals too. |
-| Your agent's screen | Click your teacher's strip on the window's right edge to open it. You can ask your agent to set up spaces or add deadlines there. |
+| Ask & teacher strip | Chat with your teacher on the Ask page to set up spaces, add deadlines, or plan big workspace updates with interactive Plan Cards you can approve or steer. Click the right-edge strip on any page to see live activity and Follow controls. |
 
 <table>
   <tr>
@@ -115,7 +115,7 @@ It isn't noticeably faster to use, it's just a lot smaller and lighter on your c
 
 ## How it works
 
-![How godspeed works: you study in the godspeed app, your own agent teaches through MCP, and your data stays on your computer](docs/assets/how-godspeed-works.png)
+![How godspeed works: you study in the godspeed app, your own agent teaches inside it, and your data stays on your computer](docs/assets/how-godspeed-works.png)
 
 The teacher figures out where your understanding stops, from your answers and how sure you were. It plans the steps from there to your next deadline, and each step builds on something you already get. You predict, read the explanation, then check yourself. After that you get problems where you have to pick the right idea on your own.
 
@@ -126,23 +126,21 @@ What you learn is saved as facts linked back to the lesson they came from, so th
 Download it with the buttons at the top, and it updates itself after that.
 
 - Mac needs macOS 14 or newer.
-- Claude Code needs version 2.1.330 or newer. If godspeed says it needs an update, run `claude update`.
+- Claude Code needs version 2.1.331 or newer (run `claude update` if godspeed says yours is older). Codex needs version 0.169.0 or newer.
 - Windows will say "Windows protected your PC" because the app isn't signed there. Click **More info**, then **Run anyway**.
 - Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb) for Ubuntu 22.04 or newer and Debian 12 or newer.
 
-Open it and click **Start Claude Code**, or pick Codex under **Use another agent**. godspeed runs your agent inside the app in its own `~/godspeed` folder, so it stays out of your other chats, and then you can start a lesson.
-
-Any other MCP app works too, and **Other app** shows the address and token (Streamable HTTP, `Authorization: Bearer <token>`).
+Open it and pick Claude Code or Codex under **Your teacher**, and godspeed checks it's installed and signed in. It runs your agent inside the app in its own `~/godspeed` folder, so it stays out of your other chats, and then you can start a lesson.
 
 <details>
-<summary>More on how the agent connects</summary>
+<summary>More on how godspeed runs your agent</summary>
 
 <br>
 
-- While godspeed is open it runs an MCP server on your computer. Only programs on your computer that hold the token can connect.
-- While you think, Claude Code waits in a background hook, so it spends no tokens until you answer. godspeed starts it without your own plugins, MCP servers and skills, which every request would otherwise carry.
-- A second session of your agent reads your files and builds the graph in the background, so the teacher stays free for you.
-- **Change command** under **Settings → Connection** sets what godspeed runs instead of `claude` or `codex`.
+- Your agent spends no tokens while you think, only once you answer. godspeed starts it without your own plugins, MCP servers and skills, which every request would otherwise carry.
+- New study files and background space checks wait for your approval before running, so you stay in control of token usage, and running background checks or deadline asks can be stopped at any time.
+- When your agent wants to run a command, edit a file, or make a big workspace change, it asks first with Allow / Deny / Instead… or an interactive Plan Card where you can uncheck steps or steer it with Do it differently.
+- **Start command** under **Settings → Teacher** sets what godspeed runs instead of `claude` or `codex`.
 - Ask your agent to set up your spaces, and it builds them from your course files.
 - Agents can save short notes about you (like "the midterm is over") so the next one knows. You can see and delete them under **Settings → Teaching → Remembered**.
 

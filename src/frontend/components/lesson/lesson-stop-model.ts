@@ -1,6 +1,6 @@
 /**
- * A lesson's stop: what Keep going leads to when no opener is stored, and
- * the card that lights when he comes back to it. Pure.
+ * A lesson's stop: what Keep going leads to when no opener is stored, and the
+ * card that lights when he comes back to it. Pure.
  */
 import { isQuestionTool, lessonStop, PRACTICE_CONCLUDE_TOOL, shownOpeners, type LhMessage } from "@/shared/core";
 import { answerAnchorSelector, toolCardSelector } from "./card-anchors";

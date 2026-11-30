@@ -6,6 +6,7 @@ import { LABEL_TEXT } from "@/frontend/components/ui/label-text";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { Segmented } from "@/frontend/components/ui/segmented";
 import { MINUTES, QUESTIONS, clampTo, type StepRange } from "./mocks-model";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 const LIMITS = [
 	{ value: "none", label: "No time limit" },
@@ -63,11 +64,7 @@ function MockBoxForm({ onWrite }: { onWrite: (questions: number, minutes: number
 				<Segmented label="Time" testid="mock-box-time" options={LIMITS} value={limited ? "limit" : "none"} disabled={busy} onChange={(v) => setLimited(v === "limit")} />
 			</div>
 			{limited && <Stepper label="Minutes" range={MINUTES} value={minutes} disabled={busy} testid="mock-box-minutes" onChange={setMinutes} />}
-			{error && (
-				<p role="alert" data-testid="mock-box-error" className="text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} data-testid="mock-box-error" className="text-ui text-ans-wrong" />
 			<Key data-testid="mock-box-write" busy={busy} onClick={() => void write()} className="lh-btn-main self-end">
 				Write the mock
 			</Key>
@@ -75,7 +72,8 @@ function MockBoxForm({ onWrite }: { onWrite: (questions: number, minutes: number
 	);
 }
 
-const STEP = "lh-btn h-10 w-10 shrink-0 justify-center px-0";
+/** A glyph key, square at a key's height. */
+const STEP = "lh-btn w-10 shrink-0 justify-center px-0";
 
 /** A number with − and + beside it; it can be typed too, and stays in its range. */
 function Stepper({ label, range, value, disabled, testid, onChange }: { label: string; range: StepRange; value: number; disabled: boolean; testid: string; onChange: (n: number) => void }) {
@@ -107,7 +105,7 @@ function Stepper({ label, range, value, disabled, testid, onChange }: { label: s
 						if (typed !== null) onChange(clampTo(range, Number.parseFloat(typed), value));
 						setTyped(null);
 					}}
-					className="h-10 w-[72px] [appearance:textfield] lh-well rounded text-center font-count text-lg text-ink [&::-webkit-inner-spin-button]:m-0 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:m-0 [&::-webkit-outer-spin-button]:appearance-none"
+					className="h-10 w-[72px] [appearance:textfield] lh-well lh-notch text-center font-count text-ink [&::-webkit-inner-spin-button]:m-0 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:m-0 [&::-webkit-outer-spin-button]:appearance-none"
 				/>
 				<button type="button" data-testid={`${testid}-more`} aria-label={`More ${label.toLowerCase()}`} disabled={disabled || value >= range.max} onClick={() => step(range.step)} className={STEP}>
 					<PixelIcon name="plus" />

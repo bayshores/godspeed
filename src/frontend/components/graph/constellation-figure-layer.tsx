@@ -30,8 +30,8 @@ const LEADS = 0.55;
 /** A pointed star's name tag: its line height and its longest name, in letters. */
 export const TAG_H = 22;
 const TAG_CHARS = 44;
-/** The name tag's text size (text-xs). */
-export const TAG_PX = 12;
+/** The name tag's text size (text-sm). */
+export const TAG_PX = 13;
 
 /** Half a fact's drawn size near: a square, or a moon from MOON_PITCH. */
 export const starHalf = (moons: boolean) => (moons ? MOON_HALF : SQUARE_HALF);
@@ -258,7 +258,7 @@ export function NameTag({ text, left, top, w, leader }: { text: string; left: nu
 					/>
 				</svg>
 			)}
-			<div aria-hidden data-testid="graph-name-tag" className="lh-fade lh-sheet pointer-events-none absolute z-20 whitespace-nowrap px-2 text-xs text-foreground" style={{ left, top, width: w, lineHeight: `${TAG_H}px` }}>
+			<div aria-hidden data-testid="graph-name-tag" className="lh-fade lh-sheet pointer-events-none absolute z-20 whitespace-nowrap px-2 text-sm text-foreground" style={{ left, top, width: w, lineHeight: `${TAG_H}px` }}>
 				{text}
 			</div>
 		</>

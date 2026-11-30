@@ -12,6 +12,11 @@ describe("a keypress reaches its action's event", () => {
 		assert.equal(bindingForAction("toggle-user-thinking"), "mod+t");
 		assert.equal(kbdEventForAction("toggle-user-thinking"), "lh:kbd-toggle-user-thinking");
 	});
+	it("mod+b is the toggle-file-tree action", () => {
+		assert.equal(actionForBinding("mod+b"), "toggle-file-tree");
+		assert.equal(bindingForAction("toggle-file-tree"), "mod+b");
+		assert.equal(kbdEventForAction("toggle-file-tree"), "lh:kbd-toggle-file-tree");
+	});
 	it("the search shortcut opens Search lessons", () => {
 		assert.equal(kbdEventForAction("sessions-search"), "lh:kbd-sessions-search");
 	});
@@ -35,10 +40,9 @@ describe("keys an older version let the learner change", () => {
 });
 
 describe("keys that bind to nothing", () => {
-	it("shift+tab, mod+k and mod+b (there is no sidebar to toggle)", () => {
+	it("shift+tab and mod+k", () => {
 		assert.equal(actionForBinding("shift+tab") ?? null, null);
 		assert.equal(actionForBinding("mod+k") ?? null, null);
-		assert.equal(actionForBinding("mod+b") ?? null, null);
 		assert.ok(!KEYBOARD_ACTIONS.some((a) => (a.id as string) === "toggle-sidebar"));
 	});
 	it("the Alt lesson cycle", () => {

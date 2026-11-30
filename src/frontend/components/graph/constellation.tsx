@@ -21,13 +21,14 @@ import { makeRouter, toStars } from "./constellation-routes.ts";
 import { NAME_PX, fitPicture, namesHidden } from "./constellation-fit.ts";
 import { NAME_AFTER, RIM_AFTER, frozenDelays, lineDelay, type Reveal } from "./constellation-reveal.ts";
 import { MOON_PITCH, STAR_CAP, camShowing, drawnRect, isNear, nearRamp, pitchOf, project, starPitch, toLayout, viewRect, type Aim, type Bleed, type CameraMemory, type Frame } from "./constellation-camera.ts";
-import { BAND, PictureSvg } from "./constellation-edges.tsx";
+import { PictureSvg } from "./constellation-edges.tsx";
 import { FigureLayer, NameTag, TAG_H, TAG_PX, starHalf, tagLabel, useDrawIn } from "./constellation-figure-layer.tsx";
 import { tagSpot, tipSpot } from "./constellation-tips.ts";
 import { useCamera } from "./use-camera.ts";
 import { useArrival, useDrawnSky, useFigures } from "./use-figure.ts";
 import { useInViewReport, type InView } from "./use-in-view.ts";
 import { prefersReducedMotion } from "@/frontend/components/presence";
+import { DITHER_BAND } from "@/frontend/lib/dither";
 import type { Place } from "./constellation-figure.ts";
 import { DIM, FADE, FAINT } from "./styles.ts";
 
@@ -274,7 +275,7 @@ export function Constellation({
 	const around = zoomed ? drawnRect(cam, frame, bleed, MARGIN) : viewRect(cam, frame, MARGIN);
 	// Zoomed in, the picture is drawn past its box (out to the window's sides) and dissolves at its top and bottom.
 	/** Where a name or the name tag shows whole while zoomed in: the drawn area, short of its dissolving edges. */
-	const clear = zoomed ? { x0: -bleed.left, x1: shownW + bleed.right, y0: BAND - bleed.top, y1: frame.h + bleed.bottom - BAND } : null;
+	const clear = zoomed ? { x0: -bleed.left, x1: shownW + bleed.right, y0: DITHER_BAND - bleed.top, y1: frame.h + bleed.bottom - DITHER_BAND } : null;
 	const nearView = (x: number, y: number) => x >= around.x0 && x <= around.x1 && y >= around.y0 && y <= around.y1;
 
 	// Fixed for each reveal: a re-fit never moves a running animation, and a
@@ -656,7 +657,7 @@ export function Constellation({
 			{looseK && note && !zoomed && (
 				<p
 					data-testid="graph-sorts-next"
-					className={startOf(looseK.topic.id) === undefined ? "pointer-events-none absolute text-center text-[15px] text-ink-2" : "lh-reveal pointer-events-none absolute text-center text-[15px] text-ink-2"}
+					className={startOf(looseK.topic.id) === undefined ? "pointer-events-none absolute text-center text-ui text-ink-2" : "lh-reveal pointer-events-none absolute text-center text-ui text-ink-2"}
 					style={{ left: 0, width: shownW, top: Math.round(sy(looseK.cy) + looseK.r * kk + NOTE_GAP), ["--lh-at" as string]: `${(startOf(looseK.topic.id) ?? 0) + NAME_AFTER}ms` }}
 				>
 					{note}
@@ -667,7 +668,7 @@ export function Constellation({
 				<span
 					key={hovered.topic.id}
 					aria-hidden
-					className="lh-fade pointer-events-none absolute whitespace-nowrap text-xs leading-4 text-muted-foreground"
+					className="lh-fade pointer-events-none absolute whitespace-nowrap text-sm leading-4 text-muted-foreground"
 					style={{ left: sx(topicTip.left), top: sy(topicTip.top) }}
 				>
 					{topicCountLine(hovered.topic.members.length, hovered.topic)}
@@ -677,7 +678,7 @@ export function Constellation({
 				<div aria-hidden className="lh-fade pointer-events-none absolute z-20 flex" style={{ left: starTip.left, top: starTip.top, width: starTip.w }}>
 					<div className="lh-sheet flex w-full flex-col gap-1 px-3.5 pt-2.5 pb-3.5">
 						<div className="text-sm text-foreground">{pointed.name}</div>
-						<div className="text-xs text-muted-foreground">{factCellLabel(pointed)}</div>
+						<div className="text-sm text-muted-foreground">{factCellLabel(pointed)}</div>
 					</div>
 				</div>
 			)}

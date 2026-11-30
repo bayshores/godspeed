@@ -1,4 +1,4 @@
-//! The space tools' work (space-actions.ts), shared by the outside agent's MCP server, lessons
+//! The space tools' work (space-actions.ts), shared by the Ask page's chat, lessons
 //! and deadline requests: each checks its arguments, changes the space, records what it changed for the
 //! teacher's panel, and returns what the agent sees. `caller` names the agent in the panel's rows;
 //! `send` gives a new lesson its first message (the chat handler's input, passed in by the
@@ -22,22 +22,22 @@ use gs_json::{Json, json};
 use crate::App;
 use crate::app::agent_actions::note_agent_action;
 
-/// Study files are read by the agent itself, as background work items.
-pub const READING_NOTE: &str = "The reading work comes to you through wait_for_work; it does not progress until you run the loop.";
-
 /// Sends a lesson's first message (chat id, text); Err holds the refusal's body text.
 pub type SendFirstMessage = Arc<dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
 
 /// How the window shows a caller's changes, by who asked for them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-	/// The learner, in a lesson or in godspeed's own teacher terminal: the window opens the lesson
-	/// or space it starts even with Follow off.
+	/// The learner, in a lesson or in the Ask page's chat: the window opens the lesson or
+	/// space it starts even with Follow off.
 	Started,
-	/// The outside agent or a page: Follow shows each change.
+	/// A page's request (a deadline's): Follow shows each change.
 	Asked,
 	/// godspeed's own check: each change is listed, marked `background`, and Follow stays put.
 	Background,
+	/// A study lesson's own deadline: listed, marked `stay`, and Follow keeps the lesson on
+	/// screen.
+	Stay,
 }
 
 /// The space tools for one caller.
@@ -66,9 +66,9 @@ fn local_now() -> String {
 }
 
 /// What an agent hears when it asks for something in a closed space.
-pub const CLOSED_SPACE: &str = "This space is closed. Ask the learner to reopen it first.";
+pub(crate) const CLOSED_SPACE: &str = "This space is closed. Ask the learner to reopen it first.";
 
-pub fn no_space_text(space_id: &str) -> String {
+pub(crate) fn no_space_text(space_id: &str) -> String {
 	format!("No space \"{space_id}\". Use list_spaces.")
 }
 
@@ -116,11 +116,14 @@ impl SpaceActions {
 
 	/// Each change is recorded for the panel and returned for the chat.
 	pub(super) fn done(&self, value: Json, mut changes: Vec<Json>) -> ToolOutcome {
+		let mark = match self.mark {
+			Mark::Background => Some("background"),
+			Mark::Stay => Some("stay"),
+			Mark::Started | Mark::Asked => None,
+		};
 		for change in &mut changes {
-			if self.mark == Mark::Background
-				&& let Some(obj) = change.as_obj_mut()
-			{
-				obj.insert("background", true);
+			if let (Some(mark), Some(obj)) = (mark, change.as_obj_mut()) {
+				obj.insert(mark, true);
 			}
 			note_agent_action(&self.app, self.caller.as_deref(), change);
 		}

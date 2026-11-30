@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use gs_agent::subagents::headless::{DemoRunResult, HeadlessApi};
 use gs_agent::teacher::prompt_segments::{AgentKind, all_segment_paths};
-use gs_agent::teacher::teacher_agent::{AgentBuildOptions, compose_instructions, create_homework_agent, create_practice_agent, create_prober_agent, create_study_agent, create_teacher_agent};
+use gs_agent::teacher::teacher_agent::{AgentBuildOptions, LessonSetup, compose_instructions, homework_setup, practice_setup, prober_setup, study_setup, teacher_setup};
 use gs_agent::tools::space::{SpaceSearch, SpaceToolContext};
 use gs_agent::tools::fn_tool::FnTool;
-use gs_agent::tools::space_actions::SpaceActions;
+use gs_agent::tools::space_actions::{LessonDeadlines, SpaceActions};
 use gs_agent::tools::graph::SearchGraph;
 use gs_agent::tools::homework::{ProblemList, HomeworkToolContext, homework_tools};
 use gs_agent::tools::jobs::JobToolContext;
@@ -32,10 +33,9 @@ use gs_core::messages::citations::CheckedMarks;
 use gs_core::spaces::space_tools::{SpaceChange, ToolOutcome};
 use gs_core::contracts::space::SPACE_ICONS;
 use gs_engine::turn::abort::Abort;
-use gs_engine::turn::agent::Agent;
-use gs_engine::turn::faux::{Engine, Scripted, faux_model};
 use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
 use gs_json::{Json, Obj, json, parse, stringify};
+use gs_pdf::RenderedPdfPage;
 use gs_search::index::PassageRef;
 use gs_store::prompt_overrides::PromptOverrides;
 use parking_lot::Mutex;
@@ -51,6 +51,29 @@ impl ProblemPages for NoPages {
 
 fn no_pages() -> Arc<dyn ProblemPages> {
 	Arc::new(NoPages)
+}
+
+/// What draws a figure: every SVG renders, nothing else is asked of it.
+struct Drawing;
+
+impl HeadlessApi for Drawing {
+	fn unavailable_reason(&self) -> Option<String> {
+		None
+	}
+	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<DemoRunResult, String>> {
+		Box::pin(async { Err("no demos here".to_owned()) })
+	}
+	fn render_svg<'a>(&'a self, _svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+		Box::pin(async { Ok(b"png".to_vec()) })
+	}
+	fn render_pdf_pages<'a>(&'a self, _pdf_path: &'a Path, _pages: &'a [i64], _dpi: Option<f64>) -> BoxFuture<'a, Result<Vec<RenderedPdfPage>, String>> {
+		Box::pin(async { Ok(Vec::new()) })
+	}
+}
+
+/// A side that only draws figures.
+fn drawing_side() -> LessonSide {
+	LessonSide { visual: Some(Arc::new(Drawing)), ..LessonSide::default() }
 }
 
 const FILE_TOOLS: [&str; 4] = ["read", "ls", "find", "grep"];
@@ -316,10 +339,11 @@ impl World {
 			}),
 			search_graph: Some(search_graph(vec![graph_node("n_a", "Alpha"), graph_node("n_b", "Beta")])),
 			save_rule: Some(save_rule()),
-			space_actions: Some(space_actions()),
+			deadlines: Some(LessonDeadlines::Any(space_actions())),
 			// Recorded before open_page; its tool is checked beside its code.
 			open_page: None,
 			write_vault_note: None,
+			visual: drawing_side().visual,
 		}
 	}
 
@@ -450,16 +474,14 @@ fn plan_result(mermaid: &str) -> Json {
 	}
 }
 
-fn agent_facts(agent: &Agent) -> Json {
-	let messages = agent.messages();
-	let tools: Vec<String> = messages[0]["toolsAdded"].items().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
-	json!({ "systemPrompt": messages[0]["content"].clone(), "tools": tools, "messages": messages.len() })
+fn agent_facts(setup: &LessonSetup) -> Json {
+	let tools: Vec<&str> = setup.host.tool_names().collect();
+	json!({ "systemPrompt": setup.prompt.as_str(), "tools": tools })
 }
 
 fn agents(prompts: &PromptOverrides) -> Json {
 	let w = world();
-	let engine = || Engine { model: faux_model("godspeed-agent", "agent", "outside-agent", "Outside agent (MCP)", 200_000.0, 32_000.0), respond: Scripted::new() };
-	let opts = || AgentBuildOptions::new(engine(), prompts);
+	let opts = || AgentBuildOptions::new(prompts);
 	let toggled = |toggles: Json| AgentBuildOptions { tool_toggles: Some(toggles), ..opts() };
 	let rules = || Some("The learner's rules:\n- Use Python.".to_owned());
 	let off = || json!({ "research": false, "pdf": false });
@@ -468,15 +490,15 @@ fn agents(prompts: &PromptOverrides) -> Json {
 	let deadline = Deadline::new(Vec::new());
 	let explicit: Vec<Arc<dyn Tool>> = bare_question_tools().into_iter().map(FnTool::into_arc).collect();
 	json!({
-		"prober": agent_facts(&create_prober_agent(&w.prober("lesson"), opts())),
-		"prober with rules and toggles": agent_facts(&create_prober_agent(&w.prober("lesson"), AgentBuildOptions { learner_rules: rules(), ..toggled(off()) })),
-		"teacher": agent_facts(&create_teacher_agent(Some(&teacher()), opts())),
-		"teacher with toggles": agent_facts(&create_teacher_agent(Some(&teacher()), AgentBuildOptions { learner_rules: rules(), ..toggled(json!({ "demo": false, "visual": false, "research": false, "pdf": false })) })),
-		"teacher bare": agent_facts(&create_teacher_agent(None, opts())),
-		"practice": agent_facts(&create_practice_agent(&w.practice("lesson"), toggled(off()))),
-		"study": agent_facts(&create_study_agent(&study, toggled(json!({ "demo": false })))),
-		"homework": agent_facts(&create_homework_agent(&w.homework("lesson", deadline), AgentBuildOptions { learner_rules: rules(), ..opts() })),
-		"explicit tools": agent_facts(&create_teacher_agent(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(json!({ "quiz": false })) })),
+		"prober": agent_facts(&prober_setup(&w.prober("lesson"), opts())),
+		"prober with rules and toggles": agent_facts(&prober_setup(&w.prober("lesson"), AgentBuildOptions { learner_rules: rules(), ..toggled(off()) })),
+		"teacher": agent_facts(&teacher_setup(Some(&teacher()), opts())),
+		"teacher with toggles": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { learner_rules: rules(), ..toggled(json!({ "demo": false, "visual": false, "research": false, "pdf": false })) })),
+		"teacher bare": agent_facts(&teacher_setup(None, opts())),
+		"practice": agent_facts(&practice_setup(&PracticeToolContext { side: drawing_side(), ..w.practice("lesson") }, toggled(off()))),
+		"study": agent_facts(&study_setup(&study, toggled(json!({ "demo": false })))),
+		"homework": agent_facts(&homework_setup(&HomeworkToolContext { side: drawing_side(), ..w.homework("lesson", deadline) }, AgentBuildOptions { learner_rules: rules(), ..opts() })),
+		"explicit tools": agent_facts(&teacher_setup(Some(&teacher()), AgentBuildOptions { tools: Some(explicit), ..toggled(json!({ "quiz": false })) })),
 	})
 }
 
@@ -508,7 +530,7 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	let mut prober_minimal = w.prober("lesson");
 	prober_minimal.side = LessonSide::default();
 	let mut prober_full = w.prober("lesson");
-	prober_full.side = w.side();
+	prober_full.side = LessonSide { visual: None, ..w.side() };
 	let teacher_full = TeacherToolContext { side: w.side(), ..w.teacher("lesson") };
 	let study_ctx = StudyToolContext { teacher: teacher_full.clone(), graph_nodes: Some(nodes_of(vec![json!({ "id": "n_a", "name": "Alpha" })])), check_marks: marks_kept(), pages: no_pages(), writes_plan: false, problems: None };
 	let study_planning = StudyToolContext { writes_plan: true, ..study_ctx.clone() };
@@ -530,6 +552,19 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	case("registry: homework full", describe(&homework_tools(&homework_full, None)));
 	case("registry: bare questions", describe(&bare_question_tools()));
 	case("icons", SPACE_ICONS.iter().map(|(icon, _)| Json::from(*icon)).collect());
+
+	let groups = [question_cases().await, probe_and_plan_cases().await, job_and_space_cases().await, practice_and_homework_cases().await];
+	for (name, value) in groups.into_iter().flatten() {
+		case(name, value);
+	}
+	case("agents: system prompts and tool lists", agents(&prompts));
+	cases
+}
+
+/// The question tools: quiz, explain, probe and recall, and the bare ones.
+async fn question_cases() -> Vec<(&'static str, Json)> {
+	let mut cases: Vec<(&'static str, Json)> = Vec::new();
+	let mut case = |name: &'static str, value: Json| cases.push((name, value));
 
 	let w = world();
 	let reg = teacher_tools(&w.teacher("lesson"), None);
@@ -578,6 +613,13 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 		"questions: bare",
 		script(&bare_question_tools(), vec![("quiz", quiz_args()), ("quiz", with(&quiz_args(), vec![("nodeId", "anything".into())])), ("ask_user_question", json!({ "question": "Q", "options": "[1" }))]).await,
 	);
+	cases
+}
+
+/// The probe's gate and record, the plan and the work plan.
+async fn probe_and_plan_cases() -> Vec<(&'static str, Json)> {
+	let mut cases: Vec<(&'static str, Json)> = Vec::new();
+	let mut case = |name: &'static str, value: Json| cases.push((name, value));
 
 	let w = world();
 	let first = script(&prober_tools(&w.prober("lesson"), None), vec![("probe_done", done_args()), ("probe", probe_args()), ("probe_done", done_args())]).await;
@@ -627,15 +669,22 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	let w = world();
 	let reg = teacher_tools(&w.teacher("lesson"), None);
 	case("work plan", script(&reg, vec![("work_plan", json!({ "items": ["a", "b", "c"], "done": 1 })), ("work_plan", json!({ "items": ["a", "b", "c"], "done": 4 }))]).await);
+	cases
+}
+
+/// Background jobs, the space tools and the graph search.
+async fn job_and_space_cases() -> Vec<(&'static str, Json)> {
+	let mut cases: Vec<(&'static str, Json)> = Vec::new();
+	let mut case = |name: &'static str, value: Json| cases.push((name, value));
 
 	let w = world();
-	let reg = teacher_tools(&w.teacher("lesson"), None);
+	let reg = teacher_tools(&TeacherToolContext { side: drawing_side(), ..w.teacher("lesson") }, None);
 	let out = script(
 		&reg,
 		vec![
 			("research", json!({ "question": "Why?", "context": "For the lesson." })),
 			("demo", json!({ "title": "Osc", "brief": "A spring." })),
-			("visual", json!({ "brief": "A triangle." })),
+			("visual", json!({ "svg": "<svg viewBox=\"0 0 100 100\"><title>Triangle</title><path d=\"M10 90 L50 10 L90 90 Z\" fill=\"none\" stroke=\"var(--ink)\"/></svg>" })),
 			("pdf", json!({ "path": "/a.pdf", "question": "Summarize." })),
 		],
 	)
@@ -687,6 +736,13 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 			"failing": script(&failing, vec![("search_graph", json!({ "query": "Alpha" }))]).await,
 		}),
 	);
+	cases
+}
+
+/// Practice problems with their gate and targets, a study problem, and the homework flow.
+async fn practice_and_homework_cases() -> Vec<(&'static str, Json)> {
+	let mut cases: Vec<(&'static str, Json)> = Vec::new();
+	let mut case = |name: &'static str, value: Json| cases.push((name, value));
 
 	let w = world();
 	let reg = practice_tools(&w.practice("lesson"), None);
@@ -765,10 +821,9 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	let reg = homework_tools(&w.homework("homework", deadline.clone()), None);
 	let out = script(&reg, vec![("problem", json!({ "number": "2b", "statement": "s" })), ("conclude", json!({ "outcome": "solvedWithHints", "verdict": "v" }))]).await;
 	case("homework: record seeds the gate", json!({ "out": out, "done": deadline.done.lock().clone() }));
-
-	case("agents: system prompts and tool lists", agents(&prompts));
 	cases
 }
+
 
 /// Where the first differing character is, with some of what comes around it.
 fn first_difference(got: &str, want: &str) -> String {

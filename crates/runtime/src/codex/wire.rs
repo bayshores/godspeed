@@ -1,0 +1,414 @@
+//! Everything `codex app-server` names: its methods and the shapes of what goes each way, from
+//! its generated types (`codex app-server generate-ts --experimental`, v2). Client tools are an
+//! experimental part of that protocol, so what may change is kept in this one file.
+
+use gs_json::{Json, Obj, json};
+
+use crate::event::{Ask, Part, ToolCall, ToolReply, Usage, Verdict, token_count};
+use crate::models::Model;
+use crate::session::SessionSpec;
+
+pub(crate) const INITIALIZE: &str = "initialize";
+pub(crate) const INITIALIZED: &str = "initialized";
+pub(crate) const ACCOUNT_READ: &str = "account/read";
+pub(crate) const LOGIN_START: &str = "account/login/start";
+pub(crate) const LOGIN_CANCEL: &str = "account/login/cancel";
+pub(crate) const MODEL_LIST: &str = "model/list";
+pub(crate) const THREAD_START: &str = "thread/start";
+pub(crate) const THREAD_RESUME: &str = "thread/resume";
+pub(crate) const THREAD_UNSUBSCRIBE: &str = "thread/unsubscribe";
+pub(crate) const TURN_START: &str = "turn/start";
+pub(crate) const TURN_STEER: &str = "turn/steer";
+pub(crate) const TURN_INTERRUPT: &str = "turn/interrupt";
+
+/// Codex's usual Auto: commands run without asking and may write only in the session's folder
+/// (the thread's cwd), and Codex asks the learner before it needs more than that.
+const SANDBOX: &str = "workspace-write";
+const APPROVAL_POLICY: &str = "on-request";
+
+/// Client tools (`dynamicTools`) are behind the experimental flag.
+pub(crate) fn initialize(version: &str) -> Json {
+	json!({
+		"clientInfo": { "name": "godspeed", "title": "godspeed", "version": version },
+		"capabilities": { "experimentalApi": true, "requestAttestation": false },
+	})
+}
+
+/// What godspeed's threads leave out, as Claude Code runs with no setting sources. godspeed's own
+/// settings folder holds none of the learner's setup, but Codex still adds by default: the ChatGPT
+/// apps of the account signed in, sub-agents, a list of skills (the learner's `~/.agents/skills`
+/// among them), and the folder's AGENTS.md.
+fn thread_config() -> Json {
+	json!({
+		"features.apps": false,
+		"agents.enabled": false,
+		"skills.include_instructions": false,
+		"project_doc_max_bytes": 0,
+	})
+}
+
+pub(crate) fn account_read() -> Json {
+	json!({ "refreshToken": false })
+}
+
+/// A ChatGPT sign-in into godspeed's own Codex folder; Codex answers with a page to open.
+pub(crate) fn login_start() -> Json {
+	json!({ "type": "chatgpt" })
+}
+
+/// The sign-in's id and the page to open, from `account/login/start`'s answer.
+pub(crate) fn login_started(result: &Json) -> Option<(String, String)> {
+	Some((result["loginId"].as_str()?.to_owned(), result["authUrl"].as_str()?.to_owned()))
+}
+
+pub(crate) fn login_cancel(login: &str) -> Json {
+	json!({ "loginId": login })
+}
+
+fn tools(spec: &SessionSpec) -> Json {
+	spec.tools.iter().map(|tool| json!({ "type": "function", "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema })).collect()
+}
+
+/// The settings a thread starts and resumes with. The tools are kept with a thread, so a resume
+/// cannot name them.
+fn settings(spec: &SessionSpec) -> Obj {
+	let mut settings = Obj::new();
+	settings.insert("cwd", spec.cwd.to_string_lossy().into_owned());
+	settings.insert("model", spec.model.clone());
+	settings.insert("sandbox", SANDBOX);
+	settings.insert("approvalPolicy", APPROVAL_POLICY);
+	settings.insert("developerInstructions", spec.instructions.clone());
+	settings.insert("config", thread_config());
+	settings
+}
+
+pub(crate) fn thread_start(spec: &SessionSpec) -> Json {
+	let mut params = settings(spec);
+	params.insert("dynamicTools", tools(spec));
+	params.insert("ephemeral", !spec.persist);
+	Json::Obj(params)
+}
+
+pub(crate) fn thread_resume(thread: &str, spec: &SessionSpec) -> Json {
+	let mut params = Obj::new();
+	params.insert("threadId", thread);
+	params.extend(settings(spec));
+	// Only new turns matter; the history stays with Codex.
+	params.insert("excludeTurns", true);
+	Json::Obj(params)
+}
+
+/// The thread id in a `thread/start` or `thread/resume` result.
+pub(crate) fn thread_id(result: &Json) -> Option<String> {
+	result["thread"]["id"].as_str().map(str::to_owned)
+}
+
+pub(crate) fn thread_unsubscribe(thread: &str) -> Json {
+	json!({ "threadId": thread })
+}
+
+fn input(parts: &[Part]) -> Json {
+	parts
+		.iter()
+		.map(|part| match part {
+			Part::Text(text) => json!({ "type": "text", "text": text, "text_elements": [] }),
+			Part::Image { mime, base64 } => json!({ "type": "image", "url": format!("data:{mime};base64,{base64}") }),
+		})
+		.collect()
+}
+
+/// A model picked since the last turn goes with the next one, and stays for the turns after.
+pub(crate) fn turn_start(thread: &str, parts: &[Part], model: Option<&str>) -> Json {
+	let mut params = json!({ "threadId": thread, "input": input(parts) });
+	if let Some(model) = model {
+		params.set("model", model);
+	}
+	params
+}
+
+/// The turn id in a `turn/start` result.
+pub(crate) fn turn_id(result: &Json) -> Option<String> {
+	result["turn"]["id"].as_str().map(str::to_owned)
+}
+
+pub(crate) fn turn_steer(thread: &str, turn: &str, parts: &[Part]) -> Json {
+	json!({ "threadId": thread, "input": input(parts), "expectedTurnId": turn })
+}
+
+pub(crate) fn turn_interrupt(thread: &str, turn: &str) -> Json {
+	json!({ "threadId": thread, "turnId": turn })
+}
+
+/// The answer to `item/tool/call`.
+pub(crate) fn tool_result(reply: &ToolReply) -> Json {
+	let items: Json = reply
+		.content
+		.iter()
+		.map(|part| match part {
+			Part::Text(text) => json!({ "type": "inputText", "text": text }),
+			Part::Image { mime, base64 } => json!({ "type": "inputImage", "imageUrl": format!("data:{mime};base64,{base64}") }),
+		})
+		.collect();
+	json!({ "contentItems": items, "success": !reply.is_error })
+}
+
+/// Who is signed in to godspeed's Codex folder.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Account {
+	None,
+	/// A ChatGPT account, with its plan type.
+	Plan(Option<String>),
+	/// An API key or a cloud platform, which bill by use.
+	ByUse,
+}
+
+/// Who is signed in, from an `account/read` result.
+pub(crate) fn account(result: &Json) -> Account {
+	let account = &result["account"];
+	match account["type"].as_str() {
+		None => Account::None,
+		Some("chatgpt") => Account::Plan(account["planType"].as_str().map(str::to_owned)),
+		Some(_) => Account::ByUse,
+	}
+}
+
+/// One page of the models the picker lists, after `cursor`.
+pub(crate) fn model_list(cursor: Option<&str>) -> Json {
+	json!({ "cursor": cursor })
+}
+
+/// A page of `model/list`: each model's id (the name a thread starts with), its name, and whether
+/// it is Codex's default; and the cursor of the next page.
+pub(crate) fn models(result: &Json) -> (Vec<Model>, Option<String>) {
+	let models = result["data"].items().iter().filter(|model| !model["hidden"].truthy()).map(|model| Model { id: text(&model["model"]), name: text(&model["displayName"]), default: model["isDefault"].truthy() }).collect();
+	(models, result["nextCursor"].as_str().map(str::to_owned))
+}
+
+/// Whether a turn's error says Codex's sign-in was refused.
+fn signed_out(error: &Json) -> bool {
+	let info = &error["codexErrorInfo"];
+	info.as_str() == Some("unauthorized") || info.as_obj().is_some_and(|info| info.values().any(|detail| detail["httpStatusCode"].as_f64() == Some(401.0)))
+}
+
+/// One item of a turn, as godspeed tells them apart.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Item {
+	/// A reply, whole once the item completes.
+	Message { text: String },
+	/// A call of one of godspeed's tools.
+	ToolCall { id: String, tool: String },
+	/// One of Codex's own tools; the item itself is passed on.
+	Own { id: String, kind: String, item: Json },
+	/// The learner's own message, reasoning, plans and the like.
+	Other,
+}
+
+/// Codex's own tools, by item type.
+const OWN_ITEMS: [&str; 5] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView"];
+
+fn item(item: &Json) -> Item {
+	let id = item["id"].str_or_empty().to_owned();
+	match item["type"].as_str() {
+		Some("agentMessage") => Item::Message { text: item["text"].str_or_empty().to_owned() },
+		Some("dynamicToolCall") => Item::ToolCall { id, tool: item["tool"].str_or_empty().to_owned() },
+		Some(kind) if OWN_ITEMS.contains(&kind) => Item::Own { id, kind: kind.to_owned(), item: item.clone() },
+		_ => Item::Other,
+	}
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum TurnStatus {
+	Completed,
+	Interrupted,
+	Failed,
+}
+
+/// A notification from app-server, read once here.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Note {
+	TurnStarted { thread: String, turn: String },
+	TextDelta { thread: String, text: String },
+	Item { thread: String, turn: String, item: Item, done: bool },
+	Usage { thread: String, usage: Usage },
+	Compacted { thread: String },
+	/// `signed_out`: the error says Codex's sign-in was refused.
+	TurnCompleted { thread: String, status: TurnStatus, error: Option<String>, signed_out: bool },
+	Error { thread: String, message: String, will_retry: bool, signed_out: bool },
+	/// A sign-in ended: done, cancelled or failed (the text says why).
+	LoginEnded { login: String, result: Result<(), String> },
+	/// Notifications godspeed has no use for.
+	Other,
+}
+
+fn text(value: &Json) -> String {
+	value.str_or_empty().to_owned()
+}
+
+pub(crate) fn note(method: &str, params: &Json) -> Note {
+	let thread = text(&params["threadId"]);
+	match method {
+		"turn/started" => Note::TurnStarted { thread, turn: text(&params["turn"]["id"]) },
+		"item/agentMessage/delta" => Note::TextDelta { thread, text: text(&params["delta"]) },
+		"item/started" | "item/completed" => Note::Item { thread, turn: text(&params["turnId"]), item: item(&params["item"]), done: method == "item/completed" },
+		"thread/tokenUsage/updated" => {
+			let last = &params["tokenUsage"]["last"];
+			Note::Usage { thread, usage: Usage { input: token_count(&last["inputTokens"]), cached: token_count(&last["cachedInputTokens"]), output: token_count(&last["outputTokens"]) } }
+		}
+		"thread/compacted" => Note::Compacted { thread },
+		"turn/completed" => {
+			let turn = &params["turn"];
+			let status = match turn["status"].as_str() {
+				Some("completed") => TurnStatus::Completed,
+				Some("interrupted") => TurnStatus::Interrupted,
+				_ => TurnStatus::Failed,
+			};
+			let error = turn["error"]["message"].as_str().map(str::to_owned).or_else(|| (status == TurnStatus::Failed).then(|| format!("the turn ended as {}", turn["status"].as_str().unwrap_or("unknown"))));
+			Note::TurnCompleted { thread, status, error, signed_out: signed_out(&turn["error"]) }
+		}
+		"error" => Note::Error { thread, message: text(&params["error"]["message"]), will_retry: params["willRetry"].truthy(), signed_out: signed_out(&params["error"]) },
+		"account/login/completed" => {
+			let result = if params["success"].truthy() { Ok(()) } else { Err(params["error"].as_str().unwrap_or("the sign-in did not finish").to_owned()) };
+			Note::LoginEnded { login: text(&params["loginId"]), result }
+		}
+		_ => Note::Other,
+	}
+}
+
+/// How an approval's answer is written: each request has its own shape.
+#[derive(Debug, PartialEq)]
+pub(crate) enum AnswerForm {
+	/// `{decision}`, for commands and file changes.
+	Decision,
+	/// The asked-for permissions, granted for this turn, or none.
+	Permissions(Json),
+	/// One answer per question id.
+	Answers(Vec<String>),
+	Elicitation,
+}
+
+/// A request app-server sends godspeed.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ServerRequest {
+	ToolCall { thread: String, call: ToolCall },
+	Approval { thread: String, ask: Ask, form: AnswerForm },
+	/// Requests godspeed does not answer (login token refresh, attestation, the old v1 approvals).
+	Unknown,
+}
+
+fn reason(params: &Json) -> Option<String> {
+	params["reason"].as_str().map(str::to_owned)
+}
+
+pub(crate) fn server_request(method: &str, params: &Json) -> ServerRequest {
+	let thread = text(&params["threadId"]);
+	let approval = |ask: Ask, form: AnswerForm| ServerRequest::Approval { thread: thread.clone(), ask, form };
+	match method {
+		"item/tool/call" => ServerRequest::ToolCall { thread: thread.clone(), call: ToolCall { id: text(&params["callId"]), name: text(&params["tool"]), args: params["arguments"].clone() } },
+		"item/commandExecution/requestApproval" => approval(Ask::Command { command: text(&params["command"]), cwd: text(&params["cwd"]), reason: reason(params) }, AnswerForm::Decision),
+		"item/fileChange/requestApproval" => approval(Ask::FileChange { reason: reason(params) }, AnswerForm::Decision),
+		"item/permissions/requestApproval" => approval(Ask::Permissions { reason: reason(params), permissions: params["permissions"].clone() }, AnswerForm::Permissions(params["permissions"].clone())),
+		"item/tool/requestUserInput" => {
+			let ids = params["questions"].items().iter().map(|question| text(&question["id"])).collect();
+			approval(Ask::Question { questions: params["questions"].clone() }, AnswerForm::Answers(ids))
+		}
+		"mcpServer/elicitation/request" => {
+			let message = params["message"].as_str().or_else(|| params["description"].as_str()).unwrap_or_default().to_owned();
+			approval(Ask::Elicitation { server: text(&params["serverName"]), message }, AnswerForm::Elicitation)
+		}
+		_ => ServerRequest::Unknown,
+	}
+}
+
+pub(crate) fn approval_answer(form: &AnswerForm, verdict: &Verdict) -> Json {
+	let allow = verdict.allow;
+	match form {
+		AnswerForm::Decision => json!({ "decision": if allow { "accept" } else { "decline" } }),
+		AnswerForm::Permissions(asked) => json!({ "permissions": if allow { asked.clone() } else { json!({}) }, "scope": "turn" }),
+		AnswerForm::Answers(ids) => {
+			let answer = verdict.message.clone().unwrap_or_default();
+			let answers: Obj = if allow { ids.iter().map(|id| (id.clone(), json!({ "answers": [answer] }))).collect() } else { Obj::new() };
+			json!({ "answers": Json::Obj(answers) })
+		}
+		AnswerForm::Elicitation => json!({ "action": if allow { "accept" } else { "decline" }, "content": null, "_meta": null }),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_jobs_thread_started_or_resumed_reads_no_agents_md_from_its_folder() {
+		// A cheat sheet works in a folder inside the godspeed folder, which has an AGENTS.md.
+		let job = SessionSpec { persist: false, ..crate::test_peer::spec(None) };
+		let started = thread_start(&job);
+		assert_eq!((started["config"]["project_doc_max_bytes"].as_i64(), started["ephemeral"].as_bool()), (Some(0), Some(true)));
+		assert_eq!(thread_resume("thr_1", &job)["config"]["project_doc_max_bytes"].as_i64(), Some(0));
+	}
+
+	#[test]
+	fn a_sign_in_is_read_from_its_answer_and_its_end() {
+		let started = json!({ "type": "chatgpt", "loginId": "l1", "authUrl": "https://auth.openai.com/oauth/authorize?state=s" });
+		assert_eq!(login_started(&started), Some(("l1".into(), "https://auth.openai.com/oauth/authorize?state=s".into())));
+		assert_eq!(login_started(&json!({ "type": "apiKey" })), None);
+		let ended = |params: Json| match note("account/login/completed", &params) {
+			Note::LoginEnded { login, result } => (login, result),
+			other => panic!("not a sign-in: {other:?}"),
+		};
+		assert_eq!(ended(json!({ "loginId": "l1", "success": true, "error": null })), ("l1".into(), Ok(())));
+		assert_eq!(ended(json!({ "loginId": "l1", "success": false, "error": "Login server error: Login was not completed" })), ("l1".into(), Err("Login server error: Login was not completed".into())));
+	}
+
+	#[test]
+	fn an_approval_is_answered_in_its_own_shape() {
+		let allow = Verdict { allow: true, message: Some("x = 2".into()) };
+		let deny = Verdict { allow: false, message: None };
+		assert_eq!(approval_answer(&AnswerForm::Decision, &allow), json!({ "decision": "accept" }));
+		assert_eq!(approval_answer(&AnswerForm::Decision, &deny), json!({ "decision": "decline" }));
+		let asked = json!({ "network": { "enabled": true }, "fileSystem": null });
+		assert_eq!(approval_answer(&AnswerForm::Permissions(asked.clone()), &allow), json!({ "permissions": asked, "scope": "turn" }));
+		assert_eq!(approval_answer(&AnswerForm::Permissions(asked), &deny), json!({ "permissions": {}, "scope": "turn" }));
+		assert_eq!(approval_answer(&AnswerForm::Answers(vec!["q1".into()]), &allow), json!({ "answers": { "q1": { "answers": ["x = 2"] } } }));
+		assert_eq!(approval_answer(&AnswerForm::Answers(vec!["q1".into()]), &deny), json!({ "answers": {} }));
+		assert_eq!(approval_answer(&AnswerForm::Elicitation, &deny), json!({ "action": "decline", "content": null, "_meta": null }));
+	}
+
+	#[test]
+	fn the_plan_is_read_from_the_account() {
+		assert_eq!(account(&json!({ "account": { "type": "chatgpt", "email": null, "planType": "plus", "workspaceName": null }, "userId": null, "requiresOpenaiAuth": true, "workspaceRouting": null })), Account::Plan(Some("plus".into())));
+		assert_eq!(account(&json!({ "account": { "type": "apiKey" } })), Account::ByUse);
+		assert_eq!(account(&json!({ "account": { "type": "amazonBedrock", "usesCodexManagedCredentials": false } })), Account::ByUse);
+		assert_eq!(account(&json!({ "account": null, "userId": null, "requiresOpenaiAuth": true, "workspaceRouting": null })), Account::None);
+	}
+
+	#[test]
+	fn the_model_list_keeps_the_shown_models_with_codexs_default() {
+		let page = json!({
+			"data": [
+				{ "id": "gpt-6.1-sol", "model": "gpt-6.1-sol", "displayName": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work.", "hidden": false, "isDefault": true },
+				{ "id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6-Luna", "description": "Fast and affordable model for easier tasks.", "hidden": false, "isDefault": false },
+				{ "id": "internal", "model": "internal", "displayName": "Internal", "description": "", "hidden": true, "isDefault": false },
+			],
+			"nextCursor": "c2",
+		});
+		let sol = Model { id: "gpt-6.1-sol".into(), name: "GPT-6.1-Sol".into(), default: true };
+		let luna = Model { id: "gpt-6-luna".into(), name: "GPT-6-Luna".into(), default: false };
+		assert_eq!(models(&page), (vec![sol, luna], Some("c2".into())));
+		assert_eq!(model_list(None), json!({ "cursor": null }));
+	}
+
+	#[test]
+	fn a_refused_sign_in_is_told_from_other_errors() {
+		let completed = |error: Json| match note("turn/completed", &json!({ "threadId": "t", "turn": { "id": "u", "status": "failed", "error": error } })) {
+			Note::TurnCompleted { signed_out, .. } => signed_out,
+			other => panic!("not a turn's end: {other:?}"),
+		};
+		assert!(completed(json!({ "message": "401 Unauthorized", "codexErrorInfo": "unauthorized", "additionalDetails": null })));
+		assert!(completed(json!({ "message": "stream failed", "codexErrorInfo": { "responseStreamConnectionFailed": { "httpStatusCode": 401 } } })));
+		assert!(!completed(json!({ "message": "busy", "codexErrorInfo": "serverOverloaded" })));
+		assert!(!completed(json!({ "message": "stream failed", "codexErrorInfo": { "responseStreamConnectionFailed": { "httpStatusCode": 502 } } })));
+		assert!(!completed(Json::Null));
+		let error = note("error", &json!({ "threadId": "t", "turnId": "u", "willRetry": false, "error": { "message": "401", "codexErrorInfo": "unauthorized" } }));
+		assert!(matches!(error, Note::Error { signed_out: true, .. }));
+	}
+}

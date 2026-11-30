@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { execFileSync, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent } from "../../scripts/layout.mjs";
-import { boxMoved, carried, cross, cutOf, emptyBand, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, roomUnder, scrollerClip, sticksOut, tightPad, tooWide } from "../../scripts/layout-page.mjs";
-import { PLAN_ORDER_SENT_BACK, workOf } from "../../scripts/layout-seed.mjs";
+import { evalLine, fill, findingLine, misfit, readAnswer, sameFindings, scrolledWords, SCROLL_TO, snapName, standInAgent, widthParts } from "../../scripts/layout.mjs";
+import { boxMoved, carried, cross, cutOf, emptyBand, gapPast, hollow, inkOf, lineBox, linesOf, meet, movedSince, offGap, offInset, outside, probes, scrollerClip, sticksOut, tightPad, tooWide } from "../../scripts/layout-page.mjs";
+import { PLAN_ORDER_SENT_BACK, SEED_CALL, WAITING_TOPIC, WRITTEN_TOPIC } from "../../scripts/layout-lessons.mjs";
+import { SPRING_EXAM } from "../../scripts/layout-jobs.mjs";
 import { SCREENS, widthsOf } from "../../scripts/layout-screens.mjs";
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom });
@@ -46,18 +49,16 @@ describe("spacing", () => {
 		assert.ok(!offGap(48, 24), "columns that end at different heights");
 	});
 
-	it("a page has empty room when it ends well under the last thing it holds", () => {
-		assert.equal(roomUnder(584, 584), 0);
-		assert.equal(roomUnder(584.4, 583), 0, "rounding");
-		assert.equal(roomUnder(584, 507), 77);
-		assert.equal(roomUnder(500, 584), 0, "what it holds may reach past it");
+	it("a gap counts past rounding: a page's empty room under its last thing, a sunk start over its first", () => {
+		assert.equal(gapPast(584, 584), 0);
+		assert.equal(gapPast(584.4, 583), 0, "rounding");
+		assert.equal(gapPast(584, 507), 77);
+		assert.equal(gapPast(500, 584), 0, "what it holds may reach past it");
 	});
 
-	it("a box's sides are off unless all of them match one of the allowed insets", () => {
-		assert.ok(!offInset([24, 24, 24.4], [24]));
-		assert.ok(offInset([24, 20, 24], [24]));
-		assert.ok(!offInset([28, 28], [56, 28]), "a reading surface in a narrow column");
-		assert.ok(offInset([56, 28], [56, 28]), "both sides take the same step");
+	it("a box's sides are off unless every one is the inset", () => {
+		assert.ok(!offInset([24, 24, 24.4], 24));
+		assert.ok(offInset([24, 20, 24], 24));
 	});
 });
 
@@ -239,11 +240,21 @@ describe("the walk", () => {
 		assert.deepEqual(SCROLL_TO, [0, 80, "end"]);
 		assert.equal(scrolledWords(80), "scrolled 80 px");
 		assert.equal(scrolledWords("end"), "scrolled to the end");
+		assert.equal(scrolledWords("top"), "scrolled to the top");
 	});
 
-	it("checks lessons at 1320 too, where the lesson's reading inset changes", () => {
-		assert.deepEqual(widthsOf({ url: "/chat/{lesson}" }), [1440, 1320, 1100, 800]);
-		assert.deepEqual(widthsOf({ url: "/space" }), [1440, 1100, 800]);
+	it("deals the widths into parts of about the same work, each width in one part, widest first", () => {
+		const lesson = [1440, 1320, 1100, 800, 640];
+		const page = [1440, 1100, 640];
+		assert.deepEqual(widthParts([lesson, page, page, [800, 640]], 3), [[640], [1440, 800], [1320, 1100]]);
+		assert.deepEqual(widthParts([lesson, page], 1), [lesson]);
+		assert.deepEqual(widthParts([[640]], 3), [[640]], "never more parts than widths");
+	});
+
+	it("checks every screen down to 640, the narrowest window, lessons at 1320 and 800 too, and a screen with widths of its own only at those", () => {
+		assert.deepEqual(widthsOf({ url: "/chat/{lesson}" }), [1440, 1320, 1100, 800, 640]);
+		assert.deepEqual(widthsOf({ url: "/space" }), [1440, 1100, 640]);
+		assert.deepEqual(widthsOf({ url: "/chat/{lesson}", widths: [800, 640] }), [800, 640]);
 	});
 
 	it("every screen has a name, an address and a selector to wait for", () => {
@@ -263,23 +274,168 @@ describe("the screens", () => {
 		const pages = [...router.matchAll(/\bpath: "([^"*]+)"/g)].map((m) => m[1]!);
 		assert.ok(pages.length >= 9, "the router's pages were read");
 		const opened = SCREENS.map((s: { url: string }) => s.url.split("?")[0]!);
-		const shape = (page: string) => new RegExp(`^/${page.replace(/:[A-Za-z]+/g, "[^/]+")}$`);
+		// A part ending in "?" may be left out, as the Ask page's chat id is.
+		const shape = (page: string) => new RegExp(`^/${page.replace(/\/:[A-Za-z]+\?/g, "(?:/[^/]+)?").replace(/:[A-Za-z]+/g, "[^/]+")}$`);
 		for (const page of pages) assert.ok(opened.some((url) => shape(page).test(url)), `no screen opens /${page}`);
 		assert.ok(opened.includes("/"), "no screen opens Home");
 		assert.ok(opened.some((url) => url !== "/" && !pages.some((page) => shape(page).test(url))), "no screen opens an address that is no page");
 	});
+	it("calls the tool a seed message in an Ask page chat names, and replies with the tool's answer word for word", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		type Out = { type: string; id?: string; name?: string; args?: unknown; message?: { type: string; subtype?: string; message?: { content: { type: string; text?: string }[] } } };
+		const next = async () => JSON.parse((await lines.next()).value as string) as Out;
+		const past = async (match: (message: Out) => boolean) => {
+			let message = await next();
+			while (!match(message)) message = await next();
+			return message;
+		};
+		try {
+			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Ask page." });
+			assert.equal((await next()).type, "opened");
+			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
+			const call = await past((message) => message.type === "tool_call");
+			assert.deepEqual([call.name, call.args], ["read_space", { space_id: "spc_1" }]);
+			say({ type: "tool_result", id: call.id, content: [{ type: "text", text: '{"name":"Lab \\(x\\)"}' }], isError: false });
+			const reply = await past((message) => message.message?.type === "assistant");
+			const text = reply.message?.message?.content[0]?.text ?? "";
+			assert.deepEqual(JSON.parse(Buffer.from(text, "base64url").toString("utf8")), { isError: false, texts: ['{"name":"Lab \\(x\\)"}'] });
+			assert.equal((await past((message) => message.message?.type === "result")).message?.subtype, "success");
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("the stand-in agent", () => {
-	it("reads what a work item is for off its text, even when cut, and keeps the text", () => {
-		const text = '{"status":"work","workId":"work_1","lessonId":"chat_lab","lessonTitle":"Slope","kind":"lesson","tools":[{"name":"x"';
-		assert.deepEqual(workOf(text), { lessonId: "chat_lab", task: undefined, text });
-		assert.equal(workOf('{"status":"work","workId":"w","kind":"background task","task":"Graph extraction: a.md"}').task, "Graph extraction: a.md");
-	});
-
 	it("knows the server's words for a card it sends back for plan order", () => {
 		const server = fs.readFileSync(new URL("../../crates/agent/src/tools/questions.rs", import.meta.url), "utf-8");
 		assert.ok(server.includes(PLAN_ORDER_SENT_BACK));
+	});
+});
+
+describe("the stand-in helper", () => {
+	it("plays a lesson's reply through the lesson tools and ends the turn on the question", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		const next = async () => JSON.parse((await lines.next()).value as string) as { type: string; message?: { type: string; subtype?: string }; name?: string; id?: string };
+		try {
+			say({ type: "open", session: "s1" });
+			assert.equal((await next()).type, "opened");
+			say({ type: "send", session: "s1", content: [{ type: "text", text: WRITTEN_TOPIC }] });
+			let message = await next();
+			while (message.type === "sdk") message = await next();
+			assert.equal(message.type, "tool_call");
+			assert.equal(message.name, "ask_user_question");
+			say({ type: "tool_result", id: message.id, content: [{ type: "text", text: "Shown." }], isError: false, endTurn: true });
+			message = await next();
+			assert.deepEqual([message.type, message.message?.type, message.message?.subtype], ["sdk", "result", "success"]);
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("asks to run a command once, and writes a reply's first sentence and then reads a file, when a screen asks a held lesson", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		const next = async () => JSON.parse((await lines.next()).value as string) as { type: string; tool?: string; input?: { command: string }; message?: { type: string; event?: { delta: { text: string } }; message?: { content: { type: string; text?: string; name?: string }[] } } };
+		const ask = async (request: string) => {
+			fs.writeFileSync(path.join(dir, "desk"), request);
+			while (fs.existsSync(path.join(dir, "desk"))) await new Promise((done) => setTimeout(done, 20));
+		};
+		try {
+			say({ type: "open", session: "s1" });
+			await next();
+			say({ type: "send", session: "s1", content: [{ type: "text", text: WAITING_TOPIC }] });
+			assert.equal((await next()).message?.type, "system");
+			await ask("approve");
+			await ask("approve");
+			await ask("stream");
+			const seen = [];
+			for (let message = await next(); message.type !== "sdk" || message.message?.type !== "stream_event"; message = await next()) seen.push(message);
+			const approvals = seen.filter((message) => message.type === "approval");
+			assert.equal(approvals.length, 1);
+			assert.deepEqual([approvals[0]!.tool, approvals[0]!.input], ["Bash", { command: "ls notes" }]);
+			// The words stream, then come whole, then a file is read: a step after them.
+			let message = await next();
+			while (message.message?.type === "stream_event") message = await next();
+			assert.deepEqual(message.message?.message?.content.map((block) => block.type), ["text"]);
+			assert.match(message.message?.message?.content[0]?.text ?? "", /^To solve an equation/);
+			assert.equal((await next()).message?.message?.content[0]?.name, "Read");
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("answers a job with its tokens and the tool it must call, and holds the spring exam's mock until it is stopped", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		fs.writeFileSync(path.join(dir, "passage"), "f_000000000000:1");
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		const next = async () => JSON.parse((await lines.next()).value as string) as { type: string; message?: { type: string; subtype?: string; event?: { type: string } }; name?: string; id?: string };
+		const past = async (type: string) => {
+			let message = await next();
+			while (message.type === "sdk" && message.message?.type !== type) message = await next();
+			return message;
+		};
+		const job = (session: string, deadline: string) => {
+			say({ type: "open", session, persist: false, cwd: dir, tools: [{ name: "write_mock_questions" }] });
+			say({ type: "send", session, content: [{ type: "text", text: `They are preparing for: ${deadline} (exam).` }] });
+		};
+		try {
+			job("s1", "Midterm");
+			assert.equal((await next()).type, "opened");
+			assert.equal((await next()).message?.type, "system");
+			assert.deepEqual([(await next()).message?.event?.type, (await next()).message?.event?.type], ["message_start", "message_delta"], "a model call's tokens, so the run keeps its cost");
+			const call = await past("tool_call");
+			assert.deepEqual([call.type, call.name], ["tool_call", "write_mock_questions"]);
+			say({ type: "tool_result", id: call.id, content: [{ type: "text", text: "Saved." }], isError: false });
+			assert.deepEqual((await past("result")).message?.subtype, "success");
+			job("s2", SPRING_EXAM);
+			assert.equal((await next()).type, "opened");
+			assert.equal((await next()).message?.type, "system");
+			say({ type: "interrupt", session: "s2" });
+			assert.deepEqual((await past("result")).message?.subtype, "error_during_execution");
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("calls the tool a seed message in an Ask page chat names, and replies with the tool's answer word for word", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		type Out = { type: string; id?: string; name?: string; args?: unknown; message?: { type: string; subtype?: string; message?: { content: { type: string; text?: string }[] } } };
+		const next = async () => JSON.parse((await lines.next()).value as string) as Out;
+		const past = async (match: (message: Out) => boolean) => {
+			let message = await next();
+			while (!match(message)) message = await next();
+			return message;
+		};
+		try {
+			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Ask page." });
+			assert.equal((await next()).type, "opened");
+			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
+			const call = await past((message) => message.type === "tool_call");
+			assert.deepEqual([call.name, call.args], ["read_space", { space_id: "spc_1" }]);
+			say({ type: "tool_result", id: call.id, content: [{ type: "text", text: '{"name":"Lab \\(x\\)"}' }], isError: false });
+			const reply = await past((message) => message.message?.type === "assistant");
+			const text = reply.message?.message?.content[0]?.text ?? "";
+			assert.deepEqual(JSON.parse(Buffer.from(text, "base64url").toString("utf8")), { isError: false, texts: ['{"name":"Lab \\(x\\)"}'] });
+			assert.equal((await past((message) => message.message?.type === "result")).message?.subtype, "success");
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -290,8 +446,10 @@ describe("the stand-in agent", () => {
 			standInAgent(home);
 			for (const name of ["claude", "codex"]) {
 				const shim = path.join(home, "bin", name);
-				assert.match(fs.readFileSync(shim, "utf8"), /layout-agent\.mjs/);
 				assert.ok((fs.statSync(shim).mode & 0o111) !== 0, `${name} runs`);
+				assert.match(execFileSync(shim, ["--version"], { encoding: "utf8", timeout: 5000 }), /^99\.0\.0 /);
+				// Anything but the setup card's checks fails: no agent starts.
+				assert.throws(() => execFileSync(shim, ["app-server"], { stdio: "pipe", timeout: 5000 }));
 			}
 			assert.equal(fs.readFileSync(path.join(home, ".zshrc"), "utf8"), `export PATH=${JSON.stringify(path.join(home, "bin"))}:$PATH\n`);
 		} finally {

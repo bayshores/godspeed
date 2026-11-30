@@ -6,8 +6,10 @@ import { Segmented } from "@/frontend/components/ui/segmented";
 import { SELECT, SELECT_ARROW } from "@/frontend/components/ui/field";
 import type { ListedPlugin, PluginManifest, PluginSetting, SettingValue } from "@/frontend/lib/plugins-api";
 import { cn } from "@/frontend/lib/utils";
-import { CommitInput, QUIET_KEY, SMALL_KEY, SettingsRow, Toggle } from "./controls.tsx";
+import { Toggle } from "@/frontend/components/ui/toggle";
+import { CommitInput, QUIET_KEY, SMALL_KEY, SettingsRow } from "./controls.tsx";
 import { SEGMENTED_MAX, pluginLine } from "./plugins-model.ts";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /** The control godspeed draws for one setting the manifest declares. */
 function SettingControl({ setting, value, onChange }: { setting: PluginSetting; value: SettingValue; onChange: (next: SettingValue) => void }) {
@@ -37,13 +39,7 @@ function SettingControl({ setting, value, onChange }: { setting: PluginSetting; 
 }
 
 /** A failed save or removal, where the action was. */
-function ErrorLine({ text }: { text: string }) {
-	return (
-		<p role="alert" data-testid="plugin-error" className="pt-3 text-[15px] whitespace-pre-wrap text-ans-wrong">
-			{text}
-		</p>
-	);
-}
+const ERROR_LINE = "pt-3 text-ui whitespace-pre-wrap text-ans-wrong";
 
 function RemoveKey({ busy, onAsk }: { busy: boolean; onAsk: () => void }) {
 	return (
@@ -93,7 +89,7 @@ export function PluginSheet({
 				<h2 className="lh-card-title">{manifest.name}</h2>
 				<Toggle checked={enabled} label={manifest.name} onChange={(on) => onChange({ enabled: on })} />
 			</div>
-			<p className="text-base text-ink-2">{pluginLine(manifest, agentName)}</p>
+			<p className="text-ui text-ink-2">{pluginLine(manifest, agentName)}</p>
 			<div className="flex flex-col">
 				{manifest.settings.map((s) => (
 					// Off: its settings dim and lock, like every dependent settings row.
@@ -103,7 +99,7 @@ export function PluginSheet({
 						</SettingsRow>
 					</div>
 				))}
-				{error && <ErrorLine text={error} />}
+				<ErrorLine error={error} data-testid="plugin-error" className={ERROR_LINE} />
 				<div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pt-(--lh-gap)">
 					{asking ? (
 						<RemoveQuestion
@@ -118,10 +114,10 @@ export function PluginSheet({
 						/>
 					) : (
 						<>
-							<span className="max-w-full shrink-0 text-[15px] text-ink-2">
+							<span className="max-w-full shrink-0 text-ui text-ink-2">
 								{manifest.version} by {manifest.author}
 							</span>
-							<span className="flex shrink-0 items-center gap-2">
+							<span className="flex flex-wrap items-center justify-end gap-2">
 								{openPath && (
 									<button type="button" data-testid="plugin-show-folder" onClick={() => void openPath(folder)} className={QUIET_KEY}>
 										<PixelIcon name="folder" />
@@ -168,7 +164,7 @@ export function AddSheet({
 }) {
 	return (
 		<Pane data-testid="plugins-add-sheet" aria-label="Add" className="lh-card">
-			<p className="text-lg text-ink">Checked by godspeed.</p>
+			<p className="text-item text-ink">Checked by godspeed.</p>
 			<div className="flex flex-col">
 				{rows.map((entry) => (
 					<div key={entry.id}>
@@ -177,7 +173,7 @@ export function AddSheet({
 								{adding === entry.id ? "Adding…" : "Add"}
 							</button>
 						</SettingsRow>
-						{failed === entry.id && <ErrorLine text={`${entry.name} couldn't be added.`} />}
+						<ErrorLine error={failed === entry.id ? `${entry.name} couldn't be added.` : null} data-testid="plugin-error" className={ERROR_LINE} />
 					</div>
 				))}
 				{onChoose && (
@@ -187,7 +183,7 @@ export function AddSheet({
 						</button>
 					</SettingsRow>
 				)}
-				{folderError && <ErrorLine text={folderError} />}
+				<ErrorLine error={folderError} data-testid="plugin-error" className={ERROR_LINE} />
 			</div>
 		</Pane>
 	);
@@ -201,10 +197,10 @@ export function BrokenSheet({ name, reason, busy, error, onRemove }: { name: str
 			<div className="lh-card-head">
 				<h2 className="lh-card-title">{name}</h2>
 			</div>
-			<p data-testid="plugin-broken" className="text-base whitespace-pre-wrap text-ans-wrong">
+			<p data-testid="plugin-broken" className="text-ui whitespace-pre-wrap text-ans-wrong">
 				{reason}
 			</p>
-			{error && <ErrorLine text={error} />}
+			<ErrorLine error={error} data-testid="plugin-error" className={ERROR_LINE} />
 			<div className="flex justify-end pt-(--lh-gap)">
 				{asking ? (
 					<RemoveQuestion

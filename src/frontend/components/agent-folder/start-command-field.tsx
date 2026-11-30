@@ -5,7 +5,7 @@ import type { FolderAgent } from "@/shared/core";
 import { AGENT_LABEL } from "./agent-folder-model";
 
 /**
- * The box "Change command" opens: the learner's own command for starting
+ * The box the Start command row's Change opens: the learner's own command for starting
  * this agent, for people who start it through a launcher. Empty goes back
  * to the usual command.
  */
@@ -36,14 +36,14 @@ export function StartCommandField({ agent, saved, onSave }: { agent: FolderAgent
 					onChange={(e) => setCommand(e.target.value)}
 					className={`${FIELD} min-w-0 flex-1 font-mono`}
 				/>
-				<button type="submit" className="lh-btn lh-btn-main h-10 shrink-0">
+				<button type="submit" className="lh-btn lh-btn-main shrink-0">
 					Save
 				</button>
 			</div>
-			<p className="text-[15px] text-ink-2">
+			<p className="text-ui text-ink-2">
 				Leave empty to use <span className="font-mono">{agent}</span>
 			</p>
-			<p className="text-[15px] text-ink-2">
+			<p className="text-ui text-ink-2">
 				godspeed adds its own options after your command. Some launchers need two dashes first, like{" "}
 				<span className="font-mono">standardcompute launch {agent} --</span>
 			</p>

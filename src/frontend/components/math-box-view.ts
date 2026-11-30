@@ -12,7 +12,7 @@ import { defaultKeymap, history, historyKeymap, insertNewline } from "@codemirro
 import { autocompletion, closeCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import katex from "katex";
 import type { MathfieldElement } from "mathlive";
-import { formatBeforeBreak, hasSlots, isMathBreak, mathSpans, suggestMath, symbolSwap } from "@/shared/core";
+import { formatBeforeBreak, hasSlots, isImeComposing, isMathBreak, mathSpans, suggestMath, symbolSwap } from "@/shared/core";
 import { calculator, fieldCalculator } from "./math-box-calculator";
 
 /** The math piece being edited, by its range in the document. */
@@ -132,7 +132,7 @@ class EditWidget extends WidgetType {
 			field.addEventListener(
 				"keydown",
 				(e) => {
-					if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey)) {
+					if (e.key === "Escape" || (e.key === "Enter" && !e.shiftKey && !isImeComposing(e))) {
 						e.preventDefault();
 						finish("after");
 						if (e.key === "Enter") this.onEnter();
@@ -217,23 +217,25 @@ const typingRules = EditorView.inputHandler.of((view, from, to, text) => {
 /** The app's writing field: prose font, square edges, quiet list. */
 const theme = EditorView.theme(
 	{
-		"&": { height: "100%", backgroundColor: "var(--background)", color: "var(--foreground)" },
+		// The well's color: the page's own inside a sheet, a soft plate on an open page.
+		"&": { height: "100%", backgroundColor: "var(--lh-well)", color: "var(--foreground)" },
 		"&.cm-focused": { outline: "none" },
 		".cm-scroller": { fontFamily: "var(--font-prose)", fontSize: "16px", lineHeight: "24px", overflow: "auto" },
-		".cm-content": { padding: "12px 14px", caretColor: "var(--lh-ink-max)" },
+		".cm-content": { padding: "12px 14px", caretColor: "var(--lh-spot)" },
 		".cm-line": { padding: "0" },
-		".cm-placeholder": { color: "var(--lh-ink-3)" },
-		".cm-cursor": { borderLeftColor: "var(--lh-ink-max)" },
+		".cm-placeholder": { color: "var(--lh-ink-3)", fontStyle: "italic" },
+		".cm-cursor": { borderLeftColor: "var(--lh-spot)" },
 		".cm-math": { cursor: "pointer", padding: "0 1px" },
 		// KaTeX's own 1.21em makes inline math taller than the 24px line;
 		// at 1.1em a plain formula sits inside the line like a word.
 		".cm-math .katex": { fontSize: "1.1em" },
 		".cm-math:hover": { backgroundColor: "var(--accent)" },
-		".cm-math-editing": { cursor: "text", outline: "1px solid var(--lh-ink-3)", outlineOffset: "1px" },
-		"& math-field": { display: "inline-block", minWidth: "24px", padding: "0", border: "none", background: "transparent", color: "inherit", fontSize: "17.6px", lineHeight: "24px", "--caret-color": "var(--lh-ink-max)", "--selection-background-color": "var(--border)", "--contains-highlight-background-color": "transparent", "--placeholder-color": "var(--lh-ink-3)" },
+		// A formula being edited keeps the hover's fill, which shows its box without an outline.
+		".cm-math-editing": { cursor: "text", backgroundColor: "var(--accent)" },
+		"& math-field": { display: "inline-block", minWidth: "24px", padding: "0", border: "none", background: "transparent", color: "inherit", fontSize: "17.6px", lineHeight: "24px", "--caret-color": "var(--lh-spot)", "--selection-background-color": "var(--border)", "--contains-highlight-background-color": "transparent", "--placeholder-color": "var(--lh-ink-3)" },
 		"& math-field::part(menu-toggle), & math-field::part(virtual-keyboard-toggle)": { display: "none" },
 		"& math-field::part(content)": { padding: "0" },
-		".cm-tooltip.cm-tooltip-autocomplete": { backgroundColor: "var(--card)", border: "1px solid var(--border)", borderRadius: "0" },
+		".cm-tooltip.cm-tooltip-autocomplete": { backgroundColor: "var(--card)", border: "2px solid var(--border)", borderRadius: "0" },
 		".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--font-ui)", maxHeight: "220px" },
 		".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "baseline", gap: "12px", padding: "6px 12px", color: "var(--foreground)", cursor: "pointer" },
 		".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--border)", color: "var(--foreground)" },

@@ -33,7 +33,7 @@ use crate::app::agent_actions::record_folder_files;
 /// How long a folder change must hold still before a scan acts on it: a file still being written
 /// or downloaded (a synced Drive folder) keeps changing size, and reading half a PDF would mean
 /// building it twice.
-const SETTLE_MS: i64 = 30_000;
+pub(super) const SETTLE_MS: i64 = 30_000;
 
 const FOLDER_NOT_RESPONDING: &str = "That folder isn't responding. If it's on Google Drive, make sure Drive is open and not paused, then try again.";
 
@@ -68,6 +68,7 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	// folder lacks, and a file at the same path with the same contents keeps its facts.
 	let resolved = resolve(Path::new(folder)).to_string_lossy().into_owned();
 	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": resolved })).map_err(SpaceFailure::thrown)?;
+	super::folder_watch::sync_folder_watchers(app);
 	scan_linked_folder(app, space_id, true);
 	app.stores.spaces.get_space(space_id).ok_or_else(|| SpaceFailure::thrown("the space went away"))
 }
@@ -88,7 +89,9 @@ pub fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 		}
 	}
 	app.spaces.folder_scans.lock().remove(space_id);
-	app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)
+	let updated = app.stores.spaces.update_space(space_id, &json!({ "linkedFolder": null })).map_err(SpaceFailure::thrown)?;
+	super::folder_watch::sync_folder_watchers(app);
+	Ok(updated)
 }
 
 /// The linked folder as its last scan saw it: `{ problem, checkedAt, settling, skipped? }`.
@@ -238,19 +241,7 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 			}
 			continue;
 		}
-		let mut file = Obj::new();
-		file.insert("id", new_file_id());
-		file.insert("origin", "linked");
-		file.insert("name", rel.rsplit('/').next().unwrap_or(rel));
-		file.insert("path", rel.as_str());
-		file.insert("kind", FileKind::Study);
-		file.insert("contentFp", "");
-		file.insert("status", FileStatus::Pending);
-		file.insert("addedAt", time::iso_now());
-		if !linking {
-			file.insert("foundByScan", true);
-		}
-		added.push(Json::Obj(file));
+		added.push(new_linked_file(rel, linking));
 	}
 	app.spaces.seen_files.lock().insert(space_id.to_owned(), seen);
 	set_folder_status(app, space_id, if walk.capped { Some("too-many-files") } else { None }, Some((settling, &walk.skipped)));
@@ -261,6 +252,29 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 		drop_gone(app, space_id, &gone, !linking);
 		return;
 	}
+	add_found_files(app, space_id, added, gone, !linking);
+}
+
+/// The entry for a file the scan found in the folder, before it is read.
+fn new_linked_file(rel: &str, linking: bool) -> Json {
+	let mut file = Obj::new();
+	file.insert("id", new_file_id());
+	file.insert("origin", "linked");
+	file.insert("name", rel.rsplit('/').next().unwrap_or(rel));
+	file.insert("path", rel);
+	file.insert("kind", FileKind::Study);
+	file.insert("contentFp", "");
+	file.insert("status", FileStatus::Pending);
+	file.insert("addedAt", time::iso_now());
+	if !linking {
+		file.insert("foundByScan", true);
+	}
+	Json::Obj(file)
+}
+
+/// Adds the files the scan found, each with the kind its name and the space's files suggest, and
+/// triages them together with the files that went.
+fn add_found_files(app: &Arc<App>, space_id: &str, mut added: Vec<Json>, gone: Vec<Json>, announce: bool) {
 	let existing = app.stores.spaces.get_space(space_id).map(|r| r["files"].items().to_vec()).unwrap_or_default();
 	let kinds = kinds_for_new_files(&existing, &added);
 	for file in &mut added {
@@ -279,7 +293,7 @@ pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 		},
 		&[],
 	);
-	triage_new_files(app, space_id, ids, gone, !linking);
+	triage_new_files(app, space_id, ids, gone, announce);
 }
 
 /// Waits until the triage numbered `triage` of this space has ended.
@@ -442,7 +456,7 @@ fn drop_gone(app: &Arc<App>, space_id: &str, gone: &[Json], announce: bool) {
 }
 
 /// Deletes a copied file's folder, read-only files included (Windows deletes those as they are).
-fn remove_copy_dir(app: &App, space_id: &str, file_id: &str) {
+pub(super) fn remove_copy_dir(app: &App, space_id: &str, file_id: &str) {
 	let Ok(dir) = app.stores.spaces.files_dir(space_id).map(|d| d.join(file_id)) else { return };
 	#[cfg(unix)]
 	if let Ok(entries) = std::fs::read_dir(&dir) {
@@ -451,7 +465,7 @@ fn remove_copy_dir(app: &App, space_id: &str, file_id: &str) {
 			let _ = std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o644));
 		}
 	}
-	let _ = std::fs::remove_dir_all(&dir);
+	fsx::remove_leftover(&dir);
 }
 
 #[cfg(test)]

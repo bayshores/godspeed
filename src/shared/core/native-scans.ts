@@ -7,7 +7,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { isQuestionTool } from "./pending.ts";
 import { TOPIC_DONE_TOOL } from "./contracts/chat.ts";
-import { PRACTICE_PROBLEM_TOOL, type LhMessage } from "./native-messages.ts";
+import { PRACTICE_PROBLEM_TOOL, VISUAL_TOOL, type LhMessage } from "./native-messages.ts";
 import { problemPieceOf } from "./problem-piece.ts";
 
 function isSideQuestion(m: LhMessage): boolean {
@@ -186,6 +186,8 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	// terminate:true ended that turn DELIBERATELY (the learner's next input
 	// is the next turn), and unlike a question's placeholder the result
 	// PERSISTS. Without this fold a reload would wake a phantom turn.
+	// A drawn figure that is all the batch held owes nothing either: the agent ended its turn after it.
+	if (results.every((m) => m.toolName === VISUAL_TOOL && !m.isError && typeof (m.details as { svg?: unknown } | null)?.svg === "string")) return false;
 	const endedTurn = results.some(
 		(m) => !m.isError && ((m.toolName === PRACTICE_PROBLEM_TOOL && (m.details == null || problemPieceOf(m.details) !== null)) || m.toolName === TOPIC_DONE_TOOL),
 	);

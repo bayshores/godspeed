@@ -1,10 +1,12 @@
-//! The activity log's entries in data/agent-actions.json.
+//! The activity log's entries in data/agent-actions.json, and the length their labels are cut to.
 
 use gs_json::{Json, Obj, json};
 
 use super::space_id_of;
 
 const TARGET_KINDS: [&str; 4] = ["deadline", "file", "space", "lesson"];
+/// A label is one line cut to this many characters.
+pub const LABEL_MAX: usize = 80;
 
 /// The actions in a parsed agent-actions.json, oldest first; malformed entries are dropped.
 pub fn parse_agent_actions(raw: &Json) -> Vec<Json> {

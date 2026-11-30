@@ -2,26 +2,23 @@
 //! `Json` (pi's `AgentMessage`): `{role:"user"|"assistant"|"toolResult"|"system", content, …}`.
 
 use gs_base::clock;
-use gs_json::{Json, json};
 use gs_core::messages::role::Role;
+use gs_core::records::settings::{OUTSIDE_AGENT_CONTEXT_WINDOW, OUTSIDE_AGENT_MODEL_ID, OUTSIDE_AGENT_PROVIDER};
+use gs_json::{Json, json};
+use gs_runtime::Part;
 
-/// pi-ai's zero usage (`DEFAULT_USAGE`).
-pub fn zero_usage() -> Json {
-	json!({ "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 } })
+/// The `provider:id` usage stamps and compaction carry for the learner's agent.
+pub fn agent_model_id() -> String {
+	format!("{OUTSIDE_AGENT_PROVIDER}:{OUTSIDE_AGENT_MODEL_ID}")
 }
 
-/// pi-ai's `fauxAssistantMessage(content, { stopReason })`: the faux provider's own ids and a
-/// fresh timestamp; the faux stream swaps in the model's api, provider and id.
-pub fn faux_assistant_message(content: Vec<Json>, stop_reason: &str) -> Json {
+/// The model record lessons and jobs carry: the learner's own agent, whichever model it runs.
+pub fn agent_model() -> Json {
 	json!({
-		"role": Role::Assistant.as_str(),
-		"content": content,
-		"api": "faux",
-		"provider": "faux",
-		"model": "faux-1",
-		"usage": zero_usage(),
-		"stopReason": stop_reason,
-		"timestamp": clock::now_ms(),
+		"id": OUTSIDE_AGENT_MODEL_ID,
+		"api": "godspeed-agent",
+		"provider": OUTSIDE_AGENT_PROVIDER,
+		"contextWindow": OUTSIDE_AGENT_CONTEXT_WINDOW as f64,
 	})
 }
 
@@ -29,8 +26,8 @@ pub fn text_block(text: &str) -> Json {
 	json!({ "type": "text", "text": text })
 }
 
-/// pi-agent-core's `createErrorToolResult`: what a failed or refused call returns.
-pub fn error_tool_result(text: &str) -> Json {
+/// What a failed or refused call returns.
+pub(crate) fn error_tool_result(text: &str) -> Json {
 	json!({ "content": [text_block(text)], "details": {} })
 }
 
@@ -61,4 +58,16 @@ pub fn tool_result_message(call: &Json, result: &Json, is_error: bool, duration_
 /// The assistant message's tool-call blocks, in order.
 pub fn tool_calls(message: &Json) -> Vec<Json> {
 	message["content"].as_arr().map_or_else(Vec::new, |blocks| blocks.iter().filter(|b| b["type"] == Json::from("toolCall")).cloned().collect())
+}
+
+/// A record's content parts as the agent takes them.
+pub fn parts_of(content: &[Json]) -> Vec<Part> {
+	content
+		.iter()
+		.filter_map(|part| match part["type"].as_str() {
+			Some("text") => Some(Part::Text(part["text"].str_or_empty().to_owned())),
+			Some("image") => Some(Part::Image { mime: part["mimeType"].str_or_empty().to_owned(), base64: part["data"].str_or_empty().to_owned() }),
+			_ => None,
+		})
+		.collect()
 }

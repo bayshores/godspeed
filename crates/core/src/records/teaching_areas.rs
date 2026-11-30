@@ -28,7 +28,7 @@ pub const TEACHING_AREAS: [TeachingArea; 6] = [
 
 /// One line of at most `max` code points: control, format and line-separator characters become
 /// spaces, runs of whitespace one space, trimmed.
-pub fn one_line(raw: &str, max: usize) -> String {
+pub fn clean_line(raw: &str, max: usize) -> String {
 	static INVISIBLE: LazyLock<Re> = LazyLock::new(|| Re::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]", "gu"));
 	let line = collapse_spaces(&INVISIBLE.replace(raw, " "));
 	let cut: String = gs_json::lone::pair_up(text::trim(&line)).chars().take(max).collect();
@@ -40,7 +40,7 @@ pub fn sanitize_rules(raw: &Json) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
 	for entry in raw.items().iter() {
 		let Some(entry) = entry.as_str() else { continue };
-		let rule = one_line(entry, RULE_MAX_CHARS);
+		let rule = clean_line(entry, RULE_MAX_CHARS);
 		if !rule.is_empty() && !out.contains(&rule) {
 			out.push(rule);
 		}
@@ -96,16 +96,22 @@ pub fn learner_rules_section(rules: &Json, lesson_space: Option<(&str, &[String]
 }
 
 /// The reply's shape, said again on every lesson item: a line read once in long instructions fades.
-const EVERY_TURN_SHAPE: &str = "One idea per reply, at most four short lines, then his move.";
+const EVERY_TURN_SHAPE: &str = "One idea per reply, at most four short lines, then his move. A worked example: one short line per step.";
 
-/// The block a lesson's later work items repeat: the same rules as `learner_rules_section`, one
-/// line each, then the reply's shape; the shape alone when there are no rules.
-pub fn every_turn_rules(rules: &Json, lesson_space: Option<(&str, &[String])>) -> String {
+/// Said with the shape while the lesson's teacher can draw: a teacher that read the figure
+/// tool's description once draws once and then goes back to words.
+const EVERY_TURN_FIGURE: &str = "Your answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show.";
+
+/// The block a lesson's later turns repeat: the same rules as `learner_rules_section`, one
+/// line each, then the reply's shape and, with `figures`, the line on drawing; no rules, no
+/// rules head.
+pub fn every_turn_rules(rules: &Json, lesson_space: Option<(&str, &[String])>, figures: bool) -> String {
 	let lines: Vec<&str> = rule_lists(rules, lesson_space).into_iter().flat_map(|(_, list)| list).collect();
+	let shape = if figures { format!("{EVERY_TURN_SHAPE}\n{EVERY_TURN_FIGURE}") } else { EVERY_TURN_SHAPE.to_owned() };
 	if lines.is_empty() {
-		return EVERY_TURN_SHAPE.to_owned();
+		return shape;
 	}
-	format!("{}\n{EVERY_TURN_SHAPE}", block("His rules, every turn (they win):", lines.into_iter()))
+	format!("{}\n{shape}", block("His rules, every turn (they win):", lines.into_iter()))
 }
 
 #[cfg(test)]
@@ -116,8 +122,8 @@ mod tests {
 
 	#[test]
 	fn rules_are_cleaned_and_deduplicated() {
-		assert_eq!(one_line("a\u{200b}\tb\u{2028}c  ", 200), "a b c");
-		assert_eq!(one_line("😀😀😀", 2), "😀😀");
+		assert_eq!(clean_line("a\u{200b}\tb\u{2028}c  ", 200), "a b c");
+		assert_eq!(clean_line("😀😀😀", 2), "😀😀");
 		assert_eq!(sanitize_rules(&json!(["x", 1, " x ", "y"])), ["x", "y"]);
 		assert!(sanitize_rules(&json!("x")).is_empty());
 	}
@@ -140,9 +146,14 @@ mod tests {
 		let rules = json!({ "voice": ["Short."], "files": ["No tables."] });
 		let space_rules = ["Use Python.".to_owned()];
 		assert_eq!(
-			every_turn_rules(&rules, Some(("CSE 21", &space_rules))),
-			"His rules, every turn (they win):\n- Short.\n- No tables.\n- Use Python.\nOne idea per reply, at most four short lines, then his move."
+			every_turn_rules(&rules, Some(("CSE 21", &space_rules)), false),
+			"His rules, every turn (they win):\n- Short.\n- No tables.\n- Use Python.\nOne idea per reply, at most four short lines, then his move. A worked example: one short line per step."
 		);
-		assert_eq!(every_turn_rules(&json!({}), Some(("CSE 21", &[]))), "One idea per reply, at most four short lines, then his move.");
+		assert_eq!(every_turn_rules(&json!({}), Some(("CSE 21", &[])), false), "One idea per reply, at most four short lines, then his move. A worked example: one short line per step.");
+		assert_eq!(
+			every_turn_rules(&rules, None, true).lines().last(),
+			Some("Your answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show."),
+			"a lesson whose teacher can draw is told so last"
+		);
 	}
 }

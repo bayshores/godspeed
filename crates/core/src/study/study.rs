@@ -4,7 +4,7 @@
 //! move from that pair. A session with no space topics gets the no-topics note instead, and the
 //! agent writes its plan.
 //!
-//! A study topic (TS `StudyTopic`) is `{ id, name[, material], status[, latestWrong: true],
+//! A study topic is `{ id, name[, material], status[, latestWrong: true],
 //! factIds }`: the plan node id (the space topic's id, or `FREE_TOPIC_ID` for a mock question
 //! with no topic), its name, its material, its status from the learner's track record, whether it
 //! is weak with a wrong newest answer, and the picked facts in it.
@@ -40,7 +40,7 @@ pub fn is_latest_wrong(status: &str, latest: Option<&str>) -> bool {
 }
 
 /// Whether a progress topic's newest answer was wrong on a topic still weak (see `is_latest_wrong`).
-pub fn is_topic_latest_wrong(t: &Json) -> bool {
+pub(crate) fn is_topic_latest_wrong(t: &Json) -> bool {
 	is_latest_wrong(t["status"].str_or_empty(), t["answers"].items().last().and_then(|a| a["outcome"].as_str()))
 }
 
@@ -154,7 +154,7 @@ pub fn nearest_topics(hits: &[String], topics: &[Json]) -> Vec<Json> {
 
 /// Where a topic stands on a Study click that moves on, lowest first: not strong and not studied
 /// today, then not strong but studied today, then strong.
-pub fn study_tier(status: &str, id: &str, studied_today: &HashSet<String>) -> u8 {
+pub(crate) fn study_tier(status: &str, id: &str, studied_today: &HashSet<String>) -> u8 {
 	if status == "strong" {
 		2
 	} else if studied_today.contains(id) {

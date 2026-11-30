@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useTeacher } from "@/frontend/components/teacher/teacher-context";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import { DEFAULT_TEACHER_NAME } from "@/shared/core";
 
 /**
@@ -63,7 +64,6 @@ export function AbortTurnBody({
 			state={state}
 			testid="abort-turn-dialog"
 			onClose={onClose}
-			className="w-[480px]"
 			foot={
 				<>
 					<span className="flex-1" />
@@ -74,14 +74,14 @@ export function AbortTurnBody({
 						type="button"
 						data-testid="abort-turn-confirm"
 						onClick={onConfirm}
-						className={`lh-btn text-[15px] ${mode === "problem" ? "lh-btn-danger" : "lh-btn-main"}`}
+						className={`lh-btn ${mode === "problem" ? "lh-btn-danger" : "lh-btn-main"}`}
 					>
 						{copy.action}
 					</button>
 				</>
 			}
 		>
-			<p data-testid="abort-turn-line" className="text-lg text-ink">
+			<p data-testid="abort-turn-line" className="text-item text-ink">
 				{copy.line(teacher)}
 				{busy ? ` ${teacher}'s reply stops too.` : ""}
 			</p>

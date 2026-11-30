@@ -7,5 +7,6 @@ mod inflate;
 mod ioerr;
 pub mod office;
 pub mod text;
+pub mod tree;
 pub mod walk;
 pub mod zipfile;

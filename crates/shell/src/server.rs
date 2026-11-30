@@ -14,13 +14,12 @@ use gs_shell_rpc::ToServer;
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
-use crate::lock::lock;
+use gs_base::locks::lock;
 use crate::paths::{self, Paths};
-use crate::terminal::Terminals;
 use crate::{bug_report, log, restarts, rpc, window};
 
-/// Outside agents keep their saved setup when the port stays the same. Taken, any free port
-/// works: the real one is always in `<data>/mcp-endpoint.json`.
+/// The window's browser storage belongs to its origin, port included, so a release asks for the
+/// same port each launch. Taken, any free port works.
 #[cfg(not(debug_assertions))]
 const PREFERRED_PORT: u16 = 47613;
 const READY_LIMIT: Duration = Duration::from_secs(30);
@@ -162,20 +161,14 @@ impl Server {
 		}
 	}
 
-	/// Starts a server and waits until it says it listens, then tells the agents where it is.
+	/// Starts a server and waits until it says it listens.
 	fn spawn_ready(&self, app: &AppHandle, restarted: bool) -> Result<(), String> {
 		let ready = self.spawn(app, restarted)?;
 		match ready.recv_timeout(READY_LIMIT) {
-			Ok(()) => {}
-			Err(RecvTimeoutError::Disconnected) => return Err("server exited before it was ready".to_owned()),
-			Err(RecvTimeoutError::Timeout) => return Err(format!("server was not ready after {} s", READY_LIMIT.as_secs())),
+			Ok(()) => Ok(()),
+			Err(RecvTimeoutError::Disconnected) => Err("server exited before it was ready".to_owned()),
+			Err(RecvTimeoutError::Timeout) => Err(format!("server was not ready after {} s", READY_LIMIT.as_secs())),
 		}
-		self.write_endpoint(&app.state::<Paths>());
-		// An end or a start while it started may have gone to the old server.
-		if let Some(terminals) = app.try_state::<Terminals>() {
-			terminals.tell_live();
-		}
-		Ok(())
 	}
 
 	/// Starts the child and its readers. The receiver gets a message once the server listens and
@@ -193,7 +186,6 @@ impl Server {
 			.env("LH_DATA_DIR", &paths.data)
 			.env("LH_SHELL", "1")
 			.env("LH_PDFIUM_PATH", &paths.pdfium)
-			.env("LH_TERMINALS", live_terminals(app))
 			.env_remove("LH_DEV_URL");
 		match &self.mode {
 			Mode::Desktop { secret } => command.env("LH_DESKTOP_SERVER", "1").env("LH_DESKTOP_API_SECRET", secret),
@@ -232,8 +224,10 @@ impl Server {
 		let app = app.clone();
 		std::thread::spawn(move || {
 			let was_ready = stdout.is_some_and(|stdout| rpc::read(&app, generation, stdout, ready_tx));
-			let status = wait_exit(&child);
-			log::line(&exit_line(status));
+			match wait_exit(&child) {
+				Ok(status) => log::line(&exit_line(status)),
+				Err(err) => log::line(&format!("server exited (its exit status could not be read: {err})")),
+			}
 			let server = app.state::<Server>();
 			if was_ready && server.is_current(generation) && !server.stopping.load(Ordering::SeqCst) {
 				server.restart(&app);
@@ -264,7 +258,7 @@ impl Server {
 			return;
 		}
 		log::line(&format!("server up again: {}", self.url()));
-		for window in window::WINDOWS.iter().filter_map(|label| app.get_webview_window(label)) {
+		if let Some(window) = app.get_webview_window(window::MAIN) {
 			let _ = window.reload();
 		}
 	}
@@ -280,15 +274,6 @@ impl Server {
 		let Some(stdin) = &mut running.stdin else { return };
 		if let Err(err) = gs_shell_rpc::write_line(stdin, msg) {
 			log::line(&format!("cannot write to the server: {err}"));
-		}
-	}
-
-	/// The agents' connector reads where this launch's server is.
-	fn write_endpoint(&self, paths: &Paths) {
-		let text = format!("{}\n", serde_json::json!({ "url": format!("{}/api/mcp", self.url()) }));
-		let written = std::fs::create_dir_all(&paths.data).and_then(|()| gs_base::fsx::write_text_atomic(&paths.data.join("mcp-endpoint.json"), &text));
-		if let Err(err) = written {
-			log::line(&format!("could not write mcp-endpoint.json: {err}"));
 		}
 	}
 
@@ -323,12 +308,6 @@ impl Server {
 }
 
 /// Report a bug opens the issue page and asks again.
-/// The live terminals for a server that starts now: `{ live, teacher }`, as the shell sends them.
-fn live_terminals(app: &AppHandle) -> String {
-	let (live, teacher) = app.try_state::<Terminals>().map(|t| t.live()).unwrap_or_default();
-	serde_json::json!({ "live": live, "teacher": teacher }).to_string()
-}
-
 fn ask_after_stop(app: AppHandle) {
 	let buttons = MessageDialogButtons::YesNoCancelCustom("Relaunch".to_owned(), "Report a bug".to_owned(), "Quit".to_owned());
 	app.dialog().message("The app's server stopped running.").title("godspeed stopped working").kind(MessageDialogKind::Error).buttons(buttons).show_with_result(move |answer| match answer {
@@ -392,9 +371,7 @@ fn wait_for_vite(port: u16) -> Result<(), String> {
 
 /// `N` random bytes as hex.
 pub fn random_hex<const N: usize>() -> String {
-	let mut bytes = [0u8; N];
-	getrandom::fill(&mut bytes).expect("the OS random source");
-	bytes.iter().map(|b| format!("{b:02x}")).collect()
+	gs_base::ids::hex(&gs_base::ids::random_bytes(N))
 }
 
 fn forward_stderr(stderr: impl Read) {
@@ -411,12 +388,12 @@ fn forward_stderr(stderr: impl Read) {
 }
 
 /// The child closed its stdout, so it is ending: wait for its exit status.
-fn wait_exit(child: &Mutex<Child>) -> ExitStatus {
+fn wait_exit(child: &Mutex<Child>) -> std::io::Result<ExitStatus> {
 	loop {
 		match lock(child).try_wait() {
-			Ok(Some(status)) => return status,
+			Ok(Some(status)) => return Ok(status),
 			Ok(None) => {}
-			Err(_) => return lock(child).wait().expect("the server's exit status"),
+			Err(_) => return lock(child).wait(),
 		}
 		std::thread::sleep(Duration::from_millis(20));
 	}

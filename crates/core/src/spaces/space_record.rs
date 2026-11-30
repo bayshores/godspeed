@@ -12,8 +12,10 @@ use super::problem_list::move_lists_to_files;
 use super::space_path::read_path;
 use super::space_deadlines::{id_list, squash, with_files};
 use super::space_work::is_waiting_file;
-use crate::contracts::space::{CURRENT_SPACE_VERSION, clean_signature, compare_deadlines, is_deadline_kind, is_space_color, is_space_icon};
+use crate::contracts::space::{CURRENT_SPACE_VERSION, clean_signature, compare_deadlines, due_at, is_deadline_kind, is_space_color, is_space_icon};
+use crate::study::homework::has_problems;
 use gs_base::text::cmp16;
+use gs_base::time;
 use crate::records::teaching_areas::sanitize_rules;
 
 fn is_str(v: &Json) -> bool {
@@ -280,7 +282,7 @@ pub fn newer_version(parsed: &Json) -> Option<f64> {
 }
 
 /// The newest `addedAt` among the files `pick` says yes to.
-fn newest(files: &[Json], pick: impl Fn(&Json) -> bool) -> Option<&str> {
+pub(super) fn newest(files: &[Json], pick: impl Fn(&Json) -> bool) -> Option<&str> {
 	files.iter().fold(None, |at: Option<&str>, f| {
 		let added = f["addedAt"].str_or_empty();
 		if pick(f) && at.is_none_or(|a| a.is_empty() || cmp16(added, a).is_gt()) { Some(added) } else { at }
@@ -293,11 +295,28 @@ pub fn clean_name(name: &str) -> String {
 	if clean.is_empty() { "Untitled space".to_owned() } else { clean }
 }
 
+/// Whether the space's teacher note is stale: an exam, quiz or interview (a deadline with no
+/// problems) ended after the note was written and at or before `now_ms`. Ended = `doneAt` when
+/// ticked done earlier than its due time, else its due time.
+fn note_passed(record: &Json, now_ms: i64) -> bool {
+	let Some(note_at) = time::parse_date(record["note"]["at"].str_or_empty()) else {
+		return false;
+	};
+	record["deadlines"].items().iter().any(|d| {
+		if has_problems(d["kind"].str_or_empty()) {
+			return false;
+		}
+		let Some(due) = due_at(d) else { return false };
+		let done_at = d["done"].truthy().then(|| time::parse_date(d["doneAt"].str_or_empty())).flatten();
+		let ended = done_at.map_or(due, |done| done.min(due));
+		ended > note_at && ended <= now_ms
+	})
+}
+
 /// A space's line in the space list.
-pub fn summarize(record: &Json) -> Json {
+pub fn summarize(record: &Json, now_ms: i64) -> Json {
 	let files = record["files"].items();
 	let last_found = newest(files, |f| f["foundByScan"].as_bool() == Some(true)).filter(|s| !s.is_empty());
-	let last_folder_file = newest(files, |f| f["origin"].as_str() == Some("linked")).filter(|s| !s.is_empty());
 	let mut out = Obj::new();
 	for key in ["id", "name", "description", "createdAt", "updatedAt", "closed"] {
 		out.insert(key, record[key].clone());
@@ -309,16 +328,13 @@ pub fn summarize(record: &Json) -> Json {
 	if let Some(at) = last_found {
 		out.insert("lastFoundAt", at);
 	}
-	if let Some(at) = last_folder_file {
-		out.insert("lastFolderFileAt", at);
-	}
 	for key in ["signature", "icon"] {
 		if record[key].truthy() {
 			out.insert(key, record[key].clone());
 		}
 	}
 	out.insert("color", record["color"].clone());
-	if record["note"].truthy() {
+	if record["note"].truthy() && !note_passed(record, now_ms) {
 		out.insert("note", record["note"].clone());
 	}
 	let files_left = files.iter().filter(|f| is_waiting_file(f)).count();
@@ -437,7 +453,7 @@ mod tests {
 		assert!(record["deadlines"][0].get("aboutFileId").is_none());
 		assert_eq!(stringify(&record["waitingDeadline"]), r#"{"id":"ddl_w","name":"Phone screen","aboutFileId":"f1","fileIds":["f1"]}"#);
 		assert_eq!(record["prep"], parsed["prep"], "kept as saved until the upgrade");
-		assert!(summarize(&record).get("prep").is_none());
+		assert!(summarize(&record, 0).get("prep").is_none());
 		assert!(read_space_record(&json!({ "id": "spc_a", "name": "n", "createdAt": "c", "updatedAt": "u", "waitingDeadline": { "id": "x" }, "prep": "no" }), 0, || 1).unwrap().get("waitingDeadline").is_none());
 	}
 
@@ -485,7 +501,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_summary_names_the_newest_found_and_folder_files() {
+	fn the_summary_names_the_newest_found_file() {
 		let mut found = file("f2", "linked", "2026-10-05T00:00:00.000Z");
 		found.as_obj_mut().unwrap().insert("foundByScan", true);
 		let record = json!({
@@ -494,8 +510,8 @@ mod tests {
 			"icon": "cpu", "color": 2,
 		});
 		assert_eq!(
-			stringify(&summarize(&record)),
-			r#"{"id":"cls_a","name":"n","description":"","createdAt":"c","updatedAt":"u","closed":false,"linkedFolder":"/x","fileCount":3,"lastFoundAt":"2026-10-05T00:00:00.000Z","lastFolderFileAt":"2026-10-05T00:00:00.000Z","icon":"cpu","color":2,"filesLeft":0}"#
+			stringify(&summarize(&record, 0)),
+			r#"{"id":"cls_a","name":"n","description":"","createdAt":"c","updatedAt":"u","closed":false,"linkedFolder":"/x","fileCount":3,"lastFoundAt":"2026-10-05T00:00:00.000Z","icon":"cpu","color":2,"filesLeft":0}"#
 		);
 	}
 
@@ -526,12 +542,38 @@ mod tests {
 		let mut waiting = file("f2", "copied", "t");
 		waiting.as_obj_mut().unwrap().insert("status", FileStatus::Pending);
 		let mut record = json!({ "id": "cls_a", "name": "n", "description": "", "createdAt": "c", "updatedAt": "u", "closed": false, "files": [waiting.clone()], "color": 1 });
-		let summary = summarize(&record);
+		let summary = summarize(&record, 0);
 		assert_eq!(summary["filesLeft"], Json::from(1));
 		record.as_obj_mut().unwrap().insert("files", json!([file("f1", "copied", "t"), waiting]));
 		record.as_obj_mut().unwrap().insert("lastWork", json!({ "startedAt": "s", "fileIds": [], "deadlineIds": [] }));
-		assert!(summarize(&record).get("filesRead").is_none());
+		assert!(summarize(&record, 0).get("filesRead").is_none());
 		record.as_obj_mut().unwrap().insert("lastWork", json!({ "startedAt": "s", "fileIds": ["f1"], "deadlineIds": [] }));
-		assert_eq!(summarize(&record)["filesRead"], Json::from(1));
+		assert_eq!(summarize(&record, 0)["filesRead"], Json::from(1));
+	}
+
+	#[test]
+	fn the_teacher_note_hides_once_a_later_exam_quiz_or_interview_ends() {
+		let ms = |iso: &str| time::parse_date(iso).unwrap();
+		let base = |deadlines: Json| {
+			json!({
+				"id": "spc_1", "name": "Calc", "description": "", "createdAt": "c", "updatedAt": "u", "closed": false, "files": [], "color": 1,
+				"note": { "text": "Focus on series.", "at": "2026-11-10T12:00:00Z" },
+				"deadlines": deadlines,
+			})
+		};
+		// Upcoming exam keeps the note.
+		let exam = json!({ "id": "d1", "kind": "exam", "name": "Midterm", "date": "2026-11-20", "fileIds": [], "done": false });
+		assert!(summarize(&base(json!([exam.clone()])), ms("2026-11-15T12:00:00Z")).get("note").is_some());
+		// Past exam hides the note.
+		assert!(summarize(&base(json!([exam])), ms("2026-11-22T12:00:00Z")).get("note").is_none());
+		// Exam ticked done early hides the note once doneAt has passed.
+		let done_early = json!({ "id": "d1", "kind": "exam", "name": "Midterm", "date": "2026-11-20", "fileIds": [], "done": true, "doneAt": "2026-11-14T18:00:00Z" });
+		assert!(summarize(&base(json!([done_early])), ms("2026-11-15T12:00:00Z")).get("note").is_none());
+		// Homework never hides the note.
+		let hw = json!({ "id": "d2", "kind": "homework", "name": "HW4", "date": "2026-11-12", "fileIds": [], "done": true, "doneAt": "2026-11-12T10:00:00Z" });
+		assert!(summarize(&base(json!([hw])), ms("2026-11-15T12:00:00Z")).get("note").is_some());
+		// An exam that already ended before the note was written does not hide a newer note.
+		let old_exam = json!({ "id": "d3", "kind": "quiz", "name": "Quiz 1", "date": "2026-11-05", "fileIds": [], "done": false });
+		assert!(summarize(&base(json!([old_exam])), ms("2026-11-15T12:00:00Z")).get("note").is_some());
 	}
 }

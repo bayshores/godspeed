@@ -11,7 +11,7 @@ A graph folder holds `nodes.jsonl`, `chains.jsonl`, `sessions.jsonl` (run checkp
 
 1. After a turn, `trigger_extraction` (`services::turns::turn_service`) compares lesson with its coverage ledger (`coverage_of`). It starts a run when uncovered tokens reach 4096 (`graph.extractionChunkTokens` in `factory_settings`, not a setting). One run per source in flight.
 2. `batch_runs` (`core::graph::coverage`) fills token-budgeted batches with oldest uncovered teacher-prose messages.
-3. Per batch, extractor (outside agent, via a work item) submits new propositions, reasoning chains and `reteaches`.
+3. Per batch, extractor (a job on the learner's agent, [5.4](05.4-background-jobs.md)) submits new propositions, reasoning chains and `reteaches`.
 4. Merger (`merge_findings`, `core::graph::merge`, deterministic) appends results and runs chain simplification.
 5. Coverage is checkpointed for what merged.
 6. When run ends, topic grouping is scheduled for that graph (`schedule_topic_grouping`, debounced 20 s).
@@ -29,7 +29,7 @@ The prompt is a short `SESSION_PREAMBLE` or `NOTES_PREAMBLE`, then a goal and a 
 
 The extractor references those ids instead of restating them, and lists ideas it teaches again under `reteaches`. Each stretch builds on every earlier merge, so a source's batches run strictly in order.
 
-`core::session::session_markdown` renders a whole lesson for the markdown export (`GET /api/chats/{id}/markdown`) and the MCP `read_lesson` tool. Extraction does not use it.
+`core::session::session_markdown` renders a whole lesson for the markdown export (`GET /api/chats/{id}/markdown`) and the Ask page chat's `read_lesson` tool. Extraction does not use it.
 
 ### Propositions and chains
 
@@ -93,7 +93,7 @@ Each message's view is hashed into the lesson's `coverage.jsonl`. Covered means 
 
 The same pipeline reads notes and space files:
 
-- Notes come in through `POST /api/graph/import` or MCP `import_notes` tool. A notes file's source id is `src_` plus first 12 hex of sha256 of its path. A "No space" re-import reads whole file again and adds to that source. In a space, `import_notes` writes through `write_agent_file` (`services::spaces`), like `add_space_file` with text: it replaces only a file marked `written` and refuses any other file of that name (learner's own, or notes an older version imported; nothing stored tells those two apart).
+- Notes come in through `POST /api/graph/import` or the Ask page chat's `import_notes` tool. A notes file's source id is `src_` plus first 12 hex of sha256 of its path. A "No space" re-import reads whole file again and adds to that source. In a space, `import_notes` writes through `write_agent_file` (`services::spaces`), like `add_space_file` with text: it replaces only a file marked `written` and refuses any other file of that name (learner's own, or notes an older version imported; nothing stored tells those two apart).
 - A space file's source id is unique per space. A changed or removed file has its old facts removed first (`delete_source_traces`), then is read again.
 - Notes split at line boundaries under same token budget; each chunk runs as its own job, in order, under graph lock. No model call carries a whole file.
 
@@ -122,7 +122,7 @@ Every lesson kind has one graph tool, `search_graph` (`agent::tools::graph`):
 3. It returns at most 8 facts and at most 8 chains whose conclusion or a premise is among them, as "premises → conclusion".
 4. Each fact is `{id, name, statement, from, asked}`. `from` is `files`, `lessons` or `both`, read from the fact's provenance (`fact_from`). `asked` is the learner's latest answer on the fact from the Progress read (`right`, `hinted`, `wrong`, `dontKnow`), or `never`. The graph holds what files and lessons say, so a fact never asked is not one the learner holds.
 
-Its body is `services::graph::graph::search_graph`, shared with the MCP tool of the same name (§8.1). The `agent.graphTools` setting, or the graph switched off, removes it from every lesson (`graph_tools_enabled`). Besides the tool, a study lesson starts with the `[Session context]` and `[Study plan]` notes (§7).
+Its body is `services::graph::graph::search_graph`, shared with the Ask page chat's tool of the same name (§8.1). The `agent.graphTools` setting, or the graph switched off, removes it from every lesson (`graph_tools_enabled`). Besides the tool, a study lesson starts with the `[Session context]` and `[Study plan]` notes (§7).
 
 ### The Graph page
 
@@ -133,7 +133,7 @@ Its body is `services::graph::graph::search_graph`, shared with the MCP tool of 
 | Page | `src/frontend/components/graph/graph-screen.tsx` | Loads the data, holds Find's state, the foot line and the chain table, and holds the camera's latest flight (the picture asks for picks, the foot line and Find for the whole space). |
 | Top bar | `graph-bar.tsx`, `import-notes.tsx`, `use-bar-find.ts` | Find (with facts) and, with no space, Add files, in that order before Edit space. Opening Find swaps Add files for its field. What building the graph took (`GET /api/graph/costs`) is at the end of the teacher's Activity (`teacher/graph-costs.tsx`). |
 | Foot line | `graph-foot.tsx` | The counts (the fact count opens the chain table). While something is typed in Find it says what matches. Zoomed in, the counts are what is in view and Whole space flies out. With one topic in view the line reads its name and how many of its facts are lit ("16 of 18 lit"). Before any topic it counts only facts. |
-| Picture and panel | `graph-body.tsx`, `graph-layout.tsx`, `graph-layout-model.ts`, `slip-motion-model.ts`, `use-step-in.ts`, `use-room.ts` | `use-room.ts` measures the room (its width, its height down to 16 px above the foot line, and how far the page reaches past it). `graph-body.tsx` holds the pick, asks for a flight on each pick and close, moves keyboard focus and handles Escape. `graph-layout.tsx` puts the picked topic's or fact's panel in a slip under the picture and gives the picture the room above it; `graph-layout-model.ts` holds the sizes (pure, unit-tested). The panel's travel, its glide and what steps in: `slip-motion-model.ts` (times, pure, unit-tested) and `use-step-in.ts`. |
+| Picture and panel | `graph-body.tsx`, `graph-layout.tsx`, `graph-layout-model.ts`, `slip-motion-model.ts`, `use-step-in.ts`, `use-room.ts` | `use-room.ts` measures the room (its width, its height down to 16 px above the foot line, and how far the page reaches past it). `graph-body.tsx` holds the pick, asks for a flight on each pick and close, moves keyboard focus and handles Escape. `graph-layout.tsx` puts the picked topic's or fact's panel in a slip under the picture and gives the picture the room above it; `graph-layout-model.ts` holds the sizes (pure, unit-tested). The panel's travel, its glide and what steps in: `slip-motion-model.ts` (step times, pure, unit-tested), `use-step-in.ts`, and the travel shared with Follow's slip (`slip-travel-model.ts`, `use-slip-travel.ts`). |
 | Picture | `constellation.tsx` | One SVG: every fact is a square star, grouped by topic with the topic's name under it; lines join topics that build on each other. Topics are buttons on top. Zoomed in, it adds no words except the pointed fact's name tag, and it is drawn past its box: out to the window's sides, dissolving in 24 px pixel dither (`constellation-edges.tsx`) just under the tab row and just above the foot line. Stars drawn past the box are pointed at, clicked, dragged and zoomed like the rest. Before any topic the facts are plain squares with no name, and one line under them says the teacher sorts them into topics next (with fewer facts than the server sorts, the progress payload's `minFactsForTopics`, it says topics appear at that many); while the grouping run goes the work frame says it instead. A square opens its fact alone, with no back key. |
 | Layout | `constellation-layout.ts`, `constellation-routes.ts` | Where groups sit (by a topic's `column`, start on the left), and which lines are drawn and how they route around names. Facts with no topic yet (only Ungrouped) stand loose, twice as far apart, in the middle of the page. Pure, unit-tested. |
 | Fit | `constellation-fit.ts` | The scale that fits the picture in its room: smaller when it is too tall, never larger. Names that would be under 11 px are not drawn at rest. Pure, unit-tested. |

@@ -6,6 +6,7 @@ import { mockHref, mockLine, openMock, openMockLabel } from "@/frontend/componen
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 import { MockBox } from "./mock-box";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /** As wide as its words, at the sheet's right, as every key is. */
 const KEY = "lh-btn max-w-full self-end";
@@ -76,8 +77,8 @@ export function PathMocks({
 				)
 			)}
 			{failed && (
-				<div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2">
-					<p className="min-w-0 flex-1 text-[15px] text-ink">Couldn&apos;t load the mocks.</p>
+				<div role="alert" className="lh-rise flex flex-wrap items-center gap-x-3 gap-y-2">
+					<p className="min-w-0 flex-1 text-ui text-ink">Couldn&apos;t load the mocks.</p>
 					<button type="button" data-testid="deadline-mocks-retry" onClick={onRetry} className="lh-btn">
 						Try again
 					</button>
@@ -90,11 +91,7 @@ export function PathMocks({
 					))}
 				</ul>
 			)}
-			{error && (
-				<p role="alert" data-testid="deadline-mocks-error" className="text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} data-testid="deadline-mocks-error" className="text-ui text-ans-wrong" />
 			<MockBox open={boxOpen} anchorRef={takeRef} onClose={() => setBoxOpen(false)} onWrite={onWrite} />
 		</div>
 	);
@@ -118,9 +115,9 @@ function MockRow({ spaceId, mock: m, nowMs, onRemove }: { spaceId: string; mock:
 		<li ref={rowRef} data-testid={`deadline-mock-${m.id}`} className="flex min-h-[38px] min-w-0 items-center gap-2.5">
 			{asking ? (
 				<>
-					<span className="w-[64px] shrink-0 text-[15px] text-ink">Mock {m.n}</span>
+					<span className="w-[64px] shrink-0 text-ui text-ink">Mock {m.n}</span>
 					<span role="group" aria-label={`Remove Mock ${m.n}?`} className="flex min-w-0 flex-1 items-center justify-end gap-2 py-1">
-						<span className="min-w-0 flex-1 text-[15px] text-ink">Remove it?</span>
+						<span className="min-w-0 flex-1 text-ui text-ink">Remove it?</span>
 						<button
 							type="button"
 							data-testid="deadline-mock-remove-confirm-go"
@@ -145,14 +142,14 @@ function MockRow({ spaceId, mock: m, nowMs, onRemove }: { spaceId: string; mock:
 				</>
 			) : (
 				<>
-					<Link to={mockHref(spaceId, m.id)} className="lh-press flex min-w-0 flex-1 items-center gap-2.5 py-2 hover:text-ink">
-						<span className="w-[64px] shrink-0 text-[15px] text-ink">Mock {m.n}</span>
-						<span className="min-w-0 flex-1 truncate font-count text-base text-ink-2">{monthDay(localDay(new Date(m.endedAt ?? m.createdAt)))}</span>
+					<Link to={mockHref(spaceId, m.id)} className="lh-press lh-row flex min-w-0 flex-1 items-center gap-2.5 py-2 hover:text-ink">
+						<span className="w-[64px] shrink-0 text-ui text-ink">Mock {m.n}</span>
+						<span className="min-w-0 flex-1 truncate font-count text-ink-2">{monthDay(localDay(new Date(m.endedAt ?? m.createdAt)))}</span>
 						{m.state === "graded" && <StepBlocks done={m.solved ?? 0} total={m.format.questions} />}
-						<span data-testid="deadline-mock-line" className="shrink-0 text-[15px] text-ink">
+						<span data-testid="deadline-mock-line" className="shrink-0 text-ui text-ink">
 							{mockLine(m, nowMs)}
 						</span>
-						<PixelIcon name="chevron" className="h-3 text-ink" />
+						<PixelIcon name="chevron" className="text-ink" />
 					</Link>
 					<button
 						ref={crossRef}
@@ -163,7 +160,7 @@ function MockRow({ spaceId, mock: m, nowMs, onRemove }: { spaceId: string; mock:
 						onClick={() => setAsking(true)}
 						className="lh-press flex size-8 shrink-0 items-center justify-center text-ink-3 hover:bg-tone hover:text-ink"
 					>
-						<PixelIcon name="close" className="h-[9px]" />
+						<PixelIcon name="close" />
 					</button>
 				</>
 			)}

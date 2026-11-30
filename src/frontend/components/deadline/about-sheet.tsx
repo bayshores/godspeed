@@ -1,10 +1,11 @@
 import { MessageResponse } from "@/frontend/components/ai-elements/message";
-import { LoadingBox } from "@/frontend/components/loading";
+import { LoadingBox, useWaited } from "@/frontend/components/loading";
 import { Pane } from "@/frontend/components/ui/pane";
+import { RequestLine } from "./request-line";
 import type { About } from "./use-deadline-about";
 
 /** The teacher's Markdown; its headings stay under the sheet's title. */
-const ABOUT_TEXT = "font-prose text-[17px] leading-relaxed text-ink [--lh-heading-weight:500] [&_:is(h1,h2,h3)]:text-lg [&_:is(h1,h2,h3)]:leading-snug";
+const ABOUT_TEXT = "font-prose text-item leading-relaxed text-ink [--lh-heading-weight:500] [&_:is(h1,h2,h3)]:text-item [&_:is(h1,h2,h3)]:leading-snug";
 
 /**
  * WHAT IT'S LIKE: what the teacher wrote about the deadline (its file
@@ -27,6 +28,7 @@ export function AboutSheet({
 	onAsk: () => void;
 	onRetry: () => void;
 }) {
+	const waited = useWaited(about.state === "ready");
 	return (
 		<Pane data-testid="deadline-about" className="lh-card">
 			<div className="lh-card-head">
@@ -34,11 +36,11 @@ export function AboutSheet({
 			</div>
 			{about.state === "ready" ? (
 				<div data-testid="deadline-about-text" className={ABOUT_TEXT}>
-					<MessageResponse>{about.text}</MessageResponse>
+					<MessageResponse className={waited ? "lh-set" : undefined}>{about.text}</MessageResponse>
 				</div>
 			) : about.state === "failed" ? (
-				<div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
-					<p className="min-w-0 flex-1 text-[17px] text-ink">Couldn&apos;t load what it&apos;s like.</p>
+				<div role="alert" className="lh-rise flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
+					<p className="min-w-0 flex-1 text-item text-ink">Couldn&apos;t load what it&apos;s like.</p>
 					<button type="button" data-testid="deadline-about-retry" onClick={onRetry} className="lh-btn">
 						Try again
 					</button>
@@ -46,14 +48,10 @@ export function AboutSheet({
 			) : (
 				<LoadingBox className="h-24 bg-tone" />
 			)}
-			<button type="button" data-testid="deadline-about-ask" disabled={requesting} onClick={onAsk} className="lh-btn lh-btn-quiet self-start">
+			<button type="button" data-testid="deadline-about-ask" disabled={requesting} onClick={onAsk} className="lh-btn lh-btn-quiet lh-btn-flush self-start">
 				Ask {teacherName} to rewrite
 			</button>
-			{requestLine && (
-				<p role="alert" data-testid="deadline-request-line" className="text-[15px] text-ink">
-					{requestLine}
-				</p>
-			)}
+			{requestLine && <RequestLine line={requestLine} />}
 		</Pane>
 	);
 }

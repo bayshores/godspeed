@@ -1,6 +1,10 @@
 //! The tools that add, change and remove a space's deadlines.
 
+use gs_base::clock;
+use gs_core::contracts::chat::ChatKind;
+use gs_core::spaces::space_deadlines::{PAST_ADD_DAYS, saved_done};
 use gs_core::spaces::space_tools::ToolOutcome;
+use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, Obj, json};
 
 use crate::spaces::{add_space_deadline, remove_space_deadline, update_space_deadline};
@@ -35,6 +39,9 @@ fn edit_label(name: &str, args: &Json) -> String {
 			words.push(word);
 		}
 	}
+	if given(args, "lesson_id") {
+		words.push("lesson");
+	}
 	if !words.is_empty() && words.iter().all(|w| matches!(*w, "date" | "time")) {
 		return format!("Moving {name}");
 	}
@@ -51,12 +58,47 @@ fn deadline_page(deadline_id: &str) -> String {
 }
 
 impl SpaceActions {
+	/// The lesson a call ties to its deadline, if it names one: a lesson of this space that can
+	/// study for a deadline. Checked before anything is saved.
+	fn lesson_to_tie<'a>(&self, space_id: &str, args: &'a Json) -> Result<Option<&'a str>, String> {
+		let Some(lesson_id) = args["lesson_id"].as_str() else { return Ok(None) };
+		let kind = self.app.stores.chats.get_chat(lesson_id).filter(|lesson| lesson["spaceId"].as_str() == Some(space_id)).map(|lesson| ChatKind::of(&lesson));
+		match kind {
+			None | Some(ChatKind::Talk) => Err(format!("No lesson \"{lesson_id}\" in this space. Use list_lessons.")),
+			Some(ChatKind::Homework) => Err("A homework lesson already belongs to its deadline. Leave lesson_id out.".to_owned()),
+			Some(_) => Ok(Some(lesson_id)),
+		}
+	}
+
+	/// Ties the lesson once its deadline is saved, and says so in the result. The deadline stays
+	/// when the tie cannot be saved, so the result says that instead.
+	fn tie_lesson(&self, lesson_id: &str, deadline_id: &str, value: &mut Json) {
+		let (key, said) = match self.app.stores.chats.set_chat_deadline(lesson_id, deadline_id) {
+			Ok(lesson) => ("tiedLesson", lesson["title"].clone()),
+			Err(err) => {
+				eprintln!("[deadline tools] tying lesson {lesson_id} to {deadline_id} failed: {err}");
+				("lessonNotTied", Json::from(err))
+			}
+		};
+		if let Some(obj) = value.as_obj_mut() {
+			obj.insert(key, said);
+		}
+	}
+
 	pub fn add_space_deadline(&self, args: &Json) -> ToolOutcome {
 		let space_id = args["space_id"].str_or_empty();
 		if !self.space_exists(space_id) {
 			return no_space(space_id);
 		}
+		let lesson_id = match self.lesson_to_tie(space_id, args) {
+			Ok(lesson_id) => lesson_id,
+			Err(refusal) => return ToolOutcome::Err(refusal),
+		};
+		if lesson_id.is_some() && args["deadlines"].items().len() > 1 {
+			return ToolOutcome::Err("A lesson ties to one deadline: send only the one it prepares for.".to_owned());
+		}
 		let (mut added, mut refused) = (Vec::new(), Vec::new());
+		let today = local_day(clock::now_ms());
 		for d in args["deadlines"].items().iter() {
 			let mut init = Obj::new();
 			for key in ["kind", "name", "date"] {
@@ -82,6 +124,9 @@ impl SpaceActions {
 			if given(d, "about_file_id") {
 				init.insert("aboutFileId", d["about_file_id"].clone());
 			}
+			if d["date"].as_str().is_some_and(|date| saved_done(date, &today)) {
+				init.insert("done", true);
+			}
 			// An interview takes an old prep's waiting deadline, as the window's Add the date does.
 			if d["kind"].as_str() == Some("interview")
 				&& let Some(waiting) = self.app.stores.spaces.get_space(space_id).and_then(|r| r["waitingDeadline"]["id"].as_str().map(str::to_owned))
@@ -102,11 +147,19 @@ impl SpaceActions {
 			return ToolOutcome::Err(refused.iter().map(|r| format!("{}: {}", template_text(r.get("name")), r["error"].str_or_empty())).collect::<Vec<_>>().join("\n"));
 		}
 		let changes = added.iter().map(|d| change(format!("Adding {}", d["name"].str_or_empty()), &Json::from(space_id), "deadline", d["id"].str_or_empty(), &deadline_page(d["id"].str_or_empty()))).collect();
+		let late: Vec<&str> = added.iter().filter(|d| d["done"].truthy()).map(|d| d["name"].str_or_empty()).collect();
+		let note = (!late.is_empty()).then(|| format!("Saved as done, due more than {PAST_ADD_DAYS} days ago: {}.", late.join(", ")));
 		let mut value = json!({ "deadlines": added });
-		if !refused.is_empty()
-			&& let Some(obj) = value.as_obj_mut()
-		{
-			obj.insert("refused", refused);
+		if let Some(obj) = value.as_obj_mut() {
+			if !refused.is_empty() {
+				obj.insert("refused", refused);
+			}
+			if let Some(note) = note {
+				obj.insert("note", note);
+			}
+		}
+		if let Some(lesson_id) = lesson_id {
+			self.tie_lesson(lesson_id, added[0]["id"].str_or_empty(), &mut value);
 		}
 		self.done(value, changes)
 	}
@@ -116,6 +169,10 @@ impl SpaceActions {
 		if !self.space_exists(space_id) {
 			return no_space(space_id);
 		}
+		let lesson_id = match self.lesson_to_tie(space_id, args) {
+			Ok(lesson_id) => lesson_id,
+			Err(refusal) => return ToolOutcome::Err(refusal),
+		};
 		let mut patch = Obj::new();
 		for (arg, key, _) in EDITS {
 			if given(args, arg) {
@@ -127,7 +184,11 @@ impl SpaceActions {
 			Err(failure) => return ToolOutcome::Err(failure.error),
 		};
 		let label = edit_label(deadline["name"].str_or_empty(), args);
-		self.done(json!({ "deadline": deadline }), vec![change(label, &Json::from(space_id), "deadline", deadline_id, &deadline_page(deadline_id))])
+		let mut value = json!({ "deadline": deadline });
+		if let Some(lesson_id) = lesson_id {
+			self.tie_lesson(lesson_id, deadline_id, &mut value);
+		}
+		self.done(value, vec![change(label, &Json::from(space_id), "deadline", deadline_id, &deadline_page(deadline_id))])
 	}
 
 	pub fn remove_space_deadline(&self, args: &Json) -> ToolOutcome {
@@ -138,7 +199,7 @@ impl SpaceActions {
 			Ok(mocks) => mocks,
 			Err(failure) => return ToolOutcome::Err(failure.error),
 		};
-		let mut removed = change(format!("Removing {removed_name}"), &Json::from(space_id), "deadline", deadline_id, "/");
+		let mut removed = change(format!("Removing {removed_name}"), &Json::from(space_id), "deadline", deadline_id, "/space/deadlines");
 		if let Some(obj) = removed.as_obj_mut() {
 			obj.insert("removed", true);
 		}
@@ -187,6 +248,44 @@ mod tests {
 	}
 
 	#[test]
+	fn a_lesson_named_with_a_deadline_is_tied_to_it() {
+		let root = scratch_dir("space-actions-tie");
+		let app = test_app(&root);
+		let make = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned();
+		let (space_id, elsewhere) = (make("CSE 29"), make("CSE 21"));
+		let chat = |kind: ChatKind, space: &str| app.stores.chats.create_chat("Prepare for Exam 3", Some(kind.name()), Some(space), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let (study, homework, other) = (chat(ChatKind::Study, &space_id), chat(ChatKind::Homework, &space_id), chat(ChatKind::Study, &elsewhere));
+		let tied_to = |id: &str| app.stores.chats.get_chat(id).unwrap()["deadlineId"].as_str().map(str::to_owned);
+		let exam = json!({ "kind": "exam", "name": "Exam 3", "date": "2099-12-04" });
+		let refusal = |args: Json, added: bool| {
+			let outcome = if added { actions(&app).add_space_deadline(&args) } else { actions(&app).update_space_deadline(&args) };
+			let ToolOutcome::Err(error) = outcome else { panic!("{args:?} was taken") };
+			error
+		};
+
+		for lesson_id in [other.as_str(), "chat_none"] {
+			let args = json!({ "space_id": space_id, "deadlines": [exam], "lesson_id": lesson_id });
+			assert_eq!(refusal(args, true), format!("No lesson \"{lesson_id}\" in this space. Use list_lessons."));
+		}
+		let args = json!({ "space_id": space_id, "deadlines": [exam], "lesson_id": homework });
+		assert_eq!(refusal(args, true), "A homework lesson already belongs to its deadline. Leave lesson_id out.");
+		let args = json!({ "space_id": space_id, "deadlines": [exam, exam], "lesson_id": study });
+		assert_eq!(refusal(args, true), "A lesson ties to one deadline: send only the one it prepares for.");
+		assert!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"].items().is_empty(), "a refused tie saves no deadline");
+
+		let (added, _) = value(actions(&app).add_space_deadline(&json!({ "space_id": space_id, "deadlines": [exam], "lesson_id": study })));
+		let deadline_id = added["deadlines"][0]["id"].as_str().unwrap().to_owned();
+		assert_eq!((added["tiedLesson"].clone(), tied_to(&study)), (json!("Prepare for Exam 3"), Some(deadline_id.clone())));
+
+		let second = chat(ChatKind::Study, &space_id);
+		let (changed, changes) = value(actions(&app).update_space_deadline(&json!({ "space_id": space_id, "deadline_id": deadline_id, "lesson_id": second })));
+		assert_eq!((changed["tiedLesson"].clone(), tied_to(&second)), (json!("Prepare for Exam 3"), Some(deadline_id.clone())));
+		assert_eq!(changes[0].label, "Changing Exam 3's lesson");
+		assert_eq!(refusal(json!({ "space_id": space_id, "deadline_id": deadline_id, "date": "2099-12-05", "lesson_id": other }), false), format!("No lesson \"{other}\" in this space. Use list_lessons."));
+		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["deadlines"][0]["date"], json!("2099-12-04"), "a refused tie changes nothing");
+	}
+
+	#[test]
 	fn an_edit_label_names_what_changed() {
 		let label = |args: Json| edit_label("Test 2", &args);
 		assert_eq!(label(json!({ "file_ids": [] })), "Changing Test 2's files");
@@ -214,5 +313,26 @@ mod tests {
 		assert_eq!(left, [json!("mock_00000003")]);
 		let (quiet, _) = value(actions(&app).remove_space_deadline(&json!({ "space_id": space_id, "deadline_id": screen })));
 		assert_eq!(quiet["note"], json!("Its mock is removed too."), "as the window says it");
+	}
+
+	#[test]
+	fn a_deadline_the_agent_adds_more_than_a_week_late_is_saved_done() {
+		let root = scratch_dir("space-actions-late-adds");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let today = local_day(clock::now_ms());
+		let ago = |days: i64| gs_core::study::deadline_plan::add_days(&today, -days);
+		let deadlines = json!([
+			{ "kind": "homework", "name": "HW1", "date": ago(PAST_ADD_DAYS + 1) },
+			{ "kind": "homework", "name": "HW2", "date": ago(PAST_ADD_DAYS) },
+			{ "kind": "homework", "name": "HW3", "date": ago(40) },
+		]);
+		let (added, _) = value(actions(&app).add_space_deadline(&json!({ "space_id": space_id, "deadlines": deadlines })));
+		let done: Vec<bool> = added["deadlines"].items().iter().map(|d| d["done"].truthy()).collect();
+		assert_eq!(done, [true, false, true]);
+		assert!(added["deadlines"][0].get("doneAt").is_none(), "never ticked, so never done today");
+		assert_eq!(added["note"], json!("Saved as done, due more than 7 days ago: HW1, HW3."));
+		let (fresh, _) = value(actions(&app).add_space_deadline(&json!({ "space_id": space_id, "deadlines": [{ "kind": "exam", "name": "Final", "date": ago(-10) }] })));
+		assert!(fresh.get("note").is_none() && !fresh["deadlines"][0]["done"].truthy());
 	}
 }

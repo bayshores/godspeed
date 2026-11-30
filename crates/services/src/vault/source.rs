@@ -5,7 +5,7 @@ use std::path::Path;
 
 use gs_core::vault::note_file::Source;
 use gs_json::Json;
-use gs_search::chunks::range_point;
+use gs_search::chunks::range_span;
 
 use crate::App;
 use crate::spaces::citations::passage_range;
@@ -28,14 +28,14 @@ fn file_address(path: &str) -> String {
 
 /// The source for passage id `<file id>:<n>` of the space `record`; Err when the space holds no
 /// such passage.
-pub fn source_for(app: &App, record: &Json, vault: &Path, passage_id: &str) -> Result<Source, String> {
+pub(crate) fn source_for(app: &App, record: &Json, vault: &Path, passage_id: &str) -> Result<Source, String> {
 	let no_passage = || format!("There is no passage {passage_id} in this space.");
 	let (file_id, n) = passage_id.split_once(':').ok_or_else(no_passage)?;
 	let file = record["files"].items().iter().find(|f| f["id"].as_str() == Some(file_id)).ok_or_else(no_passage)?;
 	let range = passage_range(app, file_id, n).ok_or_else(no_passage)?;
 	let name = file["name"].str_or_empty();
 	let is_pdf = name.to_lowercase().ends_with(".pdf");
-	let page = range_point(&range).filter(|_| is_pdf).map(|p| p as i64);
+	let page = range_span(&range).filter(|_| is_pdf).map(|(p, _)| p as i64);
 	let title = page.map_or_else(|| name.to_owned(), |p| format!("{name}, page {p}"));
 	let on_disk = space_file_path(app, record, file);
 	let inside = on_disk.as_deref().and_then(|path| Path::new(path).strip_prefix(vault).ok()).map(|rel| rel.to_string_lossy().replace('\\', "/"));

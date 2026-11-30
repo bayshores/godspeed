@@ -14,10 +14,12 @@ import { jsonInit, send } from "@/frontend/lib/api";
 import { useTeacher } from "@/frontend/components/teacher/teacher-provider";
 import { useLessonStart } from "@/frontend/components/study-page/use-lesson-start";
 import { LoadFailed } from "@/frontend/components/load-failed";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import { LessonCard } from "@/frontend/components/overview/lesson-card";
 import { LessonMenuLayer } from "@/frontend/components/overview/lesson-menu-layer";
 import { lessonsFor } from "@/frontend/components/overview/lesson-record-model";
 import { useLessonActions } from "@/frontend/components/overview/use-lesson-actions";
+import { useOpenDeadlines } from "@/frontend/components/use-open-deadlines";
 import { useProgress } from "@/frontend/components/use-progress";
 import { JobFrame } from "@/frontend/components/work/job-frame";
 import { AboutSheet } from "./about-sheet";
@@ -84,6 +86,18 @@ export function DeadlinePage({
 		},
 		[spaceId, deadlineId, reload, refresh],
 	);
+	// Done and not done save through the open deadlines' one owner, as on every other page.
+	const { markDone, undo } = useOpenDeadlines();
+	const saveDone = useCallback(
+		async (done: boolean) => {
+			setSaving(true);
+			setSaveError(null);
+			await (done ? markDone : undo)({ spaceId, id: deadlineId });
+			await Promise.all([reload(), refresh()]);
+			setSaving(false);
+		},
+		[spaceId, deadlineId, markDone, undo, reload, refresh],
+	);
 	// Add puts files on the deadline; Leave out marks them as not on it.
 	const saveFiles = useCallback(
 		(fileIds: string[], add: boolean) => {
@@ -100,6 +114,8 @@ export function DeadlinePage({
 	const plan = useMemo(() => (current && deadline ? planDays(current.today, deadline.date, deadline.topics) : []), [current, deadline]);
 	const lessonActions = useLessonActions(current?.lessons ?? null, spaceId);
 	const lessons = useMemo(() => lessonsFor(lessonActions.shown ?? [], deadlineId), [lessonActions.shown, deadlineId]);
+	// With one lesson left the path's key opens it, so the card goes, holding its lessons while it fades.
+	const lessonsCard = useLastWhileClosing(lessons.length > 1 ? lessons : null);
 
 	const { studyDeadline, workOnHomework } = lesson;
 	const assignmentId = saved?.assignmentFileId;
@@ -133,7 +149,7 @@ export function DeadlinePage({
 			<div className="h-full overflow-y-auto">
 				<div className="lh-page pt-(--lh-page-top) pb-(--lh-page-end)">
 					{current && !deadline ? (
-						<p data-testid="deadline-removed" className="text-lg text-ink-2">
+						<p data-testid="deadline-removed" className="text-item text-ink-2">
 							This deadline was removed.
 						</p>
 					) : current && deadline && nowMs !== null ? (
@@ -179,7 +195,7 @@ export function DeadlinePage({
 									/>
 								)
 							}
-							lessons={lessons.length > 1 && <LessonCard title="Lessons" name="deadline" lessons={lessons} actions={lessonActions} />}
+							lessons={lessonsCard.mounted && lessonsCard.shown && <LessonCard lessons={lessonsCard.shown} actions={lessonActions} leaving={lessonsCard.state === "closed"} />}
 							homework={
 								hasProblems(deadline.kind) && (
 									<HomeworkCard
@@ -190,7 +206,7 @@ export function DeadlinePage({
 										saving={saving}
 										onPickAssignment={(id) => void save({ assignmentFileId: id })}
 										onOpenAssignment={openAssignment}
-										onMarkDone={(done) => void save({ done })}
+										onMarkDone={(done) => void saveDone(done)}
 									/>
 								)
 							}

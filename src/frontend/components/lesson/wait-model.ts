@@ -1,20 +1,40 @@
-import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type LhViewMessage } from "@/shared/core";
-import type { AgentWork, CardFile } from "./agent-at-work-model";
+import { isQuestionTool, PRACTICE_PROBLEM_TOOL, type DeskReading, type LessonWork, type LhViewMessage } from "@/shared/core";
 
 /**
- * The lesson while the teacher works on a reply: the desk at the foot of the lesson text,
- * which shows the teacher's plan and the file it reads, never words the strip already says.
- * Pure.
+ * The lesson while the teacher works on a reply: the desk in the lesson text's newest sheet, which
+ * says in one sentence what the teacher is doing, lists its steps in the server's words and lays
+ * the files it works from on the desk as paper. Pure.
  */
 
-/** "waiting": no agent has taken the turn; "working": one has. */
-export type DeskState = "waiting" | "working";
-
-/** Whether the desk shows: from the teacher's first plan or step in this reply until the reply's
- *  text lands. Before that, the pencil shows and the strip says the teacher works. */
-export function deskState({ busy, waitingForAgent, work }: { busy: boolean; waitingForAgent: boolean; work: AgentWork | null }): DeskState | null {
-	if (!busy || !work || work.replied || (work.plan === null && work.steps.length === 0)) return null;
-	return waitingForAgent ? "waiting" : "working";
+/** The desk's one sentence: what the teacher does, by why the turn runs. Null for the moment
+ *  between the learner's send and the server's first word on the turn. A typed message says only
+ *  that it is read, since it can be work or a question. An Ask page chat's sentence leaves the
+ *  name out: the page holds nothing but the teacher's chat. */
+export function deskHead(name: string, work: LessonWork): string | null {
+	if (!work.live) return null;
+	const doing = work.steps.length === 0 ? "Reading your message." : "Working on it.";
+	switch (work.cause) {
+		case "first":
+			return `${name} is getting your first step ready.`;
+		case "answer":
+			return `${name} is reading your answer.`;
+		case "message":
+			return `${name} is ${doing.toLowerCase()}`;
+		case "hint":
+			return `${name} is writing a hint.`;
+		case "simpler":
+			return `${name} is explaining it more simply.`;
+		case "retry":
+			return `${name} is trying again.`;
+		case "open_problem":
+			return `${name} is getting the problem ready.`;
+		case "talk":
+			return doing;
+		case "next":
+		case "job":
+		case null:
+			return `${name} is writing the next step.`;
+	}
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -39,30 +59,58 @@ export function titleEcho(messages: readonly LhViewMessage[], title: string): nu
 	return said === name || cut ? first : -1;
 }
 
-/** The space's files, from its card: the lesson's first message. */
-export function cardFiles(messages: readonly LhViewMessage[]): readonly CardFile[] {
-	const card = messages[0]?.parts.find((p) => p.type === "data-space-context");
-	return (card?.data as { files?: CardFile[] } | undefined)?.files ?? [];
-}
+/** The most rows the desk shows. */
+const DESK_ROWS = 6;
 
-/** The most rows the plan shows beside the paper. */
-const PLAN_ROWS = 6;
-
-export type PlanLine = { key: string; text: string; state: "done" | "now" | "next" } | { key: "done"; count: number; state: "folded" };
+/** One row of the desk: a plan item or a step, or the count of the done ones folded. A row with no
+ *  words is the pencil writing before the teacher's first step. */
+export type DeskRow = { key: string; text: string | null; state: "done" | "now" | "next" } | { key: "done"; count: number; state: "folded" };
 
 /** The plan's rows: each item, or, for a plan longer than the desk holds, its done items folded
  *  into one row with their count, and the rows after the current one cut where the desk ends. */
-export function planLines({ items, done }: { items: readonly string[]; done: number }): PlanLine[] {
-	const lines: PlanLine[] = items.map((text, i) => ({ key: `${i}:${text}`, text, state: i < done ? "done" : i === done ? "now" : "next" }));
-	if (lines.length <= PLAN_ROWS) return lines;
-	const folded: PlanLine[] = done > 0 ? [{ key: "done", count: done, state: "folded" }, ...lines.slice(done)] : lines;
-	return folded.slice(0, PLAN_ROWS);
+function planLines({ items, done }: { items: readonly string[]; done: number }): DeskRow[] {
+	const lines: DeskRow[] = items.map((text, i) => ({ key: `${i}:${text}`, text, state: i < done ? "done" : i === done ? "now" : "next" }));
+	if (lines.length <= DESK_ROWS) return lines;
+	const folded: DeskRow[] = done > 0 ? [{ key: "done", count: done, state: "folded" }, ...lines.slice(done)] : lines;
+	return folded.slice(0, DESK_ROWS);
 }
 
-/** Where a desk that is leaving held the lesson: its message count, the newest message's part
- *  count and, when that message ends in text, how long the text was (an answered question's reply
- *  grows the same message, and its text can start as an empty part). */
-export type DeskMark = { count: number; parts: number; text: number | null };
+/** The desk's rows and the step under the current one. With a plan, its items, the newest step
+ *  under the current item (or, all done, the newest step its own row). Without one, the steps, the
+ *  newest current and the oldest folded past what the desk holds. */
+export function deskRows({ plan, steps }: Pick<LessonWork, "plan" | "steps">): { rows: DeskRow[]; under: string | null } {
+	const newest = steps.at(-1);
+	const now = (): DeskRow => ({ key: newest?.id ?? "start", text: newest?.text ?? null, state: "now" });
+	if (plan) {
+		const rows = planLines(plan);
+		return rows.some((row) => row.state === "now") ? { rows, under: newest?.text ?? null } : { rows: [...rows, now()], under: null };
+	}
+	if (!newest) return { rows: [now()], under: null };
+	const rows: DeskRow[] = steps.map((step) => ({ key: step.id, text: step.text, state: step === newest ? "now" : "done" }));
+	if (rows.length <= DESK_ROWS) return { rows, under: null };
+	const shown = rows.slice(-(DESK_ROWS - 1));
+	return { rows: [{ key: "done", count: rows.length - shown.length, state: "folded" }, ...shown], under: null };
+}
+
+/** The page on the desk: the place the teacher read last in a file that has pages to show, or
+ *  before that the first of its files that has them, lying still (Word, PowerPoint and EPUB files
+ *  have none). */
+export function deskPaper(work: Pick<LessonWork, "steps" | "files">): { reading: DeskReading; still: boolean } | null {
+	const read = work.steps.findLast((step) => step.reads !== null && step.reads.kind !== "other")?.reads;
+	if (read) return { reading: read, still: false };
+	const first = work.files.find((file) => file.kind !== "other");
+	return first ? { reading: { ...first, from: null, to: null, page: null }, still: true } : null;
+}
+
+/** The tool calls the desk's steps stand for: their cards stay out of the lesson text while it shows. */
+export function deskCalls(work: Pick<LessonWork, "steps">): ReadonlySet<string> {
+	return new Set(work.steps.flatMap((step) => (step.call ? [step.call] : [])));
+}
+
+/** Where the lesson stood when a turn began: its message count, the newest message's part count
+ *  and, when that message ends in text, how long the text was (an answered question's reply grows
+ *  the same message, and its text can start as an empty part). */
+type DeskMark = { count: number; parts: number; text: number | null };
 
 /** The lesson's mark as it stands. */
 export function deskMark(messages: readonly LhViewMessage[]): DeskMark {
@@ -70,17 +118,23 @@ export function deskMark(messages: readonly LhViewMessage[]): DeskMark {
 	return { count: messages.length, parts: messages.at(-1)?.parts.length ?? 0, text: last?.type === "text" ? (last.text ?? "").length : null };
 }
 
-/** The messages as they stood at `mark`, so a reply that just landed stays out of the page while
- *  the desk leaves, and the two never stack. */
-export function heldBack(messages: readonly LhViewMessage[], mark: DeskMark): readonly LhViewMessage[] {
-	const kept = messages.slice(0, mark.count);
-	const last = kept.at(-1);
-	if (!last) return kept;
-	const parts = last.parts.slice(0, mark.parts);
-	const end = parts.at(-1);
-	if (mark.text !== null && end?.type === "text" && (end.text ?? "").length > mark.text) parts[parts.length - 1] = { ...end, text: (end.text ?? "").slice(0, mark.text) };
-	else if (parts.length === last.parts.length) return kept;
-	return [...kept.slice(0, -1), { ...last, parts }];
+/** Whether the teacher has written since `mark` (the lesson as it stood when the turn began): its
+ *  words, or its thinking, which counts even while empty. Also when the reply grows the message an
+ *  answered question is in. */
+export function wroteSince(messages: readonly LhViewMessage[], mark: DeskMark): boolean {
+	for (let i = Math.max(0, mark.count - 1); i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role !== "assistant") continue;
+		const wrote = m.parts.some((part, pi) => {
+			const old = i === mark.count - 1 && pi < mark.parts;
+			if (old && !(pi === mark.parts - 1 && mark.text !== null)) return false;
+			const text = part.text ?? "";
+			if (part.type === "reasoning") return true;
+			return part.type === "text" && text.trim() !== "" && (!old || text.length > (mark.text ?? 0));
+		});
+		if (wrote) return true;
+	}
+	return false;
 }
 
 /** The learner has written and the teacher wrote nothing back: no words, no question and no

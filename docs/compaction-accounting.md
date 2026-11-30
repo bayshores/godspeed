@@ -24,7 +24,7 @@ Tests:
 | Setting or constant | Value |
 |---|---|
 | Summarize threshold (`compaction.thresholdTokens` in `factory_settings`, not a setting; a value in an old `settings.json` is ignored) | 40,000 |
-| Context window assumed for the outside agent (`OUTSIDE_AGENT_CONTEXT_WINDOW`) | 200,000 |
+| Context window assumed for the learner's agent (`OUTSIDE_AGENT_CONTEXT_WINDOW`) | 200,000 |
 | Reserve subtracted from that window | 16,384 |
 | Recent tail kept word for word (`KEEP_RECENT_TOKENS`) | about 20,000 |
 | Quiet time before the agent writes the summary | 5 minutes |
@@ -35,19 +35,13 @@ The threshold measures the lesson's transcript only (`lesson_tokens`): the messa
 
 1. Past the summarize point the server cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run.
 2. The compaction marker is written right away with that version. A turn that starts now goes ahead on it.
-3. After 5 quiet minutes the outside agent writes the real summary, replacing the marker's text in place.
+3. After 5 quiet minutes a background job on the learner's agent writes the real summary ([5.4](architecture/05.4-background-jobs.md)), replacing the marker's text in place.
 
 A cut that drops no active history adds no marker. A cut that can't move past the previous kept boundary (the kept tail alone is over the threshold) adds none either, and says so in the log once for that boundary. Full history always stays in the record. The model sees the summary, then every message from the cut onward.
 
-## The teacher session
+## The Ask page's chats
 
-The teacher's own Claude Code chat is not the lesson record. It holds every work item the teacher took and every answer it sent, across lessons and jobs, so it grows on its own. Every Claude Code start sets `--autocompact 150000` ([Claude Code's start](architecture/08.1.4-claude-codes-start.md#claude-codes-start)), so Claude Code compacts it at 150,000 tokens. The helper's chat compacts the same way.
-
-1. Claude Code's PreCompact hook (`compacting.mjs`) tells godspeed the session compacts. While it does, that session takes no work. With a helper here, the lesson turns it held go back in the queue and the helper answers them meanwhile ([the helper](architecture/08.1.2-the-work-loop.md#the-helper)). A mark that never ends lapses after 10 minutes.
-2. When the compaction ends, the SessionStart hook with matcher `compact` (`forget.mjs`) tells godspeed the session lost its context. godspeed forgets what that session has seen, so its next items come in full: instructions, tools and the lesson's messages.
-3. An item the teacher still held comes back to it at once, in full, the next time its waiter waits.
-
-The lesson record is unchanged by this: its own shortening (above) and the teacher's compaction are separate.
+An Ask page chat is a chat record like a lesson's ([8.1.8](architecture/08.1.8-the-ask-pages-chat.md)), so the same gate shortens it at the same threshold, before each turn. Jobs run on one-off sessions ([5.4](architecture/05.4-background-jobs.md)) and keep no record to shorten.
 
 ## The cutoff rule
 
@@ -82,7 +76,7 @@ The Lesson stats pop-up (open lesson's More menu) shows it in pages against the 
 
 ## Usage, not dollars
 
-Every model call runs on the outside agent, which bills the learner's own plan. Nothing has a dollar price, so the app only counts tokens.
+Every model call runs on the learner's own agent, which bills the learner's own plan. Nothing has a dollar price, so the app only counts tokens.
 
 - `prices.ts` and `cost-summary.ts` add up token counts and name the plan "Your agent".
 - Records from before the built-in sign-ins were removed keep their old plan labels: ChatGPT, GitHub Copilot and Grok.

@@ -11,7 +11,7 @@ type CopyButtonProps = Omit<ComponentProps<"button">, "children" | "type"> & {
  *  navigator.clipboard, and a stale API rejects, so the hidden-textarea
  *  execCommand path catches what would otherwise fail silently. Returns
  *  whether the copy landed. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
 	try {
 		await navigator.clipboard.writeText(text);
 		return true;

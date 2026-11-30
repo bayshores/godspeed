@@ -1,8 +1,5 @@
 //! What Windows needs beyond Tauri: WebView2 COM calls through webview2-com.
-#![allow(unsafe_code)]
+#![expect(unsafe_code, reason = "WebView2 is called through COM, whose calls are unsafe")]
 
-pub mod clipboard;
 pub mod demo;
 pub mod drop;
-pub mod job;
-pub mod path;

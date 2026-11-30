@@ -1,19 +1,22 @@
 import { memo, useCallback, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Link } from "react-router";
 import { isNewFolderFile, type SpaceFile, type FileCoverage, type FileWork } from "@/shared/core";
-import { CopyButton } from "@/frontend/components/copy-button";
+import { CopyButton, copyText } from "@/frontend/components/copy-button";
 import { useMinute } from "@/frontend/components/countdown";
-import { MenuShell } from "@/frontend/components/menu-shell";
+import { MENU_ITEM, MenuShell } from "@/frontend/components/menu-shell";
 import { StepBlocks } from "@/frontend/components/overview/lesson-rows";
 import { lessonHref, problemsDone } from "@/frontend/components/overview/overview-model";
 import { SMALL_BTN } from "@/frontend/components/ui/card-parts";
+import { chip } from "@/frontend/components/ui/chip";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
-import { TickMark } from "@/frontend/components/ui/tick-mark";
+import { CheckBox } from "@/frontend/components/ui/check-row";
 import { ProgressBar } from "@/frontend/components/ui/progress-bar";
 import { Tip } from "@/frontend/components/ui/tooltip";
 import { cn } from "@/frontend/lib/utils";
+import { rowMotion } from "@/frontend/components/motion";
+import type { Moves } from "@/frontend/components/presence";
 import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
-import { canRemove, canRetry, fileState, fileType, kindTitle, studiedFill, type FileState } from "./files-model";
+import { canBuildFacts, canRemove, canRetry, fileState, fileType, kindTitle, studiedFill, type FileState } from "./files-model";
 import { FULL_LINE } from "./files-pick-model";
 
 /**
@@ -34,15 +37,21 @@ import { FULL_LINE } from "./files-pick-model";
  * The hover tips inside it open on the pointer; for the keyboard and screen
  * readers the button carries their words as its description.
  * Memoized: a row redraws only when its own file, coverage, work or pick
- * changes.
+ * changes. A removed file's row fades out (`leaving`), an added one steps in (`joined`).
  */
 
 export interface FileRowActions {
 	/** The menu's Move to the other kind (to Space info asks first). */
 	onKind: (file: SpaceFile, kind: "study" | "info") => void;
 	onRetry: (fileId: string) => void;
+	/** Builds graph facts for a study file waiting for approval or kept searchable only. */
+	onBuildFacts?: (fileId: string) => void;
 	/** Asks first. */
 	onRemove: (file: SpaceFile) => void;
+	/** Copy full path (or relative path when no linked folder is known). */
+	onCopyPath: (file: SpaceFile) => void;
+	/** Mention this file in the Ask or Lesson chat box. */
+	onMention: (file: SpaceFile) => void;
 	/** "Show in Finder" (desktop app only): its label and action. */
 	show?: { label: string; run: (fileId: string) => void };
 }
@@ -58,7 +67,7 @@ const KIND_HELP = {
 } as const;
 
 const SLOT = "w-[236px] shrink-0";
-const STATUS = `${SLOT} text-base text-ink-2`;
+const STATUS = `${SLOT} text-ui text-ink-2`;
 
 /** How a row is picked: `held` when the lesson's file limit is reached and
  *  this row is not among the picks. */
@@ -81,7 +90,9 @@ export const FileRow = memo(function FileRow({
 	disabled,
 	teacher,
 	actions,
-}: {
+	leaving,
+	joined,
+}: Moves & {
 	file: SpaceFile;
 	/** The .tex this PDF is built from: one row, the PDF's. */
 	source?: SpaceFile;
@@ -112,7 +123,7 @@ export const FileRow = memo(function FileRow({
 	// A state with a control of its own sits beside the button.
 	const slotOutside = state.kind === "failed" || !!link;
 	const name = (
-		<span title={file.origin === "linked" ? undefined : file.name} className="min-w-0 truncate text-[17px] text-ink">
+		<span title={file.origin === "linked" ? undefined : file.name} className="min-w-0 truncate text-item text-ink">
 			{file.name}
 		</span>
 	);
@@ -121,9 +132,13 @@ export const FileRow = memo(function FileRow({
 			data-testid={`space-file-${file.id}`}
 			data-teacher-target={`file:${file.id}`}
 			data-picked={picked || undefined}
-			className={cn(
-				"-mx-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 transition-colors duration-(--lh-dur) ease-(--lh-ease-out)",
-				picked ? "bg-highlight" : cn("hover:bg-(--lh-well)", menuOpen && "bg-(--lh-well)"),
+			{...rowMotion(
+				leaving,
+				joined,
+				cn(
+					"-mx-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-2 py-1.5 transition-colors duration-(--lh-dur) ease-(--lh-ease-out)",
+					picked ? "bg-highlight" : cn("hover:bg-(--lh-well)", menuOpen && "bg-(--lh-well)"),
+				),
 			)}
 		>
 			<button
@@ -138,12 +153,12 @@ export const FileRow = memo(function FileRow({
 					held && "cursor-not-allowed",
 				)}
 			>
-				{boxes && <TickMark checked={picked} className={cn(held && "opacity-50")} />}
+				{boxes && <CheckBox mark={picked ? "tick" : null} className={cn(held && "opacity-50")} />}
 				{/* Study material, which makes the facts, is the dark tile. */}
 				<span
 					aria-hidden
 					className={cn(
-						"flex h-8 w-12 shrink-0 items-center justify-center font-count text-sm transition-colors duration-(--lh-dur) ease-(--lh-ease-out)",
+						"flex h-8 w-12 shrink-0 items-center justify-center lh-notch font-count transition-colors duration-(--lh-dur) ease-(--lh-ease-out)",
 						file.kind === "study" ? "bg-ink text-(--background)" : "lh-well text-ink-2",
 						held && "opacity-50",
 					)}
@@ -161,18 +176,18 @@ export const FileRow = memo(function FileRow({
 						name
 					)}
 					{source && (
-						<span data-testid={`space-file-source-${file.id}`} className="shrink-0 text-base text-ink-2">
+						<span data-testid={`space-file-source-${file.id}`} className="shrink-0 text-ui text-ink-2">
 							.tex
 						</span>
 					)}
 					{minute !== null && isNewFolderFile(file, minute) && (
-						<span data-testid={`space-file-new-${file.id}`} className={cn("shrink-0 px-1.5 text-xs font-medium text-ink", picked ? "bg-background" : "bg-highlight")}>
+						<span data-testid={`space-file-new-${file.id}`} className={chip(picked ? "well" : "lit", "tag")}>
 							New
 						</span>
 					)}
 				</span>
-				<Tip title={help.title} body={<span className="text-xs text-ink-2">{helpBody}</span>} side="bottom" className="w-[240px]">
-					<span data-testid={`space-file-kind-${file.id}`} className="w-10 shrink-0 text-base text-ink-2">
+				<Tip title={help.title} body={helpBody} side="bottom" className="w-[240px]">
+					<span data-testid={`space-file-kind-${file.id}`} className="w-10 shrink-0 text-ui text-ink-2">
 						{file.kind === "study" ? "Study" : "Info"}
 					</span>
 				</Tip>
@@ -268,7 +283,7 @@ function RowState({
 				return (
 					<span className={cn(SLOT, "flex items-center gap-2")}>
 						{lead}
-						<span data-testid={`space-file-status-${fileId}`} title={label} className="min-w-0 truncate text-base text-ink-2">
+						<span data-testid={`space-file-status-${fileId}`} title={label} className="min-w-0 truncate text-ui text-ink-2">
 							{label}
 						</span>
 					</span>
@@ -282,7 +297,7 @@ function RowState({
 		}
 		case "failed": {
 			const label = (
-				<span data-testid={`space-file-status-${fileId}`} tabIndex={state.error ? 0 : undefined} className="min-w-0 truncate text-base text-ans-wrong outline-none">
+				<span data-testid={`space-file-status-${fileId}`} tabIndex={state.error ? 0 : undefined} className="min-w-0 truncate text-ui text-ans-wrong outline-none">
 					{state.label}
 				</span>
 			);
@@ -314,15 +329,13 @@ const LINK = "lh-press outline-none hover:text-ink focus-visible:outline-2 focus
 /** The speech tool's install step, under a recording that needs it. */
 function InstallLine({ fileId, command }: { fileId: string; command: string }) {
 	return (
-		<span data-testid={`space-file-install-${fileId}`} className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-0.5 pb-2 text-base text-ink-2">
+		<span data-testid={`space-file-install-${fileId}`} className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1.5 pt-0.5 pb-2 text-ui text-ink-2">
 			<span className="min-w-0 flex-1 basis-[240px]">To turn recordings into text, run this in Terminal, then click Retry.</span>
-			<code className="font-count flex h-8 items-center lh-well rounded px-2.5 text-sm text-ink">{command}</code>
+			<code className="font-count flex h-8 items-center lh-well lh-notch px-2.5 text-ink">{command}</code>
 			<CopyButton text={command} data-testid={`space-file-install-copy-${fileId}`} className={SMALL_BTN} />
 		</span>
 	);
 }
-
-const MENU_ITEM = "lh-press px-[18px] py-[11px] text-left hover:bg-tone";
 
 /** More: Move to the other kind, Retry (stuck waiting), Show in Finder
  *  (desktop app) and Remove (the app's own copies). */
@@ -341,6 +354,7 @@ function RowMenu({
 }) {
 	const anchorRef = useRef<HTMLButtonElement>(null);
 	const retry = canRetry(file);
+	const buildFacts = !!actions.onBuildFacts && canBuildFacts(file);
 	const remove = canRemove(file);
 	const show = actions.show;
 	const other = file.kind === "study" ? "info" : "study";
@@ -366,7 +380,7 @@ function RowMenu({
 				title="More"
 				className="lh-press flex size-8 shrink-0 items-center justify-center text-ink-2 hover:bg-tone hover:text-ink aria-expanded:bg-tone aria-expanded:text-ink"
 			>
-				<PixelIcon name="more" className="w-[15px]" />
+				<PixelIcon name="more" size={3} />
 			</button>
 			<MenuShell
 				open={open}
@@ -374,18 +388,32 @@ function RowMenu({
 				testid={`space-file-menu-body-${file.id}`}
 				preferredSide="down"
 				align="right"
-				menuClass="lh-popup flex w-[250px] flex-col py-1.5 text-lg"
+				menuClass="lh-popup flex w-[250px] flex-col p-1.5"
 			>
-				<button role="menuitem" type="button" data-testid={`space-file-move-${file.id}`} onClick={pick(() => actions.onKind(file, other))} className={`${MENU_ITEM} text-ink`}>
+				{buildFacts && (
+					<button role="menuitem" type="button" data-testid={`space-file-build-facts-${file.id}`} onClick={pick(() => actions.onBuildFacts?.(file.id))} className={MENU_ITEM}>
+						Build facts
+					</button>
+				)}
+				<button role="menuitem" type="button" data-testid={`space-file-move-${file.id}`} onClick={pick(() => actions.onKind(file, other))} className={MENU_ITEM}>
 					Move to {kindTitle(other)}
 				</button>
 				{retry && (
-					<button role="menuitem" type="button" data-testid={`space-file-menu-retry-${file.id}`} onClick={pick(() => actions.onRetry(file.id))} className={`${MENU_ITEM} text-ink`}>
+					<button role="menuitem" type="button" data-testid={`space-file-menu-retry-${file.id}`} onClick={pick(() => actions.onRetry(file.id))} className={MENU_ITEM}>
 						Retry
 					</button>
 				)}
+				<button role="menuitem" type="button" data-testid={`space-file-copy-name-${file.id}`} onClick={pick(() => void copyText(file.name))} className={MENU_ITEM}>
+					Copy file name
+				</button>
+				<button role="menuitem" type="button" data-testid={`space-file-copy-path-${file.id}`} onClick={pick(() => actions.onCopyPath(file))} className={MENU_ITEM}>
+					Copy path
+				</button>
+				<button role="menuitem" type="button" data-testid={`space-file-mention-${file.id}`} onClick={pick(() => actions.onMention(file))} className={MENU_ITEM}>
+					Mention in chat
+				</button>
 				{show && (
-					<button role="menuitem" type="button" data-testid={`space-file-show-${file.id}`} onClick={pick(() => show.run(file.id))} className={`${MENU_ITEM} text-ink`}>
+					<button role="menuitem" type="button" data-testid={`space-file-show-${file.id}`} onClick={pick(() => show.run(file.id))} className={MENU_ITEM}>
 						{show.label}
 					</button>
 				)}
@@ -398,7 +426,7 @@ function RowMenu({
 							data-testid={`space-file-remove-${file.id}`}
 							aria-label={`Remove ${file.name}`}
 							onClick={pick(() => actions.onRemove(file))}
-							className={`${MENU_ITEM} text-ans-wrong`}
+							className={cn(MENU_ITEM, "text-ans-wrong")}
 						>
 							Remove
 						</button>

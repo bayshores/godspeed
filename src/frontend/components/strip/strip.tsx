@@ -5,8 +5,8 @@ import { keyboardFocus } from "@/frontend/components/focus-hygiene";
 import { setNoticesOpen } from "@/frontend/components/notice-store";
 import { usePresence } from "@/frontend/components/presence";
 import { announceDelay } from "@/frontend/components/teacher/follow-status";
+import { waitingUpdatesLabel } from "@/frontend/components/proposals/proposals-model";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
-import { HELPER_NAME } from "@/frontend/components/work/work-model";
 import { cn } from "@/frontend/lib/utils";
 import { PEEK_ROWS_ID } from "./peek-sheet";
 import { peekKeyboard, stripPointer, stripPressed, tuckPeek, usePeekOut } from "./peek-store";
@@ -16,9 +16,9 @@ import { useStrip, type StripState } from "./use-strip";
 /** Words set down the strip, read from the top. */
 const DOWN = "[writing-mode:vertical-rl] whitespace-nowrap";
 /** One row of the peek. */
-const ROW = "flex min-h-11 items-center gap-3 px-[18px] py-2 text-left text-[17px]";
+const ROW = "flex min-h-11 items-center gap-3 px-[18px] py-2 text-left text-item";
 /** A row that does something when clicked. */
-const ROW_KEY = cn(ROW, "lh-press hover:bg-accent");
+const ROW_KEY = cn(ROW, "lh-press lh-row hover:bg-tone");
 /** What waits for the learner, on the highlighter. */
 const LIT = "bg-highlight text-ink";
 
@@ -41,6 +41,7 @@ export function Strip() {
 	const panelOpen = strip?.panelOpen ?? false;
 	// Beside the open panel the peek lists only what the panel's head does not say.
 	const lists = !!strip && (!panelOpen || strip.view.rows.length > 0 || !!strip.offer || strip.waiting > 0 || !!strip.due);
+	const totalWaiting = (strip?.waiting ?? 0) + (panelOpen ? 0 : (strip?.proposalsWaiting ?? 0));
 	const asked = out || !!strip?.noticesOpen;
 	useEffect(() => {
 		if (out && !lists) tuckPeek();
@@ -74,7 +75,7 @@ export function Strip() {
 	const { view, status, name } = strip;
 	const host = rows.mounted ? document.getElementById(PEEK_ROWS_ID) : null;
 	const flag = view.flag;
-	const said = status && (status.working || status.lit) ? status.status : null;
+	const said = strip.slipLine ?? (status?.working ? status.status : null);
 	return (
 		<>
 			<div
@@ -89,7 +90,7 @@ export function Strip() {
 					ref={button}
 					type="button"
 					data-testid="strip"
-					aria-label={[name, status?.status, flag].filter(Boolean).join(". ")}
+					aria-label={[name, status?.status !== name && status?.status, flag].filter(Boolean).join(". ")}
 					aria-expanded={panelOpen}
 					onClick={() => {
 						stripPressed();
@@ -97,7 +98,7 @@ export function Strip() {
 					}}
 					onFocus={() => keyboardFocus() && lists && peekKeyboard(true)}
 					onBlur={(e) => !(e.relatedTarget instanceof Element && e.relatedTarget.closest("[data-peek]")) && peekKeyboard(false)}
-					className="lh-press flex size-full flex-col items-center gap-3 pt-4 pb-3 font-mono text-[13px] hover:bg-bar-ink/10"
+					className="lh-press flex size-full flex-col items-center gap-3 pt-4 pb-3 font-mono text-(length:--text-sm) hover:bg-bar-ink/10"
 				>
 					{!panelOpen && (
 						<>
@@ -107,7 +108,7 @@ export function Strip() {
 					)}
 					{/* At the page while the panel is closed, back at the edge while it is open. Still in a lesson. */}
 					<span aria-hidden data-beckon={!panelOpen && !strip.inLesson ? "" : undefined} className="lh-strip-arrow flex shrink-0">
-						<PixelIcon name="chevron" className={cn("h-[11px]", !panelOpen && "-scale-x-100")} />
+						<PixelIcon name="chevron" className={cn(!panelOpen && "-scale-x-100")} />
 					</span>
 					<span className="flex-1" />
 					{/* The peek says each of these in its rows. */}
@@ -117,9 +118,10 @@ export function Strip() {
 								{flag}
 							</span>
 						)}
-						{strip.waiting > 0 && (
-							<span data-testid="strip-waiting" title={noticeCount(strip.waiting)} className="font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 text-[13px] leading-none">
-								{strip.waiting}
+						{totalWaiting > 0 && (
+							// A new count is a new box, so it lights once as a notice or proposal arrives.
+							<span key={totalWaiting} data-testid="strip-waiting" title={strip.proposalsWaiting > 0 && strip.waiting === 0 ? waitingUpdatesLabel(strip.proposalsWaiting) : noticeCount(totalWaiting)} className="lh-strip-count font-count flex h-5 min-w-5 items-center justify-center bg-bar-ink/20 px-1 leading-none">
+								{totalWaiting}
 							</span>
 						)}
 						{strip.due && (
@@ -136,9 +138,9 @@ export function Strip() {
 	);
 }
 
-/** The teacher's square: it breathes while the teacher works, and is hollow while the teacher is off. */
+/** The teacher's square: it breathes while the teacher works. */
 function SquareMark({ square }: { square: Square }) {
-	return <span aria-hidden data-square={square} className={cn("size-2 shrink-0", square === "off" ? "border-2 border-current" : "bg-current", square === "working" && "ob-pulse")} />;
+	return <span aria-hidden data-square={square} className={cn("size-2 shrink-0 bg-current", square === "working" && "ob-pulse")} />;
 }
 
 /** The peek's rows, one per live thing: first the teacher's status, then what waits for the learner, then what works. */
@@ -147,17 +149,13 @@ function PeekRows({ strip }: { strip: StripState }) {
 	return (
 		<>
 			{status?.status && (
-				<button type="button" data-testid="peek-status" onClick={strip.click} className={cn(ROW, "lh-press gap-2.5", status.lit ? LIT : "hover:bg-accent")}>
+				<button type="button" data-testid="peek-status" onClick={strip.click} className={cn(ROW, "lh-press lh-row gap-2.5 hover:bg-tone")}>
 					<SquareMark square={view.square} />
 					<span className="min-w-0 flex-1">{status.status}</span>
 				</button>
 			)}
 			{view.rows.map((row) =>
-				row.kind === "background" ? (
-					<button key="background" type="button" data-testid="peek-background" onClick={strip.showHelper} className={cn(ROW, "lh-press", LIT)}>
-						{HELPER_NAME} needs you
-					</button>
-				) : row.kind === "ready" ? (
+				row.kind === "ready" ? (
 					<div key={row.lesson.id} data-testid="peek-ready" className={ROW}>
 						<span title={row.lesson.title} className="min-w-0 flex-1 truncate">
 							{row.lesson.title}
@@ -184,8 +182,14 @@ function PeekRows({ strip }: { strip: StripState }) {
 					</button>
 				</div>
 			)}
+			{!strip.panelOpen && strip.proposalsWaiting > 0 && (
+				<button type="button" data-testid="peek-proposals" onClick={strip.openProposals} className={ROW_KEY}>
+					<span className="min-w-0 flex-1">{waitingUpdatesLabel(strip.proposalsWaiting)}</span>
+					<span className="shrink-0 text-ui text-ink-2">Review</span>
+				</button>
+			)}
 			{strip.waiting > 0 && (
-				<button type="button" data-testid="peek-notices" aria-expanded={strip.noticesOpen} onClick={() => setNoticesOpen(!strip.noticesOpen)} className={cn(ROW_KEY, strip.noticesOpen && "bg-accent")}>
+				<button type="button" data-testid="peek-notices" aria-expanded={strip.noticesOpen} onClick={() => setNoticesOpen(!strip.noticesOpen)} className={cn(ROW_KEY, strip.noticesOpen && "bg-tone")}>
 					{noticeCount(strip.waiting)}
 				</button>
 			)}

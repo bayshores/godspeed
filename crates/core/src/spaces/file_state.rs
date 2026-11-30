@@ -7,6 +7,7 @@ use gs_json::Json;
 pub enum FileStatus {
 	Pending,
 	Extracting,
+	WaitingApproval,
 	Ready,
 	Failed,
 	NeedsWhisper,
@@ -17,6 +18,7 @@ impl FileStatus {
 		Some(match file["status"].as_str()? {
 			"pending" => FileStatus::Pending,
 			"extracting" => FileStatus::Extracting,
+			"waiting-approval" => FileStatus::WaitingApproval,
 			"ready" => FileStatus::Ready,
 			"failed" => FileStatus::Failed,
 			"needs-whisper" => FileStatus::NeedsWhisper,
@@ -28,13 +30,15 @@ impl FileStatus {
 		match self {
 			FileStatus::Pending => "pending",
 			FileStatus::Extracting => "extracting",
+			FileStatus::WaitingApproval => "waiting-approval",
 			FileStatus::Ready => "ready",
 			FileStatus::Failed => "failed",
 			FileStatus::NeedsWhisper => "needs-whisper",
 		}
 	}
 
-	/// Still to be read: queued or being read now.
+	/// Still to be read: queued or being read now. Files waiting for learner approval are local-ready
+	/// and do not spin an active reading round.
 	pub fn is_waiting(self) -> bool {
 		matches!(self, FileStatus::Pending | FileStatus::Extracting)
 	}
@@ -87,7 +91,7 @@ mod tests {
 
 	#[test]
 	fn a_status_or_kind_reads_from_its_text_and_anything_else_is_none() {
-		for status in [FileStatus::Pending, FileStatus::Extracting, FileStatus::Ready, FileStatus::Failed, FileStatus::NeedsWhisper] {
+		for status in [FileStatus::Pending, FileStatus::Extracting, FileStatus::WaitingApproval, FileStatus::Ready, FileStatus::Failed, FileStatus::NeedsWhisper] {
 			assert_eq!(FileStatus::of(&json!({ "status": status.as_str() })), Some(status));
 		}
 		for kind in [FileKind::Study, FileKind::Info] {
@@ -99,7 +103,7 @@ mod tests {
 
 	#[test]
 	fn only_pending_and_extracting_files_are_waiting() {
-		let waiting: Vec<bool> = [FileStatus::Pending, FileStatus::Extracting, FileStatus::Ready, FileStatus::Failed, FileStatus::NeedsWhisper].map(FileStatus::is_waiting).to_vec();
-		assert_eq!(waiting, [true, true, false, false, false]);
+		let waiting: Vec<bool> = [FileStatus::Pending, FileStatus::Extracting, FileStatus::WaitingApproval, FileStatus::Ready, FileStatus::Failed, FileStatus::NeedsWhisper].map(FileStatus::is_waiting).to_vec();
+		assert_eq!(waiting, [true, true, false, false, false, false]);
 	}
 }

@@ -23,15 +23,17 @@ use parking_lot::Mutex;
 use crate::App;
 use index::VaultReader;
 
-pub use lesson_tool::lesson_vault_tool;
+pub(crate) use lesson_tool::lesson_vault_tool;
 pub use maintain::{minute_check, reviewed};
 pub use notes_list::space_vault_notes;
-pub use pass::{Ask, AskReply, PassState, Taken, answer_ask, catch_up, lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_for_grouping};
-pub use search::search_vault;
+pub use pass::{Ask, AskReply, answer_ask, lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};
+pub(crate) use pass::{PassState, catch_up};
+pub(crate) use search::search_vault;
 pub use setup::{change_vault, retry_vault, vault_status};
-pub use write::{picked_vault, write_vault_note, write_vault_words};
+pub(crate) use setup::notes_in_obsidian;
+pub(crate) use write::write_vault_note;
 
-pub const NO_VAULT: &str = "No vault picked. The learner picks one in Settings.";
+pub(crate) const NO_VAULT: &str = "No vault picked. The learner picks one in Settings.";
 
 /// The vault's reader, opened on first use and again when the learner picks another folder.
 #[derive(Default)]
@@ -42,7 +44,7 @@ pub struct VaultState {
 
 /// Why the vault cannot be used now.
 #[derive(Debug, PartialEq)]
-pub enum VaultError {
+pub(crate) enum VaultError {
 	NoVault,
 	/// The folder is not there (an unplugged drive, a folder the learner moved).
 	Missing,
@@ -71,11 +73,11 @@ fn with_reader<T>(app: &App, read: impl FnOnce(&mut VaultReader) -> T) -> Result
 	let setting = setup::setting(app).map_err(VaultError::Failed)?;
 	let root = setting.path.ok_or(VaultError::NoVault)?;
 	let mut held = app.vault.reader.lock();
-	if held.as_ref().is_none_or(|reader| reader.root() != Path::new(&root)) {
-		*held = None;
-		*held = Some(VaultReader::open(Path::new(&root)).map_err(|err| VaultError::of(&err))?);
-	}
-	Ok(read(held.as_mut().expect("opened above")))
+	let reader = match held.take() {
+		Some(reader) if reader.root() == Path::new(&root) => reader,
+		_ => VaultReader::open(Path::new(&root)).map_err(|err| VaultError::of(&err))?,
+	};
+	Ok(read(held.insert(reader)))
 }
 
 /// Looks at the vault again. Ok(true) when a note changed.

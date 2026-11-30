@@ -14,6 +14,9 @@ use gs_json::js_text::js_string;
 use super::schema::{array, boolean, described, object, one_of_literals, string};
 use crate::messages::value_debris::strip_model_value_debris;
 
+/// The multiple-choice and free-recall question tool.
+pub const QUIZ_TOOL: &str = "quiz";
+
 /// The answer record as the model sees it: only what is new information, in this key order.
 pub fn compact_answer_for_model(ad: &Json) -> Json {
 	let mut out = Obj::new();
@@ -66,7 +69,7 @@ pub fn confidence_level(percent: f64) -> u8 {
 }
 
 /// A quiz's role in the teaching cycle, "predict" or "check", read past a model's copy debris.
-pub fn normalize_quiz_type(raw: &Json) -> Option<&'static str> {
+pub(crate) fn normalize_quiz_type(raw: &Json) -> Option<&'static str> {
 	match strip_model_value_debris(raw.as_str()?).as_str() {
 		"predict" => Some("predict"),
 		"check" => Some("check"),
@@ -241,14 +244,14 @@ pub fn quiz_input_object() -> Json {
 
 /// The Study quiz input: the teach quiz plus `standalone`, which marks a quiz godspeed may ask
 /// again weeks later as a question from earlier, `onPlot`, which makes it the guess on the plot
-/// sent in the same reply, and `keep`, the sentence he keeps when he answers it right.
+/// sent in the same turn, and `keep`, the sentence he keeps when he answers it right.
 pub fn study_quiz_input_object() -> Json {
 	let mut schema = quiz_input_object();
 	if let Some(properties) = schema.get_mut("properties").and_then(Json::as_obj_mut) {
 		properties.insert("standalone", boolean("True when it makes sense weeks later with no lesson around it."));
 		let number = |description: &str| json!({ "type": "number", "description": description });
 		let on_plot = object(&["line", "x"], vec![("line", string("A line's label.")), ("x", number("The x the guess asks about.")), ("slider", number("The slider value; start if left out."))]);
-		properties.insert("onPlot", described(on_plot, "For the plot in this reply: the right option must name this line's value there."));
+		properties.insert("onPlot", described(on_plot, "For the plot in this turn: the right option must name this line's value there."));
 		properties.insert("keep", keep_schema());
 	}
 	schema
@@ -275,7 +278,7 @@ fn keep_schema() -> Json {
 }
 
 /// A quiz's `keep` as an object: as sent, or decoded when a model sent it as a JSON string.
-pub fn keep_of(quiz: &Json) -> Option<Json> {
+pub(crate) fn keep_of(quiz: &Json) -> Option<Json> {
 	match &quiz["keep"] {
 		keep @ Json::Obj(_) => Some(keep.clone()),
 		Json::Str(raw) => parse(raw).ok().filter(|k| k.as_obj().is_some()),
@@ -294,7 +297,7 @@ fn keep_words<'a>(keep: &'a Json, field: &str) -> Result<Option<&'a str>, ()> {
 
 /// Why a keep is not stored at all, from its own fields: its quiz never fails for it, so the
 /// teacher reads this after his answer. None when its fields hold.
-pub fn keep_fields_note(keep: &Json) -> Option<String> {
+pub(crate) fn keep_fields_note(keep: &Json) -> Option<String> {
 	let not_stored = |why: String| Some(format!("keep not stored: {why}. Add it to a later quiz."));
 	if keep.as_obj().is_none() {
 		return not_stored("it is not an object with a text".to_owned());
@@ -316,7 +319,7 @@ pub fn keep_fields_note(keep: &Json) -> Option<String> {
 }
 
 /// Why a keep's memory phrase is not shown; the sentence stays.
-pub fn keep_phrase_note(keep: &Json) -> Option<String> {
+pub(crate) fn keep_phrase_note(keep: &Json) -> Option<String> {
 	match keep_words(keep, "phrase") {
 		Ok(None) => None,
 		Ok(Some(phrase)) if text::len16(phrase) <= KEEP_PHRASE_MAX => None,
@@ -380,7 +383,7 @@ pub fn explain_input_object() -> Json {
 
 /// The words of a posed problem: its `statement` argument, or when the teacher gave none (the
 /// problem is a piece of a page), the words of the piece in the result's `details`.
-pub fn posed_statement<'a>(arguments: &'a Json, details: &'a Json) -> &'a str {
+pub(crate) fn posed_statement<'a>(arguments: &'a Json, details: &'a Json) -> &'a str {
 	let given = arguments["statement"].str_or_empty();
 	if given.trim().is_empty() { details["text"].str_or_empty() } else { given }
 }
@@ -537,7 +540,7 @@ mod tests {
 		assert_eq!(study["properties"].as_obj().unwrap().keys().rev().take(3).map(String::as_str).collect::<Vec<_>>(), ["keep", "onPlot", "standalone"]);
 		assert_eq!(
 			stringify(&study["properties"]["onPlot"]),
-			r#"{"type":"object","required":["line","x"],"properties":{"line":{"type":"string","description":"A line's label."},"x":{"type":"number","description":"The x the guess asks about."},"slider":{"type":"number","description":"The slider value; start if left out."}},"description":"For the plot in this reply: the right option must name this line's value there."}"#
+			r#"{"type":"object","required":["line","x"],"properties":{"line":{"type":"string","description":"A line's label."},"x":{"type":"number","description":"The x the guess asks about."},"slider":{"type":"number","description":"The slider value; start if left out."}},"description":"For the plot in this turn: the right option must name this line's value there."}"#
 		);
 		assert_eq!(stringify(&study["properties"]["standalone"]), r#"{"type":"boolean","description":"True when it makes sense weeks later with no lesson around it."}"#);
 		assert_eq!(study["properties"]["keep"]["required"], json!(["text"]));

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useSpaces } from "@/frontend/components/space-context";
 import { CheckRow } from "@/frontend/components/ui/check-row";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import { useGuardedAction } from "@/frontend/components/use-guarded-action";
 import { jsonInit, send, serverError } from "@/frontend/lib/api";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 type Lesson = { id: string; title: string; spaceId?: string };
 
@@ -54,7 +56,7 @@ function MoveLessonInner({ lesson, onClose, onMoved, state }: { lesson: Lesson; 
 				</>
 			}
 		>
-			<p title={lesson.title} className="truncate text-lg text-ink">
+			<p title={lesson.title} className="truncate text-item text-ink">
 				{lesson.title}
 			</p>
 			<div role="radiogroup" aria-label="Space" className="flex flex-col">
@@ -62,14 +64,10 @@ function MoveLessonInner({ lesson, onClose, onMoved, state }: { lesson: Lesson; 
 					<CheckRow key={o.id ?? "none"} radio="move-target" label={o.name} note={o.id === from ? "current" : undefined} checked={target === o.id} disabled={busy} onToggle={() => setTarget(o.id)} />
 				))}
 			</div>
-			<p className="text-[15px] text-ink-2">
+			<p className="text-ui text-ink-2">
 				Its facts leave the current space&apos;s graph (facts another lesson or file also taught stay) and are rebuilt in the new space&apos;s graph. Rebuilding is done by your agent.
 			</p>
-			{error && (
-				<p role="alert" className="text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} className="text-ui text-ans-wrong" />
 		</DialogSheet>
 	);
 }

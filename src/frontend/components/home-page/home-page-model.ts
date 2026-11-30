@@ -1,8 +1,9 @@
 /** Pure helpers for Home (home-page.tsx): per-space progress, which list a deadline goes in, which one the card shows and its words. */
-import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type ContinueStudy, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
+import { hasProblems, localDay, longDay, nothingMorePlannedLine, planDays, type DeadlineKind, type DeadlineProgress, type ProgressPayload } from "@/shared/core";
 import { clockLabel, deadlineDateLabel } from "@/frontend/components/space-deadlines-model";
 import { DAY, HOUR, MINUTE, calendarDays, dueAtMs } from "@/frontend/components/countdown-model";
 import type { OpenDeadline } from "@/frontend/components/deadlines-model";
+import { continueWords } from "@/frontend/components/overview/lesson-record-model";
 import { progressWords } from "@/frontend/components/overview/overview-model";
 
 export interface SpacesProgress {
@@ -10,8 +11,12 @@ export interface SpacesProgress {
 	progress: ReadonlyMap<string, ProgressPayload>;
 	/** Why a space's last read failed. */
 	errors: ReadonlyMap<string, string>;
-	/** The lessons with no space, for the week line; null before the first read. */
+	/** The lessons with no space, for the week line and Unfinished; null before the first read. */
 	noSpace: ProgressPayload | null;
+	/** Why the last read of the lessons with no space failed. */
+	noSpaceError: string | null;
+	/** A round of reads is back. */
+	read: boolean;
 }
 
 /** `spaceId` null: the lessons with no space. */
@@ -29,12 +34,13 @@ export function foldSpacesProgress(prev: SpacesProgress, spaceIds: readonly stri
 		if (read && "error" in read) errors.set(spaceId, read.error);
 	}
 	const none = reads.find((r) => r.spaceId === null);
-	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace };
+	return { progress, errors, noSpace: none && "payload" in none ? none.payload : prev.noSpace, noSpaceError: none && "error" in none ? none.error : null, read: true };
 }
 
-/** Every space has either data or a failed read, so no row waits on another. */
+/** A round is back and every space has either data or a failed read, so no
+ *  row waits on another. With no space, the round alone settles it. */
 export function spacesSettled(spaceIds: readonly string[], state: SpacesProgress): boolean {
-	return spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
+	return state.read && spaceIds.every((id) => state.progress.has(id) || state.errors.has(id));
 }
 
 /** The week is today and the six days after it; a deadline further away is Later. */
@@ -69,16 +75,15 @@ export function homeLists(open: readonly OpenDeadline[], doneToday: readonly Ope
 /** An overdue deadline is asked about for this many days after its due day. */
 const OVERDUE_ASK_DAYS = 7;
 
-/** The overdue deadline to ask "Done?" about: the oldest one not done,
- *  past due by at most a week and not answered Not yet. */
-export function overdueToAsk(open: readonly OpenDeadline[], asked: readonly string[], nowMs: number): OpenDeadline | null {
-	let oldest: OpenDeadline | null = null;
-	for (const d of open) {
-		const late = nowMs - dueAtMs(d);
-		if (d.done || late <= 0 || late > OVERDUE_ASK_DAYS * DAY || asked.includes(d.id)) continue;
-		if (!oldest || dueAtMs(d) < dueAtMs(oldest)) oldest = d;
-	}
-	return oldest;
+/** The overdue deadlines to ask about: open, past due by at most a week
+ *  and not answered Not yet, oldest first. */
+export function overdueToAsk(open: readonly OpenDeadline[], asked: readonly string[], nowMs: number): OpenDeadline[] {
+	return open
+		.filter((d) => {
+			const late = nowMs - dueAtMs(d);
+			return !d.done && late > 0 && late <= OVERDUE_ASK_DAYS * DAY && !asked.includes(d.id);
+		})
+		.sort((a, b) => dueAtMs(a) - dueAtMs(b));
 }
 
 /** The count block: whole days left, hours on the last day, minutes in
@@ -119,13 +124,6 @@ export function dueWords(d: OpenDeadline, nowMs: number, short = false): string 
 	return `the ${EVENT_WORD[d.kind] ?? "test"} is ${days > 1 ? "on " : ""}${day}${at}`;
 }
 
-/** Where an unfinished Study session is: "Recursion is next", "in the
- *  middle of Recursion"; null when it says neither. */
-function continueWords(next: ContinueStudy): string | null {
-	if (next.stop?.next) return `${next.stop.next} is next`;
-	return next.inTopic ? `in the middle of ${next.inTopic}` : null;
-}
-
 /** Its Study session reached its end today and today's plan has no
  *  topic left, as a moved deadline can give today a topic again. */
 function nothingMoreToday(progress: DeadlineProgress | undefined, nowMs: number): boolean {
@@ -163,13 +161,14 @@ export function nextCard(d: OpenDeadline, progress: DeadlineProgress | undefined
 	return { title: d.name, line: left ? `${when}. ${left}` : when, ready, button: next ? "Continue" : "Study" };
 }
 
-/** What Home says in place of the week when there is no deadline at all. */
-export function homeEmpty(lists: HomeLists, teacher: string): string | null {
-	return lists.today.length + lists.done.length + lists.later.length > 0 ? null : `None yet. ${teacher} can add them from your files.`;
+/** What Home says in place of the week when there is no deadline and no outline at all. */
+export function homeEmpty(lists: HomeLists, outlines: number, teacher: string): string | null {
+	return lists.today.length + lists.done.length + lists.later.length + outlines > 0 ? null : `None yet. ${teacher} can add them from your files.`;
 }
 
-/** The deadline the card shows: the one picked in the week or Later while
- *  it is still there (open or ticked done today), else mainRowId's. */
+/** The deadline the card shows: the one picked in the week or Later, or
+ *  ticked done on the card, while it is still there (open or ticked done
+ *  today), else mainRowId's. */
 export function shownCard(lists: HomeLists, picked: string | null, mainId: string | null): OpenDeadline | null {
 	const all = [...lists.today, ...lists.done, ...lists.later];
 	const find = (id: string | null) => (id === null ? undefined : all.find((d) => d.id === id));

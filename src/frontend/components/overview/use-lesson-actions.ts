@@ -27,15 +27,22 @@ export interface LessonActions {
 	startDelete: () => void;
 	/** A dialog closed; `goneId` is the lesson it deleted or moved away. */
 	endDialog: (goneId?: string) => void;
+	/** Keep a moved lesson listed here (Home shows every open space). */
+	keepMoved: boolean;
 }
 
 /**
- * The lesson menu behind every lesson row on Progress, whichever column the
- * row sits in: Rename in place, Export, Move, Delete. A rename, delete or
- * move shows at once, before the progress payload is read again; a failed
- * rename goes back to the old title and says so under the row.
+ * The lesson menu behind every lesson row on Progress and Home: Rename in
+ * place, Export, Move, Delete. A rename, delete or move shows at once, before
+ * the progress payload is read again; a failed rename goes back to the old
+ * title and says so under the row.
  */
-export function useLessonActions(lessons: readonly LessonProgress[] | null, spaceId: string | null): LessonActions {
+export function useLessonActions(
+	lessons: readonly LessonProgress[] | null,
+	spaceId: string | null | ((chatId: string) => string | null),
+	options?: { keepMoved?: boolean },
+): LessonActions {
+	const keepMoved = options?.keepMoved ?? false;
 	const [edits, setEdits] = useState<LessonEdits>({});
 	useEffect(() => {
 		if (lessons) setEdits((prev) => pendingEdits(prev, lessons));
@@ -72,7 +79,8 @@ export function useLessonActions(lessons: readonly LessonProgress[] | null, spac
 	const pick = (): Lesson | null => {
 		const l = shown?.find((x) => x.chatId === menuId);
 		setMenuId(null);
-		return l ? { id: l.chatId, title: l.title, spaceId: spaceId ?? undefined } : null;
+		const owner = l ? (typeof spaceId === "function" ? spaceId(l.chatId) : spaceId) : null;
+		return l ? { id: l.chatId, title: l.title, spaceId: owner ?? undefined } : null;
 	};
 
 	const commitRename = useCallback(
@@ -116,5 +124,6 @@ export function useLessonActions(lessons: readonly LessonProgress[] | null, spac
 			setMoving(null);
 			if (goneId) edit(goneId, null);
 		},
+		keepMoved,
 	};
 }

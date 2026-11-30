@@ -9,9 +9,18 @@ interface Box {
 
 const SIDES = ["left", "top", "width", "height"] as const;
 
-/** The lit element's box inside the row, cut to what a scrolling strip around it shows. */
+/** How much a box around `row` scales it now (the pinch magnifier, a pop-up scaling in): its width on
+ *  screen over its laid-out width. 1 where the laid-out width cannot be read. */
+function scaleOf(row: HTMLElement, shown: number): number {
+	const laid = parseFloat(row.ownerDocument.defaultView?.getComputedStyle?.(row).width ?? "");
+	return laid > 0 && shown > 0 ? shown / laid : 1;
+}
+
+/** The lit element's box inside the row, cut to what a scrolling strip around it shows, in the row's own
+ *  pixels, so a marker placed while the row is scaled still fits once it is not. */
 function litBox(row: HTMLElement, lit: Element): Box | null {
 	const frame = row.getBoundingClientRect();
+	const scale = scaleOf(row, frame.width);
 	let { left, right } = lit.getBoundingClientRect();
 	const { top, height } = lit.getBoundingClientRect();
 	for (let strip = lit.parentElement; strip && strip !== row; strip = strip.parentElement) {
@@ -20,7 +29,7 @@ function litBox(row: HTMLElement, lit: Element): Box | null {
 		left = Math.max(left, shown.left);
 		right = Math.min(right, shown.right);
 	}
-	return right > left && height > 0 ? { left: left - frame.left, top: top - frame.top, width: right - left, height } : null;
+	return right > left && height > 0 ? { left: (left - frame.left) / scale, top: (top - frame.top) / scale, width: (right - left) / scale, height: height / scale } : null;
 }
 
 /**
@@ -60,13 +69,15 @@ export function useLitMarker(row: RefObject<HTMLElement | null>, selector: strin
 		const el = row.current;
 		if (!el) return;
 		const follow = () => put(false);
-		const observer = new ResizeObserver(follow);
-		observer.observe(el);
-		for (const child of el.children) observer.observe(child);
+		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(follow) : null;
+		if (observer) {
+			observer.observe(el);
+			for (const child of el.children) observer.observe(child);
+		}
 		// Scrolling does not bubble: caught on its way down to a strip inside the row.
 		el.addEventListener("scroll", follow, { capture: true, passive: true });
 		return () => {
-			observer.disconnect();
+			observer?.disconnect();
 			el.removeEventListener("scroll", follow, { capture: true });
 		};
 	}, [row, put]);

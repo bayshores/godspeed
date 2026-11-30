@@ -1,0 +1,143 @@
+//! Why a lesson's turn runs, which the desk's head sentence words: decided from the turn's input
+//! and the record it lands on. Every turn of a talk chat is `Talk`.
+
+use gs_json::Json;
+
+use crate::messages::input_events::{ChatInput, TurnInput};
+use crate::messages::native_messages::active_problem_of;
+use crate::messages::role::Role;
+
+/// The causes by name, in `TurnCause` order (the window's `TURN_CAUSES`).
+const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"];
+
+/// The line the hint key sends (the window's `HELP_LINES.hint`).
+const HINT_LINE: &str = "Give me a hint";
+
+/// The line the simpler key sends (the window's `HELP_LINES.simpler`).
+const SIMPLER_LINE: &str = "Explain it simpler";
+
+/// The line the "I don't know" key sends under an open problem (the window's `DONT_KNOW`): the
+/// teacher writes the next step.
+const DONT_KNOW: &str = "I don't know";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnCause {
+	/// The teacher has written nothing in the lesson yet.
+	First,
+	/// An answer to a question.
+	Answer,
+	/// A message, a side question or a steer he typed. Under an open problem it can be his work or
+	/// a question, which godspeed does not guess.
+	Message,
+	/// The hint key, under an open problem or a waiting question.
+	Hint,
+	/// The simpler key, under an open problem or a waiting question.
+	Simpler,
+	/// The go-ahead between problems, or "I don't know" under one.
+	Next,
+	/// Try again.
+	Retry,
+	/// A homework problem he picked.
+	OpenProblem,
+	/// A finished job woke the lesson.
+	Job,
+	/// The learner's message in a talk chat.
+	Talk,
+}
+
+impl TurnCause {
+	pub fn name(self) -> &'static str {
+		TURN_CAUSES[self as usize]
+	}
+}
+
+/// The cause of a turn with `input` on a record whose messages before it are `messages`.
+pub fn turn_cause(input: &TurnInput, messages: &[Json]) -> TurnCause {
+	let taught = messages.iter().any(|m| Role::Assistant.is(m));
+	match input {
+		TurnInput::Chat(ChatInput::Continue) => TurnCause::Retry,
+		_ if !taught => TurnCause::First,
+		TurnInput::Steers(steers) if steers.iter().any(|s| Role::User.is(s)) => TurnCause::Message,
+		TurnInput::Steers(_) => TurnCause::Job,
+		TurnInput::Chat(ChatInput::Text { text, about: None, .. }) if active_problem_of(messages).is_some() => match text.as_str() {
+			DONT_KNOW => TurnCause::Next,
+			line => help_or_message(line),
+		},
+		// The ways a line goes under a waiting question: a side question, or about the opener or a question from earlier.
+		TurnInput::Chat(ChatInput::Side { text, .. } | ChatInput::Text { text, about: Some(_), .. }) => help_or_message(text),
+		TurnInput::Chat(ChatInput::Text { .. }) => TurnCause::Message,
+		TurnInput::Chat(ChatInput::Answer { .. } | ChatInput::OpenerAnswer { .. }) => TurnCause::Answer,
+		TurnInput::Chat(ChatInput::Next) => TurnCause::Next,
+		TurnInput::Chat(ChatInput::Open { .. }) => TurnCause::OpenProblem,
+	}
+}
+
+/// A help key's cause by the line it sent; any other line is a message.
+fn help_or_message(line: &str) -> TurnCause {
+	match line {
+		HINT_LINE => TurnCause::Hint,
+		SIMPLER_LINE => TurnCause::Simpler,
+		_ => TurnCause::Message,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+	use crate::messages::input_events::About;
+
+	fn taught() -> Vec<Json> {
+		vec![json!({ "role": "user", "content": "Pointers", "timestamp": 1 }), json!({ "role": "assistant", "content": [{ "type": "text", "text": "Hi." }], "timestamp": 2 })]
+	}
+
+	fn text(text: &str) -> TurnInput {
+		TurnInput::Chat(ChatInput::Text { text: text.to_owned(), attachments: None, about: None })
+	}
+
+	#[test]
+	fn each_name_is_its_cause_s() {
+		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job, TurnCause::Talk];
+		assert_eq!(all.map(TurnCause::name), TURN_CAUSES);
+	}
+
+	#[test]
+	fn each_input_has_its_cause() {
+		let taught = taught();
+		assert_eq!(turn_cause(&text("Pointers"), &[]), TurnCause::First);
+		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "role": "custom", "customType": "probe-handoff" })]), &[]), TurnCause::First);
+		assert_eq!(turn_cause(&text("Why?"), &taught), TurnCause::Message);
+		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Side { text: "Why?".to_owned(), attachments: None }), &taught), TurnCause::Message);
+		let answer = TurnInput::Chat(ChatInput::Answer { tool_call_id: "q1".to_owned(), answer: json!({}), attachments: None });
+		assert_eq!(turn_cause(&answer, &taught), TurnCause::Answer);
+		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::OpenerAnswer { topic_done_call_id: "t1".to_owned(), answer: None }), &taught), TurnCause::Answer);
+		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Next), &taught), TurnCause::Next);
+		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Open { number: "2b".to_owned() }), &taught), TurnCause::OpenProblem);
+		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Continue), &[]), TurnCause::Retry, "Try again after a first reply that failed");
+		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "id": "s1", "role": "user", "content": "Focus on malloc" })]), &taught), TurnCause::Message);
+		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })]), &taught), TurnCause::Job);
+	}
+
+	#[test]
+	fn a_help_key_has_its_own_cause_and_anything_typed_is_a_message() {
+		let mut posed = taught();
+		posed.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "Sum 1 to n." } }], "timestamp": 3 }));
+		posed.push(json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "content": [], "isError": false, "timestamp": 3 }));
+		assert_eq!(turn_cause(&text("n(n+1)/2"), &posed), TurnCause::Message, "work");
+		assert_eq!(turn_cause(&text("Can we do another topic?"), &posed), TurnCause::Message, "not work");
+		assert_eq!(turn_cause(&text("Give me a hint"), &posed), TurnCause::Hint);
+		assert_eq!(turn_cause(&text("Explain it simpler"), &posed), TurnCause::Simpler);
+		assert_eq!(turn_cause(&text(DONT_KNOW), &posed), TurnCause::Next, "the teacher writes the next step");
+		assert_eq!(turn_cause(&text(DONT_KNOW), &taught()), TurnCause::Message, "with no problem open it is a message");
+		assert_eq!(turn_cause(&text("Give me a hint"), &taught()), TurnCause::Message, "so is a help line typed with nothing waiting");
+		let side = |text: &str| TurnInput::Chat(ChatInput::Side { text: text.to_owned(), attachments: None });
+		assert_eq!(turn_cause(&side("Give me a hint"), &taught()), TurnCause::Hint, "under a waiting question");
+		assert_eq!(turn_cause(&side("Why is it 3?"), &taught()), TurnCause::Message);
+		let about = TurnInput::Chat(ChatInput::Text { text: "Explain it simpler".to_owned(), attachments: None, about: Some(About::Opener("t1".to_owned())) });
+		assert_eq!(turn_cause(&about, &taught()), TurnCause::Simpler, "about the opener");
+		posed.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 4 }));
+		posed.push(json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "content": [], "isError": false, "timestamp": 4 }));
+		assert_eq!(turn_cause(&text("Next?"), &posed), TurnCause::Message, "concluded");
+	}
+}

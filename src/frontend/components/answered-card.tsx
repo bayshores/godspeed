@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { blurAfterPointerClick } from "@/frontend/components/focus-hygiene";
-import { GlyphMark } from "@/frontend/components/ui/glyph-mark";
-import { CARD, SMALL_BTN } from "@/frontend/components/ui/card-parts";
-import { ResultTag } from "@/frontend/components/result-tag";
+import { usePrint } from "@/frontend/components/presence";
+import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
+import { chip } from "@/frontend/components/ui/chip";
 import { ThinkingBlock } from "@/frontend/components/thinking-block";
 import { useFold } from "@/frontend/components/use-fold";
 import { cn } from "@/frontend/lib/utils";
@@ -21,13 +21,14 @@ export function proseVars(size: number, leading: number, ink: string): React.CSS
 const kindWords = (label: string) => (label === "Prediction" ? "Your prediction" : label);
 
 /** The verdict tag: Right / Wrong / Didn't know (quiz answers only; a
- *  prediction is never marked). */
-export function ResultChip({ answer }: { answer: QuestionAnswerData }) {
+ *  prediction is never marked). One just given (`fresh` as it is first drawn) prints its rows. */
+export function ResultChip({ answer, fresh = false }: { answer: QuestionAnswerData; fresh?: boolean }) {
 	const [tone, word] = answer.dontKnow ? (["plain", "Didn't know"] as const) : answer.correct ? (["right", "Right"] as const) : (["wrong", "Wrong"] as const);
+	const print = usePrint(fresh);
 	return (
-		<ResultTag tone={tone} testId="answer-result">
+		<span data-testid="answer-result" onAnimationEnd={print.onAnimationEnd} className={cn(chip(tone, "tag"), print.className)}>
 			{word}
-		</ResultTag>
+		</span>
 	);
 }
 
@@ -40,7 +41,7 @@ export function QuizWhy({ answer }: { answer: QuestionAnswerData }) {
 	return (
 		<>
 			{(answer.options?.length ?? 0) > 0 && (
-				<div className="flex flex-col gap-1 text-[15px]">
+				<div className="flex flex-col gap-1 text-ui">
 					{answer.options?.map((opt) => {
 						const sel = selectedIdx.has(opt.index);
 						const key = correctIdx.has(opt.index);
@@ -48,15 +49,14 @@ export function QuizWhy({ answer }: { answer: QuestionAnswerData }) {
 							<div
 								key={opt.index}
 								data-testid="answered-option"
-								className={cn("flex items-center gap-2.5 rounded-sm bg-panel px-3 py-2", sel && "ring-1 ring-inset", sel && key && "ring-ans-right", sel && !key && "ring-ans-wrong")}
+								className={cn("flex items-center gap-2.5 lh-notch bg-panel px-3 py-2", sel && "ring-2 ring-inset", sel && key && "ring-ans-right", sel && !key && "ring-ans-wrong")}
 							>
-								{/* The LaTeX \ding check/cross shapes (ui/glyph-mark). */}
 								<span
 									aria-hidden
 									data-mark={key ? "check" : sel ? "x" : undefined}
 									className={cn("flex w-3.5 shrink-0 items-center", key ? "text-ans-right" : "text-ans-wrong")}
 								>
-									{(key || sel) && <GlyphMark kind={key ? "check" : "x"} className="size-3.5" />}
+									{(key || sel) && <PixelIcon name={key ? "check" : "close"} />}
 								</span>
 								<span className={cn(!sel && !key && "text-ink-2")}>
 									<ToolContentResponse>{opt.label}</ToolContentResponse>
@@ -69,7 +69,7 @@ export function QuizWhy({ answer }: { answer: QuestionAnswerData }) {
 			)}
 			{thinking && <ThinkingBlock testId="your-thinking" text={thinking} inCard />}
 			{answer.explanation && (
-				<div data-testid="tucked-explanation" className="rounded-sm bg-panel px-3 py-2 text-[15px] text-ink-2">
+				<div data-testid="tucked-explanation" className="lh-notch bg-panel px-3 py-2 text-ui text-ink-2">
 					<ToolContentResponse className="[&>p:first-child]:mt-0">{answer.explanation}</ToolContentResponse>
 				</div>
 			)}
@@ -77,19 +77,21 @@ export function QuizWhy({ answer }: { answer: QuestionAnswerData }) {
 	);
 }
 
+/** Text squeezed onto one line that ends in an ellipsis; its math and code still draw. */
+const ONE_LINE = "max-h-7 min-w-0 truncate [&>div]:inline [&>div]:whitespace-nowrap [&_p]:m-0 [&_p]:inline [&_pre]:inline [&_pre]:whitespace-pre";
+
 /**
- * An answered question in the lesson: one
- * compact card: the verdict, "Quiz, sure 4 of 5" and
- * a Why button over the question, and under it what he picked (a quiz or an
- * ask with choices). A prediction has no verdict; under his pick it names
- * the right answer when he missed, and on a plot what the line gives. The
- * rest opens under the toggle: the graded options and the explanation
- * (quiz), the committed answer (explain), the learner's thinking.
+ * An answered question in the lesson, shrunk to one line: the verdict, the
+ * question and what he picked or said, on a plate. A prediction has no
+ * verdict; under the line it names the right answer when he missed, and on
+ * a plot what the line gives. A click on the line opens the rest: the
+ * question whole, "Quiz, sure 4 of 5", his written answer or code, the
+ * graded options and the explanation (quiz), the committed answer
+ * (explain), his thinking.
  *
  * Quiz answers are GRADED; ask answers are a plain record of what was
  * said (never graded); explain and code answers are graded by the teacher
- * in its next reply, so the card shows no verdict.
- * A code answer shows the learner's code as a highlighted block.
+ * in its next reply, so the line shows no verdict.
  */
 export function AnsweredCard({
 	answer: savedAnswer,
@@ -109,10 +111,9 @@ export function AnsweredCard({
 	const fold = useFold(open);
 	if (answer.dismissed) {
 		return (
-			<div data-testid="answered-card" className="flex items-baseline gap-1.5 text-[15px] text-ink-2">
+			<div data-testid="answered-card" className="flex items-baseline gap-1.5 text-ui text-ink-2">
 				<span className="shrink-0">Skipped:</span>
-				{/* The question's math and code still draw, squeezed onto one line that ends in an ellipsis. */}
-				<div className="max-h-7 min-w-0 flex-1 truncate [&_p]:m-0 [&_p]:inline [&_pre]:inline [&_pre]:whitespace-pre">
+				<div className={cn(ONE_LINE, "flex-1")}>
 					<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 				</div>
 			</div>
@@ -130,81 +131,79 @@ export function AnsweredCard({
 	const parsedDetails = askInput?.details ?? (isQuiz ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
 	const thinking = answer.thinking ?? answer.note;
-	const toggleLabel = isQuiz ? "Why" : isExplain ? "Answer" : "Details";
-	const hasDetails = isQuiz
-		? (answer.options?.length ?? 0) > 0 || !!answer.explanation || !!thinking
-		: isExplain
-			? !!answer.committed || !!thinking
-			: isCode
-				? !!thinking
-				: !!parsedDetails || descByIndex.size > 0 || !!thinking;
-	// What he picked or said stays in view (it is the record); a quiz's right answer waits behind Why.
+	// What he picked or said stays on the line (it is the record); a quiz's right answer waits behind it.
 	const said = isAsk || isQuiz ? (answer.options ?? []).filter((o) => selectedIdx.has(o.index)) : [];
 	const resultLine = guessResultLine(answer, input, plotValue);
+	const toggle = () => setOpen((v) => !v);
 
 	return (
-		<div data-testid="answered-card" className={cn(CARD, "flex flex-col gap-2.5 text-card-foreground")}>
-			<div className="flex flex-wrap items-center gap-2.5">
+		<div data-testid="answered-card" className="lh-well lh-notch text-card-foreground">
+			{/* The whole line opens the card for the mouse; the key at its end is the one the keyboard and a reader find. */}
+			<div
+				onClick={(e) => {
+					if (!(e.target as Element).closest("a, button")) toggle();
+				}}
+				className="flex cursor-pointer items-baseline gap-3 px-4 py-2.5"
+			>
 				{isQuiz && !isPrediction(answer) && <ResultChip answer={answer} />}
-				<span className="font-count text-[15px] text-ink-2">
-					<span data-testid="answer-kind">
-						{kindWords(answeredKindLabel(answer))}
-					</span>
-					{isQuiz && !answer.dontKnow && answer.confidence != null && (
-						<span data-testid="answered-confidence">, sure {confidenceLevel(answer.confidence)} of 5</span>
-					)}
-				</span>
-				<span className="flex-1" aria-hidden />
-				{hasDetails && (
-					<button
-						type="button"
-						data-testid="answer-toggle"
-						aria-expanded={open}
-						onClick={(e) => {
-							setOpen((v) => !v);
-							blurAfterPointerClick(e);
-						}}
-						className={cn(SMALL_BTN, open && "bg-tone-2")}
-					>
-						{toggleLabel}
-					</button>
-				)}
-			</div>
-			<div className="text-ink-2" style={proseVars(16, 24, "var(--muted-foreground)")}>
-				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
-			</div>
-			{(said.length > 0 || answer.other) && (
-				<div data-testid="answered-said" className="flex flex-col gap-1 text-[15px] text-ink">
-					{said.map((o) => (
-						<div key={o.index} data-testid="answered-pick" className="rounded-sm bg-panel px-3 py-2">
-							<ToolContentResponse>{o.label}</ToolContentResponse>
-						</div>
-					))}
-					{/* The learner's own typed answer: a row like its siblings,
-					    quoted (the learner's words). */}
-					{answer.other && (
-						<div data-testid="answered-other" className="rounded-sm bg-panel px-3 py-2">
-							“{answer.other}”
-						</div>
-					)}
+				<div className={cn("min-w-0 flex-1 text-ink-2", !open && ONE_LINE)} style={proseVars(16, 24, "var(--muted-foreground)")}>
+					<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 				</div>
-			)}
+				{/* His written answer starts on the line and is whole once the card is open. */}
+				{answer.text && !open && (
+					<div data-testid="answered-text" className="max-w-[45%] min-w-0 truncate text-ink">
+						“{answer.text}”
+					</div>
+				)}
+				{(said.length > 0 || answer.other) && (
+					<div data-testid="answered-said" className={cn("flex max-w-[45%] min-w-0 flex-col items-end text-right text-ink", !open && ONE_LINE)} style={proseVars(16, 24, "var(--foreground)")}>
+						{said.map((o) => (
+							<div key={o.index} data-testid="answered-pick" className={cn(!open && "inline after:content-['_'] last:after:content-none")}>
+								<ToolContentResponse>{o.label}</ToolContentResponse>
+							</div>
+						))}
+						{/* The learner's own typed answer, quoted (the learner's words). */}
+						{answer.other && (
+							<div data-testid="answered-other" className={cn(!open && "inline")}>
+								“{answer.other}”
+							</div>
+						)}
+					</div>
+				)}
+				<button
+					type="button"
+					data-testid="answer-toggle"
+					aria-expanded={open}
+					aria-label={isQuiz ? "Why" : isExplain ? "Answer" : "Details"}
+					onClick={(e) => {
+						toggle();
+						blurAfterPointerClick(e);
+					}}
+					className="lh-press grid size-6 shrink-0 place-items-center self-center text-ink-2 outline-none"
+				>
+					<PixelIcon name="chevron" className={cn("transition-transform duration-(--lh-dur) ease-(--lh-ease-out)", open ? "-rotate-90" : "rotate-90")} />
+				</button>
+			</div>
 			{resultLine && (
-				<div data-testid="guess-result" className="text-ink" style={proseVars(16, 24, "var(--foreground)")}>
+				<div data-testid="guess-result" className="px-4 pb-2.5 text-ink" style={proseVars(16, 24, "var(--foreground)")}>
 					<ToolContentResponse>{resultLine}</ToolContentResponse>
 				</div>
 			)}
-			{answer.text && <div className="lh-prose whitespace-pre-wrap border-l-2 border-tone-2 pl-3 text-ink">“{answer.text}”</div>}
-			{isCode && answer.code && (
-				<div data-testid="answered-code">
-					<MessageResponse>{fencedCode(answer.code, answer.language ?? "")}</MessageResponse>
-				</div>
-			)}
-			{(isCode || isExplain) && answer.dontKnow && <div className="text-[15px] text-ink-2">Answered “I don't know”.</div>}
 
 			{fold.mounted && (
 				<div className="lh-collapse" data-state={fold.state} data-testid="answer-details">
-					<div className="flex flex-col gap-2 pt-1">
+					<div className="flex flex-col gap-2.5 px-4 pb-4">
+						<span className="font-count text-ink-2">
+							<span data-testid="answer-kind">{kindWords(answeredKindLabel(answer))}</span>
+							{isQuiz && !answer.dontKnow && answer.confidence != null && <span data-testid="answered-confidence">, sure {confidenceLevel(answer.confidence)} of 5</span>}
+						</span>
+						{answer.text && <div className="lh-prose whitespace-pre-wrap text-ink">“{answer.text}”</div>}
+						{isCode && answer.code && (
+							<div data-testid="answered-code">
+								<MessageResponse>{fencedCode(answer.code, answer.language ?? "")}</MessageResponse>
+							</div>
+						)}
+						{(isCode || isExplain) && answer.dontKnow && <div className="text-ui text-ink-2">Answered “I don't know”.</div>}
 						{parsedDetails && (
 							<div className="text-ink-2" style={proseVars(15, 22, "var(--muted-foreground)")}>
 								<ToolContentResponse>{parsedDetails}</ToolContentResponse>
@@ -215,12 +214,12 @@ export function AnsweredCard({
 						) : (
 							<>
 								{isAsk && descByIndex.size > 0 && (
-									<div className="flex flex-col gap-1 text-[15px]">
+									<div className="flex flex-col gap-1 text-ui">
 										{/* The wrappers keep each text block's height auto: inside the
 										    fold's grid, the renderer's full height would otherwise fill
 										    the row and push the description under the next option. */}
 										{answer.options?.map((opt) => (
-											<div key={opt.index} className="rounded-sm bg-panel px-3 py-2">
+											<div key={opt.index} className="lh-notch bg-panel px-3 py-2">
 												<div style={proseVars(15, 22, selectedIdx.has(opt.index) ? "var(--foreground)" : "var(--muted-foreground)")}>
 													<ToolContentResponse>{opt.label}</ToolContentResponse>
 												</div>
@@ -235,7 +234,7 @@ export function AnsweredCard({
 								)}
 								{thinking && <ThinkingBlock testId="your-thinking" text={thinking} inCard />}
 								{isExplain && answer.committed && (
-									<div data-testid="committed-answer" className="rounded-sm bg-panel px-3 py-2 text-[15px] text-ink-2">
+									<div data-testid="committed-answer" className="lh-notch bg-panel px-3 py-2 text-ui text-ink-2">
 										<span className="font-medium text-ink">The answer: </span>
 										<ToolContentResponse className="inline [&>p:first-child]:m-0 [&>p:first-child]:inline">{answer.committed}</ToolContentResponse>
 									</div>

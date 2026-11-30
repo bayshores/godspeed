@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import { CodeLines, MarkedText, PageMarks } from "./page-excerpt";
 import type { CitedPassage, FileCite, PassageCite } from "./page-excerpt-model";
 import { useCited } from "./use-cited";
@@ -21,14 +22,14 @@ function CiteSheet({ cite, state, onClose }: { cite: FileCite | PassageCite; sta
 	const showImage = !!found && found.page !== null && !brokenImage;
 	const marks = found?.marks ?? null;
 	return (
-		<DialogSheet title={cite.name} state={state} testid="cite-dialog" className="w-[780px]" onClose={onClose}>
+		<DialogSheet title={cite.name} state={state} testid="cite-dialog" wide onClose={onClose}>
 			{passage === null ? null : !found || (!showImage && found.text === "") ? (
-				<p data-testid="cite-gone" className="text-[15px] text-ink">
+				<p data-testid="cite-gone" className="text-ui text-ink">
 					godspeed can&apos;t find this place in your space files anymore.
 				</p>
 			) : (
 				<>
-					<p data-testid="cite-place" className="text-[15px] text-ink">
+					<p data-testid="cite-place" className="text-ui text-ink">
 						{"range" in cite ? cite.range : found.range}
 					</p>
 					{showImage ? (
@@ -36,7 +37,7 @@ function CiteSheet({ cite, state, onClose }: { cite: FileCite | PassageCite; sta
 					) : marks?.kind === "lines" ? (
 						<CodeLines name={cite.name} marks={marks} />
 					) : (
-						<div data-testid="cite-text" className="lh-well rounded p-3.5 text-[15px] whitespace-pre-wrap text-ink">
+						<div data-testid="cite-text" className="lh-well lh-notch p-3.5 text-ui whitespace-pre-wrap text-ink">
 							{marks?.kind === "passage" ? <MarkedText before={found.text.slice(0, marks.start)} marked={found.text.slice(marks.start, marks.end)} after={found.text.slice(marks.end)} /> : found.text}
 						</div>
 					)}
@@ -49,7 +50,7 @@ function CiteSheet({ cite, state, onClose }: { cite: FileCite | PassageCite; sta
 function CitePage({ cite, page, marks, onBroken }: { cite: FileCite | PassageCite; page: number; marks: CitedPassage["marks"] | null; onBroken: () => void }) {
 	const [src, frameRef] = usePageSrc<HTMLDivElement>(cite.fileId, page);
 	return (
-		<div ref={frameRef} className="relative shrink-0 border border-line">
+		<div ref={frameRef} className="relative shrink-0 lh-well">
 			{src && (
 				<img
 					data-testid="cite-page"

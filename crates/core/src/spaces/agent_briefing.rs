@@ -1,7 +1,6 @@
-//! "Where you left off": part of godspeed's MCP instructions, built each time an agent connects,
-//! so an agent started in any folder knows the learner's spaces, their unfinished setup, last
-//! lessons, next deadlines and saved notes. It is trimmed to fit a length budget, least
-//! important lines first.
+//! "Where you left off": the first message of each new Ask page chat session, so the teacher
+//! knows the learner's spaces, their unfinished setup, last lessons, next deadlines and saved notes.
+//! It is trimmed to fit a length budget, least important lines first.
 
 use std::collections::HashMap;
 
@@ -22,6 +21,8 @@ pub struct BriefingSpace {
 	pub closed: bool,
 	pub deadlines: Vec<Json>,
 	pub missing_setup: Vec<String>,
+	/// What looks missing (the space's unanswered gap, `space_gaps`).
+	pub out_of_date: Option<String>,
 }
 
 pub struct BriefingLesson {
@@ -73,44 +74,58 @@ fn name_of<'a>(names: &HashMap<&'a str, &'a str>, space_id: Option<&str>) -> Opt
 	space_id.and_then(|id| names.get(id).copied()).filter(|name| !name.is_empty())
 }
 
-/// Err is the error `new Date(iso)` raises for a time that isn't one.
-pub fn agent_briefing(input: &BriefingInput) -> Result<String, String> {
-	let BriefingInput { now_ms, spaces, lessons, notes, max_chars } = input;
-	let names: HashMap<&str, &str> = spaces.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-	let day = |iso: &str| wall_clock_of_iso(iso).map(|c| day_label(&c.day));
+/// The last lessons, newest first. Err as in `agent_briefing`.
+fn lesson_lines(lessons: &[BriefingLesson], names: &HashMap<&str, &str>) -> Result<Vec<String>, String> {
 	let moment = |iso: &str| wall_clock_of_iso(iso).map(|c| format!("{} {}", day_label(&c.day), clock_label(&c.time)));
-
-	let active: Vec<&BriefingSpace> = spaces.iter().filter(|c| !c.closed).collect();
-	let space_lines: Vec<String> = active.iter().map(|c| format!("- {} (space_id \"{}\")", c.name, c.id)).collect();
-	let setup_lines: Vec<String> =
-		active.iter().filter(|c| !c.missing_setup.is_empty()).map(|c| format!("- {} (space_id \"{}\"): no {}", c.name, c.id, c.missing_setup.join(", no "))).collect();
-
 	let mut recent: Vec<&BriefingLesson> = lessons.iter().collect();
 	recent.sort_by(|a, b| locale::compare(&b.updated_at, &a.updated_at));
-	let lesson_lines = recent
+	recent
 		.into_iter()
 		.take(LAST_LESSONS)
 		.map(|l| {
-			let space = name_of(&names, l.space_id.as_deref()).unwrap_or("No space");
+			let space = name_of(names, l.space_id.as_deref()).unwrap_or("No space");
 			let waiting = if l.waiting { ", waiting for the learner's answer" } else { "" };
 			let files = if l.files.is_empty() { String::new() } else { format!(", its files: {}", l.files.join(", ")) };
 			Ok(format!("- {} ({space}), last active {}, lesson_id \"{}\"{waiting}{files}", l.title, moment(&l.updated_at)?, l.id))
 		})
-		.collect::<Result<Vec<String>, String>>()?;
+		.collect()
+}
 
-	let clock = wall_clock(*now_ms);
+/// The next deadlines of the open spaces that are not marked done, soonest first.
+fn deadline_lines(active: &[&BriefingSpace], now_ms: i64) -> Vec<String> {
+	let clock = wall_clock(now_ms);
 	let now_stamp = format!("{}T{}", clock.day, clock.time);
 	let mut open: Vec<(&Json, &str)> = active.iter().flat_map(|c| c.deadlines.iter().filter(|d| !d["done"].truthy()).map(|d| (d, c.name.as_str()))).collect();
 	open.sort_by(|a, b| compare_deadlines(a.0, b.0));
-	let deadline_lines: Vec<String> = open
-		.into_iter()
+	open.into_iter()
 		.take(NEXT_DEADLINES)
 		.map(|(d, space_name)| {
 			let (date, time) = deadline_due_at(d);
 			let overdue = cmp16(&format!("{date}T{time}:00"), &now_stamp).is_lt();
 			format!("- {space_name}: {} ({}), {} {}", d["name"].str_or_empty(), d["kind"].str_or_empty(), if overdue { "overdue, was due" } else { "due" }, when_label(d))
 		})
+		.collect()
+}
+
+/// Err is the error `new Date(iso)` raises for a time that isn't one.
+pub fn agent_briefing(input: &BriefingInput) -> Result<String, String> {
+	let BriefingInput { now_ms, spaces, lessons, notes, max_chars } = input;
+	let names: HashMap<&str, &str> = spaces.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+	let day = |iso: &str| wall_clock_of_iso(iso).map(|c| day_label(&c.day));
+
+	let active: Vec<&BriefingSpace> = spaces.iter().filter(|c| !c.closed).collect();
+	let space_lines: Vec<String> = active
+		.iter()
+		.map(|c| {
+			let gap = c.out_of_date.as_ref().map_or_else(String::new, |line| format!(": {line}"));
+			format!("- {} (space_id \"{}\"){gap}", c.name, c.id)
+		})
 		.collect();
+	let setup_lines: Vec<String> =
+		active.iter().filter(|c| !c.missing_setup.is_empty()).map(|c| format!("- {} (space_id \"{}\"): no {}", c.name, c.id, c.missing_setup.join(", no "))).collect();
+
+	let lesson_lines = lesson_lines(lessons, &names)?;
+	let deadline_lines = deadline_lines(&active, *now_ms);
 
 	let note_lines = notes
 		.iter()
@@ -129,7 +144,7 @@ pub fn agent_briefing(input: &BriefingInput) -> Result<String, String> {
 		let kept_setup = &setup_lines[..setup_lines.len() - setup_left];
 		if !kept_setup.is_empty() {
 			lines.push(String::new());
-			lines.push("Space setup to finish (do this before calling wait_for_work):".to_owned());
+			lines.push("Space setup to finish:".to_owned());
 			lines.extend(kept_setup.iter().cloned());
 			lines.push(SETUP_HOW.to_owned());
 		}
@@ -209,8 +224,9 @@ mod tests {
 					closed: false,
 					deadlines: vec![json!({ "id": "d", "name": "Midterm", "kind": "exam", "date": "2026-11-02", "fileIds": [] })],
 					missing_setup: vec!["icon".into(), "signature".into()],
+					out_of_date: Some("Homework came about every 7 days, none on record after HW6 (Mon Nov 16).".into()),
 				},
-				BriefingSpace { id: "cls_b".into(), name: "Old".into(), closed: true, deadlines: vec![], missing_setup: vec![] },
+				BriefingSpace { id: "cls_b".into(), name: "Old".into(), closed: true, deadlines: vec![], missing_setup: vec![], out_of_date: None },
 			],
 			lessons: vec![
 				BriefingLesson { id: "l1".into(), title: "Sets".into(), space_id: Some("cls_a".into()), updated_at: "2026-10-29T20:00:00.000Z".into(), waiting: true, files: vec!["Practice test.pdf".into(), "Formulas.md".into()] },
@@ -226,6 +242,7 @@ mod tests {
 		let text = agent_briefing(&input(10_000)).unwrap();
 		assert!(text.starts_with("## Where you left off\n\nNow: Fri Oct 30 2026, 12:00 PM (Pacific Time).\n\nSpace setup to finish"));
 		assert!(text.contains("- CSE 21 (space_id \"cls_a\"): no icon, no signature\n"));
+		assert!(text.contains("\nSpaces:\n- CSE 21 (space_id \"cls_a\"): Homework came about every 7 days, none on record after HW6 (Mon Nov 16).\n"));
 		assert!(text.contains("- Sets (CSE 21), last active Thu Oct 29 1:00 PM, lesson_id \"l1\", waiting for the learner's answer, its files: Practice test.pdf, Formulas.md\n"));
 		assert!(text.contains("- Free talk (No space), last active"));
 		assert!(text.contains("- CSE 21: Midterm (exam), due Mon Nov 2\n"));

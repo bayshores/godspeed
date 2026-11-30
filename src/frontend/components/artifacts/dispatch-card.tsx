@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { JobFailure } from "@/frontend/components/agent-setup/agent-card";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { CARD } from "@/frontend/components/ui/card-parts";
 import { cn } from "@/frontend/lib/utils";
@@ -22,7 +23,6 @@ import { useNow } from "@/frontend/components/use-now";
 const KIND_LABEL: Record<JobKind, string> = {
 	research: "Research",
 	demo: "Demo builder",
-	visual: "Figure maker",
 	pdf: "PDF reader",
 };
 
@@ -35,9 +35,9 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 		return <DispatchActivityCard job={job} label={label} />;
 	}
 	const failed = job.status === "error";
-	return (
+	const line = (
 		<div
-			className="flex items-center gap-2.5 text-[15px] text-ink-2"
+			className="flex items-center gap-2.5 text-ui text-ink-2"
 			data-testid="dispatch-settled"
 		>
 			<PixelIcon name={failed ? "close" : "check"} className={cn(failed && "text-ans-wrong")} />
@@ -45,6 +45,9 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 			<span className="text-sm">{failed ? "failed" : "finished"}</span>
 		</div>
 	);
+	// Only the lesson's newest job: an older failure is no news about the agent now.
+	const newest = jobs.reduce((last, j) => (j.createdAt > last.createdAt ? j : last), job);
+	return failed && newest === job ? <JobFailure>{line}</JobFailure> : line;
 }
 
 function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: string }) {
@@ -58,19 +61,19 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 			className={cn(CARD, "flex flex-col gap-2 py-3 text-card-foreground")}
 			data-testid="dispatch-card"
 		>
-			<div className="flex items-center gap-2.5 text-base text-ink">
+			<div className="flex items-center gap-2.5 text-ui text-ink">
 				{/* The Braille spinner: one working indicator everywhere. */}
 				<BrailleSpinner label={`${label} running`} />
 				{label}
-				{elapsed !== null && <span className="font-count text-[15px] text-ink-2">{elapsed}s</span>}
+				{elapsed !== null && <span className="font-count text-ink-2">{elapsed}s</span>}
 			</div>
 			{job?.activity && (
-				<div className="truncate font-count text-[15px] text-ink-2" data-testid="dispatch-activity-line">
+				<div className="truncate font-count text-ink-2" data-testid="dispatch-activity-line">
 					{job.activity}
 				</div>
 			)}
 			{!job && (
-				<div className="text-sm text-ink-2" data-testid="dispatch-pending">
+				<div className="text-ui text-ink-2" data-testid="dispatch-pending">
 					Dispatched…
 				</div>
 			)}

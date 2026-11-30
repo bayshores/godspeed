@@ -17,15 +17,16 @@ export function observeBar(observer: ResizeObserver): void {
 }
 
 /**
- * A window hanging from the top bar over the page: the Teacher's, and a lesson plugin's page. It
- * is made of the bar and grows down out of it (.lh-hang), `right` px from the window's right edge.
- * Flush with that edge its right corner is square; with no height it is docked, running to the
- * window's bottom, meeting the bar square and sliding out sideways from what is on its right, the
- * strip (.lh-dock). Both are portaled to the body on open, so the one opened last lies over the
- * other.
+ * A window hanging from the top bar over the page: the Teacher's, a lesson plugin's page, and the
+ * left-docked File Tree drawer. It is made of the bar and grows down out of it (.lh-hang), either
+ * `right` px from the window's right edge or `left` px from the left edge. Flush with that edge its
+ * bottom corner is square; with no height it is docked, running to the window's bottom, meeting the
+ * bar square and sliding out sideways (.lh-dock on the right, .lh-dock-left on the left). All
+ * BarWindows portal to the body on open, so the one opened last lies over the other.
  */
 export function BarWindow({
 	right,
+	left,
 	width,
 	height,
 	state,
@@ -33,7 +34,8 @@ export function BarWindow({
 	children,
 	...section
 }: {
-	right: number;
+	right?: number;
+	left?: number;
 	width: number;
 	height: number | null;
 	/** "closed" while it goes back where it came from. */
@@ -42,13 +44,25 @@ export function BarWindow({
 	children: ReactNode;
 } & Omit<ComponentPropsWithoutRef<"section">, "style" | "className" | "children">) {
 	const docked = height === null;
-	const corners = docked ? 0 : right === 0 ? "0 0 0 var(--lh-hang-r)" : undefined;
+	const onLeft = left !== undefined;
+	const edgeStyle: CSSProperties = onLeft ? { left } : { right: right ?? 0 };
+	const cornerStyle: CSSProperties = onLeft
+		? left === 0
+			? { "--lh-bl": "0px" } as CSSProperties
+			: {}
+		: right === 0
+			? { "--lh-br": "0px" } as CSSProperties
+			: {};
 	return (
-		<div data-state={state} style={{ right, ...(docked && { "--lh-hang-r": "0px" }) } as CSSProperties} className={cn("lh-hang fixed top-(--lh-bar-h) z-[41]", docked && "lh-dock bottom-0")}>
+		<div
+			data-state={state}
+			style={{ ...edgeStyle, ...(docked && { "--lh-hang-step": "0px" }) } as CSSProperties}
+			className={cn("lh-hang fixed top-(--lh-bar-h) z-(--lh-z-panel)", docked && (onLeft ? "lh-dock-left bottom-0" : "lh-dock bottom-0"))}
+		>
 			<section
 				{...section}
 				data-state={state}
-				style={{ width, height: height ?? "100%", borderRadius: corners }}
+				style={{ width, height: height ?? "100%", ...cornerStyle } as CSSProperties}
 				className={cn("lh-popup lh-hang-body relative flex max-h-[calc(100dvh-var(--lh-bar-h))] max-w-[100vw] flex-col overflow-hidden font-ui", className)}
 			>
 				{children}

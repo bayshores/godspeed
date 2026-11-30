@@ -26,8 +26,7 @@ export type FileState =
 /**
  * A row's state from its pipeline status and coverage:
  * - extracting → "Building facts"
- * - pending study file → "Waiting" (a space-info file has nothing to do;
- *   the space's work frame says when the teacher is off)
+ * - pending study file → "Waiting" (a space-info file has nothing to do)
  * - failed → red label + Retry
  * - needs-whisper → "Needs a speech tool" + Retry, with the install command
  * - ready recording its lecture's transcript covers → "Uses its
@@ -43,15 +42,23 @@ export function fileState(file: SpaceFile, coverage: FileCoverage | undefined): 
 			return { kind: "building" };
 		case "pending":
 			return file.kind === "study" ? { kind: "waiting", label: "Waiting" } : { kind: "none" };
+		case "waiting-approval":
+			return file.kind === "study" ? { kind: "waiting", label: "Searchable, waiting" } : { kind: "none" };
 		case "failed":
 			return { kind: "failed", label: "Failed", ...(file.error ? { error: file.error } : {}) };
 		case "needs-whisper":
 			return { kind: "failed", label: "Needs a speech tool", install: SPEECH_TOOL_INSTALL };
 		case "ready":
 			if (file.transcriptId) return { kind: "transcript", label: "Uses its transcript" };
+			if (file.kind === "study" && file.factsSkipped) return { kind: "transcript", label: "Searchable" };
 			if (file.kind !== "study" || !coverage) return { kind: "none" };
 			return { kind: "coverage", facts: coverage.facts, inLessons: coverage.inLessons, share: coverage.share };
 	}
+}
+
+/** Whether the More menu offers "Build facts" (study files waiting for approval or kept searchable only). */
+export function canBuildFacts(file: SpaceFile): boolean {
+	return file.kind === "study" && (file.status === "waiting-approval" || (file.status === "ready" && !!file.factsSkipped));
 }
 
 /** The More menu offers Retry while a file is stuck waiting; a failed row

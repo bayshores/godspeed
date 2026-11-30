@@ -6,6 +6,7 @@ use gs_base::events::EventKind;
 use gs_json::json;
 
 use super::turn_runs::clear_turn_failure;
+use super::turn_work;
 use crate::App;
 
 /// Marks a turn as starting; false when one already runs for the chat (one turn per chat). The
@@ -20,20 +21,27 @@ pub fn begin_turn(app: &App, chat_id: &str) -> bool {
 
 /// "turn-started", sent once the write-ahead is saved, so a view that reads the record on it sees
 /// the input. Its handle comes a moment later: `attach_turn` waits for it.
-pub fn turn_started(app: &App, chat_id: &str) {
+pub(crate) fn turn_started(app: &App, chat_id: &str) {
 	app.events.emit(EventKind::TurnStarted, json!({ "chatId": chat_id }));
 }
 
-/// Marks the chat's turn as finished; "turn-settled" only when one was marked.
+/// Marks the chat's turn as finished; "turn-settled" only when one was marked. Its desk's work
+/// goes with it.
 pub fn end_turn(app: &App, chat_id: &str) {
 	if app.turns.in_flight.lock().remove(chat_id) {
 		app.turns.attachable.notify_waiters();
 		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
 	}
+	turn_work::end(app, chat_id);
 }
 
 pub fn is_turn_running(app: &App, chat_id: &str) -> bool {
 	app.turns.in_flight.lock().contains(chat_id)
+}
+
+/// How many chats, lessons and Ask page chats alike, have a turn running.
+pub fn turns_running(app: &App) -> usize {
+	app.turns.in_flight.lock().len()
 }
 
 #[cfg(test)]

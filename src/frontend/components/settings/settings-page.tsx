@@ -7,9 +7,11 @@
 import { useEffect, useRef, useState } from "react";
 import { LoadingLine } from "@/frontend/components/loading";
 import { useLitMarker } from "@/frontend/components/lit-marker";
+import { STRIP, useTabStrip } from "@/frontend/components/tab-strip";
 import { Travel } from "@/frontend/components/travel/travel";
 import type { AppearanceSettings } from "@/shared/core";
 import type { WriteResult } from "@/frontend/lib/api";
+import { cn } from "@/frontend/lib/utils";
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { TeachingSection } from "./teaching-section.tsx";
@@ -18,16 +20,16 @@ import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/frontend/components/menu-sh
 import { useSettings } from "@/frontend/components/settings-context";
 import { PluginsSection } from "./plugins-section.tsx";
 import { AppearanceSection } from "./appearance-section.tsx";
-import { ConnectionSection, connectionHint } from "./connection-section.tsx";
-import { useTerminals } from "@/frontend/components/terminal/use-terminals";
+import { TeacherSection } from "./teacher-section.tsx";
+import { ErrorLine } from "@/frontend/components/error-line";
 
-/** The tabs. A section's hint is the quiet line under it. */
+/** The tabs. */
 const SECTIONS = [
 	{ id: "general", label: "General" },
 	{ id: "appearance", label: "Appearance" },
 	{ id: "teaching", label: "Teaching" },
 	{ id: "plugins", label: "Plugins" },
-	{ id: "connection", label: "Connection", hint: connectionHint },
+	{ id: "teacher", label: "Teacher" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
 const DEFAULT_SECTION: SectionId = "general";
@@ -80,10 +82,10 @@ export function SettingsPage({ section }: { section?: string }) {
 	const [active, setActive] = useState<SectionId>(initialSection);
 	const navRef = useRef<HTMLElement>(null);
 	const underline = useLitMarker(navRef, '[aria-current="true"]', active);
+	const strip = useTabStrip('[aria-current="true"]', active);
 	// Teaching's full instructions fill the page, heading and tabs included.
 	const [fullPage, setFullPage] = useState(false);
 	const current = SECTIONS.find((s) => s.id === active) ?? SECTIONS[0];
-	const desktop = !!useTerminals()?.available;
 	// A link to another section while the page is open changes
 	// initialSection under our feet — follow it.
 	useEffect(() => {
@@ -115,43 +117,37 @@ export function SettingsPage({ section }: { section?: string }) {
 				{!fullPage && <h1 className="lh-page-title">Settings</h1>}
 				<nav ref={navRef} hidden={fullPage} aria-label="Settings sections" data-testid="settings-nav" className="lh-tabs relative isolate mt-(--lh-head-gap) mb-(--lh-gap)">
 					<div ref={underline} hidden aria-hidden className="lh-lit-marker lh-tab-line" />
-					{SECTIONS.map((s) => {
-						const on = active === s.id;
-						return (
-							<button
-								key={s.id}
-								type="button"
-								data-testid={`settings-nav-${s.id}`}
-								aria-current={on}
-								onClick={() => setActive(s.id)}
-								className="lh-press lh-tab"
-							>
-								{s.label}
-							</button>
-						);
-					})}
+					<div {...strip} className={cn("flex gap-x-1.5", STRIP)}>
+						{SECTIONS.map((s) => {
+							const on = active === s.id;
+							return (
+								<button
+									key={s.id}
+									type="button"
+									data-testid={`settings-nav-${s.id}`}
+									aria-current={on}
+									onClick={() => setActive(s.id)}
+									className="lh-press lh-tab"
+								>
+									{s.label}
+								</button>
+							);
+						})}
+					</div>
 				</nav>
 				<div data-testid="settings-content">
-					{error && (
-						<p
-							role="alert"
-							className="mb-4 border border-ans-wrong/40 px-3 py-2 text-xs text-ans-wrong"
-							data-testid="settings-error"
-						>
-							{error}
-						</p>
-					)}
+					<ErrorLine error={error} className="mb-4 lh-well px-3 py-2 text-ui text-ans-wrong" data-testid="settings-error" />
 					{record === undefined ? (
-						<LoadingLine className="text-xs">Loading settings…</LoadingLine>
+						<LoadingLine className="text-ui">Loading settings…</LoadingLine>
 					) : record === null ? (
-						<p className="text-xs text-ink-2">
+						<p className="lh-rise text-ui text-ink-2">
 							Settings could not be loaded. Refresh to retry.
 						</p>
 					) : (
 						<Travel place={{ key: active, depth: 0, column: SECTIONS.indexOf(current) }}>
-							{active === "connection" && (
-								<SettingsSection title="Connection" testid="section-connection">
-									<ConnectionSection />
+							{active === "teacher" && (
+								<SettingsSection title="Teacher" testid="section-teacher">
+									<TeacherSection record={record} onGeneralChange={(fields) => void shown(patchGeneral(fields))} />
 								</SettingsSection>
 							)}
 							{active === "teaching" && (
@@ -183,11 +179,6 @@ export function SettingsPage({ section }: { section?: string }) {
 										onGeneralChange={(fields) => void shown(patchGeneral(fields))}
 									/>
 								</SettingsSection>
-							)}
-							{"hint" in current && (
-								<p data-testid="settings-hint" className="max-w-(--lh-measure) pt-(--lh-gap) text-sm text-ink-2">
-									{current.hint(desktop)}
-								</p>
 							)}
 						</Travel>
 					)}

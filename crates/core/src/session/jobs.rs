@@ -8,6 +8,30 @@ use gs_json::{Json, Obj, json};
 
 use gs_json::js_text::{field_text, js_string};
 use crate::messages::role::Role;
+use crate::contracts::space::base_name;
+
+/// The background job kinds; the job tool of each kind has the kind's name. A record of a kind
+/// that no longer runs (the old figure job) has none.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum JobKind {
+	Research,
+	Demo,
+	Pdf,
+}
+
+impl JobKind {
+	pub const fn name(self) -> &'static str {
+		match self {
+			JobKind::Research => "research",
+			JobKind::Demo => "demo",
+			JobKind::Pdf => "pdf",
+		}
+	}
+
+	pub fn of(name: &str) -> Option<JobKind> {
+		[JobKind::Research, JobKind::Demo, JobKind::Pdf].into_iter().find(|kind| kind.name() == name)
+	}
+}
 
 fn number(v: &Json, key: &str) -> Option<f64> {
 	v.get(key).and_then(Json::as_f64)
@@ -20,7 +44,7 @@ fn put(out: &mut Obj, key: &str, value: Option<f64>) {
 	}
 }
 
-/// `piUsageToStep`: pi-ai's usage (input, output, cacheRead, cacheWrite, cacheWrite1h, reasoning)
+/// The usage pi-ai reports (input, output, cacheRead, cacheWrite, cacheWrite1h, reasoning)
 /// as the per-call shape `accumulate_job_usage` folds.
 pub fn pi_usage_to_step(usage: &Json) -> Json {
 	let mut out = Obj::new();
@@ -42,7 +66,7 @@ fn add(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 	if a.is_none() && b.is_none() { None } else { Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)) }
 }
 
-/// `accumulateJobUsage`: folds one model call's usage into the run's running total.
+/// Folds one model call's usage into the run's running total.
 pub fn accumulate_job_usage(total: Option<&Json>, model: &str, step: &Json) -> Json {
 	let details = &step["inputTokenDetails"];
 	let mut call = Obj::new();
@@ -81,14 +105,14 @@ pub fn accumulate_job_usage(total: Option<&Json>, model: &str, step: &Json) -> J
 	Json::Obj(out)
 }
 
-/// `setSteerUiInverted`: the messages with one demo or visual steer's invert switch set; every
+/// The messages with one demo steer's invert switch set; every
 /// other message comes back as it was.
 pub fn set_steer_ui_inverted(messages: &[Json], message_id: &str, inverted: bool) -> Vec<Json> {
 	messages
 		.iter()
 		.map(|m| {
 			let details = &m["details"];
-			if m["id"].as_str() != Some(message_id) || !matches!(details["kind"].as_str(), Some("demo" | "visual")) {
+			if m["id"].as_str() != Some(message_id) || details["kind"].as_str() != Some(JobKind::Demo.name()) {
 				return m.clone();
 			}
 			let mut ui = details["ui"].as_obj().cloned().unwrap_or_default();
@@ -108,11 +132,12 @@ pub fn is_subagent_failure(kind: &str, result: &Json) -> bool {
 	static PDF_FAILED: LazyLock<Re> = LazyLock::new(|| Re::new("^PDF failed:", "i"));
 	let failed_brief = |prefix: &Re| prefix.test(&field_text(result, "brief"));
 	let empty = |key: &str| result[key].as_str().is_none_or(str::is_empty);
-	match kind {
-		"research" => result["sources"].as_arr().is_some_and(Vec::is_empty) && failed_brief(&RESEARCH_FAILED),
-		"demo" => empty("html"),
-		"pdf" => failed_brief(&PDF_FAILED),
-		_ => empty("svg"),
+	match JobKind::of(kind) {
+		Some(JobKind::Research) => result["sources"].as_arr().is_some_and(Vec::is_empty) && failed_brief(&RESEARCH_FAILED),
+		Some(JobKind::Pdf) => failed_brief(&PDF_FAILED),
+		Some(JobKind::Demo) => empty("html"),
+		// The old figure job's record.
+		None => empty("svg"),
 	}
 }
 
@@ -132,29 +157,30 @@ fn notes_text(result: &Json, fallback: &str) -> String {
 /// The model-facing text of a steer: what the result is and what to do with it.
 fn steer_text(kind: &str, result: &Json) -> String {
 	let brief = field_text(result, "brief");
+	let known = JobKind::of(kind);
 	if is_subagent_failure(kind, result) {
-		return match kind {
-			"research" => format!("{brief}\n\nContinue with what you can establish and flag the uncertainty to the learner."),
-			"demo" => format!("The demo \"{}\" could not be built: {}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.", field_text(result, "title"), notes_text(result, "unknown reason")),
-			"pdf" => format!("{brief}\n\nContinue with what you can establish from the session and flag the gap to the learner."),
-			_ => format!("The figure could not be made: {}. Fall back to prose or mermaid, or re-call visual with a tighter brief.", notes_text(result, "unknown reason")),
+		return match known {
+			Some(JobKind::Research) => format!("{brief}\n\nContinue with what you can establish and flag the uncertainty to the learner."),
+			Some(JobKind::Pdf) => format!("{brief}\n\nContinue with what you can establish from the session and flag the gap to the learner."),
+			Some(JobKind::Demo) => format!("The demo \"{}\" could not be built: {}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.", field_text(result, "title"), notes_text(result, "unknown reason")),
+			None => format!("The figure could not be made: {}. Fall back to prose or mermaid, or draw it with visual.", notes_text(result, "unknown reason")),
 		};
 	}
-	match kind {
-		"research" => format!("Research complete \u{2014} the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n{brief}"),
-		"pdf" => format!("PDF reading complete \u{2014} the reader's brief on \"{}\" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n{brief}", field_text(result, "path")),
-		"demo" => format!("The demo \"{}\" is built, headlessly tested, and rendered in the lesson. Builder notes: {}.\nTeach with it \u{2014} reference its controls by name and point the learner at what to try.", field_text(result, "title"), notes_text(result, "(none)")),
-		_ => format!("The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: {}.\nReference its elements as you teach.", notes_text(result, "(none)")),
+	match known {
+		Some(JobKind::Research) => format!("Research complete \u{2014} the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n{brief}"),
+		Some(JobKind::Pdf) => format!("PDF reading complete \u{2014} the reader's brief on \"{}\" follows. Weave it into the lesson, and copy its page citations exactly as they are written when you use it:\n\n{brief}", base_name(&field_text(result, "path"))),
+		Some(JobKind::Demo) => format!("The demo \"{}\" is built, headlessly tested, and rendered in the lesson. Builder notes: {}.\nTeach with it \u{2014} reference its controls by name and point the learner at what to try.", field_text(result, "title"), notes_text(result, "(none)")),
+		None => format!("The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: {}.\nReference its elements as you teach.", notes_text(result, "(none)")),
 	}
 }
 
 /// What the teacher reads when the learner aborted a job.
 fn abort_text(kind: &str) -> &'static str {
-	match kind {
-		"research" => "Research aborted \u{2014} the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).",
-		"demo" => "The demo job was aborted by the learner \u{2014} no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).",
-		"pdf" => "The PDF reading job was aborted by the learner \u{2014} no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).",
-		_ => "The figure job was aborted by the learner \u{2014} no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).",
+	match JobKind::of(kind) {
+		Some(JobKind::Research) => "Research aborted \u{2014} the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).",
+		Some(JobKind::Demo) => "The demo job was aborted by the learner \u{2014} no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).",
+		Some(JobKind::Pdf) => "The PDF reading job was aborted by the learner \u{2014} no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).",
+		None => "The figure job was aborted by the learner \u{2014} no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).",
 	}
 }
 
@@ -232,5 +258,16 @@ mod tests {
 		assert_eq!(flipped[0]["details"]["ui"]["inverted"], Json::Bool(true));
 		assert!(flipped[1]["details"].is_null());
 		assert!(is_subagent_failure("research", &json!({ "sources": [], "brief": "research failed: no" })));
+	}
+
+	#[test]
+	fn an_old_figure_job_is_judged_by_its_figure_and_told_as_one() {
+		let job = json!({ "id": "j2", "kind": "figure", "toolCallId": "c2" });
+		let drawn = json!({ "svg": "<svg/>", "notes": "two panels" });
+		assert!(!is_subagent_failure("figure", &drawn));
+		assert!(build_subagent_steer(&job, &drawn)["content"].as_str().unwrap().starts_with("The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: two panels."));
+		let failed = json!({ "svg": "" });
+		assert!(is_subagent_failure("figure", &failed));
+		assert_eq!(build_subagent_steer(&job, &failed)["content"].as_str(), Some("The figure could not be made: unknown reason. Fall back to prose or mermaid, or draw it with visual."));
 	}
 }

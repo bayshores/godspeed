@@ -1,7 +1,7 @@
 //! Lesson record constants and model-facing marker texts (src/shared/core/contracts/chat.ts).
 
-/// Every lesson id starts with this.
-pub const CHAT_ID_PREFIX: &str = "chat_";
+use gs_json::Json;
+
 /// The fixed id of the Talk chat older builds kept (only read now).
 pub const TALK_CHAT_ID: &str = "chat_talk";
 /// v2: `classId`, the "class-context" card and a deadline request's `className` are named for spaces.
@@ -9,12 +9,46 @@ pub const TALK_CHAT_ID: &str = "chat_talk";
 /// details, which an older build would send to the agent as empty messages.
 pub const CURRENT_CHAT_VERSION: i64 = 3;
 
+/// What a chat record is. A record with no kind, or one this build does not know, is a teach lesson.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatKind {
+	Teach,
+	Study,
+	Practice,
+	Homework,
+	Talk,
+}
+
+impl ChatKind {
+	/// The kind a record or a list summary carries.
+	pub fn of(record: &Json) -> ChatKind {
+		match record["kind"].as_str() {
+			Some("study") => ChatKind::Study,
+			Some("practice") => ChatKind::Practice,
+			Some("homework") => ChatKind::Homework,
+			Some("talk") => ChatKind::Talk,
+			_ => ChatKind::Teach,
+		}
+	}
+
+	/// The word saved in the record's `kind`.
+	pub const fn name(self) -> &'static str {
+		match self {
+			ChatKind::Teach => "teach",
+			ChatKind::Study => "study",
+			ChatKind::Practice => "practice",
+			ChatKind::Homework => "homework",
+			ChatKind::Talk => "talk",
+		}
+	}
+}
+
 /// Whether a session's teaching is saved to the graph: teach (absent kind) and study lessons.
 pub fn extracts_facts(kind: Option<&str>) -> bool {
 	matches!(kind, None | Some("teach" | "study"))
 }
 
-pub const HANDOFF_TEXT: &str = concat!(
+pub(crate) const HANDOFF_TEXT: &str = concat!(
 	"Next: plan the full teaching arc from my current understanding to the goal understanding. ",
 	"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. ",
 	"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. ",
@@ -38,10 +72,10 @@ pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. He sees the stop now; the open
 /// topic_done's result text when it carries no opener, as after the lesson's last topic.
 pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. He sees the stop now.";
 
-pub const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
+pub(crate) const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
 
 /// The learner's pick from the homework's problem list, as the teacher reads it.
-pub fn open_problem_text(number: &str) -> String {
+pub(crate) fn open_problem_text(number: &str) -> String {
 	format!("[OPEN PROBLEM {number}] The learner picked problem {number} in the problem list. Open exactly that one now per the session rules, even if it is done.")
 }
 

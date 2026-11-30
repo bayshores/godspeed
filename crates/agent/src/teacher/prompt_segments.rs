@@ -27,8 +27,8 @@ pub enum AgentKind {
 /// agent, and formatting too (practice writes the same LaTeX and markdown). The question,
 /// confidence and file mechanics stay out: practice has no such tools.
 const PRACTICE_SHARED: [&str; 8] = ["10-voice.md", "11-learner-first.md", "12-space-context.md", "13-source-marks.md", "14-deadline-changes.md", "15-accuracy.md", "16-mental-model.md", "40-formatting.md"];
-/// Study plans by its own note, and has no deadline tools: its own text sends deadline changes
-/// outside lessons.
+/// Study plans by its own note, and saves only the deadline it prepares for: its own text says
+/// so, and sends the other deadline changes to the Ask page.
 const STUDY_SKIPPED: [&str; 2] = ["teacher/10-planning.md", "shared/14-deadline-changes.md"];
 /// The hint and claimed-answer rules study and homework problems run on.
 const HINT_RULES: [&str; 1] = ["20-hints.md"];

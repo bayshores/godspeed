@@ -20,7 +20,7 @@ export function LessonMenuLayer({ actions: a }: { actions: LessonActions }) {
 				/>
 			)}
 			<DeleteLessonDialog chat={a.deleting} onClose={() => a.endDialog()} onDeleted={(id) => a.endDialog(id)} />
-			<MoveLessonDialog lesson={a.moving} onClose={() => a.endDialog()} onMoved={(id) => a.endDialog(id)} />
+			<MoveLessonDialog lesson={a.moving} onClose={() => a.endDialog()} onMoved={(id) => a.endDialog(a.keepMoved ? undefined : id)} />
 		</>
 	);
 }

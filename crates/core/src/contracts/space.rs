@@ -91,17 +91,17 @@ pub fn is_calendar_date(date: &Json) -> bool {
 }
 
 /// `HH:mm`, 00:00 to 23:59.
-pub fn is_clock_time(time: &Json) -> bool {
+pub(crate) fn is_clock_time(time: &Json) -> bool {
 	static SHAPE: LazyLock<Re> = LazyLock::new(|| Re::new(r"^([01]\d|2[0-3]):[0-5]\d$", ""));
 	time.as_str().is_some_and(|t| SHAPE.test(t))
 }
 
-pub fn is_deadline_kind(kind: &Json) -> bool {
+pub(crate) fn is_deadline_kind(kind: &Json) -> bool {
 	kind.as_str().is_some_and(|k| DEADLINE_KINDS.contains(&k))
 }
 
 /// When a deadline is due: its time, or 23:59.
-pub fn deadline_due_at(deadline: &Json) -> (String, String) {
+pub(crate) fn deadline_due_at(deadline: &Json) -> (String, String) {
 	(deadline["date"].str_or_empty().to_owned(), deadline["time"].as_str().unwrap_or("23:59").to_owned())
 }
 
@@ -116,7 +116,7 @@ pub fn is_upcoming(deadline: &Json, now_ms: i64) -> bool {
 	!deadline["done"].truthy() && due_at(deadline).is_some_and(|due| due > now_ms)
 }
 
-/// Soonest first, then by time, then by name (`compareDeadlines`).
+/// Soonest first, then by time, then by name.
 pub fn compare_deadlines(a: &Json, b: &Json) -> Ordering {
 	let (da, ta) = deadline_due_at(a);
 	let (db, tb) = deadline_due_at(b);
@@ -157,6 +157,16 @@ pub fn plain_text_extensions() -> impl Iterator<Item = &'static str> {
 /// Every extension a space file may have, in source order.
 pub fn supported_space_file_extensions() -> impl Iterator<Item = &'static str> {
 	plain_text_extensions().chain(DOCUMENT_EXTENSIONS).chain(TRANSCRIPT_EXTENSIONS).chain(RECORDING_EXTENSIONS)
+}
+
+/// A space file record's name, or "" when it has none.
+pub fn name_of(file: &Json) -> &str {
+	file["name"].str_or_empty()
+}
+
+/// A path's last part ("Week 7.md"), on any computer's separators.
+pub fn base_name(path: &str) -> &str {
+	path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path)
 }
 
 /// The lowercase extension with its dot, or "" (none, after the last slash, or not 1-10 letters
@@ -215,7 +225,7 @@ pub fn is_office_file(name: &str) -> bool {
 	has_extension(name, &OFFICE_EXTENSIONS)
 }
 
-pub fn is_recording_or_captions(name: &str) -> bool {
+pub(crate) fn is_recording_or_captions(name: &str) -> bool {
 	is_recording_file(name) || is_transcript_file(name)
 }
 

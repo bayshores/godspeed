@@ -204,7 +204,7 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 		if wanted(path_of(&made)).is_some_and(|t| made["target"].as_str() == Some(t.path.as_str())) && up_to_date(&made)? {
 			links.push(made);
 		} else {
-			let _ = std::fs::remove_file(path_of(&made));
+			fsx::remove_leftover(Path::new(path_of(&made)));
 		}
 	}
 	let kept: Vec<String> = links.iter().map(|l| path_of(l).to_owned()).collect();
@@ -249,8 +249,8 @@ fn sync_shortcuts(app: &App, folder: &Path, clear: bool) -> Result<(), String> {
 	let readme = root.join(README_NAME);
 	if !want.is_empty() {
 		fsx::write_text_atomic(&readme, &readme_text(&skipped)).map_err(|err| fsx::node_error_message(&err, "open", &readme))?;
-	} else if readme.exists() {
-		let _ = std::fs::remove_file(&readme);
+	} else {
+		fsx::remove_leftover(&readme);
 	}
 	// Deepest first, so a space folder empties before spaces/ itself.
 	let mut by_depth = dirs.clone();
@@ -302,7 +302,7 @@ pub fn sync_shortcuts_safely(app: &App, folder: &Path, clear: bool) {
 
 /// Re-syncs about 2 s after spaces change (a burst of changes syncs once), once per process.
 /// `folder` is read on each sync, so moving the folder needs no restart.
-pub fn watch_shortcuts(app: &Arc<App>, folder: impl Fn(&App) -> Option<PathBuf> + Send + 'static) {
+pub(crate) fn watch_shortcuts(app: &Arc<App>, folder: impl Fn(&App) -> Option<PathBuf> + Send + 'static) {
 	if app.spaces.shortcut_watch.swap(true, Ordering::SeqCst) {
 		return;
 	}

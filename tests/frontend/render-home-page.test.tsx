@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 import { after, afterEach, describe, it } from "node:test";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import type { DeadlineProgress, FactProgress, ProgressPayload, SpaceSummary } from "../../src/shared/core/index.ts";
+import type { DeadlineProgress, FactProgress, ProgressPayload, RhythmGap, SpaceSummary } from "../../src/shared/core/index.ts";
+import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
 import type { OpenDeadline } from "../../src/frontend/components/deadlines-model.ts";
 
 const dom = parseHTML("<html><body></body></html>");
@@ -37,16 +38,22 @@ Object.assign(globalThis, {
 // react-dom reads the DOM when it loads, so it loads after the globals above.
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router");
+const { MemoryRouter, useLocation } = await import("react-router");
+const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
 const { NextCard } = await import("../../src/frontend/components/home-page/next-card.tsx");
 const { HomeBody } = await import("../../src/frontend/components/home-page/home-body.tsx");
+const { HomePage } = await import("../../src/frontend/components/home-page/home-page.tsx");
+const { SpaceProvider, useSpaces } = await import("../../src/frontend/components/space-context.tsx");
 const { useLessonStart } = await import("../../src/frontend/components/study-page/use-lesson-start.ts");
 const { homeLists } = await import("../../src/frontend/components/home-page/home-page-model.ts");
 const { SpaceFacts } = await import("../../src/frontend/components/overview/space-facts.tsx");
 const { OpenDeadlinesProvider, useOpenDeadlines } = await import("../../src/frontend/components/use-open-deadlines.tsx");
+const { SoundProvider } = await import("../../src/frontend/components/sounds.tsx");
+const { DeadlineBlock } = await import("../../src/frontend/components/deadline/deadline-block.tsx");
+const { MOMENT_MS } = await import("../../src/frontend/components/presence.ts");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { PeekSheet } = await import("../../src/frontend/components/strip/peek-sheet.tsx");
-const { MAIN_KEY } = await import("../../src/frontend/components/overview/styles.ts");
+const { MAIN_KEY } = await import("../../src/frontend/components/ui/big-key.ts");
 
 // Wed Oct 28 2026, 4:12 PM local.
 const NOW = new Date(2026, 9, 28, 16, 12).getTime();
@@ -92,6 +99,25 @@ async function mount(node: React.ReactNode): Promise<HTMLElement> {
 	await act(async () => root!.render(node));
 	return host;
 }
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+const $ = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
+/** Types into Home's study line. */
+const type = (text: string) =>
+	act(async () => {
+		const input = $("home-study-input")!;
+		// linkedom gives an input no default type, so React would not see a text field.
+		Object.defineProperty(input, "type", { value: "text" });
+		Object.defineProperty(input, "value", { configurable: true, writable: true, value: text });
+		input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	});
+/** Enter in Home's study line. */
+const pressEnter = () =>
+	act(async () => {
+		const e = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.defineProperty(e, "key", { value: "Enter" });
+		$("home-study-input")!.dispatchEvent(e);
+		await new Promise((r) => setTimeout(r, 10));
+	});
 
 describe("Ticking a deadline done", () => {
 	const writes: { url: string; body: unknown }[] = [];
@@ -140,8 +166,131 @@ describe("Ticking a deadline done", () => {
 		);
 		await settle();
 	}
-	const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 10))));
 	const notice = () => document.querySelector<HTMLElement>('[data-testid="done-notice"]');
+
+	describe("the Done moment", () => {
+		const played: string[] = [];
+		const globals = globalThis as { Audio?: unknown };
+		const realAudio = globals.Audio;
+		afterEach(() => {
+			globals.Audio = realAudio;
+			played.length = 0;
+		});
+		const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
+		const TICKABLE = [OPEN[1]!, OPEN[2]!];
+		/** A page that draws deadlines' blocks from a read of its own (`done`: the ids it read as done), beside the owner's lists. */
+		async function page(save: () => Promise<Response>) {
+			globals.Audio = class {
+				currentTime = 0;
+				constructor(readonly src: string) {}
+				play() {
+					played.push(this.src);
+					return Promise.resolve();
+				}
+			};
+			let puts = 0;
+			globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PUT") return Response.json({ deadlines: TICKABLE, doneToday: [DONE] });
+				puts++;
+				return save();
+			}) as typeof fetch;
+			let markDone!: (d: OpenDeadline) => void;
+			function Blocks({ done }: { done: readonly string[] }) {
+				const owner = useOpenDeadlines();
+				markDone = (d) => void owner.markDone(d);
+				return [DONE, ...TICKABLE.map((d) => ({ ...d, done: done.includes(d.id) }))].map((d) => <DeadlineBlock key={d.id} deadline={d} color="red" nowMs={Date.parse("2026-10-27T12:00:00")} size="list" />);
+			}
+			const tree = (done: readonly string[]) => (
+				<ServerEventsProvider connect={connect as never}>
+					<MemoryRouter>
+						<PeekSheet>{null}</PeekSheet>
+					</MemoryRouter>
+					<OpenDeadlinesProvider>
+						<SoundProvider>
+							<Blocks done={done} />
+						</SoundProvider>
+					</OpenDeadlinesProvider>
+				</ServerEventsProvider>
+			);
+			const el = await mount(tree([]));
+			await settle();
+			return { el, tick: (d: OpenDeadline) => act(async () => markDone(d)), read: (...done: string[]) => act(async () => root!.render(tree(done))), puts: () => puts };
+		}
+		const printing = (el: HTMLElement) => el.querySelectorAll(".lh-print").length;
+		const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))));
+		const [A, B] = TICKABLE as [OpenDeadline, OpenDeadline];
+
+		it("one done before is at rest; one ticked prints its stamp and plays the done sound when its page draws it done, after the save", async () => {
+			const { el, tick, read } = await page(async () => Response.json({ ok: true }));
+			assert.match(el.textContent!, /Done/);
+			assert.equal(printing(el), 0, "the one done before shows its stamp at rest");
+			await tick(A);
+			await settle();
+			assert.deepEqual(played, [], "no sound before the stamp");
+			await read(A.id);
+			assert.equal(printing(el), 1);
+			assert.deepEqual(played, ["/sounds/done.mp3"]);
+			await wait(MOMENT_MS + 50);
+			assert.equal(printing(el), 1, "the print belongs to the block, so no later redraw cuts it");
+			await read(A.id);
+			assert.deepEqual(played, ["/sounds/done.mp3"], "once");
+		});
+
+		it("prints once when the page reads it done before the save has answered, and a second click sends nothing", async () => {
+			let answer!: (r: Response) => void;
+			const { el, tick, read, puts } = await page(() => new Promise((r) => (answer = r)));
+			await tick(A);
+			await tick(A);
+			assert.equal(puts(), 1);
+			await read(A.id);
+			assert.equal(printing(el), 1);
+			await act(async () => answer(Response.json({ ok: true })));
+			await settle();
+			assert.equal(printing(el), 1);
+			assert.deepEqual(played, ["/sounds/done.mp3"]);
+		});
+
+		it("the moment is counted from the save's answer: a save slower than a moment still prints and sounds", async () => {
+			let answer!: (r: Response) => void;
+			const { el, tick, read } = await page(() => new Promise((r) => (answer = r)));
+			await tick(A);
+			await wait(MOMENT_MS + 50);
+			await act(async () => answer(Response.json({ ok: true })));
+			await settle();
+			await read(A.id);
+			assert.equal(printing(el), 1);
+			assert.deepEqual(played, ["/sounds/done.mp3"]);
+		});
+
+		it("two ticked one after the other each have their moment", async () => {
+			const { el, tick, read } = await page(async () => Response.json({ ok: true }));
+			await tick(A);
+			await tick(B);
+			await settle();
+			await read(A.id, B.id);
+			assert.equal(printing(el), 2);
+			assert.deepEqual(played, ["/sounds/done.mp3", "/sounds/done.mp3"]);
+		});
+
+		it("a save that fails takes the name back: a block drawn done afterwards is at rest", async () => {
+			const { el, tick, read } = await page(async () => Response.json({ error: "boom" }, { status: 500 }));
+			await tick(A);
+			await settle();
+			await read(A.id);
+			assert.equal(printing(el), 0);
+			assert.deepEqual(played, []);
+		});
+
+		it("a moment ends: one drawn done long after its save was read back is at rest", async () => {
+			const { el, tick, read } = await page(async () => Response.json({ ok: true }));
+			await tick(A);
+			await settle();
+			await wait(MOMENT_MS + 50);
+			await read(A.id);
+			assert.equal(printing(el), 0);
+			assert.deepEqual(played, []);
+		});
+	});
 
 	it("reads the open deadlines and the ones done today", async () => {
 		await mountProvider();
@@ -213,7 +362,7 @@ describe("The card", () => {
 		assert.match(tag(html, "today-card-ready"), /bg-highlight/);
 		assert.match(section(html, "today-card-ready", "</span>"), />40% ready$/);
 		assert.ok(html.includes("background:var(--lh-space-2)"), "the tile in the space's color");
-		assert.match(html, /w-\[112px\][^>]*>.*text-\[42px\][^>]*>8<\/span><span[^>]*>days<\/span>/, "the days left over their unit");
+		assert.match(html, /w-\[112px\][^>]*>.*text-\[48px\][^>]*>8<\/span><span[^>]*>days<\/span>/, "the days left over their unit");
 		assert.match(tag(html, "today-card"), /overflow-hidden/, "the tile is cut to the card's corners");
 		assert.ok(html.includes('data-teacher-target="deadline:mid"'));
 	});
@@ -294,9 +443,11 @@ function page(props: Partial<React.ComponentProps<typeof HomeBody>> = {}): strin
 				ready
 				spaces={[LA, OS]}
 				lists={homeLists([], [], NOW)}
+				outlines={[]}
 				deadlineProgress={new Map()}
 				spacesProgress={new Map([["spc_la", spaceProgress({ counts: [9, 3, 0, 6] })], ["spc_os", spaceProgress({ counts: [4, 1, 0, 12] })]])}
 				noSpaceProgress={null}
+				noSpaceError={null}
 				progressErrors={new Map()}
 								newFiles={new Map()}
 				busyOn={null}
@@ -331,41 +482,53 @@ function nextProgress(over: { lesson?: boolean; topic?: boolean } = {}): Progres
 	} as unknown as ProgressPayload;
 }
 
-describe("Home, under the deadlines: Unfinished and Work on next", () => {
+describe("Home, under the deadlines: Continue and Work on next", () => {
 	const order = (html: string, ...ids: string[]) => ids.map((id) => html.indexOf(`data-testid="${id}"`));
 
-	it("both blocks sit after the deadlines and before the spaces, one key in each head", () => {
+	it("both blocks sit after the deadlines and before the spaces, using the shared Continue card", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress()]]) });
-		const at = order(html, "today-deadlines", "today-unfinished", "today-work-on-next", "today-spaces");
+		const at = order(html, "today-deadlines", "unfinished-lessons", "today-work-on-next", "today-spaces");
 		assert.ok(at.every((i) => i >= 0));
 		assert.deepEqual(at, [...at].sort((a, b) => a - b));
-		const unfinished = section(html, "today-unfinished", "</section>");
-		assert.match(tag(unfinished, "today-unfinished-row"), /href="\/chat\/l1"/);
+		const unfinished = section(html, "unfinished-lessons", "</section>");
+		assert.match(tag(unfinished, "lesson-row"), /href="\/chat\/l1"/);
 		assert.ok(unfinished.includes("Pointers and arrays") && unfinished.includes("2 of 3") && unfinished.includes("Continue"));
+		assert.ok(section(unfinished, "unfinished-left", "</p>").includes("Linear Algebra"), "space name joins the left line");
+		assert.match(tag(unfinished, "unfinished-key"), /href="\/chat\/l1"/);
+		assert.ok(tag(unfinished, "unfinished-key").includes("lh-btn-main"), "bright when there is no top deadline card");
+		assert.ok(unfinished.includes('data-testid="lesson-row-menu"'), "More menu available on Home");
 		const work = section(html, "today-work-on-next", "</section>");
 		assert.ok(work.includes("Master Theorem") && work.includes("weak") && work.includes("Study"));
-		assert.match(tag(unfinished, "today-unfinished-key"), /href="\/chat\/l1"/);
-		assert.ok(unfinished.indexOf("today-unfinished-key") < unfinished.indexOf("today-unfinished-row"), "the key is in the head, above the rows");
 		assert.equal(count(work, 'data-testid="today-topic-key"'), 1);
 		assert.ok(work.indexOf("today-topic-key") < work.indexOf("today-topic-row"));
 	});
 
+	it("with a top deadline card: Continue is plain (one bright key on Home) and drops the lesson the top card already continues", () => {
+		const dp = new Map([["q2", { id: "q2", kind: "quiz", name: "Quiz 2", date: "2026-10-30", topics: [], continueStudy: { chatId: "l1", title: "Pointers and arrays", inTopic: null, stop: null } } as unknown as DeadlineProgress]]);
+		const html = page({ lists: homeLists(LA_OPEN, [], NOW), deadlineProgress: dp, spacesProgress: new Map([["spc_la", nextProgress()]]) });
+		assert.ok(!html.includes('data-testid="unfinished-lessons"'), "the lesson already on the top card is not listed again");
+
+		const other = new Map([["q2", { id: "q2", kind: "quiz", name: "Quiz 2", date: "2026-10-30", topics: [] } as unknown as DeadlineProgress]]);
+		const both = page({ lists: homeLists(LA_OPEN, [], NOW), deadlineProgress: other, spacesProgress: new Map([["spc_la", nextProgress()]]) });
+		assert.equal(count(both, "lh-btn-main"), 1, "only the top card carries the bright key");
+		assert.ok(!tag(section(both, "unfinished-lessons", "</section>"), "unfinished-key").includes("lh-btn-main"));
+	});
+
 	it("one block alone", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress({ topic: false })]]) });
-		assert.ok(html.includes('data-testid="today-unfinished"'));
+		assert.ok(html.includes('data-testid="unfinished-lessons"'));
 		assert.ok(!html.includes('data-testid="today-work-on-next"'));
 		const topics = page({ spacesProgress: new Map([["spc_la", nextProgress({ lesson: false })]]) });
 		assert.ok(topics.includes('data-testid="today-work-on-next"'));
-		assert.ok(!topics.includes('data-testid="today-unfinished"'));
+		assert.ok(!topics.includes('data-testid="unfinished-lessons"'));
 	});
 
 	it("neither block with nothing unfinished and nothing to work on", () => {
 		const html = page({ spacesProgress: new Map([["spc_la", nextProgress({ lesson: false, topic: false })]]) });
-		assert.ok(!html.includes("today-unfinished") && !html.includes("today-work-on-next"));
+		assert.ok(!html.includes("unfinished-lessons") && !html.includes("today-work-on-next"));
 	});
 
-	it("a lesson row opens its space; a topic row starts a lesson on that topic in its space", async () => {
-		const opened: string[] = [];
+	it("a topic row starts a lesson on that topic in its space", async () => {
 		const started: string[][] = [];
 		const el = await mount(
 			<MemoryRouter initialEntries={["/"]}>
@@ -374,9 +537,11 @@ describe("Home, under the deadlines: Unfinished and Work on next", () => {
 					ready
 					spaces={[LA]}
 					lists={homeLists([], [], NOW)}
+					outlines={[]}
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", nextProgress()]])}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 					newFiles={new Map()}
 					busyOn={null}
@@ -387,15 +552,14 @@ describe("Home, under the deadlines: Unfinished and Work on next", () => {
 					onRetry={() => {}}
 					onAddSpace={() => {}}
 					onAddDeadline={() => {}}
-					onOpenSpace={(id) => opened.push(id)}
+					onOpenSpace={() => {}}
 					onStudyTopic={(spaceId, topicId) => started.push([spaceId, topicId])}
 					onStudyTyped={() => {}}
 				/>
 			</MemoryRouter>,
 		);
-		await act(async () => el.querySelector<HTMLElement>('[data-testid="today-unfinished-row"]')!.click());
+		assert.equal(el.querySelector<HTMLAnchorElement>('[data-testid="unfinished-key"]')?.getAttribute("href"), "/chat/l1");
 		await act(async () => el.querySelector<HTMLElement>('[data-testid="today-topic-row"]')!.click());
-		assert.deepEqual(opened, ["spc_la"]);
 		assert.deepEqual(started, [["spc_la", "t1"]]);
 	});
 });
@@ -443,11 +607,34 @@ describe("Home, as a whole page", () => {
 		assert.ok(!/class="grid[^"]*items-start/.test(html), "every column as tall as the fullest");
 	});
 
-	it("no spaces: the sentence and Add a space, nothing else", () => {
+	it("no spaces: the study line, the sentence and Add a space, nothing else", () => {
 		const html = page({ spaces: [], spacesProgress: new Map() });
 		assert.match(section(html, "today-empty", "</p>"), /None yet\. A space holds one subject&#x27;s files, deadlines and lessons\./);
 		assert.ok(tag(html, "today-add-space").includes("lh-btn-main"));
-		for (const id of ["today-studied", "today-spaces", "home-add-deadline"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+		assert.ok(html.includes('data-testid="home-study-input"'), "a topic can be typed before the first space");
+		for (const id of ["today-studied", "today-spaces", "home-add-deadline", "home-study-space", "unfinished-lessons"]) assert.ok(!html.includes(`data-testid="${id}"`), id);
+	});
+
+	it("no spaces, with a lesson left unfinished: it shows under the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress() });
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf('data-testid="unfinished-lessons"'));
+		assert.ok(section(html, "unfinished-lessons", "</section>").includes("Pointers and arrays"));
+		assert.ok(!html.includes('data-testid="today-work-on-next"'), "a topic to work on needs a space");
+	});
+
+	it("no spaces: a lesson that could not start says why, above the spaces card", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), lessonError: "The teacher is offline." });
+		assert.match(html, /<p role="alert"[^>]*>The teacher is offline\.<\/p>/);
+		assert.ok(html.indexOf("The teacher is offline.") < html.indexOf('data-testid="today-add-space"'));
+	});
+
+	it("no spaces: a failed read of the lessons says so where Unfinished would be, unless an earlier read is kept", () => {
+		const html = page({ spaces: [], spacesProgress: new Map(), noSpaceError: "HTTP 500" });
+		assert.match(html, /<p role="alert"[^>]*>Couldn&#x27;t load your lessons\.<\/p>/);
+		assert.ok(html.indexOf('data-testid="today-add-space"') < html.indexOf("Couldn&#x27;t load your lessons."));
+		const kept = page({ spaces: [], spacesProgress: new Map(), noSpaceProgress: nextProgress(), noSpaceError: "HTTP 500" });
+		assert.ok(!kept.includes("Couldn&#x27;t load"), "the lessons read before still show");
+		assert.ok(kept.includes('data-testid="unfinished-lessons"'));
 	});
 
 	it("spaces but no deadlines: no card and no week, the sentence, the spaces and Add a deadline", () => {
@@ -492,17 +679,27 @@ describe("Home, as a whole page", () => {
 });
 
 describe("Picking in the week", () => {
-	function body(lists: ReturnType<typeof homeLists>, on: { done?: string[]; undone?: string[] } = {}) {
+	/** Where the window went, read after a key that leaves Home. */
+	let at = "";
+	function Where() {
+		const location = useLocation();
+		at = location.pathname + location.search;
+		return null;
+	}
+	function body(lists: ReturnType<typeof homeLists>, on: { done?: string[]; undone?: string[] } = {}, outlines: readonly RhythmGap[] = []) {
 		return (
 			<MemoryRouter initialEntries={["/"]}>
+				<Where />
 				<HomeBody
 					nowMs={NOW}
 					ready
 					spaces={[LA, OS]}
 					lists={lists}
+					outlines={outlines}
 					deadlineProgress={new Map()}
 					spacesProgress={new Map()}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 										newFiles={new Map()}
 					busyOn={null}
@@ -560,6 +757,20 @@ describe("Picking in the week", () => {
 		assert.ok($(el, "today-undo"));
 	});
 
+	it("a deadline ticked done on the card stays on it with its Undo, as on a space's page", async () => {
+		const [first, ...rest] = LA_OPEN;
+		const done: string[] = [];
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW), { done }));
+		await act(async () => $(el, "today-done")!.click());
+		assert.deepEqual(done, [first!.id]);
+		await act(async () => root!.render(body(homeLists(rest, [{ ...first!, done: true, doneAt: new Date(NOW).toISOString() }], NOW), { done })));
+		assert.equal(cardTitle(el), first!.name);
+		assert.ok($(el, "today-undo"));
+		assert.equal($(el, "today-showing")!.textContent, "", "ticking is not picking: nothing is read out");
+		await act(async () => $(el, `week-item-${rest[0]!.id}`)!.click());
+		assert.equal(cardTitle(el), rest[0]!.name, "a pick in the week takes the card");
+	});
+
 	it("a pick that leaves the lists falls back to the next thing", async () => {
 		const el = await mount(body(homeLists(LA_OPEN, [], NOW)));
 		await act(async () => $(el, "week-item-hw4")!.click());
@@ -595,6 +806,84 @@ describe("Picking in the week", () => {
 		assert.equal(cardTitle(el), "Final");
 		assert.equal($(el, "week-item-fin")!.getAttribute("aria-pressed"), "true");
 		assert.ok($(el, "today-start"));
+	});
+
+	const HW7: RhythmGap = { spaceId: "spc_la", key: "spc_la:hw6:1", title: "Homework in Linear Algebra this week?", line: "It came every week. None is on record after HW6.", answer: "None this week", close: false, kind: "homework", day: "2026-10-30", name: "HW7", label: "HW7?" };
+
+	it("an outline sits on its day, dashed in its space's color with no fill, and is never the card's own pick", async () => {
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW), {}, [HW7]));
+		const fri = $(el, "week-day-2026-10-30")!;
+		assert.deepEqual([...fri.querySelectorAll("button")].map((b) => b.getAttribute("data-testid")), ["week-gap", "week-item-q2"]);
+		const outline = $(el, "week-gap")!;
+		assert.equal(outline.textContent, "HW7?");
+		assert.equal(outline.getAttribute("aria-label"), "Homework in Linear Algebra this week? It came every week. None is on record after HW6.");
+		assert.equal(outline.getAttribute("aria-pressed"), "false");
+		assert.match(outline.getAttribute("style")!, /--lh-dash:\s*color-mix\(in srgb, var\(--lh-space-2\)/);
+		assert.doesNotMatch(outline.getAttribute("style")!, /background/);
+		assert.ok(outline.querySelector(".lh-dashed"));
+		assert.equal(cardTitle(el), "Quiz 2");
+		assert.equal($(el, "today-gap"), null);
+	});
+
+	it("a click on it shows it in the card: its days left, its name, its space and the server's line, and its keys; with no teacher to ask, Add it myself is the main key", async () => {
+		const el = await mount(body(homeLists(LA_OPEN, [], NOW), {}, [HW7]));
+		await act(async () => $(el, "week-gap")!.click());
+		const card = $(el, "today-gap")!;
+		assert.match(card.textContent!, /^2\s*daysHW7\?Linear Algebra\. It came every week\. None is on record after HW6\.None this weekAdd it myself$/);
+		assert.match(card.className, /lh-dashed/);
+		assert.equal($(el, "week-gap")!.getAttribute("aria-pressed"), "true");
+		assert.match($(el, "week-gap")!.getAttribute("style")!, /--lh-dash:\s*var\(--color-ink\)/, "picked, its dashes are ink");
+		assert.equal($(el, "today-showing")!.textContent, "Showing HW7?");
+		assert.ok($(el, "today-gap-add")!.className.includes("lh-btn-main"));
+		assert.equal(count(el.innerHTML, "lh-btn-main"), 1);
+		assert.equal($(el, "today-card"), null);
+		await act(async () => $(el, "today-gap-add")!.click());
+		assert.equal(at, "/space/deadlines?add=1&kind=homework&name=HW7&date=2026-10-30");
+	});
+
+	it("with a teacher to ask, Ask is the main key and hands the teacher the space's update line", async () => {
+		const asked: string[] = [];
+		const teacher = { name: "Claude", canAsk: true, ask: (line: string) => asked.push(line) } as unknown as TeacherApi;
+		const el = await mount(<TeacherContext.Provider value={teacher}>{body(homeLists(LA_OPEN, [], NOW), {}, [HW7])}</TeacherContext.Provider>);
+		await act(async () => $(el, "week-gap")!.click());
+		assert.deepEqual([...$(el, "today-gap")!.querySelectorAll("button")].map((b) => b.textContent), ["None this week", "Add it myself", "Ask Claude"]);
+		assert.ok($(el, "today-gap-ask")!.className.includes("lh-btn-main"));
+		assert.ok(!$(el, "today-gap-add")!.className.includes("lh-btn-main"));
+		await act(async () => $(el, "today-gap-ask")!.click());
+		assert.deepEqual(asked, ["Update Linear Algebra"]);
+	});
+
+	it("its answer waves it off: the outline leaves and the card goes back to the next thing", async () => {
+		const posts: { url: string; body: unknown }[] = [];
+		const original = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			posts.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+			return Response.json({ ok: true });
+		}) as typeof fetch;
+		try {
+			const el = await mount(body(homeLists(LA_OPEN, [], NOW), {}, [HW7]));
+			await act(async () => $(el, "week-gap")!.click());
+			await act(async () => $(el, "today-gap-answer")!.click());
+			assert.deepEqual(posts, [{ url: "/api/deadlines/spc_la/nothing-new", body: { key: "spc_la:hw6:1" } }]);
+			await act(async () => root!.render(body(homeLists(LA_OPEN, [], NOW), {}, [])));
+			assert.equal(cardTitle(el), "Quiz 2");
+			assert.equal($(el, "today-gap"), null);
+			assert.equal($(el, "week-gap")!.parentElement!.getAttribute("data-state"), "closed", "held while it fades");
+			assert.ok($(el, "week-gap")!.parentElement!.className.includes("lh-fade"));
+			await act(async () => void (await new Promise((r) => setTimeout(r, 200))));
+			assert.equal($(el, "week-gap"), null);
+		} finally {
+			globalThis.fetch = original;
+		}
+	});
+
+	it("an outline that joins the week after it first drew steps in, as a new deadline does; what was there at first is at rest", async () => {
+		const el = await mount(body(homeLists([LA_OPEN[1]!], [], NOW)));
+		assert.ok(!$(el, "week-item-hw4")!.parentElement!.className.includes("lh-block-in"));
+		await act(async () => root!.render(body(homeLists(LA_OPEN, [], NOW), {}, [HW7])));
+		assert.ok($(el, "week-gap")!.parentElement!.className.includes("lh-block-in"));
+		assert.ok($(el, "week-item-q2")!.parentElement!.className.includes("lh-block-in"));
+		assert.ok(!$(el, "week-item-hw4")!.parentElement!.className.includes("lh-block-in"));
 	});
 
 	it("a day with four shows all four and no key", async () => {
@@ -659,9 +948,11 @@ describe("Home's study line", () => {
 				ready
 				spaces={spaces}
 				lists={homeLists([], [], NOW)}
+				outlines={[]}
 				deadlineProgress={new Map()}
 				spacesProgress={new Map()}
 				noSpaceProgress={null}
+				noSpaceError={null}
 				progressErrors={new Map()}
 				newFiles={new Map()}
 				busyOn={busyOn}
@@ -694,22 +985,6 @@ describe("Home's study line", () => {
 			</MemoryRouter>,
 		);
 	}
-	const $ = (testid: string) => document.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
-	const type = (text: string) =>
-		act(async () => {
-			const input = $("home-study-input")!;
-			// linkedom gives an input no default type, so React would not see a text field.
-			Object.defineProperty(input, "type", { value: "text" });
-			Object.defineProperty(input, "value", { configurable: true, writable: true, value: text });
-			input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-		});
-	const pressEnter = () =>
-		act(async () => {
-			const e = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
-			Object.defineProperty(e, "key", { value: "Enter" });
-			$("home-study-input")!.dispatchEvent(e);
-			await new Promise((r) => setTimeout(r, 10));
-		});
 	const click = (testid: string) =>
 		act(async () => {
 			$(testid)!.click();
@@ -750,12 +1025,101 @@ describe("Home's study line", () => {
 		assert.deepEqual(posts, [{ title: "Deadlock", spaceId: "spc_os" }]);
 	});
 
-	it("is drawn once the page is ready and there is a space, with its name for a screen reader", () => {
+	it("with no space there is no chip, and the line starts a lesson with no space", async () => {
+		await line([]);
+		assert.ok($("home-study-space") === null);
+		await type("Eigenvalues");
+		await pressEnter();
+		assert.deepEqual(posts, [{ title: "Eigenvalues" }]);
+	});
+
+	it("is drawn once the page is ready, with its name for a screen reader", () => {
 		const html = page();
 		assert.match(tag(html, "home-study-input"), /aria-label="What do you want to study\?"/);
 		assert.match(tag(html, "home-study-input"), /placeholder="What do you want to study\?"/);
 		assert.ok(!page({ ready: false }).includes("home-study"));
-		assert.ok(!page({ spaces: [] }).includes("home-study"));
+	});
+});
+
+describe("Home with the app's own providers", () => {
+	const original = globalThis.fetch;
+	const posts: Record<string, unknown>[] = [];
+	/** What GET /api/spaces answers. */
+	let listed: SpaceSummary[] = [];
+	let release: () => void = () => {};
+	let refreshSpaces: () => Promise<void> = async () => {};
+	afterEach(() => {
+		globalThis.fetch = original;
+		posts.length = 0;
+	});
+	after(() => {
+		Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+		Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+	});
+
+	function SpacesRefresh() {
+		refreshSpaces = useSpaces().refresh;
+		return null;
+	}
+	/** HomePage as the app mounts it, with `active` the window's space. With
+	 *  `hold`, a space's progress is answered only on `release()`. */
+	async function home(active: string | null, spaces: SpaceSummary[], hold = false) {
+		listed = spaces;
+		Object.assign(globalThis, {
+			requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
+			cancelAnimationFrame: (id: number) => clearTimeout(id),
+		});
+		const held = new Promise<void>((r) => (release = r));
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				posts.push(JSON.parse(String(init.body)));
+				return Response.json({ id: "c1", title: "Eigenvalues" });
+			}
+			if (url === "/api/spaces") return Response.json({ spaces: listed });
+			if (url.startsWith("/api/deadlines")) return Response.json({ deadlines: [], doneToday: [] });
+			if (url.startsWith("/api/progress")) {
+				if (hold && !url.includes("space=none")) await held;
+				return Response.json(spaceProgress());
+			}
+			return Response.json({});
+		}) as typeof fetch;
+		const connect = () => ({ onEvent() {}, onOpen() {}, close() {} });
+		await mount(
+			<ServerEventsProvider connect={connect as never}>
+				<MemoryRouter initialEntries={["/"]}>
+					<SpaceProvider initialActive={active} initialSpaces={spaces}>
+						<OpenDeadlinesProvider>
+							<HomePage />
+							<SpacesRefresh />
+						</OpenDeadlinesProvider>
+					</SpaceProvider>
+				</MemoryRouter>
+			</ServerEventsProvider>,
+		);
+		await settle();
+	}
+
+	it("a topic typed with no open space starts a lesson in no space, even while the window's space is a closed one", async () => {
+		await home("spc_old", [space("spc_old", "Old space", { closed: true })]);
+		assert.ok($("today-add-space"), "Home with no open space");
+		await type("Eigenvalues");
+		await pressEnter();
+		assert.deepEqual(posts, [{ title: "Eigenvalues" }]);
+	});
+
+	it("a first space added on Home waits for its progress before the page draws it", async () => {
+		await home(null, [], true);
+		assert.ok($("today-add-space") && !$("home-loading"), "Home with no space is drawn");
+		listed = [LA];
+		await act(() => refreshSpaces());
+		await settle();
+		assert.ok($("home-loading"), "the new space's progress is still being read");
+		assert.ok(!$("today-spaces"));
+		await act(async () => release());
+		await settle();
+		assert.ok(!$("home-loading"));
+		assert.ok($("today-spaces"), "then the space is drawn with its progress");
 	});
 });
 
@@ -781,9 +1145,11 @@ describe("Your spaces", () => {
 					ready
 					spaces={[LA]}
 					lists={homeLists([], [], NOW)}
+					outlines={[]}
 					deadlineProgress={new Map()}
 					spacesProgress={new Map([["spc_la", spaceProgress()]])}
 					noSpaceProgress={null}
+					noSpaceError={null}
 					progressErrors={new Map()}
 										newFiles={new Map([["spc_la", "2 new files since Monday"]])}
 					busyOn={null}

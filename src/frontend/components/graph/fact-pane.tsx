@@ -66,19 +66,19 @@ export function FactPane({
 	const fit = useLinkFit(links.buildsOn.length + links.leadsTo.length, room);
 	const [buildsOn = 0, leadsTo = 0] = shareLinks([links.buildsOn.length, links.leadsTo.length], fit.shown);
 	const answers = (
-		<p data-testid="fact-answers" className={`text-base leading-snug text-ink-2 ${stacked ? "" : "text-center"} ${wordsStep.className}`} style={wordsStep.style}>
+		<p data-testid="fact-answers" className={`text-ui leading-snug text-ink-2 ${stacked ? "" : "text-center"} ${wordsStep.className}`} style={wordsStep.style}>
 			{answerLine(fact)}
 		</p>
 	);
 	const name = (
-		<h2 className={`text-2xl leading-tight [overflow-wrap:anywhere] text-ink ${nameStep.className}`} style={nameStep.style}>
+		<h2 className={`text-head leading-tight [overflow-wrap:anywhere] text-ink ${nameStep.className}`} style={nameStep.style}>
 			<InlineMath text={fact.name} />
 		</h2>
 	);
 	const words = (
 		<>
 			{!sameWords(fact.name, fact.statement) && (
-				<p data-testid="fact-statement" className={`max-w-[72ch] text-[17px] leading-relaxed text-ink ${wordsStep.className}`} style={wordsStep.style}>
+				<p data-testid="fact-statement" className={`max-w-[72ch] text-item leading-relaxed text-ink ${wordsStep.className}`} style={wordsStep.style}>
 					<InlineMath text={fact.statement} />
 				</p>
 			)}

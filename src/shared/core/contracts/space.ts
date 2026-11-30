@@ -14,6 +14,7 @@
  *
  * Pure types + tiny pure helpers.
  */
+import { isRecord, oneOf } from "../is-record.ts";
 import type { ProblemPiece } from "../problem-piece.ts";
 
 /** "study" files are turned into graph facts by the extraction pipeline;
@@ -29,10 +30,11 @@ type SpaceFileOrigin = "copied" | "linked";
 /** A file's pipeline state, shown as a badge.
  *  - pending: waiting for its turn (or a space-info file: nothing to do)
  *  - extracting: being turned into facts
- *  - ready: facts are in the space graph (or, for info files, readable)
+ *  - waiting-approval: indexed locally for search (0 tokens), waiting for learner approval to build facts
+ *  - ready: facts are in the space graph (or searchable only when factsSkipped is true, or info files)
  *  - failed: the last attempt failed (see `error`)
  *  - needs-whisper: a recording, but whisper.cpp/ffmpeg are not installed */
-type SpaceFileStatus = "pending" | "extracting" | "ready" | "failed" | "needs-whisper";
+type SpaceFileStatus = "pending" | "extracting" | "waiting-approval" | "ready" | "failed" | "needs-whisper";
 
 /** Installs the speech tool recordings need (whisper.cpp and ffmpeg). */
 export const SPEECH_TOOL_INSTALL = "brew install whisper-cpp ffmpeg";
@@ -109,6 +111,8 @@ export interface SpaceFile {
 	 *  file's id. The PDF is read into facts and shown; the .tex is its
 	 *  source. Set by the server whenever the file list changes. */
 	pdfId?: string;
+	/** Learner chose "Keep searchable only" (0 tokens); file stays study material without graph facts. */
+	factsSkipped?: true;
 }
 
 /** A file that left the space (gone from its linked folder, or removed by
@@ -121,10 +125,13 @@ export interface RemovedFile {
 	at: string;
 }
 
-export type DeadlineKind = "exam" | "homework" | "quiz" | "project" | "interview";
+const DEADLINE_KINDS = ["exam", "homework", "quiz", "project", "interview"] as const;
+export type DeadlineKind = (typeof DEADLINE_KINDS)[number];
+
+export const isDeadlineKind = (v: unknown): v is DeadlineKind => oneOf(DEADLINE_KINDS, v) !== null;
 
 /** One deadline of a space: added by the learner (Edit space) or by an
- *  outside agent from the syllabus (MCP add_space_deadline). Its topics are
+ *  teacher from the syllabus (add_space_deadline). Its topics are
  *  the topics with facts born in its files. */
 export interface SpaceDeadline {
 	/** "ddl_" + 12 hex. Deadlines upgraded from v2 exams keep their "exm_" id. */
@@ -291,6 +298,49 @@ export function deadlineDueAt(d: { date: string; time?: string }): { date: strin
 	return { date: d.date, time: d.time ?? "23:59" };
 }
 
+/** A space that looks to be missing a deadline (GET /api/deadlines `gaps`). The server made every
+ *  word; the teacher's own line about it never comes here. */
+export interface SpaceGap {
+	spaceId: string;
+	/** Answering (the quiet key) sends it back, so one gap is asked once. */
+	key: string;
+	title: string;
+	line: string;
+	/** The words of the key that waves it off. */
+	answer: string;
+	/** "Is it over?": the learner may close the space. */
+	close: boolean;
+	/** A rhythm gap only: the kind that came on a rhythm, the day the next one was expected, the
+	 *  name it would have ("HW7") and the outline's name ("HW7?"). */
+	kind?: DeadlineKind;
+	day?: string;
+	name?: string;
+	label?: string;
+}
+
+/** A gap that came on a rhythm: drawn as an outline on its expected day, with its name. */
+export type RhythmGap = SpaceGap & Required<Pick<SpaceGap, "kind" | "day" | "name" | "label">>;
+
+export function isRhythmGap(gap: SpaceGap): gap is RhythmGap {
+	return gap.kind !== undefined && gap.day !== undefined && gap.name !== undefined && gap.label !== undefined;
+}
+
+/** The gaps in a read of GET /api/deadlines; what is not a gap is left out. */
+export function readGaps(value: unknown): SpaceGap[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter((gap): gap is SpaceGap => {
+		if (!isRecord(gap)) return false;
+		return (
+			isSpaceId(gap.spaceId) &&
+			[gap.key, gap.title, gap.line, gap.answer].every((word) => typeof word === "string") &&
+			typeof gap.close === "boolean" &&
+			(gap.kind === undefined || isDeadlineKind(gap.kind)) &&
+			(gap.day === undefined || isCalendarDate(gap.day)) &&
+			[gap.name, gap.label].every((word) => word === undefined || typeof word === "string")
+		);
+	});
+}
+
 /** The list view: the record minus its file list, plus counts. */
 export interface SpaceSummary {
 	id: string;
@@ -303,8 +353,6 @@ export interface SpaceSummary {
 	fileCount: number;
 	/** When the newest file a folder scan found arrived. */
 	lastFoundAt?: string;
-	/** When the newest file from the linked folder arrived (or was linked). */
-	lastFolderFileAt?: string;
 	signature?: SpaceSignature;
 	icon?: SpaceIcon;
 	color: SpaceColor;
@@ -371,4 +419,49 @@ function isTranscriptFile(name: string): boolean {
 export function isRecordingOrCaptions(name: string): boolean {
 	return isRecordingFile(name) || isTranscriptFile(name);
 }
+
+/** One directory in a space's live folder tree (GET /api/spaces/:id/tree). */
+export interface TreeDirNode {
+	kind: "dir";
+	name: string;
+	relPath: string;
+	children: TreeNode[];
+}
+
+/** One file in a space's live folder tree (linked folder file or copied space file). */
+export interface TreeFileNode {
+	kind: "file";
+	name: string;
+	relPath: string;
+	/** Set for copied files; linked files join `linkedRoot` + `relPath`. */
+	fullPath?: string | null;
+	size: number;
+	/** True when tracked by Godspeed as a study or info file. */
+	supported: boolean;
+	copied?: true;
+	fileId?: string;
+	spaceKind?: SpaceFileKind;
+	status?: SpaceFileStatus;
+	addedAt?: string;
+	foundByScan?: true;
+}
+
+export type TreeNode = TreeDirNode | TreeFileNode;
+
+/** GET /api/spaces/:id/tree. */
+export interface SpaceTreeResponse {
+	linkedRoot: string | null;
+	tree: TreeNode[];
+	copiedFiles: TreeFileNode[];
+	truncated: boolean;
+	maxEntries: number;
+	readError?: string;
+}
+
+/** GET /api/spaces/:id/tree/preview. */
+export type TreePreviewResponse =
+	| { kind: "markdown" | "text"; name: string; modifiedAt: string; text: string }
+	| { kind: "pdf"; name: string; modifiedAt: string; pageCount: number; aspect: number }
+	| { kind: "binary"; name: string; modifiedAt: string; reason: string };
+
 

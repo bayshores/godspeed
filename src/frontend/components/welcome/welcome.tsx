@@ -2,7 +2,7 @@
  * THE WELCOME SCREEN: covers the app on the first page load of each
  * launch and plays the startup sound. Over the
  * onboarding sky, the logo flashes in. Under it,
- * start lines type out (the version, whether the teacher is on, the next deadline; after
+ * start lines type out (the version and the next deadline; after
  * updating from the old look, "New look"), then "Let's go", which closes
  * it; after an update the release notes open next. A click during the
  * animation skips to the end. The first paint waits for /api/boot
@@ -10,15 +10,12 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { prefersReducedMotion } from "@/frontend/components/presence";
-import { DEFAULT_TEACHER_NAME } from "@/shared/core";
-import { useAgentStatus } from "@/frontend/components/agent-status";
-import { useTeacher } from "@/frontend/components/teacher/teacher-context";
+import { PAGE_MS as LEAVE_MS, prefersReducedMotion } from "@/frontend/components/presence";
 import { useMinute } from "@/frontend/components/countdown";
 import { byDue } from "@/frontend/components/deadlines-model";
 import { Constellation } from "@/frontend/components/onboarding/constellation";
 import { Wordmark } from "@/frontend/components/onboarding/wordmark";
-import { BIG_BUTTON } from "@/frontend/components/ui/big-button";
+import { MAIN_KEY } from "@/frontend/components/ui/big-key";
 import { usePresence } from "@/frontend/components/presence";
 import { useOpenDeadlines } from "@/frontend/components/use-open-deadlines";
 import { useSound } from "@/frontend/components/sounds";
@@ -29,7 +26,6 @@ import { bootLines, lookUpgraded } from "./welcome-model";
 
 /** When the button has risen (.wl-rise in globals.css). */
 const ANIMATION_MS = 2800;
-const LEAVE_MS = 400;
 /** When the boot log starts, and how fast it types. */
 const BOOT_START_MS = 2200;
 const LETTER_MS = 12;
@@ -42,20 +38,19 @@ export function Welcome({ initialOpen, whatsNewSince }: { initialOpen: boolean; 
 	const close = useCallback(() => {
 		setOpen(false);
 		// "What's new" and the godspeed folder notice never come on the same launch.
-		setTimeout(() => (whatsNewSince ? openWhatsNew(whatsNewSince) : openFolderNotice()), LEAVE_MS);
+		setTimeout(() => (whatsNewSince ? openWhatsNew(whatsNewSince) : openFolderNotice()), prefersReducedMotion() ? 0 : LEAVE_MS);
 	}, [whatsNewSince]);
 	if (!presence.mounted) return null;
 	return <WelcomeScreen leaving={!open} onClose={close} upgraded={lookUpgraded(whatsNewSince)} />;
 }
 
 function WelcomeScreen({ leaving, onClose, upgraded }: { leaving: boolean; onClose: () => void; upgraded: boolean }) {
-	const agent = useAgentStatus();
-	const teacher = useTeacher()?.name ?? DEFAULT_TEACHER_NAME;
 	const nowMs = useMinute();
 	const { deadlines } = useOpenDeadlines();
 	const [played, setPlayed] = useState(false);
 	const [skipped, setSkipped] = useState(false);
-	const ready = played || skipped;
+	// With reduced motion nothing plays, so "Let's go" takes the first press.
+	const ready = played || skipped || prefersReducedMotion();
 	const play = useSound();
 
 	useEffect(() => {
@@ -88,7 +83,7 @@ function WelcomeScreen({ leaving, onClose, upgraded }: { leaving: boolean; onClo
 			data-testid="welcome"
 			onClick={() => !ready && setSkipped(true)}
 			className={cn(
-				"ob-root fixed inset-0 z-[60] flex flex-col items-center justify-center gap-[30px] overflow-y-auto bg-background px-4 transition-opacity duration-[400ms]",
+				"ob-root fixed inset-0 z-(--lh-z-welcome) flex flex-col items-center justify-center gap-[30px] overflow-y-auto bg-background px-4 transition-opacity duration-(--lh-dur-page)",
 				skipped && "ob-skip",
 				leaving && "pointer-events-none opacity-0",
 			)}
@@ -97,7 +92,7 @@ function WelcomeScreen({ leaving, onClose, upgraded }: { leaving: boolean; onClo
 			<Constellation mode="welcome" />
 			<Wordmark className="wl-word" />
 			<div className={cn("wl-rise relative flex flex-col items-center gap-[30px]", !ready && "pointer-events-none")}>
-				<BootLog lines={agent && nowMs !== null ? bootLines(VERSION, agent, teacher, next, nowMs, upgraded) : []} skipped={skipped} />
+				<BootLog lines={nowMs !== null ? bootLines(VERSION, next, nowMs, upgraded) : []} skipped={skipped} />
 				<button
 					type="button"
 					data-testid="welcome-go"
@@ -106,7 +101,7 @@ function WelcomeScreen({ leaving, onClose, upgraded }: { leaving: boolean; onClo
 						e.stopPropagation();
 						onClose();
 					}}
-					className={cn("lh-btn lh-btn-main", BIG_BUTTON)}
+					className={`lh-btn ${MAIN_KEY}`}
 				>
 					Let&apos;s go
 				</button>
@@ -137,7 +132,7 @@ function BootLog({ lines, skipped }: { lines: readonly string[]; skipped: boolea
 	const shown = instant ? total : Math.min(typed, total);
 	let left = shown;
 	return (
-		<div data-testid="welcome-status" className="flex min-h-[78px] flex-col items-center gap-1.5 font-count text-base leading-[22px] text-ink-2">
+		<div data-testid="welcome-status" className="flex min-h-[78px] flex-col items-center gap-1.5 font-count leading-5.5 text-ink-2">
 			<span className="sr-only">{lines.join(", ")}</span>
 			{lines.map((line, i) => {
 				const part = line.slice(0, Math.max(0, left));

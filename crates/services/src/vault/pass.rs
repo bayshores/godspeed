@@ -1,8 +1,7 @@
 //! The pass that turns a lesson's answers into notes. A lesson end, leaving a lesson that has new
 //! answers, and the start of the app (for a lesson left when it quit) each queue the lesson here.
 //! The queued answers go to the teacher once, as a notes block: on the space's next topic
-//! grouping when a helper is here, else as an item of their own once no lesson turn waits.
-//! A helper is never started for notes.
+//! grouping while one is on its way, else as a job of its own once no lesson turn runs.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -10,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gs_agent::extraction::topic_grouper::RidingNotes;
+use gs_agent::subagents::job_agent::Priority;
 use gs_agent::subagents::pi_run::{SubagentRunOptions, run_subagent};
 use gs_agent::tools::vault_note::{WriteVaultNote, write_vault_note_tool};
 use gs_agent::vault::notes_block::{Block, Entry, Mistake, Section, Topic, Words, notes_block};
@@ -31,10 +31,12 @@ use super::topic_data::{TopicFacts, space_topics};
 use super::write::{picked_vault, write_vault_note, write_vault_words};
 use super::{notes_changed, setup, with_reader};
 use crate::App;
+use crate::graph::extraction_runs::runs;
 use crate::graph::progress::{lesson_answered_topics, progress_for, space_mistakes};
+use crate::graph::topics::topic_grouping_pending;
+use crate::jobs::job_agent::job_agent;
+use crate::turns::turn_liveness::turns_running;
 
-/// A queued pass waits this long for a space's topic grouping before it is sent on its own.
-const GROUPING_WAIT_MS: i64 = 3 * 60_000;
 /// After a failed run, the same pass is not sent again for this long.
 const RETRY_AFTER_MS: i64 = 10 * 60_000;
 /// Mistakes sent for one topic in one pass.
@@ -50,14 +52,13 @@ const INSTRUCTIONS: &str = "You write notes for a learner in godspeed, a learnin
 #[derive(Default)]
 struct Waiting {
 	lessons: BTreeSet<String>,
-	since: i64,
 	not_before: i64,
 }
 
 /// What the pass knows in memory only: a restart finds the same lessons again from their
 /// markers.
 #[derive(Default)]
-pub struct PassState {
+pub(crate) struct PassState {
 	waiting: Mutex<HashMap<String, Waiting>>,
 	/// A space's topics whose block was sent and whose run has not ended.
 	sending: Mutex<HashMap<String, HashSet<String>>>,
@@ -113,7 +114,6 @@ fn requeue(app: &App, space_id: &str, lessons: Vec<String>, not_before: i64) {
 	let mut waiting = app.vault.pass.waiting.lock();
 	let entry = waiting.entry(space_id.to_owned()).or_default();
 	entry.lessons.extend(lessons);
-	entry.since = entry.since.max(clock::now_ms());
 	entry.not_before = not_before;
 }
 
@@ -133,17 +133,13 @@ fn earning_space(app: &App, chat_id: &str) -> Result<Option<String>, String> {
 	Ok((!topics.is_empty()).then(|| space_id.to_owned()))
 }
 
-/// Queues the lesson's new answers for a pass, and sends them now when no helper is here.
+/// Queues the lesson's new answers for a pass, and sends them now when no grouping is on its way.
 pub fn queue_lesson(app: &Arc<App>, chat_id: &str) {
 	match earning_space(app, chat_id) {
 		Ok(Some(space_id)) => {
 			{
 				let mut waiting = app.vault.pass.waiting.lock();
-				let entry = waiting.entry(space_id).or_default();
-				if entry.lessons.is_empty() {
-					entry.since = clock::now_ms();
-				}
-				entry.lessons.insert(chat_id.to_owned());
+				waiting.entry(space_id).or_default().lessons.insert(chat_id.to_owned());
 			}
 			notes_changed(app);
 			send_waiting(app);
@@ -163,48 +159,48 @@ pub fn lesson_left(app: &Arc<App>, was: Option<&str>, now: Option<&str>) {
 
 /// Once per run of the app: every lesson that has new answers and is not open now, since the
 /// app may have quit before its pass.
-pub fn catch_up(app: &Arc<App>) {
+pub(crate) fn catch_up(app: &Arc<App>) {
 	if app.vault.pass.caught_up.swap(true, Ordering::SeqCst) || !picked_vault(app) {
 		return;
 	}
-	let open = app.bridge.window_page().and_then(|w| w.path.strip_prefix("/chat/").map(str::to_owned));
+	let open = crate::app::window_page::window_page(app).and_then(|w| w.path.strip_prefix("/chat/").map(str::to_owned));
 	for summary in app.stores.chats.list_chats() {
 		let Some(id) = summary["id"].as_str().filter(|id| Some(*id) != open.as_deref()) else { continue };
 		queue_lesson(app, id);
 	}
 }
 
-/// Sends each waiting space's pass on its own when it may: no lesson turn waits, and either no
-/// helper is here or the grouping that would have carried it never came.
+/// Sends each waiting space's pass on its own when it may: no lesson turn runs, and no grouping
+/// that could carry it is on its way.
 pub fn send_waiting(app: &Arc<App>) {
 	let now = clock::now_ms();
-	let ready: Vec<String> = {
+	let candidates: Vec<(String, Vec<String>)> = {
 		let waiting = app.vault.pass.waiting.lock();
 		let busy = app.vault.pass.sending.lock();
-		waiting.iter().filter(|(space, w)| !busy.contains_key(*space) && now >= w.not_before && (!app.bridge.helper_here(now) || now - w.since >= GROUPING_WAIT_MS)).map(|(space, _)| space.clone()).collect()
+		waiting.iter().filter(|(space, w)| !busy.contains_key(*space) && now >= w.not_before).map(|(space, w)| (space.clone(), w.lessons.iter().cloned().collect())).collect()
 	};
-	if ready.is_empty() || app.bridge.pending_turn_count() > 0 {
+	let ready: Vec<String> = candidates.into_iter().filter(|(space, lessons)| !grouping_on_its_way(app, space, lessons)).map(|(space, _)| space).collect();
+	if ready.is_empty() || turns_running(app) > 0 {
 		return;
 	}
 	for space_id in ready {
 		let app = app.clone();
 		detach("vault", async move {
-			let Some(taken) = take(&app, &space_id).await else { return };
+			let Some(taken) = take_block(&app, &space_id).await else { return };
 			let ok = run_own_item(&app, &space_id, &taken.text).await;
 			taken.done(&app, ok);
 		});
 	}
 }
 
-/// The block for the space's next topic grouping, when a helper is here and a pass waits.
-pub async fn take_for_grouping(app: &Arc<App>, space_id: &str) -> Option<Taken> {
-	if !app.bridge.helper_here(clock::now_ms()) {
-		return None;
-	}
-	take(app, space_id).await
+/// Whether a topic grouping that would carry the space's block is on its way: one waits or runs
+/// for the space, or one of the block's lessons is being read into the graph, which asks for one.
+fn grouping_on_its_way(app: &App, space_id: &str, lessons: &[String]) -> bool {
+	topic_grouping_pending(app, space_id) || lessons.iter().any(|id| runs(app).in_flight(id))
 }
 
-async fn take(app: &Arc<App>, space_id: &str) -> Option<Taken> {
+/// The space's waiting block, taken once: by its next topic grouping, or to send on its own.
+pub async fn take_block(app: &Arc<App>, space_id: &str) -> Option<Taken> {
 	let lessons: Vec<String> = {
 		let mut waiting = app.vault.pass.waiting.lock();
 		if app.vault.pass.sending.lock().contains_key(space_id) || waiting.get(space_id)?.not_before > clock::now_ms() {
@@ -256,10 +252,9 @@ fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
 
 async fn run_own_item(app: &Arc<App>, space_id: &str, text: &str) -> bool {
 	let label = format!("Notes: {}", app.stores.spaces.get_space(space_id).map_or_else(String::new, |s| s["name"].str_or_empty().to_owned()));
-	let mut run = SubagentRunOptions::new(INSTRUCTIONS, Json::from(text), 24);
-	run.task_label = Some(label);
-	run.asked = true;
-	match run_subagent(&app.bridge, vec![notes_tool(app, space_id)], run).await {
+	let mut run = SubagentRunOptions::new(label, INSTRUCTIONS, Json::from(text), 24);
+	run.priority = Priority::Waited;
+	match run_subagent(job_agent(app).as_ref(), vec![notes_tool(app, space_id)], run).await {
 		Ok(_) => true,
 		Err(why) => {
 			eprintln!("[vault] the notes item for {space_id} failed: {why}");

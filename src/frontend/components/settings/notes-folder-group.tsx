@@ -14,6 +14,7 @@ import { useVault } from "@/frontend/components/vault/vault-context";
 import { folderLine, folderTitle, openLabel, pickLine, vaultHead, VAULT_WORDS, type VaultFolder, type VaultStatus, type VaultWords } from "@/frontend/components/vault/vault-model";
 import { cn } from "@/frontend/lib/utils";
 import { QUIET_KEY, SettingsGroup, SMALL_KEY } from "./controls.tsx";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 export function NotesFolderGroup() {
 	const { status, error: readError } = useVault();
@@ -64,10 +65,10 @@ function FolderBlock({ status }: { status: VaultStatus }) {
 			{folder ? (
 				<>
 					<div className="flex flex-col gap-1">
-						<span data-testid="vault-title" className="text-[17px] leading-snug break-words text-ink">
+						<span data-testid="vault-title" className="text-item leading-snug break-words text-ink">
 							{folderTitle(folder, status.obsidian)}
 						</span>
-						<p data-testid="vault-line" className={cn("text-[15px]", problem ? "text-ans-wrong" : "text-ink-2")}>
+						<p data-testid="vault-line" className={cn("text-ui", problem ? "text-ans-wrong" : "text-ink-2")}>
 							{folderLine(status, browserName())}
 						</p>
 					</div>
@@ -84,7 +85,7 @@ function FolderBlock({ status }: { status: VaultStatus }) {
 						) : (
 							canOpenNote(status.obsidian) && (
 								<button type="button" data-testid="vault-open" onClick={() => openNote(folder.path, status.obsidian)} className={QUIET_KEY}>
-									{status.obsidian && <PixelIcon name="crystal" className="h-[18px]" />}
+									{status.obsidian && <PixelIcon name="crystal" size={12} />}
 									{openLabel(status.obsidian, browserName())}
 								</button>
 							)
@@ -97,7 +98,7 @@ function FolderBlock({ status }: { status: VaultStatus }) {
 				</>
 			) : (
 				<>
-					<p className="text-[15px] text-ink-2">{pickLine(status)}</p>
+					<p className="text-ui text-ink-2">{pickLine(status)}</p>
 					<div className="flex flex-wrap items-center gap-2">
 						{status.vaults.map((vault) => (
 							<VaultKey key={vault.path} vault={vault} disabled={busy} onPick={link} />
@@ -109,11 +110,7 @@ function FolderBlock({ status }: { status: VaultStatus }) {
 				</>
 			)}
 			{typing && <LinkFolderField initial={folder?.path ?? ""} disabled={busy} onLink={link} onCancel={() => setTyping(false)} />}
-			{error && (
-				<p role="alert" data-testid="vault-error" className="text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} data-testid="vault-error" className="text-ui text-ans-wrong" />
 		</div>
 	);
 }
@@ -133,7 +130,7 @@ function WhoWrites({ words }: { words: VaultWords }) {
 	const label: Record<VaultWords, string> = { teacher: `${teacherName} writes it`, mine: "I add my own words" };
 	return (
 		<div data-testid="vault-who" className="flex flex-col gap-3 pt-2.5 pb-3.5">
-			<span className="text-[17px] leading-snug text-ink">Who writes the note</span>
+			<span className="text-item leading-snug text-ink">Who writes the note</span>
 			<Segmented
 				label="Who writes the note"
 				testid="vault-words"
@@ -142,11 +139,7 @@ function WhoWrites({ words }: { words: VaultWords }) {
 				disabled={busy}
 				onChange={(next) => void run(() => change({ words: next }))}
 			/>
-			{error && (
-				<p role="alert" className="text-[15px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			<ErrorLine error={error} className="text-ui text-ans-wrong" />
 		</div>
 	);
 }

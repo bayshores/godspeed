@@ -1,24 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toggleOption, type DockSelection, type ProblemChoices, type ProblemPieceText } from "@/shared/core";
 import { ToolContentResponse } from "@/frontend/components/ai-elements/message";
 import { PagePiece } from "@/frontend/components/citations/page-piece";
-import { prefersReducedMotion } from "@/frontend/components/presence";
 import { ChoiceRows, SelectAllHint } from "./choice-rows";
 import { useChoiceKeys } from "./use-choice-keys";
 import { partMarks, toggled, type PartMarks } from "./problem-parts";
 import { proseVars } from "./question-parts";
-
-/** Room kept above the part, so the fade at the top of the box does not cover its first line. */
-const LEAD = 32;
-
-/** Brings the start of the part the learner is on to the top of the box "Your turn" scrolls in:
- *  glided to when he moves on to it (`moved`), there at once when the problem is first drawn on it.
- *  Under the lesson text there is no such box, and the page itself rests on the part. */
-function restAt(start: HTMLElement, moved: boolean) {
-	const box = start.closest<HTMLElement>(".lh-turn-scroll");
-	if (!box || box.scrollHeight <= box.clientHeight) return;
-	box.scrollTo({ top: box.scrollTop + start.getBoundingClientRect().top - box.getBoundingClientRect().top - LEAD, behavior: moved && !prefersReducedMotion() ? "smooth" : "auto" });
-}
+import { TurnPlaceContext } from "./turn-place";
+import { restOnPart } from "./turn-scroll";
 
 const MARKED = "[data-part-current], [data-part-head], [data-part-fold]";
 const NAMES = ["data-part-current", "data-part-head", "data-part-fold", "role", "tabindex", "aria-expanded"];
@@ -128,13 +117,23 @@ export function OpenProblemPane({
 		ro.observe(root);
 		return () => ro.disconnect();
 	}, [part, opened]);
+	// Beside the text, moving on to another part glides the problem's sheet to it, as a printed problem's does (PagePiece).
+	const place = useContext(TurnPlaceContext);
+	const markedPart = useRef(part);
+	useLayoutEffect(() => {
+		if (markedPart.current === part) return;
+		markedPart.current = part;
+		const start = statementRef.current?.querySelector<HTMLElement>("[data-part-current]");
+		if (start && place === "left") restOnPart(start, true);
+	}, [part, place]);
 
 	return (
 		<div data-testid="open-problem" className="flex flex-col gap-7">
 			{/* Holds a last-line fraction's denominator, which hangs 6px below its line box. */}
 			{piece ? (
 				<div data-testid="problem-piece" style={proseVars(18, 28)}>
-					<PagePiece piece={piece.piece} text={piece.text} part={part} printed={printed} onPlace={restAt} onFail={onPieceFail} />
+					{/* Beside the text the sheet is the page itself, top to foot; choices must follow the problem, so with them it ends there. */}
+					<PagePiece piece={piece.piece} text={piece.text} part={part} whole={place === "left" && !picks} printed={printed} onPlace={restOnPart} onFail={onPieceFail} />
 				</div>
 			) : (
 				<div ref={statementRef} data-testid="problem-statement" className="pb-1.5" style={proseVars(18, 28)}>

@@ -1,4 +1,4 @@
-//! The server's services: what the routes and the MCP endpoint call.
+//! The server's services: what the routes call.
 
 pub mod turns;
 pub mod jobs;
@@ -10,6 +10,7 @@ pub mod app;
 pub mod mocks;
 pub mod plugins;
 pub mod outcome;
+pub mod talk;
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use gs_base::events::Events;
 use gs_base::locks::Locks;
 use gs_store::Stores;
 
-/// The whole server's state: every route and the MCP endpoint get an `Arc<App>`. Each service
+/// The whole server's state: every route gets an `Arc<App>`. Each service
 /// area owns its own field's type.
 pub struct App {
 	pub paths: Paths,
@@ -27,7 +28,9 @@ pub struct App {
 	pub stores: Stores,
 	pub pdf: gs_pdf::worker::Pdf,
 	pub search: gs_search::index::Search,
-	pub bridge: gs_engine::bridge::Bridge,
+	/// The teacher's round of work, for Follow's slip.
+	/// The learner's agent program, which runs the lessons.
+	pub agents: app::agents::AgentsState,
 	pub turns: turns::TurnsState,
 	pub jobs: jobs::JobsState,
 	pub spaces: spaces::SpacesState,
@@ -47,10 +50,10 @@ impl App {
 		let locks = Locks::new();
 		let stores = Stores::new(&paths, &events, &locks);
 		let app = Arc::new(App {
-			bridge: gs_engine::bridge::Bridge::new(&events, stores.agent_seen.clone()),
 			stores,
 			pdf: gs_pdf::worker::Pdf::from_env(&paths.resources),
 			search: gs_search::index::Search::new(&paths),
+			agents: Default::default(),
 			turns: Default::default(),
 			jobs: Default::default(),
 			spaces: Default::default(),

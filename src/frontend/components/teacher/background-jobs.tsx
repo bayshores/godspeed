@@ -27,7 +27,7 @@ type AbortState = "pending" | "failed";
  *  the state keys on its start too and never carries over. */
 const runKey = (blob: ActivityBlob) => `${blob.id}@${blob.startedAt}`;
 
-export function BackgroundJobs({ feed, waiting }: { feed: ActivityFeed; waiting: string | null }) {
+export function BackgroundJobs({ feed }: { feed: ActivityFeed }) {
 	const { refresh } = useActivity();
 	const blobs = useMemo(() => toBlobs(feed), [feed]);
 	const [openBlob, setOpenBlob] = useState<string | null>(null);
@@ -62,45 +62,38 @@ export function BackgroundJobs({ feed, waiting }: { feed: ActivityFeed; waiting:
 	}, []);
 
 	const failed = feed.failed ?? [];
-	if (!waiting && failed.length === 0 && blobs.length === 0) return null;
+	if (failed.length === 0 && blobs.length === 0) return null;
 	return (
 		<section data-testid="activity-section" className="flex flex-col gap-3">
 			<div className="flex items-baseline gap-2">
-				<h3 className="min-w-0 flex-1 text-[17px] font-normal text-ink">Running in the background</h3>
+				<h3 className="lh-inner-title flex-1">Running in the background</h3>
 				{blobs.length > 0 && (
-					<span data-testid="activity-total-cost" title="Total running cost" className="shrink-0 font-count text-[15px] text-ink-2">
+					<span data-testid="activity-total-cost" title="Total running cost" className="shrink-0 font-count text-ink-2">
 						{planCostLabel(subscriptionLabels(blobs.map((blob) => blob.model)))}
 					</span>
 				)}
 			</div>
-			{waiting && (
-				<p data-testid="activity-waiting" className="text-[15px] text-ink-2">
-					{waiting}
-				</p>
-			)}
-			{(failed.length > 0 || blobs.length > 0) && (
-				<div className={ACTIVITY_ROWS}>
-					{failed.map((f) => (
-						<div key={f.id} data-testid="activity-failed" className={`flex flex-col gap-0.5 py-2.5 ${ACTIVITY_ROW}`}>
-							<span className="truncate text-lg text-ink" title={f.title}>
-								{f.title}
-							</span>
-							<span className="break-words text-base text-ans-wrong">Failed: {f.error}</span>
-						</div>
-					))}
-					{blobs.map((blob) => (
-						<JobRow
-							key={blob.id}
-							blob={blob}
-							now={now}
-							detailOpen={openBlob === blob.id}
-							onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
-							abortState={abortStates[runKey(blob)]}
-							onAbort={() => void abort(blob)}
-						/>
-					))}
-				</div>
-			)}
+			<div className={ACTIVITY_ROWS}>
+				{failed.map((f) => (
+					<div key={f.id} data-testid="activity-failed" className={`flex flex-col gap-0.5 py-2.5 ${ACTIVITY_ROW}`}>
+						<span className="truncate text-item text-ink" title={f.title}>
+							{f.title}
+						</span>
+						<span className="break-words text-ui text-ans-wrong">Failed: {f.error}</span>
+					</div>
+				))}
+				{blobs.map((blob) => (
+					<JobRow
+						key={blob.id}
+						blob={blob}
+						now={now}
+						detailOpen={openBlob === blob.id}
+						onToggleDetail={() => setOpenBlob((id) => (id === blob.id ? null : blob.id))}
+						abortState={abortStates[runKey(blob)]}
+						onAbort={() => void abort(blob)}
+					/>
+				))}
+			</div>
 		</section>
 	);
 }
@@ -131,31 +124,29 @@ function JobRow({
 		<div data-testid={`activity-blob-${blob.process}`} className={`lh-rise flex flex-col ${ACTIVITY_ROW}`}>
 			<div className="flex items-center gap-3 py-2.5">
 				<button type="button" onClick={onToggleDetail} aria-expanded={detailOpen} className="lh-press flex min-w-0 flex-1 flex-col gap-0.5 text-left">
-					<span className="w-full truncate text-lg text-ink" title={blob.title}>
+					<span className="w-full truncate text-item text-ink" title={blob.title}>
 						{blob.title}
 					</span>
-					<span className="w-full truncate text-base text-ink-2">
+					<span className="w-full truncate text-ui text-ink-2">
 						{label}, <span data-testid="activity-blob-elapsed">{elapsed}</span>
 					</span>
 				</button>
-				{blob.process !== "request" && (
-					<button
-						type="button"
-						data-testid="activity-abort"
-						onClick={onAbort}
-						disabled={abortState === "pending"}
-						title={abortState === "failed" ? "Abort failed. Try again." : undefined}
-						aria-label={`Stop ${label} in ${blob.title}`}
-						className="lh-btn lh-btn-small shrink-0"
-					>
-						Stop
-					</button>
-				)}
+				<button
+					type="button"
+					data-testid="activity-abort"
+					onClick={onAbort}
+					disabled={abortState === "pending"}
+					title={abortState === "failed" ? "Abort failed. Try again." : undefined}
+					aria-label={`Stop ${label} in ${blob.title}`}
+					className="lh-btn lh-btn-small shrink-0"
+				>
+					Stop
+				</button>
 			</div>
 			{detail.mounted && (
 				<div className="lh-collapse" data-state={detail.state}>
 					<div>
-						<div data-testid="activity-blob-detail" className="flex flex-col gap-1 pb-3 text-base text-ink-2">
+						<div data-testid="activity-blob-detail" className="flex flex-col gap-1 pb-3 text-ui text-ink-2">
 							{doing && (
 								<p className="break-words text-ink" title={doing}>
 									{doing}

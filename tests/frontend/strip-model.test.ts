@@ -7,57 +7,52 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { dueSoon, keepReady, noticeCount, stripClick, stripView } from "../../src/frontend/components/strip/strip-model.ts";
 
-const off = { connected: false, teaching: false, helperHere: false, helperCovering: false, pendingWork: 0, pendingTurns: 0, helperWork: 0, claimedLessons: [] };
-const teaching = { ...off, connected: true, teaching: true, name: "Claude Code" };
-const nothing = { agent: teaching, terminal: null, working: false, background: false, work: null, ready: [], panelOpen: false };
-const helper = { doing: "Reading files", count: "6 of 17" };
+const nothing = { talkWaits: null, working: false, work: null, ready: [], asking: [] };
+const reading = { doing: "Reading files", count: "6 of 17" };
 const counting = { id: "l1", title: "Counting" };
 
 describe("the strip at rest", () => {
 	it("marks nothing while nothing is live: a still square", () => {
-		assert.deepEqual(stripView(nothing), { square: "still", need: null, flag: null, rows: [] });
+		assert.deepEqual(stripView(nothing), { square: "still", waitsAt: null, flag: null, rows: [] });
 	});
 
-	it("its square breathes while the teacher works, and is hollow while the teacher is off", () => {
+	it("its square breathes while the teacher works", () => {
 		assert.equal(stripView({ ...nothing, working: true }).square, "working");
-		assert.equal(stripView({ ...nothing, working: true, agent: null }).square, "off", "before the agent's state is read");
-		assert.equal(stripView({ ...nothing, agent: off }).square, "off");
-		assert.equal(stripView({ ...nothing, agent: { ...off, pendingWork: 1 } }).square, "off", "work waits and no teacher is here");
-		assert.equal(stripView({ ...nothing, agent: { ...off, connected: true } }).square, "still", "on, not teaching");
-		assert.equal(stripView({ ...nothing, agent: off, terminal: "starting" }).square, "still", "godspeed's own terminal starts it");
-		assert.equal(stripView({ ...nothing, working: true, terminal: "needsYou" }).square, "still", "it waits for the learner");
+		assert.equal(stripView({ ...nothing, working: true, talkWaits: "chat_a" }).square, "still", "it waits for the learner");
 	});
 
-	it("puts what waits for the learner on the highlighter: an agent's screen first, then a reply in another lesson", () => {
-		assert.deepEqual([stripView({ ...nothing, terminal: "needsYou" }).flag, stripView({ ...nothing, terminal: "needsYou" }).need], ["needs you", "teacher"]);
-		assert.deepEqual([stripView({ ...nothing, background: true }).flag, stripView({ ...nothing, background: true }).need], ["needs you", "helper"]);
-		assert.equal(stripView({ ...nothing, terminal: "needsYou", background: true }).need, "teacher", "the teacher's own need first");
-		assert.deepEqual([stripView({ ...nothing, ready: [counting] }).flag, stripView({ ...nothing, ready: [counting] }).need], ["your turn", null]);
-		assert.equal(stripView({ ...nothing, ready: [counting], background: true }).flag, "needs you");
-		assert.equal(stripView({ ...nothing, work: helper, working: true }).flag, null, "work under way waits for nobody");
+	it("puts what waits for the learner on the highlighter: a card in an Ask chat first, then a reply in another lesson", () => {
+		const card = stripView({ ...nothing, talkWaits: "chat_a" });
+		assert.deepEqual([card.flag, card.waitsAt], ["needs you", "/ask/chat_a"], "a card in an Ask chat");
+		assert.deepEqual([stripView({ ...nothing, ready: [counting] }).flag, stripView({ ...nothing, ready: [counting] }).waitsAt], ["your turn", null]);
+		assert.equal(stripView({ ...nothing, ready: [counting], talkWaits: "chat_a" }).flag, "needs you");
+		assert.equal(stripView({ ...nothing, work: reading, working: true }).flag, null, "work under way waits for nobody");
 	});
 
-	it("beside the open panel it leaves out what the panel's head says", () => {
-		const open = stripView({ ...nothing, terminal: "needsYou", background: true, ready: [counting], panelOpen: true });
-		assert.deepEqual([open.need, open.flag], [null, "your turn"]);
-		assert.deepEqual(open.rows, [{ kind: "ready", lesson: counting }]);
-		assert.deepEqual(stripView({ ...nothing, background: true, panelOpen: true }), { square: "still", need: null, flag: null, rows: [] });
+	it("says needs you while a lesson's teacher waits for the learner to allow something", () => {
+		const asks = stripView({ ...nothing, working: true, asking: ["l1", "l2"], ready: [counting] });
+		assert.deepEqual([asks.flag, asks.waitsAt, asks.square], ["needs you", "/chat/l1", "still"], "the oldest, and the teacher waits");
+	});
+
+	it("an Ask chat comes before a lesson, and an id that needs encoding is encoded", () => {
+		assert.equal(stripView({ ...nothing, talkWaits: "chat_a", asking: ["l1"] }).waitsAt, "/ask/chat_a");
+		assert.equal(stripView({ ...nothing, talkWaits: "a b/c" }).waitsAt, "/ask/a%20b%2Fc");
+		assert.equal(stripView({ ...nothing, asking: ["a b"] }).waitsAt, "/chat/a%20b");
 	});
 });
 
 describe("the peek's rows", () => {
 	it("first what waits for the learner, then what works", () => {
 		const second = { id: "l2", title: "Limits" };
-		assert.deepEqual(stripView({ ...nothing, background: true, work: helper, ready: [counting, second] }).rows, [
-			{ kind: "background" },
+		assert.deepEqual(stripView({ ...nothing, work: reading, ready: [counting, second] }).rows, [
 			{ kind: "ready", lesson: counting },
 			{ kind: "ready", lesson: second },
-			{ kind: "work", work: helper },
+			{ kind: "work", work: reading },
 		]);
 	});
 
 	it("the teacher's own need is the status row's, never a row of its own", () => {
-		assert.deepEqual(stripView({ ...nothing, terminal: "needsYou" }).rows, []);
+		assert.deepEqual(stripView({ ...nothing, talkWaits: "chat_a" }).rows, []);
 	});
 
 	it("counts the folded notices in words", () => {
@@ -71,9 +66,9 @@ describe("a click on the strip", () => {
 		assert.equal(stripClick(null, false), "open");
 		assert.equal(stripClick(null, true), "close");
 	});
-	it("shows the agent's screen that needs the learner", () => {
-		assert.deepEqual(stripClick("teacher", false), { show: "teacher" });
-		assert.deepEqual(stripClick("helper", false), { show: "helper" });
+	it("goes to the page of the chat that waits for the learner to allow something, panel open or not", () => {
+		assert.deepEqual(stripClick("/ask/chat_a", false), { go: "/ask/chat_a" });
+		assert.deepEqual(stripClick("/chat/l1", true), { go: "/chat/l1" });
 	});
 });
 

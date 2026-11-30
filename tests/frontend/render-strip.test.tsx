@@ -1,6 +1,6 @@
 /**
  * The strip's peek and its notices: at most 3 notices show, update and
- * restart first, one quiet-space notice at a time; the rest wait, hidden,
+ * restart first, one quiet notice (a gap card) at a time; the rest wait, hidden,
  * until one closes, and a waiting notice's time starts once it shows. A
  * notice keeps its own title and close key, folds into the strip after a
  * while and comes back when the peek's count asks for it. The peek is out
@@ -16,6 +16,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import type { Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import type { TeacherApi } from "../../src/frontend/components/teacher/teacher-context.ts";
+import { teacherApi } from "../teacher-api.ts";
 
 const dom = parseHTML("<!doctype html><html><body></body></html>");
 Object.assign(globalThis, {
@@ -36,15 +37,14 @@ const { createRoot } = await import("react-dom/client");
 const { createPortal } = await import("react-dom");
 const { MemoryRouter, RouterProvider, createMemoryRouter } = await import("react-router");
 const { TeacherContext } = await import("../../src/frontend/components/teacher/teacher-context.ts");
-const { AgentStatusContext } = await import("../../src/frontend/components/agent-status.tsx");
 const { ServerEventsProvider } = await import("../../src/frontend/components/server-events.tsx");
 const { PeekSheet, PEEK_ROWS_ID } = await import("../../src/frontend/components/strip/peek-sheet.tsx");
 const { Strip } = await import("../../src/frontend/components/strip/strip.tsx");
 const { peekKeyboard, stripPointer, tuckPeek } = await import("../../src/frontend/components/strip/peek-store.ts");
 const { NoticeCard } = await import("../../src/frontend/components/notice-card.tsx");
-const { coverNotices, setNoticesOpen, useNotices } = await import("../../src/frontend/components/notice-store.ts");
+const { noticesAlone, setNoticesOpen, useNotices } = await import("../../src/frontend/components/notice-store.ts");
 const { PRESENT_MS } = await import("../../src/frontend/components/notice-stack-model.ts");
-const { QuietNoticeView } = await import("../../src/frontend/components/quiet-notice.tsx");
+const { GapCard } = await import("../../src/frontend/components/gap-card.tsx");
 const { DoneNotice } = await import("../../src/frontend/components/done-notice.tsx");
 
 /** The notice stack's id in the page (peek-sheet.tsx). */
@@ -55,7 +55,7 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	await act(async () => {
 		setNoticesOpen(false);
-		coverNotices(false);
+		noticesAlone("all");
 		peekKeyboard(false);
 		stripPointer(false);
 		tuckPeek();
@@ -83,13 +83,13 @@ function useStack() {
 const shownIds = () => cards("*").filter((c) => !c.hasAttribute("hidden")).map((c) => c.getAttribute("data-testid"));
 
 /** A notice with a button that closes it. */
-function Notices({ ids, timed }: { ids: string[]; timed?: boolean }) {
+function Notices({ ids, timed, kind }: { ids: string[]; timed?: boolean; kind?: "error" }) {
 	const [open, setOpen] = useState(ids);
 	return open.map((id) => (
 		<NoticeCard
 			key={id}
 			data-testid={id}
-			role="status"
+			kind={kind}
 			title={`Notice ${id}`}
 			timed={timed}
 			actions={
@@ -124,20 +124,25 @@ describe("The notices in the peek", () => {
 		assert.deepEqual(shownIds(), ["a", "c", "d"]);
 	});
 
-	it("two quiet spaces: one notice shows, the other waits", async () => {
-		const quiet = (spaceId: string) => ({ spaceId, name: spaceId.toUpperCase(), folder: `/drive/${spaceId}`, lastAt: new Date(2026, 10, 1).toISOString() });
-		const now = new Date(2026, 10, 6).getTime();
-		function TwoQuiet() {
+	it("two gap cards: one notice shows, the other waits", async () => {
+		const gap = (spaceId: string) => ({ spaceId, key: `${spaceId}:ddl_a:recent`, title: `Nothing coming up in ${spaceId}`, line: "Test 2 was the last, 2 days ago.", answer: "Nothing new", close: false });
+		function TwoGaps() {
 			const stack = useStack();
 			return (
 				<>
 					<PeekSheet>{null}</PeekSheet>
-					{stack && createPortal(<QuietNoticeView quiet={[quiet("cse21"), quiet("cse29")]} now={now} onSee={() => {}} onDismiss={() => {}} />, stack)}
+					{stack && createPortal(
+						<>
+							<GapCard gap={gap("spc_cse21")} onUpdate={() => {}} />
+							<GapCard gap={gap("spc_cse29")} onUpdate={() => {}} />
+						</>,
+						stack,
+					)}
 				</>
 			);
 		}
-		await mount(<TwoQuiet />);
-		const notices = cards('[data-testid="quiet-notice"]');
+		await mount(<TwoGaps />);
+		const notices = cards('[data-testid="gap-notice"]');
 		assert.equal(notices.length, 2);
 		assert.deepEqual(notices.map((n) => n.hasAttribute("hidden")), [false, true]);
 	});
@@ -152,7 +157,7 @@ describe("The notices in the peek", () => {
 				return (
 					<>
 						<PeekSheet>
-							<Notices ids={["a", "b", "c"]} />
+							<Notices ids={["a", "b", "c"]} kind="error" />
 						</PeekSheet>
 						{stack && <DoneNotice text="Ticking that deadline done didn't save." onExpire={onExpire} />}
 					</>
@@ -249,10 +254,10 @@ describe("The notices in the peek", () => {
 			</>,
 		);
 		assert.deepEqual(shownIds(), ["a"]);
-		await act(async () => coverNotices(true));
+		await act(async () => noticesAlone("none"));
 		assert.deepEqual(shownIds(), []);
 		assert.equal(waiting, 1);
-		await act(async () => coverNotices(false));
+		await act(async () => noticesAlone("all"));
 		assert.deepEqual(shownIds(), ["a"], "the panel closed: it shows again");
 	});
 
@@ -296,7 +301,7 @@ describe("A notice's own card", () => {
 	it("a notice that is only a title shows that title, and its time still runs", async () => {
 		await mount(
 			<PeekSheet>
-				<NoticeCard data-testid="bare" role="alert" timed title="Couldn't mark it done. Try again." />
+				<NoticeCard data-testid="bare" kind="error" timed title="Couldn't mark it done. Try again." />
 			</PeekSheet>,
 		);
 		assert.equal(card("bare").textContent, "Couldn't mark it done. Try again.");
@@ -426,7 +431,7 @@ describe("A notice's close key", () => {
 		const clicks: string[] = [];
 		await mount(
 			<PeekSheet>
-				<NoticeCard data-testid="a" role="status" title="Notice a" close={{ onClick: () => clicks.push("close"), testId: "a-close" }} onClick={() => clicks.push("card")}>
+				<NoticeCard data-testid="a" title="Notice a" close={{ onClick: () => clicks.push("close"), testId: "a-close" }} onClick={() => clicks.push("card")}>
 					<p>What changed</p>
 				</NoticeCard>
 			</PeekSheet>,
@@ -440,27 +445,7 @@ describe("A notice's close key", () => {
 });
 
 describe("The strip", () => {
-	const TEACHING = { connected: true, teaching: true, helperHere: false, helperCovering: false, pendingWork: 0, pendingTurns: 0, helperWork: 0, claimedLessons: [], name: "Claude Code" };
-	const api = (over: Partial<TeacherApi> = {}): TeacherApi => ({
-		name: "Ada",
-		follow: false,
-		setFollow: () => {},
-		panelOpen: false,
-		panelStarts: false,
-		setPanelOpen: () => {},
-		showTerminal: () => {},
-		canAsk: false,
-		ask: () => {},
-		asking: null,
-		recent: [],
-		doing: null,
-		setLesson: () => {},
-		go: () => {},
-		offer: null,
-		held: false,
-		spaceNameOf: () => null,
-		...over,
-	});
+	const api = (over: Partial<TeacherApi> = {}): TeacherApi => teacherApi(over);
 
 	/** Server events the strip hears, fired by name. */
 	const listeners = new Map<string, (raw: string) => void>();
@@ -477,16 +462,14 @@ describe("The strip", () => {
 		listeners.clear();
 	});
 
-	async function mountStrip(teacher: TeacherApi | null, { agent = true, notices = false }: { agent?: boolean; notices?: boolean } = {}) {
+	async function mountStrip(teacher: TeacherApi | null, { notices = false }: { notices?: boolean } = {}) {
 		globalThis.fetch = (async () => Response.json({ chats: [{ id: "c1", title: "Counting" }] })) as typeof fetch;
 		const page = (
 			<ServerEventsProvider connect={connect as never}>
-				<AgentStatusContext.Provider value={agent ? TEACHING : null}>
-					<TeacherContext.Provider value={teacher}>
-						<Strip />
-						<PeekSheet>{notices && <Notices ids={["a"]} />}</PeekSheet>
-					</TeacherContext.Provider>
-				</AgentStatusContext.Provider>
+				<TeacherContext.Provider value={teacher}>
+					<Strip />
+					<PeekSheet>{notices && <Notices ids={["a"]} />}</PeekSheet>
+				</TeacherContext.Provider>
 			</ServerEventsProvider>
 		);
 		router = createMemoryRouter([{ path: "*", element: page }], { initialEntries: ["/"] });
@@ -508,7 +491,7 @@ describe("The strip", () => {
 		await mountStrip(api());
 		assert.equal(q("strip")!.textContent!.includes("Ada"), true);
 		assert.equal(q("strip")!.getAttribute("aria-expanded"), "false");
-		assert.equal(q("strip")!.getAttribute("aria-label"), "Ada. Ready");
+		assert.equal(q("strip")!.getAttribute("aria-label"), "Ada");
 		await act(async () => root!.unmount());
 		await mountStrip(api({ panelOpen: true }));
 		assert.equal(q("strip")!.getAttribute("aria-expanded"), "true");
@@ -538,7 +521,7 @@ describe("The strip", () => {
 		await fire("turn-settled", { chatId: "c1" });
 		await settle();
 		assert.equal(q("strip-flag")!.textContent, "your turn");
-		assert.equal(q("strip")!.getAttribute("aria-label"), "Ada. Ready. your turn");
+		assert.equal(q("strip")!.getAttribute("aria-label"), "Ada. your turn");
 
 		await act(async () => peekKeyboard(true));
 		const row = q("peek-ready")!;
@@ -550,11 +533,35 @@ describe("The strip", () => {
 		assert.ok(!peekIsOut(), "the peek tucks away");
 	});
 
-	it("the peek's status row is the strip's click", async () => {
+	it("says needs you while an Ask chat's card waits, and a click opens that chat, the panel open or not", async () => {
+		const opened: boolean[] = [];
+		await mountStrip(api({ waiting: { lessons: [], talk: ["chat_a"] }, setPanelOpen: (open) => void opened.push(open) }));
+		assert.equal(q("strip-flag")!.textContent, "needs you");
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
+		assert.deepEqual(opened, [], "the click goes to the chat, the panel stays as it is");
+		await act(async () => root!.unmount());
+		await mountStrip(api({ panelOpen: true, waiting: { lessons: [], talk: ["chat_a"] } }));
+		assert.equal(q("strip-flag")!.textContent, "needs you", "the open panel does not say it");
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
+	});
+
+	it("a card in an Ask chat comes before a lesson that waits", async () => {
+		await mountStrip(api({ waiting: { lessons: ["c1"], talk: ["chat_a"] } }));
+		await act(async () => q("strip")!.click());
+		assert.equal(router.state.location.pathname, "/ask/chat_a");
+	});
+
+	it("the peek's status row says the work the teacher does, else its name, and is the strip's click", async () => {
 		const opened: boolean[] = [];
 		await mountStrip(api({ setPanelOpen: (open) => void opened.push(open) }));
 		await act(async () => peekKeyboard(true));
-		assert.equal(q("peek-status")!.textContent, "Ready");
+		assert.equal(q("peek-status")!.textContent, "Ada", "as the panel's head says it");
+		await act(async () => root!.unmount());
+		await mountStrip(api({ doing: { text: "Reading notes", working: true }, setPanelOpen: (open) => void opened.push(open) }));
+		await act(async () => peekKeyboard(true));
+		assert.equal(q("peek-status")!.textContent, "Reading notes");
 		await act(async () => q("peek-status")!.click());
 		assert.deepEqual(opened, [true]);
 	});
@@ -574,5 +581,14 @@ describe("The strip", () => {
 		} finally {
 			mock.timers.reset();
 		}
+	});
+
+	it("beside the strip a new notice waits in the count until it is asked for", async () => {
+		await mountStrip(api(), { notices: true });
+		assert.deepEqual(shownIds(), [], "it would lie over the page's top right corner");
+		assert.equal(q("strip-waiting")!.textContent, "1");
+		await act(async () => peekKeyboard(true));
+		await act(async () => q("peek-notices")!.click());
+		assert.deepEqual(shownIds(), ["a"]);
 	});
 });

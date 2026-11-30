@@ -5,15 +5,14 @@
 //! the last snapshot. The first grouping and the one after a file import group every fact. Any
 //! other run keeps the topics: each new fact joins its chain neighbors' topic with no model call,
 //! and only facts with no grouped neighbor go to the grouper, alone. A model run shows in the
-//! activity dock (kind "topics") and runs on the outside agent. Every run appends one full
+//! activity dock (kind "topics") and runs on the learner's agent. Every run appends one full
 //! snapshot to the graph's topics.jsonl.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_agent::extraction::topic_grouper::{TopicGrouperInput, group_topics};
-use gs_agent::subagents::bg_llm_semaphore::with_bg_llm_slot;
-use gs_agent::subagents::pi_run::RunError;
+use gs_engine::turn::job_session::RunError;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
@@ -29,6 +28,7 @@ use tokio::task::JoinHandle;
 use super::extraction_runs::runs;
 use super::graph::graph_store_for;
 use crate::App;
+use crate::jobs::job_agent::job_agent;
 
 /// How long the scheduler waits for more graph writes before running.
 const TOPIC_GROUPING_DEBOUNCE_MS: i64 = 20_000;
@@ -44,16 +44,22 @@ struct Inner {
 }
 
 #[derive(Default)]
-pub struct TopicGrouping(Mutex<Inner>);
+pub(crate) struct TopicGrouping(Mutex<Inner>);
 
 /// The dock and abort key of a space's grouping run.
-pub fn topic_run_key(space_id: &str) -> String {
+fn topic_run_key(space_id: &str) -> String {
 	format!("topics:{space_id}")
 }
 
 /// True while a grouping run for the space is going.
-pub fn topic_grouping_running(app: &App, space_id: &str) -> bool {
+pub(crate) fn topic_grouping_running(app: &App, space_id: &str) -> bool {
 	app.graph.topics.0.lock().running.contains(space_id)
+}
+
+/// True while a grouping run for the space waits to start or is going.
+pub(crate) fn topic_grouping_pending(app: &App, space_id: &str) -> bool {
+	let inner = app.graph.topics.0.lock();
+	inner.timers.contains_key(space_id) || inner.running.contains(space_id)
 }
 
 /// Asks for a grouping run 20 s from now; a later request starts the wait over.
@@ -77,13 +83,13 @@ pub fn schedule_topic_grouping(app: &Arc<App>, space_id: &str) {
 }
 
 /// Asks for a run that groups every fact, after a file import.
-pub fn schedule_whole_topic_grouping(app: &Arc<App>, space_id: &str) {
+pub(crate) fn schedule_whole_topic_grouping(app: &Arc<App>, space_id: &str) {
 	app.graph.topics.0.lock().whole.insert(space_id.to_owned());
 	schedule_topic_grouping(app, space_id);
 }
 
 /// Drops a pending run and stops a running one (the space is being deleted).
-pub fn cancel_topic_grouping(app: &App, space_id: &str) {
+pub(crate) fn cancel_topic_grouping(app: &App, space_id: &str) {
 	{
 		let mut inner = app.graph.topics.0.lock();
 		if let Some(timer) = inner.timers.remove(space_id) {
@@ -116,6 +122,9 @@ fn run_single_flight(app: &Arc<App>, space_id: &str) {
 		};
 		if again {
 			run_single_flight(&app, &space_id);
+		} else {
+			// A notes block this run did not carry goes on its own now.
+			crate::vault::send_waiting(&app);
 		}
 	});
 }
@@ -160,29 +169,27 @@ async fn group_once(app: &Arc<App>, space_id: &str) -> Result<(), String> {
 
 	let run_key = topic_run_key(space_id);
 	let abort = runs(app).start_background_graph_run(&app.events, &run_key, &format!("Topic grouping: {space_name}"));
-	let taken = crate::vault::take_for_grouping(app, space_id).await;
+	let taken = crate::vault::take_block(app, space_id).await;
 	let input = TopicGrouperInput {
 		space_name: space_name.to_owned(),
 		facts: graph.nodes.iter().map(|f| json!({ "id": f["id"], "name": f["name"], "statement": f["statement"] })).collect(),
 		chains: graph.chains,
 		current,
 		loose,
-		engine: None,
 		abort: Some(abort.clone()),
 		notes: taken.as_ref().map(|t| t.riding()),
 	};
-	let grouped = with_bg_llm_slot(&app.graph.bg_llm, Some(&abort), || group_topics(&app.bridge, input)).await;
+	let grouped = group_topics(job_agent(app).as_ref(), input).await;
 	if let Some(taken) = taken {
-		taken.done(app, matches!(grouped, Ok(Ok(_))));
+		taken.done(app, grouped.is_ok());
 	}
 	// The space lock: a space delete that stopped this run finishes before the run ends.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let result = match grouped {
-		// Aborted while queued for a permit, or stopped mid-run: nothing to write.
-		Err(_) => Ok(()),
-		Ok(Err(err)) if abort.is_aborted() || err == RunError::Aborted => Ok(()),
-		Ok(Err(err)) => Err(err.to_string()),
-		Ok(Ok(topics)) => write_topics(app, space_id, topics),
+		// Stopped while waiting or mid-run: nothing to write.
+		Err(err) if abort.is_aborted() || err == RunError::Aborted => Ok(()),
+		Err(err) => Err(err.to_string()),
+		Ok(topics) => write_topics(app, space_id, topics),
 	};
 	runs(app).finish_background_graph_run(&app.events, &run_key);
 	result

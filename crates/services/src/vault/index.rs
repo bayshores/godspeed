@@ -11,13 +11,13 @@ use gs_base::fsx;
 use gs_core::vault::frontmatter::{Doc, Owner};
 use gs_core::vault::note_keys::{SPACE_KEY, STANDING_KEY};
 use gs_files::walk::walk_markdown;
-use gs_search::vault::{MAX_NOTE_CHARS, VaultEntry, VaultHit, VaultIndex, VaultOwner};
+use gs_search::vault::{MAX_NOTE_CHARS, VaultEntry, VaultHit, VaultIndex, VaultOwner, first_chars};
 
 /// The most notes read; a bigger vault is read in folder order up to this many.
-pub const MAX_VAULT_NOTES: usize = 5_000;
+const MAX_VAULT_NOTES: usize = 5_000;
 
 /// What the reader keeps of one note.
-pub struct Note {
+pub(crate) struct Note {
 	modified: Option<SystemTime>,
 	size: u64,
 	/// The file name without `.md`.
@@ -30,17 +30,13 @@ pub struct Note {
 	pub standing: Option<String>,
 }
 
-pub struct VaultReader {
+pub(crate) struct VaultReader {
 	root: PathBuf,
 	notes: HashMap<String, Note>,
 	/// The vault holds more notes than `MAX_VAULT_NOTES`.
 	pub capped: bool,
 	/// Built when a search needs it and dropped when a note changes.
 	index: Option<VaultIndex>,
-}
-
-fn first_chars(text: &str, n: usize) -> String {
-	text.chars().take(n).collect()
 }
 
 fn read_note(root: &Path, rel: &str) -> io::Result<Note> {
@@ -89,8 +85,8 @@ impl VaultReader {
 				(Some(old), Some(meta)) => old.size == meta.len() && old.modified == meta.modified().ok(),
 				_ => false,
 			};
-			if same {
-				next.insert(rel.clone(), self.notes.remove(&rel).expect("checked above"));
+			if same && let Some(note) = self.notes.remove(&rel) {
+				next.insert(rel, note);
 			} else if let Ok(note) = read_note(&self.root, &rel) {
 				changed = true;
 				next.insert(rel, note);

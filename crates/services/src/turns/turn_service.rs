@@ -5,6 +5,7 @@ use std::sync::Arc;
 use gs_base::clock;
 use gs_base::locks::LockKey;
 use gs_base::tasks::detach;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::role::is_ok_tool_result;
 use gs_core::graph::coverage::coverage_of;
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
@@ -24,7 +25,7 @@ use crate::graph::extraction_runs::runs;
 use crate::spaces::citations::check_cites;
 
 /// How long a lesson sits idle before its last stretch (under a chunk) is extracted.
-pub const LEFTOVER_IDLE_MS: i64 = 5 * 60_000;
+pub(crate) const LEFTOVER_IDLE_MS: i64 = 5 * 60_000;
 
 /// Appends the turn's own messages past `base_count`, even after an abort (the partial transcript
 /// is what makes resume work):
@@ -57,7 +58,7 @@ fn save_turn(app: &App, chat_id: &str, base_count: usize, turn_messages: &[Json]
 	let transcript: Vec<Json> = messages.iter().chain(&stamped).cloned().collect();
 	let tree = record.get("tree").filter(|t| !t.is_null());
 	// Only a Study quiz takes a keep; one sent to another lesson's quiz is ignored.
-	let study = record["kind"].as_str() == Some("study");
+	let study = ChatKind::of(&record) == ChatKind::Study;
 	let verdicts: Vec<Json> = if study { keep_verdicts(&transcript, first_topic(tree), &|source| passage_mark(app, source)) } else { Vec::new() };
 	let verdicts = verdicts.into_iter().map(new_keep_check_marker);
 	let all: Vec<Json> = transcript.into_iter().chain(verdicts).collect();
@@ -90,7 +91,7 @@ fn with_id(message: &Json) -> Json {
 /// Starts extraction once the lesson's uncovered tokens reach a chunk; less than that (or a run
 /// already going) waits for the lesson to sit idle. Fire and forget: failures are logged and the
 /// next trigger runs what is left.
-pub fn trigger_extraction(app: &Arc<App>, chat_id: &str, scope: Option<&str>, chunk_tokens: f64) {
+pub(crate) fn trigger_extraction(app: &Arc<App>, chat_id: &str, scope: Option<&str>, chunk_tokens: f64) {
 	let run = || -> Result<(), String> {
 		let uncovered = uncovered_tokens(app, chat_id, scope)?;
 		if uncovered >= chunk_tokens && !runs(app).in_flight(chat_id) {
@@ -109,7 +110,7 @@ pub fn trigger_extraction(app: &Arc<App>, chat_id: &str, scope: Option<&str>, ch
 
 /// Extracts what the lesson has left after `delay_ms`, unless a newer call resets the wait. A
 /// turn or an extraction still going pushes it back; the graph may be switched off by then.
-pub fn extract_when_idle(app: &Arc<App>, chat_id: &str, scope: Option<&str>, delay_ms: i64) {
+pub(crate) fn extract_when_idle(app: &Arc<App>, chat_id: &str, scope: Option<&str>, delay_ms: i64) {
 	let number = {
 		let mut count = app.turns.leftover_count.lock();
 		*count += 1;

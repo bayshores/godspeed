@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
-import { DialogSheet, useLastWhileClosing } from "@/frontend/components/ui/dialog-sheet";
+import { DialogSheet } from "@/frontend/components/ui/dialog-sheet";
+import { useLastWhileClosing } from "@/frontend/components/presence";
 import type { ConfirmCopy } from "./files-model";
 
 /**
@@ -17,7 +18,6 @@ export function ConfirmDialog({ copy, onConfirm, onClose }: { copy: ConfirmCopy 
 			state={state}
 			testid="files-confirm"
 			onClose={onClose}
-			className="w-[540px]"
 			foot={
 				<>
 					<span className="flex-1" />
@@ -28,15 +28,15 @@ export function ConfirmDialog({ copy, onConfirm, onClose }: { copy: ConfirmCopy 
 						type="button"
 						data-testid="files-confirm-button"
 						onClick={onConfirm}
-						className={`lh-btn text-[15px] ${shown.danger ? "lh-btn-danger" : "lh-btn-main"}`}
+						className={`lh-btn ${shown.danger ? "lh-btn-danger" : "lh-btn-main"}`}
 					>
 						{shown.action}
 					</button>
 				</>
 			}
 		>
-			<p className="text-lg break-words text-ink">{shown.body}</p>
-			{shown.note && <p className="text-[15px] text-ink-2">{shown.note}</p>}
+			<p className="text-item break-words text-ink">{shown.body}</p>
+			{shown.note && <p className="text-ui text-ink-2">{shown.note}</p>}
 		</DialogSheet>,
 		document.body,
 	);

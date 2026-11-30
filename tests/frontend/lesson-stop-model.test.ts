@@ -1,4 +1,4 @@
-/** What Keep going owes, and the card that lights on return. */
+/** What Keep going owes and the card that lights on return. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { keepGoingOwesNext, stopLightSelector } from "../../src/frontend/components/lesson/lesson-stop-model.ts";

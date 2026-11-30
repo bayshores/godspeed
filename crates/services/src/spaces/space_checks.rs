@@ -1,25 +1,26 @@
-//! godspeed checks its spaces by itself. When an agent starts waiting, or a deadline is added
-//! while one teaches, the first space with a reason (`core::spaces::deadline_requests`) gets one
-//! background run of the learner's agent with all its reasons, titled "Check: {space}". One check
-//! runs at a time, never on a space with a page request running. A run that ends well marks its
-//! reasons asked, even when it changed nothing; one that fails marks nothing and leaves its space
-//! alone for an hour. A run that changed something keeps, in memory, each changed deadline's copy
-//! before its first change and after its last, goes out as "space-checked", and can be undone.
+//! godspeed scans spaces locally for free (zero AI tokens). Each minute, and at once when a
+//! deadline is added, spaces with a reason (`core::spaces::deadline_requests`) are published as
+//! waiting proposals. A background run of the learner's agent titled "Check: {space}" starts only
+//! when the learner approves it (`run_approved_check`). One check runs at a time, never on a space
+//! with a page request running. A run that ends well marks its reasons asked, even when it changed
+//! nothing; one that fails marks nothing and leaves its space alone for an hour. A run that changed
+//! something keeps, in memory, each changed deadline's copy before its first change and after its
+//! last, goes out as "space-checked", and can be undone.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use gs_agent::subagents::deadline_request::{DeadlineRequest, run_deadline_request};
-use gs_agent::subagents::pi_run::RunError;
 use gs_agent::tools::fn_tool::FnTool;
-use gs_agent::tools::space_actions::{SpaceActions, space_check_tool_names, space_check_tools};
-use gs_core::spaces::space_tools::ToolOutcome;
+use gs_agent::tools::space_actions::space_check_tools;
 use gs_base::events::EventKind;
 use gs_base::tasks::detach;
 use gs_base::{clock, ids, time};
 use gs_core::spaces::check_lines::{DeadlineChange, FieldChange, change_lines};
 use gs_core::spaces::deadline_requests::{Reason, check_text, space_reasons};
 use gs_core::spaces::today_note::local_day;
+use gs_engine::turn::abort::Abort;
+use gs_engine::turn::job_session::RunError;
 use gs_json::{Json, Obj, json};
 use parking_lot::Mutex;
 
@@ -28,7 +29,9 @@ use super::lifecycle::update_space;
 use super::space_actions::Mark;
 use crate::App;
 use crate::app::agent_actions::record_check_undo;
+use crate::app::settings_record::teacher_name;
 use crate::graph::study_start::path_for;
+use crate::jobs::job_agent::job_agent;
 use crate::outcome::{Outcome, Stop, refuse};
 
 /// A space whose check failed is not checked again for this long.
@@ -70,15 +73,15 @@ struct CheckRun {
 
 /// The checks' state, in memory only: Undo is gone after a restart.
 #[derive(Default)]
-pub struct SpaceChecksState {
+pub(crate) struct SpaceChecksState {
 	/// Spaces whose last check failed, and when they may be checked again.
 	cooling: Mutex<HashMap<String, i64>>,
 	/// The newest runs that changed something, oldest first.
 	runs: Mutex<VecDeque<CheckRun>>,
 	/// When the spaces were last scanned for reasons.
 	scanned_at: Mutex<Option<i64>>,
-	/// The running check's space, its actions and the tools it may use.
-	active: Mutex<Option<(String, SpaceActions, Vec<&'static str>)>>,
+	/// Pending check reasons detected locally (zero AI tokens), keyed by space id.
+	pending: Mutex<HashMap<String, Vec<Reason>>>,
 }
 
 /// A check's writes: only to its space, only with the arguments `CHECK_WRITES` lists.
@@ -131,11 +134,11 @@ impl CheckWrites {
 	}
 }
 
-/// An agent waits at every turn: the spaces are scanned at most this often for it.
+/// The spaces are scanned at most this often.
 const SCAN_MS: i64 = 60_000;
 
-/// An agent started waiting: `check_spaces_now`, unless the spaces were scanned less than
-/// `SCAN_MS` ago.
+/// The minute's scan: detects spaces with check reasons locally (zero AI tokens) unless scanned
+/// less than `SCAN_MS` ago.
 pub fn check_spaces(app: &Arc<App>, now: i64) {
 	if app.spaces.checks.scanned_at.lock().is_some_and(|at| now - at < SCAN_MS) {
 		return;
@@ -143,13 +146,22 @@ pub fn check_spaces(app: &Arc<App>, now: i64) {
 	check_spaces_now(app, now);
 }
 
-/// godspeed checks the first space that has a reason, unless a check runs. The first call after
-/// this version came writes `since`, so files from before it are never checked.
+/// Scans every open space locally for check reasons (zero AI tokens) and publishes them as waiting
+/// proposals instead of auto-running AI. The first call after an upgrade writes `since`, so older
+/// files are never proposed.
 pub fn check_spaces_now(app: &Arc<App>, now: i64) {
-	if app.spaces.requests.running.lock().checking.is_some() {
-		return;
-	}
 	*app.spaces.checks.scanned_at.lock() = Some(now);
+	let detected = detect_pending(app, now);
+	let mut pending = app.spaces.checks.pending.lock();
+	if *pending != detected {
+		*pending = detected;
+		drop(pending);
+		app.events.emit(EventKind::ProposalsChanged, json!({}));
+	}
+}
+
+/// Computes every open space's local check reasons right now (zero AI tokens).
+fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 	let mut record = read_record(app);
 	if record.since.is_none() {
 		change_record(app, |r| {
@@ -158,16 +170,18 @@ pub fn check_spaces_now(app: &Arc<App>, now: i64) {
 		record = read_record(app);
 	}
 	let mut skip = asked(app, &record);
-	let busy: HashSet<String> = {
+	let (busy, checking) = {
 		let running = app.spaces.requests.running.lock();
 		skip.extend(running.deadlines.keys().cloned());
-		running.deadlines.values().map(|(_, space)| space.clone()).collect()
+		let busy: HashSet<String> = running.deadlines.values().map(|(_, space)| space.clone()).collect();
+		(busy, running.checking.clone())
 	};
 	let cooling = app.spaces.checks.cooling.lock().clone();
 	let today = local_day(now);
+	let mut found = HashMap::new();
 	for space in app.stores.spaces.list_space_records() {
 		let id = space["id"].str_or_empty();
-		if busy.contains(id) || cooling.get(id).is_some_and(|until| now < *until) {
+		if busy.contains(id) || checking.as_deref() == Some(id) || cooling.get(id).is_some_and(|until| now < *until) {
 			continue;
 		}
 		let path = match path_for(app, id) {
@@ -179,23 +193,74 @@ pub fn check_spaces_now(app: &Arc<App>, now: i64) {
 		};
 		let reasons = space_reasons(&space, path.as_ref(), &today, &record, &skip);
 		if !reasons.is_empty() {
-			start_check(app, &space, reasons);
-			return;
+			found.insert(id.to_owned(), reasons);
 		}
 	}
+	found
 }
 
-fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) {
+/// Current pending space checks, computed fresh locally (zero AI tokens) for GET /api/proposals.
+pub(crate) fn pending_checks(app: &Arc<App>) -> Vec<(Json, Vec<Reason>)> {
+	let detected = detect_pending(app, clock::now_ms());
+	*app.spaces.checks.pending.lock() = detected.clone();
+	let mut out = Vec::new();
+	for space in app.stores.spaces.list_space_records() {
+		let id = space["id"].str_or_empty();
+		if let Some(reasons) = detected.get(id) {
+			out.push((space, reasons.clone()));
+		}
+	}
+	out
+}
+
+/// Runs a pending space check after the learner approves it.
+pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
+	let Some(space) = app.stores.spaces.get_space(space_id) else {
+		return refuse(404, "Unknown space");
+	};
+	if app.spaces.requests.running.lock().checking.is_some() {
+		return refuse(409, "Another space check is already running.");
+	}
+	let detected = detect_pending(app, clock::now_ms());
+	let Some(reasons) = detected.get(space_id).cloned() else {
+		return refuse(409, "Nothing to check for this space.");
+	};
+	if !start_check(app, &space, reasons) {
+		return refuse(409, "Another check or request is already running on this space.");
+	}
+	app.spaces.checks.pending.lock().remove(space_id);
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	Ok(())
+}
+
+/// Marks a pending space check's current reasons as skipped so it will not propose them again
+/// until a new change arrives.
+pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
+	if app.stores.spaces.get_space(space_id).is_none() {
+		return refuse(404, "Unknown space");
+	}
+	let detected = detect_pending(app, clock::now_ms());
+	if let Some(reasons) = detected.get(space_id) {
+		change_record(app, |r| r.mark(reasons));
+	}
+	app.spaces.checks.pending.lock().remove(space_id);
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	Ok(())
+}
+
+fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 	let space_id = space["id"].str_or_empty().to_owned();
 	{
 		let mut running = app.spaces.requests.running.lock();
-		// Two agents that start waiting together both get here.
+		// Two approvals that arrive together both get here.
 		if running.checking.is_some() || running.deadlines.values().any(|(_, s)| *s == space_id) {
-			return;
+			return false;
 		}
 		running.checking = Some(space_id.clone());
 	}
 	let label = format!("Check: {}", space["name"].str_or_empty());
+	let abort = Abort::new();
+	app.spaces.requests.aborts.lock().insert(space_id.clone(), abort.clone());
 	app.spaces.requests.rows.lock().push(json!({ "id": space_id, "title": label, "startedAt": clock::now_ms() }));
 	app.events.emit(EventKind::ActivityChanged, json!({}));
 
@@ -203,14 +268,19 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) {
 	let path = reasons.iter().any(|r| matches!(r, Reason::Path { .. }));
 	let actions = writing_actions(app, writes.clone(), Mark::Background);
 	let tools = space_check_tools(&actions, path);
-	*app.spaces.checks.active.lock() = Some((space_id.clone(), actions, space_check_tool_names(path)));
-	let agent = app.bridge.agent_name(clock::now_ms()).unwrap_or_else(|| "Your agent".to_owned());
-	let request = DeadlineRequest { label, prompt: check_text(space, &reasons), tools: tools.into_iter().map(FnTool::into_arc).collect(), asked: false };
+	let agent = teacher_name(app);
+	let request = DeadlineRequest {
+		label,
+		prompt: check_text(space, &reasons),
+		tools: tools.into_iter().map(FnTool::into_arc).collect(),
+		abort,
+	};
 	let end = CheckEnd { app: app.clone(), space_id };
 	detach("space-check", async move {
-		let outcome = run_deadline_request(&end.app.bridge, request).await;
+		let outcome = run_deadline_request(job_agent(&end.app).as_ref(), request).await;
 		check_ended(&end, &reasons, outcome, &writes, &agent);
 	});
+	true
 }
 
 fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunError>, writes: &RunWrites, agent: &str) {
@@ -228,21 +298,6 @@ fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunEr
 	if let Some(check) = &writes.check {
 		keep_run(&end.app, &end.space_id, std::mem::take(&mut *check.copies.lock()), agent, said);
 	}
-}
-
-/// An agent may call the app's own tools while it holds a check, not the check's: a call on the
-/// checked space from an agent holding background work goes through the check, so it is
-/// limited, marked background and kept for Undo. None: the call is not the check's.
-pub async fn as_check_call(app: &Arc<App>, agent: Option<&str>, name: &str, args: &Json) -> Option<ToolOutcome> {
-	let (actions, allowed) = {
-		let active = app.spaces.checks.active.lock();
-		let (space_id, actions, tools) = active.as_ref()?;
-		if args["space_id"].as_str() != Some(space_id.as_str()) || !app.bridge.holds_background_work(agent) {
-			return None;
-		}
-		(actions.clone(), tools.contains(&name))
-	};
-	Some(if allowed { actions(name, args.clone()).await } else { ToolOutcome::Err(format!("{name} is not for this check.")) })
 }
 
 /// A run that changed something is kept for Undo and announced with its lines.
@@ -323,9 +378,10 @@ impl Drop for CheckEnd {
 	fn drop(&mut self) {
 		let state = &self.app.spaces.requests;
 		state.running.lock().checking = None;
-		*self.app.spaces.checks.active.lock() = None;
+		state.aborts.lock().remove(&self.space_id);
 		state.rows.lock().retain(|row| row["id"].as_str() != Some(&self.space_id));
 		self.app.events.emit(EventKind::ActivityChanged, json!({}));
+		self.app.events.emit(EventKind::ProposalsChanged, json!({}));
 	}
 }
 
@@ -334,11 +390,11 @@ mod tests {
 	use gs_base::fsx;
 	use gs_core::spaces::deadline_requests::requested_deadline;
 	use gs_core::spaces::space_tools::ToolOutcome;
-
-	use gs_engine::bridge::{AgentReply, WaitOptions};
+	use gs_runtime::fake::{FakeAgent, FakeStep};
 
 	use super::*;
 	use crate::app::agent_actions::recent_agent_actions;
+	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	/// A space with a ready study file and an open exam with nothing linked: its id and the exam's.
@@ -350,7 +406,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn the_first_check_writes_since_and_one_space_is_checked_at_a_time() {
+	async fn the_first_check_writes_since_proposes_locally_and_runs_one_at_a_time_when_approved() {
 		let root = scratch_dir("space-checks-start");
 		let app = test_app(&root);
 		let (space_id, _) = space_with_exam(&app);
@@ -358,12 +414,18 @@ mod tests {
 		fsx::write_json_atomic(&app.paths.data.join("deadline-requests.json"), &json!({ "version": 1, "asked": [] })).unwrap();
 		check_spaces(&app, clock::now_ms());
 		assert!(read_record(&app).since.is_some());
+		assert!(app.spaces.requests.running.lock().checking.is_none(), "scan does not auto-run AI");
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id), "proposed locally for approval");
+		run_approved_check(&app, &space_id).unwrap();
 		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
 		let rows = crate::spaces::deadline_requests::deadline_request_rows(&app);
 		assert_eq!((rows.len(), rows[0]["id"].as_str(), rows[0]["title"].as_str()), (1, Some(space_id.as_str()), Some("Check: Wave Optics")));
+		app.stores.spaces.save_files(&other, vec![json!({ "id": "f2", "origin": "copied", "name": "Algebra.md", "path": "f2/Algebra.md", "kind": "study", "contentFp": "y", "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" })], &[]).unwrap();
 		app.stores.spaces.add_deadline(&other, &json!({ "kind": "exam", "name": "Quiz", "date": "2099-03-02" })).unwrap();
 		check_spaces_now(&app, clock::now_ms());
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()), "one check at a time");
+		assert!(run_approved_check(&app, &other).is_err(), "one check at a time");
+		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
+		assert!(crate::spaces::deadline_requests::abort_request(&app, &space_id), "running check can be stopped");
 	}
 
 	#[tokio::test]
@@ -377,13 +439,13 @@ mod tests {
 		app.stores.spaces.save_files(&space_id, vec![json!({ "id": "f1", "origin": "copied", "name": "Notes.md", "path": "f1/Notes.md", "kind": "study", "contentFp": "x", "status": "ready", "addedAt": "2026-11-01T10:00:00.000Z" })], &[]).unwrap();
 		app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Final", "date": "2099-03-02" })).unwrap();
 		check_spaces(&app, t + SCAN_MS - 1);
-		assert!(app.spaces.requests.running.lock().checking.is_none(), "a wait within the minute scans nothing");
+		assert!(app.spaces.checks.pending.lock().is_empty(), "a wait within the minute scans nothing");
 		check_spaces(&app, t + SCAN_MS);
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
-		app.spaces.requests.running.lock().checking = None;
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id));
+		app.spaces.checks.pending.lock().clear();
 		*app.spaces.checks.scanned_at.lock() = Some(t + SCAN_MS);
 		check_spaces_now(&app, t + SCAN_MS + 1);
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()), "a new deadline scans at once");
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id), "a new deadline scans at once");
 	}
 
 	#[test]
@@ -395,7 +457,7 @@ mod tests {
 		runtime.block_on(async {
 			app.spaces.requests.running.lock().deadlines.insert("ddl_other".to_owned(), (gs_core::spaces::deadline_requests::RequestKind::Guide, space_id.clone()));
 			check_spaces(&app, clock::now_ms());
-			assert!(app.spaces.requests.running.lock().checking.is_none(), "a page request runs on the space");
+			assert!(app.spaces.checks.pending.lock().is_empty(), "a page request runs on the space");
 			app.spaces.requests.running.lock().deadlines.clear();
 		});
 		drop(runtime);
@@ -409,9 +471,9 @@ mod tests {
 		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 		runtime.block_on(async {
 			check_spaces_now(&app, clock::now_ms());
-			assert!(app.spaces.requests.running.lock().checking.is_none(), "the space cools for an hour");
+			assert!(app.spaces.checks.pending.lock().is_empty(), "the space cools for an hour");
 			check_spaces(&app, clock::now_ms() + COOL_MS);
-			assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()), "and is checked after it");
+			assert!(app.spaces.checks.pending.lock().contains_key(&space_id), "and is proposed again after it");
 		});
 		drop(runtime);
 		check_ended(&end, &reasons, Ok("Linked nothing.".to_owned()), &writes, "Claude Code");
@@ -518,14 +580,14 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn a_path_running_low_is_checked_grown_and_undone() {
+	async fn a_path_running_low_is_proposed_grown_and_undone() {
 		let root = scratch_dir("space-checks-path");
 		let app = test_app(&root);
 		let topic = |i: usize| json!({ "id": format!("pth_{i}"), "name": format!("Topic {i}"), "covers": "c" });
 		let path = json!({ "goal": "backend developer", "topics": (0..3).map(topic).collect::<Vec<_>>() });
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Backend", "path": path })).unwrap()["id"].str_or_empty().to_owned();
 		check_spaces(&app, clock::now_ms());
-		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()), "3 topics, none strong");
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id), "3 topics, none strong");
 
 		let (writes, actions) = check_run(&app, &space_id);
 		let renamed = actions("update_space", json!({ "space_id": space_id, "name": "Backend 2" })).await;
@@ -545,21 +607,49 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn the_check_agents_own_calls_on_the_checked_space_go_through_the_check() {
-		let root = scratch_dir("space-checks-direct");
+	async fn a_check_runs_on_the_learner_s_agent_with_its_own_tools() {
+		let root = scratch_dir("space-checks-agent");
 		let app = test_app(&root);
 		let (space_id, exam) = space_with_exam(&app);
-		let other = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+		let call = |args: Json| FakeStep::Tool { name: "update_space_deadline".to_owned(), args };
+		let agent = FakeAgent::new(vec![vec![
+			call(json!({ "space_id": space_id, "deadline_id": exam, "done": true })),
+			call(json!({ "space_id": space_id, "deadline_id": exam, "file_ids": ["f1"] })),
+			FakeStep::Text("Linked Notes.md.".to_owned()),
+		]]);
+		use_runtime(&app, agent.runtime());
+		let mut events = app.events.subscribe();
 		check_spaces(&app, clock::now_ms());
-		let link = json!({ "space_id": space_id, "deadline_id": exam, "file_ids": ["f1"] });
-		assert!(as_check_call(&app, Some("agent-A"), "update_space_deadline", &link).await.is_none(), "the agent holds no work yet");
-		let item = app.bridge.wait_for_work(10_000, WaitOptions { agent: Some("agent-A".to_owned()), helper: true, ..WaitOptions::default() }).await.expect("the check's item");
-		assert!(as_check_call(&app, Some("agent-B"), "update_space_deadline", &link).await.is_none(), "another agent");
-		assert!(as_check_call(&app, Some("agent-A"), "update_space", &json!({ "space_id": other, "name": "x" })).await.is_none(), "another space");
-		assert_eq!(refusal(as_check_call(&app, Some("agent-A"), "rename_space", &json!({ "space_id": space_id, "name": "x" })).await.unwrap()), "rename_space is not for this check.");
-		assert_eq!(refusal(as_check_call(&app, Some("agent-A"), "update_space_deadline", &json!({ "space_id": space_id, "deadline_id": exam, "done": true })).await.unwrap()), "done is not for this check.");
-		assert!(matches!(as_check_call(&app, Some("agent-A"), "update_space_deadline", &link).await, Some(ToolOutcome::Ok { .. })));
+		run_approved_check(&app, &space_id).unwrap();
+		let heard = async {
+			loop {
+				let event = events.recv().await.expect("the app is alive");
+				if event.kind == EventKind::SpaceChecked {
+					return event;
+				}
+			}
+		};
+		let checked = tokio::select! {
+			event = heard => event,
+			() = clock::sleep(10_000) => panic!("the check never ended"),
+		};
+		assert_eq!(checked.payload["lines"], json!(["Linked Notes.md to Final"]));
+		assert_eq!((checked.payload["agent"].as_str(), checked.payload["said"].as_str()), (Some("Teacher"), Some("Linked Notes.md.")), "the work is the teacher's");
+		let results: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("tool_result")).collect();
+		assert_eq!((results[0]["isError"].clone(), results[0]["content"][0]["text"].clone()), (json!(true), json!("done is not for this check.")));
 		assert_eq!(recent_agent_actions(&app)[0]["background"], json!(true));
-		app.bridge.respond_to_work(&item.work_id, AgentReply { text: Some("Linked Notes.md.".to_owned()), tool_calls: Vec::new() }, 0).unwrap();
+	}
+
+	#[tokio::test]
+	async fn skipping_a_proposed_check_marks_its_reasons_and_clears_it() {
+		let root = scratch_dir("space-checks-skip");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		check_spaces(&app, clock::now_ms());
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id));
+		skip_check(&app, &space_id).unwrap();
+		assert!(app.spaces.checks.pending.lock().is_empty());
+		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
+		assert!(pending_checks(&app).is_empty(), "skipped reasons are not re-proposed");
 	}
 }

@@ -3,6 +3,7 @@
 use gs_json::Json;
 
 pub mod native_messages;
+pub mod lead_in;
 pub mod lesson_markers;
 pub mod app_notes;
 pub mod pending;

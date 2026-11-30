@@ -1,15 +1,14 @@
 /**
  * The old plugin or Codex block still on the computer, which loads
  * godspeed in chats outside the godspeed folder: a corner notice on app
- * start (Later hides it until the next start) and a line in Settings →
- * Connection that stays until Remove.
+ * start, which Later hides until the next start.
  */
 
 import { useState } from "react";
 import { NoticeCard, NoticeText } from "@/frontend/components/notice-card";
-import { SMALL_KEY } from "@/frontend/components/settings/controls";
 import { oldSetupLines, removedNote } from "./agent-folder-model";
 import { useOldSetup } from "./use-old-setup";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 export function OldSetupNotice() {
 	const { view, removed, busy, error, remove } = useOldSetup();
@@ -17,11 +16,10 @@ export function OldSetupNotice() {
 	if (hidden || !view) return null;
 	const lines = oldSetupLines(view.oldSetup, view.short);
 	if (!lines.length && !removed) return null;
-	const [title, rest] = removed ? [removedNote(removed), ""] : splitSentence(lines[0]!.full);
+	const [title, rest] = removed ? [removedNote(removed), ""] : splitSentence(lines[0]!);
 	return (
 		<NoticeCard
 			data-testid="old-setup-notice"
-			role="status"
 			title={title}
 			actions={
 				removed ? (
@@ -41,12 +39,8 @@ export function OldSetupNotice() {
 			}
 		>
 			{rest && <NoticeText>{rest}</NoticeText>}
-			{!removed && lines.slice(1).map((line) => <NoticeText key={line.short}>{line.full}</NoticeText>)}
-			{error && (
-				<p role="alert" className="text-[13px] text-ans-wrong">
-					{error}
-				</p>
-			)}
+			{!removed && lines.slice(1).map((line) => <NoticeText key={line}>{line}</NoticeText>)}
+			<ErrorLine error={error} className="text-(length:--text-sm) text-ans-wrong" />
 		</NoticeCard>
 	);
 }
@@ -55,28 +49,4 @@ export function OldSetupNotice() {
 function splitSentence(text: string): [string, string] {
 	const at = text.indexOf(". ");
 	return at < 0 ? [text, ""] : [text.slice(0, at + 1), text.slice(at + 2)];
-}
-
-export function OldSetupWarning() {
-	const { view, removed, busy, error, remove } = useOldSetup();
-	if (!view) return null;
-	const lines = oldSetupLines(view.oldSetup, view.short);
-	if (!lines.length) return removed ? <p className="pb-1 text-[13px] text-ink-2">{removedNote(removed)}</p> : null;
-	return (
-		<div data-testid="old-setup-warning" className="flex flex-col gap-1.5 pb-1">
-			<div className="flex items-center justify-between gap-4">
-				<span className="flex min-w-0 items-center gap-2 text-[13.5px] text-ink">
-					{lines.map((line) => line.short).join(" ")}
-				</span>
-				<button type="button" className={SMALL_KEY} disabled={busy} onClick={() => void remove()}>
-					Remove
-				</button>
-			</div>
-			{error && (
-				<p role="alert" className="text-xs text-ans-wrong">
-					{error}
-				</p>
-			)}
-		</div>
-	);
 }

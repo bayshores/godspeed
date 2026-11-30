@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use gs_base::hash::sha256_text;
 use gs_base::{clock, time};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::graph::graph::get_graph;
-use gs_core::session::plan_step_bar::{current_step_title, plan_position_lh};
-use gs_core::session::practice_outcomes::practice_outcomes;
+use gs_core::session::plan_step_bar::step_bar;
+use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
 use gs_core::study::kept::{KeptSentence, kept_comebacks, kept_sentences};
 use gs_core::study::progress::{collect_answers, derive_progress, facts_by_message, facts_for_answer};
 use gs_core::study::review::review_items;
@@ -43,7 +44,7 @@ struct Readout {
 }
 
 #[derive(Default)]
-pub struct Readouts(Mutex<HashMap<String, Arc<Readout>>>);
+pub(crate) struct Readouts(Mutex<HashMap<String, Arc<Readout>>>);
 
 fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	let version = app.stores.chats.chat_version(chat_id)?;
@@ -52,11 +53,15 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	}
 	let record = app.stores.chats.get_chat(chat_id)?;
 	let messages = record["messages"].items();
-	let has_plan = !record["tree"]["nodes"].items().is_empty() && record["kind"].as_str() != Some("practice");
+	let has_plan = !record["tree"]["nodes"].items().is_empty() && ChatKind::of(&record) != ChatKind::Practice;
+	let (outcomes, skipped) = practice_outcomes_with_skipped(messages);
+	if skipped > 0 {
+		eprintln!("[progress] skipped {skipped} practice results with no time in {chat_id}");
+	}
 	let readout = Arc::new(Readout {
 		version,
 		answers: collect_answers(chat_id, messages),
-		outcomes: practice_outcomes(messages),
+		outcomes,
 		reviews: review_items(chat_id, messages),
 		kept: kept_sentences(chat_id, messages),
 		comebacks: kept_comebacks(messages),
@@ -68,19 +73,27 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 }
 
 /// Whether the lesson's plan reached its end ("Done for today").
-pub fn lesson_ended(app: &App, chat_id: &str) -> bool {
+pub(crate) fn lesson_ended(app: &App, chat_id: &str) -> bool {
 	lesson_readout(app, chat_id).and_then(|r| r.plan.as_ref().map(|plan| plan.contains_key("endedAt"))).unwrap_or(false)
 }
 
-/// Where a lesson's plan stands: its step bar's count (`done`, `total`), the stop it waits at
-/// until he keeps going (`stop`: `{at, next}`), when it reached its end (`endedAt`), and otherwise
-/// the topic it is in the middle of (`inTopic`, the current step's title).
+/// Where a lesson's plan stands: the steps its step bar ticks (`done`, of `total`), the current
+/// step's number (`step`, the steps visited while none is current), the stop it waits at until he
+/// keeps going (`stop`: `{at, next}`), when it reached its end (`endedAt`), and otherwise the topic
+/// it is in the middle of (`inTopic`, the current step's title).
 fn plan_state(tree: &Json, messages: &[Json]) -> Obj {
-	let mut out = picked(&plan_position_lh(tree, messages), &["done", "total"]);
-	let (key, value) = match lesson_stop(messages, Some(tree), None) {
+	let stop = lesson_stop(messages, Some(tree), None);
+	// The step bar ticks the current step at its topic's stop, as stepsRow does.
+	let finished = stop.as_ref().filter(|s| s["kind"].as_str() != Some("problem") && !s["keptGoing"].truthy()).and_then(|s| s["nodeId"].as_str());
+	let bar = step_bar(tree, messages, finished);
+	let mut out = Obj::new();
+	out.insert("done", bar.done as f64);
+	out.insert("total", bar.total as f64);
+	out.insert("step", bar.step as f64);
+	let (key, value) = match stop {
 		Some(stop) if stop["kind"].as_str() == Some("end") => ("endedAt", Some(stop["at"].clone())),
 		Some(stop) if !stop["keptGoing"].truthy() => ("stop", Some(json!({ "at": stop["at"], "next": stop["next"] }))),
-		_ => ("inTopic", current_step_title(tree, messages)),
+		_ => ("inTopic", bar.current_title),
 	};
 	if let Some(value) = value {
 		out.insert(key, value);
@@ -88,20 +101,10 @@ fn plan_state(tree: &Json, messages: &[Json]) -> Obj {
 	out
 }
 
-/// The lessons of one space (`spaceId` equal to `space_id`).
-pub(super) fn space_lessons(app: &App, space_id: &str) -> Vec<Json> {
-	app.stores.chats.list_chats().into_iter().filter(|c| c["spaceId"].as_str() == Some(space_id)).collect()
-}
-
-/// Every graded answer in the space's lessons.
-pub fn space_answers(app: &App, space_id: &str) -> Vec<Json> {
-	space_lessons(app, space_id).iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())).flat_map(|readout| readout.answers.clone()).collect()
-}
-
 /// What the review schedule reads from a space's lessons: every graded answer, every problem
 /// outcome, every question from earlier, every kept sentence and each time one came back.
 #[derive(Default)]
-pub struct SpaceReviews {
+pub(crate) struct SpaceReviews {
 	pub answers: Vec<Json>,
 	pub outcomes: Vec<Json>,
 	pub items: Vec<Json>,
@@ -109,9 +112,9 @@ pub struct SpaceReviews {
 	pub comebacks: Vec<(String, i64)>,
 }
 
-pub fn space_reviews(app: &App, space_id: &str) -> SpaceReviews {
+pub(crate) fn space_reviews(app: &App, space_id: &str) -> SpaceReviews {
 	let mut out = SpaceReviews::default();
-	for readout in space_lessons(app, space_id).iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())) {
+	for readout in app.stores.chats.list_space_chats(space_id).iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())) {
 		out.answers.extend(readout.answers.iter().cloned());
 		out.outcomes.extend(readout.outcomes.iter().cloned());
 		out.items.extend(readout.reviews.iter().cloned());
@@ -122,8 +125,8 @@ pub fn space_reviews(app: &App, space_id: &str) -> SpaceReviews {
 }
 
 /// The space's problems (practice and study) the learner solved only with hints.
-pub fn hinted_problems(app: &App, space_id: &str) -> Vec<Json> {
-	space_lessons(app, space_id)
+pub(crate) fn hinted_problems(app: &App, space_id: &str) -> Vec<Json> {
+	app.stores.chats.list_space_chats(space_id)
 		.iter()
 		.filter_map(|c| lesson_readout(app, c["id"].str_or_empty()))
 		.flat_map(|readout| readout.outcomes.clone())
@@ -133,7 +136,7 @@ pub fn hinted_problems(app: &App, space_id: &str) -> Vec<Json> {
 }
 
 /// Which topic each fact is in, and the facts each answer counts for.
-pub struct TopicLookup {
+struct TopicLookup {
 	index: HashMap<String, Vec<String>>,
 	topic_of: HashMap<String, String>,
 	/// The grouped topics' ids.
@@ -164,7 +167,7 @@ impl TopicLookup {
 }
 
 /// `progress` is `progress_for` of the space.
-pub fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLookup, String> {
+fn topic_lookup(app: &App, space_id: &str, progress: &Json) -> Result<TopicLookup, String> {
 	Ok(TopicLookup {
 		index: facts_by_message(&get_graph(graph_store_for(app, Some(space_id)).as_ref())?.nodes),
 		topic_of: progress["facts"].items().iter().filter_map(|f| Some((f["id"].as_str()?.to_owned(), f["topicId"].as_str()?.to_owned()))).collect(),
@@ -179,10 +182,10 @@ fn mistake_id(chat_id: &str, call_id: &str) -> String {
 
 /// The space's mistakes: answers given wrong and problems solved only with hints, each with an
 /// id and the topics its facts are in (the cheat sheet's Watch out block, and the vault notes).
-pub fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<Json>, String> {
+pub(crate) fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<Json>, String> {
 	let lookup = topic_lookup(app, space_id, progress)?;
 	let mut out = Vec::new();
-	for c in space_lessons(app, space_id) {
+	for c in app.stores.chats.list_space_chats(space_id) {
 		let chat_id = c["id"].str_or_empty();
 		let Some(readout) = lesson_readout(app, chat_id) else { continue };
 		for a in readout.answers.iter().filter(|a| a["outcome"].as_str() == Some("wrong")) {
@@ -199,7 +202,7 @@ pub fn space_mistakes(app: &App, space_id: &str, progress: &Json) -> Result<Vec<
 
 /// The grouped topics a lesson's answers since `since` (an ISO time) count for, each with how
 /// many answers, the most answered first.
-pub fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&str>) -> Result<Vec<(String, usize)>, String> {
+pub(crate) fn lesson_answered_topics(app: &App, chat_id: &str, since: Option<&str>) -> Result<Vec<(String, usize)>, String> {
 	let Some(space_id) = app.stores.chats.get_chat(chat_id).and_then(|c| c["spaceId"].as_str().map(str::to_owned)) else { return Ok(Vec::new()) };
 	let Some(readout) = lesson_readout(app, chat_id) else { return Ok(Vec::new()) };
 	let Some(progress) = progress_for(app, space_id.as_str(), None)? else { return Ok(Vec::new()) };
@@ -239,7 +242,7 @@ pub(super) fn progress_files(record: Option<&Json>) -> Vec<Json> {
 }
 
 /// Each fact's place in the space's order.
-pub fn space_order_for(app: &App, space_id: &str, progress: &Json) -> HashMap<String, usize> {
+pub(crate) fn space_order_for(app: &App, space_id: &str, progress: &Json) -> HashMap<String, usize> {
 	let record = app.stores.spaces.get_space(space_id);
 	fact_space_order(progress["facts"].items(), &progress_files(record.as_ref()))
 }
@@ -272,7 +275,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		if c["spaceId"].as_str() != scope {
 			continue;
 		}
-		if c["kind"].as_str() == Some("homework") && c["deadlineId"].truthy() {
+		if ChatKind::of(c) == ChatKind::Homework && c["deadlineId"].truthy() {
 			homework_sessions.push(json!({ "chatId": c["id"], "deadlineId": c["deadlineId"], "createdAt": c["createdAt"] }));
 		}
 		let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) else { continue };
@@ -282,13 +285,13 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 			lesson.insert("plan", plan.clone());
 		}
 		lessons.push(Json::Obj(lesson));
-		if c["kind"].as_str() == Some("study") {
+		if ChatKind::of(c) == ChatKind::Study {
 			let today_stops = readout.topic_stops.iter().filter(|(_, at)| time::parse_date(at).map(local_day).as_deref() == Some(today.as_str()));
 			finished_today.extend(today_stops.map(|(node, _)| node.clone()));
 		}
 		// A lesson whose agent has not written its plan yet is the deadline's session too,
 		// uncounted. A homework lesson is never one: Study for the deadline would reopen it.
-		if c["deadlineId"].truthy() && c["kind"].as_str() != Some("homework") {
+		if c["deadlineId"].truthy() && ChatKind::of(c) != ChatKind::Homework {
 			let mut session = Obj::new();
 			session.insert("chatId", c["id"].clone());
 			session.insert("deadlineId", c["deadlineId"].clone());
@@ -328,7 +331,7 @@ pub(super) fn studied_on(app: &App, space_id: &str, day: &str) -> HashSet<String
 	let mut ids = HashSet::new();
 	for c in app.stores.chats.list_chats() {
 		let created_day = time::parse_date(c["createdAt"].str_or_empty()).map(local_day);
-		if c["kind"].as_str() != Some("study") || c["spaceId"].as_str() != Some(space_id) || created_day.as_deref() != Some(day) {
+		if ChatKind::of(&c) != ChatKind::Study || c["spaceId"].as_str() != Some(space_id) || created_day.as_deref() != Some(day) {
 			continue;
 		}
 		let record = app.stores.chats.get_chat(c["id"].str_or_empty());
@@ -484,9 +487,10 @@ pub(super) mod tests {
 		let going = [stopped, vec![kept_going("c1")]].concat();
 		app.stores.chats.save_messages(&chat_id, &going).unwrap();
 		let r = row(&app);
-		assert_eq!((r["step"].clone(), r["unfinished"].clone()), (json!({ "done": 2, "total": 3 }), json!(true)), "on the second topic");
-		app.stores.chats.save_messages(&chat_id, &[going, ended("c2", "cv"), ended("c3", "gd")].concat()).unwrap();
-		assert_eq!(row(&app).get("unfinished"), None, "reached its end");
+		assert_eq!((r["step"].clone(), r["unfinished"].clone()), (json!({ "done": 1, "total": 3 }), json!(true)), "on the second topic, the first one ticked");
+		app.stores.chats.save_messages(&chat_id, &[going, ended("c2", "cv"), vec![asked("gd")], ended("c3", "gd")].concat()).unwrap();
+		let r = row(&app);
+		assert_eq!((r["step"].clone(), r.get("unfinished")), (json!({ "done": 3, "total": 3 }), None), "reached its end, every step ticked");
 	}
 
 	#[test]

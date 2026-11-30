@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gs_json::{Json, json};
+use gs_web::http::SILENCE_LIMIT_MS;
 
-use crate::model::{ModelDownload, SILENCE_LIMIT_MS, WHISPER_MODEL_URL};
+use crate::model::{ModelDownload, WHISPER_MODEL_URL};
 use crate::test_support::{Sandbox, golden};
 
 /// Downloads take turns: one test moves the app clock, which would end another's waits.
@@ -148,7 +149,6 @@ async fn a_model_on_disk_is_returned_without_a_request_and_the_real_url_is_huggi
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[allow(clippy::disallowed_methods)] // real waits: the server is a real thread
 async fn a_server_that_goes_quiet_fails_like_nodes_fetch() {
 	let _turn = DOWNLOADS.lock().await;
 	for (reply, error) in [(Reply::Silent, "fetch failed"), (Reply::Stall, "terminated")] {

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { readStorage, writeStorage } from "@/frontend/lib/storage";
-import { draggedWidth, keyedWidth, storedWidth, type PaneBounds } from "./pane-width-model";
+import { draggedWidth, keyedWidth, storedWidth, type HandleSide, type PaneBounds } from "./pane-width-model";
+import { cn } from "@/frontend/lib/utils";
 
 const storageKey = (key: string) => `lh:pane-width:${key}`;
 
@@ -28,12 +29,14 @@ export function ResizeHandle({
 	bounds,
 	onWidth,
 	label,
+	side = "left",
 }: {
 	paneKey: string;
 	width: number;
 	bounds: PaneBounds;
 	onWidth: (width: number) => void;
 	label: string;
+	side?: HandleSide;
 }) {
 	const drag = useRef<{ startX: number; startWidth: number; last: number } | null>(null);
 	const [dragging, setDragging] = useState(false);
@@ -57,7 +60,7 @@ export function ResizeHandle({
 			aria-valuemax={bounds.max}
 			tabIndex={0}
 			onKeyDown={(e) => {
-				const next = keyedWidth(width, e.key, bounds);
+				const next = keyedWidth(width, e.key, bounds, side);
 				if (next === null) return;
 				e.preventDefault();
 				e.stopPropagation();
@@ -77,7 +80,7 @@ export function ResizeHandle({
 			onPointerMove={(e) => {
 				const d = drag.current;
 				if (!d) return;
-				d.last = draggedWidth(d.startWidth, d.startX, e.clientX, bounds);
+				d.last = draggedWidth(d.startWidth, d.startX, e.clientX, bounds, side);
 				onWidth(d.last);
 			}}
 			onPointerUp={end}
@@ -86,11 +89,14 @@ export function ResizeHandle({
 				onWidth(bounds.initial);
 				saveWidth(paneKey, null);
 			}}
-			className="group lh-no-drag absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize touch-none"
+			className={cn("group lh-no-drag absolute inset-y-0 z-20 w-1.5 cursor-col-resize touch-none", side === "left" ? "left-0" : "right-0")}
 		>
 			<span
 				aria-hidden
-				className="absolute inset-y-0 left-0 w-px transition-colors duration-(--lh-dur) group-hover:bg-ink-3 group-focus-visible:bg-ink-2 group-data-[dragging]:bg-ink-2"
+				className={cn(
+					"absolute inset-y-0 w-0.5 transition-colors duration-(--lh-dur) group-hover:bg-ink-3 group-focus-visible:bg-ink-2 group-data-[dragging]:bg-ink-2",
+					side === "left" ? "left-0" : "right-0",
+				)}
 			/>
 		</div>
 	);

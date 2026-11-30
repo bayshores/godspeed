@@ -1,10 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { EASE_IN as IN, EASE_OUT as OUT, prefersReducedMotion } from "@/frontend/components/presence";
+import { EASE_IN as IN, EASE_OUT as OUT, FAST_MS as LEAVE_MS, prefersReducedMotion } from "@/frontend/components/presence";
 
-/** The kept task leaving the right page before the book shuts (--lh-dur-fast). */
-const LEAVE_MS = 110;
-/** The two pages sliding apart or together. */
-const SLIDE_MS = 240;
+/** The two pages sliding apart or together, and the sheet and the talk moving sideways with them (useLeftSlide). */
+export const SLIDE_MS = 240;
 /** The right page rising out of the strip, or sinking into it. */
 const RISE_MS = 220;
 
@@ -21,7 +19,8 @@ interface Shot {
 	foot: number;
 }
 
-const TEXT = "[data-testid=lesson-reading]";
+/** The lesson's reading text. */
+export const TEXT = "[data-testid=lesson-reading]";
 const LEARNER = "[data-testid=user-message], [data-testid=go-ahead-mark]";
 const SHEET = "[data-testid=your-turn]";
 const BOX = "[data-testid=composer]";
@@ -94,7 +93,8 @@ export function useBookMove({
 		const turn = turnRef.current;
 		const text = column?.querySelector(TEXT);
 		const view = column?.closest(".lh-lesson-window");
-		if (!room || !column || !turn || !text || !view) return null;
+		// With an open problem out of the page, the turn has no page here: that move is the left sheet's (useLeftSlide).
+		if (!room || !column || !turn || !text || !view || turn.getClientRects().length === 0) return null;
 		return {
 			room: `${room.clientWidth} ${room.clientHeight}`,
 			beside: getComputedStyle(column).display === "grid",

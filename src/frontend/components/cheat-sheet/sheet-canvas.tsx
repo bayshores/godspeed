@@ -232,7 +232,7 @@ export function SheetCanvas({
 				</button>
 			)}
 			{paper && (
-				<span data-testid="cheat-sheet-status" className="px-1.5 text-[15px] text-ink-2">
+				<span data-testid="cheat-sheet-status" className="px-1.5 text-ui text-ink-2">
 					{paper}
 				</span>
 			)}
@@ -304,7 +304,7 @@ export function SheetCanvas({
 						<Fragment key={g.n}>
 							<p
 								data-testid="cheat-sheet-version"
-								className={cn("pointer-events-none absolute truncate text-base leading-5", i === 0 ? "font-medium text-ink" : "text-ink-2")}
+								className={cn("pointer-events-none absolute truncate text-ui leading-5", i === 0 ? "font-medium text-ink" : "text-ink-2")}
 								style={{ left: at.x, top: at.y - 30, maxWidth: Math.max(room, 0) }}
 							>
 								{labelFor(v, i === 0)}
@@ -312,7 +312,7 @@ export function SheetCanvas({
 							{g.pages.map((board) => {
 								const p = onScreen(cam, board);
 								return (
-									<p key={board.page} className="pointer-events-none absolute truncate text-base leading-5 text-ink-2" style={{ left: p.x, top: p.y + p.h + 6, width: Math.max(p.w, 40) }}>
+									<p key={board.page} className="pointer-events-none absolute truncate text-ui leading-5 text-ink-2" style={{ left: p.x, top: p.y + p.h + 6, width: Math.max(p.w, 40) }}>
 										{board.label}
 									</p>
 								);
@@ -325,7 +325,7 @@ export function SheetCanvas({
 			{pointing && (
 				<div
 					data-testid="cheat-sheet-pointing"
-					className="absolute top-3.5 left-1/2 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-4 rounded bg-ink py-2 pr-2.5 pl-[18px] text-[15px] text-background"
+					className="absolute top-3.5 left-1/2 flex max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-4 lh-notch bg-ink py-2 pr-2.5 pl-[18px] text-ui text-background"
 					onPointerDown={(e) => e.stopPropagation()}
 				>
 					<span className="min-w-0 truncate">{pointError ?? "Drag a box around the part you mean"}</span>

@@ -15,6 +15,7 @@ use gs_services::App;
 use gs_services::graph::extraction_runs::abort_extraction;
 use gs_services::jobs::{abort_job, list_jobs};
 use gs_services::jobs::observability::activity_feed;
+use gs_services::spaces::deadline_requests::abort_request;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::abort_turn;
 
@@ -22,7 +23,7 @@ use crate::http::paths::{param, query};
 use crate::http::reply::{Unhandled, error, json, json_body};
 use crate::http::route::ApiRoute;
 
-pub fn routes() -> Router<Arc<App>> {
+pub(crate) fn routes() -> Router<Arc<App>> {
 	Router::new()
 		.route("/api/jobs", ApiRoute::new().get(get_jobs).into_route())
 		.route("/api/activity", ApiRoute::new().get(get_activity).into_route())
@@ -48,10 +49,10 @@ async fn get_activity(State(app): State<Arc<App>>) -> Response {
 async fn post_abort(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	static ID: LazyLock<Re> = LazyLock::new(|| Re::new(r"^[A-Za-z0-9:_-]+$", ""));
 	let Some(body) = json_body(body).await else { return Ok(error(400, "Invalid JSON body")) };
-	let kind = body["kind"].as_str().filter(|k| matches!(*k, "job" | "extraction" | "turn"));
+	let kind = body["kind"].as_str().filter(|k| matches!(*k, "job" | "extraction" | "turn" | "request"));
 	let id = body["id"].as_str().filter(|id| !id.is_empty());
 	let (Some(kind), Some(id)) = (kind, id) else {
-		return Ok(error(400, r#"Body must be {kind: "job"|"extraction"|"turn", id: string}"#));
+		return Ok(error(400, r#"Body must be {kind: "job"|"extraction"|"turn"|"request", id: string}"#));
 	};
 	if !ID.test(id) {
 		return Ok(error(400, "Invalid id"));
@@ -67,6 +68,8 @@ async fn post_abort(State(app): State<Arc<App>>, body: Body) -> Result<Response,
 		},
 		"turn" if abort_turn(&app, id) => json(200, &ok),
 		"turn" => json(409, &json!({ "ok": false, "reason": "not_running" })),
+		"request" if abort_request(&app, id) => json(200, &ok),
+		"request" => json(409, &json!({ "ok": false, "reason": "not_running" })),
 		_ => {
 			// Idempotent: nothing in flight is the same outcome for the dock.
 			abort_extraction(&app, id);

@@ -6,8 +6,8 @@
  * Pure types, no imports.
  */
 
-/** What an outside agent changed: every MCP tool
- *  that changes something reports one, so the window can show it. */
+/** One entry of the activity log: a change and who made it (the
+ *  teacher's tools, the app, the learner), so the window can show it. */
 export interface AgentAction {
 	id: string;
 	/** ISO time. */
@@ -28,6 +28,9 @@ export interface AgentAction {
 	open?: true;
 	/** godspeed's own space check made it: listed, never visited. */
 	background?: true;
+	/** A study lesson saved its own deadline: listed, and Follow keeps the
+	 *  lesson on screen. */
+	stay?: true;
 }
 
 /** The `agent` of the app's own entries in that list (a linked folder's
@@ -37,8 +40,8 @@ const APP_SOURCE = "godspeed";
 /** The `agent` of what the learner did in the app (answers, deadlines). */
 const LEARNER_SOURCE = "you";
 
-/** An outside agent's entry: the only kind Follow and the teacher go to. */
-export function isAgentEntry(action: AgentAction): boolean {
+/** The teacher's entry: the only kind Follow and the teacher go to. */
+export function isAgentEntry(action: Pick<AgentAction, "agent">): boolean {
 	return action.agent !== APP_SOURCE && action.agent !== LEARNER_SOURCE;
 }
 
@@ -60,30 +63,29 @@ export interface ServerEvents {
 	/** The space list or a space record changed (create, edit, close,
 	 *  delete, files). */
 	"spaces-changed": Record<string, never>;
-	/** The outside agent's status changed: it checked in, went quiet, or
-	 *  a request started or stopped waiting for it. */
-	"agent-changed": Record<string, never>;
 	/** A chat's record changed WITHOUT a turn (the silent dismissal write).
 	 *  Same notify-then-fetch contract as the turn events: open views of
 	 *  the chat refetch and adopt the durable record. */
 	"record-changed": { chatId: string };
-	/** An outside agent changed something (the payload is the action). */
+	/** The agent changed something (the payload is the action). */
 	"agent-action": AgentAction;
-	/** A teaching rule was saved, undone or edited. `saved` when an outside
-	 *  agent saved one from the terminal (the window shows a notice). */
+	/** A teaching rule was saved, undone or edited. `saved` when the
+	 *  teacher saved one from an Ask page chat (the window shows a notice). */
 	"rules-changed": { saved?: { text: string; where: { area: string } | { spaceId: string }; label: string; agent: string } };
 	/** A space's linked folder brought new files (the window shows a notice). */
 	"files-added": { spaceId: string; files: { id: string; name: string; kind: "study" | "info" }[] };
 	/** Files left a space's linked folder (the window shows a notice). */
 	"files-removed": { spaceId: string; files: { id: string; name: string }[] };
-	/** A line the learner typed in the agent's terminal for the page on screen (a lesson, a cheat sheet). */
-	"terminal-line": { id: number; text: string; attachments: { name: string; mimeType: string; data: string }[] };
-	/** The teacher's chats in godspeed's terminal changed: one started, or was used or named. */
-	"teacher-chats-changed": Record<string, never>;
 	/** The vault's setting changed, or a note godspeed writes in it was written, found again or marked removed. */
 	"vault-notes-changed": Record<string, never>;
-	/** The teacher in godspeed's terminal finished answering the learner there ("done") or stopped to ask them something ("needs"). */
-	"agent-event": { kind: "done" | "needs" };
+	/** The teacher's round of work began, gained a step or ended (GET /api/teacher-work). */
+	"teacher-work": Record<string, never>;
+	/** A lesson's running turn began, gained a step, a plan or a question to allow, or ended (GET /api/chats/{id}/work). `asking`: a question to allow waits. */
+	"lesson-work": { chatId: string; asking: boolean };
+	/** A check of the picked agent (GET /api/agent/health) began or ended, or its sign-in started, ended or failed. */
+	"agent-health": Record<string, never>;
+	/** The picked agent's update (POST /api/agent/update) started, printed a line, finished or failed: `{state, line, command}`, read with readAgentUpdate (contracts/agent-health.ts). */
+	"agent-update": Record<string, unknown>;
 	/** A deadline's cheat sheet or its agent request changed. */
 	"cheat-sheet-changed": { deadlineId: string };
 	/** A space's mocks or one of their agent requests changed. */
@@ -93,6 +95,10 @@ export interface ServerEvents {
 	/** godspeed's own check of a space changed something; `run` is what Undo
 	 *  names, `said` the agent's last line. */
 	"space-checked": { run: string; spaceId: string; agent: string; lines: string[]; said: string | null };
+	/** A space's linked folder changed on disk or through the file tree. */
+	"folder-tree-changed": { spaceId: string };
+	/** Waiting workspace proposals (new study files, pending space checks) changed (GET /api/proposals). */
+	"proposals-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -107,7 +113,6 @@ export const SERVER_EVENT_TYPES = [
 	"activity-changed",
 	"chats-changed",
 	"spaces-changed",
-	"agent-changed",
 	"record-changed",
 	"agent-action",
 	"rules-changed",
@@ -117,9 +122,12 @@ export const SERVER_EVENT_TYPES = [
 	"space-checked",
 	"files-added",
 	"files-removed",
-	"terminal-line",
-	"agent-event",
-	"teacher-chats-changed",
 	"vault-notes-changed",
+	"teacher-work",
+	"lesson-work",
+	"agent-health",
+	"agent-update",
+	"folder-tree-changed",
+	"proposals-changed",
 ] as const satisfies readonly ServerEventType[];
 

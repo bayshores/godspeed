@@ -1,22 +1,24 @@
 import { useCallback, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useSpaces } from "@/frontend/components/space-context";
 import { spaceColorVar } from "@/frontend/components/space-color";
-import { MenuShell } from "@/frontend/components/menu-shell";
+import { MENU_ITEM, MenuShell } from "@/frontend/components/menu-shell";
 import { useMenuDismiss } from "@/frontend/components/use-menu-dismiss";
 import { useLessonList } from "@/frontend/components/lessons/use-lesson-list";
+import { KeyHint, keyShortcutProps } from "@/frontend/components/ui/key-hint";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
-import { BAR_TAB, barTabState, MENU_ITEM } from "./bar-look";
+import { BAR_TAB, barTabState } from "./bar-look";
 import { hasLessonsWithNoSpace, plusName } from "./top-bar-model";
 import { useCloseSpace } from "./use-close-space";
+import { ErrorLine } from "@/frontend/components/error-line";
 
 /**
- * THE + after the last tab: "Add a space", then, when any space is closed,
- * one row per closed space, then, when there are any, "Lessons with no
- * space". A click on a closed space reopens it and switches the window to
- * it. `lit` while the window shows a closed space or the lessons with no
- * space.
+ * THE + after the last tab: "Study something new" (the Study page), "Add a
+ * space", then, when any space is closed, one row per closed space, then,
+ * when there are any, "Lessons with no space". A click on a closed space
+ * reopens it and switches the window to it. `lit` while the window shows a
+ * closed space or the lessons with no space.
  */
 export function ClosedSpacesMenu({ lit, onAdd }: { lit: boolean; onAdd: () => void }) {
 	const { spaces } = useSpaces();
@@ -44,6 +46,10 @@ export function ClosedSpacesMenu({ lit, onAdd }: { lit: boolean; onAdd: () => vo
 			</button>
 			<MenuShell open={open} anchorRef={anchorRef} testid="spaces-plus-list" preferredSide="down" align="left" hang menuClass="lh-popup flex w-[260px] flex-col p-1.5">
 				<div className="flex flex-col">
+					<Link role="menuitem" to="/new" data-testid="plus-study" onClick={close} {...keyShortcutProps("new-session")} className={cn(MENU_ITEM, "justify-between gap-2")}>
+						Study something new
+						<KeyHint action="new-session" />
+					</Link>
 					<button
 						role="menuitem"
 						type="button"
@@ -59,7 +65,7 @@ export function ClosedSpacesMenu({ lit, onAdd }: { lit: boolean; onAdd: () => vo
 					{closed.length > 0 && (
 						<div role="group" aria-labelledby="closed-spaces-word" className="flex flex-col">
 							<div aria-hidden className="h-2.5" />
-							<span id="closed-spaces-word" className="px-3 pt-1 pb-1 text-[15px] text-ink-2">
+							<span id="closed-spaces-word" className="px-3 pt-1 pb-1 text-ui text-ink-2">
 								Closed
 							</span>
 							{closed.map((s) => (
@@ -83,11 +89,7 @@ export function ClosedSpacesMenu({ lit, onAdd }: { lit: boolean; onAdd: () => vo
 						</div>
 					)}
 					<LessonsWithNoSpace onPick={close} />
-					{error && (
-						<p role="alert" data-testid="spaces-plus-error" className="px-3 py-2 text-[15px] whitespace-pre-wrap text-ans-wrong">
-							{error}
-						</p>
-					)}
+					<ErrorLine error={error} data-testid="spaces-plus-error" className="px-3 py-2 text-ui whitespace-pre-wrap text-ans-wrong" />
 				</div>
 			</MenuShell>
 		</>

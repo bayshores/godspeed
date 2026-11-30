@@ -10,7 +10,7 @@ use crate::spaces::{link_folder, update_space};
 use crate::app::agent_folder::shortcut_path_problem;
 use crate::graph::study_start::path_for;
 use super::space_view::path_view;
-use super::{READING_NOTE, SpaceActions, bad_signature, change, folder_name, given, no_space};
+use super::{SpaceActions, bad_signature, change, folder_name, given, no_space};
 
 /// The signature argument cleaned: Ok(None) when not given, Err when given but not valid.
 fn signature_arg(args: &Json) -> Result<Option<Json>, ()> {
@@ -91,13 +91,7 @@ impl SpaceActions {
 	pub fn read_passage(&self, args: &Json) -> ToolOutcome {
 		let space_id = args["space_id"].str_or_empty();
 		let Some(record) = self.app.stores.spaces.get_space(space_id) else { return no_space(space_id) };
-		let at = if args["passage_id"].truthy() {
-			PassageRef::Passage(args["passage_id"].str_or_empty().to_owned())
-		} else if args["file_id"].truthy() && args["range"].truthy() {
-			PassageRef::Place { file_id: args["file_id"].str_or_empty().to_owned(), range: args["range"].str_or_empty().to_owned() }
-		} else {
-			return ToolOutcome::Err("Give passage_id, or file_id with range.".to_owned());
-		};
+		let Some(at) = PassageRef::of_args(args) else { return ToolOutcome::Err(PassageRef::REFUSAL.to_owned()) };
 		self.done(Json::from(self.app.search.read_passage(space_id, record["files"].items(), &at)), Vec::new())
 	}
 
@@ -198,7 +192,7 @@ impl SpaceActions {
 			Ok(view) => view,
 			Err(err) => return ToolOutcome::Err(err),
 		};
-		self.done(json!({ "space": view, "note": format!("Linked. {READING_NOTE}") }), vec![change(label, &Json::from(space_id), "space", space_id, "/space/files")])
+		self.done(json!({ "space": view, "note": "Linked." }), vec![change(label, &Json::from(space_id), "space", space_id, "/space/files")])
 	}
 }
 

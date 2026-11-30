@@ -31,6 +31,12 @@ describe("the lit tab", () => {
 		assert.equal(selectedTab("/", "c21", spaces), "today");
 		assert.equal(selectedTab("/", "old", spaces), "today", "even with a closed space in the window");
 	});
+	it("Ask on the Ask page and on each of its chats, whichever space is in the window", () => {
+		assert.equal(selectedTab("/ask", "c21", spaces), "ask");
+		assert.equal(selectedTab("/ask/x", "c29", spaces), "ask");
+		assert.equal(selectedTab("/ask", null, spaces), "ask");
+		assert.equal(selectedTab("/ask", "old", spaces), "ask");
+	});
 	it("the window's space on every space page and in a lesson", () => {
 		assert.equal(selectedTab("/space", "c21", spaces), "c21");
 		assert.equal(selectedTab("/graph", "c29", spaces), "c29");
@@ -61,8 +67,8 @@ describe("the + list", () => {
 		assert.equal(hasLessonsWithNoSpace([{ spaceId: "c21" }, {}]), true);
 	});
 	it("its name says what the list offers", () => {
-		assert.equal(plusName(false), "Add a space");
-		assert.equal(plusName(true), "Add a space or reopen a closed one");
+		assert.equal(plusName(false), "Study something new or add a space");
+		assert.equal(plusName(true), "Study something new, add a space or reopen a closed one");
 	});
 });
 

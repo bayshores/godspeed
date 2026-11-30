@@ -1,11 +1,11 @@
 /**
  * Undo and Edit for a rule an agent just saved, shared by the chat line
- * (lessons) and the corner notice (the terminal). Edit turns the rule into
+ * (lessons) and the corner notice (the Ask page's chat). Edit turns the rule into
  * a text box with Save and Cancel.
  */
 
 import { useState } from "react";
-import { RULE_MAX_CHARS, type RuleWhere } from "@/shared/core";
+import { RULE_MAX_CHARS, isImeComposing, type RuleWhere } from "@/shared/core";
 import { jsonInit, send, serverError } from "@/frontend/lib/api";
 
 type Mode = { kind: "saved" } | { kind: "editing"; draft: string } | { kind: "removed" } | { kind: "error"; message: string };
@@ -62,13 +62,13 @@ export function RuleEditBox({ api, draft }: { api: SavedRuleApi; draft: string }
 				data-testid="saved-rule-input"
 				onChange={(e) => api.setDraft(e.target.value)}
 				onKeyDown={(e) => {
-					if (e.key === "Enter") api.save(draft);
+					if (e.key === "Enter" && !isImeComposing(e)) api.save(draft);
 					if (e.key === "Escape") {
 						e.stopPropagation();
 						api.cancel();
 					}
 				}}
-				className="lh-well h-[28px] min-w-0 flex-1 basis-60 rounded px-2 text-[13px] text-ink"
+				className="lh-well h-[28px] min-w-0 flex-1 basis-60 lh-notch px-2 text-(length:--text-sm) text-ink"
 			/>
 			<button type="button" data-testid="saved-rule-save" disabled={api.busy || !draft.trim()} onClick={() => api.save(draft)} className="lh-btn">
 				Save

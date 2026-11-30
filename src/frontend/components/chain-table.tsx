@@ -3,8 +3,9 @@ import { chainsForSelection, formatChainLine } from "@/shared/core";
 import type { GraphChain, GraphNode } from "@/shared/core";
 import { LatexGlyph } from "@/frontend/components/latex-glyph";
 import { ON_INK, ON_INK_MAIN, PICKED_COLUMN, PickedBar } from "@/frontend/components/picked-bar";
+import { chip } from "@/frontend/components/ui/chip";
 import { FIELD } from "@/frontend/components/ui/field";
-import { TickMark } from "@/frontend/components/ui/tick-mark";
+import { CheckBox } from "@/frontend/components/ui/check-row";
 import { PixelIcon } from "@/frontend/components/ui/pixel-icon";
 import { cn } from "@/frontend/lib/utils";
 import { countLine, factCount, groupChains, groupName, matchingChains, tickState, type ChainSort, type ReasoningChain } from "./chain-table-model";
@@ -16,7 +17,7 @@ const SORTS = [
 ] as const;
 
 /** The right end of a group or chain row: how many facts and the newest. */
-const TALLY = "shrink-0 font-count text-[15px] text-ink-2";
+const TALLY = "shrink-0 font-count text-ink-2";
 
 /**
  * "All facts": every fact of the space in three levels, the lesson or
@@ -88,7 +89,7 @@ export function ChainTableBody({
 					<div className="flex flex-wrap items-center gap-3.5">
 						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 							<h1 className="lh-page-title">All facts</h1>
-							<p data-testid="chain-table-count" className="text-[15px] text-ink-2">
+							<p data-testid="chain-table-count" className="text-ui text-ink-2">
 								{countLine(nodes.length, spaceLabel)}
 							</p>
 						</div>
@@ -109,14 +110,14 @@ export function ChainTableBody({
 
 					<div className="flex flex-col gap-(--lh-gap)">
 						<div className="flex flex-col gap-1">
-							{selectMode && <h2 className="text-lg text-ink">Pick the facts to start from</h2>}
-							<p data-testid="chain-table-hint" className="text-[15px] text-ink-2">
+							{selectMode && <h2 className="lh-card-title">Pick the facts to start from</h2>}
+							<p data-testid="chain-table-hint" className="text-ui text-ink-2">
 								Picking a file or a fact also picks the facts it builds on.
 							</p>
 						</div>
 
 						<div className="flex flex-wrap items-center gap-1.5">
-							<span className="mr-1 text-[15px] text-ink-2">Sort by</span>
+							<span className="mr-1 text-ui text-ink-2">Sort by</span>
 							{SORTS.map(({ col, label }) => {
 								const on = sort.col === col;
 								return (
@@ -126,10 +127,10 @@ export function ChainTableBody({
 										data-testid={`sort-${col}`}
 										onClick={() => onSort(col)}
 										aria-sort={on ? (sort.dir === 1 ? "ascending" : "descending") : "none"}
-										className={cn("lh-btn", on ? "h-auto px-2.5 py-[5px]" : "lh-btn-quiet")}
+										className={cn("lh-btn lh-btn-small", !on && "lh-btn-quiet")}
 									>
 										{label}
-										{on && <PixelIcon name="chevron" className={cn("h-2", sort.dir === 1 ? "-rotate-90" : "rotate-90")} />}
+										{on && <PixelIcon name="chevron" className={sort.dir === 1 ? "-rotate-90" : "rotate-90"} />}
 									</button>
 								);
 							})}
@@ -137,7 +138,7 @@ export function ChainTableBody({
 
 						<div className="lh-sheet px-(--lh-inset) py-2.5">
 							{groups.length === 0 && (
-								<p data-testid="chain-table-nomatch" className="py-2.5 text-[15px] text-ink-2">
+								<p data-testid="chain-table-nomatch" className="py-2.5 text-ui text-ink-2">
 									No matching facts.
 								</p>
 							)}
@@ -154,10 +155,10 @@ export function ChainTableBody({
 												label={`Select all facts from ${group.label ?? "unlabeled"}`}
 											/>
 											<Expander open={open} onClick={() => onToggleCluster(group.key)} testid={`cluster-toggle-${group.key}`} label={`Expand ${group.label ?? "unlabeled"}`} />
-											<span title={group.label ?? undefined} className={cn("min-w-0 truncate text-lg font-medium", label ? "text-ink" : "text-ink-3")}>
+											<span title={group.label ?? undefined} className={cn("min-w-0 truncate text-item font-medium", label ? "text-ink" : "text-ink-3")}>
 												{label ?? "unlabeled"}
 											</span>
-											{group.kind === "chat" && <span className="shrink-0 rounded-sm bg-tone-2 px-[7px] py-px text-xs font-medium text-ink">Lesson</span>}
+											{group.kind === "chat" && <span className={chip("plain", "tag")}>Lesson</span>}
 											<span className="flex-1" />
 											<span className={TALLY}>{factCount(group.nodeIds.length)}</span>
 											<span className={cn(TALLY, "text-ink-3")}>{group.newestCreatedAt.slice(0, 10)}</span>
@@ -239,7 +240,7 @@ function ChainBlock({
 					label={`Select ${nameOf(chain.conclusion)} and the facts it builds on`}
 				/>
 				<Expander open={open} onClick={onToggle} testid={`chain-toggle-${chain.id}`} label={`Expand ${nameOf(chain.conclusion)}`} />
-				<span className="flex min-w-0 flex-1 flex-wrap items-center gap-y-1 text-[15px] leading-tight text-ink">
+				<span className="flex min-w-0 flex-1 flex-wrap items-center gap-y-1 text-ui leading-tight text-ink">
 					{ids.map((id, i) => (
 						<span key={id} className="flex items-center">
 							{i > 0 &&
@@ -248,7 +249,7 @@ function ChainBlock({
 								) : (
 									<LatexGlyph cmd="\land" testid={`chain-and-${chain.id}-${i}`} className="px-1.5 text-ink" />
 								))}
-							<span data-testid={`prop-chip-${id}`} className="lh-well rounded-sm px-1.5 py-0.5">
+							<span data-testid={`prop-chip-${id}`} className={chip("well")}>
 								{nameOf(id)}
 							</span>
 						</span>
@@ -264,7 +265,7 @@ function ChainBlock({
 					return (
 						<div key={id} data-testid={`prop-row-${id}`} className="lh-rise flex items-start gap-3 py-[9px] pl-[68px]">
 							<TickBox checked={selection.has(id)} onToggle={(next) => onToggleNodes([id], next)} testid={`prop-checkbox-${id}`} label={`Select ${node.name}`} />
-							<span className="min-w-0 flex-1 pt-px text-[15px] text-ink">{node.statement}</span>
+							<span className="min-w-0 flex-1 pt-px text-ui text-ink">{node.statement}</span>
 						</div>
 					);
 				})}
@@ -281,9 +282,9 @@ function Expander({ open, onClick, testid, label }: { open: boolean; onClick: ()
 			onClick={onClick}
 			aria-label={label}
 			aria-expanded={open}
-			className="flex size-5 shrink-0 items-center justify-center rounded-sm text-ink hover:bg-tone"
+			className="flex size-5 shrink-0 items-center justify-center lh-notch text-ink hover:bg-tone"
 		>
-			<PixelIcon name="chevron" className={cn("h-2.5 transition-transform duration-(--lh-dur) ease-(--lh-ease-out)", open && "rotate-90")} />
+			<PixelIcon name="chevron" className={cn("transition-transform duration-(--lh-dur) ease-(--lh-ease-out)", open && "rotate-90")} />
 		</button>
 	);
 }
@@ -316,7 +317,7 @@ function TickBox({
 				onChange={(e) => onToggle(e.target.checked)}
 				className="peer sr-only"
 			/>
-			<TickMark checked={checked} mixed={mixed} className="peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink" />
+			<CheckBox mark={checked ? "tick" : mixed ? "half" : null} />
 		</label>
 	);
 }

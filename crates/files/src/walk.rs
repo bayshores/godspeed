@@ -18,7 +18,20 @@ const GOOGLE_STUB_EXTENSIONS: [&str; 8] = [".gdoc", ".gsheet", ".gslides", ".gdr
 const SKIPPED_EXAMPLES: usize = 3;
 
 /// Folders never walked inside a linked space folder.
-const SKIPPED_DIRS: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
+pub(crate) const SKIPPED_DIRS: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
+
+/// Hidden files (where Drive and editors keep temporary ones), Office lock files and editor backups.
+pub(crate) fn is_ignored_name(name: &str) -> bool {
+	name.starts_with('.') || name.starts_with("~$") || name.ends_with('~')
+}
+
+/// True when any segment of `path` (relative to a linked folder root) is ignored or a noise directory.
+pub fn is_ignored_path(path: &Path) -> bool {
+	path.components().any(|c| {
+		let name = c.as_os_str().to_string_lossy();
+		is_ignored_name(&name) || SKIPPED_DIRS.contains(&name.as_ref())
+	})
+}
 
 /// A linked folder's files that can't be read: how many, a few names, and how many are Google
 /// Docs/Sheets/Slides links.
@@ -98,8 +111,7 @@ fn visit(dir: &Path, rel: &str, mode: &Mode, in_skipped: bool, walk: &mut Walk) 
 		if walk.capped {
 			return Ok(());
 		}
-		// Hidden files (where Drive and editors keep temporary ones), Office lock files and editor backups.
-		if name.starts_with('.') || name.starts_with("~$") || name.ends_with('~') {
+		if is_ignored_name(&name) {
 			continue;
 		}
 		let child_rel = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };

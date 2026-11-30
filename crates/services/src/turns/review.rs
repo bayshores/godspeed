@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::{clock, time};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::role::is_custom;
 use gs_core::messages::input_events::stamped_quiz_answer;
 use gs_core::messages::lesson_markers::new_review_marker;
@@ -60,20 +61,20 @@ fn skipped(app: &App, chat_id: &str, record: &Json, now: i64) -> HashSet<String>
 
 /// The open question from earlier in a Study lesson of a space: the next pick for this sitting,
 /// whether or not the window may show one now.
-pub fn open_question(app: &App, chat_id: &str, record: &Json) -> Result<Option<Json>, String> {
+fn open_question(app: &App, chat_id: &str, record: &Json) -> Result<Option<Json>, String> {
 	Ok(sitting_picks(app, chat_id, record)?.into_iter().next())
 }
 
 /// The question from earlier `of` names while it is still one this sitting may ask. The one on
 /// screen may have moved down the picks since it was served (a skip forgotten, a topic stopped,
 /// midnight), and is still his to answer, skip or ask about.
-pub fn askable(app: &App, chat_id: &str, record: &Json, of: &Json) -> Result<Option<Json>, String> {
+pub(crate) fn askable(app: &App, chat_id: &str, record: &Json, of: &Json) -> Result<Option<Json>, String> {
 	Ok(sitting_picks(app, chat_id, record)?.into_iter().find(|q| item_key(&q["of"]) == item_key(of)))
 }
 
 /// The questions from earlier this sitting may ask, the next one first.
 fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, String> {
-	let Some(space_id) = record["spaceId"].as_str().filter(|_| record["kind"].as_str() == Some("study")) else { return Ok(Vec::new()) };
+	let Some(space_id) = record["spaceId"].as_str().filter(|_| ChatKind::of(record) == ChatKind::Study) else { return Ok(Vec::new()) };
 	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(Vec::new()) };
 	let order = space_order_for(app, space_id, &progress);
 	let rank = |t: &Json| t["members"].items().iter().filter_map(|m| m.as_str().and_then(|id| order.get(id))).min().copied().unwrap_or(usize::MAX);
@@ -95,7 +96,7 @@ fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, S
 
 /// The question from earlier to show now: the one he asked the teacher about in this sitting
 /// while it is still askable, since the agent was told it stays open; otherwise one only in the
-/// sitting's first wait while the teacher reads or writes or no agent is teaching, with nothing
+/// sitting's first wait while the teacher reads or writes or no agent is picked, with nothing
 /// else open.
 pub fn next_review(app: &App, chat_id: &str) -> Result<ReviewReply, String> {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
@@ -105,7 +106,7 @@ pub fn next_review(app: &App, chat_id: &str) -> Result<ReviewReply, String> {
 	{
 		return Ok(ReviewReply::Next(Some(question)));
 	}
-	let busy = is_turn_running(app, chat_id) || !app.bridge.agent_teaching(now);
+	let busy = is_turn_running(app, chat_id);
 	if !review_window_open(&record, now, busy) {
 		return Ok(ReviewReply::Next(None));
 	}
