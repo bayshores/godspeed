@@ -71,7 +71,7 @@ pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teac
 			let wave = keys::quiet("card", "answer", answer.clone(), cx).on_click(closing(control, move |_, cx| feed.update(cx, |feed, cx| feed.wave(&key, cx))));
 			let add = keys::quiet("card", "add", "Add it myself", cx).on_click(closing(control, go(frame, Place::Space { id: space_id.clone(), page: SpacePage::Deadlines })));
 			let (frame, asks) = (frame.clone(), asks.clone());
-			let ask = keys::main("card", "ask", format!("Ask {teacher}"), cx).on_click(closing(control, move |_, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asks.clone(), cx))));
+			let ask = keys::main("card", "ask", format!("Ask {teacher}"), cx).on_click(closing(control, move |_, cx| frame.update(cx, |frame, cx| frame.ask_teacher(asks.clone(), cx))));
 			v_flex().child(lines).child(keys.child(wave).child(add).child(div().flex_1()).child(ask)).into_any_element()
 		}
 	}

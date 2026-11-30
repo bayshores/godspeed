@@ -46,7 +46,12 @@ impl Frame {
 			Place::Home => {
 				let entities = (frame.clone(), self.home.clone());
 				let last = self.last_space.clone();
-				let model = self.models.home.of((changes.feed, changes.home, now, last.clone()), || HomeModel::new(feed, now, entities, last.as_ref(), cx));
+				let extra = (self.lesson_start.version, self.corner.version);
+				let start_state = &self.lesson_start;
+				let overdue = (&self.corner.overdue_ticked, self.corner.overdue_busy, self.corner.overdue_error.as_ref());
+				let model = self.models.home.of((changes.feed, changes.home, now, last.clone(), extra), || {
+					HomeModel::new(feed, now, entities, last.as_ref(), start_state, overdue, cx)
+				});
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::SavedLesson(_) => {
@@ -90,13 +95,14 @@ pub(super) struct Changes {
 	pub(super) lesson: u64,
 }
 
+type HomeKey = (u64, u64, i64, Option<SharedString>, (u64, u64));
 type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
 #[derive(Default)]
 pub(super) struct Models {
-	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
+	home: Kept<HomeKey, HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 }

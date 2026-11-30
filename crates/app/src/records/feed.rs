@@ -138,15 +138,35 @@ impl Feed {
 		Some((color, words))
 	}
 
-	/// An outline's answer, which waves it off: it goes, and the services keep the answer.
+	/// An outline's or corner gap's answer, which waves it off: it goes, and the services keep it.
 	pub(crate) fn wave(&mut self, key: &SharedString, cx: &mut Context<Self>) {
-		let space = self.read_deadlines.as_ref().and_then(|read| read.outlines.iter().find(|outline| outline.key == *key).map(|outline| outline.space_id.to_string()));
+		let space = self.read_deadlines.as_ref().and_then(|read| {
+			read.gaps
+				.iter()
+				.find(|gap| gap.key.as_str() == key.as_ref())
+				.map(|gap| gap.space_id.clone())
+				.or_else(|| read.outlines.iter().find(|outline| outline.key == *key).map(|outline| outline.space_id.to_string()))
+		});
 		if !self.ticks.wave(key) {
 			return;
 		}
 		self.lay_ticks(cx);
 		let gap = key.to_string();
 		self.save(key, "Couldn't save that. Try again.", cx, space.map(|space| move |app: &Arc<gs_services::App>| gs_services::spaces::gaps::answer_gap(app, &space, &gap).map_err(|stop| format!("{stop:?}"))));
+	}
+
+	/// Marks an overdue deadline as answered "Not yet" in memory (used by fixed frames and
+	/// optimistic overlays before the reload lands).
+	pub(crate) fn mark_not_yet_local(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+		if self.ticks.mark_not_yet(id) {
+			self.ticks.saved(id, self.deadline_reads);
+			self.lay_ticks(cx);
+		}
+	}
+
+	/// Reads the deadlines, gaps and overdue-asked list again immediately.
+	pub(crate) fn reload_deadlines(&mut self, cx: &mut Context<Self>) {
+		self.read_deadlines(cx);
 	}
 
 	/// Saves the tick of `id` with `work`, then reads the deadlines again; a save that fails takes
@@ -258,7 +278,8 @@ impl Feed {
 		let work = move || {
 			let now = clock::now_ms();
 			let done = gs_services::spaces::list_deadlines_done_on(&app, &local_day(now));
-			Deadlines::from_lists(&gs_services::spaces::list_open_deadlines(&app), &done, &gs_services::spaces::gaps::open_gaps(&app, now))
+			let asked = gs_services::spaces::deadline_requests::overdue_asked(&app);
+			Deadlines::from_lists(&gs_services::spaces::list_open_deadlines(&app), &done, &gs_services::spaces::gaps::open_gaps(&app, now)).with_overdue_asked(asked)
 		};
 		self.reading_deadlines = bridge::read(cx, "deadlines", work, move |feed, read, cx| {
 			match read {

@@ -14,6 +14,8 @@ use super::sparse;
 use crate::frame::{Frame, go_to};
 use crate::kit::countdown::countdown;
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
+use crate::kit::home_continue::continue_card;
+use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::home_spaces::{CHIP_SIDE, chip_words, files_chip, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
@@ -58,7 +60,10 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 	let (section, inside) = (tokens.space.section, tokens.space.inside);
 	let mut stack = v_flex().w_full().items_center().child(wordmark(room.width == Width::Narrow, cx)).child(div().h(inside).flex_none()).child(study_box(model, column, window, cx));
 	stack = match model.form {
-		HomeForm::NewLearner => stack.child(div().h(inside).flex_none()).child(new_learner_row(column, cx)),
+		HomeForm::NewLearner => {
+			let cont = continue_card(&model.continue_lessons, &model.frame, window, cx).map(|card| div().w(column).child(card));
+			stack.child(div().h(inside).flex_none()).child(new_learner_row(column, cx)).children(cont.map(|c| v_flex().pt(section).child(c)))
+		}
 		HomeForm::WithData | HomeForm::NoDeadlines => {
 			let starters = starters(model, column, window, cx);
 			let band = band(model, room.width, inner.min(px(BAND)), window, cx);
@@ -66,7 +71,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		}
 	};
 	let id = ElementId::Name(format!("reg:scroll:home:{}", room.width.name()).into());
-	v_flex()
+	div()
 		.id(id)
 		.size_full()
 		.overflow_y_scroll()
@@ -134,15 +139,38 @@ fn band(model: &HomeModel, width: Width, band: Pixels, window: &mut Window, cx: 
 		(false, _) => 3,
 	};
 	let spaces = spaces(model, spaces_width, per_row, window, cx);
+	let cont = continue_card(&model.continue_lessons, &model.frame, window, cx);
 	let band_box = div().id(reg("home:band")).w(band).flex_none();
 	if model.form == HomeForm::NoDeadlines {
-		return band_box.child(v_flex().gap(section).child(no_deadlines(model, window, cx)).children(spaces)).test_support().into_any_element();
+		return band_box
+			.child(v_flex().gap(section).child(no_deadlines(model, window, cx)).children(cont).children(spaces))
+			.test_support()
+			.into_any_element();
 	}
+	let overdue = overdue_notice(
+		OverdueModel {
+			frame: model.frame.clone(),
+			deadlines: model.overdue.clone(),
+			ticked: model.overdue_ticked.clone(),
+			busy: model.overdue_busy,
+			error: model.overdue_error.clone(),
+			floating: false,
+		},
+		None,
+		cx,
+	);
 	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band };
 	let label = h_flex().w_full().child(Words::new("This week", Role::Body, two).named("home", "this-week")).child(div().flex_1()).child(add_deadline(model, window, cx));
 	let blocks = |cx: &App| v_flex().w_full().gap(px(8.)).child(block(px(96.), px(20.), cx)).child(block(px(240.), cx.look().tokens.size.block, cx));
 	let shown = part(("home", "week"), &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
-	let week_part = v_flex().flex_1().min_w_0().gap(inside).child(label).children(shown);
+	let week_part = v_flex()
+		.flex_1()
+		.min_w_0()
+		.gap(inside)
+		.child(label)
+		.children(shown)
+		.children(overdue.map(|card| div().w_full().pt(px(4.)).child(card)))
+		.children(cont.map(|card| div().w_full().pt(inside).child(card)));
 	let layout = if beside { h_flex().items_start().gap(px(BAND_GAP)) } else { v_flex().gap(section) };
 	band_box.child(layout.w_full().child(week_part).children(spaces)).test_support().into_any_element()
 }

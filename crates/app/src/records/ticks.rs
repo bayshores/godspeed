@@ -13,8 +13,10 @@ use crate::motion::moment::Moment;
 pub(crate) struct Ticks {
 	/// Each deadline the learner changed, in the order changed.
 	deadlines: Vec<Tick>,
-	/// The outlines answered, by key, while they are laid over the reads.
+	/// The outlines and corner gaps answered, by key, while they are laid over the reads.
 	waved: Vec<(SharedString, Laid)>,
+	/// Overdue deadlines answered "Not yet", by deadline id, while laid over the reads.
+	not_yet: Vec<(SharedString, Laid)>,
 	/// The last save that failed: the deadline's id or the outline's key, and what the page says.
 	failure: Option<(SharedString, SharedString)>,
 }
@@ -63,11 +65,23 @@ impl Ticks {
 		true
 	}
 
+	/// Overdue deadline answered "Not yet": hidden from overdue prompts until a read holds it.
+	pub(crate) fn mark_not_yet(&mut self, id: &SharedString) -> bool {
+		if self.not_yet.iter().any(|(asked, _)| asked == id) {
+			return false;
+		}
+		self.failure = None;
+		self.not_yet.push((id.clone(), Laid::Saving));
+		true
+	}
+
 	/// The save of the tick of `id` (a deadline's id or an outline's key) answered once `reads`
 	/// reads had begun.
 	pub(crate) fn saved(&mut self, id: &str, reads: u64) {
 		let lays = self.deadlines.iter_mut().filter(|tick| tick.id == id).map(|tick| &mut tick.laid);
-		for laid in lays.chain(self.waved.iter_mut().filter(|(key, _)| key == id).map(|(_, laid)| laid)) {
+		let waved = self.waved.iter_mut().filter(|(key, _)| key == id).map(|(_, laid)| laid);
+		let not_yet = self.not_yet.iter_mut().filter(|(key, _)| key == id).map(|(_, laid)| laid);
+		for laid in lays.chain(waved).chain(not_yet) {
 			*laid = Laid::Saved(reads);
 		}
 	}
@@ -76,6 +90,7 @@ impl Ticks {
 	pub(crate) fn failed(&mut self, id: &SharedString, words: SharedString) {
 		self.deadlines.retain(|tick| tick.id != *id);
 		self.waved.retain(|(key, _)| key != id);
+		self.not_yet.retain(|(key, _)| key != id);
 		self.failure = Some((id.clone(), words));
 	}
 
@@ -87,6 +102,7 @@ impl Ticks {
 			tick.laid = Laid::Read;
 		}
 		self.waved.retain(|(_, laid)| !held(*laid));
+		self.not_yet.retain(|(_, laid)| !held(*laid));
 	}
 
 	/// When the deadline `id` was last marked done or undone.
@@ -115,6 +131,12 @@ impl Ticks {
 		// A day with no due time sorts last, as the services sort it.
 		lists.open.sort_by_key(|deadline| deadline.due_ms.unwrap_or(i64::MAX));
 		lists.outlines.retain(|outline| !self.waved.iter().any(|(key, _)| *key == outline.key));
+		lists.gaps.retain(|gap| !self.waved.iter().any(|(key, _)| key.as_ref() == gap.key.as_str()));
+		for (asked, _) in &self.not_yet {
+			if !lists.overdue_asked.contains(asked) {
+				lists.overdue_asked.push(asked.clone());
+			}
+		}
 		lists
 	}
 }

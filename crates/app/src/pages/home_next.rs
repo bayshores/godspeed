@@ -4,11 +4,13 @@
 //! the newest unfinished lesson, the first topic to work on.
 
 use gpui_kit::SharedString;
+use gs_core::study::homework::has_problems;
 
 use super::home::{SpaceRef, color_index_of, deadline_progress};
 use crate::derive::home::{MainKey, due_this_week, main_key, main_row_id, starter_label};
-use crate::derive::next::{Source, topics_to_work_on, unfinished_across};
+use crate::derive::next::{Source, all_unfinished_across, continue_key_label, left_when, topics_to_work_on, unfinished_across};
 use crate::derive::time_left;
+use crate::kit::home_continue::ContinueLesson;
 use crate::records::Read;
 use crate::records::deadlines::Deadline;
 use crate::records::feed::Snapshot;
@@ -99,4 +101,37 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 		});
 	}
 	Read::Ready(starters)
+}
+
+/// The unfinished lessons shown in Home's Continue card under deadlines, newest first, omitting
+/// any lesson already continued by Home's picked deadline.
+pub(crate) fn continue_lessons(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Vec<ContinueLesson> {
+	let progress = deadline_progress(data);
+	let picked_chat = data.deadlines.ready().and_then(|lists| {
+		let this_week: Vec<&Deadline> = lists.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
+		let picked_id = main_row_id(&this_week, &progress, now_ms)?;
+		let deadline = this_week.into_iter().find(|d| d.id == picked_id)?;
+		let found = progress.get(deadline.id.as_ref()).copied()?;
+		if has_problems(&deadline.kind) { found.continue_homework.as_ref() } else { found.continue_study_chat_id.as_ref() }
+	});
+	let sources: Vec<Source> = open
+		.iter()
+		.filter_map(|space| data.progress.get(&space.id).and_then(Read::ready).map(|p| Source { id: Some(&space.id), color_index: Some(space.color_index), progress: p }))
+		.chain(data.no_space.ready().map(|p| Source { id: None, color_index: None, progress: p }))
+		.collect();
+	let space_name = |id: &str| open.iter().find(|space| space.id == id).map(|space| space.name.clone());
+	all_unfinished_across(&sources)
+		.into_iter()
+		.filter(|row| picked_chat.is_none_or(|chat_id| chat_id != &row.lesson.chat_id))
+		.map(|row| ContinueLesson {
+			chat_id: row.lesson.chat_id.clone(),
+			title: row.lesson.title.clone(),
+			space_name: row.space.and_then(space_name),
+			color_index: row.color_index,
+			when: left_when(row.lesson, now_ms),
+			blocks: row.blocks,
+			is_homework: row.lesson.problems.is_some(),
+			key_label: continue_key_label(row.lesson),
+		})
+		.collect()
 }

@@ -375,7 +375,7 @@ mod tests {
 	}
 
 	fn row(id: &str, updated_at: &str, unfinished: bool) -> LessonRow {
-		LessonRow { chat_id: id.into(), title: id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step: None, problems: None, answers: vec![], deadline_id: None }
+		LessonRow { chat_id: id.into(), title: id.into(), kind: "study".into(), updated_at: updated_at.to_owned(), unfinished, step: None, problems: None, stop_next: None, in_topic: None, answers: vec![], deadline_id: None }
 	}
 
 	#[test]

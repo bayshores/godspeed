@@ -9,7 +9,7 @@
 //! left and dims it; Undo plays it back. A click on a block opens its card.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Interpolate as _;
+use gpui_kit::base::{Interpolate as _, Selectable as _};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
@@ -23,6 +23,7 @@ use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
 use crate::frame::mark_done;
 use crate::look::ActiveLook as _;
+use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::pages::home::{HomeModel, HomePage, Week, color_index_of};
 
@@ -153,10 +154,14 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let color_of_name = if outline { tokens.text.two } else { words };
 	let struck = striking(fit(Words::new(item.name.clone(), Role::Key, color_of_name).named("week", &id)), fit(Words::new(item.name.clone(), Role::Key, color_of_name)), strike);
 	let when = item.detail.clone().filter(|_| detail).map(|when| Words::new(when, Role::Ui, tokens.text.three).named("week", &format!("{id}-when")).cut());
+	let lit = model.lit_deadline.as_ref().is_some_and(|(lit_id, moment)| {
+		let moves = &cx.look().moves.lesson;
+		*lit_id == id && moment.at(moves.lit_out, moves.lit_in.length + moves.lit_held, Travel::Tone, window, cx) < 1.
+	});
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat).border_1().border_dashed().border_color(fill).child(mark)
 	} else {
-		Key::new(ctl("week", &id), KeyKind::Plain).fill_share(1. - check).lead(mark, slot(tick_key(model, &id, item.done, cx)))
+		Key::new(ctl("week", &id), KeyKind::Plain).selected(lit).fill_share(1. - check).lead(mark, slot(tick_key(model, &id, item.done, cx)))
 	};
 	let key = key.w_full().min_w_0();
 	let (key, line) = if under {

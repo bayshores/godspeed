@@ -65,6 +65,10 @@ pub(crate) struct LessonRow {
 	pub(crate) unfinished: bool,
 	pub(crate) step: Option<Count>,
 	pub(crate) problems: Option<Count>,
+	/// Where an unfinished lesson stopped, if it stopped on a topic boundary.
+	pub(crate) stop_next: Option<SharedString>,
+	/// The topic an unfinished lesson is in the middle of, if any.
+	pub(crate) in_topic: Option<SharedString>,
 	/// Its graded answers, oldest first.
 	pub(crate) answers: Vec<Answered>,
 	pub(crate) deadline_id: Option<SharedString>,
@@ -96,6 +100,10 @@ pub(crate) struct DeadlineProgress {
 	pub(crate) problems: Option<Count>,
 	/// An unfinished Study session, and when it stopped if it did.
 	pub(crate) continue_study: Option<Option<i64>>,
+	/// The chat id of that unfinished Study session, when present.
+	pub(crate) continue_study_chat_id: Option<SharedString>,
+	/// The chat id of the latest unfinished homework session for this deadline, when present.
+	pub(crate) continue_homework: Option<SharedString>,
 	/// Where that session is: the topic it goes on with, or the one it is in the middle of.
 	pub(crate) continue_next: Option<SharedString>,
 	pub(crate) continue_in: Option<SharedString>,
@@ -164,6 +172,7 @@ impl LessonRow {
 	}
 
 	fn from_payload(lesson: &Json) -> LessonRow {
+		let words = |value: &Json| value.as_str().filter(|text| !text.is_empty()).map(|text| SharedString::from(text.to_owned()));
 		LessonRow {
 			chat_id: text(&lesson["chatId"]),
 			title: text(&lesson["title"]),
@@ -172,6 +181,8 @@ impl LessonRow {
 			unfinished: lesson["unfinished"].as_bool() == Some(true),
 			step: Count::from(&lesson["step"]),
 			problems: Count::from(&lesson["problems"]),
+			stop_next: words(&lesson["stop"]["next"]),
+			in_topic: words(&lesson["inTopic"]),
 			answers: lesson["answers"].items().iter().map(Answered::of).collect(),
 			deadline_id: lesson["deadlineId"].as_str().map(|id| id.to_owned().into()),
 		}
@@ -192,6 +203,8 @@ impl DeadlineProgress {
 			ready: deadline["ready"].as_f64(),
 			problems: Count::from(&deadline["problems"]),
 			continue_study: study.as_obj().map(|_| study["stop"]["at"].as_str().and_then(time::parse_date)),
+			continue_study_chat_id: words(&study["chatId"]),
+			continue_homework: words(&deadline["continueHomework"]),
 			continue_next: words(&study["stop"]["next"]),
 			continue_in: words(&study["inTopic"]),
 			study_ended_today: deadline["studyEndedToday"].as_bool() == Some(true),

@@ -77,11 +77,27 @@ pub(crate) struct Deadlines {
 	/// The ones ticked done on the day of the read, which stay on Home, done, until the day ends.
 	pub(crate) done_today: Vec<Deadline>,
 	pub(crate) outlines: Vec<Outline>,
+	/// Every open space's missing-deadline gap, including non-rhythm gaps shown in the corner card.
+	pub(crate) gaps: Vec<Gap>,
+	/// The overdue deadline ids the learner already answered "Not yet" to.
+	pub(crate) overdue_asked: Vec<SharedString>,
 }
 
 impl Deadlines {
 	pub(crate) fn from_lists(open: &[Json], done_today: &[Json], gaps: &[Gap]) -> Deadlines {
-		Deadlines { open: open.iter().map(Deadline::from_record).collect(), done_today: done_today.iter().map(Deadline::from_record).collect(), outlines: gaps.iter().filter_map(Outline::of).collect() }
+		Deadlines {
+			open: open.iter().map(Deadline::from_record).collect(),
+			done_today: done_today.iter().map(Deadline::from_record).collect(),
+			outlines: gaps.iter().filter_map(Outline::of).collect(),
+			gaps: gaps.to_vec(),
+			overdue_asked: Vec::new(),
+		}
+	}
+
+	/// Attaches the overdue deadline ids the learner already answered "Not yet" to.
+	pub(crate) fn with_overdue_asked(mut self, asked: Vec<String>) -> Deadlines {
+		self.overdue_asked = asked.into_iter().map(SharedString::from).collect();
+		self
 	}
 
 	/// The ones ticked done on `now_ms`'s day. Each draw asks, so a done one leaves when the day

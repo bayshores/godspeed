@@ -2,22 +2,26 @@
 //! (the study field, the space it studies in, a nudge of the box); `HomeModel` is what the page
 //! shows, worked out from the feed on each frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
 use gs_core::study::progress::TopicStatus;
 
-use super::home_next::{Starter, starters};
+use super::home_next::{Starter, continue_lessons, starters};
+use crate::derive::gap_card::overdue_to_ask;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::{Studied, studied};
 use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
+use crate::kit::home_continue::ContinueLesson;
 use crate::motion::moment::Moment;
 use crate::records::Read;
+use crate::records::deadlines::Deadline;
 use crate::records::feed::{Feed, Snapshot};
+use crate::records::lesson_start::LessonStartState;
 use crate::records::ticks::Ticks;
 use crate::records::progress::{Count, DeadlineProgress, SpaceProgress};
 use crate::records::spaces::Space;
@@ -32,18 +36,47 @@ pub(crate) struct HomePage {
 	nudged: Option<Moment>,
 	/// The week shows every block, not only the first few of a full day.
 	unfolded: bool,
+	/// Deadline highlighted once after returning from a lesson's Done for today.
+	lit_deadline: Option<(SharedString, Moment)>,
 	_field: Subscription,
 }
 
 impl HomePage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> HomePage {
 		let field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("What do you want to study?"));
-		let _field = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| {
-			if matches!(event, InputEvent::PressEnter { .. }) {
-				page.study(window, cx);
+		let _field = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
+			InputEvent::PressEnter { .. } => page.study(window, cx),
+			InputEvent::Change => {
+				if let Some(frame) = page.frame.upgrade() {
+					frame.update(cx, |frame, cx| frame.clear_lesson_start_error(cx));
+				}
 			}
+			_ => {}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, _field }
+		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, _field }
+	}
+
+	/// Restores `topic` into the study field after a failed lesson start so the learner's words
+	/// are never lost.
+	pub(crate) fn restore_topic(&mut self, topic: String, window: AnyWindowHandle, cx: &mut Context<Self>) {
+		let field = self.field.clone();
+		cx.defer(move |cx| {
+			let _ = window.update(cx, |_, window, cx| {
+				field.update(cx, |field, cx| {
+					if field.value().trim().is_empty() {
+						field.set_value(&topic, window, cx);
+					}
+				});
+			});
+		});
+		cx.notify();
+	}
+
+	/// Lights up `deadline_id` once in Home's week after returning from a lesson's Done for today.
+	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "called by Frame::light_home_deadline; tested in layout_check::screens_home_live"))]
+	pub(crate) fn light_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
+		self.lit_deadline = Some((deadline_id, Moment::now(cx)));
+		cx.notify();
 	}
 
 	/// The "+2" under a full day: every block shows, or only the first few again.
@@ -55,6 +88,10 @@ impl HomePage {
 	/// "Study": with words typed, starts a real lesson on that topic in the chip's space; with
 	/// none, the field takes the keys and the box steps up for a moment.
 	pub(crate) fn study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(frame) = self.frame.upgrade() else { return };
+		if frame.read(cx).lesson_start_busy() {
+			return;
+		}
 		let topic = self.field.read(cx).value().trim().to_owned();
 		if topic.is_empty() {
 			self.nudged = Some(Moment::now(cx));
@@ -63,7 +100,6 @@ impl HomePage {
 			return;
 		}
 		self.field.update(cx, |field, cx| field.set_value("", window, cx));
-		let Some(frame) = self.frame.upgrade() else { return };
 		let space = {
 			let frame = frame.read(cx);
 			let refs = open_refs(frame.feed().read(cx).data());
@@ -133,6 +169,18 @@ pub(crate) struct HomeModel {
 	/// "No deadlines yet. Quigley can add them from your files."
 	pub(crate) no_deadlines: String,
 	pub(crate) teacher: SharedString,
+	/// Unfinished lessons shown in the Continue card under deadlines.
+	pub(crate) continue_lessons: Vec<ContinueLesson>,
+	/// Overdue deadlines asking "Done?" / "Not yet", paired with their space colors.
+	pub(crate) overdue: Vec<(Deadline, usize)>,
+	pub(crate) overdue_ticked: HashSet<SharedString>,
+	pub(crate) overdue_busy: bool,
+	pub(crate) overdue_error: Option<SharedString>,
+	/// In-flight lesson start guard key and last failure message.
+	pub(crate) lesson_busy: Option<SharedString>,
+	pub(crate) lesson_error: Option<SharedString>,
+	/// Deadline id highlighted once on return from a lesson.
+	pub(crate) lit_deadline: Option<(SharedString, Moment)>,
 }
 
 #[derive(Clone)]
@@ -210,7 +258,15 @@ pub(crate) struct SpaceRow {
 
 impl HomeModel {
 	/// `last` is the space whose page was open last, which the box's chip starts on.
-	pub(crate) fn new(feed: &Feed, now_ms: i64, (frame, page): (Entity<Frame>, Entity<HomePage>), last: Option<&SharedString>, cx: &App) -> HomeModel {
+	pub(crate) fn new(
+		feed: &Feed,
+		now_ms: i64,
+		(frame, page): (Entity<Frame>, Entity<HomePage>),
+		last: Option<&SharedString>,
+		start_state: &LessonStartState,
+		(overdue_ticked, overdue_busy, overdue_error): (&HashSet<SharedString>, bool, Option<&SharedString>),
+		cx: &App,
+	) -> HomeModel {
 		let data = feed.data();
 		let open: Vec<&Space> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
 		let refs = open_refs(data);
@@ -222,6 +278,16 @@ impl HomeModel {
 		let state = page.read(cx);
 		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher_name();
+		let overdue = data
+			.deadlines
+			.ready()
+			.map(|lists| {
+				overdue_to_ask(&lists.open, &lists.overdue_asked, now_ms)
+					.into_iter()
+					.map(|d| (d.clone(), color_index_of(&refs, &d.space_id)))
+					.collect()
+			})
+			.unwrap_or_default();
 		HomeModel {
 			form,
 			field: state.field.clone(),
@@ -234,6 +300,14 @@ impl HomeModel {
 			spaces: data.spaces.map(|_| space_rows(data, &open, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
+			continue_lessons: continue_lessons(data, &refs, now_ms),
+			overdue,
+			overdue_ticked: overdue_ticked.clone(),
+			overdue_busy,
+			overdue_error: overdue_error.cloned(),
+			lesson_busy: start_state.busy_on.clone(),
+			lesson_error: start_state.error.clone(),
+			lit_deadline: state.lit_deadline.clone(),
 			open: refs,
 			frame,
 			page,

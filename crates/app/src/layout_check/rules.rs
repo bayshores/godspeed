@@ -133,14 +133,25 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 		.collect()
 }
 
+/// True when `element` sits inside the floating bottom corner slot (`reg:corner-slot`, drawn on a
+/// deferred overlay layer over the page).
+fn in_corner_slot(element: &Found) -> bool {
+	element.region_base() == "reg:corner-slot" || element.around.iter().any(|name| region_base(name) == "reg:corner-slot")
+}
+
 /// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
-/// scrolling region only the part it shows is compared.
+/// scrolling region only the part it shows is compared. Elements in the floating corner slot are
+/// compared against each other so corner cards never collide with notices or each other, without
+/// treating intentional floating over the page as a breach.
 pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	for kinds in [REGIONS, CONTROLS_AND_TEXTS] {
 		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
 		for (at, one) in group.iter().enumerate() {
 			for other in &group[at + 1..] {
+				if in_corner_slot(one) != in_corner_slot(other) {
+					continue;
+				}
 				if !one.inside(other) && !other.inside(one) && overlap(one.shown, other.shown) {
 					breaches.push(format!("rule 2, covered: {} and {}", one.shows(), other.shows()));
 				}
