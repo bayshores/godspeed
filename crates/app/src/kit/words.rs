@@ -4,7 +4,7 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
+use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
@@ -204,14 +204,32 @@ pub(crate) fn in_role(role: Role, color: Hsla, cx: &App) -> Div {
 		.text_color(color)
 }
 
+/// Collapses line breaks into single spaces so single-line text shaping never panics on `\n` or `\r`.
+pub(crate) fn single_line_text(text: &str) -> String {
+	if !text.contains(['\r', '\n']) {
+		return text.to_owned();
+	}
+	text.split(['\r', '\n']).map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Shapes `text` onto a single line after normalizing any line breaks, preventing `gpui`'s
+/// `shape_line` panic when user-authored text contains `\n` or `\r`.
+pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color: Hsla, window: &Window) -> ShapedLine {
+	let clean = single_line_text(text);
+	let len = clean.len();
+	let run = TextRun { len, font, color, background_color: None, underline: None, strikethrough: None };
+	window.text_system().shape_line(SharedString::from(clean), font_size, &[run], None)
+}
+
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
+	let clean = single_line_text(text);
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
 	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
 	let face = Font { weight: type_role.weight, style, features: role.features(), ..font(role.face(tokens)) };
-	let run = TextRun { len: text.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
-	window.text_system().layout_line(text, type_role.size, &[run], None).width
+	let run = TextRun { len: clean.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
+	window.text_system().layout_line(&clean, type_role.size, &[run], None).width
 }
 
 impl RenderOnce for Words {
@@ -276,5 +294,53 @@ mod tests {
 		assert_eq!(Role::Body.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
 		assert_eq!(Role::Code.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
+	}
+
+	#[test]
+	fn single_line_text_removes_line_breaks_from_multiline_descriptions() {
+		assert_eq!(single_line_text(""), "");
+		assert_eq!(single_line_text("\n"), "");
+		assert_eq!(single_line_text("\r\n"), "");
+		assert_eq!(single_line_text("Plain title"), "Plain title");
+		assert_eq!(single_line_text("Line one\nLine two"), "Line one Line two");
+		assert_eq!(single_line_text("Line one\r\nLine two"), "Line one Line two");
+		assert_eq!(single_line_text("  First line \r\n\n  Second line\rThird line  "), "First line Second line Third line");
+		for sample in ["", "\n", "\r\n", "Line one\nLine two\r\nLine three"] {
+			let cleaned = single_line_text(sample);
+			assert!(!cleaned.contains('\n') && !cleaned.contains('\r'), "cleaned text must not contain line breaks: {cleaned:?}");
+		}
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod headless_tests {
+	use gpui_kit::{Context, px, size};
+
+	use super::*;
+	use crate::headless;
+
+	struct EmptyView;
+
+	impl Render for EmptyView {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			div().size_full()
+		}
+	}
+
+	#[test]
+	fn shape_single_line_handles_newlines_and_carriage_returns_without_panicking() {
+		let mut cx = headless::context();
+		let (window, _) = headless::open(&mut cx, size(px(400.), px(200.)), |_, cx| cx.new(|_| EmptyView));
+		cx.update_window(window, |_, window, cx| {
+			let tokens = &cx.look().tokens;
+			let face = Font { family: tokens.fonts.ui.into(), style: FontStyle::Italic, ..Font::default() };
+			for sample in ["", "\n", "\r\n", "Line one\nLine two", "Line one\r\n\r\nLine two"] {
+				let shaped = shape_single_line(sample, px(16.), face.clone(), tokens.text.one, window);
+				if !sample.trim().is_empty() {
+					assert!(shaped.width > px(0.), "expected positive shaped width for {sample:?}");
+				}
+			}
+		})
+		.unwrap();
 	}
 }

@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, SharedString, TestSupportExt as _, TextAlign, TextRun, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
 use gs_core::study::progress::TopicStatus;
 
 use super::reveal::ConstellationReveal;
@@ -15,6 +15,7 @@ use crate::derive::graph::{Cam, CamFrame, FindMatches, MOON_PITCH, Proj, STAR_CA
 use crate::derive::graph_figures::{EdgeSeg, Figures, fact_path, rest_lines, route_topic_link};
 use crate::derive::graph_layout::{Cluster, MARK_W, NAME_LINE, NAME_PX, Sky, names_hidden};
 use crate::kit::reg_fills;
+use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::records::graph::{GraphData, GraphFactRecord};
@@ -210,7 +211,7 @@ fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 		let tokens = &cx.look().tokens;
 		let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
 		let color = tokens.text.three;
-		let line = window.text_system().shape_line(SharedString::from(note.clone()), px(13.), &[TextRun { len: note.len(), font, color, background_color: None, underline: None, strikethrough: None }], None);
+		let line = shape_single_line(note, px(13.), font, color, window);
 		let x = origin.x + (bounds.size.width - line.width) / 2.;
 		let y = origin.y + bounds.size.height - px(28.);
 		let _ = line.paint(point(x, y), px(18.), TextAlign::Left, None, window, cx);
@@ -409,8 +410,7 @@ fn paint_cluster_name(st: &PaintState, k: &Cluster, alpha: f32, bounds: Bounds<P
 	let has_mark = k.status != TopicStatus::Untested;
 
 	for (idx, line_str) in k.text.iter().enumerate() {
-		let text = SharedString::from(line_str.clone());
-		let shaped = window.text_system().shape_line(text, px(font_px), &[TextRun { len: line_str.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None }], None);
+		let shaped = shape_single_line(line_str, px(font_px), font.clone(), color, window);
 		let mark_off = if idx == 0 && has_mark { MARK_W } else { 0. };
 		let total_w = f32::from(shaped.width) + mark_off;
 		let line_x = (sx - total_w / 2.).clamp(8., (f32::from(bounds.size.width) - total_w - 8.).max(8.));
@@ -433,7 +433,7 @@ fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixels>, window
 		label = format!("{}…", label.chars().take(43).collect::<String>());
 	}
 	let font = Font { family: tokens.fonts.ui.into(), ..Font::default() };
-	let shaped = window.text_system().shape_line(SharedString::from(label.clone()), px(12.5), &[TextRun { len: label.len(), font, color: tokens.bar.ink, background_color: None, underline: None, strikethrough: None }], None);
+	let shaped = shape_single_line(&label, px(12.5), font, tokens.bar.ink, window);
 	let tag_w = f32::from(shaped.width) + 16.;
 	let tag_h = 24.0f32;
 	let w = f32::from(bounds.size.width);

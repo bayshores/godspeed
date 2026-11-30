@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Font, FontStyle, Pixels, ScrollHandle, SharedString, TestSupportExt as _, TextAlign, TextRun, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Font, FontStyle, Pixels, ScrollHandle, SharedString, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
 
 use super::home::COLUMN;
 use super::progress_continue::continue_card;
@@ -24,7 +24,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, shape_single_line};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
@@ -98,21 +98,13 @@ fn cover_signature(model: &ProgressModel, shown: &Shown, width: Pixels, window: 
 					|_, _, _| {},
 					move |bounds, (), window, cx| {
 						let font = Font { family: family.into(), style: FontStyle::Italic, ..Font::default() };
-						let pale = window.text_system().shape_line(
-							label.clone(),
-							size_px,
-							&[TextRun { len: label.len(), font: font.clone(), color: base_ink, background_color: None, underline: None, strikethrough: None }],
-							None,
-						);
-						let inked = window.text_system().shape_line(
-							label.clone(),
-							size_px,
-							&[TextRun { len: label.len(), font, color: full_ink, background_color: None, underline: None, strikethrough: None }],
-							None,
-						);
+						let pale = shape_single_line(&label, size_px, font.clone(), base_ink, window);
+						let inked = shape_single_line(&label, size_px, font, full_ink, window);
 						let avail = f32::from(bounds.size.width).max(1.);
 						let text_w = f32::from(pale.width).min(avail);
-						let _ = pale.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
+						window.with_content_mask(Some(ContentMask { bounds }), |window| {
+							let _ = pale.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
+						});
 						let ink_w = (text_w * share).clamp(0., avail);
 						if ink_w > 0.5 {
 							let mask = Bounds::new(bounds.origin, size(px(ink_w), bounds.size.height));

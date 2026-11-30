@@ -291,3 +291,20 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
 	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
 }
+
+#[test]
+fn progress_cover_signature_renders_multiline_space_description_without_panicking() {
+	let (mut cx, window, _frame) = open(
+		WIDE,
+		|_| {
+			let mut snap = progress_full(clock::now_ms());
+			if let Some(Read::Ready(progress)) = snap.progress.get_mut(&SharedString::from(FULL)) {
+				progress.description = Some("Line one of the space description\nLine two with more details\r\nLine three that runs well past the column edge to check clipping cleanly".into());
+			}
+			snap
+		},
+		progress(FULL),
+	);
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("progress:cover-signature")), "cover signature renders cleanly for a multi-line space description");
+}
