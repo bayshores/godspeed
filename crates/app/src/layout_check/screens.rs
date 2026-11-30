@@ -20,21 +20,23 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 
-use super::lesson_views::{self, LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_fields, screens_popups, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
+use super::lesson_fixture::CHAT_ID;
+use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_fields, screens_live_lesson, screens_popups, screens_reading, screens_sound, screens_state, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
 use crate::pages::activity::ActivityRoom;
 use crate::pages::home::HomeForm;
-use crate::pages::lesson::{NextKey, Question, Waits};
+use crate::pages::lesson::{NextKey, Waits};
 use crate::pages::progress::{Now, ProgressForm};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
+use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 18;
+const PLACE_ARMS: usize = 17;
 const HOME_ARMS: usize = 5;
 const PROGRESS_ARMS: usize = 5;
 
@@ -78,6 +80,7 @@ fn one(name: &'static str, place: Place) -> Vec<Screen> { vec![Screen::plain(nam
 /// checked screen is accounted for in this one list.
 pub(super) const NAMED: &[(&str, fn())] = &[
 	("fields:all", screens_fields::all_fields_pass_layout_at_the_four_widths),
+	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
@@ -100,7 +103,7 @@ fn places() -> [Place; PLACE_ARMS] {
 		Place::NoSpace(SpacePage::Deadlines), Place::NoSpace(SpacePage::Graph),
 		Place::Deadline("dl_mid".into()), Place::CheatSheet("dl_mid".into()),
 		Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() },
-		Place::Lesson(Some(lesson_views::SPACE.into())), Place::SavedLesson("chat_a".into()), Place::Gone("/missing".into()),
+		Place::SavedLesson(CHAT_ID.into()), Place::Gone("/missing".into()),
 	]
 }
 
@@ -127,9 +130,8 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 		Place::Deadline(_) => (12, one("deadline", Place::Deadline("dl_mid".into()))),
 		Place::CheatSheet(_) => (13, one("cheat-sheet", Place::CheatSheet("dl_mid".into()))),
 		Place::Mock { .. } => (14, one("mock", Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() })),
-		Place::Lesson(_) => (15, lesson_screens()),
-		Place::SavedLesson(_) => (16, one("saved-lesson", Place::SavedLesson("chat_a".into()))),
-		Place::Gone(_) => (17, one("gone", Place::Gone("/missing".into()))),
+		Place::SavedLesson(_) => (15, lesson_screens()),
+		Place::Gone(_) => (16, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 
@@ -252,12 +254,12 @@ fn now_screen_name(now: &Now) -> &'static str {
 
 fn lesson_state_screen(waits: &Waits) -> &'static str {
 	match waits {
-		Waits::Asking(asking) => match asking.question {
-			Question::Choice => "c-lesson-arrival",
-			Question::Typed => "c-lesson-typed-band",
+		Waits::Asking(asking) => match asking.question.kind {
+			QuestionKind::Choice { .. } => "c-lesson-arrival",
+			QuestionKind::Typed { .. } => "c-lesson-typed-band",
 		},
 		Waits::Nothing(next) => match next {
-			Some(NextKey::Continue) => "c-lesson-continue",
+			Some(NextKey::Continue { .. }) => "c-lesson-continue",
 			Some(NextKey::DoneForToday) => "c-lesson-end",
 			Some(NextKey::StartAgain) => "c-lesson-start-again",
 			None => "c-lesson-first",

@@ -6,7 +6,7 @@
 use gpui_kit::SharedString;
 
 use super::home::{SpaceRef, color_index_of, deadline_progress};
-use crate::derive::home::{due_this_week, main_key, main_row_id, starter_label};
+use crate::derive::home::{MainKey, due_this_week, main_key, main_row_id, starter_label};
 use crate::derive::next::{Source, topics_to_work_on, unfinished_across};
 use crate::derive::time_left;
 use crate::records::Read;
@@ -23,6 +23,14 @@ pub(crate) enum StarterKind {
 	Topic,
 }
 
+/// What pressing a starter row opens or starts.
+#[derive(Clone)]
+pub(crate) enum StarterAction {
+	Deadline { space_id: SharedString, deadline_id: SharedString, homework: bool },
+	Lesson { chat_id: SharedString },
+	Topic { space_id: Option<SharedString>, topic_id: String },
+}
+
 #[derive(Clone)]
 pub(crate) struct Starter {
 	pub(crate) kind: StarterKind,
@@ -33,8 +41,8 @@ pub(crate) struct Starter {
 	pub(crate) late: bool,
 	/// Its space's color; none for a lesson with no space.
 	pub(crate) color_index: Option<usize>,
-	/// The space its lesson opens in.
-	pub(crate) space: Option<SharedString>,
+	/// What pressing this row starts or opens.
+	pub(crate) action: StarterAction,
 }
 
 /// The starter rows.
@@ -55,7 +63,14 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 	let mut starters = Vec::new();
 	if let Some((deadline, due)) = picked_deadline.and_then(|deadline| Some((deadline, deadline.due_ms?))) {
 		let key = main_key(deadline, progress.get(&*deadline.id).copied());
-		starters.push(Starter { kind: StarterKind::Deadline, label: starter_label(key, &deadline.name), detail: time_left::long(due, now_ms), late: due <= now_ms, color_index: Some(color_index_of(open, &deadline.space_id)), space: Some(deadline.space_id.clone()) });
+		starters.push(Starter {
+			kind: StarterKind::Deadline,
+			label: starter_label(key, &deadline.name),
+			detail: time_left::long(due, now_ms),
+			late: due <= now_ms,
+			color_index: Some(color_index_of(open, &deadline.space_id)),
+			action: StarterAction::Deadline { space_id: deadline.space_id.clone(), deadline_id: deadline.id.clone(), homework: key == MainKey::WorkOnIt },
+		});
 	}
 	let sources: Vec<Source> = open
 		.iter()
@@ -64,10 +79,24 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 		.collect();
 	let picked_id = picked_deadline.map(|deadline| &deadline.id);
 	if let Some(lesson) = unfinished_across(&sources).into_iter().find(|row| picked_id.is_none() || row.lesson.deadline_id.as_ref() != picked_id) {
-		starters.push(Starter { kind: StarterKind::Lesson, label: lesson.label(), detail: lesson.detail(), late: false, color_index: lesson.color_index, space: lesson.space.map(SharedString::from) });
+		starters.push(Starter {
+			kind: StarterKind::Lesson,
+			label: lesson.label(),
+			detail: lesson.detail(),
+			late: false,
+			color_index: lesson.color_index,
+			action: StarterAction::Lesson { chat_id: lesson.lesson.chat_id.clone() },
+		});
 	}
 	if let Some(topic) = topics_to_work_on(&sources).first() {
-		starters.push(Starter { kind: StarterKind::Topic, label: topic.label(), detail: topic.detail().to_owned(), late: false, color_index: Some(topic.color_index), space: topic.space.map(SharedString::from) });
+		starters.push(Starter {
+			kind: StarterKind::Topic,
+			label: topic.label(),
+			detail: topic.detail().to_owned(),
+			late: false,
+			color_index: Some(topic.color_index),
+			action: StarterAction::Topic { space_id: topic.space.map(SharedString::from), topic_id: topic.topic.topic_id.to_string() },
+		});
 	}
 	Read::Ready(starters)
 }

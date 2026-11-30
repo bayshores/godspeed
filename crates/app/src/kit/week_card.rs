@@ -48,14 +48,20 @@ pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teac
 				let ready = words.ready.clone().map(|ready| Words::new(ready, Role::Ui, two).named("card", "ready"));
 				h_flex().pt(px(12.)).gap(px(12.)).child(div().flex_1().child(meter(&format!("card:{id}"), &shares, 1., window, cx))).children(ready)
 			});
-			let (id, tick) = (id.clone(), !done);
+			let (tick_id, dl_id, tick) = (id.clone(), id.clone(), !done);
 			let toggle = {
 				let frame = frame.clone();
-				move |_: &mut Window, cx: &mut App| mark_done(&frame, &id, tick, cx)
+				move |_: &mut Window, cx: &mut App| mark_done(&frame, &tick_id, tick, cx)
 			};
 			let tick_key = keys::quiet("card", if *done { "undo" } else { "done" }, if *done { "Undo" } else { "Mark done" }, cx).on_click(closing(control, toggle));
 			let open = keys::quiet("card", "open", "Open", cx).on_click(closing(control, go(frame, deadline_page)));
-			let main = words.key.map(|key| keys::main("card", "main", key.words(), cx).on_click(closing(control, go(frame, Place::Lesson(Some(space_id.clone()))))));
+			let main = words.key.map(|key| {
+				let (frame, space_id, dl_id) = (frame.clone(), space_id.clone(), dl_id.clone());
+				let homework = key == crate::derive::home::MainKey::WorkOnIt;
+				keys::main("card", "main", key.words(), cx).on_click(closing(control, move |_, cx| {
+					frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), dl_id.clone(), homework, cx));
+				}))
+			});
 			let keys = if *done { keys.child(tick_key).child(open) } else { keys.child(open).child(tick_key).child(div().flex_1()).children(main) };
 			v_flex().child(lines).children(how_far).child(keys).into_any_element()
 		}

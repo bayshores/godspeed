@@ -1,28 +1,40 @@
-//! The lesson's states for the layout check, each reached by playing the scripted teacher as a
-//! learner would get there: an answer picked and sent, the wait at its steps, the reply being
-//! written, each verdict, the request to search, the typed math answer and what comes after it.
+//! The lesson's states for the layout check, each built on `LessonPage`'s real data types using
+//! fixed snapshots from `lesson_fixture`: first turn, start again, arrival, picked, wait, writing,
+//! verdicts, typed math band, approval card, continue, end and turn failure.
 
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
+use gs_core::session::turn_cause::TurnCause;
 
+use super::lesson_fixture::{self, CHAT_ID, CHOICE_RIGHT, REPLY_STREAM, SPACE};
 use super::screens::{Prepare, Screen};
+use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
+use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::LessonPage;
+use crate::pages::lesson::{LessonPage, NextKey, Waits, Work};
 use crate::pages::lesson_state::BoxAction;
-use crate::trial::recorded::CHOICE;
-use crate::trial::teacher::{self, Event, Turn};
 
-/// The space the lesson frames are opened from.
-pub(super) const SPACE: &str = "spc_prob";
-pub(super) const LESSON_ARMS: usize = 14;
+pub(super) const LESSON_ARMS: usize = 15;
 
 pub(super) const LESSON_STATES: [LessonShows; LESSON_ARMS] = [
-	LessonShows::First, LessonShows::StartAgain, LessonShows::Arrival, LessonShows::Picked, LessonShows::Wait,
-	LessonShows::Writing, LessonShows::Right, LessonShows::Wrong, LessonShows::DidntKnow, LessonShows::TypedBand,
-	LessonShows::Allow, LessonShows::TypedWrong, LessonShows::Continue, LessonShows::End,
+	LessonShows::First,
+	LessonShows::StartAgain,
+	LessonShows::Arrival,
+	LessonShows::Picked,
+	LessonShows::Wait,
+	LessonShows::Writing,
+	LessonShows::Right,
+	LessonShows::Wrong,
+	LessonShows::DidntKnow,
+	LessonShows::TypedBand,
+	LessonShows::Allow,
+	LessonShows::TypedWrong,
+	LessonShows::Continue,
+	LessonShows::End,
+	LessonShows::Error,
 ];
 
 pub(super) fn lesson_screen(state: LessonShows) -> (usize, Screen) {
@@ -46,8 +58,9 @@ pub(super) fn lesson_screen(state: LessonShows) -> (usize, Screen) {
 		LessonShows::TypedWrong => (11, prep!(TypedWrong), false),
 		LessonShows::Continue => (12, prep!(Continue), false),
 		LessonShows::End => (13, prep!(End), false),
+		LessonShows::Error => (14, prep!(Error), false),
 	};
-	(arm, Screen::lesson(state.picture(), Place::Lesson(Some(SPACE.into())), prep, animating))
+	(arm, Screen::lesson(state.picture(), Place::SavedLesson(CHAT_ID.into()), prep, animating))
 }
 
 pub(super) fn lesson_screens() -> Vec<Screen> {
@@ -56,11 +69,11 @@ pub(super) fn lesson_screens() -> Vec<Screen> {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum LessonShows {
-	/// A topic typed on Home: the teacher getting the first step ready.
+	/// First turn waiting for the teacher's first step.
 	First,
 	/// First reply stopped before the first step landed: "Start again".
 	StartAgain,
-	/// The recorded lesson as every key opens it, its first question waiting.
+	/// Loaded lesson with its first choice question waiting.
 	Arrival,
 	/// A choice picked, and how sure.
 	Picked,
@@ -73,7 +86,7 @@ pub(super) enum LessonShows {
 	DidntKnow,
 	/// The typed question with math typed in the box, drawn in its band.
 	TypedBand,
-	/// The typed answer sent and the request to search waiting.
+	/// The typed answer sent and an approval card waiting.
 	Allow,
 	/// The typed answer found wrong.
 	TypedWrong,
@@ -81,6 +94,8 @@ pub(super) enum LessonShows {
 	Continue,
 	/// The last step written: "Done for today".
 	End,
+	/// A failed turn showing its error line and "Try again" key.
+	Error,
 }
 
 impl LessonShows {
@@ -100,14 +115,12 @@ impl LessonShows {
 			LessonShows::TypedWrong => "c-lesson-typed-wrong",
 			LessonShows::Continue => "c-lesson-continue",
 			LessonShows::End => "c-lesson-end",
+			LessonShows::Error => "c-lesson-error",
 		}
 	}
 }
 
-/// Moves the test's clock on by `ms` in short steps, so each event of the script runs at its
-/// time and the next one waits from there. A frame is drawn every 100 ms, since a height glide
-/// starts only once a frame has laid its content out, and twice at the end, since a sliding fill
-/// is measured on one frame and drawn on the next.
+/// Moves the test's clock on by `ms` in short steps so glides and sliding fills settle cleanly.
 pub(super) fn play_for(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ms: u64) {
 	for step in 1..=ms.div_ceil(20) {
 		cx.background_executor.advance_clock(Duration::from_millis(20));
@@ -123,29 +136,21 @@ pub(super) fn play_for(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ms:
 	.unwrap();
 }
 
-/// When the script sends the first event `is` in `turn`, in milliseconds from its start.
-pub(super) fn when(turn: Turn, is: fn(&Event) -> bool) -> u64 {
-	let at = teacher::turn(turn).into_iter().find(|(_, event)| is(event)).map(|(at, _)| at);
-	at.and_then(|at| u64::try_from(at.as_millis()).ok()).expect("the script sends the event")
-}
-
-pub(super) fn is_end(event: &Event) -> bool {
-	matches!(event, Event::End)
-}
-
-fn is_next(event: &Event) -> bool {
-	matches!(event, Event::Next)
-}
-
-/// Long enough for a move started by the last event to end, and short of the next event.
 pub(super) const QUIET: u64 = 700;
 
-fn lesson(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<LessonPage> {
-	cx.update(|cx| frame.read(cx).lesson().clone())
+pub(super) fn load_arrival(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Entity<LessonPage> {
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::arrival_record(), false, cx);
+			page.following = false;
+			page.column.scroll_to_top_of_item(1);
+		});
+	});
+	page
 }
 
-/// Types `words` into the lesson's box, as the learner would: the box takes the keys, and the
-/// words come as typed.
+/// Types `words` into the lesson's box, as the learner would.
 pub(super) fn type_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, words: &str) {
 	cx.update_window(window, |_, window, cx| {
 		let input = page.read(cx).writing.read(cx).input().clone();
@@ -156,7 +161,6 @@ pub(super) fn type_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page
 	play_for(cx, window, 100);
 }
 
-/// Picks `at`, rates it, and sends it.
 fn answer(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) {
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
@@ -167,86 +171,115 @@ fn answer(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) {
 	});
 }
 
-/// Drives the opened lesson to `shows`, and lets its moves end.
+/// Drives the opened lesson to `shows` and lets its moves settle.
 pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
-	let page = lesson(cx, frame);
-	let wrong = (CHOICE.right + 2) % CHOICE.choices.len();
-	let first = Turn::Answer { second: false, right: false };
-	let reads = when(first, |event| matches!(event, Event::Step { reads: true, .. }));
-	let verdict = when(first, is_end) + QUIET;
+	let page = load_arrival(cx, frame);
+	let wrong = (CHOICE_RIGHT + 2) % 4;
 	match shows {
-		LessonShows::First => {
-			cx.update(|cx| frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
-			// Before the first step: the sentence alone.
-			play_for(cx, window, when(Turn::First, |event| matches!(event, Event::Step { .. })) - 100);
-		}
+		LessonShows::First => prepare_first(cx, window, &page),
 		LessonShows::StartAgain => {
-			cx.update(|cx| frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
-			play_for(cx, window, 300);
-			cx.update(|cx| page.update(cx, LessonPage::stop));
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::empty_record(), false, cx)));
 			play_for(cx, window, QUIET);
 		}
-		LessonShows::Arrival => play_for(cx, window, 1000),
+		LessonShows::Arrival => play_for(cx, window, QUIET),
 		LessonShows::Picked => {
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
-					page.pick(CHOICE.right, cx);
+					page.pick(CHOICE_RIGHT, cx);
 					page.rate(3, cx);
 				});
 			});
-			play_for(cx, window, 1000);
+			play_for(cx, window, QUIET);
 		}
-		LessonShows::Wait | LessonShows::Writing | LessonShows::Wrong => {
+		LessonShows::Wait => prepare_wait(cx, window, &page, wrong),
+		LessonShows::Writing => {
 			answer(cx, &page, wrong);
-			let begin = when(first, |event| matches!(event, Event::Begin));
-			let at = match shows {
-				LessonShows::Wait => reads + QUIET,
-				LessonShows::Writing => begin + (verdict - QUIET - begin) / 2,
-				_ => verdict,
-			};
-			play_for(cx, window, at);
+			cx.update(|cx| page.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
+			play_for(cx, window, 300);
 		}
 		LessonShows::Right => {
-			answer(cx, &page, CHOICE.right);
-			play_for(cx, window, when(Turn::Answer { second: false, right: true }, is_end) + QUIET);
+			answer(cx, &page, CHOICE_RIGHT);
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Right, Some(1), cx)));
+			play_for(cx, window, QUIET);
+		}
+		LessonShows::Wrong => {
+			answer(cx, &page, wrong);
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
+			play_for(cx, window, QUIET);
 		}
 		LessonShows::DidntKnow => {
 			cx.update(|cx| page.update(cx, LessonPage::dont_know));
-			play_for(cx, window, verdict);
-		}
-		LessonShows::TypedBand => {
-			to_typed(cx, window, &page);
-			type_in(cx, window, &page, "\\frac{1}{3}");
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::DidntKnow, None, cx)));
 			play_for(cx, window, QUIET);
 		}
-		LessonShows::Allow | LessonShows::TypedWrong | LessonShows::Continue | LessonShows::End => {
-			to_typed(cx, window, &page);
-			type_in(cx, window, &page, "\\frac{1}{3}");
-			cx.update(|cx| page.update(cx, |page, cx| page.press(BoxAction::Submit, cx)));
-			let second = Turn::Answer { second: true, right: false };
-			let allow = when(second, |event| matches!(event, Event::Allow));
-			play_for(cx, window, allow + QUIET);
-			if matches!(shows, LessonShows::Allow) {
-				return;
-			}
-			// After the answer the rest of the turn plays from the press.
-			cx.update(|cx| page.update(cx, |page, cx| page.answer_allow(true, cx)));
-			let rest = |event: fn(&Event) -> bool| when(second, event) - allow + QUIET;
-			if matches!(shows, LessonShows::TypedWrong) {
-				play_for(cx, window, rest(is_end));
-				return;
-			}
-			play_for(cx, window, rest(is_next));
-			if matches!(shows, LessonShows::End) {
-				cx.update(|cx| page.update(cx, LessonPage::press_next));
-				play_for(cx, window, when(Turn::Next, is_end) + QUIET);
-			}
+		LessonShows::TypedBand | LessonShows::Allow | LessonShows::TypedWrong => prepare_typed(shows, cx, window, &page),
+		LessonShows::Continue => {
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
+					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+				});
+			});
+			play_for(cx, window, QUIET);
+		}
+		LessonShows::End => {
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
+					page.done = 4;
+					page.current = None;
+					page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+				});
+			});
+			play_for(cx, window, QUIET);
+		}
+		LessonShows::Error => {
+			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_failure(Some(SharedString::from("Couldn't reach your teacher.")), cx)));
+			play_for(cx, window, QUIET);
 		}
 	}
+	let _ = SPACE;
 }
 
-/// The first answer, right, played until the typed question waits.
-fn to_typed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
-	answer(cx, page, CHOICE.right);
-	play_for(cx, window, when(Turn::Answer { second: false, right: true }, is_next) + QUIET);
+fn prepare_first(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::empty_record(), true, cx);
+			let work = Work { cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+		});
+	});
+	play_for(cx, window, 300);
+}
+
+fn prepare_wait(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, wrong: usize) {
+	answer(cx, page, wrong);
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: Some(lesson_fixture::figure_data()) };
+			page.set_fixture_work(Some(work), vec![SharedString::from("Read Week 6 slides.pdf, p. 12")], cx);
+		});
+	});
+	play_for(cx, window, QUIET);
+}
+
+fn prepare_typed(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::after_choice_record(), false, cx)));
+	type_in(cx, window, page, "\\frac{1}{3}");
+	if matches!(shows, LessonShows::TypedBand) {
+		play_for(cx, window, QUIET);
+		return;
+	}
+	cx.update(|cx| page.update(cx, |page, cx| page.press(BoxAction::Submit, cx)));
+	if matches!(shows, LessonShows::Allow) {
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None };
+				page.set_fixture_work(Some(work), vec![SharedString::from("Checked your fraction")], cx);
+			});
+		});
+	} else {
+		cx.update(|cx| page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, None, cx)));
+	}
+	play_for(cx, window, QUIET);
 }

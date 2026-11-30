@@ -1,1 +1,0 @@
-$P(D \mid +)$ is the chance you have the disease once you know you tested positive. $P(+ \mid D)$ is the other way round: the chance of a positive test if you have the disease. The test's 99% is the second one, and the question asks for the first.

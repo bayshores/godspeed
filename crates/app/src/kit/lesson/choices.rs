@@ -19,7 +19,6 @@ use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel, glide::glide};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
-use crate::trial::recorded::CHOICE;
 
 /// The least width a choice takes beside the others; narrower, the four make a two by two grid.
 const SIDE_BY_SIDE: f32 = 150.;
@@ -37,33 +36,35 @@ enum Mark {
 	Wrong,
 }
 
-/// The rows of the question in `asking`, `width` wide, laid out by ruling 10: the four in a row
-/// where each keeps `SIDE_BY_SIDE`, else two by two.
+/// The rows of the question in `asking`, `width` wide: up to four in a row where each keeps
+/// `SIDE_BY_SIDE`, else two by two.
 pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let judged = asking.sent.as_ref().zip(asking.judged);
-	let per_row = if (width - px(APART) * 3.) / 4. >= px(SIDE_BY_SIDE) { 4 } else { 2 };
+	let options = asking.question.choices();
+	let right = asking.question.right_indices();
+	let max_per_row = options.len().clamp(1, 4);
+	let per_row = if max_per_row <= 2 || (width - px(APART) * (max_per_row - 1) as f32) / max_per_row as f32 >= px(SIDE_BY_SIDE) { max_per_row } else { 2 };
 	let beside = (width - px(APART) * (per_row - 1) as f32) / per_row as f32 >= px(WORD_BESIDE);
-	let rows: Vec<AnyElement> = CHOICE
-		.choices
+	let rows: Vec<AnyElement> = options
 		.iter()
 		.enumerate()
-		.map(|(at, label)| {
+		.map(|(at, option)| {
 			let mark = match judged {
 				Some(((Answer::Picked(picked), Verdict::Right), _)) if *picked == at => Mark::Right,
 				Some(((Answer::Picked(picked), _), _)) if *picked == at => Mark::Wrong,
-				Some(_) if at == CHOICE.right => Mark::Right,
+				Some(_) if right.contains(&at) => Mark::Right,
 				_ => Mark::None,
 			};
 			let picked = asking.picked == Some(at);
 			let open = asking.sent.is_none() && !busy;
-			row(page, at, label, picked, open, (mark, judged.map(|(_, moment)| moment), beside), window, cx)
+			row(page, at, option.label.as_ref(), picked, open, (mark, judged.map(|(_, moment)| moment), beside), window, cx)
 		})
 		.collect();
 	let mut rows = rows.into_iter();
 	// The tiles of a line stretch to its tallest, each with its content centred.
-	let lines = (0..CHOICE.choices.len().div_ceil(per_row)).map(|_| h_flex().w_full().items_stretch().gap(px(APART)).children(rows.by_ref().take(per_row).map(|row| div().flex_1().min_w_0().flex().flex_col().child(row))));
+	let lines = (0..options.len().div_ceil(per_row)).map(|_| h_flex().w_full().items_stretch().gap(px(APART)).children(rows.by_ref().take(per_row).map(|row| div().flex_1().min_w_0().flex().flex_col().child(row))));
 	let sure = how_sure(page, asking, width, window, cx);
-	let after = judged.and_then(|((answer, verdict), _)| after_line(answer, *verdict, cx));
+	let after = judged.and_then(|((answer, verdict), _)| after_line(asking, answer, *verdict, cx));
 	v_flex().id(reg("lesson:choices")).w_full().gap(px(APART)).children(lines).child(sure).children(after).test_support().into_any_element()
 }
 
@@ -120,8 +121,6 @@ fn row(page: &Entity<LessonPage>, at: usize, label: &str, picked: bool, open: bo
 		.into_any_element()
 }
 
-/// "How sure?", rising in under the choices once one is picked: five blocks lit up to the level
-/// picked and the level's word. Its blocks are keys until the answer is sent.
 /// The room "How sure?", its blocks and the widest level's word take in one row; narrower, the
 /// label sits on its own line above the blocks.
 const SURE_ONE_ROW: f32 = 372.;
@@ -162,11 +161,15 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 
 /// Under the choices after a verdict: the line naming the right choice for a wrong answer, and
 /// "Didn't know" after "I don't know".
-fn after_line(answer: &Answer, verdict: Verdict, cx: &App) -> Option<AnyElement> {
+fn after_line(asking: &Asking, answer: &Answer, verdict: Verdict, cx: &App) -> Option<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let line = match (answer, verdict) {
 		(Answer::DontKnow, _) => Words::new(Verdict::DidntKnow.word(), Role::Body, tokens.text.two),
-		(_, Verdict::Wrong) => Words::new(answer_was(&[(CHOICE.right, CHOICE.choices[CHOICE.right])])?, Role::Body, tokens.text.two),
+		(_, Verdict::Wrong) => {
+			let options = asking.question.choices();
+			let right: Vec<(usize, &str)> = asking.question.right_indices().iter().filter_map(|at| options.get(*at).map(|opt| (*at, opt.label.as_ref()))).collect();
+			Words::new(answer_was(&right)?, Role::Body, tokens.text.two)
+		}
 		_ => return None,
 	};
 	Some(line.named("lesson", "answer-was").wraps().into_any_element())

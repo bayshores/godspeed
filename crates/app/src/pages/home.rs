@@ -52,11 +52,11 @@ impl HomePage {
 		cx.notify();
 	}
 
-	/// "Study": with words typed, the lesson opens at its first moment in the chip's space,
-	/// whatever the words are (the scripted teacher's one recorded lesson); with none, the field takes the
-	/// keys and the box steps up for a moment.
+	/// "Study": with words typed, starts a real lesson on that topic in the chip's space; with
+	/// none, the field takes the keys and the box steps up for a moment.
 	pub(crate) fn study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.field.read(cx).value().trim().is_empty() {
+		let topic = self.field.read(cx).value().trim().to_owned();
+		if topic.is_empty() {
 			self.nudged = Some(Moment::now(cx));
 			self.field.update(cx, |field, cx| field.focus(window, cx));
 			cx.notify();
@@ -69,7 +69,7 @@ impl HomePage {
 			let refs = open_refs(frame.feed().read(cx).data());
 			studied_in(self.chosen.as_ref(), frame.last_space(), &refs).map(|space| space.id.clone())
 		};
-		frame.update(cx, |frame, cx| frame.study_topic(space, cx));
+		frame.update(cx, |frame, cx| frame.study_topic(space, topic, cx));
 	}
 
 	/// `words` typed into the field and "Study" pressed, as a learner does: the measure run's way into

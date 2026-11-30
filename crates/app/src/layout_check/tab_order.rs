@@ -221,7 +221,7 @@ pub(super) fn tab_reaches_every_control_of_progress_once_in_order() {
 
 #[test]
 pub(super) fn tab_reaches_every_control_of_a_lesson_once_in_order() {
-	walks(1500., views::with_data, Place::Lesson(Some(lesson_views::SPACE.into())), |cx, window, frame| lesson_views::prepare(LessonShows::Picked, cx, window, frame));
+	walks(1500., views::with_data, Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()), |cx, window, frame| lesson_views::prepare(LessonShows::Picked, cx, window, frame));
 }
 
 #[test]

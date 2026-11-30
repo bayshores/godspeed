@@ -1,0 +1,115 @@
+//! Test-only fixed lesson records and printed page fixture for the Mac headless layout check.
+//! Production code never references this module.
+
+use std::sync::Arc;
+
+use gpui_kit::SharedString;
+use gs_core::contracts::chat::ChatKind;
+
+use crate::derive::lesson::Verdict;
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, ChoiceOption, FigureData, LessonPlan, LessonRecord, PendingQuestion, PlanStep, QuestionKind, RecordItem};
+
+pub(super) const SPACE: &str = "spc_prob";
+pub(super) const CHAT_ID: &str = "chat_bayes";
+pub(super) const CHOICE_RIGHT: usize = 2;
+
+const PAGE_BYTES: &[u8] = include_bytes!("fixtures/page-12.png");
+
+const STEP_ONE: &str = "A test for a disease is right $99\\%$ of the time, and $1\\%$ of people have the disease. Bayes' rule turns what we know, $P(+ \\mid D)$, into what we want, $P(D \\mid +)$ [[f_0123456789ab/p. 12/Week 6 slides.pdf]].\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$\n\nA positive test is less sure than it sounds. The sum over both cases, $\\sum_{d} P(+ \\mid d)\\,P(d)$, is the chance of a positive test at all [[f_0123456789ab/p. 12/Week 6 slides.pdf]].\n\nA simulation of many people gives the same answer as the formula:\n\n```python\nimport random\n\ndef chance_sick_if_positive(people: int = 100_000) -> float:\n    sick_and_positive = positive = 0\n    for _ in range(people):\n        sick = random.random() < 0.01\n        tested_positive = random.random() < (0.99 if sick else 0.01)\n        positive += tested_positive\n        sick_and_positive += sick and tested_positive\n    return sick_and_positive / positive  # about 0.5\n```";
+
+const STEP_TWO: &str = "Bayes' rule turns the chance of a positive test when you have the disease into the chance of the disease when you test positive:\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+)}\n$$\n\nThe bottom, $P(+)$, counts every way to test positive: people who have the disease and test positive, and people who do not and test positive anyway. Page 12 of the slides counts both for 10,000 people.";
+
+pub(super) const REPLY_STREAM: &str = "Most people guess near 99%, because the test sounds almost sure. Count out of 10,000 people instead: 100 have the disease and 99 test positive; 9,900 do not and 99 test positive anyway.";
+
+pub(super) fn figure_data() -> FigureData {
+	FigureData {
+		bytes: Arc::from(PAGE_BYTES),
+		file: SharedString::from("Week 6 slides.pdf"),
+		page_label: SharedString::from("Page 12"),
+		caption: SharedString::from("Week 6 slides.pdf, p. 12"),
+	}
+}
+
+pub(super) fn plan(done: usize, current: Option<usize>) -> LessonPlan {
+	let steps = ["False positives", "Bayes' rule", "Base rates", "Updating twice"]
+		.into_iter()
+		.enumerate()
+		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title) })
+		.collect();
+	LessonPlan { steps, done, current }
+}
+
+pub(super) fn choice_question() -> PendingQuestion {
+	let choices = ["About 99%", "About 50%", "About 9%", "About 1%"]
+		.into_iter()
+		.map(|label| ChoiceOption { label: SharedString::from(label), value: SharedString::from(label) })
+		.collect();
+	PendingQuestion {
+		tool_call_id: SharedString::from("q_choice"),
+		opener_call_id: None,
+		question: SharedString::from("With a base rate of $1\\%$ and a $10\\%$ false-positive rate, roughly what is $P(D \\mid +)$?"),
+		kind: QuestionKind::Choice { choices, right: vec![CHOICE_RIGHT] },
+	}
+}
+
+pub(super) fn typed_question() -> PendingQuestion {
+	PendingQuestion {
+		tool_call_id: SharedString::from("q_typed"),
+		opener_call_id: None,
+		question: SharedString::from("Write $P(D \\mid +)$ as a fraction when 99 sick and 99 healthy people test positive."),
+		kind: QuestionKind::Typed { correct_answer: Some(SharedString::from("\\frac{1}{2}")), kind_name: "explain" },
+	}
+}
+
+pub(super) fn approval_item() -> ApprovalItem {
+	ApprovalItem {
+		id: SharedString::from("appr_search"),
+		text: SharedString::from("Run a web search to check the medical screening example?"),
+		subject: SharedString::from("bayes medical test screening false positive rate"),
+	}
+}
+
+pub(super) fn arrival_record() -> LessonRecord {
+	LessonRecord {
+		id: SharedString::from(CHAT_ID),
+		title: SharedString::from("Bayes' rule and false positives"),
+		space_id: Some(SharedString::from(SPACE)),
+		kind: ChatKind::Study,
+		plan: plan(1, Some(1)),
+		items: vec![RecordItem::Teacher(SharedString::from(STEP_ONE)), RecordItem::Teacher(SharedString::from(STEP_TWO)), RecordItem::Figure(figure_data())],
+		pending: Some(choice_question()),
+		stop: None,
+		has_teacher_words: true,
+		open_problem: false,
+	}
+}
+
+pub(super) fn after_choice_record() -> LessonRecord {
+	let mut record = arrival_record();
+	record.plan = plan(2, Some(2));
+	record.items.push(RecordItem::Answered(AnsweredRecord {
+		question: choice_question().question,
+		is_choice: true,
+		given_text: Some(SharedString::from("About 9%")),
+		dont_know: false,
+		verdict: Some(Verdict::Right),
+		right_text: Some(SharedString::from("About 9%")),
+	}));
+	record.pending = Some(typed_question());
+	record
+}
+
+pub(super) fn empty_record() -> LessonRecord {
+	LessonRecord {
+		id: SharedString::from(CHAT_ID),
+		title: SharedString::from("Bayes' rule and false positives"),
+		space_id: Some(SharedString::from(SPACE)),
+		kind: ChatKind::Study,
+		plan: plan(0, Some(0)),
+		items: Vec::new(),
+		pending: None,
+		stop: None,
+		has_teacher_words: false,
+		open_problem: false,
+	}
+}

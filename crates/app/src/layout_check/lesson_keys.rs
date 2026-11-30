@@ -1,11 +1,13 @@
-//! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, plays
-//! the scripted teacher, leads to the page it names, or leaves the lesson where it is.
+//! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, sends
+//! answers/steers/approvals, leads to the page it names, or leaves the lesson where it is.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
+use gs_core::session::turn_cause::TurnCause;
 
-use super::lesson_views::{QUIET, SPACE, is_end, play_for, type_in, when};
+use super::lesson_fixture::{self, CHAT_ID, CHOICE_RIGHT, SPACE};
+use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::{open, settle, views};
 use crate::derive::lesson::Verdict;
@@ -13,11 +15,10 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits};
+use crate::motion::moment::Moment;
+use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
 use crate::pages::lesson_state::TRY_ASKING;
 use crate::pages::{Place, SpacePage};
-use crate::trial::recorded::CHOICE;
-use crate::trial::teacher::{DENIED, Turn, search_step};
 
 const WIDE: f32 = 1500.;
 
@@ -30,9 +31,9 @@ struct Opened {
 
 impl Opened {
 	fn at(width: f32) -> Opened {
-		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Lesson(Some(SPACE.into())));
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
 		play_for(&mut cx, window, 400);
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
 		Opened { cx, window, frame, page }
 	}
 
@@ -73,42 +74,6 @@ impl Opened {
 		})
 	}
 
-	/// Plays the first question, right, until the typed one waits; then types a wrong fraction and
-	/// sends it, until the request to search shows.
-	fn play_to_allow(&mut self) {
-		self.press(&format!("choice-{}", CHOICE.right));
-		self.press("submit");
-		self.play(7200);
-		type_in(&mut self.cx, self.window, &self.page, "\\frac{1}{3}");
-		self.press("submit");
-		self.play(1200);
-	}
-}
-
-#[test]
-fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
-	let mut lesson = Opened::at(WIDE);
-	lesson.press_on("head", "space");
-	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
-	let mut lesson = Opened::at(WIDE);
-	lesson.press_on("head", "more");
-	assert!(matches!(lesson.place(), Place::Lesson(_)), "the lesson's menu is not built yet, so More leaves the lesson open");
-	let mut lesson = Opened::at(WIDE);
-	lesson.press_on("head", "find");
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();
-	lesson.cx.run_until_parked();
-	let found = lesson.read(|page| page.find.as_ref().map(|find| (find.places.len(), find.at)));
-	assert!(matches!(found, Some((count, Some(0))) if count > 2), "find marked {found:?}");
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-find");
-	lesson.press_on("head", "find-after");
-	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(1));
-	lesson.press_on("head", "find-before");
-	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(0));
-	lesson.press_on("head", "find-close");
-	assert!(lesson.read(|page| page.find.is_none()), "the close key left find open");
-}
-
-impl Opened {
 	fn shows(&mut self, id: ElementId) -> bool {
 		self.cx.update_window(self.window, |_, window, _| window.try_find(id).is_some_and(|found| found.visible())).unwrap()
 	}
@@ -125,6 +90,29 @@ impl Opened {
 		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
 		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
 	}
+}
+
+#[test]
+fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("head", "space");
+	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("head", "more");
+	assert!(matches!(lesson.place(), Place::SavedLesson(_)), "the lesson's menu is not built yet, so More leaves the lesson open");
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("head", "find");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();
+	lesson.cx.run_until_parked();
+	let found = lesson.read(|page| page.find.as_ref().map(|find| (find.places.len(), find.at)));
+	assert!(matches!(found, Some((count, Some(0))) if count > 2), "find marked {found:?}");
+	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-find");
+	lesson.press_on("head", "find-after");
+	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(1));
+	lesson.press_on("head", "find-before");
+	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(0));
+	lesson.press_on("head", "find-close");
+	assert!(lesson.read(|page| page.find.is_none()), "the close key left find open");
 }
 
 #[test]
@@ -145,7 +133,7 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 #[test]
 fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights_the_plan() {
 	let mut lesson = Opened::at(WIDE);
-	let wrong = (CHOICE.right + 2) % CHOICE.choices.len();
+	let wrong = (CHOICE_RIGHT + 2) % 4;
 	lesson.press(&format!("choice-{wrong}"));
 	lesson.press("sure-3");
 	let picked = lesson.read(|page| match &page.waits {
@@ -154,7 +142,6 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 	});
 	assert_eq!(picked, (Some(wrong), Some(3)));
 	lesson.press("plan");
-	// The strip of the second step's cell left of its name, where its fill shows.
 	let name = lesson.bounds(ElementId::Name("txt:lesson:plan-1".into()));
 	let strip = Bounds::new(point(name.left() - px(6.), name.top()), size(px(4.), name.size.height));
 	let lit_tone = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.selected));
@@ -164,17 +151,11 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 	lesson.press("submit");
 	assert_eq!(lesson.sent(), Some(Answer::Picked(wrong)));
 	assert!(lesson.busy(), "the teacher did not start on the answer");
-	for _ in 0..80 {
-		if lesson.read(|page| page.lit.is_some()) {
-			break;
-		}
-		lesson.play(100);
-	}
-	// Past the light's way in, inside its hold.
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
 	lesson.play(300);
 	let lit = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-lit");
 	assert_eq!(headless::differing(&lit, strip, lit_tone, 12), 0, "the done step's cell has its fill");
-	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered { verdict, .. } = block { *verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
+	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { a.verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
 	assert_eq!((record, lit, done), (Some(Verdict::Wrong), Some(1), 2), "the verdict, the lit step and the steps done");
 }
 
@@ -196,7 +177,7 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 #[test]
 fn words_sent_while_the_teacher_works_steer_it_and_stop_takes_the_answer_back() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press(&format!("choice-{}", CHOICE.right));
+	lesson.press(&format!("choice-{CHOICE_RIGHT}"));
 	lesson.press("submit");
 	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Use the table");
 	lesson.press("send");
@@ -207,62 +188,83 @@ fn words_sent_while_the_teacher_works_steer_it_and_stop_takes_the_answer_back() 
 }
 
 #[test]
-fn the_allow_card_lets_the_search_go_ahead_or_not() {
-	for (key, step) in [("allow", search_step().to_string()), ("deny", DENIED.to_owned())] {
+fn the_allow_card_lets_the_request_go_ahead_or_not() {
+	for (key, expected) in [("allow", "Allowed the request"), ("deny", "Didn't run the request")] {
 		let mut lesson = Opened::at(WIDE);
-		lesson.play_to_allow();
-		assert!(lesson.read(|page| page.work.as_ref().is_some_and(|work| work.allow)), "no Allow card waits");
+		lesson.cx.update(|cx| {
+			lesson.page.update(cx, |page, cx| {
+				let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None };
+				page.set_fixture_work(Some(work), Vec::new(), cx);
+			});
+		});
+		settle(&mut lesson.cx, lesson.window);
+		assert!(lesson.read(LessonPage::has_approval), "no Allow card waits");
 		lesson.press(key);
-		assert!(lesson.read(|page| page.steps.iter().any(|said| said.as_ref() == step)), "{key} did not add its step");
-		lesson.play(6200);
-		assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(Some(NextKey::Continue)))), "after {key} the turn did not end on Continue");
+		assert!(!lesson.read(LessonPage::has_approval), "{key} did not clear the Allow card");
+		assert!(lesson.read(|page| page.steps.iter().any(|said| said.as_ref() == expected)), "{key} did not record its step");
 	}
 }
 
 #[test]
-fn continue_plays_the_last_step_try_asking_asks_and_done_for_today_goes_home() {
+fn continue_try_asking_and_done_for_today_work_as_labeled() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.play_to_allow();
-	lesson.press("allow");
-	lesson.play(6200);
-	lesson.press("try-0");
-	assert_eq!(lesson.plates().last().map(String::as_str), Some("Draw it"));
-	lesson.play(4000);
-	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Why does the base rate matter?");
-	lesson.press("ask");
-	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
-	lesson.play(4000);
-	lesson.press("next");
-	assert!(lesson.busy(), "Continue did not start the last step");
-	lesson.play(4200);
-	assert_eq!(lesson.read(|page| page.done), 4);
-	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-end");
-	lesson.press("next");
-	assert_eq!(lesson.place(), Place::Home, "Done for today did not go Home");
-}
-
-#[test]
-fn each_try_asking_line_is_sent_as_if_typed() {
-	let mut lesson = Opened::at(WIDE);
-	lesson.play_to_allow();
-	lesson.press("allow");
-	lesson.play(6200);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+		});
+	});
+	lesson.play(300);
 	for (at, line) in TRY_ASKING.iter().enumerate() {
 		lesson.press(&format!("try-{at}"));
 		assert_eq!(lesson.plates().last().map(String::as_str), Some(*line));
 		lesson.press("stop");
 	}
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Why does the base rate matter?");
+	lesson.press("ask");
+	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
+	lesson.press("stop");
+	lesson.press("next");
+	assert!(lesson.busy(), "Continue did not start the next turn");
+	lesson.press("stop");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.done = 4;
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+		});
+	});
+	lesson.play(300);
+	lesson.press("next");
+	assert_eq!(lesson.place(), Place::Home, "Done for today did not go Home");
 }
 
 #[test]
 fn stop_before_the_first_step_is_written_offers_start_again() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.cx.update(|cx| lesson.frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::empty_record(), true, cx);
+			let work = Work { cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+		});
+	});
 	lesson.play(300);
 	lesson.press("stop");
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(Some(NextKey::StartAgain)))), "Stop did not offer Start again");
 	lesson.press("next");
 	assert!(lesson.busy(), "Start again did not begin the first step again");
+}
+
+#[test]
+fn retry_clears_failure_and_restarts_turn() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| page.set_fixture_failure(Some(SharedString::from("Network error")), cx));
+	});
+	lesson.play(300);
+	assert!(lesson.shows(ctl("lesson", "retry")), "Try again key did not appear");
+	lesson.press("retry");
+	assert!(lesson.read(|page| page.failure.is_none()), "Try again did not clear failure");
+	assert!(lesson.busy(), "Try again did not start a retry turn");
 }
 
 #[test]
@@ -278,8 +280,6 @@ fn the_docked_turn_folds_to_its_well_and_opens_again() {
 }
 
 impl Opened {
-	/// Scrolls the column to its top, as the learner does, and clicks step one's first source mark.
-	/// Step one names its source twice, so the first mark is clicked where it is drawn.
 	fn open_source(&mut self) -> Place {
 		self.cx
 			.update_window(self.window, |_, window, cx| {
@@ -300,10 +300,5 @@ impl Opened {
 fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
 	let source = Place::Space { id: SPACE.into(), page: SpacePage::Files };
 	let mut lesson = Opened::at(WIDE);
-	assert_eq!(lesson.open_source(), source, "the mark of the step made whole did not open its file's page");
-	// A typed topic's first step is written piece by piece.
-	let mut lesson = Opened::at(WIDE);
-	lesson.cx.update(|cx| lesson.frame.update(cx, |frame, cx| frame.study_topic(Some(SPACE.into()), cx)));
-	lesson.play(when(Turn::First, is_end) + QUIET);
-	assert_eq!(lesson.open_source(), source, "the mark of the streamed step did not open its file's page");
+	assert_eq!(lesson.open_source(), source, "the mark did not open its file's page");
 }

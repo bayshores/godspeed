@@ -1,1 +1,0 @@
-To practise, change one number at a time and guess before you work it out. Try a test that is right 90% of the time for a disease 1 in 100 people have, then the same test when 1 in 10 have it. The base rate moves the answer more than the test does.

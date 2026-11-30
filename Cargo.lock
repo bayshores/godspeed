@@ -4222,6 +4222,7 @@ dependencies = [
  "gs-base",
  "gs-core",
  "gs-json",
+ "gs-runtime",
  "gs-services",
  "image",
  "jiff 1.0.3",

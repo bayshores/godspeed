@@ -38,6 +38,8 @@ nix = { workspace = true, features = ["user"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+gs-runtime = { workspace = true, features = ["fake"] }
+gs-services = { workspace = true, features = ["stand-in"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { workspace = true, features = ["font-kit"] }

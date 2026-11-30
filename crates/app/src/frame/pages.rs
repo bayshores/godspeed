@@ -30,7 +30,10 @@ impl Frame {
 				// The spaces are being read.
 				None => Head::Named { title: page.name().into() },
 			},
-			Place::Lesson(space) => Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space.as_ref()).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() },
+			Place::SavedLesson(_) => {
+				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
+				Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
+			}
 			other => Head::Named { title: other.name() },
 		}
 	}
@@ -45,9 +48,10 @@ impl Frame {
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone()), || HomeModel::new(feed, now, entities, last.as_ref(), cx));
 				container_query(move |size, window, cx| quiet::home(&model, Room::of(size), window, cx)).into_any_element()
 			}
-			Place::Lesson(space) => {
+			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
-				let model = self.models.lesson.of((changes.feed, space.clone(), open), || LessonModel::new(feed.data(), space.as_ref(), lesson, open));
+				let space = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref()).cloned();
+				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open), || LessonModel::new(feed.data(), space.as_ref(), lesson, open));
 				container_query(move |size, window, cx| quiet::lesson(&model, Room::of(size), window, cx)).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
@@ -79,6 +83,7 @@ pub(super) struct Changes {
 	pub(super) feed: u64,
 	pub(super) home: u64,
 	pub(super) progress: u64,
+	pub(super) lesson: u64,
 }
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
@@ -87,7 +92,7 @@ pub(super) struct Changes {
 pub(super) struct Models {
 	home: Kept<(u64, u64, i64, Option<SharedString>), HomeModel>,
 	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
-	lesson: Kept<(u64, Option<SharedString>, bool), LessonModel>,
+	lesson: Kept<(u64, u64, Option<SharedString>, bool), LessonModel>,
 }
 
 impl Models {

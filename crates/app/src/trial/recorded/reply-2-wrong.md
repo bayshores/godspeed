@@ -1,1 +1,0 @@
-Count the positives on page 12: 99 people who have the disease and 99 who do not, so $P(D \mid +) = \frac{99}{99 + 99} = \frac{1}{2}$. With a rarer disease the same test does worse: at 1 in 1,000 people, a positive test means only about 9%.

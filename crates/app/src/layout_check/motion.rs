@@ -11,10 +11,12 @@ use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 
-use super::lesson_views::{QUIET, SPACE, is_end, play_for, when};
+use super::lesson_fixture::{CHAT_ID, CHOICE_RIGHT, REPLY_STREAM};
+use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::rules::{self, Found};
 use super::{frames_asked_at_rest, open, settle, views};
+use crate::derive::lesson::Verdict;
 use crate::headless;
 use crate::kit::countdown::countdown;
 use crate::kit::placeholder::{block, part};
@@ -24,8 +26,6 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::Moves;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::trial::recorded::CHOICE;
-use crate::trial::teacher::{Event, Turn};
 
 fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
@@ -188,11 +188,11 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 /// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).
 #[test]
 fn lesson_moves_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Lesson(Some(SPACE.into())));
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let lesson = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
-	let wrong = (CHOICE.right + 2) % CHOICE.choices.len();
+	let wrong = (CHOICE_RIGHT + 2) % 4;
 	cx.update(|cx| {
-		let lesson = frame.read(cx).lesson().clone();
 		lesson.update(cx, |page, cx| {
 			page.pick(wrong, cx);
 			page.rate(3, cx);
@@ -204,12 +204,11 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	check_drawn(&mut cx, window, "lesson wait (start)");
 	play_for(&mut cx, window, 90);
 	check_drawn(&mut cx, window, "lesson wait (middle)");
-	let turn = Turn::Answer { second: false, right: false };
-	let begin = when(turn, |event| matches!(event, Event::Begin));
-	let end = when(turn, is_end);
-	play_for(&mut cx, window, begin.saturating_sub(90) + 60);
+	cx.update(|cx| lesson.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
+	play_for(&mut cx, window, 80);
 	check_drawn(&mut cx, window, "lesson sentence (middle)");
-	play_for(&mut cx, window, end.saturating_sub(begin + 60) + 80);
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
+	play_for(&mut cx, window, 80);
 	check_drawn(&mut cx, window, "lesson verdict and lit_in (middle)");
 	play_for(&mut cx, window, QUIET + 2500);
 	check_drawn(&mut cx, window, "lesson lit_out (middle)");

@@ -104,8 +104,20 @@ fn starter_row(starter: &Starter, frame: &Entity<Frame>, width: Pixels, window: 
 	let tint = starter.color_index.map_or(tokens.text.three, |color_index| tokens.spaces[color_index].fill);
 	let when = if starter.late { tokens.status.wrong } else { tokens.text.three };
 	let detail = countdown("home", &format!("{thing}-when"), starter.detail.clone().into(), (Role::Body, when), window, cx);
+	let frame = frame.clone();
+	let action = starter.action.clone();
 	keys::starter_row("home", thing, (icon, tint), (starter.label.clone().into(), detail), width, cx)
-		.on_click(go_to(frame, Place::Lesson(starter.space.clone()), window))
+		.on_click(move |_, _, cx| match &action {
+			crate::pages::home_next::StarterAction::Deadline { space_id, deadline_id, homework } => {
+				frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), deadline_id.clone(), *homework, cx));
+			}
+			crate::pages::home_next::StarterAction::Lesson { chat_id } => {
+				frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(chat_id.clone()), cx));
+			}
+			crate::pages::home_next::StarterAction::Topic { space_id, topic_id } => {
+				frame.update(cx, |frame, cx| frame.start_topics_lesson(space_id.clone(), vec![topic_id.clone()], cx));
+			}
+		})
 		.into_any_element()
 }
 

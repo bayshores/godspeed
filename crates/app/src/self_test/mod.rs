@@ -1,11 +1,11 @@
 //! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
 //! hidden (no Dock icon and no menu bar on the Mac). Home reads the folder's spaces through the
-//! services, the lesson page lays out its text, the lesson's first plugin and its demo each open in
-//! a hidden browser window, then the window draws a frame after each move between places, and last
-//! a key of the app's list pressed in the window leads where it goes. One line on stderr says how
-//! each check went, with how long the frames it drew took, which no check holds to a limit, and the
-//! exit code is 0 when all passed, else 1. `measure` is the hidden measure run, which shares its
-//! window and its way of waiting.
+//! services, a real lesson runs and lays out its text, the lesson's first plugin and its demo each
+//! open in a hidden browser window, then the window draws a frame after each move between places,
+//! and last a key of the app's list pressed in the window leads where it goes. One line on stderr
+//! says how each check went, with how long the frames it drew took, which no check holds to a
+//! limit, and the exit code is 0 when all passed, else 1. `measure` is the hidden measure run,
+//! which shares its window and its way of waiting.
 
 mod browser;
 pub(crate) mod measure;
@@ -14,16 +14,17 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke};
+use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke, SharedString};
 
 use crate::frame::Frame;
 use crate::kit::{keymap, popup};
 use crate::pages::{Place, SpacePage};
-use crate::reading::TeacherText;
 use crate::records::Read;
 
 /// How long the checks may take, from the window's opening.
 const RUN_LIMIT: Duration = Duration::from_secs(30);
+/// Topic played by `scripts/layout-helper.mjs` with inline math formulas.
+const SELF_TEST_TOPIC: &str = "Two-step equations";
 
 const SPACES: &str = "Home reads the data folder's spaces";
 const LESSON: &str = "the hidden window lays out the lesson text";
@@ -35,18 +36,17 @@ const POPUPS: &str = "the app menu and Search lessons open in the hidden window"
 struct Run {
 	waiting: Vec<&'static str>,
 	failed: bool,
+	lesson_chat: Option<SharedString>,
 }
 
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS, POPUPS], failed: false }));
-	// The lesson's text is laid out when the page is drawn, which a hidden window does only when
-	// this run draws it, so the lesson opens with no change of page in motion.
-	frame.update(cx, |frame, cx| frame.open_at(Place::Lesson(None), cx));
-	let (feed, teacher, bar) = {
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, KEYS, POPUPS], failed: false, lesson_chat: None }));
+	frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
+	let (feed, lesson_entity, bar) = {
 		let frame = frame.read(cx);
-		(frame.feed().clone(), frame.lesson().read(cx).first_passage().cloned(), frame.bar().cloned())
+		(frame.feed().clone(), frame.lesson().clone(), frame.bar().cloned())
 	};
 	cx.observe(&feed, {
 		let run = run.clone();
@@ -57,23 +57,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 		}
 	})
 	.detach();
-	// A short text is parsed while the window first draws, before this watch starts, so the
-	// lesson is checked now as well as on each change.
-	let lesson = {
-		let run = run.clone();
-		move |teacher: Entity<TeacherText>, cx: &mut App| match teacher.read(cx).readout(cx) {
-			None => {}
-			Some(Ok(formulas)) => report(&run, LESSON, draw_now(window, cx).map(|took| format!("{formulas} formulas, 0 errors, its frame drawn in {}", ms(took)))),
-			Some(Err(why)) => report(&run, LESSON, Err(why)),
-		}
-	};
-	match teacher {
-		Some(teacher) => {
-			lesson(teacher.clone(), cx);
-			cx.observe(&teacher, lesson).detach();
-		}
-		None => report(&run, LESSON, Err("the lesson opened with no text".to_owned())),
-	}
+	watch_lesson(window, frame.clone(), lesson_entity, run.clone(), cx);
 	moves(window, frame.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),
@@ -93,11 +77,38 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 	.detach();
 }
 
+/// Waits for the real lesson to open and lay out its teacher passage in the hidden window.
+fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<crate::pages::lesson::LessonPage>, run: Rc<RefCell<Run>>, cx: &mut App) {
+	cx.spawn(async move |cx| {
+		let outcome = browser::until(cx, "lesson passage layout", RUN_LIMIT, |cx| {
+			let (chat_id, failure, has_blocks) = {
+				let page = lesson.read(cx);
+				(page.chat_id.clone(), page.failure.clone(), !page.blocks.is_empty())
+			};
+			if let Some(chat_id) = chat_id {
+				run.borrow_mut().lesson_chat = Some(chat_id);
+			}
+			if let Some(why) = failure {
+				return Some(Err(why.to_string()));
+			}
+			if has_blocks && matches!(frame.read(cx).place(), Place::SavedLesson(_)) {
+				let _ = draw_now(window, cx);
+			}
+			match lesson.read(cx).passage_readout(cx)? {
+				Ok(formulas) => Some(draw_now(window, cx).map(|took| format!("{formulas} formulas, 0 errors, its frame drawn in {}", ms(took)))),
+				Err(why) => Some(Err(why)),
+			}
+		})
+		.await
+		.and_then(|inner| inner);
+		report(&run, LESSON, outcome);
+	})
+	.detach();
+}
+
 /// Once every other check has answered, so none of them is drawn away from, goes Home, to the
-/// first open space's Progress, to Settings, which is not built yet, and back to the lesson, with
-/// no change of page in motion. A hidden window gets no frames from the screen, so the window's
-/// frame is drawn here just after each move, and timed. Then Home again, where its field has the
-/// keys, and Open Settings' key.
+/// first open space's Progress, to Settings, and back to the lesson, with no change of page in
+/// motion. Then Home again, where its field has the keys, and Open Settings' key.
 fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
 		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, KEYS, POPUPS];
@@ -105,9 +116,10 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 			return report(&run, MOVES, Err(why));
 		}
 		let space = cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|space| !space.closed).cloned()));
+		let chat = run.borrow().lesson_chat.clone().unwrap_or_else(|| SharedString::from("chat_self_test"));
 		let mut places = vec![("Home".to_owned(), Place::Home)];
 		places.extend(space.map(|space| (format!("{}'s Progress", space.name), Place::Space { id: space.id, page: SpacePage::Progress })));
-		places.extend([("Settings".to_owned(), Place::Settings), ("the lesson".to_owned(), Place::Lesson(None))]);
+		places.extend([("Settings".to_owned(), Place::Settings), ("the lesson".to_owned(), Place::SavedLesson(chat))]);
 		let mut drawn = Vec::new();
 		for (name, place) in places {
 			let took = cx.update(|cx| {

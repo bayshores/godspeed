@@ -84,25 +84,36 @@ fn facts(model: &ProgressModel, facts: &Facts, width: Pixels, window: &mut Windo
 
 /// The topic most needed on the deadlines ahead and the line naming them; "Study" shows under the
 /// pointer, and the whole row studies it.
-fn most_needed(model: &ProgressModel, needed: &Needed, window: &mut Window, cx: &App) -> AnyElement {
+fn most_needed(model: &ProgressModel, needed: &Needed, _window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let words = v_flex().flex_1().min_w_0().gap(px(2.)).child(Words::new(needed.name.clone(), Role::Body, tokens.text.one).named(PAGE, "needed").clamped(2)).child(Words::new(needed.line.clone(), Role::Ui, tokens.text.three).named(PAGE, "needed-line").wraps());
 	let study = Words::new("Study", Role::Key, tokens.text.two).named(PAGE, "needed-study");
-	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat).w_full().py(px(8.)).px(px(8.)).gap(px(12.)).child(words).end(div(), div().flex_none().child(study)).on_click(go_to(&model.frame, model.lesson(), window));
+	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), needed.topic_id.to_string());
+	let key = Key::new(ctl(PAGE, "needed"), KeyKind::Flat)
+		.w_full()
+		.py(px(8.))
+		.px(px(8.))
+		.gap(px(12.))
+		.child(words)
+		.end(div(), div().flex_none().child(study))
+		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
 	div().id(reg("progress:needed")).w_full().child(key).test_support().into_any_element()
 }
 
 /// "Path, 3 of 7", the next topic with "Study", the three after it, "Show all" and asking the
 /// teacher to change it.
-fn path_section(model: &ProgressModel, path: &PathSide, window: &mut Window, cx: &App) -> AnyElement {
+fn path_section(model: &ProgressModel, path: &PathSide, _window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let next: AnyElement = match &path.next {
-		Some(next) => h_flex()
-			.w_full()
-			.gap(px(8.))
-			.child(div().flex_1().min_w_0().child(Words::new(next.clone(), Role::Body, tokens.text.one).named(PAGE, "path-next").cut()))
-			.child(keys::quiet(PAGE, "path-study", "Study", cx).h(tokens.size.bar_key).on_click(go_to(&model.frame, model.lesson(), window)))
-			.into_any_element(),
+		Some((topic_id, name)) => {
+			let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), topic_id.to_string());
+			h_flex()
+				.w_full()
+				.gap(px(8.))
+				.child(div().flex_1().min_w_0().child(Words::new(name.clone(), Role::Body, tokens.text.one).named(PAGE, "path-next").cut()))
+				.child(keys::quiet(PAGE, "path-study", "Study", cx).h(tokens.size.bar_key).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space_id.clone(), topic_id.clone(), cx))))
+				.into_any_element()
+		}
 		None => Words::new(ALL_STRONG, Role::Body, tokens.text.two).named(PAGE, "path-strong").wraps().into_any_element(),
 	};
 	let rows = path.rows.iter().enumerate().map(|(at, name)| {
@@ -142,10 +153,11 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, window: &m
 		.sure_but_wrong
 		.iter()
 		.enumerate()
-		.map(|(at, question)| {
+		.map(|(at, (chat_id, question))| {
 			let thing = format!("sure-wrong-{at}");
 			let line = in_role(Role::Body, cx.look().tokens.text.two, cx).flex_1().min_w_0().child(math_line(SharedString::from(thing.clone()), question.clone()).max_lines(1));
-			Key::new(ctl(PAGE, &thing), KeyKind::Flat).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, model.lesson(), window)).into_any_element()
+			let target = if chat_id.is_empty() { Place::SavedLesson("chat_new".into()) } else { Place::SavedLesson(chat_id.clone()) };
+			Key::new(ctl(PAGE, &thing), KeyKind::Flat).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, target, window)).into_any_element()
 		})
 		.collect();
 	let bars = confidence_bars(PAGE, &confidence.bars, window, cx);
