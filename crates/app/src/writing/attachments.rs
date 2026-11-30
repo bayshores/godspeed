@@ -1,0 +1,282 @@
+//! Draft file attachments for the lesson writing box: validates files with `gs_core`'s
+//! `attachment_refusal` and 5-file cap, base64-encodes bytes into `ChatAttachment`, builds image
+//! thumbnails, and draws Quiet preview chips with Remove controls and inline refusal lines.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Image, ImageFormat, ImageSource, ObjectFit, SharedString, TestSupportExt as _, div, img, px};
+use gs_base::base64;
+use gs_core::messages::attachments::{ChatAttachment, MAX_ATTACHMENTS, TOO_MANY_REFUSAL, attachment_refusal, is_pdf_type};
+
+use crate::kit::keys;
+use crate::kit::reg;
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+
+/// One waiting file in the writing box, ready to send as a `ChatAttachment`.
+#[derive(Clone)]
+pub(crate) struct DraftAttachment {
+	pub(crate) id: u64,
+	pub(crate) attachment: ChatAttachment,
+	pub(crate) preview: Option<Arc<Image>>,
+}
+
+/// Waiting attachments and the latest refusal line for one writing box.
+#[derive(Default)]
+pub(crate) struct AttachmentTray {
+	files: Vec<DraftAttachment>,
+	error: Option<SharedString>,
+	next_id: u64,
+}
+
+impl AttachmentTray {
+	pub(crate) fn is_empty(&self) -> bool {
+		self.files.is_empty()
+	}
+
+	pub(crate) fn files(&self) -> &[DraftAttachment] {
+		&self.files
+	}
+
+	pub(crate) fn error(&self) -> Option<&SharedString> {
+		self.error.as_ref()
+	}
+
+	/// Reads and validates local file `paths`, adding accepted ones up to `MAX_ATTACHMENTS`.
+	/// Returns the latest refusal message when any file was rejected.
+	pub(crate) fn add_paths(&mut self, paths: &[std::path::PathBuf]) -> Option<SharedString> {
+		let mut refusal: Option<String> = None;
+		for path in paths {
+			let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+			if self.files.len() >= MAX_ATTACHMENTS {
+				refusal = Some(TOO_MANY_REFUSAL.to_owned());
+				break;
+			}
+			let bytes = match std::fs::read(path) {
+				Ok(bytes) => bytes,
+				Err(err) => {
+					eprintln!("[attachments] couldn't read {}: {err}", path.display());
+					refusal = Some(format!("Can't read {name}."));
+					continue;
+				}
+			};
+			if let Some(why) = attachment_refusal(&name, "", bytes.len() as u64) {
+				refusal = Some(why);
+				continue;
+			}
+			let mime = mime_for_path(path);
+			let preview = preview_image(&mime, &bytes);
+			let data = base64::encode(&bytes);
+			let id = self.next_id;
+			self.next_id += 1;
+			self.files.push(DraftAttachment { id, attachment: ChatAttachment { name, mime_type: mime, data }, preview });
+		}
+		self.error = refusal.map(SharedString::from);
+		self.error.clone()
+	}
+
+	/// Adds an image pasted from the clipboard (`ClipboardEntry::Image`).
+	pub(crate) fn add_clipboard_image(&mut self, image: &Image) -> Option<SharedString> {
+		if self.files.len() >= MAX_ATTACHMENTS {
+			let msg = SharedString::from(TOO_MANY_REFUSAL);
+			self.error = Some(msg.clone());
+			return Some(msg);
+		}
+		let (ext, mime) = match image.format() {
+			ImageFormat::Png => ("png", "image/png"),
+			ImageFormat::Jpeg => ("jpg", "image/jpeg"),
+			ImageFormat::Gif => ("gif", "image/gif"),
+			ImageFormat::Webp => ("webp", "image/webp"),
+			_ => ("png", "image/png"),
+		};
+		let bytes = image.bytes();
+		let name = format!("pasted-{}.{ext}", self.next_id + 1);
+		if let Some(why) = attachment_refusal(&name, mime, bytes.len() as u64) {
+			let msg = SharedString::from(why);
+			self.error = Some(msg.clone());
+			return Some(msg);
+		}
+		let id = self.next_id;
+		self.next_id += 1;
+		let preview = Some(Arc::new(image.clone()));
+		let data = base64::encode(bytes);
+		self.files.push(DraftAttachment { id, attachment: ChatAttachment { name, mime_type: mime.to_owned(), data }, preview });
+		self.error = None;
+		None
+	}
+
+	pub(crate) fn remove(&mut self, id: u64) {
+		self.files.retain(|item| item.id != id);
+		self.error = None;
+	}
+
+	/// Removes and returns all waiting files for sending.
+	pub(crate) fn take_drafts(&mut self) -> Vec<DraftAttachment> {
+		self.error = None;
+		std::mem::take(&mut self.files)
+	}
+
+	/// Puts back files taken by a send that was refused, ahead of any added since.
+	pub(crate) fn restore_drafts(&mut self, prev: Vec<DraftAttachment>) {
+		let room = MAX_ATTACHMENTS.saturating_sub(self.files.len());
+		let mut restored: Vec<DraftAttachment> = prev.into_iter().take(room).collect();
+		restored.append(&mut self.files);
+		self.files = restored;
+	}
+
+	pub(crate) fn clear(&mut self) {
+		self.files.clear();
+		self.error = None;
+	}
+}
+
+fn mime_for_path(path: &Path) -> String {
+	let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+	match ext.as_str() {
+		"png" => "image/png",
+		"jpg" | "jpeg" => "image/jpeg",
+		"gif" => "image/gif",
+		"webp" => "image/webp",
+		"pdf" => "application/pdf",
+		_ => "application/octet-stream",
+	}
+	.to_owned()
+}
+
+fn preview_image(mime: &str, bytes: &[u8]) -> Option<Arc<Image>> {
+	let format = match mime {
+		"image/png" => ImageFormat::Png,
+		"image/jpeg" => ImageFormat::Jpeg,
+		"image/gif" => ImageFormat::Gif,
+		"image/webp" => ImageFormat::Webp,
+		_ => return None,
+	};
+	Some(Arc::new(Image::from_bytes(format, bytes.to_vec())))
+}
+
+/// Renders the attachment preview chips and any refusal line above the writing box.
+pub(crate) fn draw_tray(tray: &AttachmentTray, on_remove: impl Fn(u64, &mut App) + Clone + 'static, cx: &App) -> Option<AnyElement> {
+	if tray.is_empty() && tray.error().is_none() {
+		return None;
+	}
+	let tokens = &cx.look().tokens;
+	let chips: Vec<AnyElement> = tray
+		.files()
+		.iter()
+		.enumerate()
+		.map(|(at, item)| {
+			let pdf = is_pdf_type(&item.attachment.mime_type);
+			let thumb: AnyElement = match (&item.preview, pdf) {
+				(Some(image), false) => img(ImageSource::Image(image.clone()))
+					.size(px(36.))
+					.flex_none()
+					.rounded(px(4.))
+					.object_fit(ObjectFit::Cover)
+					.into_any_element(),
+				_ => div()
+					.size(px(28.))
+					.flex_none()
+					.flex()
+					.items_center()
+					.justify_center()
+					.rounded(px(4.))
+					.bg(tokens.surface.track)
+					.child(Icon::new(IconName::File).size(px(14.)).text_color(tokens.text.two))
+					.into_any_element(),
+			};
+			let remove = {
+				let on_remove = on_remove.clone();
+				let id = item.id;
+				keys::quiet("lesson", &format!("remove-file-{at}"), "Remove", cx)
+					.h(px(26.))
+					.on_click(move |_, _, cx| on_remove(id, cx))
+			};
+			h_flex()
+				.id(reg(&format!("lesson:draft-file-{at}")))
+				.max_w(px(260.))
+				.h(px(44.))
+				.pl(if pdf { px(8.) } else { px(4.) })
+				.pr(px(6.))
+				.gap(px(8.))
+				.items_center()
+				.rounded(tokens.radius.row)
+				.bg(tokens.surface.raised)
+				.child(thumb)
+				.child(div().flex_1().min_w_0().child(Words::new(item.attachment.name.clone(), Role::Ui, tokens.text.one).named("lesson", &format!("draft-name-{at}")).cut()))
+				.child(remove)
+				.test_support()
+				.into_any_element()
+		})
+		.collect();
+
+	let chip_row = (!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().gap(px(8.)).children(chips));
+	let err_line = tray.error().map(|err| Words::new(err.clone(), Role::Ui, tokens.status.wrong).named("lesson", "attachment-error").wraps());
+
+	Some(
+		v_flex()
+			.id(reg("lesson:attachment-tray"))
+			.w_full()
+			.gap(px(6.))
+			.children(chip_row)
+			.children(err_line)
+			.test_support()
+			.into_any_element(),
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_base::ids;
+
+	use super::*;
+
+	fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+		let dir = std::env::temp_dir().join(format!("gs-attach-{}", ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join(name);
+		gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
+		path
+	}
+
+	#[test]
+	fn tray_accepts_images_and_pdfs_and_enforces_five_file_cap_and_refusals() {
+		let png = write_temp("sketch.png", b"\x89PNG\r\n\x1a\n");
+		let pdf = write_temp("notes.pdf", b"%PDF-1.4\n");
+		let heic = write_temp("photo.heic", b"heic");
+		let txt = write_temp("plain.txt", b"hello");
+
+		let mut tray = AttachmentTray::default();
+		assert_eq!(tray.add_paths(std::slice::from_ref(&heic)).as_deref(), Some("Can't use HEIC photos yet. Export as JPG."));
+		assert!(tray.is_empty());
+		assert_eq!(tray.add_paths(std::slice::from_ref(&txt)).as_deref(), Some("Can't add plain.txt. Use a PNG, JPG, GIF, WebP or PDF."));
+		assert_eq!(tray.add_paths(&[png.clone(), pdf.clone()]), None);
+		assert_eq!(tray.files().len(), 2);
+		assert_eq!(tray.files()[0].attachment.mime_type, "image/png");
+		assert_eq!(tray.files()[1].attachment.mime_type, "application/pdf");
+
+		let extra = vec![png.clone(), png.clone(), png.clone(), pdf.clone()];
+		assert_eq!(tray.add_paths(&extra).as_deref(), Some(TOO_MANY_REFUSAL));
+		assert_eq!(tray.files().len(), MAX_ATTACHMENTS);
+
+		let first_id = tray.files()[0].id;
+		tray.remove(first_id);
+		assert_eq!(tray.files().len(), MAX_ATTACHMENTS - 1);
+		assert_eq!(tray.error(), None);
+
+		let taken = tray.take_drafts();
+		assert_eq!(taken.len(), MAX_ATTACHMENTS - 1);
+		assert!(tray.is_empty());
+		tray.restore_drafts(taken);
+		assert_eq!(tray.files().len(), MAX_ATTACHMENTS - 1);
+
+		for path in [png, pdf, heic, txt] {
+			if let Some(parent) = path.parent() {
+				let _ = std::fs::remove_dir_all(parent);
+			}
+		}
+	}
+}

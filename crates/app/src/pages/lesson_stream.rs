@@ -7,12 +7,13 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
-use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::messages::input_events::{About, ChatInput, TurnInput};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
 use gs_services::turns::chat_handler::handle_chat_input;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
+use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
 
 #[cfg(all(test, target_os = "macos"))]
@@ -22,8 +23,10 @@ use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, build_quiz_answer, build_typed_answer, parse_sse_line, read_lesson, read_work};
+use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work};
+use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::writing::TypedMath;
+use crate::writing::attachments::DraftAttachment;
 
 impl LessonPage {
 	/// Subscribes to server events for `chat_id` so live work, turn start/settle and record
@@ -43,11 +46,11 @@ impl LessonPage {
 				EventKind::TurnStarted => {
 					page.failure = None;
 					page.attach_live_stream(chat_id.clone(), cx);
-					page.reload_work(chat_id.clone(), true, cx);
+					page.reload_work(chat_id.clone(), cx);
+					page.refresh_review(chat_id.clone(), cx);
 				}
 				EventKind::LessonWork | EventKind::JobsChanged => {
-					let running = page.busy();
-					page.reload_work(chat_id.clone(), running, cx);
+					page.reload_work(chat_id.clone(), cx);
 				}
 				EventKind::TurnSettled => {
 					page.finish_stream_passage(cx);
@@ -94,18 +97,18 @@ impl LessonPage {
 		);
 	}
 
-	fn reload_work(&mut self, chat_id: SharedString, running: bool, cx: &mut Context<Self>) {
+	fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
 		let _task = bridge::read(
 			cx,
 			"lesson-work",
-			move || read_work(&app, &id),
+			move || (read_work(&app, &id), is_turn_running(&app, &id)),
 			move |page, read, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
-				if let Ok(work) = read {
+				if let Ok((work, running)) = read {
 					page.apply_work(work, running, cx);
 					cx.notify();
 				}
@@ -233,69 +236,149 @@ impl LessonPage {
 		}
 	}
 
-	/// Submits the current waiting question's answer (picked choice or typed text).
+	/// Submits the current waiting question's answer (choices, code, review, or written text/files).
 	pub(super) fn submit_answer(&mut self, cx: &mut Context<Self>) {
-		let Waits::Asking(asking) = &mut self.waits else { return };
+		let Waits::Asking(asking) = &self.waits else { return };
 		if asking.sent.is_some() {
 			return;
 		}
-		if asking.question.is_choice() {
-			let Some(picked) = asking.picked else { return };
-			let (payload, verdict) = build_quiz_answer(&asking.question, Some(picked), false, asking.sure);
-			let tool_call_id = asking.question.tool_call_id.clone();
-			let opener_call_id = asking.question.opener_call_id.clone();
-			let answer = Answer::Picked(picked);
-			asking.sent = Some((answer, verdict));
-			let input = match opener_call_id {
-				Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
-				None => ChatInput::Answer { tool_call_id: tool_call_id.to_string(), answer: payload, attachments: None },
-			};
-			self.dispatch_turn_input(input, TurnCause::Answer, cx);
-		} else {
-			let raw = self.writing.read(cx).text(cx).trim().to_owned();
-			if raw.is_empty() {
+		let box_text = self.writing.read(cx).text(cx).trim().to_owned();
+		let call_id = asking.question.tool_call_id.clone();
+		let opener_call_id = asking.question.opener_call_id.clone();
+		let review_of = asking.question.review_of().cloned();
+		let review_raw = asking.question.review_raw().cloned();
+
+		if asking.question.is_code() {
+			let code = self.code_editor.read(cx).code(cx);
+			if code.trim().is_empty() {
 				return;
 			}
-			self.writing.update(cx, |box_, cx| box_.clear(cx));
-			let payload = build_typed_answer(&asking.question, &raw, false);
-			let tool_call_id = asking.question.tool_call_id.clone();
-			let typed = TypedMath::new(SharedString::from(raw));
-			let verdict = Verdict::Wrong;
-			asking.sent = Some((Answer::Typed(typed), verdict));
-			let input = ChatInput::Answer { tool_call_id: tool_call_id.to_string(), answer: payload, attachments: None };
-			self.dispatch_turn_input(input, TurnCause::Answer, cx);
+			let payload = build_code_answer(&asking.question, &code, false, &box_text);
+			if !box_text.is_empty() {
+				self.writing.update(cx, |box_, cx| box_.clear(cx));
+			}
+			if let Waits::Asking(asking) = &mut self.waits {
+				asking.thinking_sent = (!box_text.is_empty()).then(|| SharedString::from(box_text.clone()));
+				asking.sent = Some((Answer::Code(SharedString::from(code.trim_end().to_owned())), Verdict::Right));
+			}
+			self.clear_question_draft(&call_id, cx);
+			let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None };
+			self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
+			return;
 		}
+
+		if asking.question.is_choice() {
+			let picked = asking.picked_all.clone();
+			let allow_other = asking.question.allow_other();
+			if picked.is_empty() && !(allow_other && !box_text.is_empty()) {
+				return;
+			}
+			let other = (picked.is_empty() && allow_other).then_some(box_text.as_str());
+			let (payload, maybe_verdict) = build_choice_answer(&asking.question, &picked, false, asking.sure, &box_text, other);
+			let verdict = maybe_verdict.unwrap_or(Verdict::Right);
+			let drafts = if asking.question.takes_files() {
+				self.writing.update(cx, |box_, cx| box_.take_drafts(cx))
+			} else {
+				Vec::new()
+			};
+			if !box_text.is_empty() {
+				self.writing.update(cx, |box_, cx| box_.clear(cx));
+			}
+			let answer = match picked.as_slice() {
+				[only] => Answer::Picked(*only),
+				many if !many.is_empty() => Answer::PickedMany(many.to_vec()),
+				_ => Answer::Typed(TypedMath::new(SharedString::from(box_text.clone()))),
+			};
+			if let Waits::Asking(asking) = &mut self.waits {
+				asking.thinking_sent = (!box_text.is_empty() && other.is_none()).then(|| SharedString::from(box_text.clone()));
+				asking.sent = Some((answer, verdict));
+			}
+			self.clear_question_draft(&call_id, cx);
+			if let Some(of) = review_of {
+				self.send_review_answer(of, payload, verdict, review_raw, cx);
+				return;
+			}
+			let attachments = attachments_of(&drafts);
+			let input = match opener_call_id {
+				Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
+				None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments },
+			};
+			self.dispatch_turn_input(input, drafts, TurnCause::Answer, cx);
+			return;
+		}
+
+		let takes_files = asking.question.takes_files();
+		let has_files = takes_files && self.writing.read(cx).has_files();
+		if box_text.is_empty() && !has_files {
+			return;
+		}
+		let drafts = if takes_files {
+			self.writing.update(cx, |box_, cx| box_.take_drafts(cx))
+		} else {
+			Vec::new()
+		};
+		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		let payload = build_written_answer(&asking.question, &box_text, false);
+		let typed = TypedMath::new(SharedString::from(box_text));
+		if let Waits::Asking(asking) = &mut self.waits {
+			asking.sent = Some((Answer::Typed(typed), Verdict::Wrong));
+		}
+		self.clear_question_draft(&call_id, cx);
+		let attachments = attachments_of(&drafts);
+		let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments };
+		self.dispatch_turn_input(input, drafts, TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_dont_know(&mut self, cx: &mut Context<Self>) {
-		let Waits::Asking(asking) = &mut self.waits else { return };
+		let Waits::Asking(asking) = &self.waits else { return };
 		if asking.sent.is_some() {
 			return;
 		}
-		let tool_call_id = asking.question.tool_call_id.clone();
+		let box_text = self.writing.read(cx).text(cx).trim().to_owned();
+		let call_id = asking.question.tool_call_id.clone();
 		let opener_call_id = asking.question.opener_call_id.clone();
-		let payload = if asking.question.is_choice() {
-			build_quiz_answer(&asking.question, None, true, asking.sure).0
+		let review_of = asking.question.review_of().cloned();
+		let review_raw = asking.question.review_raw().cloned();
+		let payload = if asking.question.is_code() {
+			build_code_answer(&asking.question, "", true, &box_text)
+		} else if asking.question.is_choice() {
+			build_choice_answer(&asking.question, &[], true, None, &box_text, None).0
 		} else {
-			build_typed_answer(&asking.question, Self::dont_know_words(), true)
+			build_written_answer(&asking.question, Self::dont_know_words(), true)
 		};
-		asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
+		if !box_text.is_empty() {
+			self.writing.update(cx, |box_, cx| box_.clear(cx));
+		}
+		if let Waits::Asking(asking) = &mut self.waits {
+			asking.thinking_sent = (!box_text.is_empty()).then(|| SharedString::from(box_text));
+			asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
+		}
+		self.clear_question_draft(&call_id, cx);
+		if let Some(of) = review_of {
+			self.send_review_answer(of, payload, Verdict::DidntKnow, review_raw, cx);
+			return;
+		}
 		let input = match opener_call_id {
 			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
-			None => ChatInput::Answer { tool_call_id: tool_call_id.to_string(), answer: payload, attachments: None },
+			None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None },
 		};
-		self.dispatch_turn_input(input, TurnCause::Answer, cx);
+		self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_learner_text(&mut self, words: SharedString, cause: TurnCause, cx: &mut Context<Self>) {
-		self.blocks.push(Block::Plate(words.clone()));
-		let waiting_question = matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none());
-		let input = if waiting_question {
-			ChatInput::Side { text: words.to_string(), attachments: None }
-		} else {
-			ChatInput::Text { text: words.to_string(), attachments: None, about: None }
-		};
-		self.dispatch_turn_input(input, cause, cx);
+		self.send_learner_message(words, Vec::new(), cause, cx);
+	}
+
+	pub(super) fn send_learner_message(&mut self, words: SharedString, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
+		if !words.is_empty() {
+			self.blocks.push(Block::Plate(words.clone()));
+		} else if !drafts.is_empty() {
+			let names = drafts.iter().map(|d| d.attachment.name.as_str()).collect::<Vec<_>>().join(", ");
+			self.blocks.push(Block::Plate(SharedString::from(names)));
+		}
+		let attachments = attachments_of(&drafts);
+		let input = learner_message_input(&self.waits, words.to_string(), attachments);
+		self.dispatch_turn_input(input, drafts, cause, cx);
 	}
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -418,7 +501,7 @@ impl LessonPage {
 							page.reload_chat(chat_id, cx);
 						}
 						Ok(Ok(_)) => {
-							page.dispatch_turn_input(ChatInput::Continue, TurnCause::Next, cx);
+							page.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Next, cx);
 						}
 						Ok(Err(why)) | Err(why) => {
 							page.failure = Some(SharedString::from(why));
@@ -429,12 +512,12 @@ impl LessonPage {
 			);
 			return;
 		}
-		self.dispatch_turn_input(ChatInput::Continue, TurnCause::Next, cx);
+		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Next, cx);
 	}
 
 	/// Sends the opening prompt owed by a newly created lesson so Turn 1 starts immediately.
 	pub(super) fn start_initial_turn(&mut self, prompt: String, cx: &mut Context<Self>) {
-		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments: None, about: None }, TurnCause::First, cx);
+		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments: None, about: None }, Vec::new(), TurnCause::First, cx);
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {
@@ -444,10 +527,10 @@ impl LessonPage {
 		{
 			clear_turn_failure(&app, &chat_id);
 		}
-		self.dispatch_turn_input(ChatInput::Continue, TurnCause::Retry, cx);
+		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Retry, cx);
 	}
 
-	fn dispatch_turn_input(&mut self, input: ChatInput, cause: TurnCause, cx: &mut Context<Self>) {
+	fn dispatch_turn_input(&mut self, input: ChatInput, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(cause, cx);
 			return;
@@ -472,6 +555,9 @@ impl LessonPage {
 					}
 					Ok(Err(why)) | Err(why) => {
 						page.work = None;
+						if !drafts.is_empty() {
+							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						}
 						if let Waits::Asking(asking) = &mut page.waits
 							&& asking.judged.is_none()
 						{
@@ -508,7 +594,12 @@ impl LessonPage {
 				*saved = verdict;
 				let (answer_text, typed_answer, dont_know) = match answer {
 					Answer::Picked(at) => (asking.question.choices().get(*at).map(|c| c.label.clone()), None, false),
+					Answer::PickedMany(many) => {
+						let labels: Vec<&str> = many.iter().filter_map(|at| asking.question.choices().get(*at).map(|c| c.label.as_ref())).collect();
+						((!labels.is_empty()).then(|| SharedString::from(labels.join(", "))), None, false)
+					}
 					Answer::Typed(typed) => (None, Some(typed.clone()), false),
+					Answer::Code(code) => (Some(code.clone()), None, false),
 					Answer::DontKnow => (None, None, true),
 				};
 				let right_text = if asking.question.is_choice() {
@@ -570,7 +661,87 @@ impl LessonPage {
 	}
 }
 
+/// Routes an Ask-teacher message according to what currently waits in Your turn:
+/// - open From earlier review -> `ChatInput::Text` with `About::Review { of, picked }`
+/// - open next-topic opener -> `ChatInput::Text` with `About::Opener(topic_done_call_id)`
+/// - pending teacher question tool call -> `ChatInput::Side`
+/// - nothing waiting -> plain `ChatInput::Text` (`about: None`)
+fn learner_message_input(waits: &Waits, text: String, attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>) -> ChatInput {
+	if let Waits::Asking(asking) = waits
+		&& asking.sent.is_none()
+	{
+		if let Some(of) = asking.question.review_of() {
+			let choices = asking.question.choices();
+			let picked = asking.picked_all.iter().filter_map(|&at| choices.get(at).map(|c| c.label.to_string())).collect();
+			return ChatInput::Text { text, attachments, about: Some(About::Review { of: of.clone(), picked }) };
+		}
+		if let Some(opener_id) = &asking.question.opener_call_id {
+			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
+		}
+		return ChatInput::Side { text, attachments };
+	}
+	ChatInput::Text { text, attachments, about: None }
+}
+
+fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<gs_core::messages::attachments::ChatAttachment>> {
+	(!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect())
+}
+
 async fn send_chat_input(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput) -> Result<(), String> {
 	let reply = handle_chat_input(app, chat_id, TurnInput::Chat(input)).await;
 	if reply.ok() { Ok(()) } else { Err(reply.text().to_owned()) }
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+	use crate::pages::lesson::Asking;
+	use crate::records::lesson_questions::{build_pending_question, review_pending_question};
+
+	#[test]
+	fn learner_message_input_routes_opener_review_side_and_plain_text() {
+		let quiz_args = json!({
+			"question": "What is P(D|+)?",
+			"options": [{ "label": "About 9%", "value": "9" }, { "label": "About 50%", "value": "50" }],
+			"correctAnswer": "9"
+		});
+		let opener = build_pending_question("td_1", Some("td_1"), "quiz", &quiz_args);
+		let opener_waits = Waits::Asking(Box::new(Asking::new(opener)));
+		assert_eq!(
+			learner_message_input(&opener_waits, "Explain priors".to_owned(), None),
+			ChatInput::Text { text: "Explain priors".to_owned(), attachments: None, about: Some(About::Opener("td_1".to_owned())) }
+		);
+
+		let review_raw = json!({
+			"of": { "chatId": "c1", "toolCallId": "q1" },
+			"topic": "Bayes",
+			"quiz": quiz_args
+		});
+		let mut review_asking = Asking::new(review_pending_question(&review_raw).unwrap());
+		review_asking.picked_all = vec![0];
+		let first_label = review_asking.question.choices()[0].label.to_string();
+		let review_waits = Waits::Asking(Box::new(review_asking));
+		assert_eq!(
+			learner_message_input(&review_waits, "Why?".to_owned(), None),
+			ChatInput::Text {
+				text: "Why?".to_owned(),
+				attachments: None,
+				about: Some(About::Review { of: json!({ "chatId": "c1", "toolCallId": "q1" }), picked: vec![first_label] }),
+			}
+		);
+
+		let regular = build_pending_question("q2", None, "quiz", &quiz_args);
+		let side_waits = Waits::Asking(Box::new(Asking::new(regular)));
+		assert_eq!(
+			learner_message_input(&side_waits, "Hint?".to_owned(), None),
+			ChatInput::Side { text: "Hint?".to_owned(), attachments: None }
+		);
+
+		assert_eq!(
+			learner_message_input(&Waits::Nothing(None), "Next topic?".to_owned(), None),
+			ChatInput::Text { text: "Next topic?".to_owned(), attachments: None, about: None }
+		);
+	}
 }

@@ -9,17 +9,18 @@ use gpui_kit::SharedString;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
-use gs_core::messages::role::{Role, is_ok_tool_result};
+use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::derive_plan_statuses_lh;
 use gs_core::session::plan_step_bar::step_bar;
-use gs_core::session::question_core::{coerce_correct_answer, level_percent, parse_options_if_string};
+use gs_core::session::question_core::{coerce_correct_answer, parse_options_if_string};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
-use gs_json::{Json, json, parse};
+use gs_json::{Json, parse};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
 
+use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
 use crate::derive::lesson::Verdict;
 
 /// One step of the lesson's plan, in learning order.
@@ -45,47 +46,25 @@ pub(crate) struct ChoiceOption {
 }
 
 /// The form a question takes in Your turn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum QuestionKind {
+	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
 	Choice { choices: Vec<ChoiceOption>, right: Vec<usize> },
+	MultiChoice(Box<ChoiceSpec>),
+	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures"))]
 	Typed { correct_answer: Option<SharedString>, kind_name: &'static str },
+	Written(Box<WrittenSpec>),
+	Code(Box<CodeSpec>),
 }
 
 /// A question waiting for the learner's answer in Your turn.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PendingQuestion {
 	pub(crate) tool_call_id: SharedString,
 	/// Set when this question is a stored next-topic opener rather than a pending tool call.
 	pub(crate) opener_call_id: Option<SharedString>,
 	pub(crate) question: SharedString,
 	pub(crate) kind: QuestionKind,
-}
-
-impl PendingQuestion {
-	pub(crate) fn is_choice(&self) -> bool {
-		matches!(self.kind, QuestionKind::Choice { .. })
-	}
-
-	pub(crate) fn choices(&self) -> &[ChoiceOption] {
-		match &self.kind {
-			QuestionKind::Choice { choices, .. } => choices,
-			QuestionKind::Typed { .. } => &[],
-		}
-	}
-
-	pub(crate) fn right_indices(&self) -> &[usize] {
-		match &self.kind {
-			QuestionKind::Choice { right, .. } => right,
-			QuestionKind::Typed { .. } => &[],
-		}
-	}
-
-	pub(crate) fn typed_right(&self) -> Option<&SharedString> {
-		match &self.kind {
-			QuestionKind::Typed { correct_answer, .. } => correct_answer.as_ref(),
-			QuestionKind::Choice { .. } => None,
-		}
-	}
 }
 
 /// An answered question kept in the reading column.
@@ -136,7 +115,7 @@ pub(crate) struct LessonStop {
 }
 
 /// The persisted lesson as the page draws it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LessonRecord {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
@@ -182,6 +161,9 @@ pub(crate) struct LessonLoad {
 	pub(crate) work: LiveWork,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) running: bool,
+	/// Persisted `customType: "review"` marker details so answered From earlier cards hydrate with
+	/// the server-computed `kept` sentence after `RecordChanged`.
+	pub(crate) reviews: Vec<Json>,
 }
 
 /// One parsed frame from `TurnHandle::subscribe`.
@@ -212,7 +194,11 @@ pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonL
 			.map(|message| SharedString::from(message["errorMessage"].as_str().unwrap_or("An error occurred.").to_owned()))
 	};
 	let failure = turn_failure(app, chat_id).map(SharedString::from).or(persisted_failure);
-	LessonLoad { record, work, failure, running }
+	let reviews = raw
+		.as_ref()
+		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
+		.unwrap_or_default();
+	LessonLoad { record, work, failure, running, reviews }
 }
 
 /// Reads the live turn work for `chat_id`.
@@ -392,12 +378,16 @@ fn project_answered(tool_name: &str, args: &Json, details: &Json) -> Option<Answ
 	}
 	let question = SharedString::from(args["question"].str_or_empty().to_owned());
 	let dont_know = details["dontKnow"].truthy();
-	let is_choice = tool_name == "quiz" || (tool_name == "ask_user_question" && !parsed_options(args).is_empty());
+	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !parsed_options(args).is_empty());
 	let given_text = if dont_know {
 		None
 	} else if let Some(answers) = details["answers"].as_arr().filter(|a| !a.is_empty()) {
 		let joined = answers.iter().filter_map(|a| a["label"].as_str()).collect::<Vec<_>>().join(", ");
 		(!joined.is_empty()).then(|| SharedString::from(joined))
+	} else if let Some(code) = details["code"].as_str().filter(|c| !c.trim().is_empty()) {
+		Some(SharedString::from(code.to_owned()))
+	} else if let Some(other) = details["other"].as_str().filter(|t| !t.trim().is_empty()) {
+		Some(SharedString::from(other.to_owned()))
 	} else {
 		details["text"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
@@ -430,16 +420,7 @@ fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {
 }
 
 fn question_from_args(tool_call_id: &str, opener_call_id: Option<&str>, tool: &str, args: &Json) -> PendingQuestion {
-	let question = SharedString::from(args["question"].str_or_empty().to_owned());
-	let (choices, right) = choice_options_and_right(args);
-	let kind = if !choices.is_empty() {
-		QuestionKind::Choice { choices, right }
-	} else {
-		let correct_answer = args["correctAnswer"].as_str().filter(|s| !s.trim().is_empty()).map(|s| SharedString::from(s.to_owned()));
-		let kind_name = if tool == "explain" { "explain" } else { "ask" };
-		QuestionKind::Typed { correct_answer, kind_name }
-	};
-	PendingQuestion { tool_call_id: SharedString::from(tool_call_id.to_owned()), opener_call_id: opener_call_id.map(|id| SharedString::from(id.to_owned())), question, kind }
+	build_pending_question(tool_call_id, opener_call_id, tool, args)
 }
 
 fn parsed_options(args: &Json) -> Vec<Json> {
@@ -463,44 +444,6 @@ fn choice_options_and_right(args: &Json) -> (Vec<ChoiceOption>, Vec<usize>) {
 	let coerced = coerce_correct_answer(&args["correctAnswer"], &keys);
 	let right = choices.iter().enumerate().filter(|(_, opt)| coerced.iter().any(|want| want == opt.value.as_ref() || want == opt.label.as_ref())).map(|(i, _)| i).collect();
 	(choices, right)
-}
-
-/// Builds the graded quiz answer payload accepted by `handle_chat_input` (`ChatInput::Answer` /
-/// `OpenerAnswer`) and returns the locally derived verdict.
-pub(crate) fn build_quiz_answer(question: &PendingQuestion, picked: Option<usize>, dont_know: bool, sure: Option<usize>) -> (Json, Verdict) {
-	let confidence = sure.and_then(|level| u8::try_from(level).ok()).map(level_percent);
-	if dont_know {
-		let mut out = json!({ "kind": "quiz", "dontKnow": true });
-		if let Some(conf) = confidence {
-			out.set("confidence", conf);
-		}
-		return (out, Verdict::DidntKnow);
-	}
-	let Some(at) = picked.filter(|at| *at < question.choices().len()) else {
-		return (json!({ "kind": "quiz", "dontKnow": true }), Verdict::DidntKnow);
-	};
-	let choice = &question.choices()[at];
-	let right = question.right_indices();
-	let correct = right.len() == 1 && right[0] == at;
-	let mut out = json!({
-		"kind": "quiz",
-		"answers": [{ "index": at, "label": choice.label.as_ref(), "value": choice.value.as_ref() }],
-		"correct": correct,
-	});
-	if let Some(conf) = confidence {
-		out.set("confidence", conf);
-	}
-	let verdict = if correct { Verdict::Right } else { Verdict::Wrong };
-	(out, verdict)
-}
-
-/// Builds a typed (`explain` or `ask_user_question`) answer payload for `ChatInput::Answer`.
-pub(crate) fn build_typed_answer(question: &PendingQuestion, text: &str, dont_know: bool) -> Json {
-	let kind_name = match question.kind {
-		QuestionKind::Typed { kind_name, .. } => kind_name,
-		QuestionKind::Choice { .. } => "ask",
-	};
-	if dont_know { json!({ "kind": kind_name, "dontKnow": true }) } else { json!({ "kind": kind_name, "text": text }) }
 }
 
 /// Parses one SSE line from `TurnHandle::subscribe` into a `StreamEvent`.
@@ -532,9 +475,11 @@ fn assistant_text(message: &Json) -> String {
 mod tests {
 	use gs_base::config::Paths;
 	use gs_base::ids;
+	use gs_json::json;
 	use gs_services::turns::turn_runs::clear_turn_failure;
 
 	use super::*;
+	use crate::records::lesson_questions::build_choice_answer;
 
 	#[test]
 	fn project_chat_extracts_plan_messages_pending_quiz_and_stop() {
@@ -564,9 +509,10 @@ mod tests {
 		let pending = record.pending.expect("pending quiz");
 		assert_eq!(pending.tool_call_id.as_ref(), "q1");
 		assert_eq!(pending.choices().len(), 2);
-		assert_eq!(pending.right_indices(), &[0]);
-		let (right_json, verdict) = build_quiz_answer(&pending, Some(0), false, Some(4));
-		assert_eq!(verdict, Verdict::Right);
+		let right_idx = pending.right_indices()[0];
+		assert_eq!(pending.choices()[right_idx].label.as_ref(), "4");
+		let (right_json, verdict) = build_choice_answer(&pending, &[right_idx], false, Some(4), "", None);
+		assert_eq!(verdict, Some(Verdict::Right));
 		assert_eq!(right_json["correct"], json!(true));
 		assert_eq!(right_json["confidence"], json!(80.0));
 	}
@@ -606,9 +552,7 @@ mod tests {
 	fn read_lesson_surfaces_and_clears_turn_failure() {
 		let root = std::env::temp_dir().join(format!("gs-lesson-rec-{}", ids::uuid()));
 		std::fs::create_dir_all(root.join("data")).unwrap();
-		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-		runtime.block_on(async {
-			gs_base::tasks::set_runtime();
+		crate::records::feed::tests::RUNTIME.block_on(async {
 			let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 			let agent = gs_runtime::fake::FakeAgent::new(vec![
 				vec![gs_runtime::fake::FakeStep::Fail("Network cut out.".to_owned())],
@@ -651,9 +595,7 @@ mod tests {
 	fn read_lesson_projects_a_live_fake_agent_turn() {
 		let root = std::env::temp_dir().join(format!("gs-lesson-fake-{}", ids::uuid()));
 		std::fs::create_dir_all(root.join("data")).unwrap();
-		let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-		runtime.block_on(async {
-			gs_base::tasks::set_runtime();
+		crate::records::feed::tests::RUNTIME.block_on(async {
 			let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 			let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Text("Multiply both sides by 2.".to_owned())]]);
 			let rt = agent.runtime();

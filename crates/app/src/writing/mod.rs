@@ -1,5 +1,8 @@
-//! Writing an answer: the lesson's one box, with the math in what is typed drawn as it is typed.
+//! Writing an answer: the lesson's one box, with the math in what is typed drawn as it is typed,
+//! draft file attachments (pictures and PDFs), and writing-row helpers.
 
+pub(crate) mod attachments;
+pub(crate) mod row;
 mod writing_box;
 
 use gpui_kit::SharedString;

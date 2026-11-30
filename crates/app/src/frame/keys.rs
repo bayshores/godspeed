@@ -37,11 +37,29 @@ impl Frame {
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &RenameLesson, _, cx| frame.say_in_lesson("rename-session", cx)))
-			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| frame.say_in_lesson("toggle-user-thinking", cx)))
+			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| {
+				if frame.in_lesson() {
+					frame.lesson.update(cx, crate::pages::lesson::LessonPage::toggle_thinking);
+				}
+			}))
 			.on_action(cx.listener(|frame, _: &ShowShortcuts, window, cx| frame.show_shortcuts(window, cx)))
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
+			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
+				if !frame.in_lesson() || frame.shortcuts.is_some() || frame.search.is_some() || frame.ask.is_some() {
+					return;
+				}
+				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+					return;
+				}
+				if let Some(input) = crate::kit::lesson::choices::parse_choice_key(event)
+					&& !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
+					&& frame.lesson.update(cx, |page, cx| page.handle_choice_key(input, false, window, cx))
+				{
+					cx.stop_propagation();
+				}
+			}))
 	}
 
 	/// The space whose page is open, or else the one open last, as today's active space.

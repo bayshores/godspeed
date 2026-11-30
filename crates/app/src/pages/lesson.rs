@@ -9,21 +9,26 @@ use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE, TurnCause
 
 use super::activity::Doing;
 use super::lesson_find::Find;
-use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
+use super::lesson_state::BoxAction;
 use super::{Place, SpacePage};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
+use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
+use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::reading::{FoundAgain, SourceOpened, TeacherText, reveal_in};
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
+use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
 /// The answer the learner sent to a waiting question, kept until the next record reload lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
 	Picked(usize),
+	PickedMany(Vec<usize>),
 	Typed(TypedMath),
+	Code(SharedString),
 	DontKnow,
 }
 
@@ -64,22 +69,45 @@ pub(crate) enum Block {
 	Answered(AnsweredBlock),
 }
 
-/// A waiting question in Your turn: its question and options, the learner's pick, how sure they
-/// are, and once sent the answer and when the verdict arrived.
+/// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they
+/// are, keyboard walking state, and once sent the answer and when the verdict arrived.
 #[derive(Clone)]
 pub(crate) struct Asking {
 	pub(crate) question: PendingQuestion,
 	pub(crate) picked: Option<usize>,
+	pub(crate) picked_all: Vec<usize>,
 	pub(crate) sure: Option<usize>,
+	pub(crate) walked: Option<usize>,
+	pub(crate) opened: Option<Moment>,
 	pub(crate) sent: Option<(Answer, Verdict)>,
 	pub(crate) judged: Option<Moment>,
 	pub(crate) typed_right: Option<TypedMath>,
+	pub(crate) review_row: Option<Box<FromEarlierRow>>,
+	pub(crate) why_open: bool,
+	pub(crate) thinking_sent: Option<SharedString>,
 }
 
 impl Asking {
 	pub(crate) fn new(question: PendingQuestion) -> Self {
 		let typed_right = question.typed_right().cloned().map(TypedMath::new);
-		Self { question, picked: None, sure: None, sent: None, judged: None, typed_right }
+		Self {
+			question,
+			picked: None,
+			picked_all: Vec::new(),
+			sure: None,
+			walked: None,
+			opened: None,
+			sent: None,
+			judged: None,
+			typed_right,
+			review_row: None,
+			why_open: false,
+			thinking_sent: None,
+		}
+	}
+
+	pub(crate) fn is_picked(&self, at: usize) -> bool {
+		self.picked_all.contains(&at)
 	}
 }
 
@@ -113,7 +141,7 @@ impl NextKey {
 /// What Your turn holds above the writing box.
 #[derive(Clone)]
 pub(crate) enum Waits {
-	Asking(Asking),
+	Asking(Box<Asking>),
 	Nothing(Option<NextKey>),
 }
 
@@ -149,11 +177,14 @@ pub(crate) struct LessonPage {
 	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) sending: bool,
+	pub(crate) show_thinking: bool,
 	pub(crate) writing: Entity<WritingBox>,
+	pub(crate) code_editor: Entity<CodeEditorBox>,
 	pub(crate) column: ScrollHandle,
 	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
 	pub(crate) find: Option<Find>,
+	pub(super) saved_draft: Option<LessonDraft>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
@@ -161,6 +192,7 @@ pub(crate) struct LessonPage {
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
 	_writing: Subscription,
+	_code_editor: Subscription,
 	_opened: Vec<Subscription>,
 }
 
@@ -168,8 +200,20 @@ impl LessonPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| WritingBox::new(window, cx));
 		let _writing = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
-			BoxEvent::Changed => cx.notify(),
+			BoxEvent::Changed => {
+				page.sync_writing_box(cx);
+				page.persist_draft(cx);
+				cx.notify();
+			}
 			BoxEvent::Enter => page.enter(cx),
+		});
+		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
+		let _code_editor = cx.subscribe(&code_editor, |page, _, event: &CodeEvent, cx| match event {
+			CodeEvent::Changed => {
+				page.sync_writing_box(cx);
+				page.persist_draft(cx);
+				cx.notify();
+			}
 		});
 		Self {
 			frame,
@@ -192,11 +236,14 @@ impl LessonPage {
 			waits_changed: None,
 			failure: None,
 			sending: false,
+			show_thinking: false,
 			writing,
+			code_editor,
 			column: ScrollHandle::new(),
 			turn_scroll: ScrollHandle::new(),
 			following: true,
 			find: None,
+			saved_draft: None,
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
@@ -204,8 +251,13 @@ impl LessonPage {
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_writing,
+			_code_editor,
 			_opened: Vec::new(),
 		}
+	}
+
+	pub(crate) fn code_editor(&self) -> &Entity<CodeEditorBox> {
+		&self.code_editor
 	}
 
 	pub(crate) fn title(&self) -> &SharedString {
@@ -245,17 +297,26 @@ impl LessonPage {
 	}
 
 	/// Opens a real saved lesson `chat_id` (or resets in fixed-snapshot mode when `app` is None).
-	pub(crate) fn open_chat(&mut self, chat_id: SharedString, space_hint: Option<SharedString>, initial_prompt: Option<String>, cx: &mut Context<Self>) {
+	pub(crate) fn open_chat(
+		&mut self,
+		chat_id: SharedString,
+		space_hint: Option<SharedString>,
+		initial_prompt: Option<String>,
+		saved_draft: Option<LessonDraft>,
+		cx: &mut Context<Self>,
+	) {
 		if self.chat_id.as_ref() == Some(&chat_id) && self.app.is_none() {
 			return;
 		}
 		self.reset_view(Some(chat_id.clone()), space_hint, cx);
+		self.apply_saved_draft(saved_draft, cx);
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
 			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
 				self.start_initial_turn(prompt, cx);
 			} else {
-				self.reload_chat(chat_id, cx);
+				self.reload_chat(chat_id.clone(), cx);
+				self.refresh_review(chat_id, cx);
 			}
 		}
 		cx.notify();
@@ -291,6 +352,7 @@ impl LessonPage {
 		self.sending = false;
 		self.following = true;
 		self.find = None;
+		self.saved_draft = None;
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -299,6 +361,7 @@ impl LessonPage {
 		self._send = Task::ready(());
 		self._opened.clear();
 		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		self.code_editor.update(cx, |ed, cx| ed.clear(cx));
 		self.tell_frame_work(cx);
 	}
 
@@ -308,6 +371,7 @@ impl LessonPage {
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
+		self.hydrate_review_marker(&load.reviews);
 		self.apply_work(load.work, load.running, cx);
 		self.refresh_frame(cx);
 		cx.notify();
@@ -345,14 +409,24 @@ impl LessonPage {
 		if running && let Some((passage, _)) = &self.stream_passage {
 			self.blocks.push(Block::Passage { number: None, text: passage.clone() });
 		}
-		let next_waits = derive_waits(record.pending, record.stop, record.has_teacher_words, running);
+		let mut next_waits = derive_waits(record.pending, record.stop, record.has_teacher_words, running);
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
 			_ => false,
 		};
-		if !same_question {
+		let preserve_review = matches!(&self.waits, Waits::Asking(a) if a.question.is_review()) && matches!(&next_waits, Waits::Nothing(_));
+		if !same_question && !preserve_review {
+			if let Waits::Asking(asking) = &mut next_waits {
+				asking.opened = Some(Moment::now(cx));
+				self.restore_asking_draft(asking, cx);
+			}
 			self.waits = next_waits;
 			self.waits_changed = Some(Moment::now(cx));
+		}
+		if matches!(&self.waits, Waits::Nothing(_))
+			&& let Some(chat_id) = self.chat_id.clone()
+		{
+			self.refresh_review(chat_id, cx);
 		}
 		self.sync_writing_box(cx);
 		if let Some(frame) = self.frame.upgrade() {
@@ -405,7 +479,7 @@ impl LessonPage {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let view = self.box_view(&teacher, cx);
 		let math = matches!(&self.waits, Waits::Asking(asking) if !asking.question.is_choice() && asking.sent.is_none());
-		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, cx));
+		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, view.attach, cx));
 	}
 
 	fn open_source(&self, source: &str, cx: &mut Context<Self>) {
@@ -436,44 +510,6 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(crate) fn pick(&mut self, at: usize, cx: &mut Context<Self>) {
-		if self.busy() {
-			return;
-		}
-		if let Waits::Asking(asking) = &mut self.waits
-			&& asking.sent.is_none()
-			&& at < asking.question.choices().len()
-		{
-			asking.picked = Some(at);
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn rate(&mut self, level: usize, cx: &mut Context<Self>) {
-		if self.busy() {
-			return;
-		}
-		if let Waits::Asking(asking) = &mut self.waits
-			&& asking.sent.is_none()
-		{
-			asking.sure = Some(level);
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn box_view(&self, teacher: &str, cx: &App) -> BoxView {
-		let turn = match &self.waits {
-			Waits::Asking(asking) if asking.sent.is_none() => match asking.question.is_choice() {
-				true => BoxTurn::Choice { picked: asking.picked.is_some() },
-				false => BoxTurn::Written,
-			},
-			Waits::Asking(_) => BoxTurn::Ask { next_key: false },
-			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() },
-		};
-		let typed = !self.writing.read(cx).text(cx).trim().is_empty();
-		lesson_box(teacher, self.busy() || self.sending, typed, turn)
-	}
-
 	fn enter(&mut self, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(action) = self.box_view(&teacher, cx).enter {
@@ -491,21 +527,30 @@ impl LessonPage {
 			BoxAction::Submit => self.submit_answer(cx),
 			BoxAction::Send => {
 				let words: SharedString = self.writing.read(cx).text(cx).trim().to_owned().into();
-				if words.is_empty() {
+				let has_files = self.writing.read(cx).has_files();
+				if words.is_empty() && !has_files {
 					return;
 				}
-				self.writing.update(cx, |box_, cx| box_.clear(cx));
 				if self.busy() {
+					if words.is_empty() || has_files {
+						return;
+					}
+					self.writing.update(cx, |box_, cx| box_.clear(cx));
+					self.persist_draft(cx);
 					self.send_steer(words, cx);
 				} else {
-					self.say(words, cx);
+					let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+					self.writing.update(cx, |box_, cx| box_.clear(cx));
+					self.persist_draft(cx);
+					self.send_learner_message(words, drafts, TurnCause::Message, cx);
 				}
 			}
 		}
 	}
 
 	pub(crate) fn dont_know(&mut self, cx: &mut Context<Self>) {
-		if self.busy() || self.sending {
+		let allow_while_busy = matches!(&self.waits, Waits::Asking(a) if a.question.is_review());
+		if (self.busy() && !allow_while_busy) || self.sending {
 			return;
 		}
 		self.send_dont_know(cx);
@@ -589,7 +634,7 @@ impl LessonPage {
 
 fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, has_teacher_words: bool, running: bool) -> Waits {
 	if let Some(question) = pending {
-		return Waits::Asking(Asking::new(question));
+		return Waits::Asking(Box::new(Asking::new(question)));
 	}
 	if running {
 		return Waits::Nothing(None);

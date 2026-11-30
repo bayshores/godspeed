@@ -120,7 +120,6 @@ impl ViewState {
 	}
 
 	/// Stores `draft` for `chat_id`, removing empty drafts so stale entries never linger.
-	#[cfg_attr(not(test), expect(dead_code, reason = "lesson draft writers call this once live lessons persist drafts"))]
 	pub(crate) fn set_draft(&mut self, chat_id: impl Into<String>, mut draft: LessonDraft) {
 		draft.questions.retain(|_, question| !question.is_empty());
 		let chat_id = chat_id.into();
@@ -270,6 +269,16 @@ impl ViewStateStore {
 		self.state.folds.insert(key, open);
 		self.dirty = true;
 		self.save();
+	}
+
+	/// Updates one lesson's saved draft and writes the file immediately when changed.
+	pub(crate) fn set_draft(&mut self, chat_id: String, draft: LessonDraft) {
+		let prev = self.state.drafts.get(&chat_id).cloned();
+		self.state.set_draft(chat_id.clone(), draft);
+		if self.state.drafts.get(&chat_id) != prev.as_ref() {
+			self.dirty = true;
+			self.save();
+		}
 	}
 
 	/// Writes any pending in-memory changes synchronously.

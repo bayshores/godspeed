@@ -95,7 +95,8 @@ impl Frame {
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, cx));
+				let saved = self.lesson_draft(chat_id);
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, saved, cx));
 			}
 			_ => {}
 		}

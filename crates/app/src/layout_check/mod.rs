@@ -21,6 +21,7 @@ mod screens;
 mod screens_fields;
 mod screens_live_lesson;
 mod screens_popups;
+mod screens_questions;
 mod screens_reading;
 mod screens_sound;
 mod screens_state;

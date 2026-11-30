@@ -3,8 +3,10 @@
 //! look places them.
 
 pub(crate) mod choices;
+pub(crate) mod code_question;
 pub(crate) mod figure;
 pub(crate) mod plan;
 pub(crate) mod record;
+pub(crate) mod review;
 pub(crate) mod turn;
 pub(crate) mod wait;

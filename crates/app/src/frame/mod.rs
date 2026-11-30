@@ -360,6 +360,16 @@ impl Frame {
 		self.changes.progress += 1;
 		cx.notify();
 	}
+
+	/// Reads the saved unsent draft for lesson `chat_id`, if any.
+	pub(crate) fn lesson_draft(&self, chat_id: &str) -> Option<crate::view_state::LessonDraft> {
+		self.view_state.state().drafts.get(chat_id).cloned()
+	}
+
+	/// Saves or prunes the unsent draft for lesson `chat_id` in `view-state.json`.
+	pub(crate) fn save_lesson_draft(&mut self, chat_id: String, draft: crate::view_state::LessonDraft) {
+		self.view_state.set_draft(chat_id, draft);
+	}
 }
 
 /// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its

@@ -4,6 +4,7 @@ pub(crate) mod activity;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;
+mod lesson_drafts;
 mod lesson_find;
 mod lesson_stream;
 pub(crate) mod lesson_state;
