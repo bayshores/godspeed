@@ -72,9 +72,9 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 			("needed", lesson.clone()),
 			("path-study", lesson.clone()),
 			("sure-wrong-0", lesson.clone()),
-			// Opening a notes page is not built yet, so it leaves the window where it is.
 			("note-page-0", space(SpacePage::Progress)),
-			("lesson-chat_trees", Place::SavedLesson("chat_trees".into())),
+			("continue-key", Place::SavedLesson("chat_trees".into())),
+			("continue-chat_ps4", Place::SavedLesson("chat_ps4".into())),
 		],
 	);
 }

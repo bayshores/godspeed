@@ -12,16 +12,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::home::COLUMN;
+use super::progress_continue::continue_card;
+use super::progress_dialogs::progress_dialog;
 use super::progress_lessons::{detail_view, lessons};
 use super::progress_now::{ask_words, now_object};
 use super::progress_side::{SECTIONS, sections};
 use super::sparse;
 use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
-use crate::kit::keys::{self, Key};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
-use crate::kit::reg;
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::motion::Travel;
@@ -111,12 +114,15 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
 		Some(match shown.form {
 			ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
+			ProgressForm::NoSpace => no_space_page(model, shown, &layout, window, cx),
 			ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
 		})
 	};
 	let page = part((PAGE, "page"), &model.shown, |cx| waiting(&layout, cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
+	let modal = progress_dialog(model, window, cx);
 	let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-	v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(section).children(page)).test_support().into_any_element()
+	let scroll_el = v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(section).children(page)).test_support();
+	div().size_full().relative().child(scroll_el).children(modal).into_any_element()
 }
 
 /// Blocks where Now, three lessons and two side sections will be.
@@ -138,29 +144,73 @@ fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut W
 		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
 		return detail_view(model, detail, None, window, cx);
 	}
+	let continue_main = !shown.now.has_bright_key();
 	let now = div().w(layout.now).child(now_object(model, &shown.now, window, cx));
 	let lessons = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
 	if layout.width == Width::Narrow {
+		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
 		let (note, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(section).child(now).children(note).child(lessons).children(rest).into_any_element();
+		return v_flex().w_full().gap(section).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
 	}
-	let side = side_column(model, shown, layout, window, cx);
+	let side = side_column(model, shown, continue_main, layout, window, cx);
 	match layout.width {
 		Width::Medium => v_flex().w_full().gap(section).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
 		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(section).child(now).child(lessons)).child(side).into_any_element(),
 	}
 }
 
-/// The side column beside the lessons: its sections, or a picked lesson's detail, which comes in
-/// from the right over the sections' place and goes back the same way. While it fits in the page's
-/// height it moves down as the page scrolls past its top, so it stays in sight under the head.
-fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
+/// "Lessons with no space" Progress view: Continue card (bright key since no Now card) + finished
+/// lessons + confidence, or "Pick a space to see how it's going." when no unspaced lessons exist.
+fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
+	let section = cx.look().tokens.space.section;
+	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
+		return detail_view(model, detail, None, window, cx);
+	}
+	if shown.lessons.total_count == 0 && shown.continue_card.is_none() {
+		let tokens = &cx.look().tokens;
+		let chips = model.open_spaces.iter().map(|sp| {
+			Key::new(ctl(PAGE, &format!("pick-space-{}", sp.id)), KeyKind::Plain)
+				.h(tokens.size.key)
+				.px(tokens.space.key_side)
+				.gap(px(8.))
+				.child(square(sp.color_index, cx))
+				.child(Words::new(sp.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("pick-space-{}", sp.id)))
+				.on_click(go_to(&model.frame, Place::Space { id: sp.id.clone(), page: SpacePage::Progress }, window))
+		});
+		return v_flex()
+			.id(reg("progress:pick-space"))
+			.w_full()
+			.max_w(px(COLUMN))
+			.mx_auto()
+			.pt(px(24.))
+			.gap(px(16.))
+			.child(Words::new("Pick a space to see how it's going.", Role::Section, tokens.text.one).named(PAGE, "pick-space").wraps())
+			.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(chips))
+			.test_support()
+			.into_any_element();
+	}
+	let lessons_el = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
+	if layout.width == Width::Narrow {
+		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, true, window, cx));
+		let (_, rest) = sections(model, shown, layout.side, window, cx);
+		return v_flex().w_full().gap(section).children(cont).child(lessons_el).children(rest).into_any_element();
+	}
+	let side = side_column(model, shown, true, layout, window, cx);
+	h_flex().w_full().justify_center().items_start().gap(layout.apart).child(lessons_el).child(side).into_any_element()
+}
+
+/// The side column beside the lessons: Continue card at top, then its sections, or a picked
+/// lesson's detail, which comes in from the right over the sections' place and goes back the same
+/// way. While it fits in the page's height it moves down as the page scrolls past its top, so it
+/// stays in sight under the head.
+fn side_column(model: &ProgressModel, shown: &Shown, continue_main: bool, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
 	let width = layout.side;
 	let content = match &shown.detail {
 		Some(detail) => detail_view(model, detail, Some(layout.height - px(TOP * 2.)), window, cx),
 		None => {
+			let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
 			let (note, rest) = sections(model, shown, width, window, cx);
-			v_flex().w_full().gap(px(SECTIONS)).children(note).children(rest).into_any_element()
+			v_flex().w_full().gap(px(SECTIONS)).children(cont).children(note).children(rest).into_any_element()
 		}
 	};
 	let moves = cx.look().moves.next;

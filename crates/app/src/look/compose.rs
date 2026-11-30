@@ -82,6 +82,10 @@ pub(crate) struct FrameParts {
 	pub(crate) place: Place,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Vec<Space>,
+	/// Closed spaces, offered inside the "+ Add a space" menu to reopen.
+	pub(crate) closed_spaces: Vec<Space>,
+	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+ Add a space").
+	pub(crate) has_no_space_lessons: bool,
 	/// The spaces were read, and none is open.
 	pub(crate) new_learner: bool,
 	pub(crate) head: Head,

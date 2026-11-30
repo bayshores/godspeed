@@ -13,6 +13,8 @@ mod home_sparse;
 mod lesson;
 mod lesson_head;
 mod progress;
+mod progress_continue;
+mod progress_dialogs;
 mod progress_lessons;
 mod progress_now;
 mod progress_side;

@@ -5,7 +5,38 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(Extra, [Archive, AudioLines, Bug, CalendarClock, CircleDashed, CornerDownLeft, House, Keyboard, MessageCircle, Pencil, Route, Target, Trash]);
+icon_assets!(
+	Extra,
+	[
+		Archive,
+		Atom,
+		AudioLines,
+		Brain,
+		Bug,
+		CalendarClock,
+		ChartLine,
+		CircleDashed,
+		Code,
+		CornerDownLeft,
+		Dna,
+		Download,
+		FlaskConical,
+		FolderInput,
+		House,
+		Keyboard,
+		Landmark,
+		Languages,
+		MessageCircle,
+		Music,
+		Pencil,
+		Route,
+		Scale,
+		Sigma,
+		Target,
+		Trash,
+		TrendingUp,
+	]
+);
 
 pub(crate) struct AppAssets;
 

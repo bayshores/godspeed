@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_fields, screens_files, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_approvals, screens_ask, screens_fields, screens_files, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_popups, screens_questions, screens_reading, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -38,7 +38,7 @@ use crate::records::lesson::QuestionKind;
 const SHARDS: usize = 16;
 const PLACE_ARMS: usize = 18;
 const HOME_ARMS: usize = 5;
-const PROGRESS_ARMS: usize = 5;
+const PROGRESS_ARMS: usize = 6;
 
 /// Drives an opened screen into the state its layout check tests.
 pub(super) type Prepare = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>);
@@ -91,6 +91,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("questions:all", screens_questions::question_screens_pass_layout_at_the_four_widths),
 	("reading:all", screens_reading::reading_screens_pass_layout_at_the_four_widths),
 	("sound:all", screens_sound::sound_screens_pass_layout_at_the_four_widths),
+	("space_dialogs:all", screens_space_dialogs::space_dialogs_and_progress_completion_pass_at_all_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
 	("study:all", screens_study::study_page_screens_pass_at_all_four_widths),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
@@ -165,7 +166,7 @@ fn home_screen(state: Read<HomeForm>) -> (usize, Screen) {
 }
 
 fn progress_states() -> [Read<ProgressForm>; PROGRESS_ARMS] {
-	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath)]
+	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath), Read::Ready(ProgressForm::NoSpace)]
 }
 
 fn progress_screens() -> Vec<Screen> {
@@ -185,6 +186,7 @@ fn progress_read_screens(state: Read<ProgressForm>) -> (usize, Vec<Screen>) {
 				p("progress-no-topics", progress_views::SPARSE, |_| progress_views::no_topics(clock::now_ms())),
 				p("progress-all-past", progress_views::SPARSE, |_| progress_views::all_past(clock::now_ms())),
 			]),
+			ProgressForm::NoSpace => (5, vec![Screen::plain("progress-no-space", Place::NoSpace(SpacePage::Progress), with_data)]),
 		},
 	}
 }
@@ -334,7 +336,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 			let feed = frame.read(cx).feed().read(cx);
 			let progress = frame.read(cx).progress().clone();
 			let folds = &frame.read(cx).view_state().folds;
-			let model = crate::pages::progress::ProgressModel::new(feed, &space.into(), now_ms, (frame.clone(), progress), folds, cx);
+			let model = crate::pages::progress::ProgressModel::new(feed, Some(&space.into()), now_ms, (frame.clone(), progress), folds, cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");

@@ -19,7 +19,9 @@ pub(crate) mod lesson_panels;
 mod lesson_stream;
 pub(crate) mod lesson_state;
 pub(crate) mod progress;
+pub(crate) mod progress_actions;
 mod progress_parts;
+pub(crate) mod space_dialog;
 pub(crate) mod study;
 
 use gpui_kit::SharedString;

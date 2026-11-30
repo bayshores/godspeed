@@ -39,6 +39,7 @@ impl Frame {
 				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
 				Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
 			}
+			Place::NoSpace(SpacePage::Progress) => Head::Named { title: "Lessons with no space".into() },
 			other => Head::Named { title: other.name() },
 		}
 	}
@@ -83,11 +84,17 @@ impl Frame {
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
 				let folds = &self.view_state.state().folds;
-				let model = self.models.progress.of((changes.feed, changes.progress, now, id.clone()), || ProgressModel::new(feed, id, now, entities, folds, cx));
+				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, folds, cx));
 				// Every state the look keeps for the page belongs to this space, so another space's
 				// page starts afresh.
 				let space = ElementId::Name(format!("space:{id}").into());
 				container_query(move |size, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
+			}
+			Place::NoSpace(SpacePage::Progress) => {
+				let entities = (frame.clone(), self.progress.clone());
+				let folds = &self.view_state.state().folds;
+				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, folds, cx));
+				container_query(move |size, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, Room::of(size), window, cx))).into_any_element()
 			}
 			Place::Space { id, page: SpacePage::Files } => {
 				let color_index = feed.data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| &s.id == id)).map_or(0, |s| s.color_index);
@@ -157,7 +164,7 @@ type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
 #[derive(Default)]
 pub(super) struct Models {
 	home: Kept<HomeKey, HomeModel>,
-	progress: Kept<(u64, u64, i64, SharedString), ProgressModel>,
+	progress: Kept<(u64, u64, i64, Option<SharedString>), ProgressModel>,
 	study: Kept<(u64, u64, i64, Option<SharedString>), StudyModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,

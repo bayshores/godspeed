@@ -93,10 +93,7 @@ fn rows(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let ask = place_row(parts, "ask", "Ask", IconName::MessageCircle, Place::Ask(None), window, cx);
 	// While no space exists, the row points at the step Home asks for, a tone brighter.
 	let tone = if parts.new_learner { cx.look().tokens.text.two } else { cx.look().tokens.text.three };
-	let add = nav_row("add-space", false, cx)
-		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
-		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"))
-		.tip(not_built::tip("Add a space"));
+	let add = add_space_row(parts, tone, window, cx);
 	let spaces: Vec<AnyElement> = parts.spaces.iter().map(|space| space_row(parts, space, window, cx)).collect();
 	let list = v_flex().child(home).child(study).child(ask).child(div().h(px(20.)).flex_none()).children(spaces).child(add);
 	let picked = match &parts.place {
@@ -113,6 +110,56 @@ fn place_row(parts: &FrameParts, thing: &str, words: &'static str, icon: IconNam
 	let picked = parts.place == place || (matches!(place, Place::Ask(_)) && matches!(parts.place, Place::Ask(_)));
 	let color = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
 	nav_row(thing, picked, cx).child(Icon::new(icon).size(px(16.)).text_color(color)).child(nav_words(words, thing, picked, cx)).on_click(go_to(&parts.frame, place, window))
+}
+
+/// "+ Add a space" row: opens the Add a space dialog directly when no closed space and no unspaced
+/// lesson exists; otherwise opens a menu with "New space", closed spaces to reopen, and "Lessons
+/// with no space".
+fn add_space_row(parts: &FrameParts, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+	let trigger = nav_row("add-space", false, cx)
+		.w_full()
+		.child(Icon::new(IconName::Plus).size(px(16.)).text_color(tone))
+		.child(Words::new("Add a space", Role::Ui, tone).named("nav", "add-space"));
+	if parts.closed_spaces.is_empty() && !parts.has_no_space_lessons {
+		let frame = parts.frame.clone();
+		return trigger.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_add_space(window, cx))).into_any_element();
+	}
+	let new_frame = parts.frame.clone();
+	let mut items = vec![MenuItem {
+		id: "new-space".into(),
+		lead: MenuLead::Icon(IconName::Plus),
+		label: "New space".into(),
+		hint: None,
+		tip: None,
+		danger: false,
+		on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
+	}];
+	for closed in &parts.closed_spaces {
+		let frame = parts.frame.clone();
+		let id = closed.id.clone();
+		items.push(MenuItem {
+			id: format!("reopen-{}", closed.id).into(),
+			lead: MenuLead::Square(closed.color_index),
+			label: closed.name.clone(),
+			hint: Some("Reopen".into()),
+			tip: None,
+			danger: false,
+			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
+		});
+	}
+	if parts.has_no_space_lessons {
+		let frame = parts.frame.clone();
+		items.push(MenuItem {
+			id: "no-space-lessons".into(),
+			lead: MenuLead::Icon(IconName::BookOpen),
+			label: "Lessons with no space".into(),
+			hint: None,
+			tip: None,
+			danger: false,
+			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(Place::NoSpace(SpacePage::Progress), cx))),
+		});
+	}
+	menu::menu("add-space-menu", trigger, Anchor::BottomLeft, items, window, cx)
 }
 
 fn space_row(parts: &FrameParts, space: &Space, window: &mut Window, cx: &mut App) -> AnyElement {

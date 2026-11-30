@@ -10,6 +10,7 @@ pub(crate) mod lesson_layout;
 pub(crate) mod next;
 pub(crate) mod progress;
 pub(crate) mod search;
+pub(crate) mod space_dialog;
 pub(crate) mod spaces;
 pub(crate) mod studied;
 pub(crate) mod study_suggestions;

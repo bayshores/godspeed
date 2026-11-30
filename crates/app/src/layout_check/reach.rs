@@ -42,16 +42,27 @@ fn is_navigations(control: &ElementId) -> bool {
 	matches!(control, ElementId::Name(name) if name.starts_with("ctl:nav:"))
 }
 
-/// Scrolls the region `control` is in to its end where the control is not wholly in sight, as a
-/// learner scrolls a long page. A click lands on a control's middle, which a half-shown control may
-/// not show.
+/// Scrolls the region `control` is in until the control is wholly in sight (and clear of any
+/// floating corner card), as a learner scrolls a long page. A click lands on a control's middle,
+/// which a half-shown control may not show.
 pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
 	cx.update_window(window, |_, window, cx| {
-		let Some(found) = window.try_find(control.clone()) else { return };
-		let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return };
-		let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
-		if !found.visible() || wanted.top() < shown.top() || wanted.bottom() > shown.bottom() {
-			window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-2000.))), cx);
+		for _ in 0..4 {
+			let Some(found) = window.try_find(control.clone()) else { return };
+			let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return };
+			let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
+			let covered = window.elements().iter().any(|el| {
+				el.path().last().is_some_and(|id| {
+					matches!(id, ElementId::Name(name) if matches!(name.as_ref(), "reg:gap-notice" | "reg:overdue-notice" | "reg:space-notice" | "reg:notices"))
+				}) && el.bounds().intersects(&wanted)
+			});
+			if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !covered {
+				return;
+			}
+			let shown_mid = shown.top() + shown.size.height / 2.;
+			let wanted_mid = wanted.top() + wanted.size.height / 2.;
+			let delta = shown_mid - wanted_mid;
+			window.scroll(region, ScrollDelta::Pixels(point(px(0.), delta)), cx);
 			window.render_frame(cx);
 			window.render_frame(cx);
 		}

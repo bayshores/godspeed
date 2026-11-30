@@ -143,6 +143,22 @@ impl Frame {
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
 	/// thing, Progress's picked lesson.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(dialog) = self.space_dialog.clone()
+			&& !dialog.read(cx).open.closing()
+		{
+			dialog.update(cx, |s, cx| s.request_close(window, cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress)) {
+			if self.progress.read(cx).has_open_dialog() {
+				self.progress.update(cx, |p, cx| p.close_dialog(window, cx));
+				return;
+			}
+			if self.progress.read(cx).is_renaming() {
+				self.progress.update(cx, ProgressPage::cancel_rename);
+				return;
+			}
+		}
 		if *self.place.shown() == Place::Study && self.study.read(cx).is_picker_open() {
 			self.study.update(cx, |study, cx| study.close_picker(window, cx));
 			return;
@@ -171,7 +187,7 @@ impl Frame {
 			return;
 		}
 		match self.place.shown() {
-			Place::Space { page: SpacePage::Progress, .. } => self.progress.update(cx, ProgressPage::escape),
+			Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress) => self.progress.update(cx, ProgressPage::escape),
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
 				if files.linking {
 					files.cancel_link_field(cx);

@@ -17,7 +17,6 @@ use crate::frame::{Frame, act, go_to};
 use crate::kit::files_tab::drawer::{DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
-use crate::kit::not_built;
 use crate::kit::words::{Role, Words};
 use crate::kit::{activity, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -216,7 +215,10 @@ fn space_head(frame: &Entity<Frame>, space: &Space, page: SpacePage, window: &mu
 		Key::new(ctl("head", &thing), KeyKind::Flat).slid(picked).h(tokens.size.bar_key).px(tokens.space.key_side).child(words).on_click(go_to(frame, place, window))
 	});
 	let name = h_flex().min_w_0().gap(px(8.)).child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Body, tokens.text.one).named("head", "where").cut());
-	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx).tip(not_built::tip("Edit space"));
+	let edit_frame = frame.clone();
+	let edit_id = space.id.clone();
+	let edit = keys::icon("head", "edit-space", IconName::Pencil, "Edit space", cx)
+		.on_click(move |_, window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx)));
 	let tone = tokens.surface.selected;
 	let picked = SpacePage::ALL.iter().position(|tab| *tab == page);
 	let tabs = fill::sliding("tabs", h_flex().gap(px(2.)).children(tabs), picked, tone, window, cx);

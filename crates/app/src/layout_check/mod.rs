@@ -30,6 +30,7 @@ mod screens_popups;
 mod screens_questions;
 mod screens_reading;
 mod screens_sound;
+mod screens_space_dialogs;
 mod screens_state;
 mod screens_study;
 mod shortcuts;

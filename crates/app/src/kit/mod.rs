@@ -40,6 +40,8 @@ pub(crate) mod popup;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
 pub(crate) mod shortcuts;
+pub(crate) mod space_check;
+pub(crate) mod space_dialogs;
 pub(crate) mod study;
 pub(crate) mod study_page;
 pub(crate) mod week;

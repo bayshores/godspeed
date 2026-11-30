@@ -137,15 +137,23 @@ impl Note {
 	}
 }
 
-/// A notes page of the space, by its name, the weakest topic first as the services list them.
+/// A notes page of the space, by its name and optional disk path, weakest topic first.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NotePage {
 	pub(crate) name: SharedString,
+	pub(crate) path: Option<SharedString>,
 }
 
 impl NotePage {
 	pub(crate) fn list(notes: &Json) -> Vec<NotePage> {
-		notes["notes"].items().iter().map(|page| NotePage { name: text(&page["name"]) }).collect()
+		notes["notes"]
+			.items()
+			.iter()
+			.map(|page| NotePage {
+				name: text(&page["name"]),
+				path: page["path"].as_str().filter(|p| !p.is_empty()).map(|p| SharedString::from(p.to_owned())),
+			})
+			.collect()
 	}
 }
 
@@ -170,7 +178,7 @@ mod tests {
 		assert_eq!((level.level, level.target, level.answered, level.right), (4, 80., 9, 6));
 		assert_eq!(Note::of(&json!({ "note": { "text": "Solid on induction.", "at": "2026-11-24T12:00:00.000Z" } })).map(|note| note.text), Some("Solid on induction.".into()));
 		assert_eq!(Note::of(&json!({ "note": { "text": "  " } })), None);
-		assert_eq!(NotePage::list(&json!({ "notes": [{ "name": "Binary search" }] })), vec![NotePage { name: "Binary search".into() }]);
+		assert_eq!(NotePage::list(&json!({ "notes": [{ "name": "Binary search", "path": "/vault/Binary search.md" }] })), vec![NotePage { name: "Binary search".into(), path: Some("/vault/Binary search.md".into()) }]);
 		let answered = Answered::of(&json!({ "answeredAt": "2026-11-24T12:00:00.000Z", "outcome": "wrong", "question": "What is $P(A|B)$?" }));
 		assert_eq!((answered.outcome, answered.question.as_ref(), answered.at.is_some()), (Outcome::Wrong, "What is $P(A|B)$?", true));
 	}

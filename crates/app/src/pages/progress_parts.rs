@@ -5,8 +5,9 @@ use gpui_kit::SharedString;
 use gs_base::time::HOUR_MS;
 
 use super::home::meter_of;
-use super::progress::{Bar, Confidence, DeadlineNow, Detail, Facts, Group, Kept, Lessons, Marks, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
+use super::progress::{Bar, Confidence, ContinueData, ContinueRow, DeadlineNow, Detail, Facts, Group, Kept, Lessons, Marks, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
 use crate::derive::home::next_card;
+use crate::derive::next::{continue_key_label, left_when};
 use crate::derive::progress::{Cell, day_groups, day_word, deadline_after, fact_cells, has_calibration, is_overconfident, join_and, lesson_tip, level_words, most_needed, note_when, path_view, shown_deadline, shown_rows, split_lessons, takeaway, upcoming};
 use crate::derive::spaces::{status_segments, status_word};
 use crate::derive::time_left;
@@ -17,6 +18,8 @@ use crate::view_state::progress_fold_key;
 
 /// Rows a day group shows before "Show all".
 const GROUP_ROWS: usize = 8;
+/// Older unfinished rows shown in Continue before "Show all" (1 hero + 3 older = 4).
+const CONTINUE_OLDER: usize = 3;
 /// The newest day groups start open; the older ones start folded.
 const OPEN_GROUPS: usize = 2;
 
@@ -66,17 +69,32 @@ fn path_now(path: &Path) -> Option<PathNow> {
 	Some(PathNow { id: next.id.clone(), name: next.name.clone(), count, covers: next.covers.clone(), marks })
 }
 
-/// "Unfinished", then the finished lessons in their day groups; only the newest groups start open.
-pub(super) fn lessons(space_id: &str, lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> Lessons {
+/// The Continue card (unfinished lessons, newest large + older rows) and the finished lessons in
+/// their day groups; only the newest finished groups start open.
+pub(super) fn lessons_and_continue(space_id: &str, lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> (Option<ContinueData>, Lessons) {
 	let (unfinished, finished) = split_lessons(lessons);
+	let continue_card = unfinished.first().map(|newest| {
+		let to_row = |lesson: &&LessonRow| ContinueRow {
+			chat_id: lesson.chat_id.clone(),
+			title: lesson.title.clone(),
+			when: left_when(lesson, now_ms),
+			blocks: lesson.blocks(),
+			is_homework: lesson.kind.as_ref() == "homework",
+			key_label: continue_key_label(lesson),
+			tip: lesson_tip(lesson),
+		};
+		let hero = to_row(newest);
+		let rest = &unfinished[1..];
+		let (shown_rest, show_all_rest) = shown_rows(rest.len(), CONTINUE_OLDER, kept.continue_whole);
+		let older = rest.iter().take(shown_rest).map(to_row).collect();
+		let show_all = show_all_rest.map(|_| unfinished.len());
+		ContinueData { newest: hero, older, show_all }
+	});
 	let mut groups = Vec::new();
-	if !unfinished.is_empty() {
-		groups.push(group(space_id, ("Unfinished".into(), "Unfinished".into()), &unfinished, true, kept));
-	}
 	for (at, ((name, key), rows)) in day_groups(&finished, now_ms).into_iter().enumerate() {
 		groups.push(group(space_id, (name.into(), key.into()), &rows, at < OPEN_GROUPS, kept));
 	}
-	Lessons { count: lessons.len(), groups }
+	(continue_card, Lessons { count: finished.len(), total_count: lessons.len(), groups })
 }
 
 fn group(space_id: &str, (name, key): (SharedString, SharedString), rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {

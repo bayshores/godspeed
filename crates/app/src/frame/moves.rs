@@ -31,11 +31,28 @@ impl Frame {
 	/// Goes to `place`: the page there comes in with the look's page change, and the navigation
 	/// slid in over a narrow page slides away.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		self.pending_space = None;
 		self.nav_out = false;
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
 		self.travel(place, cx);
+	}
+
+	/// Navigates to `space_id`'s Progress once `Feed` lists it open, avoiding a race where a stale
+	/// space list bounces a newly created or reopened space back to Home.
+	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
+		if self.app.is_none() || self.space_is_open(&space_id, cx) {
+			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
+		} else {
+			self.pending_space = Some(space_id);
+			cx.notify();
+		}
+	}
+
+	/// Whether `Feed` already lists `id` among the currently open spaces.
+	pub(super) fn space_is_open(&self, id: &SharedString, cx: &App) -> bool {
+		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && !space.closed))
 	}
 
 	/// The place before this one that is still there.
@@ -92,11 +109,14 @@ impl Frame {
 		match place {
 			Place::Space { id, page } => {
 				self.last_space = Some(id.clone());
-				self.progress.update(cx, |progress, _| progress.open(id));
+				self.progress.update(cx, |progress, _| progress.open(Some(id)));
 				if *page == SpacePage::Files {
 					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
 				}
 				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(id.clone()), cx));
+			}
+			Place::NoSpace(SpacePage::Progress) => {
+				self.progress.update(cx, |progress, _| progress.open(None));
 			}
 			Place::Study => {
 				let active = self.default_study_space(cx);
