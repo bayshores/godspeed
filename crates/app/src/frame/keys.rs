@@ -148,8 +148,16 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
 			return;
 		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
+			self.cheat_sheet.update(cx, |sheet, cx| sheet.close_approval_steer(window, cx));
+			return;
+		}
 		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 			window.focus(&self.focus, cx);
+			return;
+		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).pointing {
+			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
 			return;
 		}
 		if let Place::Space { page: SpacePage::Progress, .. } = self.place.shown() {

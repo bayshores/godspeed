@@ -14,6 +14,7 @@ use super::lesson_head::lesson_head;
 use super::sidebar::{doing_dot, sidebar};
 use crate::derive::studied::Studied;
 use crate::frame::{Frame, act, go_to};
+use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_head};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{dot, square};
 use crate::kit::not_built;
@@ -131,6 +132,12 @@ fn head(parts: &FrameParts, width: Width, narrow: bool, window: &mut Window, cx:
 			}
 			Head::Named { title } => Words::new(title.clone(), Role::Body, tokens.text.one).named("head", "where").cut().into_any_element(),
 			Head::Lesson { space, lesson, plugins } => lesson_head(&parts.frame, (space.as_ref(), lesson, plugins.as_ref()), width, window, cx),
+			Head::CheatSheet { deadline_id, deadline_name, can_export, printing, page } => cheat_sheet_head(
+				&parts.frame,
+				SheetHeadProps { deadline_id, deadline_name, can_export: *can_export, printing: *printing, page },
+				window,
+				cx,
+			),
 			Head::Space { space, page } => space_head(&parts.frame, space, *page, window, cx),
 		}
 	};

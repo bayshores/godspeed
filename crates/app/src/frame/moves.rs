@@ -88,6 +88,9 @@ impl Frame {
 		if matches!(self.place.shown(), Place::SavedLesson(_)) && self.place.shown() != place {
 			self.lesson.update(cx, LessonPage::leave_chat);
 		}
+		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.place.shown() != place {
+			self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
+		}
 		match place {
 			Place::Space { id, .. } => {
 				self.last_space = Some(id.clone());
@@ -96,6 +99,9 @@ impl Frame {
 			Place::Ask(chat_id) => {
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
 				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
+			}
+			Place::CheatSheet(deadline_id) => {
+				self.cheat_sheet.update(cx, |sheet, cx| sheet.open_deadline(deadline_id.clone(), cx));
 			}
 			Place::SavedLesson(chat_id) => {
 				let hint = self.lesson_space_hint.take();

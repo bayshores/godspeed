@@ -20,6 +20,7 @@ mod rules;
 mod screens;
 mod screens_approvals;
 mod screens_ask;
+mod screens_cheat_sheet;
 mod screens_fields;
 mod screens_lesson_layout;
 mod screens_lesson_panels;

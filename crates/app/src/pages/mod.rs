@@ -3,6 +3,8 @@
 pub(crate) mod activity;
 pub(crate) mod ask;
 mod ask_stream;
+pub(crate) mod cheat_sheet;
+mod cheat_sheet_actions;
 pub(crate) mod home;
 pub(crate) mod home_next;
 pub(crate) mod lesson;

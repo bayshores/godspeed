@@ -39,6 +39,7 @@ use crate::motion::swap::Swap;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
 use crate::pages::ask::AskPage;
+use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::home::{HomePage, focus_field};
 use crate::pages::lesson::LessonPage;
 use crate::pages::progress::ProgressPage;
@@ -106,10 +107,11 @@ pub(crate) struct Frame {
 	progress: Entity<ProgressPage>,
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
+	cheat_sheet: Entity<CheatSheetPage>,
 	/// The lesson's plugins and demo, from the services; none in a fixed frame.
 	bar: Option<Entity<LessonBar>>,
 	_feed: Subscription,
-	_pages: [Subscription; 4],
+	_pages: [Subscription; 5],
 	_clock: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
@@ -187,6 +189,7 @@ impl Frame {
 		let progress = cx.new(|_| ProgressPage::new(this.clone()));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this, app.clone(), window, cx));
+		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
 		let _pages = [
 			cx.observe(&home, |frame, _, _| frame.changes.home += 1),
 			cx.observe(&progress, |frame, _, _| frame.changes.progress += 1),
@@ -196,6 +199,10 @@ impl Frame {
 			}),
 			cx.observe(&ask_page, |frame, _, cx| {
 				frame.changes.ask += 1;
+				cx.notify();
+			}),
+			cx.observe(&cheat_sheet, |frame, _, cx| {
+				frame.changes.cheat_sheet += 1;
 				cx.notify();
 			}),
 		];
@@ -231,6 +238,7 @@ impl Frame {
 			progress,
 			lesson,
 			ask_page,
+			cheat_sheet,
 			bar,
 			_feed,
 			_pages,
@@ -341,6 +349,11 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn activity(&self) -> ActivityState {
 		self.activity
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn cheat_sheet(&self) -> &Entity<CheatSheetPage> {
+		&self.cheat_sheet
 	}
 
 	/// Gives the frame's own keys the keys, as Esc in a field does: where a Tab from the top starts.

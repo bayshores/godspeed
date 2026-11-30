@@ -11,6 +11,7 @@ use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityRow, ActivityState, Doing};
+use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
@@ -70,6 +71,8 @@ pub(crate) enum Head {
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
+	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
+	CheatSheet { deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
 	/// Any other place, by its name.
 	Named { title: SharedString },
 }

@@ -8,6 +8,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod ask;
+pub(crate) mod cheat_sheet;
 pub(crate) mod choice;
 pub(crate) mod confidence;
 pub(crate) mod countdown;

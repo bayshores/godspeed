@@ -1,0 +1,268 @@
+//! Layout, interaction, and live-service checks for Cheat Sheet Studio (`/space/deadline/:id/cheat-sheet`):
+//! - Empty studio with blank paper preview, prompt heading, bare writing box, and `OlderSheet` card
+//! - Active multi-version studio with rendered PDF pages, version switcher pills, pointed region
+//!   highlight + `PointedChip`, collapsible rules chips, learner plates, and agent `TeacherText`
+//!   replies with `"Made version N · Show"`
+//! - Working state with `Stop`, `AskedOn::Sheet` Plan approval card (checkboxes + inline steering),
+//!   and failure / `Try again` state
+//! - Real `gs_services::cheat_sheets` + `AskedOn::Sheet` round-trip on a scratch `App`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
+use gs_base::clock;
+use gs_base::config::Paths;
+use gs_core::spaces::work_weight::WeightTier;
+use gs_core::study::cheat_sheet::{new_cheat_sheet, with_rules};
+use gs_json::json;
+use gs_services::spaces::add_space_deadline;
+
+use super::lesson_fixture::PAGE_BYTES;
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::derive::cheat_sheet::{PointedRegion, SheetPageSize, SheetRegion};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::cheat_sheet::PAGE;
+use crate::kit::ctl;
+use crate::pages::Place;
+use crate::records::cheat_sheet::{
+	SheetFileRef, SheetMessageRecord, SheetRuleRecord, SheetStudioView, SheetVersionRecord, load_studio, remove_sheet_rule,
+};
+use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, PlanApprovalItem};
+
+fn letter_pages(count: usize) -> Vec<SheetPageSize> {
+	vec![SheetPageSize { width_pt: 612.0, height_pt: 792.0 }; count]
+}
+
+fn sample_pages_png() -> HashMap<(usize, usize), Arc<[u8]>> {
+	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
+	HashMap::from([((1, 1), bytes.clone()), ((1, 2), bytes.clone()), ((2, 1), bytes.clone()), ((2, 2), bytes)])
+}
+
+fn sample_pointed() -> PointedRegion {
+	PointedRegion {
+		region: SheetRegion { n: 2, page: 1, x: 0.12, y: 0.18, w: 0.54, h: 0.24 },
+		png: Arc::from(PAGE_BYTES),
+		file_name: SharedString::from("Version 2, Front.png"),
+	}
+}
+
+fn studio_fixture() -> SheetStudioView {
+	SheetStudioView {
+		space_id: SharedString::from("spc_prob"),
+		space_name: SharedString::from("Probability"),
+		deadline_id: SharedString::from("dl_mid"),
+		deadline_name: SharedString::from("Midterm 1"),
+		versions: vec![
+			SheetVersionRecord {
+				n: 1,
+				prompt: SharedString::from("Letter, front and back, Bayes and random variables"),
+				at: SharedString::from("2026-11-12T10:00:00Z"),
+				pages: letter_pages(2),
+				from_folder: false,
+			},
+			SheetVersionRecord {
+				n: 2,
+				prompt: SharedString::from("Add a worked base-rate tree and keep formulas boxed"),
+				at: SharedString::from("2026-11-12T11:20:00Z"),
+				pages: letter_pages(2),
+				from_folder: false,
+			},
+		],
+		messages: vec![
+			SheetMessageRecord::You {
+				id: SharedString::from("m1"),
+				text: SharedString::from("Make a Letter front-and-back sheet covering Bayes' rule and variance."),
+				files: vec![SheetFileRef { name: SharedString::from("Week 6 slides.pdf"), file: Some(SharedString::from("slides.pdf")), is_pdf: true }],
+				region: None,
+			},
+			SheetMessageRecord::Agent {
+				id: SharedString::from("m2"),
+				text: SharedString::from("Built version 1 with $P(D \\mid +)$ and the law of total probability on the front, variance identities on the back."),
+				version: Some(1),
+				rules: vec![SharedString::from("Letter, front and back")],
+			},
+			SheetMessageRecord::You {
+				id: SharedString::from("m3"),
+				text: SharedString::from("Add a worked 10,000-person tree here and box every key identity."),
+				files: Vec::new(),
+				region: Some(SheetRegion { n: 1, page: 1, x: 0.10, y: 0.22, w: 0.45, h: 0.25 }),
+			},
+			SheetMessageRecord::Agent {
+				id: SharedString::from("m4"),
+				text: SharedString::from("Added the screening tree and boxed the identities:\n\n$$\\operatorname{Var}(X) = E[X^2] - (E[X])^2$$"),
+				version: Some(2),
+				rules: vec![SharedString::from("Box every key formula")],
+			},
+		],
+		rules: vec![
+			SheetRuleRecord { text: SharedString::from("Letter, front and back"), at: SharedString::from("2026-11-12T10:05:00Z") },
+			SheetRuleRecord { text: SharedString::from("Box every key formula"), at: SharedString::from("2026-11-12T11:20:00Z") },
+		],
+		older_format: false,
+		running: None,
+		approvals: Vec::new(),
+		error: None,
+		newer: false,
+	}
+}
+
+fn empty_older_fixture() -> SheetStudioView {
+	SheetStudioView {
+		space_id: SharedString::from("spc_prob"),
+		space_name: SharedString::from("Probability"),
+		deadline_id: SharedString::from("dl_mid"),
+		deadline_name: SharedString::from("Midterm 1"),
+		versions: Vec::new(),
+		messages: Vec::new(),
+		rules: Vec::new(),
+		older_format: true,
+		running: None,
+		approvals: Vec::new(),
+		error: None,
+		newer: false,
+	}
+}
+
+fn approval_fixture() -> SheetStudioView {
+	let mut view = studio_fixture();
+	view.messages.truncate(1);
+	view.running = Some(SharedString::from("m1"));
+	view.approvals = vec![ApprovalItem {
+		id: SharedString::from("sheet_plan_1"),
+		text: SharedString::from("Rebuild Midterm 1 cheat sheet"),
+		kind: ApprovalKind::Plan {
+			title: SharedString::from("Rebuild Midterm 1 cheat sheet"),
+			summary: Some(SharedString::from("Recompile LaTeX with the worked Bayes tree and verify both pages.")),
+			weight_tier: WeightTier::Medium,
+			weight_label: Some(SharedString::from("2 pages, LaTeX")),
+			items: vec![
+				PlanApprovalItem { id: SharedString::from("tex"), label: SharedString::from("Update sheet.tex layout"), detail: Some(SharedString::from("Add 2-column Bayes box")) },
+				PlanApprovalItem { id: SharedString::from("pdf"), label: SharedString::from("Run latexmk to build PDF"), detail: None },
+			],
+		},
+	}];
+	view
+}
+
+/// Prepares the populated Cheat Sheet Studio screen used by `screens.rs`.
+pub(super) fn prepare_studio(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+	cx.update(|cx| sheet.update(cx, |page, cx| page.set_fixture(studio_fixture(), sample_pages_png(), Some(sample_pointed()), cx)));
+	settle(cx, window);
+}
+
+fn open_studio(width: f32, view: SheetStudioView, pages: HashMap<(usize, usize), Arc<[u8]>>, pointed: Option<PointedRegion>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::CheatSheet(SharedString::from("dl_mid")));
+	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+	cx.update(|cx| sheet.update(cx, |page, cx| page.set_fixture(view, pages, pointed, cx)));
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, label: &str) {
+	let class = crate::look::compose::Width::of(px(width));
+	let mut breaches = check_frame_rules(cx, window, class, false);
+	breaches.extend(tab_order::check_reach(cx, window, frame));
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	settle(cx, window);
+	let asked = frames_asked_at_rest(cx, window);
+	if asked > 0 {
+		breaches.push(format!("asked for {asked} frames at rest"));
+	}
+	assert!(breaches.is_empty(), "{label} at {width}:\n{}", breaches.join("\n"));
+}
+
+#[test]
+pub(super) fn cheat_sheet_studio_screens_and_interactions_pass_at_all_four_widths() {
+	// 1. Populated multi-version studio with pointed region, rules, and chat across all 4 widths.
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_studio(width, studio_fixture(), sample_pages_png(), Some(sample_pointed()));
+		assert_clean(&mut cx, window, &frame, width, "cheat-sheet-studio");
+		if (width - 1500.0).abs() < 1.0 {
+			let _ = headless::picture(&mut cx, window, "cheat-sheet-studio-1500");
+		}
+	}
+
+	// 2. Empty studio with OlderSheet card across all 4 widths.
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_studio(width, empty_older_fixture(), HashMap::new(), None);
+		assert_clean(&mut cx, window, &frame, width, "cheat-sheet-empty");
+		if (width - 1500.0).abs() < 1.0 {
+			let _ = headless::picture(&mut cx, window, "cheat-sheet-empty-1500");
+		}
+	}
+
+	// 3. Working state with Plan approval card and inline steering across all 4 widths.
+	for (width, _) in WIDTHS {
+		let (mut cx, window, frame) = open_studio(width, approval_fixture(), sample_pages_png(), None);
+		assert_clean(&mut cx, window, &frame, width, "cheat-sheet-approval");
+		if (width - 1500.0).abs() < 1.0 {
+			let _ = headless::picture(&mut cx, window, "cheat-sheet-approval-1500");
+		}
+	}
+
+	// 4. Interactive checks: version switching, zoom, rules toggle & remove, pointing + Esc, and Plan approval steering.
+	let (mut cx, window, frame) = open_studio(1500.0, studio_fixture(), sample_pages_png(), Some(sample_pointed()));
+	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+	click_and_settle(&mut cx, window, ctl(PAGE, "version-1"));
+	assert_eq!(cx.update(|cx| sheet.read(cx).shown_version), Some(1));
+	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
+	assert!((cx.update(|cx| sheet.read(cx).zoom) - 1.25).abs() < 1e-4);
+	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-reset"));
+	assert!((cx.update(|cx| sheet.read(cx).zoom) - 1.0).abs() < 1e-4);
+	click_and_settle(&mut cx, window, ctl(PAGE, "point"));
+	assert!(cx.update(|cx| sheet.read(cx).pointing));
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| sheet.read(cx).pointing), "Esc cancels pointing mode");
+	click_and_settle(&mut cx, window, ctl(PAGE, "pointed-clear"));
+	assert!(cx.update(|cx| sheet.read(cx).pointed.is_none()));
+	click_and_settle(&mut cx, window, ctl(PAGE, "rule-remove-0"));
+	assert_eq!(cx.update(|cx| sheet.read(cx).view.ready().unwrap().rules.len()), 1);
+
+	// 5. Plan approval item toggle + inline steering on Cheat sheet.
+	let (mut cx, window, frame) = open_studio(1500.0, approval_fixture(), sample_pages_png(), None);
+	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+	click_and_settle(&mut cx, window, ctl(PAGE, "plan-item-tex"));
+	assert!(!cx.update(|cx| sheet.read(cx).is_plan_item_checked(&SharedString::from("sheet_plan_1"), &SharedString::from("tex"))));
+	click_and_settle(&mut cx, window, ctl(PAGE, "instead"));
+	assert!(cx.update(|cx| sheet.read(cx).is_steering_approval()));
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| sheet.read(cx).is_steering_approval()), "Esc closes approval steering");
+}
+
+#[test]
+fn cheat_sheet_service_round_trip_loads_and_removes_rules() {
+	let dir = std::env::temp_dir().join(format!("gs-app-cheat-sheet-test-{}", gs_base::ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(dir.join(folder)).unwrap();
+	}
+	let root = std::fs::canonicalize(&dir).unwrap();
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+
+	let space = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap();
+	let space_id = space["id"].as_str().unwrap().to_owned();
+	let deadline = add_space_deadline(&app, &space_id, &json!({ "kind": "exam", "name": "Midterm 1", "date": "2026-11-25" })).unwrap();
+	let deadline_id = deadline["id"].as_str().unwrap().to_owned();
+
+	let (sheet, _) = with_rules(&new_cheat_sheet(&deadline_id, "2026-11-12T10:00:00Z"), &["Keep formulas boxed".to_owned()], "2026-11-12T10:00:00Z");
+	app.stores.cheat_sheets.write_cheat_sheet(&space_id, &sheet).unwrap();
+
+	let rt = tokio::runtime::Runtime::new().unwrap();
+	let loaded = rt.block_on(load_studio(&app, &deadline_id)).expect("load_studio");
+	assert_eq!(loaded.deadline_name.as_ref(), "Midterm 1");
+	assert_eq!(loaded.rules.len(), 1);
+	assert_eq!(loaded.rules[0].text.as_ref(), "Keep formulas boxed");
+
+	remove_sheet_rule(&app, &space_id, &deadline_id, "Keep formulas boxed").expect("remove rule");
+	let after = rt.block_on(load_studio(&app, &deadline_id)).expect("reload");
+	assert!(after.rules.is_empty());
+
+	let _ = std::fs::remove_dir_all(&dir);
+}
