@@ -135,14 +135,14 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	let (date_str, clock_str) = bar_datetime(parts.now);
 	let date_px = if compact { px(8.) } else { px(12.) };
-	let date_el = div()
+	let date_el = drags(div())
 		.flex_none()
 		.h(px(WORD_H))
 		.px(date_px)
 		.flex()
 		.items_center()
 		.child(Words::new(date_str, Role::Count, bar_ink).named("top-bar", "date"));
-	let clock_el = div()
+	let clock_el = drags(div())
 		.flex_none()
 		.h(px(WORD_H))
 		.px(date_px)
@@ -163,8 +163,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		let line_one = h_flex()
 			.w_full()
 			.h(row_h)
-			.pl(px(TRAFFIC_GUTTER))
 			.items_center()
+			.child(traffic_gutter())
 			.child(date_el)
 			.child(drag_spacer())
 			.children(actions)
@@ -196,9 +196,9 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.w_full()
 		.h(row_h)
 		.flex_none()
-		.pl(px(TRAFFIC_GUTTER))
 		.items_center()
 		.bg(bar_bg)
+		.child(traffic_gutter())
 		.child(date_el)
 		.child(nav_strip)
 		.children(actions)
@@ -212,7 +212,24 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 }
 
 fn drag_spacer() -> AnyElement {
-	div().flex_1().min_w(px(4.)).h_full().window_control_area(WindowControlArea::Drag).into_any_element()
+	drags(div().flex_1().min_w(px(4.)).h_full()).into_any_element()
+}
+
+/// The space left for the window buttons, a part of the bar that moves the window.
+fn traffic_gutter() -> AnyElement {
+	drags(div().flex_none().w(px(TRAFFIC_GUTTER)).h_full()).into_any_element()
+}
+
+/// Makes a plain part of the bar move the window, as a title bar does: press and drag moves it,
+/// and a double click does what the system's title bar double click does. Windows reads the
+/// control area; the Mac and Linux never ask for it, so a press starts the move itself.
+fn drags(area: gpui_kit::Div) -> gpui_kit::Div {
+	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
+		if event.modifiers.modified() {
+			return;
+		}
+		if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+	})
 }
 
 /// Computes the delayed ink flip color (`110 ms` delay) for the currently lit tab so text flips
