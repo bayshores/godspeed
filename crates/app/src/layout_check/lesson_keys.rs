@@ -223,6 +223,25 @@ fn the_allow_card_lets_the_request_go_ahead_or_not() {
 }
 
 #[test]
+fn enter_on_the_page_presses_continue_and_enter_in_the_box_does_not() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+		});
+	});
+	lesson.play(300);
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(!lesson.busy(), "Enter in the empty box pressed Continue");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.busy(), "Enter on the page did not press Continue");
+}
+
+#[test]
 fn continue_try_asking_and_done_for_today_work_as_labeled() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {

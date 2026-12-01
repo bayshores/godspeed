@@ -81,10 +81,18 @@ impl Frame {
 				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 					return;
 				}
-				if let Some(input) = crate::kit::lesson::choices::parse_choice_key(event)
-					&& !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
+				let Some(input) = crate::kit::lesson::choices::parse_choice_key(event) else {
+					return;
+				};
+				if !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
 					&& frame.lesson.update(cx, |page, cx| page.handle_choice_key(input, false, window, cx))
 				{
+					cx.stop_propagation();
+					return;
+				}
+				// Enter on the page itself, not on a focused key, presses the writing row's next key.
+				let on_page = window.focused(cx).is_none_or(|focused| focused == frame.focus);
+				if on_page && matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Enter) && frame.lesson.update(cx, crate::pages::lesson::LessonPage::enter_away) {
 					cx.stop_propagation();
 				}
 			}))
