@@ -103,11 +103,27 @@ fn picture(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>
 			None
 		}
 	};
-	if kept.0.len() >= 48 {
-		kept.0.remove(0);
+	if kept.0.len() >= 48
+		&& let (_, _, _, Some(old)) = kept.0.remove(0)
+	{
+		free(old, cx);
 	}
+	let kept = cx.default_global::<Pictures>();
 	kept.0.push((hash, len, ink, decoded.clone()));
 	decoded
+}
+
+/// Frees a picture the cache let go of from every window's GPU atlas, which gpui keeps until told.
+/// A window still drawing it uploads it again.
+fn free(image: Arc<RenderImage>, cx: &mut App) {
+	cx.defer(move |cx| {
+		for window in cx.windows() {
+			let image = image.clone();
+			if let Ok(Err(why)) | Err(why) = window.update(cx, |_, window, _| window.drop_image(image)) {
+				eprintln!("[lesson] could not free a picture: {why}");
+			}
+		}
+	});
 }
 
 /// Decodes `bytes` into a cached `RenderImage`, either as printed or recolored in Quiet's ink.
@@ -235,9 +251,10 @@ fn cached_visual(svg: &str, inks: [Rgb; 4], cx: &mut App) -> Option<(Arc<RenderI
 		Ok((image, width, height)) => {
 			let cache = cx.default_global::<VisualCache>();
 			if cache.0.len() >= 48 {
-				cache.0.remove(0);
+				let old = cache.0.remove(0).image;
+				free(old, cx);
 			}
-			cache.0.push(CachedVisual { hash, inks, image: image.clone(), width, height });
+			cx.default_global::<VisualCache>().0.push(CachedVisual { hash, inks, image: image.clone(), width, height });
 			Some((image, width, height))
 		}
 		Err(why) => {
