@@ -22,6 +22,7 @@ mod lesson_actions;
 mod lesson_approvals;
 mod lesson_drafts;
 mod lesson_find;
+pub(crate) mod lesson_next;
 pub(crate) mod lesson_homework;
 pub(crate) mod lesson_panels;
 mod lesson_stream;

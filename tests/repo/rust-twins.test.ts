@@ -328,7 +328,15 @@ describe("a lesson in the gpui app", () => {
 		const next = read("src/frontend/components/lesson/turn-next-model.ts");
 		assert.ok(next.includes("`${stop.next} is next.`") && words.includes('format!("{next} is next.")'));
 		for (const name of ["LAST_TOPIC", "DONE_FOR_TODAY"]) assert.ok(next.includes(`"${strings(words, name)[0]}"`), name);
-		assert.ok(next.includes('"Start again"') && read("crates/app/src/pages/lesson.rs").includes('NextKey::StartAgain => "Start again"'));
+		assert.ok(next.includes('"Start again"') && read("crates/app/src/pages/lesson_next.rs").includes('NextKey::StartAgain => "Start again".into()'));
+	});
+	it("words the go-ahead and why no problem can open yet the same way", () => {
+		const helpers = read("src/frontend/components/lesson/chat-helpers.ts");
+		for (const word of ['"Continue"', '"Next problem"']) assert.ok(helpers.includes(word) && words.includes(word), word);
+		assert.ok(read("src/frontend/components/lesson/plan-row-model.ts").includes("return `Start ${problemName(number)}`;") && words.includes('format!("Start problem {number}")'));
+		const chat = read("src/frontend/components/chat.tsx");
+		const homework = read("crates/app/src/pages/lesson_homework.rs");
+		for (const why of ['"The teacher is writing."', '"Answer the question first."']) assert.ok(chat.includes(why) && homework.includes(why), why);
 	});
 	it("offers the same lines to try asking and words its box the same way", () => {
 		const model = read("src/frontend/components/lesson/lesson-box-model.ts");

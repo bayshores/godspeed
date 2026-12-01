@@ -65,6 +65,8 @@ impl OpenProblem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProblemListItem {
 	pub(crate) number: SharedString,
+	/// Its title, the number again when the assignment gives none.
+	pub(crate) title: SharedString,
 	pub(crate) done: bool,
 	pub(crate) page: Option<usize>,
 }
@@ -310,7 +312,8 @@ fn parse_problem_list(raw: &Json) -> Vec<ProblemListItem> {
 		.filter_map(|p| {
 			let number = p["number"].as_str().filter(|s| !s.is_empty())?;
 			let page = p["page"].as_f64().filter(|n| *n >= 1.0).map(|n| n as usize);
-			Some(ProblemListItem { number: SharedString::from(number.to_owned()), done: p["done"].truthy(), page })
+			let title = p["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(number);
+			Some(ProblemListItem { number: SharedString::from(number.to_owned()), title: SharedString::from(title.to_owned()), done: p["done"].truthy(), page })
 		})
 		.collect()
 }

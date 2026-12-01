@@ -29,7 +29,8 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::{NextKey, Waits, Work};
+use crate::pages::lesson::{Waits, Work};
+use crate::pages::lesson_next::NextKey;
 use crate::records::feed::tests::RUNTIME;
 use gs_core::session::turn_cause::TurnCause;
 

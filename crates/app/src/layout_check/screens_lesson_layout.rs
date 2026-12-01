@@ -21,7 +21,8 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, se
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::pages::Place;
-use crate::pages::lesson::{Block, NextKey, Waits};
+use crate::pages::lesson::{Block, Waits};
+use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxAction;
 use crate::records::lesson::RecordItem;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, OpenProblem, ProblemChoices, ProblemPiece, VaultNoteCard, VisualFigure};

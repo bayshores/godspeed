@@ -111,6 +111,7 @@ fn sample_record_with_choice() -> LessonRecord {
 		stop: None,
 		unstarted: false,
 		has_teacher_words: true,
+		posed_problem: true,
 		open_problem: false,
 	}
 }

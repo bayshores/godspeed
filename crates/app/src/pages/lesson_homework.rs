@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Context, ScrollHandle, SharedString, Task};
+use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window};
+use gs_core::messages::input_events::ChatInput;
+use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{LessonPage, Waits};
 use crate::bridge;
@@ -104,6 +106,7 @@ impl LessonPage {
 		}
 		self.homework.open_problem = extras.open_problem;
 		self.homework.problem_list = extras.problem_list;
+		self.refresh_go();
 		self.homework.end_notes = extras.end_notes;
 		self.maybe_load_problem_piece(cx);
 	}
@@ -140,6 +143,30 @@ impl LessonPage {
 	}
 
 	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.
+	/// Why no problem can open from the problem list yet, in the lesson's words, or None.
+	pub(crate) fn problem_blocked(&self) -> Option<&'static str> {
+		if self.busy() || self.sending {
+			Some("The teacher is writing.")
+		} else if self.waiting_question() {
+			Some("Answer the question first.")
+		} else {
+			None
+		}
+	}
+
+	/// A pick from the problem list: the open one takes the learner to the writing box, any other
+	/// opens, unless the teacher is writing or a question waits.
+	pub(crate) fn pick_problem(&mut self, number: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		if self.homework.open_problem.as_ref().and_then(|p| p.number.as_ref()) == Some(&number) {
+			self.writing.update(cx, |writing, cx| writing.focus(window, cx));
+			return;
+		}
+		if self.problem_blocked().is_some() {
+			return;
+		}
+		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, Vec::new(), TurnCause::OpenProblem, cx);
+	}
+
 	pub(crate) fn toggle_problem_whole(&mut self, cx: &mut Context<Self>) {
 		let folded = self.homework.is_problem_folded();
 		self.homework.problem_whole = Some(folded);

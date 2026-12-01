@@ -24,7 +24,8 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
-use crate::pages::lesson::{Answer, Asking, LessonPage, NextKey, Waits};
+use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
+use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::{BoxView, TRY_ASKING};
 use crate::reading::math_line;
 use crate::records::lesson_sheets::EndNotesData;
@@ -227,7 +228,7 @@ fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 fn next_row(page: &Entity<LessonPage>, next: &NextKey, changed: Option<crate::motion::moment::Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let text_one = cx.look().tokens.text.one;
 	let page = page.clone();
-	let key = keys::main("lesson", "next", next.words().to_owned(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
+	let key = keys::main("lesson", "next", next.words(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
 	let line = next.line().map(|line| {
 		let words = Words::new(line, Role::Section, text_one).named("lesson", "next-line").wraps().into_any_element();
 		let shown = if matches!(next, NextKey::DoneForToday) {

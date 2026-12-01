@@ -5,16 +5,18 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
 use super::lesson_find::Find;
 use super::lesson_homework::LessonHomework;
+use super::lesson_next::{NextKey, derive_waits};
 use super::lesson_panels::LessonPanels;
 use super::{Place, SpacePage};
 use crate::derive::learner_files::LearnerFile;
-use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
+use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
 use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
@@ -22,7 +24,7 @@ use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LessonStop, LiveWork, PendingQuestion, RecordItem, StopKind};
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LiveWork, PendingQuestion, RecordItem};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::LessonDraft;
@@ -135,35 +137,6 @@ impl Asking {
 	}
 }
 
-/// The key that moves the lesson on when nothing waits to be answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum NextKey {
-	Continue { stop_of: Option<SharedString>, next_title: Option<SharedString> },
-	DoneForToday,
-	Start,
-	StartAgain,
-}
-
-impl NextKey {
-	pub(crate) fn words(&self) -> &'static str {
-		match self {
-			NextKey::Continue { .. } => "Continue",
-			NextKey::DoneForToday => DONE_FOR_TODAY,
-			NextKey::Start => "Start",
-			NextKey::StartAgain => "Start again",
-		}
-	}
-
-	pub(crate) fn line(&self) -> Option<String> {
-		match self {
-			NextKey::Continue { next_title: Some(title), .. } => Some(stop_line(title)),
-			NextKey::Continue { next_title: None, .. } => None,
-			NextKey::DoneForToday => Some(LAST_TOPIC.to_owned()),
-			NextKey::Start | NextKey::StartAgain => None,
-		}
-	}
-}
-
 /// What Your turn holds above the writing box.
 #[derive(Clone)]
 pub(crate) enum Waits {
@@ -190,6 +163,10 @@ pub(crate) struct LessonPage {
 	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
 	pub(crate) deadline_id: Option<SharedString>,
+	/// What the go-ahead key says depends on these, from the record.
+	pub(crate) kind: ChatKind,
+	pub(super) teacher_spoke: bool,
+	pub(super) posed_problem: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
@@ -257,6 +234,9 @@ impl LessonPage {
 			title: SharedString::from("Lesson"),
 			space: None,
 			deadline_id: None,
+			kind: ChatKind::Study,
+			teacher_spoke: false,
+			posed_problem: false,
 			plan_steps: Vec::new(),
 			done: 0,
 			current: None,
@@ -436,6 +416,7 @@ impl LessonPage {
 			self.space = record.space_id;
 		}
 		self.deadline_id = record.deadline_id;
+		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.has_teacher_words, record.posed_problem);
 		self.plan_steps = record.plan.steps.into_iter().map(|s| s.title).collect();
 		self.done = record.plan.done;
 		self.current = record.plan.current;
@@ -485,6 +466,7 @@ impl LessonPage {
 			self.waits = next_waits;
 			self.waits_changed = Some(Moment::now(cx));
 		}
+		self.refresh_go();
 		if matches!(&self.waits, Waits::Nothing(_))
 			&& let Some(chat_id) = self.chat_id.clone()
 		{
@@ -591,30 +573,6 @@ impl LessonPage {
 	}
 }
 
-fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, unstarted: bool, has_teacher_words: bool, running: bool, has_failure: bool) -> Waits {
-	if let Some(question) = pending {
-		return Waits::Asking(Box::new(Asking::new(question)));
-	}
-	if running {
-		return Waits::Nothing(None);
-	}
-	if let Some(stop) = stop.filter(|s| !s.kept_going) {
-		return match stop.kind {
-			StopKind::End => Waits::Nothing(Some(NextKey::DoneForToday)),
-			StopKind::Topic | StopKind::Problem => Waits::Nothing(Some(NextKey::Continue { stop_of: Some(stop.stop_of), next_title: stop.next_title })),
-		};
-	}
-	if has_failure {
-		return Waits::Nothing(None);
-	}
-	if unstarted {
-		return Waits::Nothing(Some(NextKey::Start));
-	}
-	if !has_teacher_words {
-		return Waits::Nothing(Some(NextKey::StartAgain));
-	}
-	Waits::Nothing(None)
-}
 
 /// What the look draws the lesson page from.
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, or a figure the

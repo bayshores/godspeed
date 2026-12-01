@@ -20,7 +20,9 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
+use crate::kit::keys::own_press;
 use crate::pages::lesson::LessonPage;
+use crate::records::lesson_sheets::{ProblemListItem, problem_title};
 
 /// Where the plan is: its steps, steps done, the current one, the one lit and since when.
 #[derive(Clone, Copy)]
@@ -32,6 +34,16 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) open: bool,
 	/// Show `"As printed"` at the end of the step line while a printed homework problem is open.
 	pub(crate) printed_toggle: Option<bool>,
+	/// A lesson with a problem list shows its problems in place of steps.
+	pub(crate) problems: Option<ProblemsAt<'a>>,
+}
+
+/// A lesson's problem list: every problem in order, the open one, and why none can open yet.
+#[derive(Clone, Copy)]
+pub(crate) struct ProblemsAt<'a> {
+	pub(crate) list: &'a [ProblemListItem],
+	pub(crate) open: Option<&'a str>,
+	pub(crate) blocked: Option<&'static str>,
 }
 
 /// How lit the step marked done last is, 0 to 1: in, held, then out.
@@ -46,9 +58,27 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Opt
 
 /// The plan's row, folded or open, in `color` for the current step. None when the lesson has no plan.
 pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if at.steps.is_empty() {
-		return None;
-	}
+	let key = match at.problems {
+		Some(problems) => problem_row(page, problems, at.open, color, cx)?,
+		None if at.steps.is_empty() => return None,
+		None => steps_row(page, at, color, window, cx),
+	};
+	let tokens = &cx.look().tokens;
+	let printed_key = at.printed_toggle.map(|printed| {
+		let page = page.clone();
+		Key::new(ctl("lesson", "piece-printed"), KeyKind::Plain)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.selected(printed)
+			.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "piece-printed"))
+			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed))
+	});
+	let row = h_flex().w_full().min_w_0().gap(px(8.)).items_center().child(key).children(printed_key);
+	Some(glide("lesson:plan", row, window, cx))
+}
+
+/// A plan lesson's row as the key that folds and unfolds it.
+fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Key {
 	let lit = lit_share(at.lit, window, cx);
 	let tokens = &cx.look().tokens;
 	let tone = |step: usize| {
@@ -135,16 +165,91 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 	let fill = lit.filter(|_| !at.open).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
 	let plan_page = page.clone();
 	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content);
-	let key = Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan));
-	let printed_key = at.printed_toggle.map(|printed| {
-		let page = page.clone();
-		Key::new(ctl("lesson", "piece-printed"), KeyKind::Plain)
-			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.selected(printed)
-			.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "piece-printed"))
-			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed))
-	});
-	let row = h_flex().w_full().min_w_0().gap(px(8.)).items_center().child(key).children(printed_key);
-	Some(glide("lesson:plan", row, window, cx))
+	Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan))
+}
+
+/// A problem list's row (`problemListRow` in plan-row-model.ts): folded, one segment per problem
+/// and the open one's number and title, or how many are done; open, every problem as a key that
+/// opens it, or takes the learner to the work when it is the open one.
+fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, open: bool, color: Hsla, cx: &App) -> Option<Key> {
+	if problems.list.is_empty() {
+		return None;
+	}
+	let tokens = &cx.look().tokens;
+	let current = |p: &ProblemListItem| problems.open == Some(p.number.as_ref());
+	let tone = |p: &ProblemListItem| {
+		if current(p) {
+			color
+		} else if p.done {
+			tokens.text.one
+		} else {
+			tokens.surface.border
+		}
+	};
+	let content = if open {
+		let cells: Vec<AnyElement> = problems
+			.list
+			.iter()
+			.map(|p| {
+				let is_current = current(p);
+				let ink = if is_current { tokens.text.one } else { tokens.text.two };
+				let check = p.done.then(|| PixelIcon::new(PixelGlyph::Check).color(tokens.text.two));
+				let thing = format!("problem-{}", p.number);
+				let tip = match problems.blocked {
+					Some(why) if !is_current => format!("{}. {why}", p.title),
+					_ => p.title.to_string(),
+				};
+				let head = h_flex().items_baseline().gap(px(8.)).children(check).child(Words::new(p.number.clone(), Role::Count, ink).named("lesson", &format!("{thing}-number")));
+				let name = (p.title != p.number).then(|| Words::new(p.title.clone(), Role::Ui, ink).named("lesson", &format!("{thing}-title")).wraps());
+				let (pick_page, number) = (page.clone(), p.number.clone());
+				let key = Key::new(ctl("lesson", &thing), KeyKind::Flat)
+					.min_w(px(150.))
+					.max_w(px(260.))
+					.flex_1()
+					.flex_col()
+					.items_start()
+					.p(px(8.))
+					.gap(px(6.))
+					.tip(tip)
+					.child(head)
+					.children(name)
+					.child(div().mt_auto().h(px(6.)).w_full().bg(tone(p)))
+					.on_click(move |_, window, cx| pick_page.update(cx, |page, cx| page.pick_problem(number.clone(), window, cx)));
+				own_press(key).flex_1().min_w(px(150.)).max_w(px(260.)).into_any_element()
+			})
+			.collect();
+		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
+	} else {
+		let segments = problems.list.iter().enumerate().map(|(at, p)| {
+			let tip = p.title.to_string();
+			div().id(("problem-segment", at)).py(px(6.)).child(div().w(px(24.)).h(px(8.)).bg(tone(p))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		});
+		let line: AnyElement = match problems.list.iter().find(|p| current(p)) {
+			Some(p) => h_flex()
+				.min_w_0()
+				.gap(px(10.))
+				.items_center()
+				.child(Words::new(problem_title(&p.number), Role::Count, tokens.text.two).named("lesson", "plan-count"))
+				.children((p.title != p.number).then(|| Words::new(p.title.clone(), Role::Ui, tokens.text.two).named("lesson", "plan-current").cut()))
+				.into_any_element(),
+			None => {
+				let done = problems.list.iter().filter(|p| p.done).count();
+				Words::new(format!("{done} of {} done", problems.list.len()), Role::Count, tokens.text.two).named("lesson", "plan-count").into_any_element()
+			}
+		};
+		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two);
+		h_flex()
+			.w_full()
+			.min_w_0()
+			.gap(px(10.))
+			.items_center()
+			.child(h_flex().flex_none().gap(px(4.)).children(segments))
+			.child(line)
+			.child(div().flex_1())
+			.child(chevron)
+			.into_any_element()
+	};
+	let plan_page = page.clone();
+	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(content);
+	Some(Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan)))
 }

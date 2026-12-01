@@ -136,6 +136,8 @@ pub(crate) struct LessonRecord {
 	/// True when no user or assistant message has landed yet (only hidden context markers, if any).
 	pub(crate) unstarted: bool,
 	pub(crate) has_teacher_words: bool,
+	/// The teacher has posed a problem in this lesson.
+	pub(crate) posed_problem: bool,
 	pub(crate) open_problem: bool,
 	/// Hanging step or problem labels keyed by teacher-passage index (empty when <=1 sheet).
 	pub(crate) sheet_labels: HashMap<usize, SharedString>,
@@ -245,8 +247,9 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let (items, has_teacher_words) = project_items(messages, &failed);
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
+	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, posed_problem, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {

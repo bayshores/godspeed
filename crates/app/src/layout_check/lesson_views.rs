@@ -14,7 +14,8 @@ use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
-use crate::pages::lesson::{LessonPage, NextKey, Waits, Work};
+use crate::pages::lesson::{LessonPage, Waits, Work};
+use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxAction;
 
 pub(super) const LESSON_ARMS: usize = 16;
@@ -227,7 +228,7 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
 					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
-					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
 				});
 			});
 			play_for(cx, window, QUIET);

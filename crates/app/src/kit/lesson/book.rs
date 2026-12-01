@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::figure::{figure, visual_figure};
-use super::plan::PlanAt;
+use super::plan::{PlanAt, ProblemsAt};
 use super::record::{answered, filed_card, plate, step_block, thinking_row};
 use super::turn::{TurnParts, above, well};
 use super::wait::{WaitShow, wait_block};
@@ -24,7 +24,7 @@ use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 use crate::pages::lesson_state::BoxView;
-use crate::records::lesson_sheets::{EndNotesData, OpenProblem};
+use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
 
 pub(crate) const MEASURE: f32 = 760.;
@@ -213,6 +213,9 @@ pub(crate) struct LessonSeen {
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
 	pub(crate) plan_open: bool,
+	/// The problem list, when the lesson works through one, and why no problem can open yet.
+	pub(crate) problem_list: Option<Vec<ProblemListItem>>,
+	pub(crate) problem_blocked: Option<&'static str>,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) folded: bool,
 	pub(crate) printed: bool,
@@ -245,6 +248,8 @@ impl LessonSeen {
 			plan_current: page.current,
 			plan_lit: page.lit,
 			plan_open: page.plan_open,
+			problem_list: page.has_problem_list().then(|| page.homework.problem_list.clone()),
+			problem_blocked: page.problem_blocked(),
 			failure: page.failure.clone(),
 			folded: page.folded,
 			printed: page.printed,
@@ -273,6 +278,7 @@ impl LessonSeen {
 			lit: self.plan_lit,
 			open: self.plan_open,
 			printed_toggle: (show_printed_toggle && self.has_printed_problem).then_some(self.printed),
+			problems: self.problem_list.as_deref().map(|list| ProblemsAt { list, open: self.open_problem.as_ref().and_then(|p| p.number.as_deref()), blocked: self.problem_blocked }),
 		}
 	}
 

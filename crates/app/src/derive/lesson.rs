@@ -3,6 +3,7 @@
 //! (`answerWasLine` in answered-card-model.ts) and the line of what comes next (`stopLine` and
 //! the last topic's line in turn-next-model.ts). Pure.
 
+use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
 
 /// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works. A talk
@@ -66,6 +67,24 @@ pub(crate) fn stop_line(next: &str) -> String {
 pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
 pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
+/// The go-ahead key's words in Your turn (`goAheadLabel` in chat-helpers.ts), or None. Once the
+/// teacher has spoken, a lesson with a problem list starts its first problem not done and Study
+/// continues; the other kinds ask for the next problem once one was posed.
+pub(crate) fn go_ahead(kind: ChatKind, (problem_list, next_problem): (bool, Option<&str>), teacher_spoke: bool, posed_problem: bool) -> Option<String> {
+	if problem_list {
+		return next_problem.filter(|_| teacher_spoke).map(start_problem);
+	}
+	if kind == ChatKind::Study {
+		return teacher_spoke.then(|| "Continue".to_owned());
+	}
+	posed_problem.then(|| "Next problem".to_owned())
+}
+
+/// "Start problem 3", or "Start Ex. 4" when the assignment names it so.
+pub(crate) fn start_problem(number: &str) -> String {
+	if number.starts_with(|c: char| c.is_ascii_digit()) { format!("Start problem {number}") } else { format!("Start {number}") }
+}
+
 /// What one Esc does in a lesson when nothing is open (`escAbortTarget` in chat-helpers.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EscTarget {
@@ -118,6 +137,17 @@ mod tests {
 	fn verdicts_and_stops_use_todays_words() {
 		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word()], ["Right", "Wrong", "Didn't know"]);
 		assert_eq!(stop_line("Base rates"), "Base rates is next.");
+	}
+
+	#[test]
+	fn the_go_ahead_starts_the_next_problem_continues_a_study_or_asks_for_the_next_problem() {
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("3")), true, false).as_deref(), Some("Start problem 3"));
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("Ex. 4")), true, false).as_deref(), Some("Start Ex. 4"));
+		assert_eq!(go_ahead(ChatKind::Homework, (true, None), true, true), None, "every problem done");
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), false, false), None, "before the teacher spoke");
+		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, false).as_deref(), Some("Continue"));
+		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, true).as_deref(), Some("Next problem"));
+		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, false), None);
 	}
 
 	#[test]

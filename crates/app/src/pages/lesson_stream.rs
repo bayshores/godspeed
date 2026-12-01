@@ -18,7 +18,8 @@ use gs_services::turns::turn_runs::{abort_turn, attach_turn, clear_turn_failure,
 
 #[cfg(all(test, target_os = "macos"))]
 use super::lesson::AnsweredBlock;
-use super::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
+use super::lesson::{Answer, Block, LessonPage, Waits, Work};
+use super::lesson_next::NextKey;
 use super::lesson_drafts::learner_message_input;
 use crate::bridge;
 use crate::derive::learner_files::draft_files;
@@ -664,6 +665,15 @@ mod mac_fixtures {
 		}
 
 		/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
+		/// Test-only helper: makes the lesson a homework lesson with `problems` and nothing waiting.
+		pub(crate) fn set_fixture_problems(&mut self, problems: Vec<crate::records::lesson_sheets::ProblemListItem>, cx: &mut Context<Self>) {
+			self.kind = gs_core::contracts::chat::ChatKind::Homework;
+			self.homework.problem_list = problems;
+			self.waits = Waits::Nothing(None);
+			self.refresh_go();
+			cx.notify();
+		}
+
 		pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
 			self.waits = waits;
 			self.waits_changed = Some(Moment::now(cx));

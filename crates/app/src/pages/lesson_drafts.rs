@@ -9,7 +9,8 @@ use gs_json::Json;
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 
 use super::Place;
-use super::lesson::{Asking, LessonPage, NextKey, Waits};
+use super::lesson::{Asking, LessonPage, Waits};
+use super::lesson_next::NextKey;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
 use crate::bridge;
 use crate::derive::lesson::Verdict;

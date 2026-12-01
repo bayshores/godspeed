@@ -17,10 +17,11 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, NextKey, Waits, Work};
+use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
+use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
-use crate::records::lesson_sheets::VisualFigure;
+use crate::records::lesson_sheets::{ProblemListItem, VisualFigure};
 use crate::pages::{Place, SpacePage};
 
 const WIDE: f32 = 1500.;
@@ -278,7 +279,7 @@ fn enter_on_the_page_presses_continue_and_enter_in_the_box_does_not() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
 		});
 	});
 	lesson.play(300);
@@ -292,12 +293,36 @@ fn enter_on_the_page_presses_continue_and_enter_in_the_box_does_not() {
 	assert!(lesson.busy(), "Enter on the page did not press Continue");
 }
 
+fn homework(numbers: &[(&str, bool)]) -> Vec<ProblemListItem> {
+	numbers.iter().map(|(number, done)| ProblemListItem { number: (*number).into(), title: format!("Title of {number}").into(), done: *done, page: None }).collect()
+}
+
+#[test]
+fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", false), ("3", false)]), cx)));
+	lesson.play(300);
+	let words = lesson.read(|page| match &page.waits {
+		Waits::Nothing(Some(next)) => Some(next.words().to_string()),
+		_ => None,
+	});
+	assert_eq!(words.as_deref(), Some("Start problem 2"), "the go-ahead does not start the first problem not done");
+	lesson.press("plan");
+	lesson.play(300);
+	assert!(lesson.shows(ctl("lesson", "problem-3")), "the open row does not show each problem");
+	lesson.press("problem-3");
+	assert!(lesson.busy(), "picking a problem did not open it");
+	lesson.press("stop");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", true)]), cx)));
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a go-ahead shows with every problem done");
+}
+
 #[test]
 fn continue_try_asking_and_done_for_today_work_as_labeled() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), next_title: Some("Base rates".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
 		});
 	});
 	lesson.play(300);

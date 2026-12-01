@@ -121,6 +121,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 		stop: None,
 		unstarted: false,
 		has_teacher_words: true,
+		posed_problem: false,
 		open_problem: false,
 		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
 	}
@@ -157,6 +158,7 @@ pub(super) fn empty_record() -> LessonRecord {
 		stop: None,
 		unstarted: false,
 		has_teacher_words: false,
+		posed_problem: false,
 		open_problem: false,
 		sheet_labels: HashMap::new(),
 	}
