@@ -35,7 +35,7 @@ pub(crate) fn study_key(model: &HomeModel, kind: KeyKind, cx: &App) -> Key {
 	let mut key = Key::new(ctl("home", "study"), kind)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
-		.child(Words::new("Study", Role::Key, words).named("home", "study"));
+		.child(Words::new("Study", kind.words_role(), words).named("home", "study"));
 	if busy {
 		key = key.opacity(0.5);
 	} else {

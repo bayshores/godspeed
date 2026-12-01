@@ -151,7 +151,7 @@ fn permission_body(
 				Key::new(ctl(PAGE, &format!("approval-allow-{at}")), KeyKind::Main)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
-					.child(Words::new("Allow", Role::Key, tokens.text.on_main).named(PAGE, &format!("approval-allow-{at}")))
+					.child(Words::new("Allow", Role::MainKey, tokens.text.on_main).named(PAGE, &format!("approval-allow-{at}")))
 					.on_click(move |_, _, cx| ask_allow.update(cx, |page, cx| page.send_approval(id_allow.clone(), true, None, None, cx))),
 			)
 	});
@@ -292,7 +292,7 @@ fn plan_buttons(model: &AskModel, approval_id: &SharedString, chosen: usize, tot
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.when(!can_approve, |k| k.opacity(0.45))
-				.child(Words::new(approve_label, Role::Key, tokens.text.on_main).named(PAGE, &format!("plan-approve-{at}")))
+				.child(Words::new(approve_label, Role::MainKey, tokens.text.on_main).named(PAGE, &format!("plan-approve-{at}")))
 				.on_click(move |_, _, cx| {
 					if can_approve {
 						ask_ok.update(cx, |page, cx| page.submit_plan_approval(id_ok.clone(), true, has_items, cx));
@@ -326,7 +326,7 @@ fn steer_box(model: &AskModel, approval_id: &SharedString, at: usize, window: &m
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.when(!can_send, |k| k.opacity(0.45))
-				.child(Words::new("Send", Role::Key, tokens.text.on_main).named(PAGE, &format!("steer-send-{at}")))
+				.child(Words::new("Send", Role::MainKey, tokens.text.on_main).named(PAGE, &format!("steer-send-{at}")))
 				.on_click(move |_, _, cx| {
 					if can_send {
 						ask_send.update(cx, |page, cx| page.submit_approval_steer(id_send.clone(), cx));

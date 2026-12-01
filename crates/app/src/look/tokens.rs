@@ -240,14 +240,18 @@ pub(crate) struct TypeScale {
 	pub(crate) ui: TypeRole,
 	/// Running interface sentences (`text-ui`, 15 px, 1.6 leading).
 	pub(crate) body: TypeRole,
-	/// The words on a key (`15 px`, medium).
+	/// The words on a plate or word key (`.lh-btn`, 15 px at 450, drawn regular).
 	pub(crate) key: TypeRole,
+	/// The words on a main or danger tile (`.lh-btn-main`, 15 px at 560, drawn medium).
+	pub(crate) main_key: TypeRole,
 	/// What is typed in a field (`15 px`).
 	pub(crate) field: TypeRole,
 	/// Inner headings and item names (`.lh-inner-title` / `text-item`, 17 px).
 	pub(crate) section: TypeRole,
 	/// Long questions / subheadings (`text-head`, 22 px).
 	pub(crate) title: TypeRole,
+	/// What is asked, and a deadline card's title (`text-ask`, 34 px light).
+	pub(crate) ask: TypeRole,
 	/// Card & section titles (`.lh-card-title` / `text-xl`, 28 px light).
 	pub(crate) display: TypeRole,
 	/// Page title h1 wide (`.lh-page-title`, 64 px light).

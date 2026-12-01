@@ -36,6 +36,13 @@ pub(crate) enum KeyKind {
 	Danger,
 }
 
+impl KeyKind {
+	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
+	pub(crate) fn words_role(self) -> Role {
+		if matches!(self, KeyKind::Main | KeyKind::Danger) { Role::MainKey } else { Role::Key }
+	}
+}
+
 /// Where the pointer is, kept for each key between frames.
 #[derive(Clone, Copy, Default)]
 struct Pointer {
@@ -335,13 +342,19 @@ pub(crate) fn own_press(key: Key) -> Div {
 /// The view's one main tile key, with `words` in the main key's dark ink.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+}
+
+/// A page's one main action as a big tile (`MAIN_KEY`): 48 high, its legend at item size.
+pub(crate) fn big_main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Main).h(px(48.)).px(px(28.)).child(Words::new(words, Role::Section, tokens.text.on_main).named(page, thing).medium())
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.

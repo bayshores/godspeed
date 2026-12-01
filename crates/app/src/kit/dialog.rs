@@ -114,7 +114,7 @@ pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, 
 		.h(tokens.size.key)
 		.px(px(18.))
 		.fill(tokens.bar.ink)
-		.child(Words::new(words, Role::Key, tokens.bar.fill).named(page, thing))
+		.child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// Bar-dark destructive confirmation key for use inside dialogs and pop-up cards.
@@ -124,7 +124,7 @@ pub(crate) fn danger_key(page: &str, thing: &str, words: impl Into<SharedString>
 		.h(tokens.size.key)
 		.px(px(18.))
 		.fill(tokens.bar.wrong)
-		.child(Words::new(words, Role::Key, tokens.bar.fill).named(page, thing))
+		.child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// Bar-dark icon key for use inside dialogs and pop-up cards.

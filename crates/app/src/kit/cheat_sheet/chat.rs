@@ -369,7 +369,7 @@ fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> An
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
 		.when(!enabled, |k| k.opacity(0.5))
-		.child(Words::new(ask_label, Role::Key, text_tone).named(PAGE, "ask"))
+		.child(Words::new(ask_label, key_kind.words_role(), text_tone).named(PAGE, "ask"))
 		.on_click(move |_, _, cx| {
 			if enabled {
 				send_page.update(cx, |p, cx| p.submit_box(cx));

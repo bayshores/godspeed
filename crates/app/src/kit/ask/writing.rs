@@ -37,7 +37,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			Key::new(ctl(PAGE, "retry"), btn_kind)
 				.h(tokens.size.small_key)
 				.px(px(12.))
-				.child(Words::new(label, Role::Key, fg).named(PAGE, "retry"))
+				.child(Words::new(label, btn_kind.words_role(), fg).named(PAGE, "retry"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.retry_turn(reload_only, cx)))
 		});
 		let tokens = &cx.look().tokens;
@@ -76,7 +76,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.when(!enabled, |k| k.opacity(0.5))
-			.child(Words::new("Send", Role::Key, fg).named(PAGE, "send"))
+			.child(Words::new("Send", kind.words_role(), fg).named(PAGE, "send"))
 			.on_click(move |_, _, cx| {
 				if enabled {
 					ask.update(cx, |page, cx| page.submit_box(cx));

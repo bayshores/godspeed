@@ -234,26 +234,22 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 	let title_el: AnyElement = match &card_words {
 		Some((deadline_id, _)) => Key::new(ctl("home", "starter-deadline-open"), KeyKind::Flat)
 			.px(px(2.))
-			.child(Words::new(title_text, Role::Display, tokens.text.one).named("home", "starter-deadline-title").wraps())
+			.child(Words::new(title_text, Role::Ask, tokens.text.one).named("home", "starter-deadline-title").wraps())
 			.on_click(go_to(&model.frame, Place::Deadline(deadline_id.clone()), window))
 			.into_any_element(),
-		None => Words::new(title_text, Role::Display, tokens.text.one).named("home", "starter-deadline-title").wraps().into_any_element(),
+		None => Words::new(title_text, Role::Ask, tokens.text.one).named("home", "starter-deadline-title").wraps().into_any_element(),
 	};
 	let sub_el = (line_text.is_some() || ready_chip.is_some()).then(|| {
 		h_flex()
 			.w_full()
 			.flex_wrap()
 			.items_center()
-			.gap(px(10.))
-			.children(line_text.map(|l| Words::new(l, Role::Section, tokens.text.two).named("home", "starter-deadline-line").wraps()))
+			.gap(px(12.))
+			.children(line_text.map(|l| Words::new(l, Role::Section, tokens.text.two).named("home", "starter-deadline-line")))
 			.children(ready_chip)
 	});
 
-	let main_btn = keys::main("home", "starter-deadline", key_words, cx)
-		.h(px(48.))
-		.min_w(px(124.))
-		.justify_center()
-		.px(px(20.))
+	let main_btn = keys::big_main("home", "starter-deadline", key_words, cx)
 		.on_click(run_starter(starter.action.clone(), model.frame.clone()));
 
 	let body = if narrow {
@@ -263,10 +259,10 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 			.flex_1()
 			.min_w_0()
 			.items_center()
-			.gap(px(20.))
+			.gap(px(24.))
 			.px(px(24.))
-			.py(px(18.))
-			.child(v_flex().flex_1().min_w_0().gap(px(4.)).child(title_el).children(sub_el))
+			.py(px(12.))
+			.child(v_flex().flex_1().min_w_0().gap(px(4.)).pb(px(8.)).child(title_el).children(sub_el))
 			.child(div().flex_none().child(main_btn))
 			.into_any_element()
 	};

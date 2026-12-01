@@ -22,8 +22,12 @@ pub(crate) enum Role {
 	Ui,
 	Body,
 	Key,
+	/// The words on a main or danger tile.
+	MainKey,
 	Section,
 	Title,
+	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Literata).
+	Ask,
 	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
 	Display,
 	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
@@ -47,8 +51,10 @@ impl Role {
 			Role::Ui => tokens.type_.ui,
 			Role::Body => tokens.type_.body,
 			Role::Key => tokens.type_.key,
+			Role::MainKey => tokens.type_.main_key,
 			Role::Section => tokens.type_.section,
 			Role::Title => tokens.type_.title,
+			Role::Ask => tokens.type_.ask,
 			Role::Display => tokens.type_.display,
 			Role::Count => tokens.type_.count,
 			Role::Note => tokens.type_.note,
@@ -63,11 +69,11 @@ impl Role {
 
 	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Small | Role::Ui | Role::Body | Role::Key | Role::Section => SharedString::from(tokens.fonts.ui),
+			Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
 	}
 

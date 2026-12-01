@@ -86,7 +86,7 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.gap(px(6.))
-			.child(Words::new("Study", Role::Key, words).named("study", "start"))
+			.child(Words::new("Study", kind.words_role(), words).named("study", "start"))
 			.child(Icon::new(IconName::CornerDownLeft).size(px(14.)).text_color(mark));
 		if busy {
 			div().opacity(0.5).child(key).into_any_element()
