@@ -1,8 +1,8 @@
 //! Pan and zoom over a picture, as `pan-zoom.ts` does it for the enlarged diagram, the figure and
 //! the plan: fully zoomed out is the fit, a drag pans above it, and a wheel or pinch zooms about the
 //! pointer up to the magnifier's most. The camera and its zoom about a point are the page
-//! magnifier's. `Through` draws a picture through a camera, and `FitView` is the fitted view with
-//! its bar.
+//! magnifier's. `Through` draws a picture through a camera, which the cheat sheet canvas uses too,
+//! and `FitView` is the fitted view with its bar.
 
 mod fit_view;
 mod through;
@@ -10,6 +10,7 @@ mod through;
 pub(crate) use fit_view::{FitPicture, FitView, fit_view};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use fit_view::view_id;
+pub(crate) use through::{Through, ThroughEvents, room_of};
 
 use crate::magnifier::{Camera, MOST, Room, zoom_at};
 
@@ -48,9 +49,10 @@ pub(crate) fn zoomed(cam: Camera, by: f32, floor: f32, at: (f32, f32), picture: 
 	zoom_at(cam, zoom, at)
 }
 
-/// The zoom factor of a wheel's vertical move, in points: down zooms out.
+/// The zoom factor of a wheel's vertical move, in points as gpui gives it: up is positive (the
+/// browser's `deltaY` the other way round) and zooms in.
 pub(crate) fn wheel_factor(dy: f32) -> f32 {
-	(-dy * 0.0015).exp()
+	(dy * 0.0015).exp()
 }
 
 /// Whether `zoom` is at the fit `floor`, where a drag has nothing to move.
@@ -93,7 +95,7 @@ mod tests {
 
 	#[test]
 	fn a_wheel_down_zooms_out_and_up_zooms_in() {
-		assert!(wheel_factor(100.) < 1. && wheel_factor(-100.) > 1.);
+		assert!(wheel_factor(-100.) < 1. && wheel_factor(100.) > 1.);
 		assert_eq!(wheel_factor(0.), 1.);
 	}
 }

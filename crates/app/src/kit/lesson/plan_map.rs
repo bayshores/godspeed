@@ -10,7 +10,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Entity, Font, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TextAlign, Window, canvas, div, fill, outline, point, px};
 
 use super::plan::{PlanAt, step_tone};
-use crate::derive::plan_map::{ARROW_HEAD, HEAD_MOUTH, HEAD_SCALE, LINE_H, NODE_H, NODE_W_MIN, P, PlanLayout, Seg, plan_branches, plan_layout};
+use crate::derive::P;
+use crate::derive::plan_map::{ARROW_HEAD, HEAD_MOUTH, HEAD_SCALE, LINE_H, NODE_H, NODE_W_MIN, PlanLayout, Seg, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{Key, KeyKind, own_press};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};

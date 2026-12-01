@@ -501,7 +501,7 @@ fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
 	assert!(lesson.shows(ElementId::Name("txt:plan-popup:live".into())), "the plan does not say it updates as you answer");
 
 	let at = bounds.center();
-	super::screens_magnified::send(&mut lesson.cx, lesson.window, [super::screens_magnified::scroll(at, -240.)]);
+	super::screens_magnified::send(&mut lesson.cx, lesson.window, [super::screens_magnified::scroll(at, 240.)]);
 	lesson.play(400);
 	assert!(lesson.cx.update(|cx| view.read(cx).aim()).zoom > fit.zoom, "a wheel up did not zoom the plan in");
 	lesson.press_on("plan-popup", "fit");

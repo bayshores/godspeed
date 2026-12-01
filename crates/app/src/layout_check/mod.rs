@@ -43,6 +43,7 @@ mod screens_questions;
 mod screens_reading;
 mod screens_settings;
 mod screens_settings_agent;
+mod screens_sheet_canvas;
 mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;

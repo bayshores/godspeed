@@ -65,7 +65,7 @@ fn the_enlarged_diagram_pans_zooms_about_the_pointer_and_fits_again() {
 	assert_eq!(aim(&mut cx), fit, "a drag at the fit moved the diagram");
 
 	// A wheel up zooms in about the pointer.
-	send_and_settle(&mut cx, window, [scroll(at, -200.)]);
+	send_and_settle(&mut cx, window, [scroll(at, 200.)]);
 	let wheeled = aim(&mut cx);
 	assert!(wheeled.zoom > fit.zoom * 1.2, "a wheel up did not zoom in: {} from {}", wheeled.zoom, fit.zoom);
 	let (before, after) = (under(fit, local), under(wheeled, local));

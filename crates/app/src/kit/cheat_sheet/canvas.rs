@@ -1,43 +1,83 @@
-//! Native PDF canvas for Cheat Sheet Studio: version switcher pills (newest first), crisp
-//! `RenderImage` PDF pages rendered via `gs_services`, click/drag region pointing with live
-//! highlight overlay, zoom toolbar (`−`, `100%`, `+`, `Fit`, `Point at the sheet`, paper size),
-//! and the empty-sheet / `OlderSheet` studio canvas.
+//! Cheat Sheet Studio's canvas, as `sheet-canvas.tsx` draws it: every kept version's pages as
+//! artboards on a dotted plane, newest on the left, each version labeled and each page captioned.
+//! A drag pans, a scroll pans, a pinch or Ctrl or ⌘ and a scroll zooms toward the pointer, and the
+//! toolbar holds −, the percent (back to 100%), +, Fit, Point at the sheet and the paper. Pointing,
+//! a drag on a page draws the box whose part goes with the next message. Also the empty-sheet
+//! studio canvas.
 
-use gpui_kit::base::{ElementExt as _, Selectable as _};
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-	AnyElement, App, ImageSource, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, TestSupportExt as _, div, img, px, relative, rgb,
-};
+use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, ImageSource, MouseButton, SharedString, TestSupportExt as _, canvas, div, fill, img, point, px, relative, rgb, size};
 
 use super::PAGE;
-use crate::derive::cheat_sheet::{SheetPageSize, empty_chat_line, page_caption, paper_label, version_label};
+use crate::derive::cheat_sheet::{empty_chat_line, page_caption, paper_label, version_label};
+use crate::derive::sheet_canvas::{Artboard, Rect, bounds, dot_step, on_screen};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::inked_image;
+use crate::kit::pan_zoom::{Through, ThroughEvents};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::magnifier::zoom_label;
-use crate::pages::cheat_sheet::{ActiveDrag, CheatSheetModel, CheatSheetPage};
+use crate::magnifier::{Camera, zoom_label};
+use crate::pages::cheat_sheet::{CheatSheetModel, CheatSheetPage};
+use crate::pages::cheat_sheet_canvas::CanvasPlace;
 use crate::records::cheat_sheet::{SheetStudioView, SheetVersionRecord};
 
-/// Maximum single-page base width at 100% zoom before the zoom factor scales it.
-const BASE_PAGE_W: f32 = 540.0;
-
-/// Draws the populated PDF canvas (version switcher, pointing banner, scrollable PDF pages, toolbar).
-pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, canvas_w: f32, cx: &mut App) -> AnyElement {
-	let Some(active) = model.shown_version.and_then(|n| view.version(n)).or_else(|| view.current()) else {
-		return div().into_any_element();
+/// Draws the populated canvas with its toolbar, over it on a wide canvas and under it where pages
+/// stack.
+pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, cx: &mut App) -> AnyElement {
+	let place = model.page.update(cx, |page, _| page.place_canvas());
+	let (drawn, bounds_cell) = {
+		let page = model.page.read(cx);
+		(page.canvas.drawn, page.canvas.bounds.clone())
 	};
-	let newest_n = view.current().map(|v| v.n);
-	let versions_bar = version_switcher(model, view, active.n, newest_n, cx);
-	let point_bar = model.pointing.then(|| pointing_banner(model, cx));
-	let pages = page_artboards(model, active, canvas_w, cx);
-	let toolbar = canvas_toolbar(model, active, cx);
+	let shown = place.is_some();
+	let place = place.unwrap_or(CanvasPlace { cam: Camera { x: 0., y: 0., zoom: 1. }, stacked: false, groups: Vec::new(), panning: false });
+	let cam = place.cam;
+	// The pages are pictures, so they are placed at their size on screen rather than drawn through
+	// the camera: their bounds stay true for hit tests and the layout checks.
+	let boards: Vec<AnyElement> = place.groups.iter().flat_map(|g| g.pages.iter()).map(|board| page_board(model, view, *board, on_screen(cam, board.at), cx)).collect();
+	let picture = div().absolute().top_0().left_0().size_full().children(boards);
+	let through = Through::new(picture, Camera { x: 0., y: 0., zoom: 1. }, shown, bounds_cell, events(&model.page));
+
+	let labels = if shown { labels(view, &place, cx) } else { Vec::new() };
 	let tokens = &cx.look().tokens;
+	let drawn_box = drawn.and_then(|d| bounds([Rect { x: d.a.0, y: d.a.1, w: 0., h: 0. }, Rect { x: d.b.0, y: d.b.1, w: 0., h: 0. }])).map(|r| {
+		let r = on_screen(cam, r);
+		div().id(reg("cheat-sheet:pointing-box")).absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).bg(tokens.surface.highlight.opacity(0.55)).border_2().border_color(tokens.text.one).test_support()
+	});
+	let banner = model.pointing.then(|| pointing_banner(model, cx));
+	let dots = dots(cam, cx.look().tokens.text.one.opacity(0.1));
+	let area = div().id(reg("pan:cheat-sheet:plane")).relative().flex_1().min_h_0().w_full().overflow_hidden();
+	let area = if model.pointing {
+		area.cursor_crosshair()
+	} else if place.panning {
+		area.cursor_grabbing()
+	} else {
+		area.cursor_grab()
+	};
+	let toolbar = canvas_toolbar(model, view, cx);
+	let (floating, below) = if place.stacked { (None, Some(toolbar)) } else { (Some(toolbar), None) };
+	let tokens = &cx.look().tokens;
+	let floating = floating.map(|bar| {
+		div().absolute().bottom(px(24.)).left(px(24.)).max_w(relative(1.)).pr(px(48.)).child(
+			h_flex()
+				.id(reg("cheat-sheet:tools-float"))
+				.occlude()
+				.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+				.p(px(6.))
+				.rounded(tokens.radius.row)
+				.bg(tokens.surface.sheet)
+				.border_1()
+				.border_color(tokens.surface.border)
+				.child(bar)
+				.test_support(),
+		)
+	});
+	let below = below.map(|bar| div().w_full().flex_none().px(px(16.)).pt(px(10.)).pb(px(16.)).bg(tokens.surface.page).child(bar));
 	v_flex()
 		.id(reg_fills("cheat-sheet:canvas", "pdf canvas fills its studio column"))
 		.flex_1()
@@ -49,151 +89,97 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, canv
 		.border_1()
 		.border_color(tokens.surface.border)
 		.overflow_hidden()
-		.child(versions_bar)
-		.children(point_bar)
-		.child(pages)
-		.child(toolbar)
+		.child(area.child(dots).child(through).children(labels).children(drawn_box).children(banner).children(floating).test_support())
+		.children(below)
 		.test_support()
 		.into_any_element()
 }
 
-fn version_switcher(model: &CheatSheetModel, view: &SheetStudioView, active_n: usize, newest_n: Option<usize>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let newest = view.current();
-	let active = view.version(active_n).or(newest);
-	let caption = active.map(|v| version_label(&v.prompt, &v.at, v.from_folder, Some(v.n) == newest_n)).unwrap_or_default();
-
-	if view.versions.len() <= 1 {
-		return h_flex()
-			.id(reg("cheat-sheet:versions"))
-			.w_full()
-			.flex_none()
-			.px(px(16.))
-			.pt(px(12.))
-			.pb(px(8.))
-			.child(Words::new(caption, Role::Ui, tokens.text.two).named(PAGE, "version-label").cut())
-			.test_support()
-			.into_any_element();
+/// The pointer's part, handed to the page in the canvas's own points.
+fn events(page: &Entity<CheatSheetPage>) -> ThroughEvents {
+	let (press, drag, release, wheel, pinch) = (page.clone(), page.clone(), page.clone(), page.clone(), page.clone());
+	ThroughEvents {
+		press: Box::new(move |at, _, cx| press.update(cx, |page, cx| page.canvas_press(at, cx))),
+		drag: Box::new(move |at, held, window, cx| drag.update(cx, |page, cx| page.canvas_drag(at, held, window, cx))),
+		release: Box::new(move |_, window, cx| {
+			release.update(cx, |page, cx| {
+				if page.canvas.drawn.is_some() || page.canvas_panning() {
+					page.canvas_release(window, cx);
+				}
+			});
+		}),
+		wheel: Box::new(move |event, at, _, cx| wheel.update(cx, |page, cx| page.canvas_wheel(event, at, cx))),
+		pinch: Box::new(move |by, at, _, cx| pinch.update(cx, |page, cx| page.canvas_pinch(by, at, cx))),
 	}
-
-	let pills = view.versions.iter().rev().map(|ver| {
-		let picked = ver.n == active_n;
-		let is_newest = Some(ver.n) == newest_n;
-		let label = if is_newest { format!("v{} · Current", ver.n) } else { format!("v{}", ver.n) };
-		let page = model.page.clone();
-		let n = ver.n;
-		Key::new(ctl(PAGE, &format!("version-{n}")), KeyKind::Flat)
-			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.selected(picked)
-			.child(Words::new(label, Role::Ui, if picked { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("version-{n}")))
-			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.show_version(n, cx)))
-	});
-
-	v_flex()
-		.id(reg("cheat-sheet:versions"))
-		.w_full()
-		.flex_none()
-		.px(px(16.))
-		.pt(px(12.))
-		.pb(px(8.))
-		.gap(px(6.))
-		.child(h_flex().w_full().flex_wrap().items_center().gap(px(4.)).children(pills))
-		.child(Words::new(caption, Role::Ui, tokens.text.two).named(PAGE, "version-label").cut())
-		.test_support()
-		.into_any_element()
 }
 
-fn pointing_banner(model: &CheatSheetModel, cx: &App) -> AnyElement {
+/// The dotted plane, its dots moving and spacing with the camera.
+fn dots(cam: Camera, ink: Hsla) -> AnyElement {
+	canvas(
+		|_, _, _| (),
+		move |b: Bounds<gpui_kit::Pixels>, (), window, _| {
+			let step = dot_step(cam.zoom);
+			let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+			let mut y = cam.y.rem_euclid(step);
+			while y < h {
+				let mut x = cam.x.rem_euclid(step);
+				while x < w {
+					window.paint_quad(fill(Bounds::new(b.origin + point(px(x - 1.), px(y - 1.)), size(px(2.), px(2.))), ink).corner_radii(px(1.)));
+					x += step;
+				}
+				y += step;
+			}
+		},
+	)
+	.absolute()
+	.size_full()
+	.into_any_element()
+}
+
+/// Each version's label above its pages and each page's caption under it, in the view's points:
+/// they keep their size as the plane zooms.
+fn labels(view: &SheetStudioView, place: &CanvasPlace, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let words = model.point_error.clone().unwrap_or_else(|| SharedString::from("Drag a box around the part you mean"));
-	let page = model.page.clone();
-	let cancel = keys::quiet(PAGE, "point-cancel", "Cancel", cx).on_click(move |_, _, cx| page.update(cx, |p, cx| p.cancel_pointing(cx)));
-	h_flex()
-		.id(reg("cheat-sheet:pointing"))
-		.w_full()
-		.flex_none()
-		.items_center()
-		.justify_between()
-		.gap(px(10.))
-		.px(px(16.))
-		.py(px(8.))
-		.bg(tokens.surface.selected)
-		.child(div().flex_1().min_w_0().child(Words::new(words, Role::Ui, tokens.text.one).named(PAGE, "pointing-hint").wraps()))
-		.child(cancel)
-		.test_support()
-		.into_any_element()
+	let mut out = Vec::new();
+	for (i, group) in place.groups.iter().enumerate() {
+		let Some(version) = view.version(group.n) else { continue };
+		let at = on_screen(place.cam, group.frame);
+		// A label is as wide as its pages, and ends before the next version's.
+		let room = place.groups.get(i + 1).map_or(f32::INFINITY, |next| on_screen(place.cam, next.frame).x - at.x - 16.);
+		let newest = i == 0;
+		let words = Words::new(version_label(&version.prompt, &version.at, version.from_folder, newest), Role::Ui, if newest { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("version-{}", group.n)).cut();
+		let words = if newest { words.medium() } else { words };
+		out.push(div().absolute().left(px(at.x)).top(px(at.y - 30.)).max_w(px(at.w.max(160.).min(room).max(0.))).child(words).into_any_element());
+		for board in &group.pages {
+			let p = on_screen(place.cam, board.at);
+			let caption = Words::new(page_caption(board.page, group.pages.len()), Role::Ui, tokens.text.two).named(PAGE, &format!("page-caption-{}-{}", board.n, board.page + 1)).cut();
+			out.push(div().absolute().left(px(p.x)).top(px(p.y + p.h + 6.)).w(px(p.w.max(40.))).child(caption).into_any_element());
+		}
+	}
+	out
 }
 
-fn page_artboards(model: &CheatSheetModel, version: &SheetVersionRecord, canvas_w: f32, cx: &mut App) -> AnyElement {
-	let count = version.pages.len();
-	let avail = (canvas_w - 48.0).max(200.0);
-	let side_by_side = count == 2 && avail >= 640.0 && model.zoom <= 1.05;
-	let base_w = if side_by_side { ((avail - 20.0) / 2.0).min(BASE_PAGE_W) } else { avail.min(BASE_PAGE_W) };
-	let draw_w = (base_w * model.zoom).clamp(180.0, avail.max(BASE_PAGE_W * 2.5));
-
-	let page_cards: Vec<AnyElement> = version
-		.pages
-		.iter()
-		.enumerate()
-		.map(|(idx, size)| render_one_page(model, version.n, idx, count, *size, draw_w, cx))
-		.collect();
-
-	let content: AnyElement = if side_by_side {
-		h_flex().w_full().items_start().justify_center().gap(px(20.)).children(page_cards).into_any_element()
-	} else {
-		v_flex().w_full().items_center().gap(px(20.)).children(page_cards).into_any_element()
-	};
-
-	let surface = cx.look().tokens.surface.page;
-	let scroll_box = v_flex()
-		.id(reg("scroll:cheat-sheet:canvas"))
-		.w_full()
-		.flex_1()
-		.min_h_0()
-		.px(px(20.))
-		.py(px(16.))
-		.overflow_scroll()
-		.track_scroll(&model.canvas_scroll)
-		.child(content)
-		.test_support();
-	with_edge_fades(scroll_box, &model.canvas_scroll, surface).flex_1().min_h_0().into_any_element()
-}
-
-fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, total: usize, size: SheetPageSize, draw_w: f32, cx: &mut App) -> AnyElement {
-	let page_num = index + 1;
-	let aspect = size.aspect();
-	let draw_h = (draw_w / aspect).max(120.0);
-	let rendered = model.pages_png.get(&(version_n, page_num)).and_then(|bytes| inked_image(bytes, true, cx));
-	let caption = page_caption(index, total);
-	let overlay = highlight_overlay(model, version_n, page_num, cx);
-
+/// One page, white at its real size: its drawing, or a line while it is drawn or why it failed,
+/// and the part last pointed at.
+fn page_board(model: &CheatSheetModel, view: &SheetStudioView, board: Artboard, at: Rect, cx: &mut App) -> AnyElement {
+	let (n, page_num) = (board.n, board.page + 1);
+	let caption = page_caption(board.page, view.pages_of(n));
+	let rendered = model.pages_png.get(&(n, page_num)).and_then(|bytes| inked_image(bytes, true, cx));
 	let tokens = &cx.look().tokens;
-	let paper_fill = rgb(0xffffff);
-	let placeholder_color = tokens.text.three;
-	let wrong_color = tokens.status.wrong;
-	let bounds_entity = model.page.clone();
-	let down_entity = model.page.clone();
-	let move_entity = model.page.clone();
-	let up_entity = model.page.clone();
-	let out_entity = model.page.clone();
-	let pointing = model.pointing;
-
-	let sheet_body: AnyElement = match rendered {
+	let body: AnyElement = match rendered {
 		Some(picture) => img(ImageSource::Render(picture)).size_full().into_any_element(),
-		None => match model.page_errors.get(&(version_n, page_num)) {
+		None => match model.page_errors.get(&(n, page_num)) {
 			Some(err) => {
 				let retry_page = model.page.clone();
-				let retry_btn = keys::plain(PAGE, &format!("page-retry-{page_num}"), "Retry", cx)
-					.on_click(move |_, _, cx| retry_page.update(cx, |p, cx| p.retry_page_render(version_n, page_num, cx)));
+				let retry = keys::plain(PAGE, &format!("page-retry-{n}-{page_num}"), "Retry", cx).on_click(move |_, _, cx| retry_page.update(cx, |p, cx| p.retry_page_render(n, page_num, cx)));
 				v_flex()
 					.size_full()
 					.p(px(24.))
 					.gap(px(10.))
 					.items_center()
 					.justify_center()
-					.child(Words::new(format!("Couldn't render {caption}: {err}"), Role::Ui, wrong_color).named(PAGE, &format!("page-error-{page_num}")).wraps())
-					.child(retry_btn)
+					.child(Words::new(format!("Couldn't render {caption}: {err}"), Role::Ui, tokens.status.wrong).named(PAGE, &format!("page-error-{n}-{page_num}")).wraps())
+					.child(retry)
 					.into_any_element()
 			}
 			None => div()
@@ -201,123 +187,81 @@ fn render_one_page(model: &CheatSheetModel, version_n: usize, index: usize, tota
 				.flex()
 				.items_center()
 				.justify_center()
-				.child(Words::new(format!("Rendering {caption}…"), Role::Ui, placeholder_color).named(PAGE, &format!("page-loading-{page_num}")))
+				.child(Words::new(format!("Rendering {caption}…"), Role::Ui, tokens.text.three).named(PAGE, &format!("page-loading-{n}-{page_num}")))
 				.into_any_element(),
 		},
 	};
-
-	let mut frame = div()
-		.id(reg(&format!("cheat-sheet:page-{version_n}-{page_num}")))
-		.relative()
-		.w(px(draw_w))
-		.h(px(draw_h))
-		.flex_none()
-		.rounded(tokens.radius.block)
-		.bg(paper_fill)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.overflow_hidden()
-		.on_prepaint(move |bounds, _, cx| {
-			bounds_entity.update(cx, |p: &mut CheatSheetPage, _| p.record_page_bounds(version_n, page_num, bounds));
-		})
-		.child(sheet_body)
-		.children(overlay)
-		.test_support();
-
-	if pointing {
-		frame = frame
-			.cursor_crosshair()
-			.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-				down_entity.update(cx, |p, cx| p.start_point_drag(version_n, page_num, event.position, cx));
-			})
-			.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-				if event.pressed_button == Some(MouseButton::Left) {
-					move_entity.update(cx, |p, cx| p.move_point_drag(event.position, cx));
-				}
-			})
-			.on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-				up_entity.update(cx, |p, cx| p.finish_point_drag(window, cx));
-			})
-			.on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
-				out_entity.update(cx, |p, cx| p.finish_point_drag(window, cx));
-			});
-	}
-
-	let caption_color = cx.look().tokens.text.three;
-	v_flex()
-		.items_center()
-		.gap(px(6.))
-		.child(frame)
-		.child(Words::new(caption, Role::Ui, caption_color).named(PAGE, &format!("page-caption-{page_num}")))
-		.into_any_element()
-}
-
-fn highlight_overlay(model: &CheatSheetModel, version_n: usize, page_num: usize, cx: &App) -> Option<AnyElement> {
-	let rect = active_drag_rect(model.drag, version_n, page_num).or_else(|| {
-		let p = model.pointed.as_ref()?;
-		(p.region.n == version_n && p.region.page == page_num).then_some((p.region.x, p.region.y, p.region.w, p.region.h))
-	})?;
-	let (x, y, w, h) = rect;
-	let accent = cx.look().tokens.spaces[0].fill;
-	Some(
+	let pointed = model.pointed.as_ref().filter(|p| p.region.n == n && p.region.page == page_num).map(|p| {
+		let accent = tokens.spaces[0].fill;
 		div()
 			.id(reg("cheat-sheet:region-box"))
 			.absolute()
-			.left(relative(x))
-			.top(relative(y))
-			.w(relative(w))
-			.h(relative(h))
+			.left(relative(p.region.x))
+			.top(relative(p.region.y))
+			.w(relative(p.region.w))
+			.h(relative(p.region.h))
 			.bg(accent.opacity(0.24))
 			.border_2()
 			.border_color(accent)
-			.rounded(px(2.))
 			.test_support()
-			.into_any_element(),
-	)
+	});
+	div()
+		.id(reg(&format!("cheat-sheet:page-{n}-{page_num}")))
+		.absolute()
+		.left(px(at.x))
+		.top(px(at.y))
+		.w(px(at.w))
+		.h(px(at.h))
+		.bg(rgb(0xffffff))
+		.overflow_hidden()
+		.child(body)
+		.children(pointed)
+		.test_support()
+		.into_any_element()
 }
 
-fn active_drag_rect(drag: Option<ActiveDrag>, version_n: usize, page_num: usize) -> Option<(f32, f32, f32, f32)> {
-	let d = drag?;
-	if d.version != version_n || d.page != page_num || d.page_size.0 <= 1.0 || d.page_size.1 <= 1.0 {
-		return None;
-	}
-	let left = d.start.0.min(d.end.0).clamp(0.0, d.page_size.0) / d.page_size.0;
-	let top = d.start.1.min(d.end.1).clamp(0.0, d.page_size.1) / d.page_size.1;
-	let right = d.start.0.max(d.end.0).clamp(0.0, d.page_size.0) / d.page_size.0;
-	let bottom = d.start.1.max(d.end.1).clamp(0.0, d.page_size.1) / d.page_size.1;
-	Some((left, top, (right - left).max(0.005), (bottom - top).max(0.005)))
-}
-
-fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &App) -> AnyElement {
+/// The line over the canvas while pointing: what to do, or why the last try failed, and Cancel.
+fn pointing_banner(model: &CheatSheetModel, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let out_page = model.page.clone();
-	let zoom_out = Key::new(ctl(PAGE, "zoom-out"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(8.))
-		.tip("Zoom out")
-		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.two))
-		.on_click(move |_, _, cx| out_page.update(cx, |p, cx| p.zoom_by(-1, cx)));
+	let words = model.point_error.clone().unwrap_or_else(|| SharedString::from("Drag a box around the part you mean"));
+	let page = model.page.clone();
+	let cancel = keys::quiet(PAGE, "point-cancel", "Cancel", cx).on_click(move |_, _, cx| page.update(cx, |p, cx| p.cancel_pointing(cx)));
+	div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().px(px(12.)).child(
+		h_flex()
+			.id(reg("cheat-sheet:pointing"))
+			.occlude()
+			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+			.min_w_0()
+			.items_center()
+			.gap(px(16.))
+			.pl(px(18.))
+			.pr(px(10.))
+			.py(px(8.))
+			.rounded(tokens.radius.row)
+			.bg(tokens.surface.selected)
+			.border_1()
+			.border_color(tokens.surface.border)
+			.child(div().min_w_0().child(Words::new(words, Role::Ui, tokens.text.one).named(PAGE, "pointing-hint").cut()))
+			.child(cancel)
+			.test_support(),
+	)
+	.into_any_element()
+}
 
-	let reset_page = model.page.clone();
-	let zoom_pct = Key::new(ctl(PAGE, "zoom-reset"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(8.))
-		.tip("Zoom to 100%")
-		.child(Words::new(zoom_label(model.zoom), Role::Count, tokens.text.one).named(PAGE, "zoom-label"))
+/// −, the percent back to 100%, +, Fit, Point at the sheet, and the current sheet's paper.
+fn canvas_toolbar(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let zoom = model.page.read(cx).canvas_zoom();
+	let key = |thing: &str, tip: &'static str| Key::new(ctl(PAGE, thing), KeyKind::Flat).h(tokens.size.bar_key).px(px(8.)).tip(tip);
+	let (out_page, reset_page, in_page, fit_page, point_page) = (model.page.clone(), model.page.clone(), model.page.clone(), model.page.clone(), model.page.clone());
+	let zoom_out = key("zoom-out", "Zoom out").child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.two)).on_click(move |_, _, cx| out_page.update(cx, |p, cx| p.zoom_by(-1, cx)));
+	let zoom_pct = key("zoom-reset", "Zoom to 100%")
+		.min_w(px(66.))
+		.justify_center()
+		.child(Words::new(zoom_label(zoom), Role::Count, tokens.text.one).named(PAGE, "zoom-label"))
 		.on_click(move |_, _, cx| reset_page.update(cx, |p, cx| p.zoom_reset(cx)));
-
-	let in_page = model.page.clone();
-	let zoom_in = Key::new(ctl(PAGE, "zoom-in"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(8.))
-		.tip("Zoom in")
-		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
-		.on_click(move |_, _, cx| in_page.update(cx, |p, cx| p.zoom_by(1, cx)));
-
-	let fit_page = model.page.clone();
-	let fit = keys::quiet(PAGE, "zoom-fit", "Fit", cx).h(tokens.size.bar_key).on_click(move |_, _, cx| fit_page.update(cx, |p, cx| p.zoom_reset(cx)));
-
-	let point_page = model.page.clone();
+	let zoom_in = key("zoom-in", "Zoom in").child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two)).on_click(move |_, _, cx| in_page.update(cx, |p, cx| p.zoom_by(1, cx)));
+	let fit = keys::quiet(PAGE, "zoom-fit", "Fit", cx).h(tokens.size.bar_key).tip("Zoom to fit").on_click(move |_, _, cx| fit_page.update(cx, |p, cx| p.fit_canvas(cx)));
 	let point_kind = if model.pointing { KeyKind::OnRaised } else { KeyKind::Plain };
 	let point_btn = Key::new(ctl(PAGE, "point"), point_kind)
 		.h(tokens.size.bar_key)
@@ -325,26 +269,14 @@ fn canvas_toolbar(model: &CheatSheetModel, version: &SheetVersionRecord, cx: &Ap
 		.selected(model.pointing)
 		.child(Words::new("Point at the sheet", Role::Key, tokens.text.one).named(PAGE, "point"))
 		.on_click(move |_, _, cx| point_page.update(cx, |p, cx| p.toggle_pointing(cx)));
-
-	let paper = paper_label(&version.pages);
-	let paper_el = (!paper.is_empty()).then(|| Words::new(paper, Role::Ui, tokens.text.three).named(PAGE, "paper"));
-
+	let paper = view.current().map(|v: &SheetVersionRecord| paper_label(&v.pages)).unwrap_or_default();
+	let paper_el = (!paper.is_empty()).then(|| Words::new(paper, Role::Ui, tokens.text.two).named(PAGE, "paper"));
 	h_flex()
 		.id(reg("cheat-sheet:toolbar"))
-		.w_full()
-		.flex_none()
 		.flex_wrap()
 		.items_center()
 		.gap(px(6.))
-		.px(px(16.))
-		.py(px(10.))
-		.bg(tokens.surface.sheet)
-		.border_t_1()
-		.border_color(tokens.surface.border)
-		.child(zoom_out)
-		.child(zoom_pct)
-		.child(zoom_in)
-		.child(fit)
+		.child(h_flex().items_center().gap(px(2.)).child(zoom_out).child(zoom_pct).child(zoom_in).child(fit))
 		.child(point_btn)
 		.children(paper_el)
 		.test_support()

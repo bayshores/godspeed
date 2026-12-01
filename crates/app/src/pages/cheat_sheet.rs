@@ -1,18 +1,19 @@
 //! Cheat Sheet Studio page state (`/space/deadline/:id/cheat-sheet`): loads `SheetStudioView`
 //! through `records::cheat_sheet`, subscribes to `EventKind::CheatSheetChanged` and
 //! `EventKind::SpacesChanged`, caches natively rendered PDF page PNGs and `TeacherText` entities,
-//! manages version selection, zoom, interactive region pointing, and owns the `WritingBox`.
+//! keeps the canvas's camera and pointing (`cheat_sheet_canvas`), and owns the `WritingBox`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::{App, AppContext as _, Bounds, Context, Entity, Pixels, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_base::events::EventKind;
 
 use super::lesson_approvals::ApprovalUi;
 use crate::bridge;
-use crate::derive::cheat_sheet::{PointedRegion, SheetRegion, clamp_region, page_caption, sheet_box_placeholder, zoom_step};
+use super::cheat_sheet_canvas::SheetCamera;
+use crate::derive::cheat_sheet::{PointedRegion, sheet_box_placeholder};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::cheat_sheet::{SheetMessageRecord, SheetStudioView, load_chat_picture, load_studio, render_sheet_png};
@@ -20,28 +21,15 @@ use crate::records::feed::Feed;
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Maximum cached rendered PDF page PNGs held on `CheatSheetPage` at once.
-const MAX_RENDERED_PAGES: usize = 24;
-
-/// Active pointer drag box on a specific version page while Point-at-the-sheet is on.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ActiveDrag {
-	pub(crate) version: usize,
-	pub(crate) page: usize,
-	pub(crate) start: (f32, f32),
-	pub(crate) end: (f32, f32),
-	pub(crate) page_size: (f32, f32),
-}
+const MAX_RENDERED_PAGES: usize = 40;
 
 /// Live state for Cheat Sheet Studio.
 pub(crate) struct CheatSheetPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) deadline_id: Option<SharedString>,
 	pub(crate) view: Read<SheetStudioView>,
-	/// Which version number `n` is currently focused on the canvas (`None` => newest).
-	pub(crate) shown_version: Option<usize>,
-	pub(crate) zoom: f32,
+	pub(crate) canvas: SheetCamera,
 	pub(crate) pointing: bool,
-	pub(crate) drag: Option<ActiveDrag>,
 	pub(crate) point_error: Option<SharedString>,
 	pub(crate) pointed: Option<PointedRegion>,
 	pub(crate) rules_open: bool,
@@ -56,15 +44,12 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
 	pub(super) pictures_loading: HashSet<SharedString>,
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
-	/// Bounds of each rendered PDF page `(version, page_1based)` updated during prepaint for drag pointing.
-	pub(crate) page_bounds: HashMap<(usize, usize), Bounds<Pixels>>,
 	pub(crate) approvals: ApprovalUi,
-	pub(crate) canvas_scroll: ScrollHandle,
 	pub(crate) chat_scroll: ScrollHandle,
 	pub(super) _events: Task<()>,
 	pub(super) _load: Task<()>,
 	pub(super) _action: Task<()>,
-	pub(super) _point: Task<()>,
+	pub(crate) _point: Task<()>,
 	pub(super) _writing: Subscription,
 }
 
@@ -73,10 +58,7 @@ pub(crate) struct CheatSheetModel {
 	pub(crate) page: Entity<CheatSheetPage>,
 	pub(crate) teacher: SharedString,
 	pub(crate) view: Read<SheetStudioView>,
-	pub(crate) shown_version: Option<usize>,
-	pub(crate) zoom: f32,
 	pub(crate) pointing: bool,
-	pub(crate) drag: Option<ActiveDrag>,
 	pub(crate) point_error: Option<SharedString>,
 	pub(crate) pointed: Option<PointedRegion>,
 	pub(crate) rules_open: bool,
@@ -88,7 +70,6 @@ pub(crate) struct CheatSheetModel {
 	pub(crate) page_errors: HashMap<(usize, usize), SharedString>,
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
-	pub(crate) canvas_scroll: ScrollHandle,
 	pub(crate) chat_scroll: ScrollHandle,
 }
 
@@ -104,10 +85,7 @@ impl CheatSheetModel {
 			page: page.clone(),
 			teacher,
 			view: state.view.clone(),
-			shown_version: state.shown_version,
-			zoom: state.zoom,
 			pointing: state.pointing,
-			drag: state.drag,
 			point_error: state.point_error.clone(),
 			pointed: state.pointed.clone(),
 			rules_open: state.rules_open,
@@ -119,7 +97,6 @@ impl CheatSheetModel {
 			page_errors: state.page_errors.clone(),
 			chat_pictures: state.chat_pictures.clone(),
 			teacher_texts: state.teacher_texts.clone(),
-			canvas_scroll: state.canvas_scroll.clone(),
 			chat_scroll: state.chat_scroll.clone(),
 		}
 	}
@@ -136,10 +113,8 @@ impl CheatSheetPage {
 			app,
 			deadline_id: None,
 			view: Read::Waiting { since: Instant::now() },
-			shown_version: None,
-			zoom: 1.0,
+			canvas: SheetCamera::new(),
 			pointing: false,
-			drag: None,
 			point_error: None,
 			pointed: None,
 			rules_open: true,
@@ -154,9 +129,7 @@ impl CheatSheetPage {
 			chat_pictures: HashMap::new(),
 			pictures_loading: HashSet::new(),
 			teacher_texts: HashMap::new(),
-			page_bounds: HashMap::new(),
 			approvals: ApprovalUi::new(),
-			canvas_scroll: ScrollHandle::new(),
 			chat_scroll: ScrollHandle::new(),
 			_events: Task::ready(()),
 			_load: Task::ready(()),
@@ -185,10 +158,8 @@ impl CheatSheetPage {
 		}
 		if self.deadline_id.as_ref() != Some(&deadline_id) {
 			self.deadline_id = Some(deadline_id.clone());
-			self.shown_version = None;
-			self.zoom = 1.0;
+			self.canvas = SheetCamera::new();
 			self.pointing = false;
-			self.drag = None;
 			self.point_error = None;
 			self.pointed = None;
 			self.action_error = None;
@@ -201,7 +172,6 @@ impl CheatSheetPage {
 			self.chat_pictures.clear();
 			self.pictures_loading.clear();
 			self.teacher_texts.clear();
-			self.page_bounds.clear();
 			self.approvals.reset();
 			self.writing.update(cx, |box_, cx| box_.clear(cx));
 		}
@@ -220,7 +190,7 @@ impl CheatSheetPage {
 		self._load = Task::ready(());
 		self._point = Task::ready(());
 		self.pointing = false;
-		self.drag = None;
+		self.canvas.drawn = None;
 	}
 
 	fn watch_events(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
@@ -264,11 +234,6 @@ impl CheatSheetPage {
 	}
 
 	fn apply_view(&mut self, view: SheetStudioView, cx: &mut Context<Self>) {
-		let prev_newest = self.view.ready().and_then(|v| v.current()).map(|v| v.n);
-		let next_newest = view.current().map(|v| v.n);
-		if next_newest != prev_newest || self.shown_version.is_some_and(|n| view.version(n).is_none()) {
-			self.shown_version = next_newest;
-		}
 		let live_ids: Vec<SharedString> = view.approvals.iter().map(|a| a.id.clone()).collect();
 		self.approvals.prune(&live_ids);
 		self.sync_teacher_texts(&view, cx);
@@ -320,13 +285,17 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// Renders every page of the active version via `gs_services::cheat_sheets::render_sheet_page`.
+	/// Renders every page of every kept version via `gs_services::cheat_sheets::render_sheet_page`,
+	/// twice a page's width at 100% so it stays sharp there on a Retina screen.
 	pub(super) fn ensure_pages_rendered(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(view)) = (self.app.clone(), self.view.ready()) else { return };
-		let Some(ver) = self.active_version_in(view) else { return };
-		let (space_id, deadline_id, n, count) = (view.space_id.to_string(), view.deadline_id.to_string(), ver.n, ver.pages.len());
-		let width = (960.0 * self.zoom).round().clamp(480.0, 1920.0) as u32;
-		for page_num in 1..=count {
+		let (space_id, deadline_id) = (view.space_id.to_string(), view.deadline_id.to_string());
+		let pages: Vec<(usize, usize, u32)> = view
+			.versions
+			.iter()
+			.flat_map(|v| v.pages.iter().enumerate().map(move |(at, size)| (v.n, at + 1, (size.width_pt * 96. / 72. * 2.).round().clamp(480., 1800.) as u32)))
+			.collect();
+		for (n, page_num, width) in pages {
 			let key = (n, page_num);
 			if self.pages_png.contains_key(&key) || self.page_errors.contains_key(&key) || !self.pages_loading.insert(key) {
 				continue;
@@ -409,29 +378,6 @@ impl CheatSheetPage {
 		}
 	}
 
-	pub(crate) fn active_version_in<'a>(&self, view: &'a SheetStudioView) -> Option<&'a crate::records::cheat_sheet::SheetVersionRecord> {
-		self.shown_version.and_then(|n| view.version(n)).or_else(|| view.current())
-	}
-
-	/// Switches the canvas to version `n` (from version pills or `"Made version N · Show"`).
-	pub(crate) fn show_version(&mut self, n: usize, cx: &mut Context<Self>) {
-		if self.view.ready().is_some_and(|v| v.version(n).is_some()) {
-			self.shown_version = Some(n);
-			self.ensure_pages_rendered(cx);
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn zoom_by(&mut self, dir: i8, cx: &mut Context<Self>) {
-		self.zoom = zoom_step(self.zoom, dir);
-		cx.notify();
-	}
-
-	pub(crate) fn zoom_reset(&mut self, cx: &mut Context<Self>) {
-		self.zoom = 1.0;
-		cx.notify();
-	}
-
 	pub(crate) fn toggle_rules(&mut self, cx: &mut Context<Self>) {
 		self.rules_open = !self.rules_open;
 		cx.notify();
@@ -439,15 +385,15 @@ impl CheatSheetPage {
 
 	pub(crate) fn toggle_pointing(&mut self, cx: &mut Context<Self>) {
 		self.pointing = !self.pointing;
-		self.drag = None;
+		self.canvas.drawn = None;
 		self.point_error = None;
 		cx.notify();
 	}
 
 	pub(crate) fn cancel_pointing(&mut self, cx: &mut Context<Self>) {
-		if self.pointing || self.drag.is_some() {
+		if self.pointing || self.canvas.drawn.is_some() {
 			self.pointing = false;
-			self.drag = None;
+			self.canvas.drawn = None;
 			self.point_error = None;
 			cx.notify();
 		}
@@ -457,82 +403,6 @@ impl CheatSheetPage {
 		if self.pointed.take().is_some() {
 			cx.notify();
 		}
-	}
-
-	/// Records a rendered PDF page's window bounds during prepaint so drag-to-point maps window
-	/// pointer positions into local page fractions.
-	pub(crate) fn record_page_bounds(&mut self, version: usize, page: usize, bounds: Bounds<Pixels>) {
-		self.page_bounds.insert((version, page), bounds);
-	}
-
-	pub(crate) fn start_point_drag(&mut self, version: usize, page: usize, window_pos: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) {
-		if !self.pointing {
-			return;
-		}
-		let Some(bounds) = self.page_bounds.get(&(version, page)).copied() else { return };
-		let local = (f32::from(window_pos.x - bounds.origin.x), f32::from(window_pos.y - bounds.origin.y));
-		let page_size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-		self.point_error = None;
-		self.drag = Some(ActiveDrag { version, page, start: local, end: local, page_size });
-		cx.notify();
-	}
-
-	pub(crate) fn move_point_drag(&mut self, window_pos: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) {
-		let Some(mut drag) = self.drag else { return };
-		let Some(bounds) = self.page_bounds.get(&(drag.version, drag.page)).copied() else { return };
-		drag.end = (f32::from(window_pos.x - bounds.origin.x), f32::from(window_pos.y - bounds.origin.y));
-		self.drag = Some(drag);
-		cx.notify();
-	}
-
-	pub(crate) fn finish_point_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(drag) = self.drag.take() else { return };
-		let Some((x, y, w, h)) = clamp_region(drag.start, drag.end, drag.page_size) else {
-			self.point_error = Some(SharedString::from("Drag a larger box on the page."));
-			cx.notify();
-			return;
-		};
-		let region = SheetRegion { n: drag.version, page: drag.page, x, y, w, h };
-		let Some(view) = self.view.ready() else { return };
-		let pages = view.pages_of(drag.version);
-		let caption = page_caption(drag.page.saturating_sub(1), pages);
-		let file_name = SharedString::from(format!("Version {}, {caption}.png", drag.version));
-		let Some(app) = self.app.clone() else {
-			let png = self.pages_png.get(&(drag.version, drag.page)).cloned().unwrap_or_else(|| Arc::from(&[][..]));
-			self.pointed = Some(PointedRegion { region, png, file_name });
-			self.pointing = false;
-			self.writing.update(cx, |box_, cx| box_.focus(window, cx));
-			cx.notify();
-			return;
-		};
-		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone());
-		let crop = [f64::from(x), f64::from(y), f64::from((x + w).min(1.0)), f64::from((y + h).min(1.0))];
-		let win = window.window_handle();
-		self._point = bridge::run(
-			cx,
-			"cheat-sheet-point-crop",
-			async move { render_sheet_png(&app, &sp, &dl, drag.version, drag.page, Some(crop), 1400).await },
-			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
-					return;
-				}
-				match result {
-					Ok(Ok(png)) => {
-						page.pointed = Some(PointedRegion { region, png, file_name });
-						page.pointing = false;
-						page.point_error = None;
-						let writing = page.writing.clone();
-						let _ = win.update(cx, |_, window, cx| writing.update(cx, |box_, cx| box_.focus(window, cx)));
-						cx.notify();
-					}
-					Ok(Err(why)) | Err(why) => {
-						eprintln!("[cheat-sheet] could not crop pointed region: {why}");
-						page.point_error = Some(SharedString::from("Couldn't draw that part. Try again."));
-						cx.notify();
-					}
-				}
-			},
-		);
 	}
 
 	/// Test-only helper: seeds Cheat Sheet Studio with a fixed view, page PNGs, and optional pointed region.
@@ -545,11 +415,10 @@ impl CheatSheetPage {
 		cx: &mut Context<Self>,
 	) {
 		self.deadline_id = Some(view.deadline_id.clone());
-		self.shown_version = view.current().map(|v| v.n);
 		self.pages_png = pages;
 		self.pointed = pointed;
 		self.pointing = false;
-		self.drag = None;
+		self.canvas.drawn = None;
 		self.point_error = None;
 		self.action_error = None;
 		self.busy_send = false;

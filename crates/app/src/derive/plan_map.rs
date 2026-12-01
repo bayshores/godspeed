@@ -6,8 +6,7 @@
 use dugong::graphlib::{Graph, GraphOptions};
 use dugong::{EdgeLabel, GraphLabel, NodeLabel, RankDir};
 
-/// A point of the diagram.
-pub(crate) type P = (f32, f32);
+use super::P;
 
 /// The narrowest box and a one or two line box's height.
 pub(crate) const NODE_W_MIN: f32 = 96.;

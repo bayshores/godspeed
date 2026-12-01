@@ -37,7 +37,7 @@ fn letter_pages(count: usize) -> Vec<SheetPageSize> {
 	vec![SheetPageSize { width_pt: 612.0, height_pt: 792.0 }; count]
 }
 
-fn sample_pages_png() -> HashMap<(usize, usize), Arc<[u8]>> {
+pub(super) fn sample_pages_png() -> HashMap<(usize, usize), Arc<[u8]>> {
 	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
 	HashMap::from([((1, 1), bytes.clone()), ((1, 2), bytes.clone()), ((2, 1), bytes.clone()), ((2, 2), bytes)])
 }
@@ -50,7 +50,7 @@ fn sample_pointed() -> PointedRegion {
 	}
 }
 
-fn studio_fixture() -> SheetStudioView {
+pub(super) fn studio_fixture() -> SheetStudioView {
 	SheetStudioView {
 		space_id: SharedString::from("spc_prob"),
 		space_name: SharedString::from("Probability"),
@@ -155,7 +155,7 @@ pub(super) fn prepare_studio(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	settle(cx, window);
 }
 
-fn open_studio(width: f32, view: SheetStudioView, pages: HashMap<(usize, usize), Arc<[u8]>>, pointed: Option<PointedRegion>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+pub(super) fn open_studio(width: f32, view: SheetStudioView, pages: HashMap<(usize, usize), Arc<[u8]>>, pointed: Option<PointedRegion>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::CheatSheet(SharedString::from("dl_mid")));
 	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
 	cx.update(|cx| sheet.update(cx, |page, cx| page.set_fixture(view, pages, pointed, cx)));
@@ -206,15 +206,11 @@ pub(super) fn cheat_sheet_studio_screens_and_interactions_pass_at_all_four_width
 		}
 	}
 
-	// 4. Interactive checks: version switching, zoom, rules toggle & remove, pointing + Esc, and Plan approval steering.
+	// 4. Interactive checks: zoom to 100%, rules toggle & remove, pointing + Esc, and Plan approval steering.
 	let (mut cx, window, frame) = open_studio(1500.0, studio_fixture(), sample_pages_png(), Some(sample_pointed()));
 	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
-	click_and_settle(&mut cx, window, ctl(PAGE, "version-1"));
-	assert_eq!(cx.update(|cx| sheet.read(cx).shown_version), Some(1));
-	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
-	assert!((cx.update(|cx| sheet.read(cx).zoom) - 1.25).abs() < 1e-4);
 	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-reset"));
-	assert!((cx.update(|cx| sheet.read(cx).zoom) - 1.0).abs() < 1e-4);
+	assert!((cx.update(|cx| sheet.read(cx).canvas_zoom()) - 1.0).abs() < 1e-4);
 	click_and_settle(&mut cx, window, ctl(PAGE, "point"));
 	assert!(cx.update(|cx| sheet.read(cx).pointing));
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
@@ -246,8 +242,8 @@ pub(super) fn cheat_sheet_studio_screens_and_interactions_pass_at_all_four_width
 		});
 	});
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(PAGE, "page-retry-1")).is_some()).unwrap(), "failed PDF page should show Retry button");
-	click_and_settle(&mut cx, window, ctl(PAGE, "page-retry-1"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(PAGE, "page-retry-2-1")).is_some()).unwrap(), "failed PDF page should show Retry button");
+	click_and_settle(&mut cx, window, ctl(PAGE, "page-retry-2-1"));
 	assert!(cx.update(|cx| !sheet.read(cx).page_errors.contains_key(&(2, 1))), "Retry should clear cached page render error");
 	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
 	click_and_settle(&mut cx, window, ctl(PAGE, "zoom-in"));
