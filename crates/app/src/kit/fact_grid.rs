@@ -1,7 +1,7 @@
-//! The fact grid: one square per fact, colored by how often it was answered right on the look's
-//! five-step ramp, a fact studied but not answered yet in the look's fourth text tone and one not
-//! studied on the track, with the ramp's key under it ("Wrong", the five steps, "Right"). On first
-//! show the rows fill in one after another with the meter's move. A square's tooltip names its fact
+//! The fact grid: one 12 pt square per fact, colored by how often it was answered right on the
+//! look's five-step ramp, a fact studied but not answered yet in the look's fourth text tone and
+//! one not studied on the track, with a line under it saying what the colors mean. On first show
+//! the rows fill in one after another with the meter's move. A square's tooltip names its fact
 //! and how often it was right; a click opens it on the Graph.
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -16,21 +16,15 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
-const SQUARE: f32 = 7.;
+const SQUARE: f32 = 12.;
 const GAP: f32 = 3.;
-const CORNER: f32 = 1.5;
-/// Rows of squares shown; the facts past them are reached on the Graph.
-const ROWS: usize = 12;
+/// A square in the line under the grid.
+const KEY_SQUARE: f32 = 10.;
 
 type Open = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn per_row(width: Pixels) -> usize {
 	((f32::from(width) + GAP) / (SQUARE + GAP)).floor().max(1.) as usize
-}
-
-/// More facts than the grid shows in `width`.
-pub(crate) fn overflows(cells: usize, width: Pixels) -> bool {
-	cells > per_row(width) * ROWS
 }
 
 fn color(cell: &Cell, cx: &App) -> Hsla {
@@ -42,20 +36,20 @@ fn color(cell: &Cell, cx: &App) -> Hsla {
 	}
 }
 
-/// The grid of `cells`, `width` wide and at most twelve rows, then its key. Each square takes
-/// `open` on a click.
+/// The grid of `cells`, `width` wide, then what its colors mean. Each square takes `open` on a
+/// click.
 pub(crate) fn fact_grid(page: &str, cells: &[FactCell], width: Pixels, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open: Open = std::rc::Rc::new(open);
 	let per_row = per_row(width);
 	let shown = *window.use_keyed_state(ElementId::Name(format!("facts:{page}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
 	let moves = cx.look().moves.meter;
 	let mut rows = Vec::new();
-	for (row, chunk) in cells.chunks(per_row).take(ROWS).enumerate() {
+	for (row, chunk) in cells.chunks(per_row).enumerate() {
 		let fill = shown.at(moves.first, moves.apart * u32::try_from(row).unwrap_or(0), Travel::Tone, window, cx);
 		let squares: Vec<AnyElement> = chunk.iter().enumerate().map(|(at, cell)| square(page, row * per_row + at, cell, &open, cx)).collect();
 		rows.push(h_flex().gap(px(GAP)).opacity(fill).children(squares));
 	}
-	v_flex().w(width).gap(px(12.)).child(v_flex().gap(px(GAP)).children(rows)).child(ramp_key(page, cx)).into_any_element()
+	v_flex().w(width).gap(px(16.)).child(v_flex().gap(px(GAP)).children(rows)).child(fact_key(page, cx)).into_any_element()
 }
 
 fn square(page: &str, at: usize, cell: &FactCell, open: &Open, cx: &App) -> AnyElement {
@@ -65,7 +59,6 @@ fn square(page: &str, at: usize, cell: &FactCell, open: &Open, cx: &App) -> AnyE
 		.id(ctl(page, &format!("fact-{at}")))
 		.size(px(SQUARE))
 		.flex_none()
-		.rounded(px(CORNER))
 		.bg(color(&cell.cell, cx))
 		.cursor_pointer()
 		.on_click(move |event, window, cx| open(event, window, cx))
@@ -81,14 +74,23 @@ fn square(page: &str, at: usize, cell: &FactCell, open: &Open, cx: &App) -> AnyE
 		.into_any_element()
 }
 
-/// The ramp's key, an axis rather than a label: "Wrong", its five steps, "Right".
-fn ramp_key(page: &str, cx: &App) -> AnyElement {
+/// What the squares' colors mean: one square a fact, the ramp from wrong to right, studied and not
+/// answered, and not studied.
+fn fact_key(page: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let steps = tokens.status.ramp.map(|step| div().size(px(SQUARE)).flex_none().rounded(px(CORNER)).bg(step));
+	let ink = tokens.text.two;
+	let mark = |color: Hsla| div().size(px(KEY_SQUARE)).flex_none().bg(color);
+	let said = |thing: &str, words: &'static str| Words::new(words, Role::Ui, ink).named(page, thing);
+	let ramp = h_flex().gap(px(GAP)).children(tokens.status.ramp.map(mark));
 	h_flex()
-		.gap(px(6.))
-		.child(Words::new("Wrong", Role::Ui, tokens.text.three).named(page, "ramp-wrong"))
-		.child(h_flex().gap(px(GAP)).children(steps))
-		.child(Words::new("Right", Role::Ui, tokens.text.three).named(page, "ramp-right"))
+		.w_full()
+		.flex_wrap()
+		.items_center()
+		.gap_x(px(20.))
+		.gap_y(px(4.))
+		.child(said("fact-key", "One square is one fact"))
+		.child(h_flex().items_center().gap(px(GAP)).child(ramp).child(div().pl(px(6.)).child(said("fact-key-answered", "Answered, wrong to right"))))
+		.child(h_flex().items_center().gap(px(6.)).child(mark(color(&Cell::Studied, cx))).child(said("fact-key-studied", "In a lesson, not answered")))
+		.child(h_flex().items_center().gap(px(6.)).child(mark(color(&Cell::NotStudied, cx))).child(said("fact-key-not-studied", "Not studied")))
 		.into_any_element()
 }

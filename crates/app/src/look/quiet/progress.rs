@@ -1,22 +1,24 @@
-//! Quiet's Progress, a space's main page: the Now object over the lessons in the main column, and
-//! the side column beside them (under them on a narrow page); or, for a new space, one centred
-//! group of ways to start. The page scrolls as one, and the side column stays in sight under the
-//! head while it fits in the page's height. Placeholders stand at the parts' sizes while the
-//! space's progress is read, and the error line is in their place if it failed.
+//! Quiet's Progress, a space's main page (`overview-body.tsx`): a side column of what to do
+//! (Continue, the deadline or what to do without one, the path, the most needed topic) beside the
+//! record (the teacher's note, the notes pages, the lessons, the facts, the confidence bars), with
+//! the side column on top on a narrow page; or, for a new space, one centred group of ways to
+//! start. The page scrolls as one, and the side column stays in sight under the head while it fits
+//! in the page's height. Placeholders stand at the parts' sizes while the space's progress is
+//! read, and the error line is in their place if it failed.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Font, FontStyle, Pixels, ScrollHandle, SharedString, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::home::COLUMN;
 use super::progress_continue::continue_card;
 use super::progress_dialogs::progress_dialog;
 use super::progress_lessons::{detail_view, lessons};
 use super::progress_now::{ask_words, now_object};
-use super::progress_side::{SECTIONS, sections};
+use super::progress_side::{SECTIONS, record_foot, record_head, side_cards};
 use super::sparse;
 use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
@@ -24,135 +26,40 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words, shape_single_line};
+use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
-use crate::look::moves::Curve;
-use crate::motion::{self, Travel};
-use crate::pages::progress::{Facts, ProgressForm, ProgressModel, Shown};
+use crate::motion::Travel;
+use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
-
-/// Duration of the left-to-right `.lh-ink` Space cover signature reveal (`globals.css:2697`).
-pub(crate) const INK_REVEAL_MS: u64 = 900;
-
-/// Eased left-to-right `.lh-ink` reveal progress reaching `target` over `900 ms` ease-out
-/// (instant `target` under reduced motion).
-pub(crate) fn ink_reveal_share(elapsed: Duration, target: f32, reduced: bool) -> f32 {
-	let target = target.clamp(0., 1.);
-	if reduced || elapsed >= Duration::from_millis(INK_REVEAL_MS) {
-		return target;
-	}
-	let raw = (elapsed.as_secs_f32() / (INK_REVEAL_MS as f32 / 1000.0)).clamp(0., 1.);
-	let eased = motion::easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(raw);
-	(target * eased).clamp(0., target)
-}
-
-#[derive(Clone)]
-struct CoverInkState {
-	space_id: SharedString,
-	began: Instant,
-}
-
-/// Space cover signature strip with a left-to-right `900 ms` ease-out `.lh-ink` fill tracking how
-/// far the space's facts have been studied (instant under `cx.reduce_motion()`).
-fn cover_signature(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if !model.has_space {
-		return None;
-	}
-	let target_share = match &shown.facts {
-		Facts::Grid { cells, studied } if !cells.is_empty() => (*studied as f32 / cells.len() as f32).clamp(0., 1.),
-		_ => return None,
-	};
-	let label = shown.description.as_ref().filter(|d| !d.trim().is_empty()).cloned().unwrap_or_else(|| model.space.name.clone());
-	if label.trim().is_empty() {
-		return None;
-	}
-	let now = cx.background_executor().now();
-	let state = window.use_keyed_state("progress:cover-ink", cx, |_, _| CoverInkState { space_id: model.space.id.clone(), began: now });
-	if state.read(cx).space_id != model.space.id {
-		state.update(cx, |s, _| *s = CoverInkState { space_id: model.space.id.clone(), began: now });
-	}
-	let elapsed = now.saturating_duration_since(state.read(cx).began);
-	let reduced = cx.reduce_motion();
-	let share = ink_reveal_share(elapsed, target_share, reduced);
-	if !reduced && elapsed < Duration::from_millis(INK_REVEAL_MS) {
-		window.request_animation_frame();
-	}
-	let tokens = &cx.look().tokens;
-	let base_ink = tokens.text.two.opacity(0.55);
-	let full_ink = tokens.text.one;
-	let spot = tokens.spaces[model.space.color_index % tokens.spaces.len()].spot;
-	let track = tokens.surface.border.opacity(0.45);
-	let family = tokens.fonts.ui;
-	let size_px = tokens.type_.title.size;
-	let line_h = tokens.type_.title.line;
-	Some(
-		div()
-			.id(reg("progress:cover-signature"))
-			.w(width)
-			.h(line_h + px(6.))
-			.flex_none()
-			.child(
-				canvas(
-					|_, _, _| {},
-					move |bounds, (), window, cx| {
-						let font = Font { family: family.into(), style: FontStyle::Italic, ..Font::default() };
-						let pale = shape_single_line(&label, size_px, font.clone(), base_ink, window);
-						let inked = shape_single_line(&label, size_px, font, full_ink, window);
-						let avail = f32::from(bounds.size.width).max(1.);
-						let text_w = f32::from(pale.width).min(avail);
-						window.with_content_mask(Some(ContentMask { bounds }), |window| {
-							let _ = pale.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
-						});
-						let ink_w = (text_w * share).clamp(0., avail);
-						if ink_w > 0.5 {
-							let mask = Bounds::new(bounds.origin, size(px(ink_w), bounds.size.height));
-							window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-								let _ = inked.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
-							});
-						}
-						let bar_y = bounds.origin.y + line_h + px(2.);
-						window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bar_y), size(px(text_w), px(2.))), track));
-						if ink_w > 0.5 {
-							window.paint_quad(fill(Bounds::new(point(bounds.origin.x, bar_y), size(px(ink_w), px(2.))), spot));
-						}
-					},
-				)
-				.size_full(),
-			)
-			.test_support()
-			.into_any_element(),
-	)
-}
 
 /// The page part of Progress's ids, which every part of the page names its keys and words with.
 pub(super) const PAGE: &str = "progress";
-/// The side column beside the lessons at each width.
-const SIDE_MEDIUM: f32 = 296.;
-const SIDE: f32 = 340.;
-const SIDE_VERY_WIDE: f32 = 360.;
-/// The main column's most, on a very wide page (`1076 + 24 + 360 = 1460`, matching `--lh-page-w`).
-const MAIN_MOST: f32 = 1076.;
-/// Between the main column and the side column (`--lh-gap`).
-const APART_MEDIUM: f32 = 24.;
+/// The side column beside the record once both fit, and from a wider page on (`@[762px]`,
+/// `@[1200px]`).
+const SIDE: f32 = 280.;
+const SIDE_ON_WIDE: f32 = 340.;
+const TWO_COLUMNS: f32 = 762.;
+const WIDE_FROM: f32 = 1200.;
+/// The page's widest content (`--lh-page-w`).
+const PAGE_MOST: f32 = 1460.;
+/// Between the columns, and under the space tab bar before the first card (`--lh-gap`).
 const APART: f32 = 24.;
-/// Under the space tab bar, before the first card (`--lh-gap`).
 const TOP: f32 = 24.;
 /// Scroll room at the page's foot so bottom controls clear any floating corner card.
 const PAGE_END: f32 = 148.;
 /// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
 const START_NARROW_SIDES: f32 = 32.;
 
-/// The columns' widths: Now's, the lessons', the side column's, and the gap between them; and the
-/// page's height and scroll, for the side column to stay in sight.
+/// The page's content width, whether the side column stands beside the record and how wide each
+/// is; and the page's height and scroll, for the side column to stay in sight.
 #[derive(Clone)]
 struct Layout {
-	width: Width,
-	now: Pixels,
-	lessons: Pixels,
+	page: Pixels,
+	beside: bool,
 	side: Pixels,
-	apart: Pixels,
+	record: Pixels,
 	height: Pixels,
 	scroll: ScrollHandle,
 }
@@ -184,21 +91,16 @@ fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, changed: bool, most: P
 }
 
 impl Layout {
-	fn of(width: Width, (inner, height): (Pixels, Pixels), scroll: ScrollHandle) -> Layout {
-		let (side, apart) = match width {
-			Width::Narrow => (inner, px(0.)),
-			Width::Medium => (px(SIDE_MEDIUM), px(APART_MEDIUM)),
-			Width::Wide => (px(SIDE), px(APART)),
-			Width::VeryWide => (px(SIDE_VERY_WIDE), px(APART)),
+	fn of((inner, height): (Pixels, Pixels), scroll: ScrollHandle) -> Layout {
+		let page = inner.min(px(PAGE_MOST));
+		let beside = page >= px(TWO_COLUMNS);
+		let (side, record) = if beside {
+			let side = px(if page >= px(WIDE_FROM) { SIDE_ON_WIDE } else { SIDE });
+			(side, page - side - px(APART))
+		} else {
+			(page, page)
 		};
-		let main = match width {
-			Width::Narrow => inner,
-			Width::Medium | Width::Wide => inner - side - apart,
-			Width::VeryWide => (inner - side - apart).min(px(MAIN_MOST)),
-		};
-		// At medium Now runs across both columns.
-		let now = if width == Width::Medium { inner } else { main };
-		Layout { width, now, lessons: main, side, apart, height, scroll }
+		Layout { page, beside, side, record, height, scroll }
 	}
 }
 
@@ -207,7 +109,7 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let (side, page_end) = (tokens.space.page_side.at(room.width), px(PAGE_END));
 	let inner = room.size.width - side * 2.;
 	let scroll = model.scroll.clone();
-	let layout = Layout::of(room.width, (inner, room.size.height), scroll.clone());
+	let layout = Layout::of((inner, room.size.height), scroll.clone());
 	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
 		Some(match shown.form {
 			ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
@@ -222,98 +124,97 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	div().size_full().relative().child(scroll_el).children(modal).into_any_element()
 }
 
-/// Blocks where Now, three lessons and two side sections will be.
+/// Blocks where Continue, the deadline, the lessons and the facts will be.
 fn waiting(layout: &Layout, cx: &App) -> Div {
-	let (section, row) = (cx.look().tokens.space.section, px(44.));
-	let rows = v_flex().gap(px(8.)).children((0..3).map(|_| block(layout.lessons, row, cx)));
-	let side = v_flex().gap(px(SECTIONS)).child(block(layout.side, px(120.), cx)).child(block(layout.side, px(90.), cx));
-	let now = block(layout.now, px(200.), cx);
-	match layout.width {
-		Width::Narrow => v_flex().gap(section).child(now).child(rows).child(side),
-		Width::Medium => v_flex().gap(section).child(now).child(h_flex().items_start().gap(layout.apart).child(rows).child(side)),
-		Width::Wide | Width::VeryWide => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().gap(section).child(now).child(rows)).child(side),
-	}
+	let gap = px(SECTIONS);
+	let side = v_flex().gap(gap).child(block(layout.side, px(300.), cx)).child(block(layout.side, px(120.), cx));
+	let record = v_flex().gap(gap).child(block(layout.record, px(280.), cx)).child(block(layout.record, px(240.), cx));
+	centred(if layout.beside { h_flex().w(layout.page).items_start().gap(px(APART)).child(side).child(record) } else { v_flex().w(layout.page).gap(gap).child(side).child(record) })
 }
 
+/// The page's content in the middle of a window wider than `--lh-page-w`.
+fn centred(content: impl IntoElement) -> Div {
+	h_flex().w_full().justify_center().child(content)
+}
+
+/// The side column and the record: side by side once both fit, the side column on top on a narrow
+/// page, and the record across the page with nothing to put beside it.
 fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
 	let gap = px(SECTIONS);
-	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
+	if let (false, Some(detail)) = (layout.beside, &shown.detail) {
 		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
 		return detail_view(model, detail, None, window, cx);
 	}
-	let continue_main = !shown.now.has_bright_key();
-	let cover = cover_signature(model, shown, layout.now, window, cx);
-	let now = div().w(layout.now).child(now_object(model, &shown.now, window, cx));
-	let lessons = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
-	if layout.width == Width::Narrow {
-		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
-		let (note, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(gap).children(cover).child(now).children(cont).children(note).child(lessons).children(rest).into_any_element();
+	let has_side = model.has_space || shown.continue_card.is_some() || shown.detail.is_some();
+	let record_w = if has_side { layout.record } else { layout.page };
+	let record = v_flex()
+		.w(record_w)
+		.flex_none()
+		.gap(gap)
+		.children(record_head(model, shown, record_w, cx))
+		.child(lessons(model, &shown.lessons, window, cx))
+		.children(record_foot(model, shown, record_w, window, cx));
+	if !has_side {
+		return centred(record).into_any_element();
 	}
-	let side = side_column(model, shown, continue_main, layout, window, cx);
-	match layout.width {
-		Width::Medium => v_flex().w_full().gap(gap).children(cover).child(now).child(h_flex().w_full().items_start().gap(layout.apart).child(lessons).child(side)).into_any_element(),
-		_ => h_flex().w_full().justify_center().items_start().gap(layout.apart).child(v_flex().flex_none().gap(gap).children(cover).child(now).child(lessons)).child(side).into_any_element(),
+	if !layout.beside {
+		let side = side_content(model, shown, layout, window, cx);
+		return centred(v_flex().w(layout.page).gap(gap).children(side).child(record)).into_any_element();
 	}
+	centred(h_flex().w(layout.page).items_start().gap(px(APART)).child(side_column(model, shown, layout, window, cx)).child(record)).into_any_element()
 }
 
-/// "Lessons with no space" Progress view: Continue card (bright key since no Now card) + finished
-/// lessons + confidence, or "Pick a space to see how it's going." when no unspaced lessons exist.
+/// The side column's cards, top to bottom: Continue, the Now card, the path and the most needed topic.
+fn side_content(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	let mut cards: Vec<AnyElement> = shown.continue_card.as_ref().map(|data| continue_card(model, data, layout.side, window, cx)).into_iter().collect();
+	if model.has_space {
+		cards.push(now_object(model, &shown.now, (layout.side, shown.continue_card.is_none()), window, cx));
+	}
+	cards.extend(side_cards(model, shown, cx));
+	cards
+}
+
+/// "Lessons with no space" Progress view: the Continue card beside the finished lessons and the
+/// confidence bars, or "Pick a space to see how it's going." when no unspaced lessons exist.
 fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let gap = px(SECTIONS);
-	if let (Width::Narrow, Some(detail)) = (layout.width, &shown.detail) {
-		return detail_view(model, detail, None, window, cx);
+	if shown.lessons.total_count > 0 || shown.continue_card.is_some() {
+		return columns(model, shown, layout, window, cx);
 	}
-	if shown.lessons.total_count == 0 && shown.continue_card.is_none() {
-		let tokens = &cx.look().tokens;
-		let chips = model.open_spaces.iter().map(|sp| {
-			Key::new(ctl(PAGE, &format!("pick-space-{}", sp.id)), KeyKind::Plain)
-				.h(tokens.size.key)
-				.px(tokens.space.key_side)
-				.gap(px(8.))
-				.child(square(sp.color_index, cx))
-				.child(Words::new(sp.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("pick-space-{}", sp.id)))
-				.on_click(go_to(&model.frame, Place::Space { id: sp.id.clone(), page: SpacePage::Progress }, window))
-		});
-		return sheet(None, cx)
-			.id(reg("progress:pick-space"))
-			.flex()
-			.flex_col()
-			.w_full()
-			.max_w(px(COLUMN))
-			.mx_auto()
-			.px(px(24.))
-			.pt(px(20.))
-			.pb(px(24.))
-			.gap(px(16.))
-			.child(Words::new("Pick a space to see how it's going.", Role::Section, tokens.text.one).named(PAGE, "pick-space").wraps())
-			.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(chips))
-			.test_support()
-			.into_any_element();
-	}
-	let lessons_el = div().w(layout.lessons).flex_none().child(lessons(model, &shown.lessons, window, cx));
-	if layout.width == Width::Narrow {
-		let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, true, window, cx));
-		let (_, rest) = sections(model, shown, layout.side, window, cx);
-		return v_flex().w_full().gap(gap).children(cont).child(lessons_el).children(rest).into_any_element();
-	}
-	let side = side_column(model, shown, true, layout, window, cx);
-	h_flex().w_full().justify_center().items_start().gap(layout.apart).child(lessons_el).child(side).into_any_element()
+	let tokens = &cx.look().tokens;
+	let chips = model.open_spaces.iter().map(|sp| {
+		Key::new(ctl(PAGE, &format!("pick-space-{}", sp.id)), KeyKind::Plain)
+			.h(tokens.size.key)
+			.px(tokens.space.key_side)
+			.gap(px(8.))
+			.child(square(sp.color_index, cx))
+			.child(Words::new(sp.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("pick-space-{}", sp.id)))
+			.on_click(go_to(&model.frame, Place::Space { id: sp.id.clone(), page: SpacePage::Progress }, window))
+	});
+	sheet(None, cx)
+		.id(reg("progress:pick-space"))
+		.flex()
+		.flex_col()
+		.w_full()
+		.max_w(px(COLUMN))
+		.mx_auto()
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.gap(px(16.))
+		.child(Words::new("Pick a space to see how it's going.", Role::Section, tokens.text.one).named(PAGE, "pick-space").wraps())
+		.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(chips))
+		.test_support()
+		.into_any_element()
 }
 
-/// The side column beside the lessons: Continue card at top, then its sections, or a picked
-/// lesson's detail, which comes in from the right over the sections' place and goes back the same
-/// way. While it fits in the page's height it moves down as the page scrolls past its top, so it
-/// stays in sight under the head.
-fn side_column(model: &ProgressModel, shown: &Shown, continue_main: bool, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The side column beside the record: its cards, or a picked lesson's detail, which comes in from
+/// the right over their place and goes back the same way. While it fits in the page's height it
+/// moves down as the page scrolls past its top, so it stays in sight under the head.
+fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
 	let width = layout.side;
 	let content = match &shown.detail {
 		Some(detail) => detail_view(model, detail, Some(layout.height - px(TOP * 2.)), window, cx),
-		None => {
-			let cont = shown.continue_card.as_ref().map(|data| continue_card(model, data, continue_main, window, cx));
-			let (note, rest) = sections(model, shown, width, window, cx);
-			v_flex().w_full().gap(px(SECTIONS)).children(cont).children(note).children(rest).into_any_element()
-		}
+		None => v_flex().w_full().gap(px(SECTIONS)).children(side_content(model, shown, layout, window, cx)).into_any_element(),
 	};
 	let moves = cx.look().moves.next;
 	let (opacity, travel) = match model.detail_changed {
@@ -415,14 +316,5 @@ mod tests {
 		// Just changed, it starts with its top in sight, as far as the page's content reaches.
 		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, far), px(600.));
 		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, px(150.)), px(150.));
-	}
-
-	#[test]
-	fn space_cover_ink_reveals_over_900_ms_and_is_instant_under_reduced_motion() {
-		assert_eq!(ink_reveal_share(Duration::ZERO, 0.75, false), 0.0);
-		let mid = ink_reveal_share(Duration::from_millis(450), 0.75, false);
-		assert!(mid > 0.45 && mid < 0.75, "expected ease-out progress between 0.45 and 0.75, got {mid}");
-		assert!((ink_reveal_share(Duration::from_millis(INK_REVEAL_MS), 0.75, false) - 0.75).abs() < 1e-4);
-		assert!((ink_reveal_share(Duration::ZERO, 0.75, true) - 0.75).abs() < 1e-4);
 	}
 }

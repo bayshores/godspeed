@@ -71,7 +71,7 @@ use crate::sound::Audio;
 use crate::updater::UpdaterHandle;
 #[cfg(all(test, target_os = "macos"))]
 use crate::view_state::ViewState;
-use crate::view_state::{ViewStateStore, progress_fold_key};
+use crate::view_state::ViewStateStore;
 
 pub(crate) struct Frame {
 	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
@@ -587,15 +587,6 @@ impl Frame {
 		self.view_state.set_pane_width(key, width);
 		self.changes.lesson += 1;
 		self.changes.files += 1;
-		cx.notify();
-	}
-
-	/// Toggles one day group's fold on `space`'s Progress page and saves it to the view-state file.
-	pub(crate) fn toggle_progress_fold(&mut self, space: &str, group: &str, cx: &mut Context<Self>) {
-		let key = progress_fold_key(space, group);
-		let was_open = self.models.progress_group_open(group).or_else(|| self.view_state.state().fold(&key)).unwrap_or(true);
-		self.view_state.set_fold(key, !was_open);
-		self.changes.progress += 1;
 		cx.notify();
 	}
 

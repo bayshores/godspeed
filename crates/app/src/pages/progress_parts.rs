@@ -1,27 +1,24 @@
 //! The parts of a space's Progress page, each worked out from the space's progress and the
-//! deadlines: the Now object, the lessons in their groups and the side column's sections.
+//! deadlines: the card under Continue, the lessons and the other cards.
 
 use gpui_kit::SharedString;
 use gs_base::time::HOUR_MS;
 
 use super::home::meter_of;
-use super::progress::{Bar, Confidence, ContinueData, ContinueRow, DeadlineNow, Detail, Facts, Group, Kept, Lessons, Marks, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
+use super::progress::{Bar, Confidence, ContinueData, ContinueRow, DeadlineNow, Detail, Facts, Kept, Lessons, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
 use crate::derive::home::next_card;
 use crate::derive::next::{continue_key_label, left_when};
-use crate::derive::progress::{Cell, day_groups, day_word, deadline_after, fact_cells, has_calibration, is_overconfident, join_and, lesson_tip, level_words, most_needed, note_when, path_view, shown_deadline, shown_rows, split_lessons, takeaway, upcoming};
+use crate::derive::progress::{Cell, day_word, deadline_after, fact_cells, has_calibration, is_overconfident, join_and, lesson_tip, level_words, most_needed, note_when, path_view, shown_deadline, shown_rows, split_lessons, takeaway, upcoming};
 use crate::derive::spaces::{status_segments, status_word};
 use crate::derive::time_left;
 use crate::records::deadlines::Deadline;
 use crate::records::progress::{LessonRow, SpaceProgress};
 use crate::records::space_study::Path;
-use crate::view_state::progress_fold_key;
 
-/// Rows a day group shows before "Show all".
-const GROUP_ROWS: usize = 8;
-/// Older unfinished rows shown in Continue before "Show all" (1 hero + 3 older = 4).
-const CONTINUE_OLDER: usize = 3;
-/// The newest day groups start open; the older ones start folded.
-const OPEN_GROUPS: usize = 2;
+/// Unfinished lessons the Continue card shows before "Show all", the large one among them.
+const CONTINUE_SHOWN: usize = 3;
+/// Finished lessons shown before "Show all".
+const FINISHED_SHOWN: usize = 12;
 
 /// Now: the deadline ahead (or the one "Next" turned to, or one ticked done here), else the
 /// path's next topic, else that every deadline is past, else the topic to work on.
@@ -69,49 +66,41 @@ fn path_now(path: &Path) -> Option<PathNow> {
 	Some(PathNow { id: next.id.clone(), name: next.name.clone(), count, covers: next.covers.clone(), marks })
 }
 
-/// The Continue card (unfinished lessons, newest large + older rows) and the finished lessons in
-/// their day groups; only the newest finished groups start open.
-pub(super) fn lessons_and_continue(space_id: &str, lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> (Option<ContinueData>, Lessons) {
+/// The Continue card (unfinished lessons, newest large + older rows) and the finished lessons,
+/// each row naming its day where it changes from the row above's.
+pub(super) fn lessons_and_continue(lessons: &[LessonRow], kept: &Kept, now_ms: i64) -> (Option<ContinueData>, Lessons) {
 	let (unfinished, finished) = split_lessons(lessons);
-	let continue_card = unfinished.first().map(|newest| {
-		let to_row = |lesson: &&LessonRow| ContinueRow {
-			chat_id: lesson.chat_id.clone(),
-			title: lesson.title.clone(),
-			when: left_when(lesson, now_ms),
-			blocks: lesson.blocks(),
-			is_homework: lesson.kind.as_ref() == "homework",
-			key_label: continue_key_label(lesson),
-			tip: lesson_tip(lesson),
-		};
-		let hero = to_row(newest);
-		let rest = &unfinished[1..];
-		let (shown_rest, show_all_rest) = shown_rows(rest.len(), CONTINUE_OLDER, kept.continue_whole);
-		let older = rest.iter().take(shown_rest).map(to_row).collect();
-		let show_all = show_all_rest.map(|_| unfinished.len());
-		ContinueData { newest: hero, older, show_all }
-	});
-	let mut groups = Vec::new();
-	for (at, ((name, key), rows)) in day_groups(&finished, now_ms).into_iter().enumerate() {
-		groups.push(group(space_id, (name.into(), key.into()), &rows, at < OPEN_GROUPS, kept));
-	}
-	(continue_card, Lessons { count: finished.len(), total_count: lessons.len(), groups })
-}
-
-fn group(space_id: &str, (name, key): (SharedString, SharedString), rows: &[&LessonRow], starts_open: bool, kept: &Kept) -> Group {
-	let (shown, show_all) = shown_rows(rows.len(), GROUP_ROWS, kept.whole.contains(&key));
-	let count = rows.len();
-	let rows: Vec<Row> = rows.iter().take(shown).map(|lesson| row(lesson, kept)).collect();
-	let open = kept.folds.get(&progress_fold_key(space_id, &key)).copied().unwrap_or(starts_open);
-	Group { open, count, name, key, rows, show_all }
-}
-
-fn row(lesson: &LessonRow, kept: &Kept) -> Row {
-	let marks = match (lesson.unfinished, lesson.blocks()) {
-		(true, Some(blocks)) => Marks::Blocks(blocks),
-		(false, _) if !lesson.answers.is_empty() => Marks::Answers(lesson.answers.iter().map(|answer| answer.outcome).collect()),
-		_ => Marks::None,
+	let to_row = |lesson: &&LessonRow| ContinueRow {
+		chat_id: lesson.chat_id.clone(),
+		title: lesson.title.clone(),
+		when: left_when(lesson, now_ms),
+		blocks: lesson.blocks(),
+		is_homework: lesson.kind.as_ref() == "homework",
+		key_label: continue_key_label(lesson),
+		tip: lesson_tip(lesson),
 	};
-	Row { chat_id: lesson.chat_id.clone(), title: lesson.title.clone(), marks, tip: lesson_tip(lesson), unfinished: lesson.unfinished, picked: kept.detail == Some(&lesson.chat_id) }
+	let (shown, show_all) = shown_rows(unfinished.len(), CONTINUE_SHOWN, kept.continue_whole);
+	let continue_card = unfinished.first().map(|newest| ContinueData { newest: to_row(newest), older: unfinished[1..shown].iter().map(to_row).collect(), show_all });
+	let (shown, show_all) = shown_rows(finished.len(), FINISHED_SHOWN, kept.lessons_whole);
+	let mut above: Option<String> = None;
+	let rows = finished
+		.iter()
+		.take(shown)
+		.map(|lesson| {
+			let day = day_word(&lesson.updated_at, now_ms);
+			let changed = above.as_ref() != Some(&day);
+			above = Some(day.clone());
+			Row {
+				chat_id: lesson.chat_id.clone(),
+				title: lesson.title.clone(),
+				day: changed.then_some(day),
+				answers: lesson.answers.iter().map(|answer| answer.outcome).collect(),
+				tip: lesson_tip(lesson),
+				picked: kept.detail == Some(&lesson.chat_id),
+			}
+		})
+		.collect();
+	(continue_card, Lessons { total_count: lessons.len(), rows, show_all })
 }
 
 /// The teacher's note, signed with the teacher's name and when it was written.
@@ -156,8 +145,19 @@ pub(super) fn path_side(path: &Path, whole: bool) -> PathSide {
 pub(super) fn confidence(progress: &SpaceProgress) -> Option<Confidence> {
 	has_calibration(&progress.levels).then(|| Confidence {
 		takeaway: takeaway(&progress.levels),
-		bars: progress.levels.iter().map(|level| Bar { level: level.level, share: level.rate.unwrap_or(0.) as f32, target: (level.target / 100.) as f32, short: is_overconfident(level), tip: level_words(level) }).collect(),
-		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone())).collect(),
+		bars: progress
+			.levels
+			.iter()
+			.map(|level| Bar {
+				level: level.level,
+				count: if level.answered > 0 { format!("{}/{}", level.right, level.answered) } else { "–".to_owned() },
+				share: level.rate.unwrap_or(0.) as f32,
+				target: (level.target / 100.) as f32,
+				short: is_overconfident(level),
+				tip: level_words(level),
+			})
+			.collect(),
+		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone(), answer.level)).collect(),
 	})
 }
 

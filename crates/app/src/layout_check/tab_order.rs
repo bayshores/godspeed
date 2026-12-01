@@ -17,10 +17,10 @@ use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
 
 /// The controls that take no keys, each for its reason: a fact square is reached on the Graph,
-/// since a grid of hundreds of 7 pt squares as Tab stops would make the page's other keys far off;
-/// the studied days, a space's meter on Home and the confidence mark only show a tooltip, which
-/// the pointer alone opens, and take no press.
-const TAKE_NO_KEYS: [&str; 4] = [":fact-", "ctl:head:studied", "-meter", "ctl:progress:confidence-info"];
+/// since a grid of hundreds of squares as Tab stops would make the page's other keys far off; the
+/// studied days and a space's meter on Home only show a tooltip, which the pointer alone opens,
+/// and take no press.
+const TAKE_NO_KEYS: [&str; 3] = [":fact-", "ctl:head:studied", "-meter"];
 
 /// Less than this up and to the left at once is taken as the same row or column.
 const SLACK: f32 = 2.;

@@ -1,6 +1,6 @@
 //! Headless Mac layout and behavior checks for window state and the page magnifier: pinch,
-//! `mod+scroll`, reset to 100%, sidebar isolation, persistent Follow and Progress folds across
-//! frame reopen, and the magnified head indicator and Activity Follow states at all four widths.
+//! `mod+scroll`, reset to 100%, sidebar isolation, persistent Follow across frame reopen, and the
+//! magnified head indicator and Activity Follow states at all four widths.
 
 use std::path::PathBuf;
 
@@ -9,7 +9,6 @@ use gpui_kit::{AppContext as _, Modifiers, PinchEvent, PlatformInput, Point, Pix
 use gs_base::{clock, ids};
 
 use super::progress_views::{FULL, progress_full};
-use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -103,12 +102,12 @@ fn pinch_and_mod_scroll_over_page_zoom_and_sidebar_ignores_and_reset_returns_to_
 }
 
 #[test]
-fn toggling_follow_and_progress_folds_survive_reopening_frame() {
+fn toggling_follow_survives_reopening_frame() {
 	let dir = TempDir::new("persist");
 	let path = ViewStateStore::path_in(&dir.0);
 	let progress = Place::Space { id: FULL.into(), page: SpacePage::Progress };
 
-	// First window: Follow defaults to on, Today starts open; toggle both.
+	// First window: Follow defaults to on; turn it off.
 	{
 		let mut cx = headless::context();
 		let data = progress_full(clock::now_ms());
@@ -125,14 +124,9 @@ fn toggling_follow_and_progress_folds_survive_reopening_frame() {
 		click_and_settle(&mut cx, window, teacher_key(1500.));
 		click_and_settle(&mut cx, window, ctl("activity", "follow"));
 		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "clicking Follow did not turn it off");
-
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_some()).unwrap(), "Today starts open");
-		click_in_sight(&mut cx, window, ctl("progress", "group-today"));
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_none()).unwrap(), "Today did not fold");
 	}
 
-	// Second window on the same data folder: both choices come back from view-state.json.
+	// Second window on the same data folder: the choice comes back from view-state.json.
 	{
 		let mut cx = headless::context();
 		let data = progress_full(clock::now_ms());
@@ -146,7 +140,6 @@ fn toggling_follow_and_progress_folds_survive_reopening_frame() {
 		});
 		settle(&mut cx, window);
 		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "Follow did not survive reopen");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "lesson-chat_a")).is_none()).unwrap(), "folded Today group did not survive reopen");
 	}
 }
 

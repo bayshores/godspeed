@@ -14,6 +14,7 @@ use gs_base::clock;
 use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
 use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
+use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::{frames_asked_at_rest, open, settle, views};
 use crate::derive::lesson::Verdict;
@@ -171,9 +172,9 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
 	check_stages(&mut cx, window, 100, 350, "progress done", check_done);
-	click(&mut cx, window, ctl("progress", "group-today"));
-	check_stages(&mut cx, window, 100, 350, "progress glide and turn", check_drawn);
-	click(&mut cx, window, ctl("progress", "lesson-chat_c"));
+	click_in_sight(&mut cx, window, ctl("progress", "lessons-show-all"));
+	check_stages(&mut cx, window, 100, 350, "progress show all", check_drawn);
+	click_in_sight(&mut cx, window, ctl("progress", "lesson-chat_c"));
 	check_stages(&mut cx, window, 100, 350, "progress detail", check_drawn);
 }
 

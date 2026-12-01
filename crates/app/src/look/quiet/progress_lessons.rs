@@ -1,8 +1,8 @@
-//! Quiet's lessons on a space's Progress: the label row with "Study something new", then the
-//! finished lessons grouped by day, each under a head that folds it, its chevron turning and its
-//! rows' height gliding. A row draws only what differs from row to row: the title, and the steps,
-//! problems or answers drawn, with their counts in its tooltip. Clicking a finished lesson opens
-//! its detail beside the list, or in the column's place on a narrow page.
+//! Quiet's Lessons card on a space's Progress: its head with "Study something new", then the
+//! finished lessons newest first as flat rows, the day said once where it changes, with "Show all"
+//! for the rest. A row draws its day, its title and its answers as squares, every title starting
+//! at one edge and every run of answers ending at one; More shows under the pointer. Clicking a
+//! finished lesson opens its detail in the side column, or in the page's place on a narrow page.
 
 use std::rc::Rc;
 
@@ -15,67 +15,62 @@ use gpui_kit::{Anchor, AnyElement, App, ClickEvent, Entity, Hsla, MouseButton, P
 use super::progress::PAGE;
 use crate::frame::go_to;
 use crate::kit::field::field;
-use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::words::{Role, Words, in_role, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
-use crate::pages::progress::{Detail, Group, Lessons, Marks, ProgressModel, ProgressPage, Row};
+use crate::pages::progress::{Detail, Lessons, ProgressModel, ProgressPage, Row};
 use crate::reading::math_line;
-use crate::records::progress::Count;
 use crate::records::space_study::Outcome;
 
-const ROW: f32 = 44.;
-/// A row's title starts this far in from its group's chevron.
-const TITLE_IN: f32 = 28.;
-/// The narrowest a row's title is.
-const TITLE_LEAST: f32 = 200.;
-/// A step or problem block, and an answer's square.
-const BLOCK: (f32, f32) = (14., 4.);
-const ANSWER: f32 = 8.;
-const MARK_GAP: f32 = 3.;
-/// Answers drawn before the rest are counted.
-const ANSWERS_SHOWN: usize = 16;
-const ICON_KEY: f32 = 28.;
+const ROW: f32 = 40.;
+/// A row's sides, which reach this far past the card's inset.
+pub(super) const ROW_SIDE: f32 = 12.;
+/// Between a row's columns: the day, the title, More and the answers.
+const COLUMNS_APART: f32 = 16.;
+/// An answer's square and the gap between squares.
+const ANSWER: f32 = 12.;
+const ANSWER_GAP: f32 = 3.;
+/// A word key's sides, which "More" sits between and a flush key's words line up past
+/// (`.lh-btn-flush`).
+pub(super) const KEY_SIDE: f32 = 10.;
 
 pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let new = model.has_space.then(|| {
 		let frame = model.frame.clone();
 		let space = model.space.id.clone();
-		Key::new(ctl(PAGE, "study-new"), KeyKind::Flat)
-			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.gap(px(6.))
-			.child(Icon::new(IconName::Plus).size(px(14.)).text_color(tokens.text.two))
-			.child(Words::new("Study something new", Role::Key, tokens.text.two).named(PAGE, "study-new"))
+		keys::plain(PAGE, "study-new", "Study something new", cx)
+			.gap(px(10.))
+			.children(keys::keycap("new-session", tokens.text.one, PAGE, "study-new-key"))
 			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx)))
 	});
-	let count = (lessons.count > 0).then(|| Words::new(lessons.count.to_string(), Role::Count, tokens.text.three).named(PAGE, "lessons-count"));
-	let label = h_flex()
+	let head = h_flex()
 		.w_full()
 		.min_h(px(48.))
+		.flex_wrap()
 		.items_center()
-		.gap(px(10.))
+		.justify_between()
+		.gap_x(px(16.))
+		.gap_y(px(8.))
 		.child(Words::new("Lessons", Role::Display, tokens.text.one).named(PAGE, "lessons"))
-		.children(count)
-		.child(div().flex_1())
 		.children(new);
-	let body: Vec<AnyElement> = if lessons.groups.is_empty() {
-		if lessons.total_count == 0 {
-			let empty_words = if model.has_space { "No lessons in this space yet." } else { "No finished lessons without a space yet." };
-			vec![Words::new(empty_words, Role::Body, tokens.text.three).named(PAGE, "no-lessons").into_any_element()]
-		} else {
-			Vec::new()
-		}
-	} else {
-		lessons.groups.iter().map(|shown| group(model, shown, window, cx)).collect()
-	};
+	let none = (lessons.total_count == 0).then(|| Words::new("No lessons yet.", Role::Ui, tokens.text.two).named(PAGE, "no-lessons"));
+	// The columns every row takes, so titles start at one edge and answers end at one.
+	let day_w = lessons.rows.iter().filter_map(|row| row.day.as_deref()).map(|day| width_of(day, Role::Count, window, cx)).fold(px(0.), Pixels::max).ceil();
+	let answers_w = lessons.rows.iter().map(|row| answers_width(row.answers.len())).fold(px(0.), Pixels::max);
+	let more_w = more_width(window, cx);
+	let rows: Vec<AnyElement> = lessons.rows.iter().map(|row| lesson_row(model, row, (day_w, more_w, answers_w), window, cx)).collect();
+	let list = (!rows.is_empty()).then(|| v_flex().mx(px(-ROW_SIDE)).gap(px(2.)).children(rows));
+	let show_all = lessons.show_all.map(|all| {
+		let page = model.page.clone();
+		div().ml(px(-KEY_SIDE)).child(keys::quiet(PAGE, "lessons-show-all", format!("Show all {all}"), cx).on_click(move |_, _, cx| page.update(cx, ProgressPage::show_all_lessons)))
+	});
 	sheet(model.has_space.then_some(model.space.color_index), cx)
 		.id(reg("progress:lessons"))
 		.flex()
@@ -85,48 +80,35 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 		.pt(px(20.))
 		.pb(px(24.))
 		.gap(px(12.))
-		.child(label)
-		.children(body)
+		.child(head)
+		.children(none)
+		.children(list)
+		.children(show_all)
 		.test_support()
 		.into_any_element()
 }
 
-fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App) -> AnyElement {
-	// A group is named in ids by its name, which no other group has: "group-last-week". Its moves
-	// are kept by its key, which stays with its lessons when the day turns.
-	let at = group.name.to_lowercase().replace(' ', "-");
-	let (page, key) = (model.page.clone(), group.key.clone());
-	let rows: Vec<AnyElement> = if group.open { group.rows.iter().map(|row| lesson_row(model, row, window, cx)).collect() } else { Vec::new() };
-	let show_all = group.show_all.filter(|_| group.open).map(|all| {
-		let (page, key) = (model.page.clone(), group.key.clone());
-		keys::quiet(PAGE, &format!("show-all-{at}"), format!("Show all {all}"), cx).h(cx.look().tokens.size.bar_key).on_click(move |_, _, cx| page.update(cx, |page, cx| page.show_whole(key.clone(), cx)))
-	});
-	let body = v_flex().w_full().children(rows).children(show_all);
-	let spec = FoldSpec {
-		page: PAGE,
-		thing: format!("group-{at}").into(),
-		motion_key: format!("progress:group:{}", group.key).into(),
-		title: group.name.clone(),
-		count: Some(group.count.to_string().into()),
-		open: group.open,
-		card: false,
-	};
-	fold::fold(spec, body, move |_, _, cx| page.update(cx, |page, cx| page.fold(key.clone(), cx)), window, cx)
+/// The width of a row's More key, which its place keeps while the key is hidden.
+pub(super) fn more_width(window: &Window, cx: &App) -> Pixels {
+	(width_of("More", Role::Key, window, cx) + px(KEY_SIDE * 2.)).ceil()
 }
 
-/// Identity and button sizing for a shared lesson More menu trigger.
+fn answers_width(count: usize) -> Pixels {
+	if count == 0 { px(0.) } else { px(count as f32 * ANSWER + (count - 1) as f32 * ANSWER_GAP) }
+}
+
+/// Which lesson a More menu is for, and its ids.
 pub(super) struct LessonMenuSpec<'a> {
 	pub(super) chat_id: &'a SharedString,
 	pub(super) title: &'a SharedString,
 	pub(super) menu_id: &'a str,
 	pub(super) thing: &'a str,
-	pub(super) icon_size: Pixels,
 }
 
 /// Shared lesson More menu for Progress rows, Continue card, and Detail sheet: Rename, Export as
 /// Markdown, Move to another space, and Delete.
 pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let trigger = keys::icon(PAGE, spec.thing, PixelGlyph::More, "More", cx).size(spec.icon_size);
+	let trigger = keys::quiet(PAGE, spec.thing, "More", cx).small();
 	let (p_ren, id_ren, title_ren) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
 	let (p_exp, id_exp) = (model.page.clone(), spec.chat_id.clone());
 	let (p_mov, id_mov, title_mov) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
@@ -176,23 +158,22 @@ pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, 
 		.into_any_element()
 }
 
-fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &mut App) -> AnyElement {
+fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pixels, Pixels, Pixels), window: &mut Window, cx: &mut App) -> AnyElement {
 	let (renaming_input, rename_failed) = {
 		let state = model.page.read(cx);
-		let in_detail = row.picked;
-		let input = (!in_detail)
-			.then(|| state.actions.renaming.as_ref().filter(|(id, _, _)| id == &row.chat_id).map(|(_, inp, _)| inp.clone()))
-			.flatten();
-		let failed = !in_detail && state.actions.rename_failed.as_ref() == Some(&row.chat_id);
+		let input = (!row.picked).then(|| state.actions.renaming.as_ref().filter(|(id, _, _)| id == &row.chat_id).map(|(_, inp, _)| inp.clone())).flatten();
+		let failed = !row.picked && state.actions.rename_failed.as_ref() == Some(&row.chat_id);
 		(input, failed)
 	};
+	let tokens = &cx.look().tokens;
+	let day = div().w(day_w).flex_none().children(row.day.clone().map(|day| Words::new(day, Role::Count, tokens.text.two).named(PAGE, &format!("day-{}", row.chat_id))));
 	if let Some(input) = renaming_input {
 		return h_flex()
 			.w_full()
 			.h(px(ROW))
-			.px(px(fold::HEAD_SIDE))
-			.gap(px(12.))
-			.child(div().w(px(TITLE_IN - 12.)).flex_none())
+			.px(px(ROW_SIDE))
+			.gap(px(COLUMNS_APART))
+			.child(day)
 			.child(div().flex_1().min_w_0().child(field(PAGE, &format!("rename-{}", row.chat_id), &input, None, window, cx)))
 			.into_any_element();
 	}
@@ -200,64 +181,39 @@ fn lesson_row(model: &ProgressModel, row: &Row, window: &mut Window, cx: &mut Ap
 	let menu_id = format!("progress-more:{}", row.chat_id);
 	let open = popup::is_shown(&menu_id, cx);
 	let more_thing = format!("more-{}", row.chat_id);
-	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &row.chat_id, title: &row.title, menu_id: &menu_id, thing: &more_thing, icon_size: px(ICON_KEY) }, window, cx);
+	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &row.chat_id, title: &row.title, menu_id: &menu_id, thing: &more_thing }, window, cx);
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spot(model.has_space.then_some(model.space.color_index));
-	let title = Words::new(row.title.clone(), Role::Body, tokens.text.one).named(PAGE, &thing).cut();
+	let title = Words::new(row.title.clone(), Role::Section, tokens.text.one).named(PAGE, &thing).cut();
+	let answers = || h_flex().w(answers_w).flex_none().justify_end().gap(px(ANSWER_GAP)).children(row.answers.iter().map(|outcome| div().size(px(ANSWER)).flex_none().bg(outcome_color(*outcome, cx))));
+	let end = |more: Option<AnyElement>| h_flex().flex_none().gap(px(COLUMNS_APART)).child(div().w(more_w).flex().justify_center().children(more)).child(answers());
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
 		.row_accent(spot)
 		.w_full()
 		.h(px(ROW))
-		.px(px(fold::HEAD_SIDE))
-		.gap(px(12.))
+		.px(px(ROW_SIDE))
+		.gap(px(COLUMNS_APART))
 		.corner(tokens.radius.row)
 		.selected(row.picked)
-		.child(div().w(px(TITLE_IN - 12.)).flex_none())
-		.child(div().flex_1().min_w(px(TITLE_LEAST)).flex().child(title))
-		.child(marks(&row.marks, model.space.color_index, cx))
-		.end(div().w(px(ICON_KEY)).flex_none(), more)
+		.child(day)
+		.child(div().flex_1().min_w_0().flex().child(title))
+		.end(end(None), end(Some(more)))
 		.keep_end(open);
 	let key = match &row.tip {
 		Some(tip) => key.tip(tip.clone()),
 		None => key,
 	};
-	let row_el = if row.unfinished {
-		key.on_click(go_to(&model.frame, Place::SavedLesson(row.chat_id.clone()), window)).into_any_element()
-	} else {
-		let (page, id) = (model.page.clone(), row.chat_id.clone());
-		key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_lesson(id.clone(), cx))).into_any_element()
-	};
+	let (page, id) = (model.page.clone(), row.chat_id.clone());
+	let row_el = key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_lesson(id.clone(), cx))).into_any_element();
 	if rename_failed {
 		v_flex()
 			.w_full()
 			.gap(px(2.))
 			.child(row_el)
-			.child(div().pl(px(TITLE_IN + fold::HEAD_SIDE)).child(Words::new("Couldn't rename. Try again.", Role::Ui, tokens.status.wrong).named(PAGE, &format!("rename-err-{}", row.chat_id))))
+			.child(div().px(px(ROW_SIDE)).child(Words::new("Couldn't rename. Try again.", Role::Ui, tokens.status.wrong).named(PAGE, &format!("rename-err-{}", row.chat_id))))
 			.into_any_element()
 	} else {
 		row_el
-	}
-}
-
-/// A row's data, drawn: steps or problems as blocks (done ones in the supporting tone, the current
-/// one in the space's color), or a finished lesson's answers as squares.
-fn marks(marks: &Marks, color_index: usize, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	match marks {
-		Marks::Blocks(Count { done, total }) => {
-			let block = |at: u32| {
-				let fill = if at < *done { tokens.text.two } else if at == *done { tokens.spaces[color_index].fill } else { tokens.surface.track };
-				div().w(px(BLOCK.0)).h(px(BLOCK.1)).flex_none().rounded(px(1.)).bg(fill)
-			};
-			h_flex().flex_none().gap(px(MARK_GAP)).children((0..*total).map(block)).into_any_element()
-		}
-		Marks::Answers(outcomes) => {
-			let square = |outcome: &Outcome| div().size(px(ANSWER)).flex_none().rounded(px(1.5)).bg(outcome_color(*outcome, cx));
-			let rest = outcomes.len().saturating_sub(ANSWERS_SHOWN);
-			let more = (rest > 0).then(|| Words::new(format!("+{rest}"), Role::Ui, tokens.text.three));
-			h_flex().flex_none().gap(px(MARK_GAP)).children(outcomes.iter().take(ANSWERS_SHOWN).map(square)).children(more).into_any_element()
-		}
-		Marks::None => div().into_any_element(),
 	}
 }
 
@@ -279,9 +235,8 @@ fn outcome_color(outcome: Outcome, cx: &App) -> Hsla {
 /// on a narrow page "Back" stands above it and the page scrolls it.
 pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let narrow = beside.is_none();
-	let key_size = cx.look().tokens.size.key;
 	let menu_id = format!("progress-detail-more:{}", detail.chat_id);
-	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &detail.chat_id, title: &detail.title, menu_id: &menu_id, thing: "detail-more", icon_size: key_size }, window, cx);
+	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &detail.chat_id, title: &detail.title, menu_id: &menu_id, thing: "detail-more" }, window, cx);
 	let tokens = &cx.look().tokens;
 	let close = |page: &Entity<ProgressPage>| {
 		let page = page.clone();

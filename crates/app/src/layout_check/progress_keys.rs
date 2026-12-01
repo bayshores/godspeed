@@ -1,7 +1,6 @@
 //! Progress's keys, pressed as a learner would: each one goes where it says, opens Activity to
-//! watch the teacher, or changes the page in place ("Next", "Mark done" and "Undo", a group's
-//! fold, "Show all", a lesson's detail). A key whose menu is not built yet leaves the window where
-//! it is.
+//! watch the teacher, or changes the page in place ("Next", "Mark done" and "Undo", "Show all", a
+//! lesson's detail). A key whose menu is not built yet leaves the window where it is.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -137,16 +136,12 @@ fn next_turns_now_and_mark_done_keeps_it_for_undo() {
 }
 
 #[test]
-fn groups_fold_show_all_and_a_finished_lesson_opens_its_detail() {
+fn show_all_and_a_finished_lesson_opens_its_detail() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	// Unfinished, Today and Yesterday start open; the older groups start folded.
-	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_a")) && !shows(&mut cx, window, ctl("progress", "lesson-chat_d")));
-	press(&mut cx, window, "group-today");
-	assert!(!shows(&mut cx, window, ctl("progress", "lesson-chat_a")), "Today's head did not fold it");
-	press(&mut cx, window, "group-earlier");
-	assert!(shows(&mut cx, window, ctl("progress", "show-all-earlier")), "eleven lessons show eight and Show all");
-	press(&mut cx, window, "show-all-earlier");
+	// Fifteen finished lessons show twelve and "Show all".
+	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_a")) && !shows(&mut cx, window, ctl("progress", "lesson-chat_old10")));
+	press(&mut cx, window, "lessons-show-all");
 	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_old10")), "Show all did not show every lesson");
 	press(&mut cx, window, "lesson-chat_c");
 	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
@@ -192,9 +187,9 @@ fn a_rows_more_key_shows_under_the_pointer() {
 fn all_notes_and_the_whole_path() {
 	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, ctl("progress", "note-page-4")), "the notes' row holds more pages than fit");
+	assert!(!shows(&mut cx, window, ctl("progress", "note-page-7")), "the notes' row holds more pages than fit");
 	press(&mut cx, window, "notes-all");
-	assert!(shows(&mut cx, window, ctl("progress", "note-page-4")), "All did not grow the notes into a grid");
+	assert!(shows(&mut cx, window, ctl("progress", "note-page-7")), "All did not grow the notes into a grid");
 	press(&mut cx, window, "path-show-all");
 	assert!(shows(&mut cx, window, ElementId::Name("cut:progress:path-row-5".into())), "Show all did not show every topic of the path");
 }
@@ -293,21 +288,4 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	let (top, settled) = tops_and_fills(&mut cx, window, final_).expect("still drawn");
 	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
 	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
-}
-
-#[test]
-fn progress_cover_signature_renders_multiline_space_description_without_panicking() {
-	let (mut cx, window, _frame) = open(
-		WIDE,
-		|_| {
-			let mut snap = progress_full(clock::now_ms());
-			if let Some(Read::Ready(progress)) = snap.progress.get_mut(&SharedString::from(FULL)) {
-				progress.description = Some("Line one of the space description\nLine two with more details\r\nLine three that runs well past the column edge to check clipping cleanly".into());
-			}
-			snap
-		},
-		progress(FULL),
-	);
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, reg("progress:cover-signature")), "cover signature renders cleanly for a multi-line space description");
 }

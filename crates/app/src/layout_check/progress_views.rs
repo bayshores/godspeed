@@ -102,7 +102,10 @@ fn full(now: i64) -> SpaceProgress {
 		"path": path,
 	});
 	let record = json!({ "note": { "text": "You're solid on conditional probability. Bayes' rule still slips when the base rate is small, so we start there next time.", "at": iso(now - 2 * DAY_MS) } });
-	let notes = json!({ "notes": [{ "name": "Bayes' rule" }, { "name": "Probability trees" }, { "name": "Independence" }, { "name": "Variance" }, { "name": "Counting" }] });
+	let notes = json!({ "notes": [
+		{ "name": "Bayes' rule" }, { "name": "Probability trees" }, { "name": "Independence" }, { "name": "Variance" },
+		{ "name": "Counting" }, { "name": "Sample spaces" }, { "name": "Random variables" }, { "name": "Expectation" },
+	] });
 	SpaceProgress::from_payload(&payload).with_record(Some(&record), Some(&notes))
 }
 

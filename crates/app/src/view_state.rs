@@ -1,6 +1,6 @@
 //! One owner for the app's remembered window and view state in `<data>/view-state.json`.
 //!
-//! Stores the window's bounds and mode, dragged pane widths, folded sections, unsent lesson
+//! Stores the window's bounds and mode, dragged pane widths, unsent lesson
 //! drafts, Follow and text size under a version stamp. Missing or damaged files fall back to safe
 //! defaults, setting a damaged file aside so the next save never overwrites it.
 
@@ -88,7 +88,6 @@ impl LessonDraft {
 pub(crate) struct ViewState {
 	pub(crate) window: Option<SavedWindow>,
 	pub(crate) panes: BTreeMap<String, f32>,
-	pub(crate) folds: BTreeMap<String, bool>,
 	pub(crate) drafts: BTreeMap<String, LessonDraft>,
 	pub(crate) follow: bool,
 	pub(crate) text_size: f32,
@@ -96,7 +95,7 @@ pub(crate) struct ViewState {
 
 impl Default for ViewState {
 	fn default() -> Self {
-		ViewState { window: None, panes: BTreeMap::new(), folds: BTreeMap::new(), drafts: BTreeMap::new(), follow: true, text_size: DEFAULT_TEXT_SIZE }
+		ViewState { window: None, panes: BTreeMap::new(), drafts: BTreeMap::new(), follow: true, text_size: DEFAULT_TEXT_SIZE }
 	}
 }
 
@@ -104,11 +103,6 @@ impl ViewState {
 	/// Reads a saved pane width clamped to `[min, max]`, or `None` when none is saved.
 	pub(crate) fn pane_width(&self, key: &str, min: f32, max: f32) -> Option<f32> {
 		self.panes.get(key).copied().filter(|width| width.is_finite()).map(|width| width.clamp(min, max))
-	}
-
-	/// Reads a saved fold state for `key`, or `None` to use the section's default.
-	pub(crate) fn fold(&self, key: &str) -> Option<bool> {
-		self.folds.get(key).copied()
 	}
 
 	/// Stores a finite, positive pane width under `key`.
@@ -142,11 +136,6 @@ impl ViewState {
 				state.panes.insert(key.clone(), width);
 			}
 		}
-		for (key, open) in obj.get("folds").and_then(Json::as_obj).into_iter().flatten() {
-			if let Some(open) = open.as_bool() {
-				state.folds.insert(key.clone(), open);
-			}
-		}
 		for (chat_id, raw) in obj.get("drafts").and_then(Json::as_obj).into_iter().flatten() {
 			if let Some(draft) = parse_draft(raw).filter(|draft| !draft.is_empty()) {
 				state.drafts.insert(chat_id.clone(), draft);
@@ -175,13 +164,6 @@ impl ViewState {
 		}
 		if !panes.is_empty() {
 			root.insert("panes", Json::Obj(panes));
-		}
-		if !self.folds.is_empty() {
-			let mut folds = Obj::new();
-			for (key, open) in &self.folds {
-				folds.insert(key.as_str(), *open);
-			}
-			root.insert("folds", Json::Obj(folds));
 		}
 		let mut drafts = Obj::new();
 		for (chat_id, draft) in &self.drafts {
@@ -283,16 +265,6 @@ impl ViewStateStore {
 		snapped
 	}
 
-	/// Updates one fold key and writes the file immediately.
-	pub(crate) fn set_fold(&mut self, key: String, open: bool) {
-		if self.state.folds.get(&key) == Some(&open) {
-			return;
-		}
-		self.state.folds.insert(key, open);
-		self.dirty = true;
-		self.save();
-	}
-
 	/// Updates one lesson's saved draft and writes the file immediately when changed.
 	pub(crate) fn set_draft(&mut self, chat_id: String, draft: LessonDraft) {
 		let prev = self.state.drafts.get(&chat_id).cloned();
@@ -323,11 +295,6 @@ impl ViewStateStore {
 			self.dirty = false;
 		}
 	}
-}
-
-/// The fold key for a day group on a space's Progress page.
-pub(crate) fn progress_fold_key(space_id: &str, group_key: &str) -> String {
-	format!("progress:{space_id}:{group_key}")
 }
 
 /// Snaps `value` to the nearest rung of `TEXT_SIZES`, falling back to `1.0` for non-finite or
@@ -449,7 +416,6 @@ mod tests {
 
 		store.state.window = Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. });
 		store.state.set_pane_width("activity", 380.);
-		store.state.folds.insert(progress_fold_key("spc_prob", "Today"), false);
 		store.state.set_draft(
 			"chat_active",
 			LessonDraft {
@@ -474,7 +440,6 @@ mod tests {
 		assert_eq!(got.window, Some(SavedWindow { mode: WindowMode::Maximized, x: 40., y: 60., width: 1440., height: 900. }));
 		assert_eq!(got.pane_width("activity", 260., 560.), Some(380.));
 		assert_eq!(got.pane_width("activity", 260., 340.), Some(340.), "pane width clamps to caller bounds");
-		assert_eq!(got.fold(&progress_fold_key("spc_prob", "Today")), Some(false));
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
 		assert_eq!(got.drafts.len(), 1, "blank draft was pruned on save");

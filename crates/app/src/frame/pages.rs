@@ -135,15 +135,13 @@ impl Frame {
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
-				let folds = &self.view_state.state().folds;
-				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, folds, cx));
+				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, cx));
 				let space = ElementId::Name(format!("space:{id}").into());
 				Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::NoSpace(SpacePage::Progress) => {
 				let entities = (frame.clone(), self.progress.clone());
-				let folds = &self.view_state.state().folds;
-				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, folds, cx));
+				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, cx));
 				Rc::new(move |room, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::Space { id, page: SpacePage::Files } => self.files_page(Some(id), frame, cx),
@@ -317,14 +315,6 @@ pub(super) struct Models {
 	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,
-}
-
-impl Models {
-	/// Whether `group` was drawn open in the latest Progress model.
-	pub(super) fn progress_group_open(&self, group: &str) -> Option<bool> {
-		let shown = self.progress.0.as_ref()?.1.shown.ready()?;
-		shown.lessons.groups.iter().find(|each| each.key.as_ref() == group).map(|each| each.open)
-	}
 }
 
 /// A model kept between frames with what it was built from, and built again only once that

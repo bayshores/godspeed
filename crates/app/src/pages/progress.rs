@@ -1,8 +1,8 @@
 //! A space's Progress page, with no look in it. `ProgressPage` keeps what lasts between frames
-//! (the deadline Now turned to, the day groups folded or shown whole, the lesson whose detail is
-//! open); `ProgressModel` is what the page shows, worked out from the feed on each frame.
+//! (the deadline Now turned to, the lists shown whole, the lesson whose detail is open);
+//! `ProgressModel` is what the page shows, worked out from the feed on each frame.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
@@ -29,11 +29,11 @@ pub(crate) struct ProgressPage {
 	pub(super) space: Option<SharedString>,
 	/// The deadline "Next" turned Now to, or the one ticked done on it, which stays for "Undo".
 	picked: Option<SharedString>,
-	/// The day groups showing every row, by their keys. Fold state lives in `view_state`.
-	whole: HashSet<SharedString>,
+	/// The finished lessons' "Show all" was pressed.
+	lessons_whole: bool,
 	path_whole: bool,
 	notes_whole: bool,
-	/// The finished lesson whose detail is open beside the list.
+	/// The finished lesson whose detail is open in the side column.
 	pub(super) detail: Option<SharedString>,
 	/// When the detail last opened, closed or turned to another lesson, for its move.
 	detail_changed: Option<Moment>,
@@ -50,7 +50,7 @@ impl ProgressPage {
 			app,
 			space: None,
 			picked: None,
-			whole: HashSet::new(),
+			lessons_whole: false,
 			path_whole: false,
 			notes_whole: false,
 			detail: None,
@@ -108,17 +108,9 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// A day group's head: it folds, or opens again, persisted through `view_state`.
-	pub(crate) fn fold(&mut self, group: SharedString, cx: &mut Context<Self>) {
-		let Some(frame) = self.frame.upgrade() else { return };
-		let space = self.space.clone().unwrap_or_else(|| SharedString::from("no-space"));
-		frame.update(cx, |frame, cx| frame.toggle_progress_fold(&space, &group, cx));
-		cx.notify();
-	}
-
-	/// "Show all" under a day group.
-	pub(crate) fn show_whole(&mut self, group: SharedString, cx: &mut Context<Self>) {
-		self.whole.insert(group);
+	/// "Show all" under the finished lessons.
+	pub(crate) fn show_all_lessons(&mut self, cx: &mut Context<Self>) {
+		self.lessons_whole = true;
 		cx.notify();
 	}
 
@@ -133,7 +125,7 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// A finished lesson's row: its detail opens beside the list, or closes on a second click.
+	/// A finished lesson's row: its detail opens in the side column, or closes on a second click.
 	pub(crate) fn pick_lesson(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		self.detail = if self.detail.as_ref() == Some(&chat_id) { None } else { Some(chat_id) };
 		self.detail_changed = Some(Moment::now(cx));
@@ -158,8 +150,7 @@ impl ProgressPage {
 /// What the page's state says, read once for the frame being drawn.
 pub(crate) struct Kept<'a> {
 	pub(crate) picked: Option<&'a SharedString>,
-	pub(crate) folds: &'a BTreeMap<String, bool>,
-	pub(crate) whole: &'a HashSet<SharedString>,
+	pub(crate) lessons_whole: bool,
 	pub(crate) path_whole: bool,
 	pub(crate) notes_whole: bool,
 	pub(crate) continue_whole: bool,
@@ -231,7 +222,7 @@ pub(crate) struct ContinueRow {
 	pub(crate) tip: Option<String>,
 }
 
-/// The Now object's forms.
+/// The forms of the card under Continue: the next deadline, or what to do without one.
 pub(crate) enum Now {
 	Deadline(DeadlineNow),
 	/// No deadline ahead, and the path's next topic.
@@ -242,17 +233,6 @@ pub(crate) enum Now {
 	NoTopic,
 	/// Deadlines, all past.
 	AllPast,
-}
-
-impl Now {
-	/// Whether the Now object holds the page's bright main key; Continue uses `KeyKind::Main` only
-	/// when Now does not (preserving Quiet's one-bright-key rule).
-	pub(crate) fn has_bright_key(&self) -> bool {
-		match self {
-			Now::Deadline(deadline) => !deadline.done && deadline.words.key.is_some(),
-			Now::Path(_) | Now::Topic { .. } | Now::NoTopic | Now::AllPast => true,
-		}
-	}
 }
 
 pub(crate) struct DeadlineNow {
@@ -294,20 +274,10 @@ pub(crate) enum PathMark {
 	Ahead,
 }
 
+/// The finished lessons, newest first.
 pub(crate) struct Lessons {
-	pub(crate) count: usize,
-	/// Finished + unfinished lesson count (used to suppress empty-state copy while Continue has lessons).
+	/// Finished and unfinished lessons, for "No lessons yet." when there is none at all.
 	pub(crate) total_count: usize,
-	pub(crate) groups: Vec<Group>,
-}
-
-pub(crate) struct Group {
-	/// "Unfinished", "Today", "Monday", "Last week".
-	pub(crate) name: SharedString,
-	/// What its fold is kept by: a day's date, or the name of a group that is not one day.
-	pub(crate) key: SharedString,
-	pub(crate) count: usize,
-	pub(crate) open: bool,
 	pub(crate) rows: Vec<Row>,
 	/// "Show all 16": the count, while rows are left out.
 	pub(crate) show_all: Option<usize>,
@@ -316,21 +286,14 @@ pub(crate) struct Group {
 pub(crate) struct Row {
 	pub(crate) chat_id: SharedString,
 	pub(crate) title: SharedString,
-	pub(crate) marks: Marks,
-	/// The counts the marks draw: "Step 2 of 5", "5 of 7 right".
+	/// "Yesterday", "Nov 27": the day it was last worked in, where it differs from the row above's.
+	pub(crate) day: Option<String>,
+	/// Its answers, in order.
+	pub(crate) answers: Vec<Outcome>,
+	/// "5 of 7 right".
 	pub(crate) tip: Option<String>,
-	pub(crate) unfinished: bool,
 	/// Its detail is open.
 	pub(crate) picked: bool,
-}
-
-/// What a lesson's row draws.
-pub(crate) enum Marks {
-	/// An unfinished lesson's steps, or its problems.
-	Blocks(Count),
-	/// A finished lesson's answers, in order.
-	Answers(Vec<Outcome>),
-	None,
 }
 
 pub(crate) struct TeacherNote {
@@ -365,12 +328,14 @@ pub(crate) struct PathSide {
 pub(crate) struct Confidence {
 	pub(crate) takeaway: Option<String>,
 	pub(crate) bars: Vec<Bar>,
-	/// Each sure-but-wrong answer as `(chat_id, question)`.
-	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString)>,
+	/// Each sure-but-wrong answer as `(chat_id, question, level picked)`.
+	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString, u8)>,
 }
 
 pub(crate) struct Bar {
 	pub(crate) level: u8,
+	/// "5/9" right of answered, or "–" before its first answer.
+	pub(crate) count: String,
 	/// How often it was right, 0 to 1.
 	pub(crate) share: f32,
 	/// The share it claims, 0 to 1.
@@ -390,7 +355,7 @@ pub(crate) struct Detail {
 }
 
 impl ProgressModel {
-	pub(crate) fn new(feed: &Feed, id: Option<&SharedString>, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), folds: &BTreeMap<String, bool>, cx: &App) -> ProgressModel {
+	pub(crate) fn new(feed: &Feed, id: Option<&SharedString>, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
 		let data = feed.data();
 		let open_spaces: Vec<SpaceRef> = data.spaces.ready().map(|s| s.iter().filter(|sp| !sp.closed).map(SpaceRef::of).collect()).unwrap_or_default();
 		let has_space = id.is_some();
@@ -406,8 +371,7 @@ impl ProgressModel {
 		let state = page.read(cx);
 		let kept = Kept {
 			picked: state.picked.as_ref(),
-			folds,
-			whole: &state.whole,
+			lessons_whole: state.lessons_whole,
 			path_whole: state.path_whole,
 			notes_whole: state.notes_whole,
 			continue_whole: state.actions.continue_whole,
@@ -465,7 +429,7 @@ fn shown_space(
 		Now::Deadline(_) | Now::Path(_) => ProgressForm::WithData,
 	};
 	let holds_deadline = matches!(now, Now::Deadline(_));
-	let (continue_card, lessons) = lessons_and_continue(id, &edited_lessons, kept, now_ms);
+	let (continue_card, lessons) = lessons_and_continue(&edited_lessons, kept, now_ms);
 	Shown {
 		form,
 		description: progress.description.clone(),
@@ -490,7 +454,7 @@ fn shown_no_space(
 	now_ms: i64,
 ) -> Shown {
 	let edited_lessons = apply_edits(&progress.lessons, edits);
-	let (continue_card, lessons) = lessons_and_continue("no-space", &edited_lessons, kept, now_ms);
+	let (continue_card, lessons) = lessons_and_continue(&edited_lessons, kept, now_ms);
 	Shown {
 		form: ProgressForm::NoSpace,
 		description: None,
