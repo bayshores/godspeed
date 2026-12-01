@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, ScrollDelta, point, px};
+use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, NavigationDirection, PlatformInput, ScrollDelta, point, px};
 use gs_base::clock;
 
 use super::rules;
@@ -100,6 +100,16 @@ fn back_and_forward_keys_walk_the_places_visited() {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
+	}
+	// A mouse's side buttons do the same.
+	for (button, to) in [(NavigationDirection::Back, space("spc_span")), (NavigationDirection::Forward, Place::Ask(None))] {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.bounds().size.center();
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Navigate(button), position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
+		})
+		.unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after the {button:?} button");
 	}
 }
 

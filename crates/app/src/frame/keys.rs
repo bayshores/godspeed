@@ -7,7 +7,7 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, MouseButton, NavigationDirection, SharedString, Window, px};
 use gs_base::config::VERSION;
 
 use super::Frame;
@@ -25,6 +25,9 @@ impl Frame {
 	/// `root` answering every key of the list.
 	pub(super) fn answering(root: Div, cx: &mut Context<Self>) -> Div {
 		root.key_context(keymap::FRAME)
+			// A mouse's side buttons go back and forward, as in a browser.
+			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
+			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
 			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go_space_page(SpacePage::Graph, cx)))
 			.on_action(cx.listener(|frame, _: &Study, _, cx| frame.go_study(cx)))
