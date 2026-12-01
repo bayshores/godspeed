@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Pixels, SharedString, Subscription, Task, Window};
 
 use super::Frame;
+use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::Open;
 use crate::kit::old_setup_notice::{OldSetupNoticeModel, old_setup_notice};
@@ -126,10 +127,7 @@ impl Frame {
 			});
 		}
 		if boot.onboarding && self.first_run.allow_onboarding {
-			let (window, entity) = (self.window, cx.entity());
-			cx.defer(move |cx| {
-				let _ = window.update(cx, |_, window, cx| entity.update(cx, |frame, cx| frame.open_onboarding(window, cx)));
-			});
+			update_later(self.window, cx.entity(), cx, Frame::open_onboarding);
 		}
 		cx.notify();
 	}

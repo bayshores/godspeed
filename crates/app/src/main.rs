@@ -13,6 +13,7 @@ mod headless;
 mod kit;
 #[cfg(all(test, target_os = "macos"))]
 mod layout_check;
+mod later;
 mod lesson_bar;
 mod look;
 mod magnifier;

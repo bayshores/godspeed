@@ -12,6 +12,7 @@ use gs_services::spaces::move_chat_to_space;
 use gs_services::turns::chats::delete_chat_session;
 
 use super::progress::ProgressPage;
+use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::Open;
 use crate::kit::notice::NoticeSpec;
@@ -310,10 +311,7 @@ impl ProgressPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(_) => {
 					let entity = cx.entity();
-					// Deferred: this callback already holds the page, and updating it again here panics.
-					cx.defer(move |cx| {
-						let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, false, window, cx)));
-					});
+					update_later(win, entity, cx, move |p, window, cx| p.finish_lesson_gone(&chat_id, false, window, cx));
 				}
 				Err(why) => {
 					eprintln!("[progress] couldn't move lesson {chat_id}: {why}");
@@ -354,10 +352,7 @@ impl ProgressPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(()) => {
 					let entity = cx.entity();
-					// Deferred: this callback already holds the page, and updating it again here panics.
-					cx.defer(move |cx| {
-						let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, true, window, cx)));
-					});
+					update_later(win, entity, cx, move |p, window, cx| p.finish_lesson_gone(&chat_id, true, window, cx));
 				}
 				Err(why) => {
 					eprintln!("[progress] couldn't delete lesson {chat_id}: {why}");

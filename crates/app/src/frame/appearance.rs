@@ -4,6 +4,7 @@
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Window};
 
 use super::Frame;
+use crate::later::update_later;
 use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
 use crate::kit::files_tab::cards::files_confirm_dialog;
@@ -35,10 +36,7 @@ impl Frame {
 		if entries.is_empty() {
 			return;
 		}
-		let (window, entity) = (self.window, cx.entity());
-		cx.defer(move |cx| {
-			let _ = window.update(cx, |_, window, cx| entity.update(cx, |frame, cx| frame.open_whats_new_entries(entries, window, cx)));
-		});
+		update_later(self.window, cx.entity(), cx, move |frame, window, cx| frame.open_whats_new_entries(entries, window, cx));
 	}
 
 	/// Applies saved appearance choices alongside the current `view_state.text_size` to Quiet's look.

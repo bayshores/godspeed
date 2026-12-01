@@ -16,6 +16,7 @@ use gpui_kit::{AnyWindowHandle, Context, Entity, SharedString, Subscription, Tas
 use gs_base::events::EventKind;
 use gs_core::spaces::file_state::FileKind;
 
+use crate::later::update_later;
 use crate::bridge;
 use crate::frame::Frame;
 use crate::kit::files_in::{PickOptions, pick_paths};
@@ -153,10 +154,7 @@ impl FilesPage {
 		let since = cx.background_executor().now();
 		self.space_id = Some(space_id.clone());
 		self.find_query.clear();
-		let find_input = self.find_input.clone();
-		cx.defer(move |cx| {
-			window.update(cx, |_, window, cx| find_input.update(cx, |input, cx| input.set_value("", window, cx))).unwrap_or_default();
-		});
+		update_later(window, self.find_input.clone(), cx, |input, window, cx| input.set_value("", window, cx));
 		self.collapsed.clear();
 		self.picking = false;
 		self.picked.clear();

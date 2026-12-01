@@ -10,6 +10,7 @@ use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription
 use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, continue_lessons, starters};
+use crate::later::update_later;
 use crate::derive::gap_card::overdue_to_ask;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
@@ -62,15 +63,10 @@ impl HomePage {
 	/// Restores `topic` into the study field after a failed lesson start so the learner's words
 	/// are never lost.
 	pub(crate) fn restore_topic(&mut self, topic: String, window: AnyWindowHandle, cx: &mut Context<Self>) {
-		let field = self.field.clone();
-		cx.defer(move |cx| {
-			let _ = window.update(cx, |_, window, cx| {
-				field.update(cx, |field, cx| {
-					if field.value().trim().is_empty() {
-						field.set_value(&topic, window, cx);
-					}
-				});
-			});
+		update_later(window, self.field.clone(), cx, move |field, window, cx| {
+			if field.value().trim().is_empty() {
+				field.set_value(&topic, window, cx);
+			}
 		});
 		cx.notify();
 	}
@@ -134,10 +130,7 @@ impl HomePage {
 /// outside its own update.
 pub(crate) fn focus_field(home: &Entity<HomePage>, window: AnyWindowHandle, cx: &mut App) {
 	let field = home.read(cx).field.clone();
-	cx.defer(move |cx| {
-		// An error means the window has closed, and nothing is left to focus.
-		window.update(cx, |_, window, cx| field.update(cx, |field, cx| field.focus(window, cx))).unwrap_or_default();
-	});
+	update_later(window, field, cx, |field, window, cx| field.focus(window, cx));
 }
 
 /// Which composition Home takes.

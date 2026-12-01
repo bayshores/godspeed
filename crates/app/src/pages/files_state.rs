@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Entity, SharedString, WeakEntity, Window};
 
+use crate::later::update_later;
 use crate::frame::Frame;
 use crate::kit::dialog;
 use crate::kit::files_tab::model::FileConfirm;
@@ -97,15 +98,9 @@ impl TreeBrowseState {
 
 /// Closes an entity's confirmation dialog on `window` via a deferred update so focus returns cleanly.
 pub(crate) fn defer_close_confirm<T: 'static>(window: AnyWindowHandle, entity: Entity<T>, browse: fn(&mut T) -> &mut TreeBrowseState, cx: &mut App) {
-	cx.defer(move |cx| {
-		window
-			.update(cx, |_, window, cx| {
-				entity.update(cx, |host, cx| {
-					browse(host).close_confirm(window, cx);
-					cx.notify();
-				});
-			})
-			.unwrap_or_default();
+	update_later(window, entity, cx, move |host, window, cx| {
+		browse(host).close_confirm(window, cx);
+		cx.notify();
 	});
 }
 

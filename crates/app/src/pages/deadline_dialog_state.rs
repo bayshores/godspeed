@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, Task, Window};
 use jiff::civil::Time;
 
+use crate::later::update_later;
 use crate::bridge;
 use crate::kit::date::{format_date, format_time, parse_date, parse_time};
 use crate::kit::deadlines::model::{
@@ -375,16 +376,10 @@ impl DeadlineDialogState {
 }
 
 fn defer_close_dialog(window: AnyWindowHandle, entity: Entity<DeadlineDialogState>, cx: &mut App) {
-	cx.defer(move |cx| {
-		window
-			.update(cx, |_, window, cx| {
-				entity.update(cx, |dialog, cx| {
-					if let Some(open) = &mut dialog.open {
-						open.close(window, cx);
-					}
-					cx.notify();
-				});
-			})
-			.unwrap_or_default();
+	update_later(window, entity, cx, |dialog, window, cx| {
+		if let Some(open) = &mut dialog.open {
+			open.close(window, cx);
+		}
+		cx.notify();
 	});
 }

@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window, px};
 
 use super::Frame;
+use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::{self, AskFirst, Open};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
@@ -314,19 +315,11 @@ impl Frame {
 	}
 
 	fn close_ask(&mut self, cx: &mut Context<Self>) {
-		let window = self.window;
-		let frame = cx.entity();
-		cx.defer(move |cx| {
-			window
-				.update(cx, |_, window, cx| {
-					frame.update(cx, |frame, cx| {
-						if let Some(modal) = &mut frame.ask {
-							modal.open.close(window, cx);
-						}
-						cx.notify();
-					});
-				})
-				.unwrap_or_default();
+		update_later(self.window, cx.entity(), cx, |frame, window, cx| {
+			if let Some(modal) = &mut frame.ask {
+				modal.open.close(window, cx);
+			}
+			cx.notify();
 		});
 	}
 

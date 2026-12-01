@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Window};
 
 use super::graph::{DeleteNodesModal, GraphPage};
+use crate::later::update_later;
 use crate::bridge;
 use crate::derive::graph::zoomed;
 use crate::derive::graph_chain::{ChainSortCol, next_sort};
@@ -308,12 +309,7 @@ impl GraphPage {
 			modal.error = Some(err.into());
 			return;
 		}
-		let page_entity = cx.entity();
-		cx.defer(move |cx| {
-			let _ = window_handle.update(cx, |_, window, cx| {
-				page_entity.update(cx, |p, cx| p.cancel_delete(window, cx));
-			});
-		});
+		update_later(window_handle, cx.entity(), cx, Self::cancel_delete);
 	}
 
 	/// Opens the native file picker to import notes files into the No-space graph.

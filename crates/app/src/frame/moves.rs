@@ -8,11 +8,13 @@ use gs_json::{Json, json};
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
+use crate::later::update_later;
 use crate::bridge;
 use crate::kit::notice::NoticeSpec;
 use crate::pages::ask::ask_draft_key;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
+use crate::pages::study::StudyPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
@@ -318,11 +320,7 @@ impl Frame {
 		let Some(app) = self.app.clone() else {
 			self.lesson_start.finish_ok();
 			if from_study {
-				let window = self.window;
-				let study = self.study.clone();
-				cx.defer(move |cx| {
-					let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
-				});
+				update_later(self.window, self.study.clone(), cx, StudyPage::clear_after_start);
 			}
 			self.open_fixed_lesson(space, cx);
 			return;
@@ -337,11 +335,7 @@ impl Frame {
 					frame.lesson_start.finish_ok();
 					frame.lesson_initial_attachments = attachments;
 					if from_study {
-						let window = frame.window;
-						let study = frame.study.clone();
-						cx.defer(move |cx| {
-							let _ = window.update(cx, |_, window, cx| study.update(cx, |s, cx| s.clear_after_start(window, cx)));
-						});
+						update_later(frame.window, frame.study.clone(), cx, StudyPage::clear_after_start);
 					}
 					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.initial_prompt, cx);
 				}

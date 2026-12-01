@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_json::{Json, Obj};
 
+use crate::later::update_later;
 use crate::bridge;
 use crate::derive::space_dialog::{
 	SignatureKind, SpaceFields, SpaceSignatureDraft, add_rule, changed_fields, has_unsaved_create, has_unsaved_edit, saved_rule_times, validate_signature, validate_space_name,
@@ -177,10 +178,7 @@ impl SpaceDialogState {
 					let fields = SpaceFields::from_record(&record);
 					let times = saved_rule_times(&marks, space_id.as_ref());
 					let entity = cx.entity();
-					// Deferred: this callback already holds the dialog, and updating it again here panics.
-					cx.defer(move |cx| {
-						let _ = win.update(cx, |_, window, cx| entity.update(cx, |s, cx| s.apply_seed(fields, times, window, cx)));
-					});
+					update_later(win, entity, cx, move |s, window, cx| s.apply_seed(fields, times, window, cx));
 				}
 				Ok((None, _)) | Err(_) => {
 					state.loading = false;
@@ -387,7 +385,7 @@ impl SpaceDialogState {
 					Ok(space) => {
 						let new_id = SharedString::from(space["id"].str_or_empty().to_owned());
 						let entity = cx.entity();
-						close_after(win, entity, cx);
+						update_later(win, entity, cx, SpaceDialogState::close_now);
 						if !new_id.is_empty()
 							&& let Some(frame) = state.frame.upgrade()
 						{
@@ -432,7 +430,7 @@ impl SpaceDialogState {
 				match result.and_then(|saved| saved) {
 					Ok(()) => {
 						let entity = cx.entity();
-						close_after(win, entity, cx);
+						update_later(win, entity, cx, SpaceDialogState::close_now);
 						if also_close {
 							notify_space_closed(&state.frame, space_id, space_name, color_idx, cx);
 						}
@@ -471,7 +469,7 @@ impl SpaceDialogState {
 				match result.and_then(|saved| saved) {
 					Ok(lesson_ids) => {
 						let entity = cx.entity();
-						close_after(win, entity, cx);
+						update_later(win, entity, cx, SpaceDialogState::close_now);
 						notify_space_deleted(&state.frame, space_id, lesson_ids, cx);
 					}
 					Err(why) => {
@@ -505,12 +503,5 @@ fn notify_space_deleted(frame: &WeakEntity<Frame>, space_id: SharedString, lesso
 	let Some(frame) = frame.upgrade() else { return };
 	cx.defer(move |cx| {
 		frame.update(cx, |frame, cx| frame.finish_deleted_space(space_id, &lesson_ids, cx));
-	});
-}
-
-/// Closes the dialog once the callback holding it has returned: updating it from inside panics.
-fn close_after(win: AnyWindowHandle, entity: Entity<SpaceDialogState>, cx: &mut App) {
-	cx.defer(move |cx| {
-		let _ = win.update(cx, |_, window, cx| entity.update(cx, |s, cx| s.close_now(window, cx)));
 	});
 }

@@ -12,6 +12,7 @@ use gs_services::spaces::move_chat_to_space;
 use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use super::{Place, SpacePage};
+use crate::later::update_later;
 use crate::bridge;
 use crate::derive::lesson::Verdict;
 use crate::kit::dialog::Open;
@@ -42,10 +43,8 @@ impl LessonPage {
 		let opened = cx.subscribe(passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
 		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
 		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
-			let (source, handle, this) = (opened.source.clone(), opened.window, cx.entity());
-			cx.defer(move |cx| {
-				let _ = handle.update(cx, |_, window, cx| this.update(cx, |page, cx| page.open_diagram(source, window, cx)));
-			});
+			let source = opened.source.clone();
+			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.open_diagram(source, window, cx));
 		});
 		self._opened.push(opened);
 		self._opened.push(found);
