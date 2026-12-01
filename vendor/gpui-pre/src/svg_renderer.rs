@@ -544,7 +544,9 @@ fn fix_generic_font_families(db: &mut usvg::fontdb::Database) {
     }
 }
 
-#[cfg(test)]
+// Modified for godspeed: off, since these tests read files of Zed's repo (fonts, util_macros)
+// that the published crate leaves out.
+#[cfg(any())]
 mod tests {
     use super::*;
     use std::{borrow::Cow, cell::Cell};

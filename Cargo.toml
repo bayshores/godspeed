@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# A patched copy of a crate is built as a dependency, not linted or tested as the workspace's own code.
+exclude = ["vendor/gpui-pre"]
 
 [workspace.package]
 edition = "2024"
@@ -102,6 +104,12 @@ windows = "=0.62.2"
 # The system's web view (WKWebView, WebView2, WebKitGTK) for plugin and demo pages in crates/app; the
 # version Tauri already brings.
 wry = "=0.57.2"
+
+# gpui with the paint transform the page magnifier needs (vendor/gpui-pre/NOTICE-MODIFICATIONS.md).
+# Every GPUI Kit crate builds against it; a Kit bump that moves gpui-pre off 0.3.14 fails to resolve
+# until the copy is redone (docs/gpui-vendored.md).
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

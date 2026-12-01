@@ -1328,7 +1328,9 @@ impl From<Position> for taffy::style::Position {
     }
 }
 
-#[cfg(test)]
+// Modified for godspeed: off, since these tests read files of Zed's repo (fonts, util_macros)
+// that the published crate leaves out.
+#[cfg(any())]
 mod tests {
     use crate::{blue, green, px, red, yellow};
 
