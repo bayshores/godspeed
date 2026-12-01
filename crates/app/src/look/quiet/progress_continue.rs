@@ -11,7 +11,7 @@ use super::progress::PAGE;
 use super::progress_lessons::{LessonMenuSpec, lesson_more_menu};
 use crate::frame::go_to;
 use crate::kit::field::field;
-use crate::kit::home_continue::step_blocks;
+use crate::kit::home_continue::blocks_line;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -42,7 +42,7 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, main: bo
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &newest.chat_id, title: &newest.title, menu_id: &newest_menu_id, thing: "continue-more", icon_size: px(32.) }, window, cx);
 	let tokens = &cx.look().tokens;
 	let when_el = (!newest.when.is_empty()).then(|| Words::new(newest.when.clone(), Role::Ui, tokens.text.two).named(PAGE, "continue-left").wraps());
-	let blocks_el = newest.blocks.map(|blocks| step_blocks(PAGE, blocks, color_index, newest.is_homework, cx));
+	let blocks_el = newest.blocks.map(|blocks| blocks_line(PAGE, blocks, newest.is_homework, cx));
 
 	let open_key = if main {
 		keys::main(PAGE, "continue-key", newest.key_label, cx)

@@ -372,7 +372,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		max: rgb_to_hsla(max),
 		on_main: rgb_to_hsla(bg),
 		on_space: hex(ON_SPACE),
-		main_mark: rgb_to_hsla(edge),
 	};
 	tokens.bar = bar_tones(bar_hsla, fg_hsla, border_hsla, highlight_hsla, (right, wrong, soon));
 	tokens.status = Status {
@@ -461,7 +460,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		max: rgb_to_hsla(max),
 		on_main: rgb_to_hsla(bg),
 		on_space: hex(ON_SPACE),
-		main_mark: rgb_to_hsla(edge),
 	};
 	// On Paper, floating pop-ups use bar-dark fill with readable status inks from globals.css `:root:not(.dark) .lh-popup`.
 	tokens.bar = bar_tones(bar_hsla, bar_ink_hsla, bar_hsla, hex(0x5a5332), (hex(0x7db290), hex(0xda958b), hex(0xc9a938)));

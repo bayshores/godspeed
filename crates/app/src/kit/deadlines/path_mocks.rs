@@ -26,7 +26,8 @@ use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::marks::step_blocks;
+use crate::kit::meters::status_color;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -352,9 +353,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 			.into_any_element();
 	}
 	let score_meter = (mock.state == MockState::Graded).then(|| {
-		let solved = mock.solved.unwrap_or(0);
-		let shares: Vec<_> = (0..mock.questions).map(|i| (1., problem_color(i < solved, spec.color_index, cx))).collect();
-		div().w(px(56.)).flex_none().child(meter(&format!("dl-mock:{}", mock.id), &shares, 1., None, window, cx))
+		step_blocks(mock.solved.unwrap_or(0), mock.questions, cx)
 	});
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;

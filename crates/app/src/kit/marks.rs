@@ -1,11 +1,14 @@
-//! The small signs: a space's color square and a status dot, and how far a thing ticked done is
-//! in its done form.
+//! The small signs: a space's color square, how far a thing is as a row of blocks, and how far a
+//! thing ticked done is in its done form.
 
 use std::time::Duration;
 
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Window, div, px};
+use gpui_kit::{App, Div, Hsla, Window, div, px};
+use gs_core::study::progress::TopicStatus;
 
+use super::meters::status_color;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -14,6 +17,21 @@ use crate::motion::moment::Moment;
 pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
+}
+
+/// Steps or problems as 12 px blocks 3 apart, the done ones in ink (`StepBlocks`).
+pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	blocks((0..total).map(|at| if at < done { tokens.text.one } else { tokens.surface.border }))
+}
+
+/// A deadline's topics as 12 px blocks in the ramp's colors, weakest first (`DeadlineMarks`).
+pub(crate) fn status_blocks(statuses: &[TopicStatus], cx: &App) -> Div {
+	blocks(statuses.iter().map(|status| status_color(*status, cx)))
+}
+
+fn blocks(fills: impl Iterator<Item = Hsla>) -> Div {
+	h_flex().flex_wrap().gap(px(3.)).children(fills.map(|fill| div().size(px(12.)).flex_none().bg(fill)))
 }
 
 /// How far a thing is in its done form, 0 to 1, for its check and for its strike: one marked done

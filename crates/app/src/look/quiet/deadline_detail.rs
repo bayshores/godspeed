@@ -19,6 +19,7 @@ use crate::kit::deadlines::material::deadline_material;
 use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, request_doing, request_failed_line, when_line};
 use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
 use crate::kit::keys::{self, KeyKind};
+use crate::kit::marks::step_blocks;
 use crate::kit::meters::{meter, status_color};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
@@ -270,9 +271,9 @@ fn head_readiness_strip(detail: &DeadlineDetailData, window: &mut Window, cx: &m
 	let progress = &detail.progress;
 	let words = progress_words(progress);
 	let tokens = &cx.look().tokens;
-	let (ink, ink_two, step_off) = (tokens.text.one, tokens.text.two, tokens.surface.border);
+	let (ink, ink_two) = (tokens.text.one, tokens.text.two);
 	let problems = (progress.problems.is_some() || progress.topics.is_empty()).then_some(()).and(words.clone()).map(|said| {
-		let steps = progress.problems.map(|p| h_flex().flex_wrap().gap(px(3.)).children((0..p.total).map(|at| div().size(px(12.)).flex_none().bg(if at < p.done { ink } else { step_off }))));
+		let steps = progress.problems.map(|p| step_blocks(p.done, p.total, cx));
 		h_flex().flex_wrap().items_center().gap(px(12.)).children(steps).child(Words::new(said, Role::Section, ink_two).named(DETAIL_PAGE, "head-progress")).into_any_element()
 	});
 	let topics = (!progress.topics.is_empty()).then(|| {

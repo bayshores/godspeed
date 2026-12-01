@@ -57,7 +57,6 @@ pub(crate) fn tokens() -> Tokens {
 			max: hex(0xe8e4dd),
 			on_main: hex(0x0c0c0c),
 			on_space: hex(0x0c0c0c),
-			main_mark: edge,
 		},
 		bar,
 		status: Status {

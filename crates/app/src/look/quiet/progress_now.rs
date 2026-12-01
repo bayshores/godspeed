@@ -16,8 +16,8 @@ use crate::frame::go_to;
 use crate::kit::deadlines::cards::{BlockSize, count_block, done_block};
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::done_share;
-use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::marks::{done_share, status_blocks, step_blocks};
+use crate::kit::meters::{meter, status_color};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, striking};
 use crate::kit::pixel::SheetEdge;
@@ -120,6 +120,12 @@ fn meter_row(drawn: AnyElement, ready: Option<String>, cx: &App) -> Div {
 	h_flex().w_full().pt(px(18.)).gap(px(12.)).child(div().flex_1().min_w_0().child(drawn)).children(ready.map(|ready| Words::new(ready, Role::Ui, two).named(PAGE, "now-ready")))
 }
 
+/// How far a deadline is as blocks (`DeadlineMarks`), with its words under them.
+fn marks_row(marks: Div, ready: Option<String>, cx: &App) -> Div {
+	let one = cx.look().tokens.text.one;
+	v_flex().w_full().pt(px(18.)).gap(px(8.)).child(marks).children(ready.map(|ready| Words::new(ready, Role::Ui, one).named(PAGE, "now-ready")))
+}
+
 /// A form with nothing to study yet: its title, its line and its keys.
 fn starting((title, said): (&'static str, Option<&'static str>), keys: Div, cx: &App) -> AnyElement {
 	let one = cx.look().tokens.text.one;
@@ -165,12 +171,12 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 			.child(div().absolute().inset_0().opacity(1. - share).child(from))
 			.into_any_element()
 	};
-	let shares: Vec<(f32, Hsla)> = match &deadline.meter {
-		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, cx))).collect(),
-		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
-		Meter::None => Vec::new(),
+	let marks = match &deadline.meter {
+		Meter::Topics(statuses) if !statuses.is_empty() => Some(status_blocks(statuses, cx)),
+		Meter::Problems(count) if count.total > 0 => Some(step_blocks(count.done, count.total, cx)),
+		_ => None,
 	};
-	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., None, window, cx), deadline.words.ready.clone(), cx));
+	let how_far = marks.filter(|_| !deadline.done).map(|marks| marks_row(marks, deadline.words.ready.clone(), cx));
 	let keys = deadline_keys(model, deadline, cx);
 	let title = focus::take(title, &ctl(PAGE, &format!("now-open-{}", deadline.id)), cx.look().tokens.radius.key, window, cx);
 	let right = v_flex()

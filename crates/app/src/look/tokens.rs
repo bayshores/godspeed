@@ -190,8 +190,6 @@ pub(crate) struct TextTiers {
 	pub(crate) on_main: Hsla,
 	/// Words on any of the eight space colors (`--lh-on-space`, `#0c0c0c`).
 	pub(crate) on_space: Hsla,
-	/// A mark beside the main key's words, such as its return mark.
-	pub(crate) main_mark: Hsla,
 }
 
 pub(crate) struct Status {

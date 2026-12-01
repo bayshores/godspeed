@@ -18,6 +18,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::marks::step_blocks;
 use crate::kit::meters::meter;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::PixelGlyph;
@@ -228,15 +229,20 @@ fn row_state_slot(ctx: RowContext<'_>, file: &SpaceFile, state: &FileRowState, w
 	{
 		let text_two = cx.look().tokens.text.two;
 		let label = format!("{} of {} problems done", work.problems.done, work.problems.total);
+		// The problems as blocks in the width of the facts' bar, then the words (`Blocks`).
+		let blocks = div().w(px(80.)).flex_none().child(step_blocks(work.problems.done, work.problems.total, cx));
+		let words = Words::new(label, Role::Ui, text_two).upright().named(PAGE, &format!("status-{}", file.id));
 		if let Some(lesson_id) = &work.lesson_id {
 			return Key::new(ctl(PAGE, &format!("work-{}", file.id)), KeyKind::Flat)
+				.w(px(236.))
 				.h(px(28.))
-				.px(px(8.))
-				.child(Words::new(label, Role::Ui, text_two).named(PAGE, &format!("status-{}", file.id)))
+				.gap(px(8.))
+				.child(blocks)
+				.child(words)
 				.on_click(go_to(ctx.frame, Place::SavedLesson(lesson_id.clone()), window))
 				.into_any_element();
 		}
-		return Words::new(label, Role::Ui, text_two).named(PAGE, &format!("status-{}", file.id)).into_any_element();
+		return h_flex().w(px(236.)).flex_none().items_center().gap(px(8.)).child(blocks).child(words).into_any_element();
 	}
 	match state {
 		FileRowState::Coverage { facts: 0, .. } => Words::new("No facts yet", Role::Ui, cx.look().tokens.text.three).named(PAGE, &format!("status-{}", file.id)).into_any_element(),
