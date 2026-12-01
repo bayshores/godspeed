@@ -221,10 +221,10 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if parts.magnifier_zoom <= 1. {
+	if parts.magnifier.zoom <= 1. {
 		return None;
 	}
-	let label = magnifier::zoom_label(parts.magnifier_zoom);
+	let label = magnifier::zoom_label(parts.magnifier.zoom);
 	let op = fade_on_change("zoom", "on".into(), window, cx);
 	let bar = cx.look().tokens.bar;
 	Some(

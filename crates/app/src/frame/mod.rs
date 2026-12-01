@@ -9,6 +9,7 @@ mod corner;
 mod first_run;
 mod follow;
 mod keys;
+mod magnify;
 mod moves;
 mod pages;
 mod saved;
@@ -631,7 +632,7 @@ impl Render for Frame {
 			teacher_popover,
 			follow,
 			activity_width,
-			magnifier_zoom: self.magnifier.zoom,
+			magnifier: self.magnifier,
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),

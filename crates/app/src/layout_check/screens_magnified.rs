@@ -1,0 +1,248 @@
+//! Headless Mac checks of the page magnifier at 2x and 4x on Home: the page is drawn through the
+//! camera while the top bar, the strip and Activity stay as at 100%, its text is redrawn sharp, and a
+//! click, typing, a drag-select, hover, a scroll and the mini-map act on what is drawn under the
+//! pointer. Element bounds from the test queries are where the page lays things out; the camera
+//! maps them to where they are drawn.
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+	AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput,
+	Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
+};
+use gs_base::clock;
+
+use super::{click_and_settle, open, settle, teacher_key, views};
+use crate::frame::Frame;
+use crate::headless::{self, Picture};
+use crate::kit::{ctl, reg};
+use crate::magnifier::{self, Camera, Room};
+use crate::pages::Place;
+
+const ZOOMS: [f32; 2] = [2., 4.];
+const WIDTH: f32 = 1500.;
+
+fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> Bounds<Pixels> {
+	cx.update_window(window, |_, window, _| window.find(id).bounds()).unwrap()
+}
+
+/// The region `name`, as `reg:page`, whatever reason it carries for stretching.
+fn region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Bounds<Pixels> {
+	cx.update_window(window, |_, window, _| {
+		let elements = window.elements();
+		elements.iter().find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, name))).unwrap_or_else(|| panic!("no region {name}")).bounds()
+	})
+	.unwrap()
+}
+
+/// The page area in the window, which does not move as the page magnifies.
+fn page_area(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Bounds<Pixels> {
+	region(cx, window, "reg:page")
+}
+
+fn room_of(page: Bounds<Pixels>) -> Room {
+	Room { w: f32::from(page.size.width), h: f32::from(page.size.height) }
+}
+
+/// `zoom` with the shown part's middle on `at`, a point of the page.
+fn camera_on(zoom: f32, at: Point<Pixels>, page: Bounds<Pixels>) -> Camera {
+	let share = |at: Pixels, from: Pixels, along: Pixels| f32::from(at - from) / f32::from(along);
+	let (fx, fy) = (share(at.x, page.origin.x, page.size.width), share(at.y, page.origin.y, page.size.height));
+	magnifier::center_on(Camera { x: 0., y: 0., zoom }, fx, fy, room_of(page))
+}
+
+fn magnify(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, cam: Camera) {
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_magnifier(cam, cx)));
+	settle(cx, window);
+}
+
+fn camera(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Camera {
+	cx.update(|cx| frame.read(cx).magnifier())
+}
+
+fn send(cx: &mut HeadlessAppContext, window: AnyWindowHandle, events: impl IntoIterator<Item = PlatformInput>) {
+	cx.update_window(window, |_, window, cx| {
+		for event in events {
+			window.dispatch_event(event, cx);
+			window.render_frame(cx);
+		}
+	})
+	.unwrap();
+}
+
+fn down(at: Point<Pixels>) -> PlatformInput {
+	PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() })
+}
+
+fn up(at: Point<Pixels>) -> PlatformInput {
+	PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() })
+}
+
+fn to(at: Point<Pixels>, held: bool) -> PlatformInput {
+	PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: held.then_some(MouseButton::Left), ..Default::default() })
+}
+
+fn scroll(at: Point<Pixels>, dy: f32) -> PlatformInput {
+	PlatformInput::Scroll(ScrollEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), modifiers: Modifiers::none(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer })
+}
+
+/// How many pixels inside `bounds` differ between two pictures of one window.
+fn changed(a: &Picture, b: &Picture, bounds: Bounds<Pixels>) -> usize {
+	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round() as u32;
+	let (right, bottom) = (to_pixel(bounds.right()).min(a.image.width()), to_pixel(bounds.bottom()).min(a.image.height()));
+	(to_pixel(bounds.top())..bottom)
+		.flat_map(|y| (to_pixel(bounds.left())..right).map(move |x| (x, y)))
+		.filter(|&(x, y)| a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 8))
+		.count()
+}
+
+/// Of the ink inside `bounds`, the share that is a blend of ink and background: the soft edge. Text
+/// drawn at its size keeps a one-pixel edge as it grows, while a stretched picture of it grows a
+/// wider one.
+fn soft_share(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
+	let to_pixel = |at: Pixels| (f32::from(at) * picture.scale).round() as u32;
+	let pixels: Vec<_> = (to_pixel(bounds.top())..to_pixel(bounds.bottom()))
+		.flat_map(|y| (to_pixel(bounds.left())..to_pixel(bounds.right())).map(move |x| (x, y)))
+		.map(|(x, y)| *picture.image.get_pixel(x, y))
+		.collect();
+	let paper = pixels[0];
+	let away = |p: &image::Rgba<u8>| p.0.iter().zip(paper.0).take(3).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0);
+	let ink = pixels.iter().map(away).max().unwrap_or(0).max(1) as f32;
+	let (soft, solid) = pixels.iter().map(|p| away(p) as f32 / ink).filter(|d| *d > 0.15).fold((0, 0), |(soft, solid), d| if d < 0.85 { (soft + 1, solid) } else { (soft, solid + 1) });
+	soft as f32 / (soft + solid).max(1) as f32
+}
+
+#[test]
+fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, teacher_key(WIDTH));
+	let page = page_area(&mut cx, window);
+	let (bar, strip, activity) = (region(&mut cx, window, "reg:top-bar"), region(&mut cx, window, "reg:strip"), region(&mut cx, window, "reg:activity"));
+	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:wordmark".into()));
+	let plain = headless::picture(&mut cx, window, "magnified-1x");
+	let plain_ink = headless::ink_in(&plain, mark);
+	let plain_soft = soft_share(&plain, mark);
+
+	for zoom in ZOOMS {
+		let cam = camera_on(zoom, mark.center(), page);
+		magnify(&mut cx, window, &frame, cam);
+		let shown = headless::picture(&mut cx, window, &format!("magnified-{zoom}x"));
+		for (name, part) in [("strip", strip), ("Activity", activity)] {
+			assert_eq!(changed(&plain, &shown, part), 0, "the {name} changed at {zoom}x");
+		}
+		// The bar changes only where it shows the page's size, and where its date and clock tick on.
+		let moving = [ctl("head", "zoom"), ElementId::Name("txt:top-bar:date".into()), ElementId::Name("txt:top-bar:clock".into())];
+		let expected: usize = moving.into_iter().map(|id| changed(&plain, &shown, bounds_of(&mut cx, window, id).intersect(&bar))).sum();
+		assert_eq!(changed(&plain, &shown, bar), expected, "the top bar changed outside its size word, date and clock at {zoom}x");
+		let drawn = magnifier::transform(cam, page.origin).apply_bounds(mark);
+		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the wordmark is outside the page at {zoom}x: {drawn:?}");
+		let ink = headless::ink_in(&shown, drawn) as f32;
+		let grown = ink / (plain_ink as f32 * zoom * zoom);
+		assert!((0.6..1.4).contains(&grown), "the wordmark's ink at {zoom}x is {grown} of its 100% ink grown by the zoom squared");
+		let soft = soft_share(&shown, drawn);
+		assert!(soft < plain_soft * 0.75, "the wordmark at {zoom}x has a soft edge share of {soft}, against {plain_soft} at 100%: it is stretched, not redrawn");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_some()).unwrap(), "no mini-map at {zoom}x");
+	}
+	magnify(&mut cx, window, &frame, magnifier::UNMAGNIFIED);
+	let back = headless::picture(&mut cx, window, "magnified-back-to-1x");
+	assert_eq!(changed(&plain, &back, page), 0, "the page did not come back as it was at 100%");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_none()).unwrap(), "the mini-map stayed at 100%");
+}
+
+/// Drags across the Home field from 20% to 70% of its width, at the points drawn there through `cam`.
+fn drag_across(cx: &mut HeadlessAppContext, window: AnyWindowHandle, field: Bounds<Pixels>, cam: Camera, page: Bounds<Pixels>) {
+	let t = magnifier::transform(cam, page.origin);
+	let at = |share: f32| t.apply(point(field.left() + field.size.width * share, field.center().y));
+	send(cx, window, [down(at(0.2)), to(at(0.45), true), to(at(0.7), true), up(at(0.7))]);
+}
+
+#[test]
+fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let home = cx.update(|cx| frame.read(cx).home().clone());
+	let page = page_area(&mut cx, window);
+	let field = bounds_of(&mut cx, window, ctl("home", "field"));
+	let focus = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, cx| home.read(cx).field_focus(window, cx)).unwrap();
+
+	cx.update_window(window, |_, window, cx| window.input("Bayes rule for priors", cx)).unwrap();
+	drag_across(&mut cx, window, field, magnifier::UNMAGNIFIED, page);
+	let (_, plain_range) = focus(&mut cx);
+	assert!(!plain_range.is_empty(), "a drag across the field selected nothing at 100%");
+
+	for zoom in ZOOMS {
+		let cam = camera_on(zoom, field.center(), page);
+		magnify(&mut cx, window, &frame, cam);
+		let t = magnifier::transform(cam, page.origin);
+		cx.update_window(window, |_, window, cx| window.blur(cx)).unwrap();
+		assert!(!focus(&mut cx).0, "the field kept the keyboard after a blur at {zoom}x");
+
+		// The point the field is laid out at is elsewhere on screen, and a click there misses it.
+		let laid_out = point(field.left() + px(8.), field.center().y);
+		if !page.contains(&laid_out) || !t.apply_bounds(field).contains(&laid_out) {
+			send(&mut cx, window, [down(laid_out), up(laid_out)]);
+			assert!(!focus(&mut cx).0, "a click where the field is laid out, not drawn, focused it at {zoom}x");
+		}
+		let drawn = t.apply(point(field.left() + px(8.), field.center().y));
+		send(&mut cx, window, [down(drawn), up(drawn)]);
+		assert!(focus(&mut cx).0, "a click on the field as drawn did not focus it at {zoom}x");
+		cx.update_window(window, |_, window, cx| {
+			window.press("cmd-a", cx);
+			window.input(&format!("zoom {zoom}"), cx);
+		})
+		.unwrap();
+		assert_eq!(cx.update(|cx| home.read(cx).typed(cx)), format!("zoom {zoom}"), "typing did not land in the field at {zoom}x");
+
+		cx.update_window(window, |_, window, cx| {
+			window.press("cmd-a", cx);
+			window.input("Bayes rule for priors", cx);
+		})
+		.unwrap();
+		drag_across(&mut cx, window, field, cam, page);
+		assert_eq!(focus(&mut cx).1, plain_range, "a drag across the field selected another range at {zoom}x");
+	}
+
+	let block = bounds_of(&mut cx, window, ctl("week", "dl_quiz"));
+	let shows_done = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ctl("week", "done-dl_quiz")).is_some()).unwrap();
+	for zoom in ZOOMS {
+		let cam = camera_on(zoom, block.center(), page);
+		magnify(&mut cx, window, &frame, cam);
+		send(&mut cx, window, [to(page.origin + point(px(4.), px(4.)), false)]);
+		settle(&mut cx, window);
+		assert!(!shows_done(&mut cx), "the week block showed Mark done with the pointer away at {zoom}x");
+		send(&mut cx, window, [to(magnifier::transform(cam, page.origin).apply(block.center()), false)]);
+		settle(&mut cx, window);
+		assert!(shows_done(&mut cx), "hovering the week block as drawn did not show Mark done at {zoom}x");
+	}
+}
+
+#[test]
+fn a_scroll_pans_until_the_edge_the_mini_map_moves_the_part_and_a_pinch_over_the_bar_does_nothing() {
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let page = page_area(&mut cx, window);
+	let bar = region(&mut cx, window, "reg:top-bar");
+	for zoom in ZOOMS {
+		let cam = camera_on(zoom, page.center(), page);
+		magnify(&mut cx, window, &frame, cam);
+		send(&mut cx, window, [scroll(page.center(), 120.)]);
+		assert_eq!(camera(&mut cx, &frame), Camera { y: cam.y - 120., ..cam }, "a scroll did not pan the page at {zoom}x");
+
+		// Far past the bottom edge, the pan stops there.
+		send(&mut cx, window, (0..40).map(|_| scroll(page.center(), 400.)));
+		let bottom = camera(&mut cx, &frame);
+		assert_eq!(bottom.y, room_of(page).h * (1. - zoom), "the pan went past the page's bottom at {zoom}x");
+
+		let map = bounds_of(&mut cx, window, reg("magnifier:mini-map"));
+		send(&mut cx, window, [down(map.origin + point(px(1.), px(1.))), up(map.origin + point(px(1.), px(1.)))]);
+		assert_eq!(camera(&mut cx, &frame), Camera { x: 0., y: 0., zoom }, "a press on the mini-map's corner did not show the page's corner at {zoom}x");
+		send(&mut cx, window, [down(map.center()), to(map.bottom_right() - point(px(1.), px(1.)), true), up(map.bottom_right())]);
+		let far = camera(&mut cx, &frame);
+		let room = room_of(page);
+		assert!(far.x <= room.w * (1. - zoom) + 1. && far.y <= room.h * (1. - zoom) + 1., "a drag on the mini-map did not move the part to the far corner at {zoom}x: {far:?}");
+
+		let before = camera(&mut cx, &frame);
+		send(&mut cx, window, [PlatformInput::Pinch(PinchEvent { position: bar.center(), delta: 0.5, modifiers: Modifiers::none(), phase: TouchPhase::Moved })]);
+		assert_eq!(camera(&mut cx, &frame), before, "a pinch over the top bar changed the magnifier at {zoom}x");
+	}
+}

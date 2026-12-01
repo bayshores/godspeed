@@ -24,6 +24,7 @@ use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
 use crate::look::moves::{Curve, Move};
+use crate::magnifier::{self, Magnified};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::activity::{ActivityRoom, FollowSlipModel};
@@ -140,11 +141,14 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	};
 	let open = parts.activity.is_open();
 	let drawer_open = parts.file_tree.read(cx).open;
-	let (shown, drawer_shown) = window.with_element_namespace("frame", |window| {
+	let magnified = parts.magnifier.zoom > 1.;
+	let (shown, drawer_shown, map_shown) = window.with_element_namespace("frame", |window| {
 		let act_share = motion::to("activity", if open { 1. } else { 0. }, activity_moves.width, Travel::Place, window, cx);
 		let drawer_mv = if drawer_open { activity_moves.width } else { leave_mv };
 		let drw_share = motion::to("file-drawer", if drawer_open { 1. } else { 0. }, drawer_mv, Travel::Place, window, cx);
-		(act_share, drw_share)
+		// The mini-map fades in as the page magnifies, and goes at once at 100%, as React's does.
+		let map_share = motion::to("mini-map", if magnified { 1. } else { 0. }, cx.look().moves.arrive, Travel::Tone, window, cx);
+		(act_share, drw_share, map_share)
 	});
 
 	let bar = top_bar(&parts, window, cx);
@@ -155,6 +159,11 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	};
 	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx);
 	let page_bounds = parts.page_bounds.clone();
+	let page_area = {
+		let size = parts.page_bounds.get().size;
+		magnifier::Room { w: f32::from(size.width), h: f32::from(size.height) }
+	};
+	let mini_map = magnifier::mini_map(parts.magnifier, page_area, map_shown, &parts.frame, window, cx);
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
@@ -174,7 +183,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
 			frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
 		})
-		.child(parts.page)
+		.child(Magnified::new(parts.page, parts.magnifier, parts.frame.clone()))
+		.children(mini_map)
 		.test_support()
 		.into_any_element();
 	let (dock_left, page_stage) = match left_drawer {

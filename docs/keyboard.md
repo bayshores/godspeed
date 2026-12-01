@@ -60,7 +60,7 @@ Three rows of the list are `displayOnly` and never dispatched; each is handled w
 |---|---|---|
 | Pick an answer by its number | 1-9 | `use-choice-keys.ts`, see below |
 | Keep the calculator's answer, shown after a sum ending in `=` | Tab | `src/frontend/components/math-box-calculator.ts` |
-| Magnify the page, or pinch | ⌘ Scroll (Ctrl on Windows) | `crates/shell/src/shim.js` and `src/frontend/components/magnifier/`. The list shows it in a browser too, where it does nothing. |
+| Magnify the page, or pinch | ⌘ Scroll (Ctrl on Windows) | `crates/shell/src/shim.js` and `src/frontend/components/magnifier/`; in the gpui app, `crates/app/src/frame/magnify.rs`. The list shows it in a browser too, where it does nothing. |
 
 ## Graph topics
 

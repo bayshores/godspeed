@@ -104,6 +104,7 @@ Read only what the task needs. One topic per file; a README in each docs folder 
 | Layers, data ownership, chat turn, graph, study, agent boundary | `docs/architecture/README.md` |
 | Rust crates, server process, locks | `docs/rust-server.md` |
 | Desktop shell, `window.lh`, updates | `docs/tauri-shell/README.md` |
+| Updating GPUI Kit, or changing the vendored gpui | `docs/gpui-vendored.md` |
 | Building and releasing the desktop app | `docs/desktop-release.md` |
 | Writing a plugin | `docs/plugins/README.md` |
 | Teaching behavior and prompts | `docs/teaching-methodology.md` |

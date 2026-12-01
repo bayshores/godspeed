@@ -1,0 +1,27 @@
+# Changes made for godspeed
+
+This folder is gpui-pre 0.3.14 from crates.io (Zed's gpui, Apache-2.0, see `LICENSE-APACHE`), changed by the godspeed project. Every changed file starts with a line that says so, and each change is marked `Modified for godspeed`. How to redo the changes on a newer gpui-pre is in the godspeed repo's `docs/gpui-vendored.md`.
+
+## Paint transform
+
+A uniform scale and shift that an element can draw its children through, the way a CSS `transform` works: layout, hitboxes and the positions listeners see stay in the children's own space, and the window maps them only where they meet the screen. godspeed's page magnifier uses it.
+
+| Where | Change |
+|---|---|
+| `src/window/paint_transform.rs` (new) | `PaintTransform`: `about`, `then`, `apply`, `unapply`, `len`, the bounds versions, and the raster step glyphs and icons use. |
+| `src/window.rs` | `Window::with_paint_transform`, kept like the element opacity. Inside it the content mask reads in the inner space, and every painted mask is cut to the window-space clip outside. Every `paint_*` maps its bounds, lengths and radii before snapping to device pixels. Glyphs, emoji and SVG icons rasterize at a step of 2^(1/8) near the scale and are stretched by the rest. Each hitbox keeps its transform, and hit testing maps the window point into it. A mouse listener registered inside a transform gets the event, and `mouse_position()`, in the inner space. Deferred draws keep their transform. Tooltips stay in the window's space. |
+| `src/interactive.rs`, `src/gestures.rs` | `MouseEvent::map_position`, for every mouse, scroll, pinch, file-drop and gesture event. |
+| `src/platform.rs` | `PlatformInputHandler` keeps the transform of its field: the IME's caret and selection bounds map out of it, a point it hands over maps into it. |
+| `src/path_builder.rs` | `Path::transformed`. |
+| `src/view.rs` | A cached view is reused only under the same transform. |
+| `src/elements/svg.rs` | An animated icon turns about its center as drawn. |
+| `src/elements/anchored.rs` | A pop-up keeps inside the window's edges as seen from inside a transform. |
+| `src/elements/div.rs` | Debug bounds are recorded as drawn; a tooltip is placed at the window-space mouse position. |
+| `src/element.rs` | Accessibility bounds are given as drawn. |
+| `src/window/native_view.rs` | A native view is placed as drawn. |
+
+The tests are in `src/window/paint_transform.rs` and in the `paint_transform` module at the end of the tests in `src/window.rs`.
+
+## Test modules switched off
+
+The test modules of `src/svg_renderer.rs` and `src/style.rs` read files from Zed's repo (fonts and `util_macros`) that the published crate leaves out, so they are off and the rest of gpui's tests build: `cargo test -p gpui-pre --lib`.

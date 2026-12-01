@@ -120,6 +120,13 @@ impl HomePage {
 		self.field.read(cx).value().to_string()
 	}
 
+	/// Whether the field has the keyboard, and what of it is selected.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn field_focus(&self, window: &Window, cx: &App) -> (bool, std::ops::Range<usize>) {
+		let field = self.field.read(cx);
+		(gpui_kit::Focusable::focus_handle(field, cx).is_focused(window), field.selected_range())
+	}
+
 	pub(crate) fn choose(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.chosen = Some(space);
 		cx.notify();
