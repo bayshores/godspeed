@@ -271,7 +271,7 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	let items = APP_MENU
 		.into_iter()
 		.map(|(name, icon, id)| {
-			let thing = name.to_lowercase().replace(' ', "-");
+			let thing = menu::slug(name);
 			let fired = id.and_then(keymap::action).and_then(|action| action.fired());
 			let frame = parts.frame.clone();
 			MenuItem {

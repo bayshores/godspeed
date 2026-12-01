@@ -56,7 +56,7 @@ impl Frame {
 					cx.notify();
 				}
 			}))
-			.capture_key_down(cx.listener(|frame, event: &KeyDownEvent, _, _| frame.menu_row.alt.key(&event.keystroke.key)))
+			.capture_key_down(cx.listener(|frame, event: &KeyDownEvent, _, _| frame.menu_row.alt.key(&event.keystroke)))
 			.capture_any_mouse_down(cx.listener(|frame, _: &MouseDownEvent, _, _| frame.menu_row.alt.interrupt()))
 		}
 	}

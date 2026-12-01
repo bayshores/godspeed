@@ -63,10 +63,10 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
-# The print dialog, and the PDF's pages drawn for the printer.
+# The print dialog, the PDF's pages drawn for the printer, and restoring a maximized window.
 [target.'cfg(target_os = "windows")'.dependencies]
 gs-pdf.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Controls_Dialogs"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
 
 # The desktop's print portal; gpui already brings this version for its file dialogs.
 [target.'cfg(target_os = "linux")'.dependencies]

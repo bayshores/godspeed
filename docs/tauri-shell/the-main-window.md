@@ -23,7 +23,7 @@ The gpui app (`crates/app`) has no system title bar on Windows: its top bar is t
 | Part | What it does | Code |
 |---|---|---|
 | Menu row | A lone Alt shows a 32 px row above the top bar, which moves the page down. It holds the menus of `os::menus` (godspeed, Edit, View, Window, Help) as bar words, each opening the app's own hanging menu with the item's key beside it. Alt again, Esc or a pick hides it. | `crates/app/src/look/quiet/menu_row.rs`, `crates/app/src/frame/menu_row.rs` |
-| Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a press there acts as the system's button does, snap layouts included. | `crates/app/src/look/quiet/top_bar/window_keys.rs` |
+| Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a mouse press there is the system's own button press, snap layouts included; the key itself answers only the keyboard. Elsewhere the key runs the Window menu's actions. Close Window, from a key or a menu, runs the same close hook as the system close (`Frame::close_window`, then `finish_window_close`). Zoom restores a maximized window; on Windows, whose gpui zoom only maximizes, through `crates/app/src/os/win_window.rs`. | `crates/app/src/look/quiet/top_bar/window_keys.rs`, `crates/app/src/frame/window.rs` |
 
 ### Mac traffic lights
 
@@ -141,7 +141,7 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
 
-The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes. Before that, on every system, `os::print::printable` takes the file's real path and refuses anything that is not a `.pdf` file inside the data folder or the godspeed folder in use: "Only a PDF in the godspeed folder or the data folder can be printed." A cheat sheet's PDF lives in the godspeed folder, which a release build keeps outside the data folder.
+The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes. The services hand out every sheet's PDF inside the cheat sheets folder of the godspeed folder in use (`sheet_pdf_file` copies a sheet's own PDF there when it was made under an earlier godspeed folder). Before printing, on every system, `os::print::printable` takes the file's real path and refuses anything that is not a `.pdf` file inside that folder (`cheat_sheets_dir`): "Only a cheat sheet's PDF in the godspeed folder can be printed."
 
 | System | What opens | Code |
 |---|---|---|

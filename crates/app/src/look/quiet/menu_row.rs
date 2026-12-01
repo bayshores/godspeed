@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, TestSupportExt as _, Window, div, px};
 
 use super::top_bar::{bar_word, drags};
 use crate::frame::Frame;
 use crate::kit::keys::binding_hint;
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuItem, MenuLead, slug};
 use crate::kit::{popup, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
@@ -54,7 +54,7 @@ fn menu_word(menu: Menu, frame: &Entity<Frame>, window: &mut Window, cx: &mut Ap
 			gpui_kit::MenuItem::Action { name, action, .. } => Some(MenuItem {
 				id: slug(&name).into(),
 				lead: MenuLead::Blank,
-				hint: window.bindings_for_action(action.as_ref()).first().and_then(binding_hint),
+				hint: window.highest_precedence_binding_for_action(action.as_ref()).as_ref().and_then(binding_hint),
 				label: name,
 				tip: None,
 				danger: false,
@@ -71,9 +71,4 @@ fn menu_word(menu: Menu, frame: &Entity<Frame>, window: &mut Window, cx: &mut Ap
 		})
 		.collect();
 	menu::hanging(id, trigger, Anchor::TopLeft, items, window, cx)
-}
-
-/// A menu or item name as a name part: "Check for Updates…" is `check-for-updates`.
-fn slug(name: &SharedString) -> String {
-	name.trim_end_matches('…').to_lowercase().replace(' ', "-")
 }

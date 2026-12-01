@@ -14,6 +14,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
 use crate::magnifier::{self, Camera};
+use crate::os::menus::CloseWindow;
 use crate::pages::{Place, SpacePage};
 use crate::view_state::ViewStateStore;
 
@@ -141,6 +142,24 @@ fn toggling_follow_survives_reopening_frame() {
 		settle(&mut cx, window);
 		assert!(!cx.update(|cx| frame.read(cx).view_state().follow), "Follow did not survive reopen");
 	}
+}
+
+/// Close Window from the window keys or a menu runs the system close's own hook: the window's
+/// place is saved, as Alt+F4 saves it, and the window goes.
+#[test]
+fn close_window_runs_the_close_hook_then_closes() {
+	let dir = TempDir::new("close");
+	let path = ViewStateStore::path_in(&dir.0);
+	let mut cx = headless::context();
+	let data = views::with_data(clock::now_ms());
+	let store = ViewStateStore::load(path.clone());
+	let (window, _frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::fixed_with_state(data, store, window, cx)));
+	settle(&mut cx, window);
+	assert!(ViewStateStore::load(path.clone()).state().window.is_none(), "the window was saved before it closed");
+	cx.update_window(window, |_, window, cx| window.dispatch_action(Box::new(CloseWindow), cx)).unwrap();
+	cx.run_until_parked();
+	assert!(cx.update(|cx| cx.windows().is_empty()), "Close Window left the window open");
+	assert!(ViewStateStore::load(path).state().window.is_some(), "Close Window skipped the close hook: the window's place was not saved");
 }
 
 /// Checks the magnified head reset indicator and Activity Follow on/off states at all four widths.

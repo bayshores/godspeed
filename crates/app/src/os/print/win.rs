@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::Window;
 use gs_pdf::worker::Pdf;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HGLOBAL, HWND, GlobalFree};
 use windows::Win32::Graphics::Gdi::{
 	BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteDC, GetDeviceCaps, HALFTONE, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, SRCCOPY, SetBrushOrgEx, SetStretchBltMode,
@@ -31,7 +30,7 @@ const MOST_RANGES: usize = 16;
 /// Opens the print dialog over `window` and prints the pages chosen there. Ends when the dialog
 /// is cancelled or the last page went to the printer.
 pub(super) fn print(window: &Window, pdf: Pdf, file: PathBuf) -> impl Future<Output = Result<(), Stopped>> + use<> {
-	let owner = owner_of(window);
+	let owner = crate::os::win_window::handle(window);
 	let (answer, answered) = tokio::sync::oneshot::channel();
 	let started = owner.and_then(|owner| {
 		std::thread::Builder::new()
@@ -44,15 +43,6 @@ pub(super) fn print(window: &Window, pdf: Pdf, file: PathBuf) -> impl Future<Out
 	async move {
 		started.map_err(Stopped::NoDialog)?;
 		answered.await.unwrap_or_else(|_| Err(Stopped::Failed("Printing stopped.".to_owned())))
-	}
-}
-
-/// The window's handle, as a number a thread can carry.
-fn owner_of(window: &Window) -> Result<isize, String> {
-	let handle = HasWindowHandle::window_handle(window).map_err(|e| format!("no window handle: {e}"))?;
-	match handle.as_raw() {
-		RawWindowHandle::Win32(win32) => Ok(win32.hwnd.get()),
-		_ => Err("not a Win32 window".to_owned()),
 	}
 }
 
@@ -129,7 +119,7 @@ impl Job {
 			return Err(Stopped::Failed("The printer did not start the job.".to_owned()));
 		}
 		let drawn = (0..self.copies).flat_map(|_| &self.pages).try_for_each(|&page| {
-			let points = sizes.get(page as usize - 1).copied().unwrap_or((612.0, 792.0));
+			let points = sizes.get(page as usize - 1).copied().ok_or_else(|| format!("Page {page} is not in the PDF."))?;
 			self.page(pdf, file, page, points, dpi, room)
 		});
 		match drawn {

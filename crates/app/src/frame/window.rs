@@ -73,6 +73,19 @@ pub(crate) fn saved_window_of(bounds: WindowBounds) -> SavedWindow {
 	}
 }
 
+/// Zoom maximizes the window, or restores it when maximized. gpui's Mac and Linux zoom already
+/// toggles; its Windows zoom only maximizes.
+pub(super) fn zoom(window: &mut Window) {
+	#[cfg(target_os = "windows")]
+	if window.is_maximized() {
+		if let Err(err) = crate::os::win_window::restore(window) {
+			eprintln!("[window] couldn't restore the window: {err}");
+		}
+		return;
+	}
+	window.zoom_window();
+}
+
 fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 	a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top()
 }
@@ -92,6 +105,13 @@ impl Frame {
 			return None;
 		}
 		Some(cx.observe_window_bounds(window, |frame, window, cx| frame.record_window_bounds(window, cx)))
+	}
+
+	/// Close Window from a key or a menu: the system close's own hook first, then the window, so
+	/// every way to close does the same.
+	pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.finish_window_close(saved_window_of(window.window_bounds()), cx);
+		window.remove_window();
 	}
 
 	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {

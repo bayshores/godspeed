@@ -42,6 +42,11 @@ pub(crate) struct MenuItem {
 	pub(crate) on_pick: OnAction,
 }
 
+/// A menu or item name as the part of its id: "Check for Updates…" is `check-for-updates`.
+pub(crate) fn slug(name: &str) -> String {
+	name.trim_end_matches('…').to_lowercase().replace(' ', "-")
+}
+
 struct MenuCursor {
 	picked: usize,
 }

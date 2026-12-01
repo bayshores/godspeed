@@ -192,8 +192,7 @@ fn folder_in(app: &App, state: &Obj) -> String {
 	folder_of(state).unwrap_or_else(|| app.paths.default_agent_folder.to_string_lossy().into_owned())
 }
 
-/// The godspeed folder in use: the one picked, else the default.
-pub fn agent_folder(app: &App) -> String {
+pub(crate) fn agent_folder(app: &App) -> String {
 	folder_in(app, &read_state(app))
 }
 
@@ -219,8 +218,8 @@ fn tidy(folder: &str) -> PathBuf {
 }
 
 /// Where cheat sheets' working folders go: the agent keeps each sheet's source there between
-/// requests.
-pub(crate) fn cheat_sheets_dir(app: &App) -> PathBuf {
+/// requests, and every sheet's PDF the app hands out is inside it.
+pub fn cheat_sheets_dir(app: &App) -> PathBuf {
 	Path::new(&agent_folder(app)).join("cheat-sheets")
 }
 

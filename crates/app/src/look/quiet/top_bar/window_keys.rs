@@ -1,11 +1,12 @@
 //! The window's minimize, maximize and close keys at the right end of the top bar, where a window
 //! without the system's title bar keeps them: always on Windows, and on Linux when the system
-//! draws no title bar. On Windows each key is also the system's own button area, so a press there
-//! works as the system title bar's does, snap layouts on maximize included.
+//! draws no title bar. On Windows each key is also the system's own button area, so a mouse press
+//! there is the system's own button press, snap layouts on maximize included; the key itself
+//! answers only the keyboard there.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Action, AnyElement, App, Decorations, Window, WindowControlArea, div, px};
+use gpui_kit::{Action, AnyElement, App, ClickEvent, Decorations, Window, WindowControlArea, div, px};
 
 use super::WORD_H;
 use crate::kit::ctl;
@@ -41,7 +42,12 @@ pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
 			.justify_center()
 			.tip(tip)
 			.child(PixelIcon::new(glyph).color(ink))
-			.on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx));
+			.on_click(move |event, window, cx| {
+				// On Windows a mouse press on the key is the system's own button press.
+				if !(cfg!(target_os = "windows") && matches!(event, ClickEvent::Mouse(_))) {
+					window.dispatch_action(action.boxed_clone(), cx);
+				}
+			});
 		div().flex_none().window_control_area(area).child(key)
 	});
 	Some(h_flex().flex_none().h_full().items_center().children(keys).into_any_element())

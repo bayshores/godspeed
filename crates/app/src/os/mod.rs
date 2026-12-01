@@ -13,3 +13,5 @@ pub(crate) mod open;
 pub(crate) mod print;
 pub(crate) mod shell_bridge;
 pub(crate) mod single_instance;
+#[cfg(target_os = "windows")]
+pub(crate) mod win_window;
