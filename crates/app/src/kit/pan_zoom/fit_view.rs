@@ -125,7 +125,7 @@ pub(crate) fn fit_view(spec: FitPicture, state: &Entity<FitView>, picture: AnyEl
 	let at_rest = state.read(cx).floor().is_none_or(|(_, floor)| at_floor(state.read(cx).cam.zoom, floor));
 
 	let sized = div().absolute().top_0().left_0().w(px(spec.size.w)).h(px(spec.size.h)).child(picture);
-	let through = Through::new(sized, cam.unwrap_or(Camera { x: 0., y: 0., zoom: 1. }), cam.is_some(), bounds, events(state));
+	let through = Through::picture(sized, cam.unwrap_or(Camera { x: 0., y: 0., zoom: 1. }), cam.is_some(), bounds, events(state));
 	let tokens = &cx.look().tokens;
 	let view = div()
 		.id(view_id(spec.name))

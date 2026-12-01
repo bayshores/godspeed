@@ -39,15 +39,11 @@ fn page_area(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Bounds<Pix
 	region(cx, window, "reg:page")
 }
 
-fn room_of(page: Bounds<Pixels>) -> Room {
-	Room { w: f32::from(page.size.width), h: f32::from(page.size.height) }
-}
-
 /// `zoom` with the shown part's middle on `at`, a point of the page.
 fn camera_on(zoom: f32, at: Point<Pixels>, page: Bounds<Pixels>) -> Camera {
 	let share = |at: Pixels, from: Pixels, along: Pixels| f32::from(at - from) / f32::from(along);
 	let (fx, fy) = (share(at.x, page.origin.x, page.size.width), share(at.y, page.origin.y, page.size.height));
-	magnifier::center_on(Camera { x: 0., y: 0., zoom }, fx, fy, room_of(page))
+	magnifier::center_on(Camera { x: 0., y: 0., zoom }, fx, fy, Room::of(page.size))
 }
 
 fn magnify(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, cam: Camera) {
@@ -231,14 +227,14 @@ fn a_scroll_pans_until_the_edge_the_mini_map_moves_the_part_and_a_pinch_over_the
 		// Far past the bottom edge, the pan stops there.
 		send(&mut cx, window, (0..40).map(|_| scroll(page.center(), 400.)));
 		let bottom = camera(&mut cx, &frame);
-		assert_eq!(bottom.y, room_of(page).h * (1. - zoom), "the pan went past the page's bottom at {zoom}x");
+		assert_eq!(bottom.y, Room::of(page.size).h * (1. - zoom), "the pan went past the page's bottom at {zoom}x");
 
 		let map = bounds_of(&mut cx, window, reg("magnifier:mini-map"));
 		send(&mut cx, window, [down(map.origin + point(px(1.), px(1.))), up(map.origin + point(px(1.), px(1.)))]);
 		assert_eq!(camera(&mut cx, &frame), Camera { x: 0., y: 0., zoom }, "a press on the mini-map's corner did not show the page's corner at {zoom}x");
 		send(&mut cx, window, [down(map.center()), to(map.bottom_right() - point(px(1.), px(1.)), true), up(map.bottom_right())]);
 		let far = camera(&mut cx, &frame);
-		let room = room_of(page);
+		let room = Room::of(page.size);
 		assert!(far.x <= room.w * (1. - zoom) + 1. && far.y <= room.h * (1. - zoom) + 1., "a drag on the mini-map did not move the part to the far corner at {zoom}x: {far:?}");
 
 		let before = camera(&mut cx, &frame);

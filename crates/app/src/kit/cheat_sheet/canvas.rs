@@ -41,7 +41,7 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, cx: 
 	// the camera: their bounds stay true for hit tests and the layout checks.
 	let boards: Vec<AnyElement> = place.groups.iter().flat_map(|g| g.pages.iter()).map(|board| page_board(model, view, *board, on_screen(cam, board.at), cx)).collect();
 	let picture = div().absolute().top_0().left_0().size_full().children(boards);
-	let through = Through::new(picture, Camera { x: 0., y: 0., zoom: 1. }, shown, bounds_cell, events(&model.page));
+	let through = Through::picture(picture, Camera { x: 0., y: 0., zoom: 1. }, shown, bounds_cell, events(&model.page));
 
 	let labels = if shown { labels(view, &place, cx) } else { Vec::new() };
 	let tokens = &cx.look().tokens;
