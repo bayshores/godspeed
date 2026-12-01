@@ -35,6 +35,9 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) jumps: &'a [Option<StepJump>],
 	/// The plan's links between steps, for its map.
 	pub(crate) links: &'a [(usize, usize)],
+	/// Which steps are done, the one flag the plan's map reads too.
+	pub(crate) visited: &'a [bool],
+	/// How many steps are done.
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -43,6 +46,12 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) printed_toggle: Option<bool>,
 	/// A lesson with a problem list shows its problems in place of steps.
 	pub(crate) problems: Option<ProblemsAt<'a>>,
+}
+
+impl PlanAt<'_> {
+	pub(crate) fn is_done(&self, step: usize) -> bool {
+		self.visited.get(step).copied().unwrap_or(false)
+	}
 }
 
 /// A lesson's problem list: every problem in order, the open one, and why none can open yet.
@@ -86,7 +95,7 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 
 /// A step's color in the row: done in ink, the current one in the space's `color`, the rest light.
 pub(crate) fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Tokens) -> Hsla {
-	if step < at.done {
+	if at.is_done(step) {
 		tokens.text.one
 	} else if Some(step) == at.current {
 		color
@@ -105,7 +114,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 		let cells = at.steps.iter().enumerate().map(|(step, name)| -> AnyElement {
 			let is_current = Some(step) == at.current;
 			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
-			let check = (step < at.done).then(|| PixelIcon::new(PixelGlyph::Check).color(tokens.text.two));
+			let check = at.is_done(step).then(|| PixelIcon::new(PixelGlyph::Check).color(tokens.text.two));
 			let num_el: AnyElement = if is_current {
 				div()
 					.relative()
@@ -137,7 +146,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 				.child(Words::new(name.clone(), Role::Ui, name_color).named("lesson", &format!("plan-{step}")).wraps())
 				.child(div().h(px(6.)).w_full().bg(tone(step)));
 			// A done step goes back to its first answer (`jumpTarget` in plan-row-model.ts).
-			let Some(jump) = at.jumps.get(step).cloned().flatten().filter(|_| step < at.done) else { return cell.into_any_element() };
+			let Some(jump) = at.jumps.get(step).cloned().flatten().filter(|_| at.is_done(step)) else { return cell.into_any_element() };
 			let tip = match jump.right {
 				Some((right, graded)) => format!("{name}, {right} of {graded} right"),
 				None => name.to_string(),

@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window};
 
 use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
+use crate::derive::progress::{Cell, fact_cells, upcoming};
 use crate::derive::spaces::new_files_line;
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
@@ -26,18 +27,21 @@ use crate::records::Read;
 use crate::records::spaces::Space;
 
 impl Frame {
-	/// The counts beside `space`'s tabs, from the feed: a fact counts as studied once a lesson made or
-	/// touched it or it has an answer, and a deadline as coming up until it is due.
+	/// The counts beside `space`'s tabs, from the feed, by the rules its Progress page shows: the
+	/// facts not left unstudied, and the deadlines still ahead.
 	fn tab_counts(&self, space: &Space, cx: &App) -> TabCounts {
 		let data = self.feed.read(cx).data();
 		let studied = data.progress.get(&space.id).and_then(Read::ready).filter(|progress| !progress.facts.is_empty()).map(|progress| {
-			let studied = progress.facts.iter().filter(|fact| fact.in_lessons || fact.tally.answered > 0).count();
+			let studied = fact_cells(&progress.facts).iter().filter(|fact| fact.cell != Cell::NotStudied).count();
 			(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
 		});
-		let deadlines = data.deadlines.ready().map(|deadlines| deadlines.open.iter().filter(|d| d.space_id == space.id && d.due_ms.is_none_or(|due| due > self.now)).count());
+		let deadlines = data.deadlines.ready().map(|deadlines| {
+			let open: Vec<_> = deadlines.open.iter().filter(|d| d.space_id == space.id).collect();
+			upcoming(&open, self.now).len()
+		});
 		let on_files = matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. });
 		let files_new = !on_files && new_files_line(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).is_some();
-		TabCounts { studied, files: Some(space.file_count), deadlines, files_new }
+		TabCounts { studied, files: space.file_count, deadlines, files_new }
 	}
 
 	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {

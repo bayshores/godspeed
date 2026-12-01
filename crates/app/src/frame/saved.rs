@@ -7,7 +7,7 @@ use gs_json::Json;
 use super::Frame;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
-use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, files_seen_key, step_text_size};
+use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, dock_key, files_collapsed_key, files_seen_key, files_view_key, step_text_size, tree_open_key};
 
 impl Frame {
 	/// The saved view state; a page reads its kept views here when the frame is free.
@@ -73,10 +73,20 @@ impl Frame {
 		}
 	}
 
-	/// Drops saved unsent drafts for deleted lessons (or lessons of a deleted space).
+	/// Drops the saved unsent drafts and docked panels of deleted lessons (or lessons of a deleted
+	/// space).
 	pub(crate) fn drop_lesson_drafts(&mut self, chat_ids: &[String], _cx: &mut Context<Self>) {
 		for id in chat_ids {
 			self.view_state.set_draft(id.clone(), LessonDraft::default());
+			self.view_state.set_kept(dock_key(id), None);
+		}
+	}
+
+	/// Drops the views kept for a deleted space: its Files view, folded groups, open folders and
+	/// the newest file seen.
+	pub(crate) fn drop_space_views(&mut self, space_id: &str) {
+		for key in [files_view_key(space_id), files_collapsed_key(space_id), tree_open_key(space_id), files_seen_key(space_id)] {
+			self.view_state.set_kept(key, None);
 		}
 	}
 }

@@ -7,7 +7,7 @@ The app in `crates/app` is built with GPUI Kit (`gpui-kit` in `Cargo.toml`), whi
 | The copy | `vendor/gpui-pre`: gpui-pre 0.3.14 as crates.io ships it, then the patch. Its examples are left out to keep the repo small, all but the one picture a gpui test reads. |
 | Where the build takes it | `[patch.crates-io]` in the workspace `Cargo.toml`. Every GPUI Kit crate builds against the copy. |
 | What changed and why | `vendor/gpui-pre/NOTICE-MODIFICATIONS.md`. Each change in the code is marked `Modified for godspeed`. |
-| Its tests | `cargo test -p gpui-pre --lib`, run by `npm run rust:check`. |
+| Its tests | `cargo test -p gpui-pre --lib`; `npm run rust:check` runs the patch's own, `cargo test -p gpui-pre --lib paint_transform`. |
 | What the repo checks leave out | The workspace `exclude`s it, so `cargo test --workspace` and clippy treat it as a dependency. The comment check skips `vendor/`. |
 
 ## Updating GPUI Kit

@@ -8,7 +8,7 @@ use super::cheat_sheet::SheetPageSize;
 use crate::magnifier::{Camera, zoom_at};
 
 /// Points per PDF point.
-const PX_PER_PT: f32 = 96. / 72.;
+pub(crate) const PX_PER_PT: f32 = 96. / 72.;
 /// Between pages of one version, and between versions.
 const PAGE_GAP: f32 = 48.;
 const GROUP_GAP: f32 = 200.;

@@ -10,7 +10,7 @@ use crate::frame::{Frame, keep_later};
 use crate::view_state::{kept_names, names_kept, tree_open_key};
 use crate::kit::dialog;
 use crate::kit::files_tab::model::FileConfirm;
-use crate::kit::files_tab::tree_model::{all_dir_paths, find_dir_node, find_file_node, mention_text_for};
+use crate::kit::files_tab::tree_model::{all_dir_paths, find_dir_node, find_file_node, mention_text_for, moved_into};
 use crate::kit::notice::NoticeSpec;
 use crate::records::files::{SpaceTreeData, TreeNode};
 use crate::records::files_ops::reveal_or_open_path;
@@ -80,6 +80,17 @@ impl TreeBrowseState {
 		if let Some(space) = space {
 			keep_later(frame, tree_open_key(space), names_kept(&self.expanded), cx);
 		}
+	}
+
+	/// Where a row dragged onto folder `into` moves to, opening that folder; none while an edit is
+	/// out (`busy`) or when the move would go nowhere.
+	pub(crate) fn begin_move(&mut self, (from_rel, into): (&str, SharedString), busy: bool, (frame, space): (&WeakEntity<Frame>, Option<&SharedString>), cx: &mut App) -> Option<String> {
+		let dest = moved_into(from_rel, &into).filter(|_| !busy)?;
+		if !into.is_empty() {
+			self.expanded.insert(into);
+			self.keep_open(frame, space, cx);
+		}
+		Some(dest)
 	}
 
 	pub(crate) fn toggle_dir(&mut self, rel_path: SharedString) {

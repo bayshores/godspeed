@@ -274,8 +274,6 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full,
 	div().flex_none().w(full * shown).h_full().child(panel).into_any_element()
 }
 
-/// Space page tabs (`.lh-tabs` / `.lh-tab`): 17 px Literata words on a 2 px bottom rule, with a
-/// `220 ms` sliding `4 px` underline in the space's spot ink (`--lh-spot`).
 /// The lit "new" tag on the Files tab.
 fn new_tag(cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -290,6 +288,8 @@ fn new_tag(cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
+/// Space page tabs (`.lh-tabs` / `.lh-tab`): 17 px Literata words on a 2 px bottom rule, with a
+/// `220 ms` sliding `4 px` underline in the space's spot ink (`--lh-spot`).
 fn space_tabs_bar(
 	frame: &Entity<Frame>,
 	(space, page, active_plugin, plugins): (&Space, Option<SpacePage>, Option<&SharedString>, &[ShownPlugin]),

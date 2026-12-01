@@ -180,8 +180,7 @@ pub(crate) fn recent_rows(actions: &[AgentActionRecord], space_name_of: impl Fn(
 	rows
 }
 
-/// Relative time label for Recent and Graph costs (`now`, `2 min`, `1 hour`, `yesterday`, `3 days`,
-/// or `Nov 5`).
+/// Relative time label (`now`, `2 min`, `1 hour`, `yesterday`, `3 days`, or `Nov 5`).
 pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
 	if at_ms <= 0 {
 		return String::new();

@@ -49,7 +49,7 @@ fn notice(frame: &WeakEntity<Frame>, words: String, error: bool, cx: &mut App) {
 
 /// The panel opens in Downloads, where a browser's download would land, or else the home folder.
 fn start_folder() -> PathBuf {
-	let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+	let home = gs_base::config::home_dir();
 	let downloads = home.join("Downloads");
 	if downloads.is_dir() { downloads } else { home }
 }

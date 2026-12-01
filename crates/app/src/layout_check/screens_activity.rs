@@ -297,8 +297,10 @@ impl LiveActivityHarness {
 		Self { root, app, cx, window, frame }
 	}
 
+	/// Waits up to 6 s, as the Home live check does: the services read and write on real threads,
+	/// which take longer while the whole suite runs at once.
 	fn until(&mut self, what: &str, check: impl Fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>) -> bool) {
-		for _ in 0..200 {
+		for _ in 0..400 {
 			self.cx.background_executor.advance_clock(Duration::from_millis(20));
 			self.cx.run_until_parked();
 			let _ = self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx));
@@ -306,9 +308,9 @@ impl LiveActivityHarness {
 				settle(&mut self.cx, self.window);
 				return;
 			}
-			std::thread::sleep(Duration::from_millis(10));
+			std::thread::sleep(Duration::from_millis(15));
 		}
-		panic!("waited 2 s for {what}");
+		panic!("waited 6 s for {what}");
 	}
 }
 

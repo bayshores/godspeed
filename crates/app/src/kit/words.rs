@@ -169,7 +169,6 @@ impl Words {
 		self
 	}
 
-	/// At medium weight, as a lesson's title in the head.
 	/// Lets a drag select the words, as the learner's own lines can be in the Tauri app. It needs
 	/// a name, which its selection keeps across frames.
 	pub(crate) fn selectable(mut self) -> Words {
@@ -177,6 +176,7 @@ impl Words {
 		self
 	}
 
+	/// At medium weight, as a lesson's title in the head.
 	pub(crate) fn medium(mut self) -> Words {
 		self.medium = true;
 		self

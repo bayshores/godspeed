@@ -648,6 +648,10 @@ mod mac_fixtures {
 			}
 			if let Some(step) = light_step {
 				self.done = (step + 1).max(self.done);
+				// Marked done at once, as the next read of the record will have it.
+				if let Some(visited) = self.plan_visited.get_mut(step) {
+					*visited = true;
+				}
 				self.lit = Some((step, Moment::now(cx)));
 			}
 			self.tell_frame_work(cx);
@@ -664,7 +668,6 @@ mod mac_fixtures {
 			cx.notify();
 		}
 
-		/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
 		/// Test-only helper: makes the lesson a homework lesson with `problems` and nothing waiting.
 		pub(crate) fn set_fixture_problems(&mut self, problems: Vec<crate::records::lesson_sheets::ProblemListItem>, cx: &mut Context<Self>) {
 			self.kind = gs_core::contracts::chat::ChatKind::Homework;
@@ -674,6 +677,7 @@ mod mac_fixtures {
 			cx.notify();
 		}
 
+		/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
 		pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
 			self.waits = waits;
 			self.waits_changed = Some(Moment::now(cx));

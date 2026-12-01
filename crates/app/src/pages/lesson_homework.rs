@@ -147,7 +147,6 @@ impl LessonPage {
 		);
 	}
 
-	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.
 	/// Why no problem can open from the problem list yet, in the lesson's words, or None.
 	pub(crate) fn problem_blocked(&self) -> Option<&'static str> {
 		if self.busy() || self.sending {
@@ -172,6 +171,7 @@ impl LessonPage {
 		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, Vec::new(), TurnCause::OpenProblem, cx);
 	}
 
+	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.
 	pub(crate) fn toggle_problem_whole(&mut self, cx: &mut Context<Self>) {
 		let folded = self.homework.is_problem_folded();
 		self.homework.problem_whole = Some(folded);

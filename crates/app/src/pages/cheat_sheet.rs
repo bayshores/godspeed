@@ -14,6 +14,7 @@ use super::lesson_approvals::ApprovalUi;
 use crate::bridge;
 use super::cheat_sheet_canvas::SheetCamera;
 use crate::derive::cheat_sheet::{PointedRegion, sheet_box_placeholder};
+use crate::derive::sheet_canvas::PX_PER_PT;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::cheat_sheet::{SheetMessageRecord, SheetStudioView, load_chat_picture, load_studio, render_sheet_png};
@@ -293,7 +294,7 @@ impl CheatSheetPage {
 		let pages: Vec<(usize, usize, u32)> = view
 			.versions
 			.iter()
-			.flat_map(|v| v.pages.iter().enumerate().map(move |(at, size)| (v.n, at + 1, (size.width_pt * 96. / 72. * 2.).round().clamp(480., 1800.) as u32)))
+			.flat_map(|v| v.pages.iter().enumerate().map(move |(at, size)| (v.n, at + 1, (size.width_pt * PX_PER_PT * 2.).round().clamp(480., 1800.) as u32)))
 			.collect();
 		for (n, page_num, width) in pages {
 			let key = (n, page_num);

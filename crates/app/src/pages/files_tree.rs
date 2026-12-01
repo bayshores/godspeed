@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window};
 
 use crate::bridge;
-use crate::kit::files_tab::tree_model::{join_tree_path, moved_into, parent_of_path};
+use crate::kit::files_tab::tree_model::{join_tree_path, parent_of_path};
 use crate::pages::files::FilesPage;
 use crate::pages::files_state::SelectedNode;
 use crate::reading::TeacherText;
@@ -141,12 +141,9 @@ impl FilesPage {
 
 	/// A row dragged onto folder `into` moves there, and the folder opens.
 	pub(crate) fn move_into(&mut self, from_rel: SharedString, into: SharedString, cx: &mut Context<Self>) {
-		let (Some(dest), Some(app), Some(space_id)) = (moved_into(&from_rel, &into), self.app.clone(), self.space_id.clone()) else { return };
+		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
+		let Some(dest) = self.browse.begin_move((&from_rel, into), self.busy, (&self.frame, Some(&space_id)), cx) else { return };
 		let (space, from) = (space_id.to_string(), from_rel.to_string());
-		if !into.is_empty() {
-			self.browse.expanded.insert(into);
-			self.browse.keep_open(&self.frame, self.space_id.as_ref(), cx);
-		}
 		self.run_mutation(cx, "move-entry", move || move_entry_now(&app, &space, &from, &dest));
 	}
 

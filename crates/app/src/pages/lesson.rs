@@ -588,8 +588,6 @@ impl LessonPage {
 	}
 }
 
-
-/// What the look draws the lesson page from.
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
 /// teacher drew by its SVG and the space color it is inked in, or the plan.
 #[derive(Clone)]
@@ -600,6 +598,7 @@ pub(crate) enum Enlarged {
 	Plan,
 }
 
+/// What the look draws the lesson page from.
 pub(crate) struct LessonModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<LessonPage>,

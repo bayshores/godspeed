@@ -32,15 +32,14 @@ impl LessonPage {
 	}
 
 	/// Esc with nothing open: stops the running reply, or asks before skipping the waiting
-	/// question or discarding the open problem. False when it had nothing to do.
-	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+	/// question or discarding the open problem.
+	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match esc_target(self.waiting_question(), self.homework.open_problem.is_some(), self.busy()) {
 			Some(EscTarget::StopReply) => self.stop(cx),
 			Some(EscTarget::SkipQuestion) => self.open_dialog(LessonDialogKind::SkipQuestion, window, cx),
 			Some(EscTarget::DiscardProblem) => self.open_dialog(LessonDialogKind::DiscardProblem, window, cx),
-			None => return false,
+			None => {}
 		}
-		true
 	}
 
 	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks,

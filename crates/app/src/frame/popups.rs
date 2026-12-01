@@ -196,9 +196,11 @@ impl Frame {
 		self.notify_notice(NoticeSpec { space_color: Some(color), words: format!("Closed {name}.").into(), error: false, undo: Some(undo) }, cx);
 	}
 
-	/// Shared post-delete cleanup: drops deleted lesson drafts from `view-state.json` and leaves the space.
+	/// Shared post-delete cleanup: drops what `view-state.json` kept for the space and its lessons, and
+	/// leaves the space.
 	pub(crate) fn finish_deleted_space(&mut self, space_id: SharedString, lesson_ids: &[String], cx: &mut Context<Self>) {
 		self.drop_lesson_drafts(lesson_ids, cx);
+		self.drop_space_views(&space_id);
 		if self.place.shown().space() == Some(&space_id) {
 			self.go(Place::Home, cx);
 		}

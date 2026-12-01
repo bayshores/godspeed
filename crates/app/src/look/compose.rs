@@ -110,11 +110,11 @@ impl Head {
 }
 
 /// The counts beside a space's tabs (`tabCount`): the share of its facts studied, in percent, its
-/// files, and its deadlines still coming up; none while its read is out.
+/// files, and its deadlines still coming up; the first and last none while their read is out.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TabCounts {
 	pub(crate) studied: Option<u32>,
-	pub(crate) files: Option<usize>,
+	pub(crate) files: usize,
 	pub(crate) deadlines: Option<usize>,
 	/// A scan found files the learner has not seen on the Files page yet.
 	pub(crate) files_new: bool,
@@ -125,20 +125,20 @@ impl TabCounts {
 	pub(crate) fn of(&self, page: SpacePage) -> Option<String> {
 		match page {
 			SpacePage::Progress => self.studied.map(|n| format!("{n}%")),
-			SpacePage::Files => self.files.map(|n| n.to_string()),
+			SpacePage::Files => Some(self.files.to_string()),
 			SpacePage::Deadlines => self.deadlines.map(|n| n.to_string()),
 			SpacePage::Graph => None,
 		}
 	}
 }
 
-/// Everything the frame hands the look to arrange.
 /// A page whose words stand in the top bar.
 pub(crate) enum BarPage {
 	Files(Entity<FilesPage>),
 	Graph(Entity<GraphPage>),
 }
 
+/// Everything the frame hands the look to arrange.
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
