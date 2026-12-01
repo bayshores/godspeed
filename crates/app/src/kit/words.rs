@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
@@ -106,6 +107,8 @@ pub(crate) struct Words {
 	/// Explicit slant override: `Some(true)` forces italic, `Some(false)` forces upright, `None`
 	/// applies the book quiet-italic rule.
 	slant: Option<bool>,
+	/// Joins the window's text selection, so a drag selects it and ⌘C copies it.
+	selectable: bool,
 }
 
 /// How a line meets the end of its room.
@@ -124,7 +127,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -157,6 +160,13 @@ impl Words {
 	}
 
 	/// At medium weight, as a lesson's title in the head.
+	/// Lets a drag select the words, as the learner's own lines can be in the Tauri app. It needs
+	/// a name, which its selection keeps across frames.
+	pub(crate) fn selectable(mut self) -> Words {
+		self.selectable = true;
+		self
+	}
+
 	pub(crate) fn medium(mut self) -> Words {
 		self.medium = true;
 		self
@@ -254,9 +264,13 @@ impl RenderOnce for Words {
 		let line = if self.struck { line.line_through() } else { line };
 		let line = if italic { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
+		let text: AnyElement = match (&self.name, self.selectable) {
+			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
+			_ => self.text.into_any_element(),
+		};
 		let element: AnyElement = match self.name {
-			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(self.text).test_support().into_any_element(),
-			None => line.child(self.text).into_any_element(),
+			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text).test_support().into_any_element(),
+			None => line.child(text).into_any_element(),
 		};
 		element
 	}

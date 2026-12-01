@@ -332,7 +332,7 @@ fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize
 		.px(px(16.))
 		.py(px(12.))
 		.gap(px(8.))
-		.when(!text.is_empty(), |col| col.child(Words::new(text.clone(), Role::Talk, tokens.text.one).named(PAGE, &format!("you-{at}")).wraps()))
+		.when(!text.is_empty(), |col| col.child(Words::new(text.clone(), Role::Talk, tokens.text.one).named(PAGE, &format!("you-{at}")).wraps().selectable()))
 		.children(files_row)
 		.test_support();
 

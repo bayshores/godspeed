@@ -52,7 +52,7 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files = message_files("lesson", at, files, window, cx);
 	let tokens = &cx.look().tokens;
-	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps());
+	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable());
 	let plate = sheet(space_color, cx)
 		.id(reg(&format!("lesson:plate-{at}")))
 		.max_w(relative(0.82))

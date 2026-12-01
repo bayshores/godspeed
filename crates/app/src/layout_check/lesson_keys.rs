@@ -2,7 +2,7 @@
 //! answers/steers/approvals, leads to the page it names, or leaves the lesson where it is.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -177,6 +177,33 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 	lesson.play(200);
 	lesson.press("plan-1-jump");
 	assert_eq!(lesson.read(|page| (page.following, page.homework.scrolled_up)), (false, true), "the done step did not go back to its answer");
+}
+
+#[test]
+fn a_drag_selects_the_learners_own_line_and_cmd_c_copies_it() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	lesson.press("stop");
+	lesson.play(300);
+	let at = lesson.read(|page| page.blocks.iter().rposition(|block| matches!(block, Block::Plate(..)))).expect("the hint was sent");
+	let line = lesson.bounds(ElementId::Name(format!("txt:lesson:plate-{at}").into()));
+	let (from, to) = (point(line.left() + px(1.), line.center().y), point(line.right() - px(1.), line.center().y));
+	lesson
+		.cx
+		.update_window(lesson.window, |_, window, cx| {
+			for event in [
+				PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, click_count: 1, ..Default::default() }),
+				PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() }),
+				PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, click_count: 1, ..Default::default() }),
+			] {
+				window.dispatch_event(event, cx);
+				window.render_frame(cx);
+			}
+			window.press("cmd-c", cx);
+		})
+		.unwrap();
+	let copied = lesson.cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+	assert_eq!(copied.as_deref(), Some("Give me a hint"), "the learner's line was not selected and copied");
 }
 
 #[test]
