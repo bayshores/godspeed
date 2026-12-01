@@ -16,13 +16,14 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, pixel};
 use crate::look::ActiveLook as _;
 
-type OnBar = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type OnBar = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// Where the matches are and how to walk them: the line ("2 of 5", "No match") and a step forward
 /// (`true`) or back.
 pub(super) struct Found {
 	pub(super) said: Option<String>,
-	pub(super) step: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+	pub(super) step: OnStep,
 }
 
 pub(super) struct BarFind<'a> {

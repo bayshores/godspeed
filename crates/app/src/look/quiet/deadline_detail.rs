@@ -113,31 +113,31 @@ pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &
 		.into_any_element()
 }
 
+/// What the teacher is doing for this deadline while a request runs.
+fn request_banner(model: &DeadlineDetailModel, kind: RequestKind, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	h_flex()
+		.id(reg("deadline:request-banner"))
+		.w_full()
+		.items_center()
+		.gap(px(10.))
+		.px(px(14.))
+		.py(px(10.))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.selected)
+		.child(div().size(px(8.)).flex_none().rounded(px(0.)).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
+		.child(Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one).named(DETAIL_PAGE, "req-running").wraps())
+		.test_support()
+		.into_any_element()
+}
+
 fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: &DetailSnap, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let past = is_overdue(&detail.deadline, model.now_ms);
 	let material = deadline_material(&detail.files, &detail.deadline, &detail.all_deadlines, &detail.coverage);
 	let requesting = snap.request_busy || detail.request.running.is_some();
 	let ask_ref = snap.ask_error.as_ref().map(|(k, m)| (*k, m.as_ref()));
 
-	let running_banner = detail.request.running.map(|kind| {
-		let tokens = &cx.look().tokens;
-		h_flex()
-			.id(reg("deadline:request-banner"))
-			.w_full()
-			.items_center()
-			.gap(px(10.))
-			.px(px(14.))
-			.py(px(10.))
-			.rounded(tokens.radius.row)
-			.bg(tokens.surface.selected)
-			.child(div().size(px(8.)).flex_none().rounded(px(0.)).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
-			.child(
-				Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one)
-					.named(DETAIL_PAGE, "req-running")
-					.wraps(),
-			)
-			.test_support()
-	});
+	let running_banner = detail.request.running.map(|kind| request_banner(model, kind, cx));
 
 	let save_err_el = snap
 		.save_error

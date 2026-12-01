@@ -11,7 +11,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Window, div, px};
 
-use super::bar_find::{BarFind, Found, bar_find};
+use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::ctl;
@@ -98,7 +98,7 @@ pub(super) fn lesson_bar_actions(
 
 /// Find in the lesson's text: the glass, or the field with how many places it found.
 fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>, usize, Option<usize>)>, narrow: bool, cx: &App) -> AnyElement {
-	let toggle = |lesson: &Entity<LessonPage>| -> Rc<dyn Fn(&mut Window, &mut App)> {
+	let toggle = |lesson: &Entity<LessonPage>| -> OnBar {
 		let lesson = lesson.clone();
 		Rc::new(move |window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
