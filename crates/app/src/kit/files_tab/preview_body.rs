@@ -155,8 +155,7 @@ fn markdown_preview_block(
 			.p(px(14.))
 			.rounded(tokens.radius.row)
 			.bg(tokens.surface.page)
-			.font_family(tokens.fonts.mono)
-			.child(Words::new(text, Role::Ui, tokens.text.one).named(PAGE, "prev-raw").wraps())
+			.child(Words::new(text, Role::Code, tokens.text.one).named(PAGE, "prev-raw").wraps())
 			.into_any_element()
 	};
 	v_flex()
@@ -187,8 +186,7 @@ fn text_preview_block(page: &Entity<FilesPage>, text: String, cx: &App) -> AnyEl
 				.p(px(14.))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.page)
-				.font_family(tokens.fonts.mono)
-				.child(Words::new(text, Role::Ui, tokens.text.one).named(PAGE, "prev-text").wraps()),
+				.child(Words::new(text, Role::Code, tokens.text.one).named(PAGE, "prev-text").wraps()),
 		)
 		.test_support()
 		.into_any_element()
