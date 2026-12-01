@@ -373,37 +373,33 @@ fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 	h.until("open_page visits even with Follow off", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == deadlines_place));
 }
 
-/// Follow to a space the space list has not caught up with waits for it, rather than landing and
-/// being sent back Home by the older list, and its Back still returns.
+/// A page reached before the space list has its space open, as when Follow goes where the teacher
+/// works in a space it made a moment ago, stays until a newer list says the space is gone.
 #[test]
-fn follow_to_a_space_not_listed_yet_waits_for_it_and_back_still_returns() {
+fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
 	let mut h = LiveActivityHarness::open();
-	// The list holds the space closed, as an older list holds a space just reopened.
-	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Brand new" })).unwrap()["id"].str_or_empty().to_owned();
-	h.app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
-	let listed_closed = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>, id: &str| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == id && space.closed)));
-	h.until("the list has the space closed", |cx, _, frame| listed_closed(cx, frame, &space_id));
-	let action = json!({ "id": "act_new", "at": iso(clock::now_ms()), "agent": "Claude", "label": "Adding notes", "spaceId": space_id.clone(), "target": { "kind": "file", "id": "f_1" }, "page": "/space/files" });
-	h.app.events.emit(EventKind::AgentAction, action);
-	settle(&mut h.cx, h.window);
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Follow went to a space the list does not have open");
-	h.app.stores.spaces.update_space(&space_id, &json!({ "closed": false })).unwrap();
-	let files = Place::Space { id: space_id.into(), page: SpacePage::Files };
-	h.until("Follow goes once the list has the space", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == files));
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.follow_back(cx)));
-	settle(&mut h.cx, h.window);
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Back after a waited Follow");
+	let spaces = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>, id: &str, closed: bool| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == id && space.closed == closed)));
+	let made = h.app.stores.spaces.create_space(&json!({ "name": "Brand new" })).unwrap()["id"].str_or_empty().to_owned();
+	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
+	h.until("the list has the space closed", |cx, _, frame| spaces(cx, frame, &made, true));
 
-	// A move of the learner's own while Follow waits drops the wait: the reopened space pulls
-	// nobody away later.
-	let later = h.app.stores.spaces.create_space(&json!({ "name": "Later" })).unwrap()["id"].str_or_empty().to_owned();
-	h.app.stores.spaces.update_space(&later, &json!({ "closed": true })).unwrap();
-	h.until("the list has the second space closed", |cx, _, frame| listed_closed(cx, frame, &later));
-	let action = json!({ "id": "act_later", "at": iso(clock::now_ms()), "agent": "Claude", "label": "Adding notes", "spaceId": later.clone(), "target": { "kind": "file", "id": "f_2" }, "page": "/space/files" });
-	h.app.events.emit(EventKind::AgentAction, action);
+	// The space opens and the window goes there before the list hears of it; the older list then
+	// tells the frame something changed.
+	let files = Place::Space { id: made.clone().into(), page: SpacePage::Files };
+	h.cx.update(|cx| {
+		h.app.stores.spaces.update_space(&made, &json!({ "closed": false })).unwrap();
+		h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx));
+		let feed = h.frame.read(cx).feed().clone();
+		feed.update(cx, |_, cx| cx.notify());
+	});
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "an older list sent the page Home");
+	h.until("the list has the space open", |cx, _, frame| spaces(cx, frame, &made, false));
 	settle(&mut h.cx, h.window);
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Ask(None), cx)));
-	h.app.stores.spaces.update_space(&later, &json!({ "closed": false })).unwrap();
-	h.until("the list has the second space open", |cx, _, frame| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == later && !space.closed))));
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Ask(None), "a dropped wait moved the learner");
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "the page left once the list had its space");
+
+	// A space that stays closed is sent Home once the newer list says so.
+	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
+	h.until("the page goes Home once its space closes", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx)));
+	h.until("a page of a closed space goes Home", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
 }

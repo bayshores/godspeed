@@ -138,8 +138,13 @@ pub(crate) struct Frame {
 	lesson_start: LessonStartState,
 	/// A reopen save started from a Close space notice's Undo key.
 	_reopen: Task<()>,
-	/// A newly created or reopened space waiting for `Feed` to list it open before navigating.
+	/// A newly created or reopened space waiting for `Feed` to list it open before navigating, so
+	/// its tab is in the bar as the window arrives.
 	pending_space: Option<SharedString>,
+	/// The read of the spaces that must land before the shown page's space counts as gone: the
+	/// window reached it while the list did not have it open, as when the teacher works in a space
+	/// it made a moment ago.
+	unlisted: Option<u64>,
 	/// The pages' models, kept between frames, and how many times the feed and each page have
 	/// changed, which a kept model is checked against.
 	models: Models,
@@ -308,6 +313,7 @@ impl Frame {
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
 			pending_space: None,
+			unlisted: None,
 			models: Models::default(),
 			changes: Changes::default(),
 			home,
@@ -397,8 +403,7 @@ impl Frame {
 				frame.pending_space = None;
 				frame.go(Place::Space { id: pending, page: crate::pages::SpacePage::Progress }, cx);
 			}
-			frame.retry_waiting_follow(cx);
-			if frame.gone(frame.place.shown(), cx) {
+			if frame.gone(frame.place.shown(), cx) && !frame.awaiting_spaces(cx) {
 				frame.go(Place::Home, cx);
 			}
 			if *frame.place.shown() == Place::Study {

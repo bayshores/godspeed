@@ -40,8 +40,8 @@ impl Frame {
 		self.travel(place, cx);
 	}
 
-	/// Navigates to `space_id`'s Progress once `Feed` lists it open, avoiding a race where a stale
-	/// space list bounces a newly created or reopened space back to Home.
+	/// Navigates to `space_id`'s Progress once `Feed` lists it open, so the space's tab is in the
+	/// bar as the window arrives.
 	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
 		if self.app.is_none() || self.space_is_open(&space_id, cx) {
 			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
@@ -93,6 +93,12 @@ impl Frame {
 			}
 		}
 		self.arrive(&place, cx);
+		// A page reached before the list has its space open waits for a newer list before it
+		// counts as gone: an older list would send it Home.
+		self.unlisted = None;
+		if self.gone(&place, cx) {
+			self.unlisted = self.feed.update(cx, |feed, cx| feed.reread_spaces(cx));
+		}
 		if changing {
 			let to_space = place.space().cloned().or_else(|| self.last_space.clone());
 			let open_spaces: Vec<crate::records::spaces::Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|s| !s.closed).cloned().collect();
@@ -102,6 +108,11 @@ impl Frame {
 			self.tell(cx);
 		}
 		cx.notify();
+	}
+
+	/// Whether a newer read of the spaces must land before the shown page can count as gone.
+	pub(super) fn awaiting_spaces(&self, cx: &App) -> bool {
+		self.unlisted.is_some_and(|read| self.feed.read(cx).spaces_landed() < read)
 	}
 
 	/// A place in a space that is no longer open, once the spaces are read.

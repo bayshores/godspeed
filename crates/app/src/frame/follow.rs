@@ -16,28 +16,12 @@ use crate::pages::Place;
 use crate::pages::activity::FollowSlipModel;
 use crate::route;
 
-/// How long a Follow move waits for its space to be listed open: the list catches up within a
-/// read, so a longer wait means the space stays closed.
-const SPACE_WAIT_MS: i64 = 10_000;
-
-/// A Follow move to a space the space list does not have open yet, as when the teacher works in a
-/// space it made or reopened a moment ago: moving now would land on a page the older list sends
-/// back Home.
-struct Waiting {
-	page: String,
-	space_id: SharedString,
-	keys: Vec<SharedString>,
-	asked: bool,
-	since: i64,
-}
-
 /// Per-window Follow state, queued tour visits, Follow slip expansion, and lit targets.
 pub(super) struct FollowEngine {
 	busy: Option<(i64, FollowPause)>,
 	queue: Vec<AgentActionRecord>,
 	held: Option<AgentActionRecord>,
 	return_to: Option<Place>,
-	waiting: Option<Waiting>,
 	/// True while `navigate_to_page` is moving the window automatically so `return_to` stays set.
 	tour_moving: bool,
 	pub(super) lit: LitTargets,
@@ -57,7 +41,6 @@ impl Default for FollowEngine {
 			queue: Vec::new(),
 			held: None,
 			return_to: None,
-			waiting: None,
 			tour_moving: false,
 			lit: LitTargets::default(),
 			slip_open: false,
@@ -220,13 +203,6 @@ impl Frame {
 			return;
 		}
 		if !same_place(safe, space_id, &here_path, here_space.as_deref()) {
-			if let Some(space) = space_id.map(SharedString::from)
-				&& self.app.is_some()
-				&& !self.space_is_open(&space, cx)
-			{
-				self.follow.waiting = Some(Waiting { page: page.to_owned(), space_id: space, keys: target_keys.to_vec(), asked, since: clock::now_ms() });
-				return;
-			}
 			if !asked && self.follow.return_to.is_none() {
 				self.follow.return_to = Some(self.place.shown().clone());
 			}
@@ -280,7 +256,6 @@ impl Frame {
 	pub(super) fn on_follow_toggle(&mut self, on: bool) {
 		if !on {
 			self.follow.queue.clear();
-			self.follow.waiting.take_if(|waiting| !waiting.asked);
 			self.follow._tour = Task::ready(());
 			self.follow._resume = Task::ready(());
 		}
@@ -299,32 +274,12 @@ impl Frame {
 		}
 	}
 
-	/// Makes the Follow move that waits for its space once the space list has it open, as Follow
-	/// would have made it then; drops it once it is too old, or Follow went off for a tour move.
-	pub(super) fn retry_waiting_follow(&mut self, cx: &mut Context<Self>) {
-		let Some(waiting) = self.follow.waiting.take() else { return };
-		let now = clock::now_ms();
-		if now - waiting.since > SPACE_WAIT_MS || (!waiting.asked && !self.view_state.state().follow) {
-			return;
-		}
-		let paused = !waiting.asked && follow_pause(self.follow_state(), self.has_open_modal(cx), now).is_some();
-		if paused || !self.space_is_open(&waiting.space_id, cx) {
-			self.follow.waiting = Some(waiting);
-			return;
-		}
-		self.navigate_to_page(&waiting.page, Some(&waiting.space_id), &waiting.keys, waiting.asked, cx);
-	}
-
 	/// Keeps lit target state, `return_to`, and held offers clean when the learner changes pages.
 	pub(super) fn follow_on_navigate(&mut self) {
 		let (here_path, here_space) = self.current_place_info();
 		self.follow.lit.leave_page(&here_path);
 		if !self.follow.tour_moving || self.follow.return_to.as_ref() == Some(self.place.shown()) {
 			self.follow.return_to = None;
-		}
-		// The learner moved on, so a move still waiting for its space no longer fits.
-		if !self.follow.tour_moving {
-			self.follow.waiting = None;
 		}
 		if let Some(held) = &self.follow.held
 			&& !held_still(held, &here_path, here_space.as_deref(), clock::now_ms())
@@ -347,7 +302,6 @@ impl Frame {
 			if !prev_live {
 				self.follow.lit.clear();
 				self.follow.return_to = None;
-				self.follow.waiting = None;
 				self.follow.round_ended_at = None;
 				self.follow._done_hide = Task::ready(());
 			}

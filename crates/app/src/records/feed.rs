@@ -68,6 +68,9 @@ pub(crate) struct Feed {
 	/// Each tick's save while it is out, by the deadline's id or the outline's key.
 	saving: HashMap<SharedString, Task<()>>,
 	reading_spaces: Task<()>,
+	/// How many reads of the spaces have begun, and the number of the one that last landed.
+	spaces_reads: u64,
+	spaces_landed: u64,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
 	reading_lessons: Task<()>,
@@ -97,7 +100,7 @@ impl Feed {
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
 		let read_deadlines = data.deadlines.ready().cloned();
 		let idle = || Task::ready(());
-		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), reading_deadlines: idle(), reading_teacher: idle(), reading_lessons: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
+		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), spaces_reads: 0, spaces_landed: 0, reading_deadlines: idle(), reading_teacher: idle(), reading_lessons: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
@@ -274,9 +277,24 @@ impl Feed {
 		}
 	}
 
+	/// Reads the spaces again, and gives the number of that read, which `spaces_landed` reaches once
+	/// it or a later read has landed. None for a fixed feed, which reads nothing.
+	pub(crate) fn reread_spaces(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+		self.app.as_ref()?;
+		self.read_spaces(cx);
+		Some(self.spaces_reads)
+	}
+
+	pub(crate) fn spaces_landed(&self) -> u64 {
+		self.spaces_landed
+	}
+
 	fn read_spaces(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		self.reading_spaces = bridge::read(cx, "spaces", move || spaces_with_found(&app), |feed, read, cx| {
+		self.spaces_reads += 1;
+		let number = self.spaces_reads;
+		self.reading_spaces = bridge::read(cx, "spaces", move || spaces_with_found(&app), move |feed, read, cx| {
+			feed.spaces_landed = number;
 			feed.data.spaces = read.map_or_else(|why| failed("the spaces", why), Read::Ready);
 			feed.read_progress(cx);
 			cx.notify();
