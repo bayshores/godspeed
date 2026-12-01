@@ -13,6 +13,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, PinchEvent, Pixels, ScrollEvent, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::menu_row::menu_row;
 use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
@@ -151,6 +152,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		(act_share, drw_share, map_share)
 	});
 
+	let row = menu_row(&parts, window, cx);
 	let bar = top_bar(&parts, window, cx);
 	let right_strip = strip(&parts, window, cx);
 	let space_tabs = match &parts.head {
@@ -224,7 +226,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.test_support();
 
 	let body = h_flex().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas).children(column).child(right_strip);
-	v_flex().relative().size_full().bg(bar_bg).child(bar).child(body).into_any_element()
+	v_flex().relative().size_full().bg(bar_bg).children(row).child(bar).child(body).into_any_element()
 }
 
 fn build_left_drawer(parts: &FrameParts, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

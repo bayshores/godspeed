@@ -10,6 +10,7 @@ mod first_run;
 mod follow;
 mod keys;
 mod magnify;
+mod menu_row;
 mod moves;
 mod pages;
 mod saved;
@@ -187,6 +188,8 @@ pub(crate) struct Frame {
 	_settled: Task<()>,
 	/// Upkeep check event listener (`EventKind::SpaceChecked`) for the corner Undo card.
 	_space_checked: Task<()>,
+	/// The menu row above the top bar on Windows and Linux.
+	menu_row: menu_row::MenuRow,
 }
 
 impl Frame {
@@ -241,15 +244,18 @@ impl Frame {
 		Frame::holding(None, feed, None, view_state, Audio::silent(), window, cx)
 	}
 
+	/// The window came to the front or left it. The Mac's Reduce motion switch is read again, so
+	/// turning it on in System Settings counts on return.
+	fn window_switched(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+		self.menu_row.window_switched();
+		apply_system_reduce_motion(cx);
+		cx.notify();
+	}
+
 	fn holding(app: Option<Arc<gs_services::App>>, feed: Entity<Feed>, bar: Option<Entity<LessonBar>>, view_state: ViewStateStore, mut audio: Audio, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		audio.sync_settings(feed.read(cx).data().sounds);
 		let _feed = Frame::watch(&feed, cx);
-		// The Mac's Reduce motion switch is read again each time the window comes to the front, so
-		// turning it on in System Settings counts on return.
-		let _activation = cx.observe_window_activation(window, |_, _, cx| {
-			apply_system_reduce_motion(cx);
-			cx.notify();
-		});
+		let _activation = cx.observe_window_activation(window, Frame::window_switched);
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone(), app.clone()));
@@ -335,6 +341,7 @@ impl Frame {
 			startup_due: false,
 			_settled: Task::ready(()),
 			_space_checked: Task::ready(()),
+			menu_row: menu_row::MenuRow::default(),
 		};
 		frame._pages = frame.observe_pages(cx);
 		frame._bounds = frame.watch_window_state(window, cx);
@@ -638,6 +645,7 @@ impl Render for Frame {
 			noise_playing: self.audio.noise_playing(),
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
+			menu_row: self.menu_row.shown,
 		};
 		let (notices, shortcuts, about, search, ask) = (
 			self.notices_drawn(window, cx),

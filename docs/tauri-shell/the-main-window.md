@@ -16,6 +16,15 @@
 
 The window is built by `window::create`: the shim, the navigation and new-window rules, downloads, the window color, the page's own drops, the Windows browser arguments and the debug profile above, and `allow_link_preview(false)` on the Mac.
 
+### The gpui app's title bar on Windows and Linux
+
+The gpui app (`crates/app`) has no system title bar on Windows: its top bar is the window's top edge. On Linux the system draws one where it can (KDE, X11); GNOME on Wayland draws none.
+
+| Part | What it does | Code |
+|---|---|---|
+| Menu row | A lone Alt shows a 32 px row above the top bar, which moves the page down. It holds the menus of `os::menus` (godspeed, Edit, View, Window, Help) as bar words, each opening the app's own hanging menu with the item's key beside it. Alt again, Esc or a pick hides it. | `crates/app/src/look/quiet/menu_row.rs`, `crates/app/src/frame/menu_row.rs` |
+| Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a press there acts as the system's button does, snap layouts included. | `crates/app/src/look/quiet/top_bar/window_keys.rs` |
+
 ### Mac traffic lights
 
 tao puts the first light's left edge at x and its center at y - 2, so the lights span x 16 to 76 with centers on y 23 in the 48 px top bar. AppKit moves the lights back to their default place on every title change and when a hidden window first shows. So the title handler sets the title through `mac::window::set_title`, and `show` sets it again after showing.

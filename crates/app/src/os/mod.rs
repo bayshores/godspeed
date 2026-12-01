@@ -3,8 +3,8 @@
 //! `ShellLink`).
 
 pub(crate) mod bug_report;
-#[cfg(test)]
-mod lone_alt;
+#[cfg(any(test, not(target_os = "macos")))]
+pub(crate) mod lone_alt;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
 pub(crate) mod menus;

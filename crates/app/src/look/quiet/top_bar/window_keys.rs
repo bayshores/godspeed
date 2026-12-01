@@ -1,0 +1,48 @@
+//! The window's minimize, maximize and close keys at the right end of the top bar, where a window
+//! without the system's title bar keeps them: always on Windows, and on Linux when the system
+//! draws no title bar. On Windows each key is also the system's own button area, so a press there
+//! works as the system title bar's does, snap layouts on maximize included.
+
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{Action, AnyElement, App, Decorations, Window, WindowControlArea, div, px};
+
+use super::WORD_H;
+use crate::kit::ctl;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::look::ActiveLook as _;
+use crate::os::menus::{CloseWindow, MinimizeWindow, ZoomWindow};
+
+/// A window key's width, the system's own.
+const KEY_W: f32 = 46.;
+
+/// A key's name, its tip, its glyph, the system's area for it and what a press does.
+type WindowKey = (&'static str, &'static str, PixelGlyph, WindowControlArea, Box<dyn Action>);
+
+/// The window keys, when the system draws none.
+pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
+	let system_draws_them = cfg!(target_os = "macos") || (cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server));
+	if system_draws_them {
+		return None;
+	}
+	let (maximize, glyph) = if window.is_maximized() { ("Restore", PixelGlyph::Restore) } else { ("Maximize", PixelGlyph::Maximize) };
+	let keys: [WindowKey; 3] = [
+		("minimize", "Minimize", PixelGlyph::Minus, WindowControlArea::Min, Box::new(MinimizeWindow)),
+		("maximize", maximize, glyph, WindowControlArea::Max, Box::new(ZoomWindow)),
+		("close", "Close", PixelGlyph::Close, WindowControlArea::Close, Box::new(CloseWindow)),
+	];
+	let ink = cx.look().tokens.bar.ink;
+	let keys = keys.map(|(thing, tip, glyph, area, action)| {
+		let key = Key::new(ctl("top-bar", thing), KeyKind::Bar)
+			.h(px(WORD_H))
+			.w(px(KEY_W))
+			.corner(px(0.))
+			.justify_center()
+			.tip(tip)
+			.child(PixelIcon::new(glyph).color(ink))
+			.on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx));
+		div().flex_none().window_control_area(area).child(key)
+	});
+	Some(h_flex().flex_none().h_full().items_center().children(keys).into_any_element())
+}

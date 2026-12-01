@@ -34,6 +34,7 @@ mod screens_lesson_layout;
 mod screens_lesson_panels;
 mod screens_live_lesson;
 mod screens_magnified;
+mod screens_menu_row;
 mod screens_mock;
 mod screens_os_menus;
 mod screens_pan_zoom;

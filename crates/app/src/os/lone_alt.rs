@@ -1,7 +1,10 @@
 //! A lone Alt on Windows and Linux: Alt pressed and released with no other key, button or window
-//! switch in between, which shows or hides the menu bar in the system's own windows.
+//! switch in between. It shows or hides the menu row, as it does a system window's menu bar.
 
 use gpui_kit::Modifiers;
+
+/// The names gpui gives the modifier keys themselves.
+const MODIFIER_KEYS: [&str; 8] = ["alt", "shift", "control", "ctrl", "platform", "super", "cmd", "fn"];
 
 /// Follows the modifier keys between presses.
 pub(crate) struct LoneAlt {
@@ -29,8 +32,16 @@ impl LoneAlt {
 		lone
 	}
 
-	/// A key that is not a modifier went down, a mouse button was pressed, or the window lost focus
-	/// (Alt and Tab switching windows): the Alt held now is not a lone one.
+	/// The key `key` went down. Some systems report a modifier's own press as a key too, which
+	/// changes nothing; any other key means the Alt held now is not a lone one.
+	pub(crate) fn key(&mut self, key: &str) {
+		if !MODIFIER_KEYS.contains(&key) {
+			self.interrupt();
+		}
+	}
+
+	/// A mouse button was pressed, or the window came to the front or left it (Alt and Tab
+	/// switching windows): the Alt held now is not a lone one.
 	pub(crate) fn interrupt(&mut self) {
 		self.armed = false;
 	}
@@ -66,8 +77,17 @@ mod tests {
 	fn another_key_between_cancels() {
 		let mut keys = LoneAlt::default();
 		keys.modifiers(&alt());
-		keys.interrupt();
+		keys.key("f");
 		assert!(!keys.modifiers(&Modifiers::none()));
+	}
+
+	#[test]
+	fn alt_reported_as_a_key_too_is_still_lone() {
+		let mut keys = LoneAlt::default();
+		keys.key("alt");
+		keys.modifiers(&alt());
+		keys.key("alt");
+		assert!(keys.modifiers(&Modifiers::none()));
 	}
 
 	#[test]
