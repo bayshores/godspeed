@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Entity, Pixels, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
 
 use crate::bridge;
@@ -91,6 +91,9 @@ pub(crate) struct GraphPage {
 	pub(crate) selected_fact: Option<SharedString>,
 	pub(crate) hovered_topic: Option<SharedString>,
 	pub(crate) hovered_fact: Option<SharedString>,
+	/// The picture's place in the Tab order, and the topic its keys are on.
+	pub(crate) keys: FocusHandle,
+	pub(crate) keyed_topic: Option<SharedString>,
 	pub(crate) links_expanded: bool,
 	pub(crate) cam: Option<Cam>,
 	pub(crate) saved_back: Option<Cam>,
@@ -135,6 +138,7 @@ pub(crate) struct GraphModel {
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
 	pub(crate) hovered_topic: Option<SharedString>,
+	pub(crate) keyed_topic: Option<SharedString>,
 	pub(crate) hovered_fact: Option<SharedString>,
 	pub(crate) links_expanded: bool,
 	pub(crate) chains_open: bool,
@@ -167,6 +171,7 @@ impl GraphModel {
 			selected_topic: g.selected_topic.clone(),
 			selected_fact: g.selected_fact.clone(),
 			hovered_topic: g.hovered_topic.clone(),
+			keyed_topic: g.keyed_topic.clone(),
 			hovered_fact: g.hovered_fact.clone(),
 			links_expanded: g.links_expanded,
 			chains_open: g.chains_open,
@@ -245,6 +250,8 @@ impl GraphPage {
 			selected_fact: None,
 			hovered_topic: None,
 			hovered_fact: None,
+			keys: cx.focus_handle().tab_stop(true),
+			keyed_topic: None,
 			links_expanded: false,
 			cam: None,
 			saved_back: None,

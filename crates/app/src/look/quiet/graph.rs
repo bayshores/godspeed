@@ -153,7 +153,7 @@ fn ready_graph(
 			.min_h_0()
 			.w_full()
 			.px(pad_x)
-			.child(constellation_canvas(model, data, scene, cam, note, reveal, cx));
+			.child(constellation_canvas(model, data, scene, cam, (note, reveal), window, cx));
 		let slip = moving_panel.map(|p| div().flex_none().w_full().px(pad_x).pt(px(8.)).child(p));
 		v_flex().flex_1().min_h_0().w_full().child(picture).children(slip).into_any_element()
 	};

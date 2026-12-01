@@ -266,3 +266,31 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		check_settled(&mut cx, window, &frame, class, "graph-no-space-empty");
 	}
 }
+
+#[test]
+fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_opens_one() {
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	let graph = cx.update(|cx| frame.read(cx).graph().clone());
+	let keys = cx.update(|cx| graph.read(cx).keys.clone());
+	let press = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(cx, window);
+	};
+	for _ in 0..60 {
+		if cx.update_window(window, |_, window, _| keys.is_focused(window)).unwrap() {
+			break;
+		}
+		press(&mut cx, "tab");
+	}
+	assert!(cx.update_window(window, |_, window, _| keys.is_focused(window)).unwrap(), "Tab did not reach the picture");
+	let lit = cx.update(|cx| graph.read(cx).keyed_topic.clone());
+	let moved = ["right", "down", "left", "up"].into_iter().find_map(|key| {
+		press(&mut cx, key);
+		cx.update(|cx| graph.read(cx).keyed_topic.clone()).filter(|now| Some(now) != lit.as_ref())
+	});
+	assert!(moved.is_some(), "no arrow moved to another topic");
+	press(&mut cx, "enter");
+	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), moved, "Enter did not open the lit topic");
+}

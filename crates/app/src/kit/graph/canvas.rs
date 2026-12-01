@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
 use gs_core::study::progress::TopicStatus;
 
 use super::reveal::ConstellationReveal;
@@ -14,7 +14,8 @@ use super::{PAGE, paint_moon, star_hsla, topic_hsla};
 use crate::derive::graph::{Cam, CamFrame, FindMatches, MOON_PITCH, Proj, STAR_CAP, fact_is_lit, is_near, pitch_of, project};
 use crate::derive::graph_figures::{EdgeSeg, Figures, fact_path, rest_lines, route_topic_link};
 use crate::derive::graph_layout::{Cluster, MARK_W, NAME_LINE, NAME_PX, Sky, names_hidden};
-use crate::kit::reg_fills;
+use crate::kit::{ctl, focus, reg_fills};
+use crate::pages::graph_keys::stop;
 use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
 use crate::pages::graph::{CachedScene, GraphModel};
@@ -41,13 +42,15 @@ struct PaintState {
 	reveal: ConstellationReveal,
 }
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, cam: Cam, note: Option<String>, reveal: ConstellationReveal) -> PaintState {
+fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, cam: Cam, note: Option<String>, reveal: ConstellationReveal, keys_in: bool) -> PaintState {
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
 	let rest_edges = if near { Vec::new() } else { rest_lines(&scene.sky, &data.topic_links) };
-	let lead_topic = model.hovered_topic.as_deref().or(model.selected_topic.as_deref());
+	// While the keys are in the picture, their stop is lit as the pointer lights a topic.
+	let hovered_topic = model.hovered_topic.as_deref().map(str::to_owned).or_else(|| keys_in.then(|| stop(&scene.sky, model.keyed_topic.as_deref(), model.selected_topic.as_deref()).map(|k| k.topic_id.clone())).flatten());
+	let lead_topic = hovered_topic.as_deref().or(model.selected_topic.as_deref());
 	let lit_edges: Vec<EdgeSeg> = if near {
 		Vec::new()
 	} else if let Some(tid) = lead_topic {
@@ -72,7 +75,7 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, c
 		facts,
 		selected_topic: model.selected_topic.as_ref().map(|s| s.to_string()),
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
-		hovered_topic: model.hovered_topic.as_ref().map(|s| s.to_string()),
+		hovered_topic,
 		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
 		matches: model.matches.clone(),
 		hide_names: names_hidden(scene.frame.scale),
@@ -87,11 +90,12 @@ pub(crate) fn constellation_canvas(
 	data: &GraphData,
 	scene: CachedScene,
 	cam: Cam,
-	note: Option<String>,
-	reveal: ConstellationReveal,
+	(note, reveal): (Option<String>, ConstellationReveal),
+	window: &Window,
 	cx: &App,
 ) -> AnyElement {
-	let paint_state = build_paint_state(model, data, scene, cam, note, reveal);
+	let keys = model.page.read(cx).keys.clone();
+	let paint_state = build_paint_state(model, data, scene, cam, note, reveal, focus::within(&keys, window, cx));
 
 	let bounds_cell = model.page.read(cx).last_canvas_bounds.clone();
 	let page_wheel = model.page.clone();
@@ -104,6 +108,7 @@ pub(crate) fn constellation_canvas(
 	let bounds_move = bounds_cell.clone();
 	let page_up = model.page.clone();
 	let bounds_up = bounds_cell.clone();
+	let page_keys = model.page.clone();
 
 	div()
 		.id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room"))
@@ -156,13 +161,26 @@ pub(crate) fn constellation_canvas(
 			page_up.update(cx, |g, cx| g.pointer_up(sx, sy, cx));
 		})
 		.child(
-			canvas(
-				move |bounds, _, _| {
-					bounds_cell.set(bounds);
-				},
-				move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
-			)
-			.size_full(),
+			// The picture is one stop of the Tab order; its keys move between the topics.
+			div()
+				.id(ctl(PAGE, "topics"))
+				.size_full()
+				.test_support()
+				.track_focus(&keys)
+				.on_key_down(move |event: &KeyDownEvent, _, cx| {
+					if page_keys.update(cx, |g, cx| g.key_down(event, cx)) {
+						cx.stop_propagation();
+					}
+				})
+				.child(
+					canvas(
+						move |bounds, _, _| {
+							bounds_cell.set(bounds);
+						},
+						move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
+					)
+					.size_full(),
+				),
 		)
 		.test_support()
 		.into_any_element()
