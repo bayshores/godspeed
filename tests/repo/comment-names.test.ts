@@ -1,6 +1,6 @@
 /**
  * A comment names only what exists, and holds no history. In the comments of every TypeScript,
- * JavaScript and Rust file of the repo:
+ * JavaScript and Rust file of the repo outside `vendor/`:
  * - A name in backticks that looks like code (a case change inside it, or an underscore) is written
  *   in the repo's code, or in the type declarations of a package the repo installs, which covers
  *   the Node and library calls a comment cites. Commands, flags and plain words in backticks are
@@ -67,6 +67,8 @@ it("every comment names only code that exists, and holds no history", () => {
 	const allowed = JSON.parse(readFileSync(path.join(root, LIST), "utf-8")) as Record<string, number>;
 	const found = new Map<string, { count: number; lines: string[] }>();
 	for (const comment of repo.comments) {
+		// Vendored crates keep their authors' comments, so a later update of the copy stays a plain diff.
+		if (comment.file.startsWith("vendor/")) continue;
 		for (const name of untrue(comment.text, comment.file, known)) {
 			const key = `${comment.file}: ${name}`;
 			const seen = found.get(key) ?? { count: 0, lines: [] };
