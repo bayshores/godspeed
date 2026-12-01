@@ -41,11 +41,12 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 	let border = window.with_element_namespace(reg("study:topic-box"), |window| motion::to("border", if focused { border_focus } else { border_rest }, moves_focus, Travel::Tone, window, cx));
 
 	let tokens = &cx.look().tokens;
+	// Item size on snug lines (`leading-snug`).
 	let textarea = Textarea::new(&field_entity)
 		.appearance(false)
 		.font_family(tokens.fonts.ui)
 		.text_size(tokens.type_.section.size)
-		.line_height(tokens.type_.section.line)
+		.line_height(px(23.))
 		.text_color(tokens.text.one);
 
 	let can_pick = !model.facts.is_empty() || picks_count > 0;
@@ -117,7 +118,9 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 		.border_color(border)
 		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
 		.children(tray)
-		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(86.)).py(px(12.)).child(textarea).test_support())
+		// The kit's multi-line field keeps 12 px of room at its sides and 8 px over and under its
+		// text, so its box gives that much less for the text to start where Tauri's does.
+		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(86.)).ml(px(-12.)).py(px(4.)).child(textarea).test_support())
 		.child(controls)
 		.test_support();
 
