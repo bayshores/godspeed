@@ -125,7 +125,7 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 	if controls.is_empty() {
 		return TabWalk { controls, reached: Vec::new(), own_keys: Vec::new(), breaches: Vec::new() };
 	}
-	let round = tab_round(cx, window, frame, 2 * controls.len() + 4);
+	let round = stops(tab_round(cx, window, frame, 4 * controls.len() + 4));
 	// A row's own key shows only while the row or the key has the keys, so it is reached right
 	// after its row, inside it, and counts as one of the page's controls.
 	let mut own_keys = Vec::new();
@@ -142,13 +142,23 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 	}
 	let reached: Vec<String> = round.into_iter().map(|(name, _)| name).collect();
 	let names: Vec<&str> = controls.iter().map(|control| control.name.as_str()).collect();
+	let breaches = reach_breach(&names, &reached).into_iter().collect();
+	TabWalk { controls, reached, own_keys, breaches }
+}
+
+/// The stops of a Tab walk. A control that keeps the keys over back-to-back presses is one stop,
+/// as a time field is while Tab walks its hour and minute (Chrome's time input does the same).
+fn stops<T>(mut round: Vec<(String, T)>) -> Vec<(String, T)> {
+	round.dedup_by(|next, before| next.0 == before.0);
+	round
+}
+
+/// What is wrong with a Tab walk that `reached` the stops in that order, given the page's control
+/// `names`: one missed, one that is no control of the page, or one reached twice.
+fn reach_breach(names: &[&str], reached: &[String]) -> Option<String> {
 	let missed: Vec<&&str> = names.iter().filter(|name| !reached.iter().any(|at| at == *name)).collect();
 	let extra: Vec<&String> = reached.iter().filter(|at| !names.contains(&at.as_str())).collect();
-	let mut breaches = Vec::new();
-	if !missed.is_empty() || !extra.is_empty() || reached.len() != names.len() {
-		breaches.push(format!("tab reach: Tab missed {missed:?}, reached {extra:?} that is no control of the page, in {reached:?}"));
-	}
-	TabWalk { controls, reached, own_keys, breaches }
+	(!missed.is_empty() || !extra.is_empty() || reached.len() != names.len()).then(|| format!("tab reach: Tab missed {missed:?}, reached {extra:?} that is no control of the page, in {reached:?}"))
 }
 
 /// Checks Tab reach on the current frame: every non-disabled control takes the keys, and its focus
@@ -195,13 +205,29 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	// The round ended on the first control again, so Shift+Tab goes to the last. Going back, a row
 	// has the keys before its own keys show, so Shift+Tab passes them; Tab reaches them from it.
 	let ahead: Vec<String> = walk.reached.iter().filter(|name| !walk.own_keys.contains(name)).cloned().collect();
-	let mut back = Vec::new();
-	for _ in 0..ahead.len() {
+	let mut back: Vec<String> = Vec::new();
+	for _ in 0..4 * ahead.len() {
+		if back.len() == ahead.len() {
+			break;
+		}
 		press(&mut cx, window, "shift-tab");
-		back.push(focused(&mut cx, window).unwrap_or_default());
+		let at = focused(&mut cx, window).unwrap_or_default();
+		if back.last() != Some(&at) {
+			back.push(at);
+		}
 	}
 	back.reverse();
 	assert_eq!(back, ahead, "{place:?}: Shift+Tab did not walk the same way back");
+}
+
+#[test]
+fn a_control_walking_its_own_parts_is_one_stop_and_a_later_return_still_fails() {
+	let names = ["ctl:d:close", "ctl:d:time", "ctl:d:save"];
+	let walk = |round: &[&str]| -> Vec<String> { stops(round.iter().map(|name| ((*name).to_owned(), ())).collect()).into_iter().map(|(name, ())| name).collect() };
+	let segments = walk(&["ctl:d:close", "ctl:d:time", "ctl:d:time", "ctl:d:save"]);
+	assert_eq!(reach_breach(&names, &segments), None, "the hour and minute of one field are one stop");
+	let again = walk(&["ctl:d:close", "ctl:d:time", "ctl:d:save", "ctl:d:time"]);
+	assert!(reach_breach(&names, &again).is_some(), "a control reached again later is reached twice");
 }
 
 /// The part of the frame a control is in, by its id's page part.

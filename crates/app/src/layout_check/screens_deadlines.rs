@@ -466,6 +466,8 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "remove"), cx)).unwrap();
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:remove")).is_some()).unwrap(), "Remove deadline must ask first");
+			let remove_breaches = check_dialog_rules(&mut cx, window);
+			assert!(remove_breaches.is_empty(), "remove question at 1500:\n{}", remove_breaches.join("\n"));
 			if pictures {
 				headless::picture(&mut cx, window, "deadline-remove-foot-1500");
 			}
