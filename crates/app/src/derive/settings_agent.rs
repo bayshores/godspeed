@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gs_base::time;
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, TEACHING_AREAS, clean_line};
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_json::{Json, Obj};
+use gs_json::{Json, Obj, json};
 
 use crate::records::settings_agent::{AgentFailure, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord};
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord};
@@ -371,44 +371,28 @@ pub(crate) fn tool_switch_label(id: &str) -> &'static str {
 	}
 }
 
-/// Composes the full `agent` settings section with one tool flag updated.
-pub(crate) fn compose_tool(agent_raw: &Json, id: &str, on: bool) -> Json {
-	let mut root = agent_raw.as_obj().cloned().unwrap_or_default();
-	let mut tools = root.get("tools").and_then(Json::as_obj).cloned().unwrap_or_default();
+/// The Teaching patch that turns one tool on or off. A patch names only its own field, so a rule
+/// the teacher saved meanwhile is kept.
+pub(crate) fn tool_patch(id: &str, on: bool) -> Json {
+	let mut tools = Obj::new();
 	tools.insert(id, on);
-	root.insert("tools", Json::Obj(tools));
-	Json::Obj(root)
+	json!({ "tools": Json::Obj(tools) })
 }
 
-/// Composes `agent.tools.explain` for Multiple choice (`false`) vs Free recall (`true`).
-pub(crate) fn compose_quiz_style(agent_raw: &Json, free_recall: bool) -> Json {
-	compose_tool(agent_raw, "explain", free_recall)
+/// Multiple choice (`false`) or Free recall (`true`), kept as `agent.tools.explain`.
+pub(crate) fn quiz_style_patch(free_recall: bool) -> Json {
+	tool_patch("explain", free_recall)
 }
 
-/// Composes `agent.graphTools.enabled`.
-pub(crate) fn compose_graph_tools(agent_raw: &Json, on: bool) -> Json {
-	let mut root = agent_raw.as_obj().cloned().unwrap_or_default();
-	let mut gt = Obj::new();
-	gt.insert("enabled", on);
-	root.insert("graphTools", Json::Obj(gt));
-	Json::Obj(root)
+pub(crate) fn graph_tools_patch(on: bool) -> Json {
+	json!({ "graphTools": { "enabled": on } })
 }
 
-/// Composes `agent.rules` with `area_id`'s list replaced (empty lists are removed).
-pub(crate) fn compose_rules(agent_raw: &Json, area_id: &str, rules: &[String]) -> Json {
-	let mut root = agent_raw.as_obj().cloned().unwrap_or_default();
-	let mut map = root.get("rules").and_then(Json::as_obj).cloned().unwrap_or_default();
-	if rules.is_empty() {
-		map.remove(area_id);
-	} else {
-		map.insert(area_id, rules.to_vec());
-	}
-	if map.is_empty() {
-		root.remove("rules");
-	} else {
-		root.insert("rules", Json::Obj(map));
-	}
-	Json::Obj(root)
+/// `area_id`'s whole rule list; an empty list removes the area.
+pub(crate) fn rules_patch(area_id: &str, rules: &[String]) -> Json {
+	let mut areas = Obj::new();
+	areas.insert(area_id, if rules.is_empty() { Json::Null } else { Json::from(rules.to_vec()) });
+	json!({ "rules": Json::Obj(areas) })
 }
 
 /// Appends one cleaned rule to `existing`, enforcing `RULE_MAX_CHARS`, `RULES_MAX`, and uniqueness.
@@ -522,7 +506,7 @@ pub(crate) fn saved_rule_times_map(raw: &[Json]) -> HashMap<(String, String), St
 
 #[cfg(test)]
 mod tests {
-	use gs_json::json;
+	use gs_json::stringify;
 
 	use super::*;
 	use crate::records::settings_agent::AgentCheckRow;
@@ -563,18 +547,12 @@ mod tests {
 	}
 
 	#[test]
-	fn teaching_compositions_and_rule_limits_work_cleanly() {
-		let base = json!({});
-		let with_tool = compose_tool(&base, "demo", false);
-		assert_eq!(with_tool["tools"]["demo"], Json::Bool(false));
-		let free = compose_quiz_style(&with_tool, true);
-		assert_eq!(free["tools"]["explain"], Json::Bool(true));
-		let gt = compose_graph_tools(&free, false);
-		assert_eq!(gt["graphTools"]["enabled"], Json::Bool(false));
-		let with_rules = compose_rules(&gt, "voice", &["Keep answers short.".to_owned()]);
-		assert_eq!(with_rules["rules"]["voice"].items().len(), 1);
-		let cleared = compose_rules(&with_rules, "voice", &[]);
-		assert!(cleared["rules"].is_null());
+	fn teaching_patches_and_rule_limits_work_cleanly() {
+		assert_eq!(stringify(&tool_patch("demo", false)), r#"{"tools":{"demo":false}}"#);
+		assert_eq!(stringify(&quiz_style_patch(true)), r#"{"tools":{"explain":true}}"#);
+		assert_eq!(stringify(&graph_tools_patch(false)), r#"{"graphTools":{"enabled":false}}"#);
+		assert_eq!(stringify(&rules_patch("voice", &["Keep answers short.".to_owned()])), r#"{"rules":{"voice":["Keep answers short."]}}"#);
+		assert_eq!(stringify(&rules_patch("voice", &[])), r#"{"rules":{"voice":null}}"#);
 		assert_eq!(tavily_usage_line(Some(1000)), "of 1,000 searches used this month");
 		assert!(add_rule_line(&["Short.".to_owned()], "Short.").is_err());
 	}

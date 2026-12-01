@@ -352,8 +352,9 @@ pub(crate) async fn read_teaching_settings(app: Arc<gs_services::App>) -> Result
 	.map_err(|e| e.to_string())?
 }
 
-pub(crate) async fn save_agent_settings(app: Arc<gs_services::App>, agent: Json) -> Result<(), String> {
-	let (status, body) = tasks::spawn_blocking("save agent settings", move || put_settings_section(&app, "agent", &agent))
+/// Saves only the Teaching fields `patch` names; the services merge it under their lock.
+pub(crate) async fn save_agent_patch(app: Arc<gs_services::App>, patch: Json) -> Result<(), String> {
+	let (status, body) = tasks::spawn_blocking("save agent settings", move || patch_settings_section(&app, "agent", &patch))
 		.await
 		.map_err(|e| e.to_string())??;
 	if status >= 400 {

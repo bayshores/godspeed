@@ -8,16 +8,17 @@ use std::time::Instant;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, clean_line};
-use gs_json::Json;
+use gs_json::{Json, Obj};
+use gs_services::app::merge_changes;
 
 use crate::bridge;
 use crate::derive::settings_agent::{
-	add_rule_line, area_parts, compose_graph_tools, compose_quiz_style, compose_rules, compose_tool, teaching_areas,
+	add_rule_line, area_parts, graph_tools_patch, quiz_style_patch, rules_patch, teaching_areas, tool_patch,
 };
 use crate::records::Read;
 use crate::records::settings_agent::{
 	PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView, WebSearchRecord, delete_remembered_note, read_prompt_segments, read_remembered_notes,
-	read_teaching_settings, read_web_search, remove_tavily_key, reset_prompt_override, save_agent_settings, save_graph_enabled, save_prompt_override, save_tavily_key,
+	read_teaching_settings, read_web_search, remove_tavily_key, reset_prompt_override, save_agent_patch, save_graph_enabled, save_prompt_override, save_tavily_key,
 };
 
 /// Inline confirmation shown in the full-instructions footer before resetting or discarding edits.
@@ -213,24 +214,35 @@ impl SettingsTeachingPage {
 		cx.notify();
 	}
 
-	fn commit_agent(&mut self, next_agent: Json, after: CommitAfter, cx: &mut Context<Self>) {
+	/// Marks a save as started: no second one until it lands, and reads begun before it leave the
+	/// settings it saves alone.
+	fn begin_save(&mut self) {
+		self.busy = true;
+		self.saves = self.saves.wrapping_add(1);
+		self.error = None;
+	}
+
+	/// Saves the Teaching fields `patch` names, showing them at once.
+	fn commit_agent(&mut self, patch: Json, after: CommitAfter, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
 		}
 		let Some(app) = self.app.clone() else { return };
 		let prev = self.settings.ready().map(|v| v.agent_raw.clone());
-		self.busy = true;
-		self.saves = self.saves.wrapping_add(1);
-		self.error = None;
-		if let Read::Ready(view) = &mut self.settings {
-			view.agent_raw = next_agent.clone();
+		self.begin_save();
+		if let Read::Ready(view) = &mut self.settings
+			&& let Some(changes) = patch.as_obj()
+		{
+			let mut fields = view.agent_raw.as_obj().cloned().unwrap_or_else(Obj::new);
+			merge_changes(&mut fields, changes);
+			view.agent_raw = Json::Obj(fields);
 		}
 		cx.notify();
 		self._action = Some(bridge::run(
 			cx,
 			"save teaching settings",
 			async move {
-				save_agent_settings(app.clone(), next_agent).await?;
+				save_agent_patch(app.clone(), patch).await?;
 				read_teaching_settings(app).await
 			},
 			move |this, res, cx| {
@@ -264,21 +276,15 @@ impl SettingsTeachingPage {
 	}
 
 	pub(crate) fn toggle_tool(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-		let Some(view) = self.settings.ready() else { return };
-		let next = compose_tool(&view.agent_raw, id, on);
-		self.commit_agent(next, CommitAfter::None, cx);
+		self.commit_agent(tool_patch(id, on), CommitAfter::None, cx);
 	}
 
 	pub(crate) fn set_quiz_style(&mut self, free_recall: bool, cx: &mut Context<Self>) {
-		let Some(view) = self.settings.ready() else { return };
-		let next = compose_quiz_style(&view.agent_raw, free_recall);
-		self.commit_agent(next, CommitAfter::None, cx);
+		self.commit_agent(quiz_style_patch(free_recall), CommitAfter::None, cx);
 	}
 
 	pub(crate) fn toggle_graph_tools(&mut self, on: bool, cx: &mut Context<Self>) {
-		let Some(view) = self.settings.ready() else { return };
-		let next = compose_graph_tools(&view.agent_raw, on);
-		self.commit_agent(next, CommitAfter::None, cx);
+		self.commit_agent(graph_tools_patch(on), CommitAfter::None, cx);
 	}
 
 	pub(crate) fn toggle_graph_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -287,8 +293,7 @@ impl SettingsTeachingPage {
 		}
 		let Some(app) = self.app.clone() else { return };
 		let prev = self.settings.ready().map(|v| v.graph_enabled);
-		self.busy = true;
-		self.error = None;
+		self.begin_save();
 		if let Read::Ready(view) = &mut self.settings {
 			view.graph_enabled = enabled;
 		}
@@ -325,7 +330,7 @@ impl SettingsTeachingPage {
 		let current = view.rules_for(area_id);
 		match add_rule_line(&current, &raw) {
 			Ok(next_rules) => {
-				let next = compose_rules(&view.agent_raw, area_id, &next_rules);
+				let next = rules_patch(area_id, &next_rules);
 				self.commit_agent(next, CommitAfter::ClearRuleInput(window.window_handle()), cx);
 			}
 			Err(msg) => {
@@ -341,7 +346,7 @@ impl SettingsTeachingPage {
 		}
 		let Some(view) = self.settings.ready() else { return };
 		let next_rules: Vec<String> = view.rules_for(area_id).into_iter().filter(|r| r != rule).collect();
-		let next = compose_rules(&view.agent_raw, area_id, &next_rules);
+		let next = rules_patch(area_id, &next_rules);
 		self.commit_agent(next, CommitAfter::None, cx);
 	}
 
@@ -377,7 +382,7 @@ impl SettingsTeachingPage {
 		let mut rules = view.rules_for(area_id);
 		if cleaned.is_empty() {
 			rules.retain(|r| r != &old);
-			let next = compose_rules(&view.agent_raw, area_id, &rules);
+			let next = rules_patch(area_id, &rules);
 			self.commit_agent(next, CommitAfter::ClearEditRule, cx);
 			return;
 		}
@@ -391,7 +396,7 @@ impl SettingsTeachingPage {
 				*item = cleaned.clone();
 			}
 		}
-		let next = compose_rules(&view.agent_raw, area_id, &rules);
+		let next = rules_patch(area_id, &rules);
 		self.commit_agent(next, CommitAfter::ClearEditRule, cx);
 	}
 
