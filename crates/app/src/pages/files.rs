@@ -18,7 +18,9 @@ use gs_core::spaces::file_state::FileKind;
 
 use crate::later::update_later;
 use crate::bridge;
-use crate::frame::Frame;
+use crate::frame::{Frame, keep_later};
+use crate::view_state::{files_collapsed_key, files_view_key, kept_names, names_kept};
+use gs_json::Json;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::files_tab::model::{FULL_LINE, FileConfirm, FilesViewMode, MAX_LESSON_FILES, RowPick, grouped_and_filtered, keep_listed, toggle_pick};
 use crate::kit::files_tab::tree_model::full_path_for;
@@ -50,6 +52,8 @@ pub(crate) struct FilesPage {
 	pub(crate) find_input: Entity<InputState>,
 	pub(crate) find_query: String,
 	pub(crate) collapsed: HashSet<SharedString>,
+	/// Set for a new space until its kept view and folded groups are read.
+	kept_unread: bool,
 	pub(crate) show_all_recent: bool,
 	pub(crate) picking: bool,
 	pub(crate) picked: Vec<SharedString>,
@@ -110,6 +114,7 @@ impl FilesPage {
 			find_input,
 			find_query: String::new(),
 			collapsed: HashSet::new(),
+			kept_unread: false,
 			show_all_recent: false,
 			picking: false,
 			picked: Vec::new(),
@@ -156,6 +161,7 @@ impl FilesPage {
 		self.find_query.clear();
 		update_later(window, self.find_input.clone(), cx, |input, window, cx| input.set_value("", window, cx));
 		self.collapsed.clear();
+		self.kept_unread = true;
 		self.picking = false;
 		self.picked.clear();
 		self.study_error = None;
@@ -196,6 +202,7 @@ impl FilesPage {
 			}
 			match result.and_then(|r| r) {
 				Ok(data) => {
+					page.read_kept(&space_id, cx);
 					page.prune_picks(&data.files);
 					page.record = Read::Ready(data);
 				}
@@ -216,7 +223,10 @@ impl FilesPage {
 				return;
 			}
 			match result.and_then(|r| r) {
-				Ok(tree) => page.tree = Read::Ready(tree),
+				Ok(tree) => {
+					page.browse.read_kept(&page.frame, &space_id, cx);
+					page.tree = Read::Ready(tree);
+				}
 				Err(why) => {
 					eprintln!("[files] couldn't load folder tree for {space_id}: {why}");
 					page.tree = Read::Failed(why);
@@ -267,6 +277,9 @@ impl FilesPage {
 			return;
 		}
 		self.view_mode = mode;
+		if let Some(space) = &self.space_id {
+			keep_later(&self.frame, files_view_key(space), (mode == FilesViewMode::Folders).then(|| Json::from("folders")), cx);
+		}
 		if mode == FilesViewMode::Folders && self.app.is_some() && self.tree.ready().is_none() {
 			self.reload_tree(cx);
 		}
@@ -280,9 +293,23 @@ impl FilesPage {
 		cx.notify();
 	}
 
+	/// A new space's kept view and folded groups, read once its files load, outside the frame.
+	fn read_kept(&mut self, space: &str, cx: &mut Context<Self>) {
+		if !std::mem::take(&mut self.kept_unread) {
+			return;
+		}
+		let Some(frame) = self.frame.upgrade() else { return };
+		let view = frame.read(cx).view_state();
+		self.view_mode = if view.kept(&files_view_key(space)).and_then(Json::as_str) == Some("folders") { FilesViewMode::Folders } else { FilesViewMode::Groups };
+		self.collapsed = kept_names(view, &files_collapsed_key(space)).into_iter().collect();
+	}
+
 	pub(crate) fn toggle_group(&mut self, key: SharedString, cx: &mut Context<Self>) {
 		if !self.collapsed.remove(&key) {
 			self.collapsed.insert(key);
+		}
+		if let Some(space) = &self.space_id {
+			keep_later(&self.frame, files_collapsed_key(space), names_kept(&self.collapsed), cx);
 		}
 		cx.notify();
 	}

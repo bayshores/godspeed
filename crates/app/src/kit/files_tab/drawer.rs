@@ -414,12 +414,14 @@ fn drawer_tree_callbacks(drawer: &Entity<FileTreeDrawerPage>) -> TreeCallbacks {
 		on_toggle_dir: Rc::new(move |rel, _, cx| {
 			d2.update(cx, |d, cx| {
 				d.browse.toggle_dir(rel);
+				d.browse.keep_open(&d.frame, d.space_id.as_ref(), cx);
 				cx.notify();
 			});
 		}),
 		on_toggle_all: Rc::new(move |_, cx| {
 			d3.update(cx, |d, cx| {
 				d.browse.toggle_all_dirs(d.tree.ready());
+				d.browse.keep_open(&d.frame, d.space_id.as_ref(), cx);
 				cx.notify();
 			});
 		}),

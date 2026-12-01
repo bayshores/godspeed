@@ -259,7 +259,7 @@ impl AskPage {
 		} else {
 			text.clone()
 		};
-		let model = self.pre_model.as_deref().map(str::to_owned);
+		let model = self.next_model().as_deref().map(str::to_owned);
 		self.sending = true;
 		self.failure = None;
 		cx.notify();
@@ -280,7 +280,7 @@ impl AskPage {
 							return;
 						}
 						page.chat_id = Some(new_id.clone());
-						page.chat_model = page.pre_model.clone();
+						page.chat_model = page.spend_next_model(cx);
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {
@@ -316,8 +316,9 @@ impl AskPage {
 		if self.chat_id.is_none() {
 			let new_id = SharedString::from("talk_local");
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
+			let (agent, model) = (self.health.agent.clone(), self.next_model());
 			if let Read::Ready(list) = &mut self.chats {
-				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent: self.health.agent.clone(), model: self.pre_model.clone(), running: false, asking: false });
+				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent, model, running: false, asking: false });
 			}
 			self.chat_id = Some(new_id.clone());
 			self.navigate_to_chat(new_id, cx);

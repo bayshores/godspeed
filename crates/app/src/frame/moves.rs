@@ -19,6 +19,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::route;
+use crate::view_state::{MOCK_LANGUAGE_KEY, NEXT_MODEL_KEY};
 
 impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
@@ -163,11 +164,13 @@ impl Frame {
 			}
 			Place::Ask(chat_id) => {
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
-				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
+				let kept = self.view_state.state().kept(NEXT_MODEL_KEY);
+				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, kept, cx));
 			}
 			Place::Mock { space, mock } => {
 				self.last_space = Some(space.clone());
-				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), cx));
+				let language = self.view_state.state().kept(MOCK_LANGUAGE_KEY);
+				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), language, cx));
 			}
 			Place::Plugin { space, plugin } => {
 				self.last_space = Some(space.clone());
@@ -200,8 +203,8 @@ impl Frame {
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
 				let attachments = self.lesson_initial_attachments.take();
-				let saved = self.lesson_draft(chat_id);
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, attachments, saved, cx));
+				let view = self.view_state.state();
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, attachments, view, cx));
 			}
 			_ => {}
 		}

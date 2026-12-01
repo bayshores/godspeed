@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use gpui_kit::{AnyWindowHandle, App, ClipboardItem, Entity, SharedString, WeakEntity, Window};
 
 use crate::later::update_later;
-use crate::frame::Frame;
+use crate::frame::{Frame, keep_later};
+use crate::view_state::{kept_names, names_kept, tree_open_key};
 use crate::kit::dialog;
 use crate::kit::files_tab::model::FileConfirm;
 use crate::kit::files_tab::tree_model::{all_dir_paths, find_dir_node, find_file_node, mention_text_for};
@@ -37,12 +38,15 @@ pub(crate) struct TreeBrowseState {
 	pub(crate) creating_in: Option<SharedString>,
 	pub(crate) renaming: Option<SharedString>,
 	pub(crate) confirm: Option<ConfirmModal>,
+	/// Set for a new space until its kept open folders are read.
+	unread: bool,
 }
 
 impl TreeBrowseState {
 	pub(crate) fn reset_for_space(&mut self) {
 		self.selected = None;
 		self.expanded.clear();
+		self.unread = true;
 		self.creating_in = None;
 		self.renaming = None;
 		self.confirm = None;
@@ -58,6 +62,23 @@ impl TreeBrowseState {
 				.find(|n| matches!(n, TreeNode::File(f) if f.file_id.as_ref() == Some(id)))
 				.cloned(),
 			SelectedNode::File { rel_path, .. } => find_file_node(&tree.tree, rel_path).cloned().map(TreeNode::File),
+		}
+	}
+
+	/// Opens the folders kept for `space`, once per new space. Run it when the tree loads, which
+	/// runs outside the frame, so the frame can be read.
+	pub(crate) fn read_kept(&mut self, frame: &WeakEntity<Frame>, space: &str, cx: &App) {
+		if std::mem::take(&mut self.unread)
+			&& let Some(frame) = frame.upgrade()
+		{
+			self.expanded = kept_names(frame.read(cx).view_state(), &tree_open_key(space)).into_iter().collect();
+		}
+	}
+
+	/// Keeps the open folders of `space`, which the Files page and the drawer share.
+	pub(crate) fn keep_open(&self, frame: &WeakEntity<Frame>, space: Option<&SharedString>, cx: &mut App) {
+		if let Some(space) = space {
+			keep_later(frame, tree_open_key(space), names_kept(&self.expanded), cx);
 		}
 	}
 

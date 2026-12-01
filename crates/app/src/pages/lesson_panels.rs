@@ -13,7 +13,10 @@ use gs_services::cheat_sheets::cheat_sheet_view;
 use super::lesson::LessonPage;
 use crate::bridge;
 use crate::derive::lesson_dock::{DockPanelKind, LessonDocument, PieceBox, ProblemPlace, document_choices, open_panel, parse_source_citation, problem_place, scroll_target, shown_document};
+use crate::frame::keep_later;
 use crate::kit::dialog::Open;
+use crate::view_state::{PLAN_OPEN_KEY, dock_key};
+use gs_json::{Json, Obj};
 use crate::records::lesson_panels::{LessonStatsData, SheetDeadline, SheetViewData, fetch_doc_page_png, parse_sheet_view, read_panels_snapshot};
 
 /// Active inline title rename state in the lesson head.
@@ -122,6 +125,31 @@ impl LessonPanels {
 
 	pub(crate) fn shown_doc(&self) -> Option<&LessonDocument> {
 		shown_document(&self.documents, self.picked_doc_id.as_deref())
+	}
+
+	/// The panel kept for a lesson, as `useLessonDock` keeps it: which panel, its deadline, its file.
+	pub(crate) fn restore_dock(&mut self, kept: Option<&Json>) {
+		let Some(kept) = kept else { return };
+		let text = |field: &str| kept[field].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+		self.asked_dock = match kept["panel"].as_str() {
+			Some("sheet") => Some(DockPanelKind::Sheet),
+			Some("document") => Some(DockPanelKind::Document),
+			_ => None,
+		};
+		(self.picked_sheet_id, self.picked_doc_id) = (text("deadlineId"), text("fileId"));
+	}
+
+	fn kept_dock(&self) -> Option<Json> {
+		let mut kept = Obj::new();
+		if let Some(panel) = self.asked_dock {
+			kept.insert("panel", if panel == DockPanelKind::Sheet { "sheet" } else { "document" });
+		}
+		for (field, id) in [("deadlineId", &self.picked_sheet_id), ("fileId", &self.picked_doc_id)] {
+			if let Some(id) = id {
+				kept.insert(field, id.as_ref());
+			}
+		}
+		(!kept.is_empty()).then_some(Json::Obj(kept))
 	}
 }
 
@@ -316,6 +344,20 @@ impl LessonPage {
 		);
 	}
 
+	/// Folds or unfolds the plan row; the choice holds for every lesson.
+	pub(crate) fn toggle_plan(&mut self, cx: &mut Context<Self>) {
+		self.plan_open = !self.plan_open;
+		keep_later(&self.frame, PLAN_OPEN_KEY.to_owned(), Some(Json::from(self.plan_open)), cx);
+		cx.notify();
+	}
+
+	/// Keeps which panel this lesson shows, so it is there when the lesson opens again.
+	fn keep_dock(&self, cx: &mut Context<Self>) {
+		if let Some(chat_id) = &self.chat_id {
+			keep_later(&self.frame, dock_key(chat_id), self.panels.kept_dock(), cx);
+		}
+	}
+
 	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other).
 	pub(crate) fn toggle_dock(&mut self, kind: DockPanelKind, cx: &mut Context<Self>) {
 		self.panels.asked_dock = if self.panels.asked_dock == Some(kind) { None } else { Some(kind) };
@@ -324,12 +366,14 @@ impl LessonPage {
 			Some(DockPanelKind::Sheet) => self.reload_sheet_view(cx),
 			None => {}
 		}
+		self.keep_dock(cx);
 		cx.notify();
 	}
 
 	/// Closes whichever docked panel is open.
 	pub(crate) fn close_dock(&mut self, cx: &mut Context<Self>) {
 		if self.panels.asked_dock.take().is_some() {
+			self.keep_dock(cx);
 			cx.notify();
 		}
 	}
@@ -340,6 +384,7 @@ impl LessonPage {
 		self.panels.doc_page = 1;
 		self.panels.doc_scroll.scroll_to_top_of_item(0);
 		self.ensure_document_pages_loaded(cx);
+		self.keep_dock(cx);
 		cx.notify();
 	}
 
@@ -347,6 +392,7 @@ impl LessonPage {
 	pub(crate) fn pick_sheet_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
 		self.panels.picked_sheet_id = Some(deadline_id);
 		self.reload_sheet_view(cx);
+		self.keep_dock(cx);
 		cx.notify();
 	}
 
@@ -376,6 +422,7 @@ impl LessonPage {
 			self.panels.doc_scroll.scroll_to_top_of_item(clamped.saturating_sub(1));
 		}
 		self.ensure_document_pages_loaded(cx);
+		self.keep_dock(cx);
 		cx.notify();
 		true
 	}

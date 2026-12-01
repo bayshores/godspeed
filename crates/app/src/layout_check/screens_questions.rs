@@ -359,7 +359,7 @@ fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
 	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
 	cx.update(|cx| {
 		let lesson = frame.read(cx).lesson().clone();
-		lesson.update(cx, |page, cx| page.open_chat("chat_other".into(), None, None, None, None, cx));
+		lesson.update(cx, |page, cx| page.open_chat("chat_other".into(), None, None, None, &crate::view_state::ViewState::default(), cx));
 	});
 	settle(&mut cx, window);
 	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking), "switching lessons resets show_thinking");

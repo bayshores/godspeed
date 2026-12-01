@@ -1,13 +1,14 @@
 //! One owner for the app's remembered window and view state in `<data>/view-state.json`.
 //!
 //! Stores the window's bounds and mode, dragged pane widths, folded sections, unsent lesson
-//! drafts, Follow and text size under a version stamp. Missing or damaged files fall back to safe
+//! drafts, Follow, text size and the views the learner picked under a version stamp. Missing or damaged files fall back to safe
 //! defaults, setting a damaged file aside so the next save never overwrites it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gs_base::fsx;
+use gpui_kit::SharedString;
 use gs_json::{Json, Obj};
 
 const FILE_NAME: &str = "view-state.json";
@@ -92,11 +93,14 @@ pub(crate) struct ViewState {
 	pub(crate) drafts: BTreeMap<String, LessonDraft>,
 	pub(crate) follow: bool,
 	pub(crate) text_size: f32,
+	/// Views the learner picked, under the keys below: a space's Files view and open folders, a
+	/// lesson's panel, the plan row open, the mock code language and the next Ask chat's model.
+	pub(crate) kept: BTreeMap<String, Json>,
 }
 
 impl Default for ViewState {
 	fn default() -> Self {
-		ViewState { window: None, panes: BTreeMap::new(), folds: BTreeMap::new(), drafts: BTreeMap::new(), follow: true, text_size: DEFAULT_TEXT_SIZE }
+		ViewState { window: None, panes: BTreeMap::new(), folds: BTreeMap::new(), drafts: BTreeMap::new(), follow: true, text_size: DEFAULT_TEXT_SIZE, kept: BTreeMap::new() }
 	}
 }
 
@@ -109,6 +113,11 @@ impl ViewState {
 	/// Reads a saved fold state for `key`, or `None` to use the section's default.
 	pub(crate) fn fold(&self, key: &str) -> Option<bool> {
 		self.folds.get(key).copied()
+	}
+
+	/// A view the learner picked under `key`, if any.
+	pub(crate) fn kept(&self, key: &str) -> Option<&Json> {
+		self.kept.get(key)
 	}
 
 	/// Stores a finite, positive pane width under `key`.
@@ -146,6 +155,9 @@ impl ViewState {
 			if let Some(open) = open.as_bool() {
 				state.folds.insert(key.clone(), open);
 			}
+		}
+		if let Some(kept) = obj.get("kept").and_then(Json::as_obj) {
+			state.kept = kept.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
 		}
 		for (chat_id, raw) in obj.get("drafts").and_then(Json::as_obj).into_iter().flatten() {
 			if let Some(draft) = parse_draft(raw).filter(|draft| !draft.is_empty()) {
@@ -191,6 +203,13 @@ impl ViewState {
 		}
 		if !drafts.is_empty() {
 			root.insert("drafts", Json::Obj(drafts));
+		}
+		if !self.kept.is_empty() {
+			let mut kept = Obj::new();
+			for (key, value) in &self.kept {
+				kept.insert(key.as_str(), value.clone());
+			}
+			root.insert("kept", Json::Obj(kept));
 		}
 		root.insert("follow", self.follow);
 		root.insert("text_size", f64::from(snap_text_size(self.text_size)));
@@ -293,6 +312,19 @@ impl ViewStateStore {
 		self.save();
 	}
 
+	/// Keeps or, with None, forgets the view under `key`, and writes the file when it changed.
+	pub(crate) fn set_kept(&mut self, key: String, value: Option<Json>) {
+		if self.state.kept.get(&key) == value.as_ref() {
+			return;
+		}
+		match value {
+			Some(value) => self.state.kept.insert(key, value),
+			None => self.state.kept.remove(&key),
+		};
+		self.dirty = true;
+		self.save();
+	}
+
 	/// Updates one lesson's saved draft and writes the file immediately when changed.
 	pub(crate) fn set_draft(&mut self, chat_id: String, draft: LessonDraft) {
 		let prev = self.state.drafts.get(&chat_id).cloned();
@@ -323,6 +355,39 @@ impl ViewStateStore {
 			self.dirty = false;
 		}
 	}
+}
+
+/// The keys of the views kept in `ViewState::kept`.
+pub(crate) const PLAN_OPEN_KEY: &str = "plan-open";
+pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
+pub(crate) const NEXT_MODEL_KEY: &str = "ask-next-model";
+
+pub(crate) fn files_view_key(space_id: &str) -> String {
+	format!("files-view:{space_id}")
+}
+
+pub(crate) fn files_collapsed_key(space_id: &str) -> String {
+	format!("files-collapsed:{space_id}")
+}
+
+pub(crate) fn tree_open_key(space_id: &str) -> String {
+	format!("tree-open:{space_id}")
+}
+
+pub(crate) fn dock_key(chat_id: &str) -> String {
+	format!("dock:{chat_id}")
+}
+
+/// A kept list of names, such as a space's open folders; anything else reads as none.
+pub(crate) fn kept_names(view: &ViewState, key: &str) -> Vec<SharedString> {
+	view.kept(key).map(Json::items).unwrap_or_default().iter().filter_map(|name| name.as_str().map(|s| SharedString::from(s.to_owned()))).collect()
+}
+
+/// A list of names as a kept value; an empty list keeps nothing.
+pub(crate) fn names_kept<'a>(names: impl IntoIterator<Item = &'a SharedString>) -> Option<Json> {
+	let mut names: Vec<&str> = names.into_iter().map(SharedString::as_ref).collect();
+	names.sort_unstable();
+	(!names.is_empty()).then(|| names.into_iter().collect::<Json>())
 }
 
 /// The fold key for a day group on a space's Progress page.
@@ -463,6 +528,9 @@ mod tests {
 		store.state.drafts.insert("chat_blank".to_owned(), LessonDraft { composer: "   \n ".to_owned(), questions: BTreeMap::new() });
 		store.state.follow = false;
 		store.state.text_size = 1.25;
+		store.set_kept(tree_open_key("spc_prob"), names_kept(&[SharedString::from("week 2"), SharedString::from("notes")]));
+		store.set_kept(PLAN_OPEN_KEY.to_owned(), Some(Json::from(true)));
+		store.set_kept(PLAN_OPEN_KEY.to_owned(), None);
 		store.save();
 
 		let raw = fsx::read_json(&path).expect("saved JSON is readable");
@@ -477,6 +545,8 @@ mod tests {
 		assert_eq!(got.fold(&progress_fold_key("spc_prob", "Today")), Some(false));
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
+		assert_eq!(kept_names(got, &tree_open_key("spc_prob")), ["notes", "week 2"], "kept names come back sorted");
+		assert_eq!(got.kept(PLAN_OPEN_KEY), None, "a forgotten view stays forgotten");
 		assert_eq!(got.drafts.len(), 1, "blank draft was pruned on save");
 		let draft = got.drafts.get("chat_active").expect("active draft survives");
 		assert_eq!(draft.composer, "Checking Bayes' rule");

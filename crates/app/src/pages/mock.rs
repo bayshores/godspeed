@@ -16,6 +16,7 @@ use gs_core::mocks::mock::{MockLanguage, MockState};
 use crate::bridge;
 use crate::derive::mock::{Work, answer_json, work_of};
 use crate::frame::Frame;
+use gs_json::Json;
 use crate::kit::dialog::Open;
 use crate::pages::{Place, SpacePage};
 use crate::reading::TeacherText;
@@ -138,7 +139,10 @@ impl MockPage {
 
 	/// Opens `mock` inside `space`, resetting per-mock transient state and subscribing to live
 	/// `EventKind::MocksChanged` updates.
-	pub(crate) fn open(&mut self, space: SharedString, mock: SharedString, cx: &mut Context<Self>) {
+	pub(crate) fn open(&mut self, space: SharedString, mock: SharedString, kept_language: Option<&Json>, cx: &mut Context<Self>) {
+		if let Some(language) = kept_language.and_then(MockLanguage::parse) {
+			self.preferred_lang = language;
+		}
 		let same = self.space_id == space && self.mock_id == mock && !matches!(self.view, Read::Failed(_));
 		if same && self.active {
 			return;

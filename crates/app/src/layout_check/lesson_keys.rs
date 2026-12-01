@@ -22,6 +22,9 @@ use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
 use crate::records::lesson::StepJump;
+use crate::derive::lesson_dock::DockPanelKind;
+use crate::view_state::{PLAN_OPEN_KEY, dock_key};
+use gs_json::Json;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::pages::{Place, SpacePage};
 
@@ -358,6 +361,26 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 	key(&mut lesson, "enter");
 	assert!(lesson.busy(), "Enter did not send the picked choice");
 	assert_eq!(lesson.plates().last().map(|said| said.contains('B')), Some(true), "the sent words do not name the choice B");
+}
+
+#[test]
+fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("plan");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_dock(DockPanelKind::Sheet, cx)));
+	lesson.cx.run_until_parked();
+	let mut view = lesson.cx.update(|cx| lesson.frame.read(cx).view_state().clone());
+	assert_eq!(view.kept(PLAN_OPEN_KEY), Some(&Json::from(true)), "the open plan row was not kept");
+	let dock = view.kept(&dock_key(CHAT_ID)).cloned().expect("the lesson's panel was not kept");
+	assert_eq!(dock["panel"].as_str(), Some("sheet"));
+	view.kept.insert(dock_key("chat_other"), dock);
+	let shown = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.open_chat("chat_other".into(), None, None, None, &view, cx);
+			(page.plan_open, page.panels.asked_dock)
+		})
+	});
+	assert_eq!(shown, (true, Some(DockPanelKind::Sheet)), "the kept plan row and panel did not come back");
 }
 
 #[test]

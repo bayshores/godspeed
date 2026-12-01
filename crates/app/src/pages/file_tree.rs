@@ -139,7 +139,10 @@ impl FileTreeDrawerPage {
 				return;
 			}
 			drawer.tree = match result.and_then(|r| r) {
-				Ok(tree) => Read::Ready(tree),
+				Ok(tree) => {
+					drawer.browse.read_kept(&drawer.frame, &space_id, cx);
+					Read::Ready(tree)
+				}
 				Err(why) => Read::Failed(why),
 			};
 			cx.notify();

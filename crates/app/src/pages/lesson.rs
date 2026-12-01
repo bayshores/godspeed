@@ -27,7 +27,8 @@ use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LiveWork, PendingQuestion, RecordItem, StepJump};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
-use crate::view_state::LessonDraft;
+use crate::view_state::{LessonDraft, PLAN_OPEN_KEY, ViewState, dock_key};
+use gs_json::Json;
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
 
 /// The answer the learner sent to a waiting question, kept until the next record reload lands.
@@ -328,14 +329,16 @@ impl LessonPage {
 		space_hint: Option<SharedString>,
 		initial_prompt: Option<String>,
 		initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
-		saved_draft: Option<LessonDraft>,
+		view: &ViewState,
 		cx: &mut Context<Self>,
 	) {
 		if self.chat_id.as_ref() == Some(&chat_id) && self.app.is_none() {
 			return;
 		}
 		self.reset_view(Some(chat_id.clone()), space_hint, cx);
-		self.apply_saved_draft(saved_draft, cx);
+		self.apply_saved_draft(view.drafts.get(chat_id.as_ref()).cloned(), cx);
+		self.plan_open = view.kept(PLAN_OPEN_KEY).and_then(Json::as_bool).unwrap_or(false);
+		self.panels.restore_dock(view.kept(&dock_key(&chat_id)));
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
@@ -541,11 +544,6 @@ impl LessonPage {
 			}
 			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
 		}
-	}
-
-	pub(crate) fn toggle_plan(&mut self, cx: &mut Context<Self>) {
-		self.plan_open = !self.plan_open;
-		cx.notify();
 	}
 
 	pub(crate) fn toggle_printed(&mut self, cx: &mut Context<Self>) {

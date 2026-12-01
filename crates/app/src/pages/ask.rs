@@ -13,13 +13,14 @@ use crate::derive::learner_files::LearnerFile;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::talk::{Speaker, TalkLine, ago_label, shown_model};
-use crate::frame::Frame;
+use crate::frame::{Frame, keep_later};
 use crate::pages::Place;
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
 use crate::records::ask::{AgentHealthSummary, AgentModelOption, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
 use crate::records::feed::Feed;
-use crate::view_state::LessonDraft;
+use crate::view_state::{LessonDraft, NEXT_MODEL_KEY};
+use gs_json::{Json, Obj};
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Persisted draft key for the Ask page's writing box.
@@ -172,6 +173,8 @@ pub(crate) struct AskPage {
 	pub(super) failure: Option<SharedString>,
 	pub(super) writing: Entity<WritingBox>,
 	pub(super) pre_model: Option<SharedString>,
+	/// The model picked for a new chat in an earlier run, as `(agent, model)`, until a chat takes it.
+	pub(super) kept_model: Option<(SharedString, SharedString)>,
 	pub(super) default_model: Option<SharedString>,
 	pub(super) models: Vec<AgentModelOption>,
 	pub(super) health: AgentHealthSummary,
@@ -230,6 +233,7 @@ impl AskPage {
 			failure: None,
 			writing,
 			pre_model: None,
+			kept_model: None,
 			default_model: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
@@ -262,7 +266,9 @@ impl AskPage {
 	}
 
 	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
-	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, kept_model: Option<&Json>, cx: &mut Context<Self>) {
+		let text = |field: &str| kept_model.and_then(|kept| kept[field].as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+		self.kept_model = text("agent").zip(text("model"));
 		let same = self.chat_id == next_id;
 		if !same {
 			self.close_stream(cx);
@@ -305,6 +311,8 @@ impl AskPage {
 			self.chat_model = Some(model_id.clone());
 			self.save_chat_model(chat_id, model_id, cx);
 		} else {
+			let kept = Obj::from_iter([("agent", self.health.agent.as_ref()), ("model", model_id.as_ref())]);
+			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), Some(Json::Obj(kept)), cx);
 			self.pre_model = Some(model_id);
 		}
 		cx.notify();
@@ -388,8 +396,22 @@ impl AskPage {
 		if self.chat_id.is_some() {
 			self.chat_model.clone().or_else(|| self.default_model.clone())
 		} else {
-			self.pre_model.clone().or_else(|| self.default_model.clone())
+			self.next_model().or_else(|| self.default_model.clone())
 		}
+	}
+
+	/// The model picked for the next new chat: this run's pick, or one kept for the same agent.
+	pub(super) fn next_model(&self) -> Option<SharedString> {
+		self.pre_model.clone().or_else(|| self.kept_model.as_ref().filter(|(agent, _)| *agent == self.health.agent).map(|(_, model)| model.clone()))
+	}
+
+	/// A new chat took the picked model, so the next new chat starts on the default again.
+	pub(super) fn spend_next_model(&mut self, cx: &mut Context<Self>) -> Option<SharedString> {
+		let model = self.next_model();
+		if self.pre_model.take().is_some() || self.kept_model.take().is_some() {
+			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), None, cx);
+		}
+		model
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {

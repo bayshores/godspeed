@@ -10,7 +10,10 @@ use gs_services::mocks::mocks::MockAction;
 use super::mock::MockPage;
 use crate::bridge;
 use crate::derive::mock::{next_open, starter_code};
+use crate::frame::keep_later;
 use crate::kit::dialog::Open;
+use crate::view_state::MOCK_LANGUAGE_KEY;
+use gs_json::Json;
 use crate::records::mock::{RunOutcomeRecord, change_mock_now, delete_mock_now, run_mock_examples_now};
 
 impl MockPage {
@@ -98,6 +101,7 @@ impl MockPage {
 		self.sync_open_widget_into_work(cx);
 		let Some(id) = self.current_question().map(|q| q.id.clone()) else { return };
 		self.preferred_lang = language;
+		keep_later(&self.frame, MOCK_LANGUAGE_KEY.to_owned(), Some(Json::from(language.as_str())), cx);
 		if let Some(work) = self.works.get_mut(&id) {
 			if work.language == language {
 				return;

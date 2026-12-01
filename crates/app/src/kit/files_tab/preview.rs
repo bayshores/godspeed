@@ -396,8 +396,8 @@ pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>, record: &SpaceFilesD
 	let cp = || page.clone();
 	TreeCallbacks {
 		on_select: Rc::new({ let p = cp(); move |node, _, cx| p.update(cx, |p, cx| p.select_tree_node(node, cx)) }),
-		on_toggle_dir: Rc::new({ let p = cp(); move |rel, _, cx| p.update(cx, |p, cx| { p.browse.toggle_dir(rel); cx.notify(); }) }),
-		on_toggle_all: Rc::new({ let p = cp(); move |_, cx| p.update(cx, |p, cx| { p.browse.toggle_all_dirs(p.tree.ready()); cx.notify(); }) }),
+		on_toggle_dir: Rc::new({ let p = cp(); move |rel, _, cx| p.update(cx, |p, cx| { p.browse.toggle_dir(rel); p.browse.keep_open(&p.frame, p.space_id.as_ref(), cx); cx.notify(); }) }),
+		on_toggle_all: Rc::new({ let p = cp(); move |_, cx| p.update(cx, |p, cx| { p.browse.toggle_all_dirs(p.tree.ready()); p.browse.keep_open(&p.frame, p.space_id.as_ref(), cx); cx.notify(); }) }),
 		on_start_new_folder: Rc::new({ let p = cp(); move |parent, window, cx| p.update(cx, |p, cx| p.start_new_folder(parent, window, cx)) }),
 		on_start_rename: Rc::new({ let p = cp(); move |rel, cur, window, cx| p.update(cx, |p, cx| p.start_rename(rel, &cur, window, cx)) }),
 		on_commit_edit: Rc::new({ let p = cp(); move |_, cx| p.update(cx, FilesPage::commit_tree_edit) }),
