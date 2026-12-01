@@ -2,6 +2,10 @@
 
 This folder is gpui-pre 0.3.14 from crates.io (Zed's gpui, Apache-2.0, see `LICENSE-APACHE`), changed by the godspeed project. Every changed file starts with a line that says so, and each change is marked `Modified for godspeed`. How to redo the changes on a newer gpui-pre is in the godspeed repo's `docs/gpui-vendored.md`.
 
+## Examples left out
+
+`examples/` and its `[[example]]` entries in `Cargo.toml` are removed, about 5 MB, all but `examples/image/exif-orientation-rotate-180.jpg`, which a test in `src/platform.rs` reads.
+
 ## Paint transform
 
 A uniform scale and shift that an element can draw its children through, the way a CSS `transform` works: layout, hitboxes and the positions listeners see stay in the children's own space, and the window maps them only where they meet the screen. godspeed's page magnifier uses it.

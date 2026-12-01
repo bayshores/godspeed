@@ -4,7 +4,7 @@ The app in `crates/app` is built with GPUI Kit (`gpui-kit` in `Cargo.toml`), whi
 
 | What | Where |
 |---|---|
-| The copy | `vendor/gpui-pre`: gpui-pre 0.3.14 as crates.io ships it, then the patch. |
+| The copy | `vendor/gpui-pre`: gpui-pre 0.3.14 as crates.io ships it, then the patch. Its examples are left out to keep the repo small, all but the one picture a gpui test reads. |
 | Where the build takes it | `[patch.crates-io]` in the workspace `Cargo.toml`. Every GPUI Kit crate builds against the copy. |
 | What changed and why | `vendor/gpui-pre/NOTICE-MODIFICATIONS.md`. Each change in the code is marked `Modified for godspeed`. |
 | Its tests | `cargo test -p gpui-pre --lib`, run by `npm run rust:check`. |
