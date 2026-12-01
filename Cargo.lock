@@ -4271,6 +4271,7 @@ name = "gs-app"
 version = "0.0.0"
 dependencies = [
  "block2 0.6.2",
+ "dugong",
  "flate2",
  "futures-util",
  "gpui-kit",

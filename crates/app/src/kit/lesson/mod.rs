@@ -15,6 +15,7 @@ pub(crate) mod more;
 #[cfg(all(test, target_os = "macos"))]
 mod p3_tests;
 pub(crate) mod plan;
+pub(crate) mod plan_map;
 pub(crate) mod problem;
 pub(crate) mod record;
 pub(crate) mod review;

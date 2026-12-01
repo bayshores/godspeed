@@ -16,6 +16,7 @@ use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_out::save_as;
 use crate::kit::lesson::figure::{FIGURE_FILE, enlarged_figure};
+use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
 use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_dialog, reveal_in};
@@ -107,6 +108,10 @@ impl LessonPage {
 				let page = cx.entity();
 				let download = move |svg: SharedString, cx: &mut App| page.update(cx, |page, cx| page.save_file(FIGURE_FILE, svg.as_bytes().to_vec(), cx));
 				enlarged_figure((svg, *accent, view), open, close, download, window, cx)
+			}
+			Enlarged::Plan => {
+				let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
+				plan_dialog(steps, open, view, close, window, cx)
 			}
 		})
 	}

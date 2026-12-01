@@ -54,12 +54,13 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 fn sample_plan() -> LessonPlan {
 	LessonPlan {
 		steps: vec![
-			PlanStep { id: "s1".into(), title: "Base rates".into(), jump: None },
-			PlanStep { id: "s2".into(), title: "False positives".into(), jump: None },
-			PlanStep { id: "s3".into(), title: "Bayes' rule".into(), jump: None },
+			PlanStep { id: "s1".into(), title: "Base rates".into(), jump: None, visited: false },
+			PlanStep { id: "s2".into(), title: "False positives".into(), jump: None, visited: false },
+			PlanStep { id: "s3".into(), title: "Bayes' rule".into(), jump: None, visited: false },
 		],
 		done: 1,
 		current: Some(1),
+		links: vec![(0, 1), (1, 2)],
 	}
 }
 

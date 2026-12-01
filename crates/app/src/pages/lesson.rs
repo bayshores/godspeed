@@ -171,6 +171,9 @@ pub(crate) struct LessonPage {
 	pub(super) posed_problem: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_jumps: Vec<Option<StepJump>>,
+	/// Which steps the teacher asked about before the current one, and the plan's links, for its map.
+	pub(crate) plan_visited: Vec<bool>,
+	pub(crate) plan_links: Vec<(usize, usize)>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -243,6 +246,8 @@ impl LessonPage {
 			posed_problem: false,
 			plan_steps: Vec::new(),
 			plan_jumps: Vec::new(),
+			plan_visited: Vec::new(),
+			plan_links: Vec::new(),
 			done: 0,
 			current: None,
 			lit: None,
@@ -371,6 +376,8 @@ impl LessonPage {
 		self.deadline_id = None;
 		self.plan_steps.clear();
 		self.plan_jumps.clear();
+		self.plan_visited.clear();
+		self.plan_links.clear();
 		self.reveal = None;
 		self.done = 0;
 		self.current = None;
@@ -427,6 +434,8 @@ impl LessonPage {
 		}
 		self.deadline_id = record.deadline_id;
 		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.has_teacher_words, record.posed_problem);
+		self.plan_visited = record.plan.steps.iter().map(|s| s.visited).collect();
+		self.plan_links = record.plan.links;
 		(self.plan_steps, self.plan_jumps) = record.plan.steps.into_iter().map(|s| (s.title, s.jump)).unzip();
 		self.done = record.plan.done;
 		self.current = record.plan.current;
@@ -581,12 +590,14 @@ impl LessonPage {
 
 
 /// What the look draws the lesson page from.
-/// What the enlarged view over the lesson shows: a diagram by its Mermaid source, or a figure the
-/// teacher drew by its SVG and the space color it is inked in.
+/// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
+/// teacher drew by its SVG and the space color it is inked in, or the plan.
 #[derive(Clone)]
 pub(crate) enum Enlarged {
 	Diagram(SharedString),
 	Figure(SharedString, gpui_kit::Hsla),
+	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
+	Plan,
 }
 
 pub(crate) struct LessonModel {

@@ -94,7 +94,9 @@ impl Opened {
 	/// The share of the printed page's pixels that are near white, in a picture named `name`.
 	fn paper(&mut self, name: &str) -> f32 {
 		let figure = self.bounds(reg("lesson:figure"));
-		let shown = Bounds::new(figure.origin, size(figure.size.width, figure.size.width * (640. / 1200.)));
+		let window = self.cx.update_window(self.window, |_, window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size())).unwrap();
+		// Only the part inside the window is drawn.
+		let shown = Bounds::new(figure.origin, size(figure.size.width, figure.size.width * (640. / 1200.))).intersect(&window);
 		let picture = headless::picture(&mut self.cx, self.window, name);
 		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
 		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
@@ -480,4 +482,31 @@ fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
 	let source = Place::Space { id: SPACE.into(), page: SpacePage::Files };
 	let mut lesson = Opened::at(WIDE);
 	assert_eq!(lesson.open_source(), source, "the mark did not open its file's page");
+}
+
+#[test]
+fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
+	let mut lesson = Opened::at(WIDE);
+	assert!(!lesson.shows(ctl("lesson", "plan-map-open")), "the folded row shows the map");
+	lesson.press("plan");
+	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the unfolded row of a branching plan has no map");
+	lesson.press("plan-map-open");
+	lesson.play(400);
+	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Plan, _, _)))), "the map did not open the plan");
+	let view = lesson.read(|page| page.enlarged.as_ref().map(|(_, _, view)| view.clone())).unwrap();
+	let fit = lesson.cx.update(|cx| view.read(cx).aim());
+	let bounds = lesson.bounds(view_id("plan-popup"));
+	let picture = headless::picture(&mut lesson.cx, lesson.window, "lesson-plan-popup");
+	assert!(headless::ink_in(&picture, bounds) > 2000, "the plan drew too little in its view");
+	assert!(lesson.shows(ElementId::Name("txt:plan-popup:live".into())), "the plan does not say it updates as you answer");
+
+	let at = bounds.center();
+	super::screens_magnified::send(&mut lesson.cx, lesson.window, [super::screens_magnified::scroll(at, -240.)]);
+	lesson.play(400);
+	assert!(lesson.cx.update(|cx| view.read(cx).aim()).zoom > fit.zoom, "a wheel up did not zoom the plan in");
+	lesson.press_on("plan-popup", "fit");
+	assert_eq!(lesson.cx.update(|cx| view.read(cx).aim()), fit, "Fit did not fit the plan again");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the plan");
 }

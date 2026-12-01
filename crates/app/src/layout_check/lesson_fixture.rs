@@ -34,13 +34,14 @@ pub(super) fn figure_data() -> FigureData {
 	}
 }
 
+/// A plan that branches after its first step and joins again at its last, so it has a map.
 pub(super) fn plan(done: usize, current: Option<usize>) -> LessonPlan {
 	let steps = ["False positives", "Bayes' rule", "Base rates", "Updating twice"]
 		.into_iter()
 		.enumerate()
-		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title), jump: None })
+		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title), jump: None, visited: i < current.unwrap_or(done) })
 		.collect();
-	LessonPlan { steps, done, current }
+	LessonPlan { steps, done, current, links: vec![(0, 1), (0, 2), (1, 3), (2, 3)] }
 }
 
 pub(super) fn choice_question() -> PendingQuestion {

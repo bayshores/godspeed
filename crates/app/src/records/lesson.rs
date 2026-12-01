@@ -34,6 +34,8 @@ pub(crate) struct PlanStep {
 	pub(crate) title: SharedString,
 	/// Where the step goes back to once done.
 	pub(crate) jump: Option<StepJump>,
+	/// The teacher asked about it before the current step.
+	pub(crate) visited: bool,
 }
 
 /// A step's first answered question, and how its graded answers went as `(right, graded)`.
@@ -49,6 +51,8 @@ pub(crate) struct LessonPlan {
 	pub(crate) steps: Vec<PlanStep>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
+	/// The plan's links as places in `steps`, from the step that comes first, for its map.
+	pub(crate) links: Vec<(usize, usize)>,
 }
 
 /// One option of a multiple-choice question.
@@ -276,11 +280,14 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&s
 		.filter_map(|id| {
 			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
 			let title = node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id);
-			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump: answers.get(id).and_then(|list| step_jump(list)) })
+			let (jump, visited) = (answers.get(id).and_then(|list| step_jump(list)), statuses.visited.contains(id));
+			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump, visited })
 		})
 		.collect();
 	let current = statuses.current.as_deref().and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
-	LessonPlan { steps, done: bar.done, current }
+	let place = |id: Option<&str>| steps.iter().position(|step| Some(step.id.as_ref()) == id);
+	let links = tree["edges"].items().iter().filter_map(|e| Some((place(e["from"].as_str())?, place(e["to"].as_str())?))).collect();
+	LessonPlan { steps, done: bar.done, current, links }
 }
 
 fn parse_stop(stop: &Json) -> Option<LessonStop> {

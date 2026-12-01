@@ -211,6 +211,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) steps: Vec<SharedString>,
 	pub(crate) plan_steps: Vec<SharedString>,
 	pub(crate) plan_jumps: Vec<Option<StepJump>>,
+	pub(crate) plan_links: Vec<(usize, usize)>,
 	pub(crate) plan_done: usize,
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
@@ -248,6 +249,7 @@ impl LessonSeen {
 			steps: page.steps.clone(),
 			plan_steps: page.plan_steps.clone(),
 			plan_jumps: page.plan_jumps.clone(),
+			plan_links: page.plan_links.clone(),
 			plan_done: page.done,
 			plan_current: page.current,
 			plan_lit: page.lit,
@@ -279,6 +281,7 @@ impl LessonSeen {
 		PlanAt {
 			steps: &self.plan_steps,
 			jumps: &self.plan_jumps,
+			links: &self.plan_links,
 			done: self.plan_done,
 			current: self.plan_current,
 			lit: self.plan_lit,
