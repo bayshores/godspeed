@@ -192,7 +192,8 @@ fn folder_in(app: &App, state: &Obj) -> String {
 	folder_of(state).unwrap_or_else(|| app.paths.default_agent_folder.to_string_lossy().into_owned())
 }
 
-pub(crate) fn agent_folder(app: &App) -> String {
+/// The godspeed folder in use: the one picked, else the default.
+pub fn agent_folder(app: &App) -> String {
 	folder_in(app, &read_state(app))
 }
 

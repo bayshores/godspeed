@@ -132,7 +132,7 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
 
-The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes.
+The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes. Before that, on every system, `os::print::printable` takes the file's real path and refuses anything that is not a `.pdf` file inside the data folder or the godspeed folder in use: "Only a PDF in the godspeed folder or the data folder can be printed." A cheat sheet's PDF lives in the godspeed folder, which a release build keeps outside the data folder.
 
 | System | What opens | Code |
 |---|---|---|

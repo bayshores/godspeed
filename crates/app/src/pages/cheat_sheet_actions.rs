@@ -277,14 +277,14 @@ impl CheatSheetPage {
 		bridge::read(
 			cx,
 			"cheat-sheet-print",
-			move || sheet_pdf_path(&app, &sp, &dl, n),
+			move || sheet_pdf_path(&app, &sp, &dl, n).and_then(|path| crate::os::print::printable(&app, &path)),
 			move |page, result, cx| {
 				if page.deadline_id.as_ref() != Some(&expected_dl) {
 					return;
 				}
-				let started = result.and_then(|r| r).and_then(|path| {
+				let started = result.and_then(|r| r).and_then(|pdf| {
 					window_handle
-						.update(cx, |_, window, cx| crate::os::print::print_pdf(window, &printer, &path, cx))
+						.update(cx, |_, window, cx| crate::os::print::print_pdf(window, &printer, &pdf, cx))
 						.map_err(|err| format!("The window is no longer open: {err}"))
 				});
 				match started {
