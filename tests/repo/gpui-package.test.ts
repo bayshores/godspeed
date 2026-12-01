@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -138,13 +139,15 @@ describe("standalone GPUI packaging templates and naming", () => {
 	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-native-lib-"));
 		try {
-			const mainRepo = path.join(tmp, "main");
-			const worktree = path.join(tmp, "wt");
-			const worktreeGitDir = path.join(mainRepo, ".git", "worktrees", "wt");
-			fs.mkdirSync(worktreeGitDir, { recursive: true });
-			fs.writeFileSync(path.join(worktreeGitDir, "commondir"), "../..\n");
-			fs.mkdirSync(worktree, { recursive: true });
-			fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${worktreeGitDir}\n`);
+			const mainRepo = path.join(fs.realpathSync(tmp), "main");
+			const worktree = path.join(fs.realpathSync(tmp), "wt");
+			fs.mkdirSync(mainRepo);
+			// A git hook sets GIT_DIR and friends, which would point these commands at this repo.
+			const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+			const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: mainRepo, env, stdio: "ignore" });
+			git("init", "-q");
+			git("commit", "-q", "--allow-empty", "-m", "start");
+			git("worktree", "add", "-q", worktree);
 
 			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), null);
 

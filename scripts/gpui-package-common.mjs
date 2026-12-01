@@ -89,23 +89,19 @@ export function resolveBinary(explicitPath, { platform, arch, root = REPO_ROOT }
 	return found;
 }
 
-/** Resolves the main checkout root when `root` is a linked git worktree, or `null` otherwise. */
+/** The main checkout's root when `root` is a linked git worktree, or `null` otherwise. */
 function resolveMainRepoRoot(root) {
-	const dotGit = path.join(root, ".git");
-	if (!fs.existsSync(dotGit) || !fs.statSync(dotGit).isFile()) return null;
-	const match = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"));
-	if (!match) return null;
-	const gitDir = path.resolve(root, match[1].trim());
-	const commonDirFile = path.join(gitDir, "commondir");
-	let commonGitDir = null;
-	if (fs.existsSync(commonDirFile) && fs.statSync(commonDirFile).isFile()) {
-		commonGitDir = path.resolve(gitDir, fs.readFileSync(commonDirFile, "utf8").trim());
-	} else if (path.basename(path.dirname(gitDir)) === "worktrees") {
-		commonGitDir = path.dirname(path.dirname(gitDir));
+	let commonDir;
+	try {
+		// Asked about `root` itself, not a repository a git hook's GIT_DIR names.
+		const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+		commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+	} catch {
+		// Not a git checkout (an unpacked source copy): there is no main checkout to look in.
+		return null;
 	}
-	if (!commonGitDir || path.basename(commonGitDir) !== ".git") return null;
-	const mainRoot = path.dirname(commonGitDir);
-	return mainRoot === root ? null : mainRoot;
+	const mainRoot = fs.realpathSync(path.dirname(commonDir));
+	return mainRoot === fs.realpathSync(root) ? null : mainRoot;
 }
 
 /**
@@ -151,7 +147,7 @@ export async function stageSharedResources(
 		if (!name) return false;
 		const src = resolveNativeLib(name, root);
 		if (!src) {
-			if (required) throw new Error(`.stage/${name} is missing; run the matching scripts/fetch-*.mjs first`);
+			if (required) throw new Error(`${name} is missing from .stage and .dev-resources; run the matching scripts/fetch-*.mjs first`);
 			console.log(`[gpui-package] note: ${name} not present in .stage or .dev-resources; skipping`);
 			return false;
 		}
