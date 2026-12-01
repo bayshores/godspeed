@@ -21,7 +21,7 @@ use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
-use crate::records::lesson_sheets::{ProblemListItem, VisualFigure};
+use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::pages::{Place, SpacePage};
 
 const WIDE: f32 = 1500.;
@@ -315,6 +315,36 @@ fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
 	lesson.press("stop");
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", true)]), cx)));
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a go-ahead shows with every problem done");
+}
+
+#[test]
+fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
+	let mut lesson = Opened::at(WIDE);
+	let problem = OpenProblem {
+		tool_call_id: "p1".into(),
+		number: Some("2".into()),
+		statement: "Which is larger?".into(),
+		part: None,
+		piece: None,
+		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
+		sent_after_open: false,
+	};
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.set_fixture_open_problem(Some(problem), cx);
+		})
+	});
+	lesson.play(300);
+	let key = |lesson: &mut Opened, key: &str| {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	};
+	key(&mut lesson, "2");
+	assert_eq!(lesson.read(|page| page.homework.problem_picked.clone()), [1], "2 did not pick the second choice");
+	key(&mut lesson, "enter");
+	assert!(lesson.busy(), "Enter did not send the picked choice");
+	assert_eq!(lesson.plates().last().map(|said| said.contains('B')), Some(true), "the sent words do not name the choice B");
 }
 
 #[test]

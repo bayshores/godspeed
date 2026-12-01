@@ -9,10 +9,11 @@
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::figure::inked_image;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -32,7 +33,8 @@ pub(crate) struct ProblemPane<'a> {
 	pub(crate) printed: bool,
 	/// True when `"As printed"` is already shown at the end of the step line above.
 	pub(crate) printed_in_step_line: bool,
-	pub(crate) picked: &'a [usize],
+	/// The picked choices and the row the keys walked to.
+	pub(crate) picked: (&'a [usize], Option<usize>),
 	pub(crate) space_color: Option<usize>,
 	/// `Some(max_height)` in `TurnPlace::Pinned` when folded; `None` in `TurnPlace::Left` or when whole.
 	pub(crate) pinned_fold: Option<PinnedFold>,
@@ -210,7 +212,7 @@ fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
 	lower.starts_with(&format!("({target})")) || lower.starts_with(&format!("{target})")) || lower.starts_with(&format!("{target}.")) || lower.starts_with(&format!("part {target}"))
 }
 
-fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, picked: &[usize], cx: &App) -> AnyElement {
+fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked, walked): (&[usize], Option<usize>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
 	let rows = choices.labels.iter().enumerate().map(|(at, label)| {
@@ -238,7 +240,23 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, picked: 
 		if selected {
 			key = key.fill(tokens.text.one);
 		}
-		div().relative().w_full().child(pixel::notched_backdrop(plate_bg, None)).child(key)
+		let ring = (walked == Some(at) && !selected).then_some(tokens.text.three);
+		div().relative().w_full().child(pixel::notched_backdrop(plate_bg, ring)).child(key)
 	});
-	v_flex().id(reg("lesson:problem-choices")).w_full().gap(px(8.)).children(hint).children(rows).test_support().into_any_element()
+	let page_keys = page.clone();
+	v_flex()
+		.id(reg("lesson:problem-choices"))
+		.w_full()
+		.gap(px(8.))
+		.on_key_down(move |event: &KeyDownEvent, window, cx| {
+			if let Some(input) = parse_choice_key(event)
+				&& page_keys.update(cx, |page, cx| page.handle_choice_key(input, true, window, cx))
+			{
+				cx.stop_propagation();
+			}
+		})
+		.children(hint)
+		.children(rows)
+		.test_support()
+		.into_any_element()
 }

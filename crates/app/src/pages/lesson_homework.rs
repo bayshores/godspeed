@@ -22,6 +22,8 @@ pub(crate) struct LessonHomework {
 	pub(crate) problem_whole: Option<bool>,
 	/// Choice indices picked on an open problem that carries choices.
 	pub(crate) problem_picked: Vec<usize>,
+	/// The open problem's choice row walked to by the keys.
+	pub(crate) problem_walked: Option<usize>,
 	/// Internal scroll handle for the open problem plate in `Left` or `Pinned`.
 	pub(crate) problem_scroll: ScrollHandle,
 	/// End-of-lesson vault note cards and status line when at the last topic.
@@ -45,6 +47,7 @@ impl LessonHomework {
 			problem_list: Vec::new(),
 			problem_whole: None,
 			problem_picked: Vec::new(),
+			problem_walked: None,
 			problem_scroll: ScrollHandle::new(),
 			end_notes: None,
 			filed_moments: HashMap::new(),
@@ -60,6 +63,7 @@ impl LessonHomework {
 		self.problem_list.clear();
 		self.problem_whole = None;
 		self.problem_picked.clear();
+		self.problem_walked = None;
 		self.end_notes = None;
 		self.filed_moments.clear();
 		self.scrolled_up = false;
@@ -96,6 +100,7 @@ impl LessonPage {
 		if prev_id != next_id {
 			self.homework.problem_whole = None;
 			self.homework.problem_picked.clear();
+			self.homework.problem_walked = None;
 		} else if let (Some(prev), Some(next)) = (&self.homework.open_problem, &mut extras.open_problem)
 			&& let (Some(prev_piece), Some(next_piece)) = (&prev.piece, &mut next.piece)
 			&& next_piece.bytes.is_none()

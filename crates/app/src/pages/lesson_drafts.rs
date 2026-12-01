@@ -335,13 +335,19 @@ impl LessonPage {
 	}
 
 	/// Handles keyboard choice-list walking (`1`-`9`, Up/Down, Space, Enter, Tab, Left/Right).
+	/// The open problem's choices take the same keys when no question waits; Enter sends the picks.
 	pub(crate) fn handle_choice_key(&mut self, input: ChoiceKeyInput, in_rows: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-		let (count, walked, show_conf, has_pick, sure, can_submit) = match &self.waits {
-			Waits::Asking(asking) if asking.sent.is_none() && !asking.question.is_code() && asking.review_row.is_none() => {
+		let problem_choices = self.homework.has_pinned_problem(&self.waits).then(|| self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()).map(|c| c.labels.len())).flatten();
+		let (count, walked, show_conf, has_pick, sure, can_submit, problem) = match (&self.waits, problem_choices) {
+			(Waits::Asking(asking), _) if asking.sent.is_none() && !asking.question.is_code() && asking.review_row.is_none() => {
 				let count = asking.question.choices().len();
 				let allow_busy = asking.question.is_review();
 				let can_submit = !asking.picked_all.is_empty() && (!self.busy() || allow_busy) && !self.sending;
-				(count, asking.walked, asking.question.show_confidence(), !asking.picked_all.is_empty(), asking.sure, can_submit)
+				(count, asking.walked, asking.question.show_confidence(), !asking.picked_all.is_empty(), asking.sure, can_submit, false)
+			}
+			(Waits::Nothing(_), Some(count)) => {
+				let has_pick = !self.homework.problem_picked.is_empty();
+				(count, self.homework.problem_walked, false, has_pick, None, has_pick && !self.busy() && !self.sending, true)
 			}
 			_ => return false,
 		};
@@ -354,13 +360,19 @@ impl LessonPage {
 		}
 		let mut state = ChoiceKeyState { walked };
 		let effect = step_choice_keys(&mut state, input, count, in_rows || walked.is_some(), false, false, can_submit, show_conf, has_pick, sure);
-		if let Waits::Asking(asking) = &mut self.waits {
+		if problem {
+			self.homework.problem_walked = state.walked;
+		} else if let Waits::Asking(asking) = &mut self.waits {
 			asking.walked = state.walked;
 		}
 		match effect {
 			ChoiceKeyEffect::None => false,
 			ChoiceKeyEffect::Walk(_) => {
 				cx.notify();
+				true
+			}
+			ChoiceKeyEffect::Toggle(idx) if problem => {
+				self.pick_problem_choice(idx, cx);
 				true
 			}
 			ChoiceKeyEffect::Toggle(idx) => {
@@ -371,11 +383,16 @@ impl LessonPage {
 				self.rate(level, cx);
 				true
 			}
+			ChoiceKeyEffect::Submit if problem => {
+				self.press(BoxAction::Send, cx);
+				true
+			}
 			ChoiceKeyEffect::Submit => {
 				self.submit_answer(cx);
 				true
 			}
 			ChoiceKeyEffect::LeaveRows => {
+				self.homework.problem_walked = None;
 				if let Waits::Asking(asking) = &mut self.waits {
 					asking.walked = None;
 				}
