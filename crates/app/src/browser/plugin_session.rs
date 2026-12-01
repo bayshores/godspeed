@@ -1,7 +1,7 @@
 //! An installed plugin's page open in a browser window, and the app's talk with it.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -40,6 +40,9 @@ pub(crate) struct PluginSession {
 	_limit: Task<()>,
 	next_call: u64,
 	host_calls: HashMap<u64, (Task<()>, Option<Task<()>>)>,
+	/// The newest call that saved each storage key. Saves run on separate threads, so an older
+	/// one that lands late must not overwrite a newer one.
+	saved: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 impl EventEmitter<PluginSessionEvent> for PluginSession {}
@@ -71,7 +74,7 @@ impl PluginSession {
 					}
 				});
 			});
-			Self { app, plugin_id, name, uses, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit, next_call: 0, host_calls: HashMap::new() }
+			Self { app, plugin_id, name, uses, talk, _page: cx.subscribe(&shown, Self::heard), page: shown, _limit, next_call: 0, host_calls: HashMap::new(), saved: Arc::default() }
 		}))
 	}
 
@@ -169,7 +172,19 @@ impl PluginSession {
 				bridge::read(
 					cx,
 					"plugin-storage-set",
-					move || storage_set(&app, &id, &key, &value).map_err(stop_text),
+					{
+						let saved = self.saved.clone();
+						move || {
+							// Held through the write, so saves of one session go one at a time.
+							let mut saved = saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+							if saved.get(&key).is_some_and(|&newest| newest > slot) {
+								return Ok(());
+							}
+							storage_set(&app, &id, &key, &value).map_err(stop_text).inspect(|_| {
+								saved.insert(key, slot);
+							})
+						}
+					},
 					move |this, result, cx| {
 						this.host_calls.remove(&slot);
 						let reply = match result {
