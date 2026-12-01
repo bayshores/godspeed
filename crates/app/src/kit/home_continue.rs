@@ -51,7 +51,7 @@ pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, m
 			.min_w_0()
 			.items_center()
 			.gap(px(8.))
-			.children(newest.color_index.map(|color| square(color, cx).size(px(10.))))
+			.children(newest.color_index.map(|color| square(color, cx)))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(meta_text, Role::Ui, tokens.text.two).named("home", "continue-left").cut()))
 	});
 	let progress = newest.blocks.map(|blocks| step_blocks("home", blocks, newest.color_index, newest.is_homework, cx));
@@ -132,7 +132,7 @@ fn older_row(lesson: &ContinueLesson, frame: &Entity<Frame>, window: &Window, cx
 		.h(px(40.))
 		.px(px(12.))
 		.gap(px(10.))
-		.children(lesson.color_index.map(|color| square(color, cx).size(px(10.))))
+		.children(lesson.color_index.map(|color| square(color, cx)))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(lesson.title.clone(), Role::Section, tokens.text.one).named("home", &thing).cut()))
 		.children(detail)
 		.on_click(go_to(frame, Place::SavedLesson(lesson.chat_id.clone()), window))

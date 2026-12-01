@@ -14,7 +14,8 @@ use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::ctl;
 use crate::kit::field::on_page;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::lesson::more::lesson_more;
 use crate::kit::words::{Role, Words};
 use crate::lesson_bar::LessonBar;
@@ -33,7 +34,7 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();
-	let max_w = if narrow { px(100.) } else { px(180.) };
+	let max_w = if narrow { px(100.) } else { px(480.) };
 	let title = Words::new(lesson_title, Role::Ui, ink).named("head", "where").medium().cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.fill(block_bg)
@@ -88,18 +89,20 @@ pub(super) fn lesson_bar_actions(
 			.h(px(WORD_H))
 			.px(px(10.))
 			.corner(px(0.))
+			.gap(px(8.))
 			.tip("Find")
-			.child(Icon::new(IconName::Search).size(px(15.)).text_color(bar.ink))
+			.child(PixelIcon::new(PixelGlyph::Search).color(bar.ink))
+			.children(keys::keycap("find", bar.ink, "head", "find-key"))
 			.on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
 	let more = lesson_more(lesson, window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()
-		.children(doc_key)
-		.children(sheet_key)
 		.children(plugin_el)
 		.child(find)
+		.children(doc_key)
+		.children(sheet_key)
 		.child(more)
 		.into_any_element()
 }

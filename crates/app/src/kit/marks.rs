@@ -10,10 +10,10 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
-/// The 8 pt square in the space color `color`, 0 to 7.
+/// The 10 pt square in the space color `color`, 0 to 7.
 pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
+	div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
 }
 
 /// How far a thing is in its done form, 0 to 1, for its check and for its strike: one marked done

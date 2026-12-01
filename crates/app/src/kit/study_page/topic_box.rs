@@ -141,7 +141,7 @@ fn space_picker(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyEle
 			.max_w(px(200.))
 			.px(px(8.))
 			.gap(px(8.))
-			.child(square(space.color_index, cx).size(px(10.)))
+			.child(square(space.color_index, cx))
 			.child(Words::new(space.name.clone(), Role::Key, tokens.text.two).named("study", "space").cut())
 			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
 		None => Key::new(ctl("study", "space"), KeyKind::Flat)

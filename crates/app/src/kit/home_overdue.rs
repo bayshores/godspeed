@@ -170,7 +170,7 @@ fn single_head(deadline: &Deadline, color: usize, floating: bool, cx: &App) -> A
 			.w_full()
 			.min_w_0()
 			.gap(px(2.))
-			.child(h_flex().w_full().min_w_0().items_start().gap(px(8.)).child(div().pt(px(5.)).flex_none().child(square(color, cx).size(px(10.)))).child(div().flex_1().min_w_0().child(title_words)))
+			.child(h_flex().w_full().min_w_0().items_start().gap(px(8.)).child(div().pt(px(5.)).flex_none().child(square(color, cx))).child(div().flex_1().min_w_0().child(title_words)))
 			.child(div().w_full().min_w_0().flex().child(space_words))
 			.into_any_element()
 	} else {
@@ -179,7 +179,7 @@ fn single_head(deadline: &Deadline, color: usize, floating: bool, cx: &App) -> A
 			.min_w_0()
 			.items_center()
 			.gap(px(10.))
-			.child(square(color, cx).size(px(10.)))
+			.child(square(color, cx))
 			.child(div().flex_1().min_w_0().child(title_words))
 			.child(div().max_w(px(220.)).min_w_0().flex().child(space_words))
 			.into_any_element()
