@@ -117,36 +117,58 @@ fn explorer_select_arg(path: &Path) -> Result<String, String> {
 fn reveal_existing(path: &Path) -> Result<(), String> {
 	let clean = strip_verbatim_drive(path);
 	#[cfg(target_os = "macos")]
-	let spawned = Command::new("open").arg("-R").arg(&clean).spawn();
+	let spawned = start(Command::new("open").arg("-R").arg(&clean));
 	#[cfg(target_os = "windows")]
 	let spawned = {
 		use std::os::windows::process::CommandExt as _;
 		let arg = explorer_select_arg(&clean)?;
-		Command::new("explorer").raw_arg(arg).spawn()
+		start(Command::new("explorer").raw_arg(arg))
 	};
 	#[cfg(all(unix, not(target_os = "macos")))]
-	let spawned = Command::new("xdg-open").arg(clean.parent().unwrap_or(&clean)).spawn();
-	spawned.map(|_| ()).map_err(|err| format!("Couldn't reveal file: {err}"))
+	let spawned = start(Command::new("xdg-open").arg(clean.parent().unwrap_or(&clean)));
+	spawned.map_err(|err| format!("Couldn't reveal file: {err}"))
 }
 
 fn launch_target(path: &Path) -> Result<(), String> {
 	#[cfg(target_os = "macos")]
-	let spawned = Command::new("open").arg(path).spawn();
+	let spawned = start(Command::new("open").arg(path));
 	#[cfg(target_os = "windows")]
-	let spawned = Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(path).spawn();
+	let spawned = start(Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(path));
 	#[cfg(all(unix, not(target_os = "macos")))]
-	let spawned = Command::new("xdg-open").arg(path).spawn();
-	spawned.map(|_| ()).map_err(|err| format!("Couldn't open path: {err}"))
+	let spawned = start(Command::new("xdg-open").arg(path));
+	spawned.map_err(|err| format!("Couldn't open path: {err}"))
 }
 
 fn launch_url(url: &str) -> Result<(), String> {
 	#[cfg(target_os = "macos")]
-	let spawned = Command::new("open").arg(url).spawn();
+	let spawned = start(Command::new("open").arg(url));
 	#[cfg(target_os = "windows")]
-	let spawned = Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url).spawn();
+	let spawned = start(Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(url));
 	#[cfg(all(unix, not(target_os = "macos")))]
-	let spawned = Command::new("xdg-open").arg(url).spawn();
-	spawned.map(|_| ()).map_err(|err| format!("Couldn't open link: {err}"))
+	let spawned = start(Command::new("xdg-open").arg(url));
+	spawned.map_err(|err| format!("Couldn't open link: {err}"))
+}
+
+/// Hands `command` to the system. Under tests nothing starts, so no browser tab, Finder window or
+/// file opens on the machine running them: the command is kept for the checks to read instead.
+#[cfg(not(test))]
+fn start(command: &mut Command) -> std::io::Result<()> {
+	command.spawn().map(|_| ())
+}
+
+#[cfg(test)]
+fn start(command: &mut Command) -> std::io::Result<()> {
+	STARTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(format!("{command:?}"));
+	Ok(())
+}
+
+#[cfg(test)]
+static STARTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What the tests so far asked the system to start, each as its command line.
+#[cfg(test)]
+pub(crate) fn started() -> Vec<String> {
+	STARTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 #[cfg(test)]
@@ -183,6 +205,12 @@ mod tests {
 			obsidian_open_uri("/v/Fourier & Laplace é.md"),
 			"obsidian://open?path=%2Fv%2FFourier%20%26%20Laplace%20%C3%A9.md"
 		);
+	}
+
+	#[test]
+	fn a_link_opened_under_tests_is_kept_not_started() {
+		open_external_url("https://learnatgodspeed.com/kept").unwrap();
+		assert!(started().iter().any(|line| line.contains("https://learnatgodspeed.com/kept")), "{:?}", started());
 	}
 
 	#[test]
