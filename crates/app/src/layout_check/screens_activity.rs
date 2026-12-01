@@ -393,6 +393,11 @@ fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
 		feed.update(cx, |_, cx| cx.notify());
 	});
 	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "an older list sent the page Home");
+	// Its space is still the active one, so a key for another of its pages stays in it.
+	let graph = Place::Space { id: made.clone().into(), page: SpacePage::Graph };
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_page(SpacePage::Graph, cx)));
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), graph, "a space key left the space during the wait");
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx)));
 	h.until("the list has the space open", |cx, _, frame| spaces(cx, frame, &made, false));
 	settle(&mut h.cx, h.window);
 	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "the page left once the list had its space");
