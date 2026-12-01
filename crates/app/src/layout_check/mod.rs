@@ -109,19 +109,6 @@ fn click_and_settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, contro
 /// Lets every move end: the test clock moves past the longest, and the frame is drawn twice, since
 /// a sliding fill is measured on one frame and drawn on the next. That is done twice, since a
 /// height glide starts only once its content has been laid out at its new height.
-/// Tabs to `control`, presses Enter on it and lets the frame settle, as a learner on the keyboard.
-fn press_from_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
-	for _ in 0..120 {
-		if cx.update_window(window, |_, window, _| window.try_find(control.clone()).is_some_and(|e| e.focused() == Some(true))).unwrap() {
-			cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
-			settle(cx, window);
-			return;
-		}
-		cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
-	}
-	panic!("Tab never reached {control:?}");
-}
-
 fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	for _ in 0..2 {
 		cx.background_executor.advance_clock(Duration::from_millis(500));
@@ -131,6 +118,25 @@ fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 		})
 		.unwrap();
 	}
+}
+
+/// Presses Tab until `control`, or a part of it, has the focus.
+fn tab_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
+	for _ in 0..120 {
+		let there = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.focused() == Some(true) && el.path().contains(control))).unwrap();
+		if there {
+			return;
+		}
+		cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
+	}
+	panic!("Tab never reached {control:?}");
+}
+
+/// Tabs to `control`, presses Enter on it and lets the frame settle, as a learner on the keyboard.
+fn press_from_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
+	tab_to(cx, window, &control);
+	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(cx, window);
 }
 
 /// The teacher's key in the right-edge strip, identical at every window width.

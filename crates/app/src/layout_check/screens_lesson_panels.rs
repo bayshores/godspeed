@@ -13,7 +13,7 @@ use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
 use super::lesson_views::load_arrival;
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, DockPanelKind, LessonDocument};
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -250,17 +250,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 			headless::picture(&mut cx, window, "lesson-document-dock-1500");
 			// Tab to the pane handle and narrow it with Right arrow; verify persistence in view_state.
 			cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-			for _ in 0..80 {
-				cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
-				let at_handle = cx
-					.update_window(window, |_, window, _| {
-						window.elements().iter().any(|el| el.focused() == Some(true) && el.path().iter().any(|id| *id == ctl("doc-panel", "resize")))
-					})
-					.unwrap();
-				if at_handle {
-					break;
-				}
-			}
+			tab_to(&mut cx, window, &ctl("doc-panel", "resize"));
 			cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
 			settle(&mut cx, window);
 			let saved = cx.update(|cx| frame.read(cx).view_state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 960.));

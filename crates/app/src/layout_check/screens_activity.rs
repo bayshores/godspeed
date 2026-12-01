@@ -17,7 +17,7 @@ use gs_services::talk::create_talk_chat;
 
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, press_from_keys, settle, tab_order, teacher_key, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, press_from_keys, settle, tab_order, tab_to, teacher_key, views};
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, CostRun, FailedJob, GraphCostData, ReadyLesson, StageCost, TalkSummary, TeacherRound,
 	TeacherStep,
@@ -168,14 +168,7 @@ pub(super) fn activity_follow_and_popover_pass_layout_at_all_four_widths() {
 		if (width - 1500.).abs() < 1. {
 			headless::picture(&mut cx, window, "activity-four-sections-1500");
 			// Keyboard resize on Activity's draggable edge saves to view_state.
-			let target = ctl("activity", "resize");
-			for _ in 0..80 {
-				let hit = cx.update_window(window, |_, window, _| window.try_find(target.clone()).is_some_and(|e| e.focused() == Some(true))).unwrap();
-				if hit {
-					break;
-				}
-				cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
-			}
+			tab_to(&mut cx, window, &ctl("activity", "resize"));
 			cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();
 			settle(&mut cx, window);
 			let saved = cx.update(|cx| frame.read(cx).view_state().pane_width("activity", 260., 560.));

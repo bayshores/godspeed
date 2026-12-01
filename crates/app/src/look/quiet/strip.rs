@@ -5,6 +5,7 @@
 //! (`1.6 s` `1.0 ↔ 0.35`) when working, vertical teacher name down the strip, notice-arrival
 //! double highlight flash (`1.2 s` stepped), and hover/click Peek slide-out.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::Selectable as _;
@@ -12,10 +13,11 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Hsla, Task, TestSupportExt as _, Window, div, px};
 
-use crate::frame::{Frame, act};
+use crate::frame::Frame;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::popup::OnAction;
 use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_strip_hover, teacher_popover};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
@@ -145,7 +147,7 @@ fn vertical_name(name: &str, color: Hsla, font: &'static str) -> AnyElement {
 	v_flex().w_full().min_h_0().flex_shrink(1.).items_center().overflow_hidden().children(letters).into_any_element()
 }
 
-fn strip_toggle(parts: &FrameParts, open: bool, sq_color: Hsla, arrow_dx: gpui_kit::Pixels, mono_font: &'static str, window: &Window, cx: &App) -> Key {
+fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, mono_font: &'static str, cx: &App) -> Key {
 	let bar = cx.look().tokens.bar;
 	let arrow_deg = if open { 0 } else { 180 };
 	let status_tip = match &parts.doing {
@@ -183,7 +185,7 @@ fn strip_toggle(parts: &FrameParts, open: bool, sq_color: Hsla, arrow_dx: gpui_k
 		.children(flag.map(|(glyph, bg, fg)| {
 			div().w(px(20.)).py(px(4.)).flex().justify_center().bg(bg).child(Words::new(glyph, Role::Small, fg).named("strip", "flag"))
 		}))
-		.on_click(act(&parts.frame, window, Frame::toggle_activity))
+		.on_click(move |_, window, cx| on_press(window, cx))
 }
 
 /// Draws the 28 px Right-Edge Teacher Strip down the right edge under the top bar.
@@ -249,9 +251,14 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	if open {
 		dismiss_peek(window, cx);
 	}
-	let toggle = strip_toggle(parts, open, sq_color, arrow_dx, mono_font, window, cx);
+	// One press for the whole strip, as Tauri's strip is one button.
+	let on_press: OnAction = {
+		let frame = parts.frame.clone();
+		Rc::new(move |_, cx| frame.update(cx, Frame::toggle_activity))
+	};
+	let toggle = strip_toggle(parts, (open, on_press.clone()), sq_color, arrow_dx, mono_font, cx);
 	let has_items = parts.teacher_popover.has_items();
-	let peek = (has_items && !open).then(|| teacher_popover(&parts.frame, &parts.teacher_popover, flash_lit, window, cx));
+	let peek = (has_items && !open).then(|| teacher_popover(&parts.frame, &parts.teacher_popover, (flash_lit, on_press), window, cx));
 	let hover_state = state.clone();
 	let parent = window.current_view();
 

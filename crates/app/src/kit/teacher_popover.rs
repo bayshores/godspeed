@@ -2,7 +2,8 @@
 //! top-right beside the 28 px right-edge strip (`top: bar_h, right: strip_w`) in 220 ms ease-out
 //! (110 ms exit), with top-left & bottom-right 8×8 px stepped concave nooks, flush top/right
 //! edges + stepped bottom-left corner, and staggered rows (`50 ms + 28 ms * i`, `8 px` from right).
-//! Opens on hovering OR clicking the right strip and closes on Esc, outside press, or pointer leave.
+//! Opens on hovering the right strip, or from the keyboard on its key, and closes on Esc, outside
+//! press, or pointer leave.
 
 use std::time::Duration;
 
@@ -167,7 +168,8 @@ pub(crate) fn dismiss_peek(window: &mut Window, cx: &mut App) {
 
 /// Draws the strip's peek trigger button (`ctl:nav:teacher-peek`, with notice-arrival highlight
 /// flash) and its horizontally sliding top-right Peek sheet when open or leaving.
-pub(crate) fn teacher_popover(frame: &Entity<Frame>, model: &TeacherPopoverModel, flash_lit: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `on_press` is what a pointer press anywhere on the strip does, this key too.
+pub(crate) fn teacher_popover(frame: &Entity<Frame>, model: &TeacherPopoverModel, (flash_lit, on_press): (bool, OnAction), window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = window.use_keyed_state(ElementId::Name("peek-state".into()), cx, |_, cx| PeekState::new(cx));
 	let parent = window.current_view();
 	register_peek(&state, parent, cx);
@@ -206,17 +208,13 @@ pub(crate) fn teacher_popover(frame: &Entity<Frame>, model: &TeacherPopoverModel
 		.selected(is_open)
 		.children(count_box)
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(if has_urgent { bar_t.soon } else { bar_t.muted }))
-		.on_click({
-			let frame = frame.clone();
-			// The pointer opens the peek by hovering the strip, and a press on the strip opens the
-			// panel; from the keyboard this key is how the peek opens.
-			move |event, window, cx| {
-				if event.is_keyboard() {
-					toggle_state.update(cx, |s, cx| s.open_click(window, cx));
-					cx.notify(parent);
-				} else {
-					frame.update(cx, Frame::toggle_activity);
-				}
+		// The pointer opens the peek by hovering the strip; from the keyboard this key opens it.
+		.on_click(move |event, window, cx| {
+			if event.is_keyboard() {
+				toggle_state.update(cx, |s, cx| s.open_click(window, cx));
+				cx.notify(parent);
+			} else {
+				on_press(window, cx);
 			}
 		});
 	if !is_open {

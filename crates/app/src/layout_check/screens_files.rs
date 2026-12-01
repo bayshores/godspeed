@@ -15,7 +15,7 @@ use gs_json::json;
 
 use super::lesson_fixture::PAGE_BYTES;
 use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
@@ -320,17 +320,7 @@ fn check_quick_file_tree_drawer_across_widths() {
 			headless::picture(&mut cx, window, "files-quick-drawer-1500");
 			// Resize drawer handle with Left arrow -> persists in view_state["file-tree"].
 			cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-			for _ in 0..80 {
-				cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
-				let at_handle = cx
-					.update_window(window, |_, window, _| {
-						window.elements().iter().any(|el| el.focused() == Some(true) && el.path().iter().any(|id| *id == ctl("file-drawer", "resize")))
-					})
-					.unwrap();
-				if at_handle {
-					break;
-				}
-			}
+			tab_to(&mut cx, window, &ctl("file-drawer", "resize"));
 			cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();
 			settle(&mut cx, window);
 			let saved = cx.update(|cx| frame.read(cx).view_state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max));

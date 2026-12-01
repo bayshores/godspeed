@@ -5,14 +5,16 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, PlatformInput, ScrollDelta, point, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformInput, ScrollDelta, Window, point, px};
 use gs_base::clock;
 
 use super::rules;
 use super::{click_and_settle, open, settle, teacher_key, views};
 use crate::headless;
+use crate::derive::activity::ReadyLesson;
 use crate::kit::ctl;
 use crate::pages::{Place, SpacePage};
+use crate::records::activity::ActivitySnapshot;
 
 /// Each step's clicks, and the place they land at.
 fn steps() -> Vec<(Vec<ElementId>, Place)> {
@@ -132,9 +134,7 @@ fn top_bar_and_right_strip_hold_exact_geometry_across_widths() {
 		settle(&mut cx, window);
 		let (bar_h, strip_w) = cx
 			.update_window(window, |_, window, _| {
-				let elements = window.elements();
-				let bar = elements.iter().find(|el| el.path().last().is_some_and(|id| rules::is_region(id, "reg:top-bar"))).expect("top-bar region").bounds();
-				let strip = elements.iter().find(|el| el.path().last().is_some_and(|id| rules::is_region(id, "reg:strip"))).expect("strip region").bounds();
+				let (bar, strip) = (region_bounds(window, "reg:top-bar").expect("top-bar region"), region_bounds(window, "reg:strip").expect("strip region"));
 				(f32::from(bar.size.height), f32::from(strip.size.width))
 			})
 			.unwrap();
@@ -165,12 +165,7 @@ fn activity_stays_open_until_the_learner_closes_it() {
 fn activity_opens_by_growing_beside_the_page() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	let width = |cx: &mut HeadlessAppContext, name: &str| {
-		cx.update_window(window, |_, window, _| {
-			window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|found| f32::from(found.bounds().size.width))
-		})
-		.unwrap()
-	};
+	let width = |cx: &mut HeadlessAppContext, name: &str| cx.update_window(window, |_, window, _| region_bounds(window, name).map(|found| f32::from(found.size.width))).unwrap();
 	let page = width(&mut cx, "reg:page").expect("the page is drawn");
 	cx.update_window(window, |_, window, cx| window.click(ctl("nav", "teacher"), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(140));
@@ -181,32 +176,35 @@ fn activity_opens_by_growing_beside_the_page() {
 	// The page gives up Activity's width and its share of the gap between them.
 	let given = page - narrowed;
 	assert!(given >= growing && given <= growing + 12., "the page is {narrowed} wide beside Activity at {growing}, from {page}");
-	// Its contents are held at the strip while it grows, so its close key already shows inside it.
-	let (panel, close) = cx
-		.update_window(window, |_, window, _| {
-			let panel = window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, "reg:activity"))).map(|found| found.bounds());
-			(panel, window.try_find(ctl("activity", "close")).map(|found| found.bounds()))
-		})
-		.unwrap();
+	// Its contents are held at the strip while it grows, so its close key already lies inside it.
+	let (panel, close) = cx.update_window(window, |_, window, _| (region_bounds(window, "reg:activity"), window.try_find(ctl("activity", "close")).map(|found| found.bounds()))).unwrap();
 	let (panel, close) = (panel.expect("Activity is drawn"), close.expect("its close key is drawn"));
 	assert!(close.left() >= panel.left() && close.right() <= panel.right(), "140 ms in, the close key at {close:?} is cut off by Activity at {panel:?}");
 }
 
-/// The strip is one key, as in Tauri: a press anywhere down it opens Activity and closes it again.
+/// The strip is one key, as in Tauri: a press anywhere down it, the peek's key at its foot too,
+/// opens Activity and closes it again.
 #[test]
 fn a_press_anywhere_on_the_strip_opens_and_closes_activity() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let ready = vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }];
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), ready, Vec::new(), cx)));
 	settle(&mut cx, window);
-	let strip = cx.update_window(window, |_, window, _| window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, "reg:strip"))).map(|found| found.bounds())).unwrap().expect("the strip is drawn");
+	let peek = cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).map(|found| found.bounds())).unwrap().expect("the peek's key is drawn");
+	let strip = cx.update_window(window, |_, window, _| region_bounds(window, "reg:strip")).unwrap().expect("the strip is drawn");
 	let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
-	for (share, wanted) in [(0.7, true), (0.97, false), (0.4, true)] {
-		let at = point(strip.center().x, strip.top() + strip.size.height * share);
+	for (at, wanted, what) in [(peek.center(), true, "on the peek's key"), (point(strip.center().x, strip.top() + strip.size.height * 0.4), false, "0.4 of the way down"), (point(strip.center().x, strip.top() + strip.size.height * 0.7), true, "0.7 of the way down")] {
 		cx.update_window(window, |_, window, cx| {
 			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
 			window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
 		})
 		.unwrap();
 		settle(&mut cx, window);
-		assert_eq!(open(&mut cx), wanted, "a press {share} of the way down the strip");
+		assert_eq!(open(&mut cx), wanted, "a press {what} on the strip");
 	}
+}
+
+/// Where the region `name` lies, when it is drawn.
+fn region_bounds(window: &Window, name: &str) -> Option<Bounds<Pixels>> {
+	window.elements().into_iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|found| found.bounds())
 }
