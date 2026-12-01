@@ -16,6 +16,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use super::bold_mark::bold_ranges;
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
+use super::code_lines;
 use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
@@ -275,11 +276,11 @@ impl TeacherText {
 	}
 }
 
-/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks and borderless tables with a
-/// `2px` header rule (`globals.css:1456-1485`).
+/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks with room for their line
+/// numbers, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
 fn prose_view_style(cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
-	let code_block = StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block);
+	let code_block = code_lines::with_room(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block));
 	let table = StyleRefinement::default().border_0();
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
 	// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
@@ -295,7 +296,9 @@ impl Render for TeacherText {
 				.style(prose_view_style(cx))
 				.selectable(true)
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
-				.code_block_actions(move |block, window, cx| code_copy::actions(owner, block, window, cx)),
+				// Inline code keeps 6 px of room on either side of its words (`px-1.5`).
+				.inline_code_style(StyleRefinement::default().px(px(6.)))
+				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(code_lines::numbers(block, cx))),
 			&self.math,
 			Some(self.width.clone()),
 			owner,

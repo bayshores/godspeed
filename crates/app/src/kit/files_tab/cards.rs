@@ -129,7 +129,7 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 			let tokens = &cx.look().tokens;
 			let (c_pick, c_open, c_unlink) = (control.clone(), control.clone(), control);
 			let (p_pick, p_open, p_unlink, open_path) = (p_pick.clone(), p_open.clone(), p_unlink.clone(), open_path.clone());
-			let mut pick_again = dialog::plain_key("folder-card", "pick-again", "Pick folder again", cx).h(tokens.size.small_key);
+			let mut pick_again = dialog::plain_key("folder-card", "pick-again", "Pick folder again", cx);
 			if !disabled {
 				pick_again = pick_again.on_click(move |_, window, cx| {
 					c_pick.close(window, cx);
@@ -137,16 +137,14 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 				});
 			}
 			let show_btn = (!unreadable).then(|| {
-				dialog::plain_key("folder-card", "open", format!("Show in {}", file_browser_name()), cx)
-					.h(tokens.size.small_key)
-					.on_click(move |_, window, cx| {
-						c_open.close(window, cx);
-						p_open.update(cx, |p, cx| {
-							if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
-								cx.notify();
-							}
-						});
-					})
+				dialog::plain_key("folder-card", "open", format!("Show in {}", file_browser_name()), cx).on_click(move |_, window, cx| {
+					c_open.close(window, cx);
+					p_open.update(cx, |p, cx| {
+						if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
+							cx.notify();
+						}
+					});
+				})
 			});
 			let mut unlink = Key::new(ctl("folder-card", "unlink"), KeyKind::Bar)
 				.h(tokens.size.small_key)
