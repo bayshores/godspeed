@@ -103,9 +103,8 @@ impl Frame {
 				let last = self.last_space.clone();
 				let extra = (self.lesson_start.version, self.corner.version);
 				let start_state = &self.lesson_start;
-				let overdue = (&self.corner.overdue_ticked, self.corner.overdue_busy, self.corner.overdue_error.as_ref());
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone(), extra), || {
-					HomeModel::new((feed, view), now, entities, last.as_ref(), start_state, overdue, cx)
+					HomeModel::new((feed, view), now, entities, last.as_ref(), start_state, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
 			}

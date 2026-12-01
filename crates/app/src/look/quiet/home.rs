@@ -14,7 +14,6 @@ use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
 use crate::kit::home_continue::continue_card;
-use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::home_spaces::{CHIP_SIDE, chip_words, files_chip, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
@@ -129,19 +128,7 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 	let featured = featured_deadline(model, left_w, window, cx);
 	let has_main_above = featured.is_some();
 	let deadlines_el = deadlines_sheet(model, width, left_w, window, cx);
-	let overdue = overdue_notice(
-		OverdueModel {
-			frame: model.frame.clone(),
-			deadlines: model.overdue.clone(),
-			ticked: model.overdue_ticked.clone(),
-			busy: model.overdue_busy,
-			error: model.overdue_error.clone(),
-			floating: false,
-		},
-		None,
-		cx,
-	);
-	let left = v_flex().flex_1().min_w_0().gap(px(24.)).children(featured).child(deadlines_el).children(overdue);
+	let left = v_flex().flex_1().min_w_0().gap(px(24.)).children(featured).child(deadlines_el);
 	let per_row = match (beside, width) {
 		(true, _) | (_, Width::Narrow) => 1,
 		(false, Width::Medium) => 2,

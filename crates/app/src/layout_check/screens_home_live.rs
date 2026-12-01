@@ -112,17 +112,17 @@ fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 #[test]
 pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 	let now = clock::now_ms();
-	// 1. Home with single overdue notice + live Continue card across all four widths.
+	// 1. Home with an overdue deadline asks on its next card, not in a notice, and shows the Continue card.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(now), Place::Home);
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("overdue-notice")), "single overdue notice missing on Home at {width}");
+		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}; its next card asks there");
 		assert!(shows(&mut cx, window, reg("home:continue")), "Continue card missing on Home at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "Home single overdue + Continue at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "Home overdue + Continue at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "home-continue-and-overdue-1500");
+			headless::picture(&mut cx, window, "home-continue-with-overdue-1500");
 		}
 		cx.background_executor.advance_clock(Duration::from_secs(4));
 		cx.run_until_parked();
@@ -130,13 +130,11 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asked for frames at rest at {width}");
 	}
 
-	// 2. Home with multi-overdue checklist (one checked) + multi-row Continue card across widths.
+	// 2. Home with several overdue deadlines and a multi-row Continue card across widths.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| multi_overdue_and_continue(now), Place::Home);
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("overdue-notice-list")), "multi-overdue list missing at {width}");
-		click_in_sight(&mut cx, window, ctl("overdue-notice", "check-dl_ps4"));
-		settle(&mut cx, window);
+		assert!(!shows(&mut cx, window, reg("overdue-notice-list")), "Home showed the overdue list at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home multi-overdue + Continue at {width}:\n{}", breaches.join("\n"));
@@ -287,28 +285,14 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		app.stores.spaces.add_deadline(&hist, &json!({ "name": "Final", "kind": "exam", "date": day(-20), "done": true })).unwrap();
 		ids_out = (prob, ps4, lab2, hist);
 	});
-	let (_prob_id, ps4_id, lab2_id, hist_id) = ids_out;
+	let (prob_id, ps4_id, lab2_id, hist_id) = ids_out;
 
-	// Wait for Feed to load spaces, deadlines, overdue items, and the non-rhythm Gap card.
-	h.until("Home feed, multi-overdue notice, and Gap card to load", |cx, window, _| {
-		shows(cx, window, reg("overdue-notice-list")) && shows(cx, window, reg("gap-notice"))
-	});
+	// The overdue question waits in the corner of every page but Home, whose next card asks.
+	h.until("Home feed and Gap card to load", |cx, window, _| shows(cx, window, reg("gap-notice")));
+	assert!(!shows(&mut h.cx, h.window, reg("overdue-notice")), "Home showed the overdue notice");
 
-	// 1. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
-	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", &format!("check-{ps4_id}")));
-	settle(&mut h.cx, h.window);
-	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "done"));
-	h.until("PS4 marked done and Lab 2 shown alone", |cx, window, _| {
-		shows(cx, window, reg("overdue-notice")) && !shows(cx, window, reg("overdue-notice-list"))
-	});
-	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "not-yet"));
 	let app = h.app.clone();
-	let lab2_check = lab2_id.clone();
-	h.until("Lab 2 saved as Not yet and overdue notice dismissed", |cx, window, _| {
-		overdue_asked(&app).contains(&lab2_check) && !shows(cx, window, reg("overdue-notice"))
-	});
-
-	// 2. Handle both non-rhythm Gap corner cards in whichever order `open_gaps` returns them:
+	// 1. Handle both non-rhythm Gap corner cards in whichever order `open_gaps` returns them:
 	//    - "Is History over?" (`close-space`): wave off via `answer_gap` ("Still going")
 	//    - "Nothing coming up in CSE 29" (`update`): click "Ask Teacher" -> creates talk chat & opens Activity
 	for _ in 0..2 {
@@ -328,6 +312,24 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("gap-notice")));
 	assert!(!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id));
 	assert!(!talk_chats(&app).is_empty());
+
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Space { id: prob_id.clone().into(), page: SpacePage::Progress }, cx)));
+	h.until("the multi-overdue notice on the space's page", |cx, window, _| shows(cx, window, reg("overdue-notice-list")));
+
+	// 2. Multi-overdue notice: tick PS4 -> Mark done -> PS4 saved done, notice drops to single Lab 2 -> Not yet persists.
+	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", &format!("check-{ps4_id}")));
+	settle(&mut h.cx, h.window);
+	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "done"));
+	h.until("PS4 marked done and Lab 2 shown alone", |cx, window, _| {
+		shows(cx, window, reg("overdue-notice")) && !shows(cx, window, reg("overdue-notice-list"))
+	});
+	click_in_sight(&mut h.cx, h.window, ctl("overdue-notice", "not-yet"));
+	let lab2_check = lab2_id.clone();
+	h.until("Lab 2 saved as Not yet and overdue notice dismissed", |cx, window, _| {
+		overdue_asked(&app).contains(&lab2_check) && !shows(cx, window, reg("overdue-notice"))
+	});
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	settle(&mut h.cx, h.window);
 
 	// 3. Typing a topic on Home creates a real lesson and opens Place::SavedLesson(id).
 	h.cx.update_window(h.window, |_, window, cx| {

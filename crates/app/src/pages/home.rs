@@ -2,7 +2,7 @@
 //! (the study field, the space it studies in, a nudge of the box); `HomeModel` is what the page
 //! shows, worked out from the feed on each frame.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
@@ -11,7 +11,6 @@ use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, continue_lessons, starters};
 use crate::later::update_later;
-use crate::derive::gap_card::overdue_to_ask;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
@@ -21,7 +20,6 @@ use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
 use crate::motion::moment::Moment;
 use crate::records::Read;
-use crate::records::deadlines::Deadline;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson_start::LessonStartState;
 use crate::records::ticks::Ticks;
@@ -177,11 +175,6 @@ pub(crate) struct HomeModel {
 	pub(crate) teacher: SharedString,
 	/// Unfinished lessons shown in the Continue card under deadlines.
 	pub(crate) continue_lessons: Vec<ContinueLesson>,
-	/// Overdue deadlines asking "Done?" / "Not yet", paired with their space colors.
-	pub(crate) overdue: Vec<(Deadline, usize)>,
-	pub(crate) overdue_ticked: HashSet<SharedString>,
-	pub(crate) overdue_busy: bool,
-	pub(crate) overdue_error: Option<SharedString>,
 	/// In-flight lesson start guard key and last failure message.
 	pub(crate) lesson_busy: Option<SharedString>,
 	pub(crate) lesson_error: Option<SharedString>,
@@ -270,7 +263,6 @@ impl HomeModel {
 		(frame, page): (Entity<Frame>, Entity<HomePage>),
 		last: Option<&SharedString>,
 		start_state: &LessonStartState,
-		(overdue_ticked, overdue_busy, overdue_error): (&HashSet<SharedString>, bool, Option<&SharedString>),
 		cx: &App,
 	) -> HomeModel {
 		let data = feed.data();
@@ -284,16 +276,6 @@ impl HomeModel {
 		let state = page.read(cx);
 		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher_name();
-		let overdue = data
-			.deadlines
-			.ready()
-			.map(|lists| {
-				overdue_to_ask(&lists.open, &lists.overdue_asked, now_ms)
-					.into_iter()
-					.map(|d| (d.clone(), color_index_of(&refs, &d.space_id)))
-					.collect()
-			})
-			.unwrap_or_default();
 		HomeModel {
 			form,
 			field: state.field.clone(),
@@ -307,10 +289,6 @@ impl HomeModel {
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
 			continue_lessons: continue_lessons(data, &refs, now_ms),
-			overdue,
-			overdue_ticked: overdue_ticked.clone(),
-			overdue_busy,
-			overdue_error: overdue_error.cloned(),
 			lesson_busy: start_state.busy_on.clone(),
 			lesson_error: start_state.error.clone(),
 			lit_deadline: state.lit_deadline.clone(),

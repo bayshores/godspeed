@@ -396,7 +396,7 @@ impl Frame {
 				cx,
 			)];
 		}
-		// On Home, overdue deadlines render inline under This week; on other pages they wait here.
+		// On Home the next card asks, as in Tauri; on other pages overdue deadlines wait here.
 		if *place != Place::Home {
 			let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now)
 				.into_iter()
@@ -410,9 +410,8 @@ impl Frame {
 						ticked: self.corner.overdue_ticked.clone(),
 						busy: self.corner.overdue_busy,
 						error: self.corner.overdue_error.clone(),
-						floating: true,
 					},
-					Some(max_w),
+					max_w,
 					cx,
 				)
 			{
