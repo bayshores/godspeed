@@ -163,6 +163,8 @@ pub(crate) struct Frame {
 	_pages: Vec<Subscription>,
 	_clock: Task<()>,
 	_boot: Task<()>,
+	/// The save of the active space, newest first: a newer one replaces it.
+	_active_space_save: Task<()>,
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
@@ -321,6 +323,7 @@ impl Frame {
 			_pages: Vec::new(),
 			_clock: Task::ready(()),
 			_boot: Task::ready(()),
+			_active_space_save: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
 			_activity_events: Task::ready(()),

@@ -28,6 +28,10 @@ impl Frame {
 		};
 		self.apply_appearance(boot.appearance.clone(), cx);
 		self.apply_boot_first_run(&boot, cx);
+		// The space the last launch ended in, unless the learner has gone to one already.
+		if self.last_space.is_none() {
+			self.last_space = boot.active_space.clone();
+		}
 		if boot.onboarding && self.first_run.allow_onboarding {
 			return;
 		}

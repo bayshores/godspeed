@@ -18,6 +18,7 @@ use crate::pages::study::StudyPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
+use crate::records::settings_page::patch_general_now;
 use crate::route;
 use crate::view_state::{MOCK_LANGUAGE_KEY, NEXT_MODEL_KEY};
 
@@ -151,7 +152,7 @@ impl Frame {
 		self.leave_previous(place, cx);
 		match place {
 			Place::Space { id, page } => {
-				self.last_space = Some(id.clone());
+				self.set_active_space(Some(id.clone()), cx);
 				self.progress.update(cx, |progress, _| progress.open(Some(id)));
 				if *page == SpacePage::Files {
 					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
@@ -178,12 +179,12 @@ impl Frame {
 				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, kept, cx));
 			}
 			Place::Mock { space, mock } => {
-				self.last_space = Some(space.clone());
+				self.set_active_space(Some(space.clone()), cx);
 				let language = self.view_state.state().kept(MOCK_LANGUAGE_KEY);
 				self.mock.update(cx, |page, cx| page.open(space.clone(), mock.clone(), language, cx));
 			}
 			Place::Plugin { space, plugin } => {
-				self.last_space = Some(space.clone());
+				self.set_active_space(Some(space.clone()), cx);
 				self.file_tree.update(cx, |drawer, cx| drawer.sync_active_space(Some(space.clone()), cx));
 				if let Some(bar) = &self.bar
 					&& bar.read(cx).can_show_windows()
@@ -412,16 +413,28 @@ impl Frame {
 		open.first().map(|s| s.id.clone())
 	}
 
-	/// Updates the active space remembered across Study and global shortcuts.
+	/// Makes `space` the active space, the one Study and `⌘N` start in, and saves it as
+	/// `general.activeSpace`, so the next launch starts there too, as Tauri's does.
 	pub(crate) fn set_active_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		self.last_space = space;
+		if self.last_space == space {
+			return;
+		}
+		self.last_space = space.clone();
+		if let Some(app) = self.app.clone() {
+			let patch = json!({ "activeSpace": space.as_deref().unwrap_or("none") });
+			self._active_space_save = bridge::read(cx, "save-active-space", move || patch_general_now(&app, &patch), |_, result, _| {
+				if let Err(why) = result.and_then(|saved| saved) {
+					eprintln!("[frame] saving the active space failed: {why}");
+				}
+			});
+		}
 		cx.notify();
 	}
 
 	/// "Study something new" on a space's page, or `⌘N` with an active space: opens `/new` on that
 	/// space with its topic box ready for input.
 	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.last_space = Some(space);
+		self.set_active_space(Some(space), cx);
 		self.go(Place::Study, cx);
 	}
 }

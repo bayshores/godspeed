@@ -204,6 +204,8 @@ pub(crate) struct BootLaunch {
 	pub(crate) old_setup_plugin: bool,
 	pub(crate) old_setup_codex: bool,
 	pub(crate) godspeed_dir_short: SharedString,
+	/// The space the learner was last in (`general.activeSpace`), when it still exists.
+	pub(crate) active_space: Option<SharedString>,
 }
 
 /// Calls `boot_info` and `agent_folder_view` once on launch.
@@ -222,7 +224,8 @@ pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 		.map(str::to_owned)
 		.unwrap_or_else(|| app.paths.home.join("godspeed").to_string_lossy().into_owned());
 	let godspeed_dir_short = short_folder(&godspeed_path, &home).into();
-	BootLaunch { onboarding, whats_new_since, appearance, old_setup_plugin, old_setup_codex, godspeed_dir_short }
+	let active_space = info["activeSpace"].as_str().map(|id| SharedString::from(id.to_owned()));
+	BootLaunch { onboarding, whats_new_since, appearance, old_setup_plugin, old_setup_codex, godspeed_dir_short, active_space }
 }
 
 /// Removes any retired Claude Code plugin or Codex MCP entry left on disk.
@@ -371,6 +374,10 @@ mod tests {
 		patch_general_now(&app, &general_bool_patch("onboarded", true)).unwrap();
 		let second = read_boot_launch(&app);
 		assert!(!second.onboarding, "onboarded learner should boot straight to Home");
+		assert_eq!(second.active_space, None);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+		patch_general_now(&app, &json!({ "activeSpace": space })).unwrap();
+		assert_eq!(read_boot_launch(&app).active_space.as_deref(), Some(space.as_str()), "the next launch starts in the space the learner was last in");
 
 		let parsed = parse_vault_status(&json!({
 			"folder": { "path": "/tmp/v", "name": "v", "short": "/tmp/v", "parent": "/tmp" },
