@@ -284,7 +284,7 @@ impl TeacherText {
 /// when `numbered`, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
 fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
-	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block), numbered);
+	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block), numbered, tokens.type_.small.size);
 	let table = StyleRefinement::default().border_0();
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
 	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
@@ -292,7 +292,7 @@ fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 
 impl Render for TeacherText {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let owner = cx.entity_id().as_u64();
+		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
 		let view = with_math(
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
@@ -300,7 +300,7 @@ impl Render for TeacherText {
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
 				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
 				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover))
-				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(code_lines::numbers(block, window, cx))),
+				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
 			Some(self.width.clone()),
 			owner,

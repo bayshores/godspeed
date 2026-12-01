@@ -128,7 +128,7 @@ pub(crate) fn restart_confirm_dialog(
 ) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let width = dialog::width(px(420.), window, cx);
-	let later_btn = dialog::quiet_key("restart-update", "later", "Later", cx).on_click({
+	let later_btn = dialog::plain_key("restart-update", "later", "Later", cx).on_click({
 		let on_later = on_later.clone();
 		move |_, window, cx| on_later(window, cx)
 	});

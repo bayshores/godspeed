@@ -32,6 +32,11 @@ struct MermaidBlock {
 	incomplete: bool,
 }
 
+/// Whether a fenced block of language `lang` is drawn as a diagram, not as code.
+pub(super) fn is_diagram(lang: &str) -> bool {
+	lang.eq_ignore_ascii_case("mermaid")
+}
+
 /// Block `MarkdownPlugin` that renders fenced `mermaid` code blocks natively via `merman` + `resvg`.
 pub(super) struct MermaidDiagram {
 	owner: u64,
@@ -66,8 +71,7 @@ impl MarkdownPlugin for MermaidDiagram {
 
 	fn parse(&self, node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
 		let markdown_ast::Node::Code(code) = node else { return None };
-		let lang = code.lang.as_deref()?;
-		if !lang.eq_ignore_ascii_case("mermaid") {
+		if !is_diagram(code.lang.as_deref()?) {
 			return None;
 		}
 		let raw = cx.node_source(node).unwrap_or(&code.value);

@@ -7,7 +7,7 @@ use gpui_kit::{FontWeight, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, SwapMoves};
-use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
+use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Plate, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
 
 pub(crate) fn tokens() -> Tokens {
 	let bar_fill = hex(0x000000);
@@ -85,8 +85,9 @@ pub(crate) fn tokens() -> Tokens {
 		radius: Radii { key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },
 		keys: Keys {
 			flat: KeyTones { rest: clear(0x171716), hover: hex(0x171716), pressed: hex(0x262624) },
-			plain: KeyTones { rest: hex(0xc7c4bd).opacity(0.15), hover: hex(0xc7c4bd).opacity(0.26), pressed: hex(0xc7c4bd).opacity(0.26) },
-			on_raised: KeyTones { rest: hex(0xc7c4bd).opacity(0.15), hover: hex(0xc7c4bd).opacity(0.26), pressed: hex(0xc7c4bd).opacity(0.26) },
+			plain: Plate::of(hex(0xc7c4bd)),
+			on_raised: Plate::of(hex(0xc7c4bd)),
+			on_popup: Plate::of(bar_ink),
 			main: KeyTones { rest: hex(0xd4d1ca), hover: hex(0xd4d1ca).blend(hex(0xffffff).opacity(0.18)), pressed: hex(0xc7c4bd) },
 		},
 		ring: Ring { color: hex(0x9e9b94), width: px(2.), outside: px(2.) },

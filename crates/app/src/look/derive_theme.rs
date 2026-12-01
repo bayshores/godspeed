@@ -6,7 +6,7 @@
 use gpui_kit::{Hsla, SharedString, px, rgb};
 
 use super::quiet;
-use super::tokens::{KeyTones, Keys, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, hex};
+use super::tokens::{KeyTones, Keys, Plate, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, hex};
 use crate::view_state::{DEFAULT_TEXT_SIZE, snap_text_size};
 
 /// Graphite: default background (stored as `None` in settings).
@@ -389,12 +389,13 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		wrong_wash: rgb_to_hsla(shift_rgb(bg, 16.0)),
 	};
 	tokens.spaces = derive_spaces(&surfaces, true);
-	let plain = KeyTones { rest: fg_hsla.opacity(0.15), hover: fg_hsla.opacity(0.26), pressed: fg_hsla.opacity(0.26) };
+	let plain = Plate::of(fg_hsla);
 	let tint_hsla = rgb_to_hsla(tint);
 	tokens.keys = Keys {
 		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(shift_rgb(bg, 30.0)) },
 		plain,
 		on_raised: plain,
+		on_popup: Plate::of(tokens.bar.ink),
 		main: KeyTones { rest: tint_hsla, hover: tint_hsla.blend(hex(0xffffff).opacity(0.18)), pressed: fg_hsla },
 	};
 	sync_control_looks(tokens);
@@ -478,11 +479,12 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		wrong_wash: rgb_to_hsla(rgb_of("#d8bfb8")),
 	};
 	tokens.spaces = derive_spaces(&surfaces, false);
-	let plain = KeyTones { rest: fg_hsla.opacity(0.15), hover: fg_hsla.opacity(0.26), pressed: fg_hsla.opacity(0.26) };
+	let plain = Plate::of(fg_hsla);
 	tokens.keys = Keys {
 		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(sheet_lip) },
 		plain,
 		on_raised: plain,
+		on_popup: Plate::of(tokens.bar.ink),
 		main: KeyTones { rest: fg_hsla, hover: hex(0x000000), pressed: rgb_to_hsla(muted) },
 	};
 	sync_control_looks(tokens);

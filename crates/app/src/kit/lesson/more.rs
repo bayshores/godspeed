@@ -266,7 +266,7 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 			let card_width = dialog::width(tokens.dialog.width, window, cx);
 			let cancel_rc = Rc::new(cancel);
 			let on_cancel = cancel_rc.clone();
-			let mut cancel_key = dialog::quiet_key("lesson-move", "cancel", CANCEL, cx);
+			let mut cancel_key = dialog::plain_key("lesson-move", "cancel", CANCEL, cx);
 			if busy {
 				cancel_key = cancel_key.opacity(0.5);
 			} else {

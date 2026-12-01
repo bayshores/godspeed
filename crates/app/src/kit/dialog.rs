@@ -173,7 +173,7 @@ pub(crate) fn ask_first(
 	let card_width = width(tokens.dialog.width, window, cx);
 	let cancel = Rc::new(cancel);
 	let on_cancel = cancel.clone();
-	let mut cancel_key = quiet_key(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
+	let mut cancel_key = plain_key(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
 	if !ask.busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}

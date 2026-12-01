@@ -46,11 +46,10 @@ pub(super) fn vertical_pads(given_top: f32, given_bottom: f32, dy: f32, foot: f3
 
 fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 	let tokens = &cx.look().tokens;
+	if let Some(plate) = kind.plate(&tokens.keys) {
+		return plate.face;
+	}
 	match kind {
-		KeyKind::Plain => tokens.keys.plain,
-		KeyKind::OnRaised => tokens.keys.on_raised,
-		// `.lh-popup` sets the foreground to the bar's ink, so the plate's face mixes from it.
-		KeyKind::OnPopup => KeyTones { rest: tokens.bar.ink.opacity(0.15), hover: tokens.bar.ink.opacity(0.26), pressed: tokens.bar.ink.opacity(0.26) },
 		KeyKind::Main => tokens.keys.main,
 		KeyKind::Danger => KeyTones {
 			rest: tokens.status.wrong,
@@ -58,8 +57,9 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 			pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
 		},
 		KeyKind::Quiet => KeyTones { rest: tokens.surface.page.opacity(0.), hover: tokens.surface.page.opacity(0.), pressed: tokens.surface.page.opacity(0.) },
-		KeyKind::Flat => tokens.keys.flat,
 		KeyKind::Bar => KeyTones { rest: tokens.bar.hover.opacity(0.), hover: tokens.bar.hover, pressed: tokens.bar.border },
+		// A flat key; the plates are answered above.
+		_ => tokens.keys.flat,
 	}
 }
 
@@ -67,6 +67,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 	let look = cx.look();
 	let (hover, press) = (look.moves.hover, look.moves.press);
 	let tones = kind_tones(input.kind, cx);
+	let plate = input.kind.plate(&look.tokens.keys).is_some();
 	let picked = if input.kind == KeyKind::Bar { look.tokens.bar.hover } else { look.tokens.surface.selected };
 	let press_tint = look.tokens.surface.frame.opacity(0.12);
 	let share = input.fill_share;
@@ -87,7 +88,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 				(false, false) => tones.rest,
 			};
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			let mixed = if matches!(input.kind, KeyKind::Main | KeyKind::Danger | KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
+			let mixed = if plate || matches!(input.kind, KeyKind::Main | KeyKind::Danger) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
 			mixed.opacity(share)
 		};
 		KeyFrame { fill, sink, lift, hover_t }
@@ -97,6 +98,13 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let share = input.fill_share;
+	if let Some(plate) = input.kind.plate(&tokens.keys) {
+		let base_lip = if input.small { 2. } else { 3. };
+		let top_y = (base_lip - 1.) * frame.sink - frame.lift;
+		let lip_h = (base_lip + frame.lift - (base_lip - 1.) * frame.sink).max(1.);
+		let backdrop = pixel::stepped_key_backdrop(frame.fill, plate.lip.opacity(share), lip_h);
+		return vec![div().absolute().top(px(top_y)).left_0().right_0().bottom_0().child(backdrop).into_any_element()];
+	}
 	match input.kind {
 		KeyKind::Main | KeyKind::Danger => {
 			let drop = if input.small { 3. } else { 4. };
@@ -106,21 +114,12 @@ pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) 
 			let face = div().absolute().left(px(d)).top(px(d)).right(px(drop - d)).bottom(px(drop - d)).bg(frame.fill).border_2().border_color(edge.opacity(share));
 			vec![shadow.into_any_element(), face.into_any_element()]
 		}
-		KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup => {
-			let base_lip = if input.small { 2. } else { 3. };
-			let top_y = (base_lip - 1.) * frame.sink - frame.lift;
-			let lip_h = (base_lip + frame.lift - (base_lip - 1.) * frame.sink).max(1.);
-			let lip_ink = if input.kind == KeyKind::OnPopup { tokens.bar.ink } else { tokens.text.one };
-			let lip_color = lip_ink.opacity(0.14 * share);
-			let plate = div().absolute().top(px(top_y)).left_0().right_0().bottom_0().child(pixel::stepped_key_backdrop(frame.fill, lip_color, lip_h));
-			vec![plate.into_any_element()]
-		}
 		KeyKind::Quiet => {
 			let sweep = (frame.hover_t > 0.005).then(|| {
 				div().absolute().top_0().bottom_0().left_0().w(relative(frame.hover_t)).bg(tokens.active_spot.opacity(0.30 * share)).into_any_element()
 			});
 			sweep.into_iter().collect()
 		}
-		KeyKind::Flat | KeyKind::Bar => Vec::new(),
+		_ => Vec::new(),
 	}
 }

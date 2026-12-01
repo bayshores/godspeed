@@ -15,6 +15,7 @@ use gpui_kit::{
 	AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, MouseButton, SharedString, TestSupportExt as _, WeakEntity, Window, anchored, deferred, div, point, px,
 };
 
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::marks::square;
 use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
@@ -391,17 +392,16 @@ fn peek_overlay(
 	deferred(anchored().position(point(x, bar_h)).child(sheet)).with_priority(PEEK_LAYER).into_any_element()
 }
 
-fn pop_key(thing: &str, label: impl Into<SharedString>, main: bool, cx: &App) -> Key {
+/// The key that answers the teacher who needs the learner: a small key in the bar's ink.
+fn answer_key(cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let bar_t = tokens.bar;
-	let (bg, fg, border) = if main { (bar_t.ink, bar_t.fill, bar_t.ink) } else { (bar_t.card, bar_t.ink, bar_t.edge) };
-	Key::new(ctl("teacher-popover", thing), KeyKind::Bar)
+	Key::new(ctl("teacher-popover", "answer"), KeyKind::Bar)
 		.h(tokens.size.small_key)
 		.px(px(10.))
-		.fill(bg)
+		.fill(tokens.bar.ink)
 		.border_1()
-		.border_color(border)
-		.child(Words::new(label, Role::Key, fg).named("teacher-popover", thing))
+		.border_color(tokens.bar.ink)
+		.child(Words::new("Answer", Role::Key, tokens.bar.fill).named("teacher-popover", "answer"))
 }
 
 fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAction, cx: &App) -> Vec<AnyElement> {
@@ -420,7 +420,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.items_center()
 				.bg(bar_t.highlight)
 				.child(div().flex_1().min_w_0().flex().child(Words::new(format!("{} needs you", model.teacher), Role::Ui, bar_t.ink).named("teacher-popover", "waits").cut()))
-				.child(pop_key("answer", "Answer", true, cx).on_click(move |_, window, cx| {
+				.child(answer_key(cx).on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(place.clone(), cx));
 				}))
@@ -450,7 +450,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 								.child(Words::new("your turn", Role::Small, bar_t.ink).named("teacher-popover", &format!("turn-{}", lesson.id))),
 						),
 				)
-				.child(pop_key(&format!("open-{}", lesson.id), "Open", false, cx).on_click(move |_, window, cx| {
+				.child(dialog::plain_key("teacher-popover", &format!("open-{}", lesson.id), "Open", cx).on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(Place::SavedLesson(id.clone()), cx));
 				}))
@@ -467,7 +467,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.gap(px(8.))
 				.items_center()
 				.child(div().flex_1().min_w_0().flex().child(Words::new(action.label.clone(), Role::Ui, bar_t.muted).named("teacher-popover", "offer-label").cut()))
-				.child(pop_key("go", label, false, cx).on_click(move |_, window, cx| {
+				.child(dialog::plain_key("teacher-popover", "go", label, cx).on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.follow_go(action.clone(), cx));
 				}))

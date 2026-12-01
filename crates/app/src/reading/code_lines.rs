@@ -1,5 +1,5 @@
-//! Code in the teacher's text as the Tauri app draws it. A fenced block numbers its lines: 13 px
-//! numbers in the muted ink at half strength, right-aligned in a 24 px column that ends 16 px
+//! Code in the teacher's text as the Tauri app draws it. A fenced block numbers its lines: numbers
+//! at the code's size in the muted ink at half strength, right-aligned in a 24 px column that ends 16 px
 //! before the code, and its long lines scroll sideways, numbers and all. Inline code lies on the
 //! tone with 6 px of room on either side and one 2 px step cut from each corner.
 //!
@@ -13,14 +13,13 @@
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ContentMask, ElementId, Hsla, Overflow, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative, transparent_black};
+use gpui_kit::{AnyElement, App, BoxShadow, ContentMask, ElementId, Hsla, Overflow, Pixels, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative, transparent_black};
 use markdown::mdast::Node;
 
+use super::diagram::is_diagram;
 use super::spans::{markdown_math_options, parse_mdast};
 use crate::look::ActiveLook as _;
 
-/// The code's size and its numbers' (Tauri's `--text-sm` and `before:text-[13px]`).
-const SIZE: f32 = 13.;
 /// The code's line height, as a share of its size (`--text-sm--line-height`).
 const LEADING: f32 = 1.5;
 /// The block's room above the code and on either side of it.
@@ -33,12 +32,13 @@ const GAP: f32 = 16.;
 const INLINE_SIDE: f32 = 6.;
 const INLINE_STEP: f32 = 2.;
 
-/// The code block's look on top of `block`: unwrapped lines that scroll sideways, its type, and
-/// the numbers' room when `numbered`.
-pub(super) fn block_style(block: StyleRefinement, numbered: bool) -> StyleRefinement {
+/// The code block's look on top of `block`: unwrapped lines that scroll sideways, its type at
+/// `size` (the look's small type, Tauri's `--text-sm`, which its numbers share), and the numbers'
+/// room when `numbered`.
+pub(super) fn block_style(block: StyleRefinement, numbered: bool, size: Pixels) -> StyleRefinement {
 	let left = if numbered { SIDE + COLUMN + GAP } else { SIDE };
 	// A row lets the code be as wide as its longest line, so the block has that much to scroll.
-	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(px(SIZE)).line_height(relative(LEADING));
+	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(size).line_height(relative(LEADING));
 	// Scrolling on both axes puts the block in the Kit's scroll mode; it is never taller than its code.
 	block.overflow.x = Some(Overflow::Scroll);
 	block.overflow.y = Some(Overflow::Scroll);
@@ -61,7 +61,7 @@ pub(super) fn wants_room(markdown: &str) -> bool {
 	let mut pending = vec![&root];
 	while let Some(node) = pending.pop() {
 		if let Node::Code(code) = node
-			&& !code.lang.as_deref().is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+			&& !code.lang.as_deref().is_some_and(is_diagram)
 			&& first_number(code.meta.as_deref(), &code.value).is_some()
 		{
 			return true;
@@ -71,19 +71,21 @@ pub(super) fn wants_room(markdown: &str) -> bool {
 	false
 }
 
-/// The canvas that numbers `block`'s lines, placed in its corner; none for a block that shows no
-/// numbers.
+/// The canvas that numbers `block`'s lines, placed in its corner, for a passage that keeps the
+/// numbers' room; none for a block that shows no numbers.
 pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let code = block.code();
 	let first = first_number(block.meta().as_deref(), &code)?;
-	// The Kit keeps a scrolling block's handle under this name in the same place.
+	// The Kit keys a scrolling block's handle by the start of its source span under this name, so
+	// only a block with a span (a parsed fence) is numbered; a block without one, from a raw HTML
+	// `<pre>`, it keys by an index this view cannot see.
 	let id: ElementId = ("codeblock-scroll", block.span?.start).into();
 	let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::default()).read(cx).clone();
-	let ink = cx.look().tokens.text.two.opacity(0.5);
+	let (ink, size) = (cx.look().tokens.text.two.opacity(0.5), cx.look().tokens.type_.small.size);
 	let face = font(BaseTheme::global(cx).tokens.typography.mono.clone());
 	let paint = move |_, (), window: &mut Window, cx: &mut App| {
 		let (bounds, offset) = (scroll.bounds(), scroll.offset());
-		let (size, leading) = (px(SIZE), px(SIZE * LEADING));
+		let leading = size * LEADING;
 		window.with_content_mask(Some(ContentMask { bounds }), |window| {
 			for at in 0..code.split('\n').count() {
 				let number: SharedString = (first + at).to_string().into();

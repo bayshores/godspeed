@@ -107,7 +107,7 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 				.gap(px(12.))
 				.items_center()
 				.child(Words::new(LOAD_FAILED, Role::Ui, bar.wrong).named(NAME, "failed"))
-				.child(dialog::quiet_key(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
+				.child(dialog::plain_key(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
 				.into_any_element()
 		}
 		(_, Some(groups)) if groups.is_empty() => {

@@ -18,6 +18,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::{Keys, Plate};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyKind {
@@ -44,6 +45,16 @@ impl KeyKind {
 	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
 	pub(crate) fn words_role(self) -> Role {
 		if matches!(self, KeyKind::Main | KeyKind::Danger) { Role::MainKey } else { Role::Key }
+	}
+
+	/// The plate this kind is drawn as, from `keys`; none for a kind that is not a plate.
+	pub(super) fn plate(self, keys: &Keys) -> Option<Plate> {
+		match self {
+			KeyKind::Plain => Some(keys.plain),
+			KeyKind::OnRaised => Some(keys.on_raised),
+			KeyKind::OnPopup => Some(keys.on_popup),
+			KeyKind::Flat | KeyKind::Bar | KeyKind::Quiet | KeyKind::Main | KeyKind::Danger => None,
+		}
 	}
 }
 
@@ -236,6 +247,7 @@ impl RenderOnce for Key {
 		let end = self.end.map(|(rest, under)| if shows_own || self.keep_end { under } else { rest });
 		let id = self.id.clone();
 		let mut key = self.base.relative().children(backdrops).children(lead).children(self.children).children(end).id(self.id);
+		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
 		match self.kind {
 			KeyKind::Main | KeyKind::Danger => {
 				let drop = if self.small { 3. } else { 4. };
@@ -243,7 +255,7 @@ impl RenderOnce for Key {
 				let (pt, pb) = vertical_pads(gt, gb, d, drop);
 				key = key.pt(pt).pb(pb).pl(px((gl - drop * 0.5 + d).max(0.))).pr(px((gr + drop * 0.5 - d).max(0.)));
 			}
-			KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup => {
+			_ if plate => {
 				let base_lip = if self.small { 2. } else { 3. };
 				let top_y = (base_lip - 1.) * frame.sink - frame.lift;
 				let (pt, pb) = vertical_pads(gt, gb, top_y, base_lip);
@@ -252,7 +264,7 @@ impl RenderOnce for Key {
 			KeyKind::Quiet => {
 				key = key.pt(px(gt + 2. * frame.sink)).opacity(if self.disabled { 0.5 } else { 0.86 + 0.14 * frame.hover_t });
 			}
-			KeyKind::Flat | KeyKind::Bar => {
+			_ => {
 				key = key.bg(frame.fill).rounded(radius).pt(px(gt + 2. * frame.sink));
 				if let Some(accent) = self.row_accent
 					&& frame.hover_t > 0.01

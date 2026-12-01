@@ -339,13 +339,30 @@ pub(crate) struct KeyTones {
 	pub(crate) pressed: Hsla,
 }
 
+/// A plate key's look (`.lh-btn`): its face at rest, under the pointer and held, and its lip.
+#[derive(Clone, Copy)]
+pub(crate) struct Plate {
+	pub(crate) face: KeyTones,
+	pub(crate) lip: Hsla,
+}
+
+impl Plate {
+	/// The plate drawn in `ink`: a face of it at 15 %, 26 % under the pointer and held, and a lip
+	/// of it at 14 %.
+	pub(crate) fn of(ink: Hsla) -> Plate {
+		Plate { face: KeyTones { rest: ink.opacity(0.15), hover: ink.opacity(0.26), pressed: ink.opacity(0.26) }, lip: ink.opacity(0.14) }
+	}
+}
+
 pub(crate) struct Keys {
 	/// Rows, tabs and icon keys: no fill at rest.
 	pub(crate) flat: KeyTones,
-	/// The ordinary key with words (`.lh-btn`), with a 1 px `--lh-edge` border.
-	pub(crate) plain: KeyTones,
+	/// The ordinary key with words (`.lh-btn`).
+	pub(crate) plain: Plate,
 	/// An ordinary key on a sheet.
-	pub(crate) on_raised: KeyTones,
+	pub(crate) on_raised: Plate,
+	/// An ordinary key in a dialog or pop-up, in the bar's ink (`.lh-btn` inside `.lh-popup`).
+	pub(crate) on_popup: Plate,
 	/// The view's one main key (`.lh-btn-main`, solid warm ink `#c7c4bd` / `#0c0c0c`).
 	pub(crate) main: KeyTones,
 }

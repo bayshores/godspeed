@@ -95,7 +95,7 @@ fn draw_delete_confirm(dialog_entity: &Entity<SpaceDialogState>, on_close: impl 
 	let title = SharedString::from(format!("Delete {}?", if space_name.trim().is_empty() { "this space" } else { space_name.trim() }));
 	let cancel_entity = dialog_entity.clone();
 	let confirm_entity = dialog_entity.clone();
-	let mut cancel = dialog::quiet_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut cancel = dialog::plain_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
 	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", DELETE_SPACE_ACTION, cx).pending(busy);
 	if !busy {
 		cancel = cancel.on_click(move |_, _, cx| cancel_entity.update(cx, SpaceDialogState::cancel_ask));
@@ -324,7 +324,7 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		};
 		let keep_entity = dialog_entity.clone();
 		let go_entity = dialog_entity.clone();
-		let keep = dialog::quiet_key(PAGE, "discard-keep", "Keep editing", cx).on_click(move |_, _, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask));
+		let keep = dialog::plain_key(PAGE, "discard-keep", "Keep editing", cx).on_click(move |_, _, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask));
 		let discard = dialog::plain_key(PAGE, "discard-confirm", "Discard", cx).on_click(move |_, window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)));
 		return h_flex()
 			.id(reg("space-dialog:discard"))

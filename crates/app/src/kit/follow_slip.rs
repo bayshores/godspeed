@@ -10,6 +10,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel::{self, NOOK_SIZE, NookKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -136,18 +137,12 @@ fn bar_word(thing: &str, label: impl Into<gpui_kit::SharedString>, lit: bool, cx
 }
 
 fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar_t = tokens.bar;
 	let go_btn = model.go_label.clone().zip(model.view.waiting.clone()).map(|(label, action)| {
 		let frame = frame.clone();
-		Key::new(ctl("follow-slip", "go"), KeyKind::Bar)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.mr(px(6.))
-			.fill(bar_t.card)
-			.border_1()
-			.border_color(bar_t.edge)
-			.child(Words::new(label, Role::Key, bar_t.ink).named("follow-slip", "go"))
+		// As the Tauri slip draws it: a small plate, 8 px before the next control.
+		dialog::plain_key("follow-slip", "go", label, cx)
+			.small()
+			.mr(px(8.))
 			.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
 	});
 	let back_btn = model.return_to_name.clone().map(|name| {

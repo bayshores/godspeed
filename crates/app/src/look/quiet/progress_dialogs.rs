@@ -98,7 +98,7 @@ fn draw_move_dialog(model: &ProgressModel, view: MoveView<'_>, on_close: impl Fn
 	let cancel_p = model.page.clone();
 	let confirm_p = model.page.clone();
 	let same = target == from;
-	let mut cancel = dialog::quiet_key(PAGE, "move-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut cancel = dialog::plain_key(PAGE, "move-cancel", dialog::CANCEL, cx).disabled(busy);
 	let mut confirm = dialog::main_key(PAGE, "move-confirm", "Move", cx).disabled(busy || same);
 	if !busy {
 		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
@@ -164,7 +164,7 @@ fn draw_delete_dialog(page: &Entity<ProgressPage>, view: DeleteView<'_>, on_clos
 
 	let cancel_p = page.clone();
 	let confirm_p = page.clone();
-	let mut cancel = dialog::quiet_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
+	let mut cancel = dialog::plain_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
 	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", "Delete lesson", cx).pending(busy);
 	if !busy {
 		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
