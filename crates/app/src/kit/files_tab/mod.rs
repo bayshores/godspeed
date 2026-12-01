@@ -10,4 +10,5 @@ pub(crate) mod preview;
 mod preview_body;
 pub(crate) mod rows;
 pub(crate) mod tree;
+mod tree_keys;
 pub(crate) mod tree_model;

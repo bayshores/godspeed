@@ -453,5 +453,9 @@ fn drawer_tree_callbacks(drawer: &Entity<FileTreeDrawerPage>) -> TreeCallbacks {
 		on_drop_files: None,
 		on_move_kind: None,
 		on_remove_copied: None,
+		on_move: Rc::new({
+			let d = drawer.clone();
+			move |from, into, cx| d.update(cx, |d, cx| d.move_into(from, into, cx))
+		}),
 	}
 }

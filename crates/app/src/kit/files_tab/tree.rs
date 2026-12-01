@@ -15,6 +15,7 @@ use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::linked_folder::folder_name;
 
 use super::model::{file_browser_name, file_type, kind_title};
+use super::tree_keys::{KeyedTree, dragged_and_dropped, drop_target, keyed};
 use super::tree_model::{FlatTreeRow, all_dir_paths, flatten_visible_tree, full_path_for};
 use crate::kit::field::field;
 use crate::kit::files_in::{DropSpec, drop_zone};
@@ -36,6 +37,8 @@ type OpenPathCb = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 type TrashCb = Rc<dyn Fn(TreeNode, &mut Window, &mut App)>;
 type DropFilesCb = Rc<dyn Fn(SharedString, Vec<PathBuf>, &mut App)>;
 type MoveKindCb = Rc<dyn Fn(SharedString, FileKind, &mut Window, &mut App)>;
+/// A row's path and the folder it was dropped into.
+type MoveCb = Rc<dyn Fn(SharedString, SharedString, &mut App)>;
 
 /// Callbacks wired by the tree's host (either `FilesPage` or `FileTreeDrawerPage`).
 pub(crate) struct TreeCallbacks {
@@ -53,6 +56,7 @@ pub(crate) struct TreeCallbacks {
 	pub(crate) on_drop_files: Option<DropFilesCb>,
 	pub(crate) on_move_kind: Option<MoveKindCb>,
 	pub(crate) on_remove_copied: Option<PathCb>,
+	pub(crate) on_move: MoveCb,
 }
 
 /// Shared row rendering context so `tree_row` and `tree_row_menu` stay concise.
@@ -120,15 +124,19 @@ pub(crate) fn file_tree(spec: TreeViewSpec<'_>, cb: TreeCallbacks, window: &mut 
 		.children(root_bar)
 		.children(err_el)
 		.child(
-			v_flex()
-				.id(reg(&format!("scroll:{}:tree", spec.page)))
-				.w_full()
-				.flex_1()
-				.min_h_0()
-				.gap(px(2.))
-				.overflow_y_scroll()
-				.children(list_items)
-				.test_support(),
+			keyed(
+				v_flex().id(reg(&format!("scroll:{}:tree", spec.page))).w_full().flex_1().min_h_0().gap(px(2.)).overflow_y_scroll().children(list_items).test_support(),
+				KeyedTree {
+					page: spec.page,
+					rows: linked_rows.into_iter().chain(copied_rows).collect(),
+					selected: spec.selected_key.clone(),
+					linked_root: spec.tree.linked_root.clone().map(String::from),
+					editing: spec.renaming.is_some() || spec.creating_in.is_some(),
+				},
+				&cb,
+				window,
+				cx,
+			),
 		)
 		.into_any_element()
 }
@@ -142,6 +150,7 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 		keys::quiet(page, "tree-toggle-all", label, cx).h(tokens.size.bar_key).on_click(move |_, window, cx| on_all(window, cx))
 	});
 	let bar = h_flex()
+		.id(ElementId::Name(format!("{page}-tree-root-line").into()))
 		.w_full()
 		.min_w_0()
 		.items_center()
@@ -158,6 +167,7 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 		)
 		.child(new_btn)
 		.children(fold_btn);
+	let bar = drop_target(bar, "".into(), cb, cx);
 	if let Some(on_drop) = cb.on_drop_files.clone() {
 		drop_zone(
 			DropSpec { id: ElementId::Name(format!("{page}-tree-root-drop").into()), page, thing: "tree-root".into(), label: "Drop files into folder".into() },
@@ -296,7 +306,8 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 	};
 
 	let menu_el = tree_row_menu(env, &safe_id, &row.node, window, cx);
-	let line = h_flex().w_full().min_w_0().items_center().gap(px(2.)).child(main_key).child(menu_el);
+	let line = h_flex().id(ElementId::Name(format!("{page}-tree-line-{safe_id}").into())).w_full().min_w_0().items_center().gap(px(2.)).child(main_key).child(menu_el);
+	let line = dragged_and_dropped(line, row, page, cb, window, cx);
 	if let TreeNode::Dir(dir) = &row.node
 		&& let Some(on_drop) = cb.on_drop_files.clone()
 	{

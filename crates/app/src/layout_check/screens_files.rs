@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_json::json;
@@ -365,4 +366,51 @@ fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 		breaches.extend(rules::room(&found, drawn, Width::of(drawn)));
 	}
 	breaches
+}
+
+#[test]
+fn the_tree_takes_the_keys_and_a_dragged_row_opens_a_shut_folder() {
+	let now_ms = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
+	let page = cx.update(|cx| frame.read(cx).files().clone());
+	cx.update(|cx| {
+		page.update(cx, |p, cx| {
+			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx);
+			p.set_view_mode(FilesViewMode::Folders, cx);
+		})
+	});
+	settle(&mut cx, window);
+	let press = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(cx, window);
+	};
+	click_in_sight(&mut cx, window, ctl("files", "tree-row-linked-Lectures"));
+	settle(&mut cx, window);
+	press(&mut cx, "right");
+	let picked = cx.update(|cx| page.read(cx).browse.selected.clone());
+	assert_eq!(picked, Some(SelectedNode::File { rel_path: "Lectures/Lecture 1 - Bayes Rule.pdf".into(), copied_id: None }), "right did not enter the open folder");
+	press(&mut cx, "left");
+	press(&mut cx, "left");
+	assert!(!cx.update(|cx| page.read(cx).browse.expanded.contains("Lectures")), "left on the folder did not shut it");
+	press(&mut cx, "cmd-c");
+	let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+	assert_eq!(copied.as_deref(), Some("/Users/learner/Courses/MATH180/Lectures"), "⌘C did not copy the full path");
+
+	// A row dragged over a shut folder opens it after a short hover.
+	let center = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.find(ctl("files", thing)).bounds().center()).unwrap();
+	let (from, over) = (center(&mut cx, "tree-row-linked-Lectures"), center(&mut cx, "tree-row-linked-Assignments"));
+	cx.update_window(window, |_, window, cx| {
+		for event in [
+			PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, click_count: 1, ..Default::default() }),
+			PlatformInput::MouseMove(MouseMoveEvent { position: point(from.x + px(12.), from.y), pressed_button: Some(MouseButton::Left), ..Default::default() }),
+			PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: Some(MouseButton::Left), ..Default::default() }),
+		] {
+			window.dispatch_event(event, cx);
+			window.render_frame(cx);
+		}
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(600));
+	cx.run_until_parked();
+	assert!(cx.update(|cx| page.read(cx).browse.expanded.contains("Assignments")), "hovering a dragged row did not open the shut folder");
 }

@@ -434,5 +434,6 @@ pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>, record: &SpaceFilesD
 				}
 			}
 		})),
+		on_move: Rc::new({ let p = cp(); move |from, into, cx| p.update(cx, |p, cx| p.move_into(from, into, cx)) }),
 	}
 }

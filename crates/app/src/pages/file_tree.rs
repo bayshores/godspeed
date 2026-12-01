@@ -10,7 +10,7 @@ use gs_base::events::EventKind;
 use crate::bridge;
 use crate::frame::Frame;
 use crate::kit::files_tab::model::FileConfirm;
-use crate::kit::files_tab::tree_model::{full_path_for, join_tree_path, parent_of_path};
+use crate::kit::files_tab::tree_model::{full_path_for, join_tree_path, moved_into, parent_of_path};
 use crate::pages::files_state::{SelectedNode, TreeBrowseState};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -203,31 +203,44 @@ impl FileTreeDrawerPage {
 			return;
 		};
 		let space = space_id.to_string();
+		self.run_edit(cx, "drawer-edit", move || {
+			if let Some(parent) = creating {
+				create_folder_now(&app, &space, &parent, &name)
+			} else if let Some(from) = renaming {
+				let dest = join_tree_path(&parent_of_path(&from), &name);
+				move_entry_now(&app, &space, &from, &dest)
+			} else {
+				Ok(())
+			}
+		});
+	}
+
+	/// A row dragged onto folder `into` moves there, and the folder opens.
+	pub(crate) fn move_into(&mut self, from_rel: SharedString, into: SharedString, cx: &mut Context<Self>) {
+		let (Some(dest), Some(app), Some(space_id)) = (moved_into(&from_rel, &into), self.app.clone(), self.space_id.clone()) else { return };
+		if self.busy {
+			return;
+		}
+		let (space, from) = (space_id.to_string(), from_rel.to_string());
+		if !into.is_empty() {
+			self.browse.expanded.insert(into);
+			self.browse.keep_open(&self.frame, self.space_id.as_ref(), cx);
+		}
+		self.run_edit(cx, "drawer-move", move || move_entry_now(&app, &space, &from, &dest));
+	}
+
+	fn run_edit(&mut self, cx: &mut Context<Self>, label: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._mutate = bridge::read(
-			cx,
-			"drawer-edit",
-			move || {
-				if let Some(parent) = creating {
-					create_folder_now(&app, &space, &parent, &name)
-				} else if let Some(from) = renaming {
-					let dest = join_tree_path(&parent_of_path(&from), &name);
-					move_entry_now(&app, &space, &from, &dest)
-				} else {
-					Ok(())
-				}
-			},
-			|drawer, result, cx| {
-				drawer.busy = false;
-				match result.and_then(|r| r) {
-					Ok(()) => drawer.reload(cx),
-					Err(why) => drawer.error = Some(why.into()),
-				}
-				cx.notify();
-			},
-		);
+		self._mutate = bridge::read(cx, label, work, |drawer, result, cx| {
+			drawer.busy = false;
+			match result.and_then(|r| r) {
+				Ok(()) => drawer.reload(cx),
+				Err(why) => drawer.error = Some(why.into()),
+			}
+			cx.notify();
+		});
 	}
 
 	pub(crate) fn ask_trash(&mut self, node: &TreeNode, window: &mut Window, cx: &mut Context<Self>) {
