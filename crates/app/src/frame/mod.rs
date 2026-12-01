@@ -403,7 +403,7 @@ impl Frame {
 				frame.pending_space = None;
 				frame.go(Place::Space { id: pending, page: crate::pages::SpacePage::Progress }, cx);
 			}
-			if frame.gone(frame.place.shown(), cx) && !frame.awaiting_spaces(cx) {
+			if frame.shown_gone(cx) {
 				frame.go(Place::Home, cx);
 			}
 			if *frame.place.shown() == Place::Study {

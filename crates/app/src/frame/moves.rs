@@ -110,9 +110,11 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Whether a newer read of the spaces must land before the shown page can count as gone.
-	pub(super) fn awaiting_spaces(&self, cx: &App) -> bool {
-		self.unlisted.is_some_and(|read| self.feed.read(cx).spaces_landed() < read)
+	/// Whether the shown page's space is gone. A page the window reached before the list had its
+	/// space open counts as gone only once a newer read of the spaces has landed.
+	pub(super) fn shown_gone(&self, cx: &App) -> bool {
+		let awaiting = self.unlisted.is_some_and(|read| self.feed.read(cx).spaces_landed() < read);
+		self.gone(self.place.shown(), cx) && !awaiting
 	}
 
 	/// A place in a space that is no longer open, once the spaces are read.

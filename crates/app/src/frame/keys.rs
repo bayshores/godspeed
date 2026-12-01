@@ -103,10 +103,11 @@ impl Frame {
 
 	/// The space whose page is open, or else the one open last, as today's active space.
 	pub(super) fn active_space(&self, cx: &Context<Self>) -> Option<SharedString> {
-		let space = self.place.shown().space().or(self.last_space.as_ref())?;
-		// The shown page's space still counts while a newer list is on its way.
-		let waited_for = self.place.shown().space() == Some(space) && self.awaiting_spaces(cx);
-		(waited_for || !self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
+		if let Some(space) = self.place.shown().space() {
+			return (!self.shown_gone(cx)).then(|| space.clone());
+		}
+		let space = self.last_space.as_ref()?;
+		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
 
 	/// Opens `page` in the active space when one is open, or `Place::NoSpace(page)` otherwise.
