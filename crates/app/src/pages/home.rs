@@ -17,6 +17,7 @@ use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
 use crate::derive::week::{WeekColumn, week_columns};
 use crate::frame::Frame;
+use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
 use crate::motion::moment::Moment;
 use crate::records::Read;
@@ -262,7 +263,7 @@ pub(crate) struct SpaceRow {
 impl HomeModel {
 	/// `last` is the space whose page was open last, which the box's chip starts on.
 	pub(crate) fn new(
-		feed: &Feed,
+		(feed, view): (&Feed, &ViewState),
 		now_ms: i64,
 		(frame, page): (Entity<Frame>, Entity<HomePage>),
 		last: Option<&SharedString>,
@@ -300,7 +301,7 @@ impl HomeModel {
 			chip,
 			starters: starters(data, &refs, now_ms),
 			week: data.deadlines.map(|lists| week(data, lists, &refs, now_ms)),
-			spaces: data.spaces.map(|_| space_rows(data, &open, now_ms)),
+			spaces: data.spaces.map(|_| space_rows(data, &open, view, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
 			continue_lessons: continue_lessons(data, &refs, now_ms),
@@ -378,7 +379,7 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 	Week { columns: week_columns(&home, &lists.outlines, now_ms), cards }
 }
 
-fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
+fn space_rows(data: &Snapshot, open: &[&Space], view: &ViewState, now_ms: i64) -> Vec<SpaceRow> {
 	open.iter()
 		.map(|space| {
 			let read = data.progress.get(&space.id);
@@ -390,7 +391,7 @@ fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
 				line: space_line(progress, matches!(read, Some(Read::Failed(_)))),
 				segments: progress.map(status_segments).unwrap_or_default(),
 				next_up: progress.and_then(|progress| progress.next_up.clone()),
-				new_files: new_files_line(&space.found, now_ms),
+				new_files: new_files_line(&space.found, Frame::files_seen(view, &space.id).as_deref(), now_ms),
 				no_files: progress.is_some_and(|progress| progress.files == 0),
 			}
 		})

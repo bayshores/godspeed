@@ -276,6 +276,20 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full,
 
 /// Space page tabs (`.lh-tabs` / `.lh-tab`): 17 px Literata words on a 2 px bottom rule, with a
 /// `220 ms` sliding `4 px` underline in the space's spot ink (`--lh-spot`).
+/// The lit "new" tag on the Files tab.
+fn new_tag(cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	div()
+		.flex()
+		.items_center()
+		.h(tokens.size.chip)
+		.px(px(6.))
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.highlight)
+		.child(Words::new("new", Role::Small, tokens.text.one).named("head", "tab-files-new").medium())
+		.into_any_element()
+}
+
 fn space_tabs_bar(
 	frame: &Entity<Frame>,
 	(space, page, active_plugin, plugins): (&Space, Option<SpacePage>, Option<&SharedString>, &[ShownPlugin]),
@@ -302,7 +316,8 @@ fn space_tabs_bar(
 			let ink = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
 			let keycap = (tab == SpacePage::Graph).then(|| keys::keycap("jump-graph", ink, "head", "tab-graph-key")).flatten();
 			let count = counts.of(tab).map(|count| Words::new(count, Role::Count, spot).named("head", &format!("{thing}-count")));
-			tab_key_bare("head", &thing, tab.name(), picked, cx).gap(px(7.)).children(keycap).children(count).on_click(go_to(frame, place, window)).into_any_element()
+			let new = (tab == SpacePage::Files && counts.files_new).then(|| new_tag(cx));
+			tab_key_bare("head", &thing, tab.name(), picked, cx).gap(px(7.)).children(keycap).children(count).children(new).on_click(go_to(frame, place, window)).into_any_element()
 		})
 		.collect();
 	let base_len = SpacePage::ALL.len();

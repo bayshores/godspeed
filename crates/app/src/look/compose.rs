@@ -116,6 +116,8 @@ pub(crate) struct TabCounts {
 	pub(crate) studied: Option<u32>,
 	pub(crate) files: Option<usize>,
 	pub(crate) deadlines: Option<usize>,
+	/// A scan found files the learner has not seen on the Files page yet.
+	pub(crate) files_new: bool,
 }
 
 impl TabCounts {

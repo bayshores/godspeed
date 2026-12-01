@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_json::json;
@@ -413,4 +413,27 @@ fn the_tree_takes_the_keys_and_a_dragged_row_opens_a_shut_folder() {
 	cx.background_executor.advance_clock(Duration::from_millis(600));
 	cx.run_until_parked();
 	assert!(cx.update(|cx| page.read(cx).browse.expanded.contains("Assignments")), "hovering a dragged row did not open the shut folder");
+}
+
+#[test]
+fn the_files_tab_is_marked_new_until_its_page_is_seen() {
+	let now_ms = clock::now_ms();
+	let with_found = move |_| {
+		let mut data = views::with_data(now_ms);
+		if let crate::records::Read::Ready(spaces) = &mut data.spaces
+			&& let Some(space) = spaces.iter_mut().find(|space| space.id.as_ref() == SPACE_ID)
+		{
+			space.found = vec![gs_base::time::iso(now_ms - 3_600_000)];
+		}
+		data
+	};
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	let new_mark = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:head:tab-files-new".into())).is_some()).unwrap();
+	assert!(new_mark(&mut cx), "the Files tab is not marked new for a file a scan just found");
+	for page in [SpacePage::Files, SpacePage::Progress] {
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: SPACE_ID.into(), page }, cx)));
+		settle(&mut cx, window);
+		assert!(!new_mark(&mut cx), "the Files tab is still marked new on {} after its page was seen", page.name());
+	}
 }

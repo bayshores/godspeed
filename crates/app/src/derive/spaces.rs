@@ -29,10 +29,11 @@ pub(crate) fn status_segments(progress: &SpaceProgress) -> Vec<(TopicStatus, u32
 }
 
 /// "2 new files since Monday": the files a scan of the linked folder found lately (`found`, when
-/// each was added), counted from the day the first of them came; none when there are none. The
-/// app keeps no record yet of the Files page being seen, so each counts until it is old.
-pub(crate) fn new_files_line(found: &[String], now_ms: i64) -> Option<String> {
-	let fresh: Vec<&String> = found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms)).collect();
+/// each was added) and after the newest one the learner saw on the space's Files page (`seen`),
+/// counted from the day the first of them came; none when there are none. It also says whether
+/// the Files tab is marked new.
+pub(crate) fn new_files_line(found: &[String], seen: Option<&str>, now_ms: i64) -> Option<String> {
+	let fresh: Vec<&String> = found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms) && seen.is_none_or(|seen| at.as_str() > seen)).collect();
 	let first = parse_date(fresh.iter().min()?)?;
 	let (day, today) = (local_day(first), local_day(now_ms));
 	let since = if day == today {
@@ -88,10 +89,13 @@ mod tests {
 	#[test]
 	fn new_files_count_from_the_day_the_first_came_and_old_ones_are_left_out() {
 		let now = parse_date("2026-11-13T10:00").unwrap();
-		assert_eq!(new_files_line(&[found(11, 9), found(12, 9)], now).as_deref(), Some("2 new files since Wednesday"));
-		assert_eq!(new_files_line(&[found(12, 9)], now).as_deref(), Some("1 new file since yesterday"));
-		assert_eq!(new_files_line(&[found(13, 8), found(13, 9)], now).as_deref(), Some("2 new files today"));
-		assert_eq!(new_files_line(&[found(1, 9)], now), None);
+		assert_eq!(new_files_line(&[found(11, 9), found(12, 9)], None, now).as_deref(), Some("2 new files since Wednesday"));
+		assert_eq!(new_files_line(&[found(12, 9)], None, now).as_deref(), Some("1 new file since yesterday"));
+		assert_eq!(new_files_line(&[found(13, 8), found(13, 9)], None, now).as_deref(), Some("2 new files today"));
+		assert_eq!(new_files_line(&[found(1, 9)], None, now), None);
+		let seen = found(12, 9);
+		assert_eq!(new_files_line(&[found(11, 9), found(12, 9), found(13, 9)], Some(&seen), now).as_deref(), Some("1 new file today"), "files seen on the Files page are left out");
+		assert_eq!(new_files_line(&[found(12, 9)], Some(&seen), now), None);
 	}
 
 	#[test]

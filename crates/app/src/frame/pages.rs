@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window};
 
 use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
+use crate::derive::spaces::new_files_line;
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{DeadlineHead, Head, TabCounts};
@@ -34,7 +35,9 @@ impl Frame {
 			(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
 		});
 		let deadlines = data.deadlines.ready().map(|deadlines| deadlines.open.iter().filter(|d| d.space_id == space.id && d.due_ms.is_none_or(|due| due > self.now)).count());
-		TabCounts { studied, files: Some(space.file_count), deadlines }
+		let on_files = matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. });
+		let files_new = !on_files && new_files_line(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).is_some();
+		TabCounts { studied, files: Some(space.file_count), deadlines, files_new }
 	}
 
 	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {
@@ -93,7 +96,7 @@ impl Frame {
 	/// Builds a frozen-model renderer closure for `place`, cached in `self.models` and reusable
 	/// during the 420 ms directional Page Travel window without entity duplication.
 	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let (feed, changes, now, view) = (self.feed.read(cx), self.changes, self.now, self.view_state.state());
 		match place {
 			Place::Home => {
 				let entities = (frame.clone(), self.home.clone());
@@ -102,7 +105,7 @@ impl Frame {
 				let start_state = &self.lesson_start;
 				let overdue = (&self.corner.overdue_ticked, self.corner.overdue_busy, self.corner.overdue_error.as_ref());
 				let model = self.models.home.of((changes.feed, changes.home, now, last.clone(), extra), || {
-					HomeModel::new(feed, now, entities, last.as_ref(), start_state, overdue, cx)
+					HomeModel::new((feed, view), now, entities, last.as_ref(), start_state, overdue, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
 			}

@@ -5,7 +5,9 @@ use gpui_kit::{App, Context, WeakEntity};
 use gs_json::Json;
 
 use super::Frame;
-use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, step_text_size};
+use crate::pages::{Place, SpacePage};
+use crate::records::spaces::Space;
+use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, files_seen_key, step_text_size};
 
 impl Frame {
 	/// The saved view state; a page reads its kept views here when the frame is free.
@@ -53,6 +55,22 @@ impl Frame {
 	/// Keeps, or with None forgets, a view the learner picked, in `view-state.json`.
 	pub(crate) fn keep(&mut self, key: String, value: Option<Json>) {
 		self.view_state.set_kept(key, value);
+	}
+
+	/// The newest file a scan found in `space_id` that the learner saw on its Files page.
+	pub(crate) fn files_seen(view: &ViewState, space_id: &str) -> Option<String> {
+		view.kept(&files_seen_key(space_id)).and_then(Json::as_str).map(str::to_owned)
+	}
+
+	/// While a space's Files page shows, its found files count as seen, so its tab and Home's line
+	/// stop calling them new.
+	pub(super) fn see_files(&mut self, spaces: &[Space]) {
+		let Place::Space { id, page: SpacePage::Files } = self.place.shown() else { return };
+		let Some(newest) = spaces.iter().find(|space| &space.id == id).and_then(|space| space.found.iter().max()) else { return };
+		if Frame::files_seen(self.view_state.state(), id).is_none_or(|seen| newest.as_str() > seen.as_str()) {
+			self.view_state.set_kept(files_seen_key(id), Some(Json::from(newest)));
+			self.changes.home += 1;
+		}
 	}
 
 	/// Drops saved unsent drafts for deleted lessons (or lessons of a deleted space).

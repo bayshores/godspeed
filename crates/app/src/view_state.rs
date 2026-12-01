@@ -346,6 +346,11 @@ pub(crate) fn tree_open_key(space_id: &str) -> String {
 	format!("tree-open:{space_id}")
 }
 
+/// The newest file a scan found that the learner saw on the space's Files page.
+pub(crate) fn files_seen_key(space_id: &str) -> String {
+	format!("files-seen:{space_id}")
+}
+
 pub(crate) fn dock_key(chat_id: &str) -> String {
 	format!("dock:{chat_id}")
 }
