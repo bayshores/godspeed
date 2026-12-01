@@ -23,6 +23,7 @@ pub(crate) mod error_line;
 pub(crate) mod fact_grid;
 pub(crate) mod field;
 pub(crate) mod files_in;
+pub(crate) mod files_out;
 pub(crate) mod files_tab;
 pub(crate) mod focus;
 pub(crate) mod fold;

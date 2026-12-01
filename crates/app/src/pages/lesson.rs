@@ -216,7 +216,8 @@ pub(crate) struct LessonPage {
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
 	/// Enlarged Mermaid diagram focus modal, kept on `LessonPage` so reloads never dismiss it.
-	pub(crate) enlarged_diagram: Option<(SharedString, Open, ScrollHandle)>,
+	/// The diagram or figure shown large over the lesson.
+	pub(crate) enlarged: Option<(Enlarged, Open, ScrollHandle)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,
@@ -281,7 +282,7 @@ impl LessonPage {
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
 			approvals: ApprovalUi::new(),
-			enlarged_diagram: None,
+			enlarged: None,
 			stream_passage: None,
 			stream_chat: None,
 			_events: Task::ready(()),
@@ -371,7 +372,7 @@ impl LessonPage {
 		self._stream = Task::ready(());
 		self.stream_passage = None;
 		self.stream_chat = None;
-		self.enlarged_diagram = None;
+		self.enlarged = None;
 		self.tell_frame_work(cx);
 	}
 
@@ -401,7 +402,7 @@ impl LessonPage {
 		self.homework.reset();
 		self.panels.reset();
 		self.approvals.reset();
-		self.enlarged_diagram = None;
+		self.enlarged = None;
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self._events = Task::ready(());
@@ -616,6 +617,14 @@ fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, unst
 }
 
 /// What the look draws the lesson page from.
+/// What the enlarged view over the lesson shows: a diagram by its Mermaid source, or a figure the
+/// teacher drew by its SVG and the space color it is inked in.
+#[derive(Clone)]
+pub(crate) enum Enlarged {
+	Diagram(SharedString),
+	Figure(SharedString, gpui_kit::Hsla),
+}
+
 pub(crate) struct LessonModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<LessonPage>,

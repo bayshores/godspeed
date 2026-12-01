@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClipboardItem, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
+use gpui_kit::{Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
+use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
 use gs_services::turns::chats::delete_chat_session;
@@ -15,6 +16,7 @@ use super::progress::ProgressPage;
 use crate::later::update_later;
 use crate::bridge;
 use crate::kit::dialog::Open;
+use crate::kit::files_out::save_as;
 use crate::kit::notice::NoticeSpec;
 use crate::reading::TeacherText;
 use crate::records::files_ops::reveal_or_open_path;
@@ -154,10 +156,9 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// Exports `chat_id` as Markdown off the UI thread, copying to the clipboard and notifying.
+	/// Exports `chat_id` as Markdown: reads it off the UI thread, then asks where to save `<slug>.md`.
 	pub(crate) fn export_lesson(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else {
-			self.push_notice("Lesson copied as Markdown.", false, cx);
 			return;
 		};
 		let id_str = chat_id.to_string();
@@ -166,13 +167,11 @@ impl ProgressPage {
 			"progress-export-markdown",
 			move || {
 				let chat = app.stores.chats.get_chat(&id_str).ok_or_else(|| "Lesson not found.".to_owned())?;
-				Ok(session_markdown(chat["messages"].items(), chat["title"].as_str()))
+				let title = chat["title"].as_str();
+				Ok((session_markdown(chat["messages"].items(), title), format!("{}.md", slugify(title.unwrap_or("lesson")))))
 			},
 			move |page, result, cx| match result.and_then(|r| r) {
-				Ok(markdown) => {
-					cx.write_to_clipboard(ClipboardItem::new_string(markdown));
-					page.push_notice("Lesson copied as Markdown.", false, cx);
-				}
+				Ok((markdown, file)) => save_as(&file, markdown.into_bytes(), page.frame.clone(), cx),
 				Err(why) => {
 					eprintln!("[progress] couldn't export lesson {chat_id}: {why}");
 					page.push_notice("Couldn't export that lesson. Try again.", true, cx);

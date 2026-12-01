@@ -17,9 +17,10 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
+use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, NextKey, Waits, Work};
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
+use crate::records::lesson_sheets::VisualFigure;
 use crate::pages::{Place, SpacePage};
 
 const WIDE: f32 = 1500.;
@@ -217,6 +218,28 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	lesson.play(400);
 	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
+}
+
+#[test]
+fn a_figure_opens_fullscreen_and_esc_closes_it() {
+	let mut lesson = Opened::at(WIDE);
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
+	let at = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.blocks.push(Block::Visual(VisualFigure { tool_call_id: "vis_1".into(), svg: svg.into(), failed: None }));
+			cx.notify();
+			page.blocks.len() - 1
+		})
+	});
+	lesson.play(300);
+	lesson.press(&format!("visual-open-{at}"));
+	lesson.play(400);
+	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Open fullscreen did not enlarge the figure");
+	assert!(lesson.shows(reg("lesson:figure-focus")), "the enlarged figure is not drawn");
+	headless::picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the enlarged figure");
 }
 
 #[test]

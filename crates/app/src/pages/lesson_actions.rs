@@ -1,22 +1,21 @@
 //! Lesson More menu dialogs (Skip question, Discard problem, Move space, Delete lesson) and
 //! Markdown export for `LessonPage`.
 
-use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, ScrollHandle, SharedString, Task, Window};
-use gs_base::fsx::write_atomic;
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Task, Window};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
 
-use super::lesson::{Block, LessonPage, Waits};
+use super::lesson::{Block, Enlarged, LessonPage, Waits};
 use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use super::{Place, SpacePage};
 use crate::later::update_later;
 use crate::bridge;
 use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
-use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::files_out::save_as;
+use crate::kit::lesson::figure::{FIGURE_FILE, enlarged_figure};
 use crate::kit::notice::NoticeSpec;
 use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_dialog, reveal_in};
 use crate::records::lesson::QuestionKind;
@@ -61,41 +60,54 @@ impl LessonPage {
 		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
 		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
 			let source = opened.source.clone();
-			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.open_diagram(source, window, cx));
+			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.enlarge(Enlarged::Diagram(source), window, cx));
 		});
 		self._opened.push(opened);
 		self._opened.push(found);
 		self._opened.push(diagram);
 	}
 
-	/// True while either a Lesson More dialog or the enlarged Mermaid diagram dialog is open.
+	/// True while either a Lesson More dialog or the enlarged view is open.
 	pub(crate) fn has_open_modal(&self) -> bool {
-		self.panels.dialog.is_some() || self.enlarged_diagram.is_some()
+		self.panels.dialog.is_some() || self.enlarged.is_some()
 	}
 
-	/// Opens the click-to-enlarge Mermaid diagram focus modal for `source`.
-	pub(crate) fn open_diagram(&mut self, source: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+	/// Shows `what` large over the lesson.
+	pub(crate) fn enlarge(&mut self, what: Enlarged, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		self.enlarged_diagram = Some((source, Open::new(back_to, window, cx), ScrollHandle::new()));
+		self.enlarged = Some((what, Open::new(back_to, window, cx), ScrollHandle::new()));
 		cx.notify();
 	}
 
-	/// Closes the enlarged Mermaid diagram focus modal and restores keyboard focus.
-	pub(crate) fn close_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some((_, open, _)) = &mut self.enlarged_diagram {
+	/// Closes the enlarged view and gives the keys back.
+	pub(crate) fn close_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some((_, open, _)) = &mut self.enlarged {
 			open.close(window, cx);
 			cx.notify();
 		}
 	}
 
-	/// Renders the enlarged Mermaid diagram focus modal at the `Frame` overlay layer.
-	pub(crate) fn diagram_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-		if self.enlarged_diagram.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
-			self.enlarged_diagram = None;
+	/// Saves `bytes` as `name` where the learner picks, with a notice of how it went.
+	pub(crate) fn save_file(&self, name: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
+		save_as(name, bytes, self.frame.clone(), cx);
+	}
+
+	/// Draws the enlarged view at the `Frame` overlay layer.
+	pub(crate) fn enlarged_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		if self.enlarged.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
+			self.enlarged = None;
 		}
-		let (source, open, scroll) = self.enlarged_diagram.as_ref()?;
+		let (what, open, scroll) = self.enlarged.as_ref()?;
 		let this = cx.entity();
-		Some(enlarged_dialog(source, open, scroll, move |window, cx| this.update(cx, |page, cx| page.close_diagram(window, cx)), window, cx))
+		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
+		Some(match what {
+			Enlarged::Diagram(source) => enlarged_dialog(source, open, scroll, close, window, cx),
+			Enlarged::Figure(svg, accent) => {
+				let page = cx.entity();
+				let download = move |svg: SharedString, cx: &mut App| page.update(cx, |page, cx| page.save_file(FIGURE_FILE, svg.as_bytes().to_vec(), cx));
+				enlarged_figure((svg, *accent), open, close, download, window, cx)
+			}
+		})
 	}
 
 	/// Opens one of the Lesson More confirmation or Move dialogs.
@@ -276,16 +288,13 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Exports the lesson to Markdown: reads the chat off the UI thread, copies to clipboard, and
-	/// opens a folder picker via `kit::files_in::pick_paths` when running live so the learner can
-	/// save `<slug>.md` off the UI thread.
+	/// Exports the lesson as Markdown: reads the chat off the UI thread, then asks where to save
+	/// `<slug>.md`.
 	pub(crate) fn export_markdown(&mut self, cx: &mut Context<Self>) {
 		let title = self.title.to_string();
 		let filename = format!("{}.md", slugify(&title));
 		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else {
-			let markdown = format!("# {title}\n");
-			cx.write_to_clipboard(ClipboardItem::new_string(markdown));
-			self.push_notice("Copied lesson Markdown.".to_owned(), false, cx);
+			self.save_file(&filename, format!("# {title}\n").into_bytes(), cx);
 			return;
 		};
 		let id = chat_id.to_string();
@@ -293,41 +302,12 @@ impl LessonPage {
 			cx,
 			"lesson-export-read",
 			move || app.stores.chats.get_chat(&id).map(|rec| session_markdown(rec["messages"].items(), Some(&title))).unwrap_or_else(|| format!("# {title}\n")),
-			move |page, result, cx| {
-				let markdown = match result {
-					Ok(md) => md,
-					Err(why) => {
-						eprintln!("[lesson-panels] could not export {chat_id}: {why}");
-						page.push_notice("Couldn't export this lesson.".to_owned(), true, cx);
-						return;
-					}
-				};
-				cx.write_to_clipboard(ClipboardItem::new_string(markdown.clone()));
-				let entity = cx.entity();
-				let on_pick = Rc::new(move |paths: Vec<std::path::PathBuf>, cx: &mut App| {
-					let Some(dir) = paths.into_iter().next() else { return };
-					let (file, md) = (filename.clone(), markdown.clone());
-					entity.update(cx, |page, cx| {
-						let target = dir.join(&file);
-						page.panels._export = bridge::read(
-							cx,
-							"lesson-export-save",
-							move || write_atomic(&target, md.as_bytes(), None),
-							move |page, saved, cx| match saved {
-								Ok(Ok(())) => page.push_notice(format!("Saved {file}."), false, cx),
-								Ok(Err(err)) => {
-									eprintln!("[lesson-panels] could not save {file}: {err}");
-									page.push_notice(format!("Couldn't save {file}: {err}"), true, cx);
-								}
-								Err(err) => {
-									eprintln!("[lesson-panels] could not save {file}: {err}");
-									page.push_notice(format!("Couldn't save {file}."), true, cx);
-								}
-							},
-						);
-					});
-				});
-				page.panels._export = pick_paths(PickOptions { files: false, directories: true, multiple: false, prompt: Some("Save lesson Markdown".into()) }, on_pick, cx);
+			move |page, result, cx| match result {
+				Ok(markdown) => page.save_file(&filename, markdown.into_bytes(), cx),
+				Err(why) => {
+					eprintln!("[lesson-panels] could not export {chat_id}: {why}");
+					page.push_notice("Couldn't export this lesson.".to_owned(), true, cx);
+				}
 			},
 		);
 	}

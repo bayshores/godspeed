@@ -12,12 +12,13 @@ use std::time::Duration;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, TestSupportExt as _, Window, div, img, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px, relative};
 use image::{Frame, RgbaImage};
 use resvg::{tiny_skia, usvg};
 
 use crate::derive::lesson_layout::{figure_size, themed_figure};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::dialog::{self, Card, Open};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pencil::WorkStripes;
 use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
@@ -27,7 +28,7 @@ use crate::look::moves::{Curve, Move};
 use crate::look::tokens::hex;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::LessonPage;
+use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::records::lesson::FigureData;
 use crate::records::lesson_sheets::VisualFigure;
 
@@ -264,8 +265,24 @@ fn cached_visual(svg: &str, inks: [Rgb; 4], cx: &mut App) -> Option<(Arc<RenderI
 	}
 }
 
-/// A teacher-drawn `visual` SVG figure rendered in Quiet's colors, or a quiet notice if it failed.
-pub(crate) fn visual_figure(fig: &VisualFigure, at: usize, accent: Hsla, cx: &mut App) -> AnyElement {
+/// The name a figure is saved under.
+pub(crate) const FIGURE_FILE: &str = "figure.svg";
+
+/// The inks a figure is drawn in: text, quiet text, the space's color and the page.
+fn figure_inks(accent: Hsla, cx: &App) -> [Rgb; 4] {
+	let tokens = &cx.look().tokens;
+	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.page)]
+}
+
+/// The figure's SVG as shown, recolored in `inks` when it can be, so a download matches the page.
+fn shown_svg(svg: &str, inks: [Rgb; 4]) -> SharedString {
+	let hexes = inks.map(hex_of);
+	themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]).map_or_else(|| SharedString::from(svg.to_owned()), SharedString::from)
+}
+
+/// A teacher-drawn `visual` SVG figure rendered in Quiet's colors, with Download and Open
+/// fullscreen in its corner on hover, or a quiet notice if it failed.
+pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: usize, accent: Hsla, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if let Some(reason) = &fig.failed {
 		return v_flex()
@@ -280,10 +297,8 @@ pub(crate) fn visual_figure(fig: &VisualFigure, at: usize, accent: Hsla, cx: &mu
 			.test_support()
 			.into_any_element();
 	}
-	let (inks, radius_row) = {
-		let tokens = &cx.look().tokens;
-		([rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.page)], tokens.radius.row)
-	};
+	let radius_row = tokens.radius.row;
+	let inks = figure_inks(accent, cx);
 	let Some((rendered, nat_w, nat_h)) = cached_visual(&fig.svg, inks, cx) else {
 		return div().into_any_element();
 	};
@@ -292,14 +307,70 @@ pub(crate) fn visual_figure(fig: &VisualFigure, at: usize, accent: Hsla, cx: &mu
 		Some((w, None)) => (w.min(640.0), nat_w / nat_h),
 		_ => (nat_w.min(640.0), nat_w / nat_h),
 	};
+	let group = format!("visual-{at}");
+	let svg = shown_svg(&fig.svg, inks);
+	let (save_page, open_page, open_svg) = (page.clone(), page.clone(), fig.svg.clone());
+	let download = keys::quiet("lesson", &format!("visual-download-{at}"), "Download", cx).on_click(move |_, _, cx| {
+		let bytes = svg.as_bytes().to_vec();
+		save_page.update(cx, |page, cx| page.save_file(FIGURE_FILE, bytes, cx));
+	});
+	let fullscreen = keys::quiet("lesson", &format!("visual-open-{at}"), "Open fullscreen", cx).on_click(move |_, window, cx| {
+		let svg = SharedString::from(open_svg.to_string());
+		open_page.update(cx, |page, cx| page.enlarge(Enlarged::Figure(svg, accent), window, cx));
+	});
+	let corner = h_flex().absolute().top_0().right_0().gap(px(6.)).opacity(0.).group_hover(group.clone(), |style| style.opacity(1.)).child(download).child(fullscreen);
 	div()
 		.id(reg(&format!("lesson:visual-{at}")))
+		.group(group)
+		.relative()
 		.w_full()
 		.flex()
 		.justify_center()
 		.child(div().id(reg(&format!("lesson:visual-image-{at}"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support())
+		.child(corner)
 		.test_support()
 		.into_any_element()
+}
+
+/// The figure large over the lesson, fitted to the window, with Download and Done.
+pub(crate) fn enlarged_figure(
+	(svg, accent): (&SharedString, Hsla),
+	open: &Open,
+	on_close: impl Fn(&mut Window, &mut App) + 'static,
+	on_download: impl Fn(SharedString, &mut App) + 'static,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let card_w = dialog::width(px(1080.), window, cx);
+	let inks = figure_inks(accent, cx);
+	let (pad, sheet_bg, radius) = {
+		let tokens = &cx.look().tokens;
+		(f32::from(tokens.dialog.padding) * 2., tokens.surface.sheet, tokens.radius.row)
+	};
+	let room_h = (f32::from(window.viewport_size().height) - 234.).max(180.);
+	let room_w = (f32::from(card_w) - pad - 24.).max(200.);
+	let canvas = cached_visual(svg, inks, cx).map(|(image, w, h)| {
+		let fit = (room_w / w.max(1.)).min(room_h / h.max(1.));
+		div()
+			.id(reg("lesson:figure-focus"))
+			.w_full()
+			.flex()
+			.justify_center()
+			.rounded(radius)
+			.bg(sheet_bg)
+			.p(px(12.))
+			.child(img(ImageSource::Render(image)).w(px(w * fit)).h(px(h * fit)))
+			.test_support()
+	});
+	let shown = shown_svg(svg, inks);
+	let on_close = std::rc::Rc::new(on_close);
+	let close_done = on_close.clone();
+	let download = dialog::plain_key("figure-focus", "download", "Download", cx).on_click(move |_, _, cx| on_download(shown.clone(), cx));
+	let done = dialog::plain_key("figure-focus", "done", "Done", cx).on_click(move |_, window, cx| close_done(window, cx));
+	let foot = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(download).child(done);
+	let body = v_flex().w_full().gap(px(14.)).children(canvas).child(foot).into_any_element();
+	let card = Card { name: "figure-focus", title: SharedString::from("Figure"), width: card_w, body };
+	dialog::draw(open, card, move |window, cx| on_close(window, cx), window, cx)
 }
 
 #[cfg(test)]

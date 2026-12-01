@@ -6,6 +6,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
+use gs_core::session::download_slug::slugify;
+
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -29,6 +31,7 @@ struct DemoCardState {
 /// Callbacks for a ready `DemoCard`.
 struct DemoCardActions {
 	on_open: ClickAction,
+	on_download: ClickAction,
 	on_close: ClickAction,
 	on_send_error: SendErrorAction,
 }
@@ -43,7 +46,10 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 			(b.open_demo_id() == Some(&demo.id), b.demo_error(&demo.id).cloned())
 		})
 		.unwrap_or((false, None));
-	let (bar_open, bar_close, page_send) = (bar.clone(), bar, model.page.clone());
+	let (bar_open, bar_close, page_send, page_save) = (bar.clone(), bar, model.page.clone(), model.page.clone());
+	// A title with no letters or digits saves as "demo.html".
+	let stem = if demo.title.chars().any(char::is_alphanumeric) { slugify(&demo.title) } else { "demo".to_owned() };
+	let (file, html_bytes) = (format!("{stem}.html"), demo.html.as_bytes().to_vec());
 	let (did, title, html) = (demo.id.clone(), demo.title.clone(), demo.html.clone());
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	draw_demo_card(
@@ -57,6 +63,10 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 						b.open_lesson_demo(&did, &title, &html, true, cx);
 					});
 				}
+			}),
+			on_download: Box::new(move |cx| {
+				let bytes = html_bytes.clone();
+				page_save.update(cx, |page, cx| page.save_file(&file, bytes, cx));
 			}),
 			on_close: Box::new(move |cx| {
 				if let Some(b) = &bar_close {
@@ -146,6 +156,8 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 		let on_close = actions.on_close;
 		keys::quiet("lesson", &format!("demo-close-{at}"), "Close", cx).h(tokens.size.small_key).on_click(move |_, _, cx| on_close(cx))
 	});
+	let on_download = actions.on_download;
+	let download_btn = keys::quiet("lesson", &format!("demo-download-{at}"), "Download demo as HTML", cx).h(tokens.size.small_key).on_click(move |_, _, cx| on_download(cx));
 	let status = state.is_open.then(|| {
 		Words::new("Open in window", Role::Count, tokens.status.right).named("lesson", &format!("demo-status-{at}"))
 	});
@@ -168,7 +180,7 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 						.children(status),
 				),
 		)
-		.child(h_flex().flex_none().items_center().gap(px(6.)).children(close_btn).child(open_btn));
+		.child(h_flex().flex_none().items_center().gap(px(6.)).child(download_btn).children(close_btn).child(open_btn));
 	let note_el = demo.notes.as_ref().map(|notes| {
 		Words::new(notes.clone(), Role::Ui, tokens.text.two).named("lesson", &format!("demo-notes-{at}")).wraps()
 	});

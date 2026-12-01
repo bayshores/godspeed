@@ -322,7 +322,7 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_colo
 				)
 			}
 			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
-			Block::Visual(fig) => (None, visual_figure(fig, at, color, cx), BLOCKS_APART),
+			Block::Visual(fig) => (None, visual_figure(&model.page, fig, at, color, cx), BLOCKS_APART),
 			Block::Demo(demo) => (None, demo_block(model, demo, at, seen.work.is_none(), cx), BLOCKS_APART),
 			Block::Plate(words, files) => (None, plate(words, files, at, space_color, window, cx), BLOCKS_APART),
 			Block::Answered(block) => {
