@@ -22,6 +22,11 @@ use crate::pages::{Place, SpacePage};
 /// and take no press.
 const TAKE_NO_KEYS: [&str; 3] = [":fact-", "ctl:head:studied", "-meter"];
 
+/// The controls that walk their own parts while they keep the keys, so back-to-back presses in one
+/// are one stop: Tab in the deadline's time field walks its hour and then its minute, as Chrome's
+/// time input does.
+const WALK_THEIR_PARTS: [&str; 1] = ["ctl:deadline-dialog:time"];
+
 /// Less than this up and to the left at once is taken as the same row or column.
 const SLACK: f32 = 2.;
 
@@ -57,7 +62,9 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			{
 				continue;
 			}
-			if element.disabled() == Some(true) {
+			// A radio that is not picked is no Tab stop: its group's picked radio is the one stop,
+			// and the arrows move the pick, as in a browser.
+			if element.disabled() == Some(true) || (element.role() == Some(gpui_kit::Role::RadioButton) && element.checked() == Some(false)) {
 				continue;
 			}
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
@@ -93,21 +100,59 @@ fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 /// Presses Tab until the first control comes round again, and gives the controls in the order
 /// reached, each with the controls round it. When `frame` is given, starts from the frame's own
 /// keys; otherwise starts from where the keys already are (inside an open dialog).
-fn tab_round(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<&gpui_kit::Entity<Frame>>, how_many: usize) -> Vec<(String, Vec<String>)> {
+fn tab_round(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<&gpui_kit::Entity<Frame>>, how_many: usize) -> Round<Vec<String>> {
 	if let Some(frame) = frame {
 		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	}
-	let mut reached: Vec<(String, Vec<String>)> = Vec::new();
+	let mut round = Round { stops: Vec::new(), back: false };
 	for _ in 0..=how_many {
 		press(cx, window, "tab");
 		let mut controls = focused_in(cx, window).unwrap_or_default().into_iter();
 		let at = controls.next().unwrap_or_else(|| "nothing of the kit".to_owned());
-		if reached.first().is_some_and(|(first, _)| *first == at) {
-			return reached;
+		if round.take(at, controls.collect()) {
+			break;
 		}
-		reached.push((at, controls.collect()));
 	}
-	reached
+	round
+}
+
+/// A Tab round as it is pressed: the stops in order, each with what the caller keeps of it, and
+/// whether the keys came back to the first stop.
+struct Round<T> {
+	stops: Vec<(String, T)>,
+	back: bool,
+}
+
+impl<T> Round<T> {
+	/// Takes the next stop the keys reached, and says whether the round has come back to its first.
+	/// The first comes back once the keys have left it, or at once when it is the only stop; a
+	/// control that walks its own parts holds the keys for several presses as one stop.
+	fn take(&mut self, at: String, around: T) -> bool {
+		if let Some((first, _)) = self.stops.first()
+			&& *first == at
+			&& (self.stops.iter().any(|(name, _)| name != first) || !walks_its_parts(first))
+		{
+			self.back = true;
+			return true;
+		}
+		if !(self.stops.last().is_some_and(|(last, _)| *last == at) && walks_its_parts(&at)) {
+			self.stops.push((at, around));
+		}
+		false
+	}
+
+	/// What is wrong with the round, given the page's control `names`: the keys never came back to
+	/// the first stop (held in a trap), or a control missed, one that is no control of the page,
+	/// or one reached twice.
+	fn breaches(&self, names: &[&str]) -> Vec<String> {
+		let reached: Vec<String> = self.stops.iter().map(|(name, _)| name.clone()).collect();
+		let held = (!self.back).then(|| format!("tab reach: Tab never came back to the first control, held after {:?}", reached.last()));
+		held.into_iter().chain(reach_breach(names, &reached)).collect()
+	}
+}
+
+fn walks_its_parts(name: &str) -> bool {
+	WALK_THEIR_PARTS.contains(&name)
 }
 
 /// Result of walking Tab once around every control in scope.
@@ -125,32 +170,25 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 	if controls.is_empty() {
 		return TabWalk { controls, reached: Vec::new(), own_keys: Vec::new(), breaches: Vec::new() };
 	}
-	let round = stops(tab_round(cx, window, frame, 4 * controls.len() + 4));
+	let round = tab_round(cx, window, frame, 4 * controls.len() + 4);
 	// A row's own key shows only while the row or the key has the keys, so it is reached right
 	// after its row, inside it, and counts as one of the page's controls.
 	let mut own_keys = Vec::new();
-	for (at, (name, around)) in round.iter().enumerate() {
+	for (at, (name, around)) in round.stops.iter().enumerate() {
 		if !controls.iter().any(|seen| seen.name == *name)
 			&& at > 0
-			&& around.contains(&round[at - 1].0)
-			&& let Some(row) = controls.iter().find(|seen| seen.name == round[at - 1].0)
+			&& around.contains(&round.stops[at - 1].0)
+			&& let Some(row) = controls.iter().find(|seen| seen.name == round.stops[at - 1].0)
 		{
 			let (bounds, scrolls) = (row.bounds, row.scrolls);
 			controls.push(Control { name: name.clone(), bounds, scrolls });
 			own_keys.push(name.clone());
 		}
 	}
-	let reached: Vec<String> = round.into_iter().map(|(name, _)| name).collect();
 	let names: Vec<&str> = controls.iter().map(|control| control.name.as_str()).collect();
-	let breaches = reach_breach(&names, &reached).into_iter().collect();
+	let breaches = round.breaches(&names);
+	let reached: Vec<String> = round.stops.into_iter().map(|(name, _)| name).collect();
 	TabWalk { controls, reached, own_keys, breaches }
-}
-
-/// The stops of a Tab walk. A control that keeps the keys over back-to-back presses is one stop,
-/// as a time field is while Tab walks its hour and minute (Chrome's time input does the same).
-fn stops<T>(mut round: Vec<(String, T)>) -> Vec<(String, T)> {
-	round.dedup_by(|next, before| next.0 == before.0);
-	round
 }
 
 /// What is wrong with a Tab walk that `reached` the stops in that order, given the page's control
@@ -212,7 +250,7 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 		}
 		press(&mut cx, window, "shift-tab");
 		let at = focused(&mut cx, window).unwrap_or_default();
-		if back.last() != Some(&at) {
+		if back.last() != Some(&at) || !walks_its_parts(&at) {
 			back.push(at);
 		}
 	}
@@ -221,13 +259,23 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 }
 
 #[test]
-fn a_control_walking_its_own_parts_is_one_stop_and_a_later_return_still_fails() {
-	let names = ["ctl:d:close", "ctl:d:time", "ctl:d:save"];
-	let walk = |round: &[&str]| -> Vec<String> { stops(round.iter().map(|name| ((*name).to_owned(), ())).collect()).into_iter().map(|(name, ())| name).collect() };
-	let segments = walk(&["ctl:d:close", "ctl:d:time", "ctl:d:time", "ctl:d:save"]);
-	assert_eq!(reach_breach(&names, &segments), None, "the hour and minute of one field are one stop");
-	let again = walk(&["ctl:d:close", "ctl:d:time", "ctl:d:save", "ctl:d:time"]);
-	assert!(reach_breach(&names, &again).is_some(), "a control reached again later is reached twice");
+fn only_a_control_that_walks_its_parts_is_one_stop_and_a_trap_or_a_second_stop_fails() {
+	const TIME: &str = "ctl:deadline-dialog:time";
+	let names = ["ctl:d:close", TIME, "ctl:d:save"];
+	let walked = |presses: &[&str]| {
+		let mut round = Round { stops: Vec::new(), back: false };
+		for at in presses {
+			if round.take((*at).to_owned(), ()) {
+				break;
+			}
+		}
+		round.breaches(&names)
+	};
+	assert!(walked(&["ctl:d:close", TIME, TIME, "ctl:d:save", "ctl:d:close"]).is_empty(), "the hour and minute of the time field are one stop");
+	assert!(walked(&[TIME, TIME, "ctl:d:close", "ctl:d:save", TIME]).is_empty(), "a time field that comes first is one stop and ends the round");
+	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", TIME, "ctl:d:close"]).is_empty(), "a control reached again later is reached twice");
+	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", "ctl:d:save", "ctl:d:close"]).is_empty(), "a second stop inside a control is a second stop");
+	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", "ctl:d:save", "ctl:d:save", "ctl:d:save"]).is_empty(), "keys held in the last control never come back");
 }
 
 /// The part of the frame a control is in, by its id's page part.

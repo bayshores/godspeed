@@ -30,7 +30,7 @@ pub(crate) fn ring(shown: bool, id: &ElementId, corner: Pixels, window: &mut Win
 }
 
 /// A square ring in `color`, `gap` off the part, as Tauri rings a drawn check box with its ink
-/// (`outline-offset`); the box drops its cut corners while it shows.
+/// (`outline-offset`).
 pub(crate) fn ring_off(color: Hsla, gap: Pixels, shown: bool, id: &ElementId, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let share = ring_share(shown, id, window, cx);
 	let out = gap + cx.look().tokens.ring.width;

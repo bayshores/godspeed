@@ -41,7 +41,7 @@ fn color(cell: &Cell, cx: &App) -> Hsla {
 pub(crate) fn fact_grid(page: &str, cells: &[FactCell], width: Pixels, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open: Open = std::rc::Rc::new(open);
 	let per_row = per_row(width);
-	let shown = *window.use_keyed_state(ElementId::Name(format!("facts:{page}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
+	let shown = Moment::first_drawn(ElementId::Name(format!("facts:{page}").into()), window, cx);
 	let moves = cx.look().moves.meter;
 	let mut rows = Vec::new();
 	for (row, chunk) in cells.chunks(per_row).enumerate() {

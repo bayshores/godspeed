@@ -41,7 +41,7 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option
 	let moves = cx.look().moves.meter;
 	let total: f32 = parts.iter().map(|(weight, _)| weight).sum::<f32>().max(f32::MIN_POSITIVE);
 	let key = ElementId::Name(format!("meter:{id}").into());
-	let shown = *window.use_keyed_state(key.clone(), cx, |_, cx| Moment::now(cx)).read(cx);
+	let shown = Moment::first_drawn(key.clone(), window, cx);
 	let segments: Vec<AnyElement> = window.with_element_namespace(key, |window| {
 		parts
 			.iter()

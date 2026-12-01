@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{App, Window, WindowId};
+use gpui_kit::{App, ElementId, Window, WindowId};
 
 use super::{Travel, easing, under_reduced_motion};
 use crate::look::moves::Move;
@@ -20,6 +20,12 @@ pub(crate) struct Moment {
 impl Moment {
 	pub(crate) fn now(cx: &App) -> Moment {
 		Moment { began: cx.background_executor().now() }
+	}
+
+	/// When the thing keyed `key` was first drawn. It is drawn anew, from now, after a frame
+	/// without it, so its arrival plays again each time it comes back.
+	pub(crate) fn first_drawn(key: ElementId, window: &mut Window, cx: &mut App) -> Moment {
+		*window.use_keyed_state(key, cx, |_, cx| Moment::now(cx)).read(cx)
 	}
 
 	/// The moment `by` after this one.

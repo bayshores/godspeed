@@ -253,7 +253,7 @@ fn timeline_step_row(frame: &Entity<Frame>, step: &TimelineRow, at: usize, activ
 
 /// One row of the scripted `watched` list, fading in from the moment `number` is first drawn.
 fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&ActivityRow, u64), at: usize, working: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let landed = *window.use_keyed_state(ElementId::Name(format!("activity:row-{number}").into()), cx, |_, cx| Moment::now(cx)).read(cx);
+	let landed = Moment::first_drawn(ElementId::Name(format!("activity:row-{number}").into()), window, cx);
 	let shown = landed.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx);
 	let tokens = &cx.look().tokens;
 	let bar = &tokens.bar;

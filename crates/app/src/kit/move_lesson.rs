@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, FocusHandle, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
+use super::choice::{OnPickIndex, arrow_picks};
 use super::ctl;
 use super::dialog::{self, CANCEL, Card, Open};
 use super::focus;
@@ -46,8 +47,20 @@ pub(crate) struct MoveActions {
 pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MoveLesson { open, title, spaces, from, target, busy, error } = view;
 	let MoveActions { pick, cancel, confirm } = acts;
-	let options = spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]);
-	let rows: Vec<AnyElement> = options.enumerate().map(|(at, (id, name))| space_row(at, (target == id, from == id), name, busy, (id, pick.clone()), window, cx)).collect();
+	let options: Vec<(Option<SharedString>, SharedString)> =
+		spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]).collect();
+	// One radio group, as Tauri's: the picked row is its one Tab stop, and the arrows move the pick.
+	let picked_at = options.iter().position(|(id, _)| *id == target).unwrap_or(0);
+	let handles: Vec<FocusHandle> = (0..options.len()).map(|at| focus::handle(&ctl(NAME, &format!("space-{at}")), window, cx).tab_stop(at == picked_at)).collect();
+	let (ids, arrow_pick): (Vec<Option<SharedString>>, OnPickSpace) = (options.iter().map(|(id, _)| id.clone()).collect(), pick.clone());
+	let on_index: OnPickIndex = Rc::new(move |at, window, cx| {
+		if let Some(id) = ids.get(at) {
+			arrow_pick(id.clone(), window, cx);
+		}
+	});
+	let arrows = arrow_picks(handles.clone(), picked_at, (&["up", "left"], &["down", "right"]), on_index);
+	let rows: Vec<AnyElement> =
+		options.into_iter().enumerate().map(|(at, (id, name))| space_row(at, (at == picked_at, from == id), name, busy, (id, pick.clone(), handles[at].clone()), window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 
@@ -66,7 +79,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		.w_full()
 		.gap(px(14.))
 		.child(Words::new(title, Role::Body, bar.ink).named(NAME, "title").cut())
-		.child(v_flex().w_full().children(rows))
+		.child(v_flex().w_full().children(rows).when(!busy, |group| group.on_key_down(arrows)))
 		.child(Words::new(NOTE, Role::Ui, bar.muted).named(NAME, "note").wraps())
 		.children(error)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
@@ -78,11 +91,10 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 /// One pick of the radio group, as Tauri's `CheckRow` draws it: the drawn box, the space's name and,
 /// for the space the lesson is in, "current" at the right. The row has no fill of its own; from the
 /// keyboard the box wears a ring in the ink and drops its cut corners, as Tauri's box does.
-fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick): (Option<SharedString>, OnPickSpace), window: &mut Window, cx: &mut App) -> AnyElement {
+fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (Option<SharedString>, OnPickSpace, FocusHandle), window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let thing = format!("space-{at}");
 	let control = ctl(NAME, &thing);
-	let keys = focus::handle(&control, window, cx);
 	let keyboard = !busy && keys.is_focused(window) && window.last_input_was_keyboard();
 	let ring = focus::ring_off(bar.ink, px(2.), keyboard, &control, window, cx);
 	let face = match (keyboard, picked) {
@@ -104,6 +116,8 @@ fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, bus
 	let note = current.then(|| Words::new("current", Role::Ui, bar.muted).named(NAME, &format!("{thing}-current")));
 	let row = h_flex()
 		.id(control)
+		.role(A11yRole::RadioButton)
+		.aria_toggled(if picked { Toggled::True } else { Toggled::False })
 		.w_full()
 		.py(px(6.))
 		.gap(px(10.))
