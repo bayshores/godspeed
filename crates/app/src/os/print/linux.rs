@@ -18,7 +18,8 @@ use super::Stopped;
 /// is cancelled or the portal took the file. The future holds the window's handles, so it runs on
 /// the window's thread.
 pub(super) fn print(window: &Window, file: PathBuf) -> impl Future<Output = Result<(), Stopped>> + use<> {
-	let surface = window.window_handle().map(|handle| handle.as_raw());
+	// Named through the trait: `Window` has its own `window_handle`, which returns gpui's handle.
+	let surface = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw());
 	let display = window.display_handle().map(|handle| handle.as_raw());
 	async move {
 		let parent = match (surface, display) {
