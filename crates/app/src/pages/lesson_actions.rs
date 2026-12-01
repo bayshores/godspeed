@@ -2,7 +2,7 @@
 //! Markdown export for `LessonPage`.
 
 
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, SharedString, Task, Window};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
@@ -15,11 +15,12 @@ use crate::bridge;
 use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_out::save_as;
-use crate::kit::lesson::figure::{FIGURE_FILE, enlarged_figure};
+use crate::kit::lesson::figure::enlarged_figure;
+use crate::kit::lesson::focus::{Shows, focus_over};
 use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
-use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_dialog, reveal_in};
+use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
 use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
@@ -94,26 +95,43 @@ impl LessonPage {
 		save_as(name, bytes, self.frame.clone(), cx);
 	}
 
-	/// Draws the enlarged view at the `Frame` overlay layer.
-	pub(crate) fn enlarged_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+	fn forget_gone_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.enlarged.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
 			self.enlarged = None;
 		}
+	}
+
+	/// Draws "The plan" pop-up at the `Frame` overlay layer.
+	pub(crate) fn enlarged_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		self.forget_gone_enlarged(window, cx);
+		let (Enlarged::Plan, open, view) = self.enlarged.as_ref()? else { return None };
+		let this = cx.entity();
+		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
+		let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
+		Some(plan_dialog(steps, open, view, close, window, cx))
+	}
+
+	/// Draws an enlarged diagram or figure over a lesson `room_h` tall.
+	pub(crate) fn enlarged_over(&mut self, room_h: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		self.forget_gone_enlarged(window, cx);
 		let (what, open, view) = self.enlarged.as_ref()?;
 		let this = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
-		Some(match what {
-			Enlarged::Diagram(source) => enlarged_dialog((source, view), open, close, window, cx),
+		let view = view.clone();
+		match what {
+			Enlarged::Diagram(source) => {
+				let source = source.clone();
+				let shows = Shows { name: "mermaid-focus", title: "Diagram" };
+				Some(focus_over(open, shows, room_h, move |height, window, cx| enlarged_diagram((&source, &view), height, window, cx), close, window, cx))
+			}
 			Enlarged::Figure(svg, accent) => {
-				let page = cx.entity();
-				let download = move |svg: SharedString, cx: &mut App| page.update(cx, |page, cx| page.save_file(FIGURE_FILE, svg.as_bytes().to_vec(), cx));
-				enlarged_figure((svg, *accent, view), open, close, download, window, cx)
+				let (svg, accent) = (svg.clone(), *accent);
+				let shows = Shows { name: "figure-focus", title: "Figure" };
+				let body = move |height, window: &mut Window, cx: &mut App| enlarged_figure((&svg, accent, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
+				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
-			Enlarged::Plan => {
-				let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
-				plan_dialog(steps, open, view, close, window, cx)
-			}
-		})
+			Enlarged::Plan => None,
+		}
 	}
 
 	/// Opens one of the Lesson More confirmation or Move dialogs.

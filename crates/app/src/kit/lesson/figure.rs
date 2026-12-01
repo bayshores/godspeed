@@ -12,12 +12,11 @@ use std::time::Duration;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Global, Hsla, ImageSource, Pixels, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px, relative};
 use image::{Frame, RgbaImage};
 use resvg::{tiny_skia, usvg};
 
 use crate::derive::lesson_layout::{figure_size, themed_figure};
-use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::pencil::WorkStripes;
@@ -334,32 +333,14 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: u
 		.into_any_element()
 }
 
-/// The figure large over the lesson, fitted to the window, with Download and Done.
-pub(crate) fn enlarged_figure(
-	(svg, accent, view): (&SharedString, Hsla, &Entity<FitView>),
-	open: &Open,
-	on_close: impl Fn(&mut Window, &mut App) + 'static,
-	on_download: impl Fn(SharedString, &mut App) + 'static,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let card_w = dialog::width(px(1080.), window, cx);
+/// The figure fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
+pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inks = figure_inks(accent, cx);
 	let fill = cx.look().tokens.surface.page;
-	let height = px((f32::from(window.viewport_size().height) - 234.).max(180.));
-	let canvas = cached_visual(svg, inks, cx).map(|(image, w, h)| {
+	cached_visual(svg, inks, cx).map(|(image, w, h)| {
 		let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
 		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
-	});
-	let shown = shown_svg(svg, inks);
-	let on_close = std::rc::Rc::new(on_close);
-	let close_done = on_close.clone();
-	let download = dialog::plain_key("figure-focus", "download", "Download", cx).on_click(move |_, _, cx| on_download(shown.clone(), cx));
-	let done = dialog::plain_key("figure-focus", "done", "Done", cx).on_click(move |_, window, cx| close_done(window, cx));
-	let foot = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(download).child(done);
-	let body = v_flex().w_full().gap(px(14.)).children(canvas).child(foot).into_any_element();
-	let card = Card { name: "figure-focus", title: SharedString::from("Figure"), width: card_w, body };
-	dialog::draw(open, card, move |window, cx| on_close(window, cx), window, cx)
+	})
 }
 
 #[cfg(test)]

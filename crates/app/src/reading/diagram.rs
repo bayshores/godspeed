@@ -7,14 +7,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, MouseButton, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, MouseButton, Pixels, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
 
 use super::code_copy::COPIED_FOR;
 use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
 use super::teacher_text::TeacherText;
-use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::placeholder::block;
@@ -113,26 +112,17 @@ impl CopyFlash {
 	}
 }
 
-fn copy_source_key(key_id: &str, label_idle: &'static str, source: SharedString, bar_dark: bool, window: &mut Window, cx: &mut App) -> Key {
+fn copy_source_key(key_id: &str, source: SharedString, window: &mut Window, cx: &mut App) -> Key {
 	let state = window.use_keyed_state(format!("mermaid-copy-{key_id}"), cx, |_, _| CopyFlash::new());
 	let copied = state.read(cx).copied;
 	let tokens = &cx.look().tokens;
-	let (icon, label, tone) = match (copied, bar_dark) {
-		(true, true) => (IconName::Check, "Copied", tokens.bar.right),
-		(false, true) => (IconName::Copy, label_idle, tokens.bar.muted),
-		(true, false) => (IconName::Check, "Copied", tokens.status.right),
-		(false, false) => (IconName::Copy, label_idle, tokens.text.two),
-	};
-	let kind = if bar_dark { KeyKind::Bar } else { KeyKind::OnRaised };
-	let mut key = Key::new(ctl(PAGE, &format!("mermaid-copy-{key_id}")), kind)
+	let (icon, label, tone) = if copied { (IconName::Check, "Copied", tokens.status.right) } else { (IconName::Copy, "Copy", tokens.text.two) };
+	let key = Key::new(ctl(PAGE, &format!("mermaid-copy-{key_id}")), KeyKind::OnRaised)
 		.h(px(26.))
 		.px(px(8.))
 		.gap(px(5.))
 		.child(Icon::new(icon).size(px(13.)).text_color(tone))
 		.child(Words::new(label, Role::Ui, tone).named(PAGE, &format!("mermaid-copy-lbl-{key_id}")));
-	if bar_dark {
-		key = key.fill(tokens.bar.hover).border_1().border_color(tokens.bar.edge);
-	}
 	key.on_click(move |_, _, cx| {
 		cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
 		state.update(cx, |this, cx| {
@@ -170,7 +160,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let disp_w = nat_w.min(max_w).max(1.);
 	let disp_h = (disp_w * (nat_h / nat_w.max(1.))).max(1.);
 
-	let copy_btn = copy_source_key(key, "Copy", source.clone(), false, window, cx);
+	let copy_btn = copy_source_key(key, source.clone(), window, cx);
 	let open_host = host.clone();
 	let open_src = source.clone();
 	let expand_btn = Key::new(ctl(PAGE, &format!("mermaid-expand-{key}")), KeyKind::OnRaised)
@@ -310,47 +300,19 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 		.into_any_element()
 }
 
-/// Renders the click-to-enlarge Diagram focus modal over the window via `kit::dialog::draw`, the
-/// diagram in a fitted pan and zoom view.
-pub(crate) fn enlarged_dialog(
-	(source, view): (&SharedString, &Entity<FitView>),
-	open: &Open,
-	on_close: impl Fn(&mut Window, &mut App) + 'static,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
+/// The diagram fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
+pub(crate) fn enlarged_diagram((source, view): (&SharedString, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let palette = DiagramPalette::from_tokens(&cx.look().tokens);
-	let state = request_diagram(source, palette, true, window, cx);
-	let card_w = dialog::width(px(1080.), window, cx);
-	let view_h = px((f32::from(window.viewport_size().height) - 210.).max(220.));
-	let (sheet_bg, border, radius, wrong) = {
+	let (sheet_bg, wrong) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.bar.wrong)
+		(tokens.surface.sheet, tokens.bar.wrong)
 	};
-
-	let canvas: AnyElement = match state {
-		DiagramState::Pending => div()
-			.w_full()
-			.rounded(radius)
-			.bg(sheet_bg)
-			.border_1()
-			.border_color(border)
-			.p(px(12.))
-			.child(block(px(640.).min(card_w - px(48.)), px(220.), cx))
-			.into_any_element(),
+	match request_diagram(source, palette, true, window, cx) {
+		DiagramState::Pending => div().w_full().h(height).flex().items_center().justify_center().child(block(px(640.), px(220.), cx)).into_any_element(),
 		DiagramState::Ready(diagram) => {
-			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height: view_h, fill: sheet_bg };
+			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height, fill: sheet_bg };
 			fit_view(spec, view, img(ImageSource::Render(diagram.image)).size_full().into_any_element(), window, cx)
 		}
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
-	};
-
-	let copy_btn = copy_source_key("focus", "Copy source", source.clone(), true, window, cx);
-	let on_close = std::rc::Rc::new(on_close);
-	let close_done = on_close.clone();
-	let done_btn = dialog::plain_key("mermaid-focus", "done", "Done", cx).on_click(move |_, window, cx| close_done(window, cx));
-	let foot = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(copy_btn).child(done_btn);
-	let body = v_flex().w_full().gap(px(14.)).child(canvas).child(foot).into_any_element();
-	let card = Card { name: "mermaid-focus", title: SharedString::from("Diagram"), width: card_w, body };
-	dialog::draw(open, card, move |window, cx| on_close(window, cx), window, cx)
+	}
 }

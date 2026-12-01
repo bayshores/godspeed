@@ -22,7 +22,17 @@ use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonModel, Waits};
 use crate::records::lesson_sheets::OpenProblem;
 
+/// The lesson, with an enlarged diagram or figure over it while one is open.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let over = model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
+	let lesson = lesson_room(model, room, window, cx);
+	match over {
+		Some(over) => div().relative().size_full().child(lesson).child(over).into_any_element(),
+		None => lesson,
+	}
+}
+
+fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = LessonSeen::of(model, cx);
 	let changed = model.page.read(cx).waits_changed;
 	let active_dock = model.page.read(cx).panels.active_dock();

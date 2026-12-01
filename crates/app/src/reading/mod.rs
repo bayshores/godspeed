@@ -16,7 +16,7 @@ mod teacher_text;
 mod teacher_text_tests;
 mod tex_scan;
 
-pub(crate) use diagram::enlarged_dialog;
+pub(crate) use diagram::enlarged_diagram;
 pub(crate) use highlight::install_cpp_highlights;
 pub(crate) use math_nodes::math_line;
 pub(crate) use teacher_text::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, reveal_in};

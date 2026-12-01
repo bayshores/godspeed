@@ -15,7 +15,6 @@ use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::pan_zoom::view_id;
-use crate::kit::reg;
 use crate::pages::Place;
 use crate::records::lesson::RecordItem;
 
@@ -112,7 +111,7 @@ fn check_inline_diagrams_and_enlarge() {
 		}
 	}
 
-	// Click-to-enlarge focus dialog -> survives RecordChanged reload -> Copy source -> screenshot -> Esc closes cleanly.
+	// The enlarged diagram covers the lesson, survives a RecordChanged reload, and Esc closes it.
 	let (mut cx, window, frame) = open_lesson_with_passage(1500., DIAGRAM_PASSAGE);
 	let expand_keys = find_by_prefix(&mut cx, window, "ctl:reading:mermaid-expand-");
 	assert_eq!(expand_keys.len(), 2, "expected two Enlarge controls");
@@ -121,7 +120,7 @@ fn check_inline_diagrams_and_enlarge() {
 	cx.run_until_parked();
 	settle(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).has_open_modal()), "enlarged diagram must report as open lesson modal");
-	check_overlay(&mut cx, window, "reg:dialog:mermaid-focus", "Enlarged Mermaid diagram dialog");
+	check_overlay(&mut cx, window, "reg:focus:mermaid-focus", "Enlarged Mermaid diagram dialog");
 
 	// Simulating a RecordChanged reload must not dismiss the enlarged diagram modal.
 	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -129,31 +128,29 @@ fn check_inline_diagrams_and_enlarge() {
 	reloaded.items = vec![RecordItem::Teacher(SharedString::from(DIAGRAM_PASSAGE))];
 	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_record(reloaded, false, cx)));
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mermaid-focus")).is_some()).unwrap(), "reload must not dismiss enlarged diagram");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(view_id("mermaid-focus")).is_some()).unwrap(), "reload must not dismiss enlarged diagram");
 
 	let pic = headless::picture(&mut cx, window, "diagrams-enlarged-1500");
 	let focus_bounds = cx.update_window(window, |_, window, _| window.find(view_id("mermaid-focus")).bounds()).unwrap();
 	assert!(headless::ink_in(&pic, focus_bounds) > 300, "enlarged diagram painted no visible ink");
-
-	click_and_settle(&mut cx, window, ElementId::Name("ctl:reading:mermaid-copy-focus".into()));
-	let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text().map(|t| t.to_string()))).unwrap_or_default();
-	assert!(copied.contains("flowchart LR") && copied.contains("Bayes' Rule"), "Copy source clipboard mismatch: {copied:?}");
+	// It covers the lesson area, wider than the 1080 point pop-up it used to sit in.
+	assert!(focus_bounds.size.width > px(1100.), "the enlarged diagram is {:?} wide, not the lesson's width", focus_bounds.size.width);
 
 	let esc = Keystroke::parse("escape").unwrap();
 	cx.update_window(window, |_, window, cx| window.dispatch_keystroke(esc, cx)).unwrap();
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mermaid-focus")).is_none()).unwrap(), "Esc did not close Mermaid focus dialog");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(view_id("mermaid-focus")).is_none()).unwrap(), "Esc did not close Mermaid focus dialog");
 
-	// Clicking the diagram figure itself also opens the focus dialog, and Done closes it.
+	// Clicking the diagram figure itself also opens the focus view, and Close closes it.
 	let open_keys = find_by_prefix(&mut cx, window, "ctl:reading:mermaid-open-");
 	assert_eq!(open_keys.len(), 2, "expected two clickable diagram figures");
 	click_in_sight(&mut cx, window, open_keys[1].clone());
 	settle(&mut cx, window);
 	cx.run_until_parked();
 	settle(&mut cx, window);
-	check_overlay(&mut cx, window, "reg:dialog:mermaid-focus", "Click-to-enlarge sequence diagram dialog");
-	click_and_settle(&mut cx, window, ElementId::Name("ctl:mermaid-focus:done".into()));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mermaid-focus")).is_none()).unwrap(), "Done did not close Mermaid focus dialog");
+	check_overlay(&mut cx, window, "reg:focus:mermaid-focus", "Click-to-enlarge sequence diagram dialog");
+	click_and_settle(&mut cx, window, ElementId::Name("ctl:mermaid-focus:close".into()));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(view_id("mermaid-focus")).is_none()).unwrap(), "Close did not close the Mermaid focus view");
 }
 
 fn check_error_fallback_and_source_toggle() {
