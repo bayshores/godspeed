@@ -33,7 +33,7 @@ impl Frame {
 	}
 
 	/// Shows the row as a lone Alt does, for the Mac's checks of it.
-	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn show_menu_row(&mut self, cx: &mut Context<Self>) {
 		self.menu_row.shown = true;
 		cx.notify();
