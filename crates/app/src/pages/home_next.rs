@@ -41,14 +41,17 @@ pub(crate) struct Starter {
 	/// "in 2 days", "2 of 5", "weak".
 	pub(crate) detail: String,
 	pub(crate) late: bool,
+	/// A deadline ticked done on the card, which stays on it with its stamp and Undo.
+	pub(crate) done: bool,
 	/// Its space's color; none for a lesson with no space.
 	pub(crate) color_index: Option<usize>,
 	/// What pressing this row starts or opens.
 	pub(crate) action: StarterAction,
 }
 
-/// The starter rows.
-pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<Vec<Starter>> {
+/// The starter rows. The deadline is the one `ticked` done on Home's card while it is listed,
+/// else the one Home picks.
+pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], ticked: Option<&SharedString>, now_ms: i64) -> Read<Vec<Starter>> {
 	let progress_since = open.iter().filter_map(|space| data.progress.get(&space.id)).chain([&data.no_space]).find_map(|read| match read {
 		Read::Waiting { since } => Some(*since),
 		_ => None,
@@ -61,15 +64,19 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 	};
 	let progress = deadline_progress(data);
 	let this_week: Vec<&Deadline> = lists.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
-	let picked_deadline = main_row_id(&this_week, &progress, now_ms).and_then(|id| this_week.into_iter().find(|deadline| deadline.id == id));
+	let ticked = ticked.and_then(|id| lists.open.iter().map(|d| (d, false)).chain(lists.done_today.iter().map(|d| (d, true))).find(|(d, _)| &d.id == id));
+	let picked = ticked.or_else(|| main_row_id(&this_week, &progress, now_ms).and_then(|id| this_week.into_iter().find(|deadline| deadline.id == id)).map(|d| (d, false)));
+	// A deadline done is no longer continued from the card, so its lessons show below.
+	let picked_deadline = picked.filter(|(_, done)| !done).map(|(d, _)| d);
 	let mut starters = Vec::new();
-	if let Some((deadline, due)) = picked_deadline.and_then(|deadline| Some((deadline, deadline.due_ms?))) {
+	if let Some(((deadline, done), due)) = picked.and_then(|picked| Some((picked, picked.0.due_ms?))) {
 		let key = main_key(deadline, progress.get(&*deadline.id).copied());
 		starters.push(Starter {
 			kind: StarterKind::Deadline,
 			label: starter_label(key, &deadline.name),
 			detail: time_left::long(due, now_ms),
 			late: due <= now_ms,
+			done,
 			color_index: Some(color_index_of(open, &deadline.space_id)),
 			action: StarterAction::Deadline { space_id: deadline.space_id.clone(), deadline_id: deadline.id.clone(), homework: key == MainKey::WorkOnIt },
 		});
@@ -86,6 +93,7 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 			label: lesson.label(),
 			detail: lesson.detail(),
 			late: false,
+			done: false,
 			color_index: lesson.color_index,
 			action: StarterAction::Lesson { chat_id: lesson.lesson.chat_id.clone() },
 		});
@@ -96,6 +104,7 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], now_ms: i64) -> Read<
 			label: topic.label(),
 			detail: topic.detail().to_owned(),
 			late: false,
+			done: false,
 			color_index: Some(topic.color_index),
 			action: StarterAction::Topic { space_id: topic.space.map(SharedString::from), topic_id: topic.topic.topic_id.to_string() },
 		});

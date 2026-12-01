@@ -40,6 +40,8 @@ pub(crate) struct HomePage {
 	unfolded: bool,
 	/// Deadline highlighted once after returning from a lesson's Done for today.
 	lit_deadline: Option<(SharedString, Moment)>,
+	/// The deadline ticked done on the card, which stays on it until Home is left.
+	pub(crate) ticked: Option<SharedString>,
 	_field: Subscription,
 }
 
@@ -58,7 +60,7 @@ impl HomePage {
 			}
 			_ => {}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, _field }
+		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, _field }
 	}
 
 	/// Restores `topic` into the study field after a failed lesson start so the learner's words
@@ -299,7 +301,7 @@ impl HomeModel {
 			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
 			chip,
-			starters: starters(data, &refs, now_ms),
+			starters: starters(data, &refs, state.ticked.as_ref(), now_ms),
 			week: data.deadlines.map(|lists| week(data, lists, &refs, now_ms)),
 			spaces: data.spaces.map(|_| space_rows(data, &open, view, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),

@@ -79,6 +79,16 @@ impl Frame {
 		let from_space = self.place.shown().space().cloned().or_else(|| self.last_space.clone());
 		if changing {
 			self.lesson_start.clear_error();
+			// Leaving Home lets go of the deadline ticked on its card; Home may be what is moving.
+			if *self.place.shown() == Place::Home {
+				let home = self.home.clone();
+				cx.defer(move |cx| {
+					home.update(cx, |home, cx| {
+						home.ticked = None;
+						cx.notify();
+					});
+				});
+			}
 		}
 		self.arrive(&place, cx);
 		if changing {

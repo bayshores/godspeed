@@ -13,6 +13,7 @@ mod frame;
 mod graph;
 mod home;
 mod home_box;
+mod home_next_card;
 mod home_sparse;
 mod lesson;
 mod bar_find;

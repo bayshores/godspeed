@@ -203,6 +203,9 @@ fn check_old_setup_and_update_banners(
 	pictures: bool,
 ) {
 	cx.update_window(window, |_, _, cx| frame.update(cx, |f, cx| f.set_old_setup_fixture(true, true, "~/godspeed", cx))).unwrap();
+	// The pointer is left where Finish was pressed; away from the page, no block shows its hover key.
+	let away = gpui_kit::MouseMoveEvent { position: gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)), ..Default::default() };
+	cx.update_window(window, |_, window, cx| window.dispatch_event(gpui_kit::PlatformInput::MouseMove(away), cx)).unwrap();
 	settle(cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("old-setup-notice")).is_some()).unwrap());
 	let old_breaches = check_frame_rules(cx, window, class, false);

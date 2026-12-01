@@ -118,3 +118,18 @@ fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask(None), "Read did not open the reply");
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself");
 }
+
+#[test]
+fn mark_done_on_the_next_card_keeps_it_there_stamped_until_undo() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let shows = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("home", thing)).is_some()).unwrap();
+	assert!(cx.update(|cx| frame.read(cx).home().read(cx).ticked.is_none()));
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-done"));
+	let ticked = cx.update(|cx| frame.read(cx).home().read(cx).ticked.clone()).expect("Mark done kept no deadline on the card");
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), &ticked), (true, false), "Mark done did not tick the card's deadline");
+	assert!(shows(&mut cx, "starter-deadline-undo") && !shows(&mut cx, "starter-deadline"), "a ticked card shows Undo and no main key");
+	headless::picture(&mut cx, window, "home-next-card-ticked");
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-undo"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), &ticked), (false, true), "Undo did not put the deadline back");
+	assert!(shows(&mut cx, "starter-deadline-done") && shows(&mut cx, "starter-deadline"), "Undo did not bring back Mark done and the main key");
+}
