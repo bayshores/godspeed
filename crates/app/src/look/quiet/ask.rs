@@ -30,6 +30,7 @@ use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::ask::{AskModel, AskThreadItem};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 const SPLIT_AT: f32 = 762.;
 const WIDE_SIDE_AT: f32 = 1200.;
@@ -180,7 +181,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 				.pl(px(0.))
 				.pr(px(8.))
 				.gap(px(4.))
-				.child(Icon::new(IconName::ChevronLeft).size(px(14.)).text_color(tokens.text.two))
+				.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.two))
 				.child(Words::new("Chats", Role::Key, tokens.text.two).named(PAGE, "back-chats"))
 				.on_click(go_to(&model.frame, Place::Ask(None), window)),
 		)

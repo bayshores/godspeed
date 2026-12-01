@@ -5,11 +5,10 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
-use super::keys::{self, Key, KeyKind};
+use super::keys::{self, Key};
 use super::menu;
-use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
-use super::{ctl, reg};
+use super::reg;
 use crate::frame::go_to;
 use crate::look::ActiveLook as _;
 use crate::pages::home::HomeModel;
@@ -33,14 +32,7 @@ pub(crate) fn to_deadlines(model: &HomeModel, key: Key, window: &mut Window, cx:
 
 /// "Add" with a pixel plus, a word key in the Deadlines card head (`AddDeadline`).
 pub(crate) fn add_deadline(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let key = Key::new(ctl("home", "add-deadline"), KeyKind::Quiet)
-		.h(tokens.size.key)
-		.px(px(10.))
-		.gap(px(8.))
-		.tip("Add a deadline")
-		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
-		.child(Words::new("Add", Role::Key, tokens.text.one).named("home", "add-deadline"));
+	let key = keys::quiet_plus("home", "add-deadline", "Add", cx).tip("Add a deadline");
 	to_deadlines(model, key, window, cx)
 }
 

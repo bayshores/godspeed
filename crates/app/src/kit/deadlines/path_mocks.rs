@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
@@ -26,7 +25,7 @@ use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::meters::{meter, problem_color, status_color};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -369,7 +368,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(div().flex_1().min_w_0().child(Words::new(day, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("mock-d-{}", mock.id)).cut()))
 		.children(score_meter)
 		.child(Words::new(mock_row_line(mock), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("mock-s-{}", mock.id)))
-		.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(tokens.text.three))
+		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
 	let rm_btn = keys::icon(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), PixelGlyph::Close, "Remove mock", cx)

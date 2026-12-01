@@ -21,6 +21,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::records::cheat_sheet::{SheetFileRef, SheetMessageRecord, SheetRuleRecord, SheetStudioView};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
 
@@ -93,13 +94,12 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 
 fn rules_section(model: &CheatSheetModel, rules: &[SheetRuleRecord], cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let chevron = if model.rules_open { IconName::ChevronDown } else { IconName::ChevronRight };
 	let toggle_page = model.page.clone();
 	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
 		.h(tokens.size.bar_key)
 		.px(px(6.))
 		.gap(px(6.))
-		.child(Icon::new(chevron).size(px(12.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if model.rules_open { 90 } else { 0 }).color(tokens.text.two))
 		.child(Words::new(format!("This sheet's rules ({})", rules.len()), Role::Ui, tokens.text.two).named(PAGE, "rules-toggle"))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_rules(cx)));
 

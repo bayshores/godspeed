@@ -4,8 +4,7 @@
 //! deadline `.lh-sheet` rows with solid space-color DotGothic16 count blocks flush on their left
 //! edge on right), plus the `"Start from facts"` `.lh-popup` dialog.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -24,6 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::pages::study::{StudyDeadlineRow, StudyModel, StudyPage};
 use crate::pages::{Place, SpacePage};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 const COUNT_W: f32 = 96.;
 
@@ -52,7 +52,7 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 		.pl(px(0.))
 		.pr(px(8.))
 		.gap(px(4.))
-		.child(Icon::new(IconName::ChevronLeft).size(px(14.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.two))
 		.child(Words::new(back_label, Role::Key, tokens.text.two).named("study", "back"))
 		.on_click(go_to(&model.frame, back_place, window));
 

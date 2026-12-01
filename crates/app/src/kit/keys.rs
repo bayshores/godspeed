@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHand
 
 use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
 use super::pixel;
-use super::pixel_icon::PixelIcon;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
@@ -352,6 +352,17 @@ pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx:
 	Key::new(ctl(page, thing), KeyKind::Quiet).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
+/// A word key that adds something: a pixel plus before its words.
+pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let ink = cx.look().tokens.text.one;
+	Key::new(ctl(page, thing), KeyKind::Quiet)
+		.h(cx.look().tokens.size.key)
+		.px(px(10.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(ink))
+		.child(Words::new(words, Role::Key, ink).named(page, thing))
+}
+
 /// A key inside another key: a press on it is its own, so the outer key does not take it too.
 pub(crate) fn own_press(key: Key) -> Div {
 	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key)
@@ -363,10 +374,13 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
-/// A page's one main action as a big tile (`MAIN_KEY`): 48 high, its legend at item size.
-pub(crate) fn big_main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+/// A big key of `kind` (`BIG_KEY`, `MAIN_KEY`): 48 high with its legend at item size, for a page's
+/// main action and the plate beside it.
+pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Main).h(px(48.)).px(px(28.)).child(Words::new(words, Role::Section, tokens.text.on_main).named(page, thing).medium())
+	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
+	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
+	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.

@@ -18,7 +18,7 @@ use crate::kit::field::field;
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
@@ -291,7 +291,7 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 			.h(tokens.size.key)
 			.px(px(10.))
 			.gap(px(4.))
-			.child(Icon::new(IconName::ChevronLeft).size(px(14.)).text_color(tokens.text.two))
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.two))
 			.child(Words::new("Back", Role::Key, tokens.text.two).named(PAGE, "detail-back"))
 			.on_click(close(&model.page))
 	});

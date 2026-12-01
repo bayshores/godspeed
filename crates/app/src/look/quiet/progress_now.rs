@@ -5,9 +5,8 @@
 //! else a way to start. When it turns to another thing, the new one slides in from the right, and
 //! its height glides.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -29,6 +28,7 @@ use crate::motion::swap::Swap;
 use crate::pages::home::Meter;
 use crate::pages::progress::{DeadlineNow, Now, PathMark, PathNow, ProgressModel, ProgressPage, Tone};
 use crate::pages::{Place, SpacePage};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// Inside a plain Now card (no flush edge block).
 const PAD_X: f32 = 24.;
@@ -205,7 +205,7 @@ fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, cx: &App) -> Div
 			.gap(px(2.))
 			.tip(format!("Show {name}"))
 			.child(Words::new("Next", Role::Key, tokens.text.two).named(PAGE, "now-next"))
-			.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.two))
+			.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.two))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.turn_to(id.clone(), cx)))
 	});
 	let done = keys::quiet(PAGE, "now-done", "Mark done", cx).on_click(tick(&model.page, &deadline.id, true));

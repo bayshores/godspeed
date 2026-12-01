@@ -129,13 +129,13 @@ fn find_row(lesson: &Entity<LessonPage>, field: &Entity<gpui_kit::component::inp
 	} else {
 		at.map(|at| format!("{} of {count}", at + 1))
 	};
-	let step = |thing: &str, icon: IconName, tip: &'static str, forward: bool| {
+	let step = |thing: &str, turn: i32, tip: &'static str, forward: bool| {
 		let lesson = lesson.clone();
 		Key::new(ctl("head", thing), KeyKind::Bar)
 			.size(px(30.))
 			.justify_center()
 			.tip(tip)
-			.child(Icon::new(icon).size(px(14.)).text_color(bar.ink))
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(turn).color(bar.ink))
 			.on_click(move |_, _, cx| lesson.update(cx, |lesson, cx| lesson.find_step(forward, cx)))
 	};
 	let close = {
@@ -154,8 +154,8 @@ fn find_row(lesson: &Entity<LessonPage>, field: &Entity<gpui_kit::component::inp
 		.gap(px(4.))
 		.child(well)
 		.children(said.map(|said| Words::new(said, Role::Count, bar.muted).named("head", "found")))
-		.child(step("find-before", IconName::ChevronUp, "Place before", false))
-		.child(step("find-after", IconName::ChevronDown, "Place after", true))
+		.child(step("find-before", 270, "Place before", false))
+		.child(step("find-after", 90, "Place after", true))
 		.child(close)
 		.test_support()
 		.into_any_element()

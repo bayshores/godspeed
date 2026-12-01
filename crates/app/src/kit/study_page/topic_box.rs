@@ -15,7 +15,7 @@ use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::menu;
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -143,14 +143,14 @@ fn space_picker(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyEle
 			.gap(px(8.))
 			.child(square(space.color_index, cx))
 			.child(Words::new(space.name.clone(), Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
 		None => Key::new(ctl("study", "space"), KeyKind::Flat)
 			.h(tokens.size.key)
 			.min_w_0()
 			.px(px(8.))
 			.gap(px(6.))
 			.child(Words::new("No space", Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
 	};
 	let page = model.page.clone();
 	div()

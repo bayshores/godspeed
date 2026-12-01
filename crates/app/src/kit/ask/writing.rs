@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -18,6 +18,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// Renders the Ask writing row with an optional leading slot (`Ideas` popup trigger in active
 /// chats), the upward model picker, `Stop` / `Send`, and any failure well above it.
@@ -126,7 +127,7 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 		.px(px(10.))
 		.gap(px(4.))
 		.child(Words::new(label, Role::Key, tokens.text.two).named(PAGE, "model").cut())
-		.child(Icon::new(IconName::ChevronUp).size(px(13.)).text_color(tokens.text.three));
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.three));
 
 	let active_id = model.current_model_id.as_deref();
 	let items: Vec<MenuItem> = model

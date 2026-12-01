@@ -257,7 +257,7 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: Pixels, win
 			.children(ready_chip)
 	});
 
-	let main_btn = keys::big_main("home", "starter-deadline", key_words, cx)
+	let main_btn = keys::big(KeyKind::Main, "home", "starter-deadline", key_words, cx)
 		.on_click(run_starter(starter.action.clone(), model.frame.clone()));
 
 	let body = if narrow {
