@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -22,17 +23,6 @@ use crate::pages::activity::ActivityPanelModel;
 
 pub(super) fn section_head(title: impl Into<SharedString>, thing: &str, cx: &App) -> Words {
 	Words::new(title, Role::Section, cx.look().tokens.bar.ink).named("activity", thing)
-}
-
-pub(super) fn bar_plain_key(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("activity", thing), KeyKind::Bar)
-		.fill(tokens.bar.hover)
-		.border_1()
-		.border_color(tokens.bar.edge)
-		.h(tokens.size.small_key)
-		.px(px(10.))
-		.child(Words::new(words, Role::Key, tokens.bar.ink).named("activity", thing))
 }
 
 pub(super) fn bar_main_key(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
@@ -118,7 +108,7 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 	let stop_btn = (blob.process != ActivityProcess::Request).then(|| {
 		let f = frame.clone();
 		let (process, id, chat_id, started) = (blob.process, blob.id.clone(), blob.chat_id.clone(), blob.started_at);
-		let mut key = bar_plain_key(&format!("abort-{}", blob.id), "Stop", cx);
+		let mut key = dialog::plain_key("activity", &format!("abort-{}", blob.id), "Stop", cx).small();
 		if pending {
 			key = key.opacity(0.45);
 		} else {

@@ -427,7 +427,8 @@ impl Render for PlateInDialog {
 }
 
 /// A plain key in a dialog is a plate in the bar's ink, as `.lh-btn` is inside `.lh-popup`: a face
-/// of the ink at 15 %, one step cut from each corner, a lip of the ink at 14 % and no edge.
+/// of the ink at 15 %, one step cut from each corner, a lip of the ink at 14 % over the face and no
+/// edge.
 #[test]
 fn a_plain_key_in_a_dialog_is_a_plate_in_the_bars_ink() {
 	let mut cx = headless::context();
@@ -451,5 +452,8 @@ fn a_plain_key_in_a_dialog_is_a_plate_in_the_bars_ink() {
 	let near = |got: image::Rgba<u8>, wanted: image::Rgba<u8>| got.0.iter().zip(wanted.0).take(3).all(|(a, b)| a.abs_diff(b) <= 6);
 	assert!(near(at(left + 0.5, middle), over(0.15)), "the plate's face at its left edge is {:?}, wanted the ink at 15 % {:?} and no edge", at(left + 0.5, middle), over(0.15));
 	assert!(near(at(left + 0.5, top + 0.5), under), "the plate's top left corner should be cut, found {:?}", at(left + 0.5, top + 0.5));
-	assert!(near(at(f32::from(key.center().x), bottom - 1.), over(0.14)), "the plate's lip is {:?}, wanted the ink at 14 % {:?}", at(f32::from(key.center().x), bottom - 1.), over(0.14));
+	let face = over(0.15);
+	let ink = headless::pixel_of(ink);
+	let lip = image::Rgba([0, 1, 2, 3].map(|c| if c == 3 { 255 } else { (f32::from(face.0[c]) * 0.86 + f32::from(ink.0[c]) * 0.14).round() as u8 }));
+	assert!(near(at(f32::from(key.center().x), bottom - 1.), lip), "the plate's lip is {:?}, wanted the ink at 14 % over the face {:?}", at(f32::from(key.center().x), bottom - 1.), lip);
 }

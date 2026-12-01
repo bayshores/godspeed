@@ -1,91 +1,102 @@
-//! Line numbers down the left of a fenced code block, as the Tauri app's code blocks show them:
-//! 13 px numbers in the muted ink at half strength, right-aligned in a 24 px column that ends
-//! 16 px before the code. GPUI Kit's code block has no gutter, so the block keeps the column's
-//! room in its left padding, and a canvas in the block's corner (where the Copy key sits) paints
-//! the numbers there. The block clips to itself, so that canvas reads the block's edges from the
-//! clip it paints under. A line the block wraps is numbered once, on its first row.
+//! Code in the teacher's text as the Tauri app draws it. A fenced block numbers its lines: 13 px
+//! numbers in the muted ink at half strength, right-aligned in a 24 px column that ends 16 px
+//! before the code, and its long lines scroll sideways, numbers and all. Inline code lies on the
+//! tone with 6 px of room on either side and one 2 px step cut from each corner.
+//!
+//! GPUI Kit's code block has no gutter, so the block keeps the column's room in its left padding,
+//! and a canvas in the block's corner (where the Copy key sits) paints the numbers. The block
+//! scrolls in the Kit's scroll mode, which keeps that corner still; the canvas reads the block's
+//! box and its scroll from the scroll handle the Kit keeps for the block. The Kit takes one style
+//! for every block of a passage, so the room is there while any block of the passage shows
+//! numbers.
 
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Font, Hsla, IndentAdjustment, LineFragment, Pixels, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative};
+use gpui_kit::{AnyElement, App, BoxShadow, ContentMask, ElementId, Hsla, Overflow, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, Window, canvas, font, point, px, relative, transparent_black};
+use markdown::mdast::Node;
 
+use super::spans::{markdown_math_options, parse_mdast};
 use crate::look::ActiveLook as _;
 
 /// The code's size and its numbers' (Tauri's `--text-sm` and `before:text-[13px]`).
 const SIZE: f32 = 13.;
-/// The code's line height, as a share of its size.
-const LEADING: f32 = 1.6;
+/// The code's line height, as a share of its size (`--text-sm--line-height`).
+const LEADING: f32 = 1.5;
 /// The block's room above the code and on either side of it.
 const TOP: f32 = 14.;
 const SIDE: f32 = 16.;
 /// The numbers' column and the room between it and the code (`before:w-6`, `before:mr-4`).
 const COLUMN: f32 = 24.;
 const GAP: f32 = 16.;
+/// Inline code's room on either side of its words (`px-1.5`), and the step cut from its corners.
+const INLINE_SIDE: f32 = 6.;
+const INLINE_STEP: f32 = 2.;
 
-/// The code block's room for the numbers, its type and its clip, on top of `block`.
-pub(super) fn with_room(block: StyleRefinement) -> StyleRefinement {
-	block.overflow_hidden().pt(px(TOP)).pl(px(SIDE + COLUMN + GAP)).pr(px(SIDE)).text_size(px(SIZE)).line_height(relative(LEADING))
+/// The code block's look on top of `block`: unwrapped lines that scroll sideways, its type, and
+/// the numbers' room when `numbered`.
+pub(super) fn block_style(block: StyleRefinement, numbered: bool) -> StyleRefinement {
+	let left = if numbered { SIDE + COLUMN + GAP } else { SIDE };
+	// A row lets the code be as wide as its longest line, so the block has that much to scroll.
+	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(px(SIZE)).line_height(relative(LEADING));
+	// Scrolling on both axes puts the block in the Kit's scroll mode; it is never taller than its code.
+	block.overflow.x = Some(Overflow::Scroll);
+	block.overflow.y = Some(Overflow::Scroll);
+	block
 }
 
-/// The canvas that numbers `block`'s lines, placed over its corner; none for a block that shows
-/// no numbers.
-pub(super) fn numbers(block: &CodeBlock, cx: &App) -> Option<AnyElement> {
+/// Inline code's box on the `tone`. A box style takes one fill with round corners, so the fill is
+/// four hard shadows, each the box less the step, moved a step up, down, left and right: together
+/// they cover the box but for a step square at each corner, as Tauri's two crossed fills do.
+pub(super) fn inline_style(tone: Hsla) -> StyleRefinement {
+	let step = |x: f32, y: f32| BoxShadow { color: tone, offset: point(px(x), px(y)), blur_radius: px(0.), spread_radius: px(-INLINE_STEP), inset: false };
+	let mut style = StyleRefinement::default().px(px(INLINE_SIDE)).bg(transparent_black());
+	style.box_shadow = Some(vec![step(0., INLINE_STEP), step(0., -INLINE_STEP), step(INLINE_STEP, 0.), step(-INLINE_STEP, 0.)]);
+	style
+}
+
+/// Whether any code block in `markdown`, the passage as the Kit is handed it, shows numbers.
+pub(super) fn wants_room(markdown: &str) -> bool {
+	let Some(root) = parse_mdast(markdown, &markdown_math_options()) else { return true };
+	let mut pending = vec![&root];
+	while let Some(node) = pending.pop() {
+		if let Node::Code(code) = node
+			&& !code.lang.as_deref().is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
+			&& first_number(code.meta.as_deref(), &code.value).is_some()
+		{
+			return true;
+		}
+		pending.extend(node.children().into_iter().flatten());
+	}
+	false
+}
+
+/// The canvas that numbers `block`'s lines, placed in its corner; none for a block that shows no
+/// numbers.
+pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let code = block.code();
 	let first = first_number(block.meta().as_deref(), &code)?;
+	// The Kit keeps a scrolling block's handle under this name in the same place.
+	let id: ElementId = ("codeblock-scroll", block.span?.start).into();
+	let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::default()).read(cx).clone();
 	let ink = cx.look().tokens.text.two.opacity(0.5);
 	let face = font(BaseTheme::global(cx).tokens.typography.mono.clone());
-	Some(canvas(|_, _, _| {}, move |corner, (), window, cx| paint(&code, first, &face, ink, corner.top(), window, cx)).absolute().inset_0().into_any_element())
-}
-
-/// Paints the numbers of the block whose corner element starts at `corner_top`.
-fn paint(code: &str, first: usize, face: &Font, ink: Hsla, corner_top: Pixels, window: &mut Window, cx: &mut App) {
-	let block = window.content_mask().bounds;
-	// The Kit sets the corner half a rem inside the block's top.
-	let top = corner_top - window.rem_size() * 0.5 + px(TOP);
-	let width = block.size.width - px(SIDE * 2. + COLUMN + GAP);
-	let (size, leading) = (px(SIZE), px(SIZE * LEADING));
-	let mut wrapper = window.text_system().line_wrapper(face.clone(), size);
-	let mut row = 0;
-	for (at, line) in code.split('\n').enumerate() {
-		let number: SharedString = (first + at).to_string().into();
-		let run = TextRun { len: number.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
-		let shaped = window.text_system().shape_line(number, size, &[run], None);
-		let origin = point(block.left() + px(SIDE), top + leading * row as f32);
-		if let Err(err) = shaped.paint(origin, leading, TextAlign::Right, Some(px(COLUMN)), window, cx) {
-			eprintln!("[reading] a code line's number could not be drawn: {err:?}");
-		}
-		row += rows(line, |rest| wrapper.wrap_line(&[LineFragment::text(rest)], width, IndentAdjustment::SameIndent).next().map(|cut| cut.ix));
-	}
-}
-
-/// How many rows the block lays `line` out on, given where the line wrapper breaks the start of
-/// a rest of it. As the Kit's text flow does, each row asks the wrapper afresh from where it
-/// starts, and a break keeps up to two closing marks and the spaces after them on the row before.
-fn rows(line: &str, mut wrap: impl FnMut(&str) -> Option<usize>) -> usize {
-	let (mut start, mut count) = (0, 1);
-	while let Some(cut) = wrap(&line[start..]).filter(|cut| *cut > 0) {
-		let end = start + cut;
-		if end >= line.len() {
-			break;
-		}
-		start = end + hanging(&line[end..]);
-		if start >= line.len() {
-			break;
-		}
-		count += 1;
-	}
-	count
-}
-
-/// How much of `rest`, the text after a break, stays on the row before it.
-fn hanging(rest: &str) -> usize {
-	let marks: usize = rest.chars().take(2).take_while(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '\u{201D}' | '\u{2019}')).map(char::len_utf8).sum();
-	let after = &rest[marks..];
-	if after.starts_with(|c: char| !c.is_whitespace()) {
-		return 0;
-	}
-	marks + after.len() - after.trim_start_matches(' ').len()
+	let paint = move |_, (), window: &mut Window, cx: &mut App| {
+		let (bounds, offset) = (scroll.bounds(), scroll.offset());
+		let (size, leading) = (px(SIZE), px(SIZE * LEADING));
+		window.with_content_mask(Some(ContentMask { bounds }), |window| {
+			for at in 0..code.split('\n').count() {
+				let number: SharedString = (first + at).to_string().into();
+				let run = TextRun { len: number.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
+				let shaped = window.text_system().shape_line(number, size, &[run], None);
+				let origin = bounds.origin + offset + point(px(SIDE), px(TOP) + leading * at as f32);
+				if let Err(err) = shaped.paint(origin, leading, TextAlign::Right, Some(px(COLUMN)), window, cx) {
+					eprintln!("[reading] a code line's number could not be drawn: {err:?}");
+				}
+			}
+		});
+	};
+	Some(canvas(|_, _, _| {}, paint).absolute().inset_0().into_any_element())
 }
 
 /// The number of a block's first line, or none when it shows no numbers: its fence says
@@ -118,7 +129,7 @@ fn own_number(line: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-	use super::{first_number, hanging, numbers_own_lines, rows};
+	use super::{first_number, numbers_own_lines, wants_room};
 
 	#[test]
 	fn a_block_starts_at_one_or_its_start_line_and_shows_none_when_told_or_numbered() {
@@ -140,13 +151,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_wrapped_line_counts_its_rows_and_keeps_closing_marks_on_the_row_before() {
-		let every_ten = |rest: &str| (rest.len() > 10).then_some(10);
-		assert_eq!(rows("", every_ten), 1);
-		assert_eq!(rows("short", every_ten), 1);
-		assert_eq!(rows(&"x".repeat(25), every_ten), 3);
-		assert_eq!(hanging(");  next"), 4);
-		assert_eq!(hanging("next"), 0);
-		assert_eq!(hanging(".x"), 0);
+	fn a_passage_keeps_the_numbers_room_while_any_of_its_blocks_shows_numbers() {
+		assert!(!wants_room("Plain words and `inline code`."));
+		assert!(wants_room("Words.\n\n```cpp\nint a;\n```"));
+		assert!(wants_room("1. A step:\n\n       indented code\n"));
+		assert!(!wants_room("```\n1. a\n2. b\n```\n\n```mermaid\ngraph TD\n```\n\n```js noLineNumbers\nx\n```"));
+		assert!(wants_room("```\n1. a\n2. b\n```\n\n```\nx\n```"));
 	}
 }
