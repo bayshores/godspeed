@@ -18,6 +18,7 @@ use crate::bridge;
 use crate::frame::Frame;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
+use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
 use crate::records::settings_page::{
@@ -67,6 +68,9 @@ impl SettingsSection {
 	}
 }
 
+/// The Appearance preview's prose (`appearance-section.tsx` Preview).
+const PREVIEW: &str = "#### Why a derivative is a slope\n\nZoom in on a smooth curve and it **looks straight**.\n\nThat line's slope *is* the derivative at the point.\n\n#### Picking the line\n\nTake two points and slide one toward the other.";
+
 pub(crate) struct SettingsPage {
 	app: Option<Arc<gs_services::App>>,
 	frame: WeakEntity<Frame>,
@@ -88,6 +92,8 @@ pub(crate) struct SettingsPage {
 	pub(crate) teacher: Entity<SettingsTeacherPage>,
 	pub(crate) teaching: Entity<SettingsTeachingPage>,
 	pub(crate) plugins: Entity<SettingsPluginsPage>,
+	/// The Appearance tab's sample of teaching prose, drawn as a lesson draws it.
+	pub(crate) preview: Entity<TeacherText>,
 	_events: Task<()>,
 	_read: Task<()>,
 	_save: Task<()>,
@@ -136,6 +142,7 @@ impl SettingsPage {
 		let teacher = cx.new(|cx| SettingsTeacherPage::new(app.clone(), window, cx));
 		let teaching = cx.new(|cx| SettingsTeachingPage::new(app.clone(), window, cx));
 		let plugins = cx.new(|cx| SettingsPluginsPage::new(app.clone(), cx));
+		let preview = cx.new(|cx| TeacherText::new(PREVIEW, None, cx));
 		let sub_teacher = cx.observe(&teacher, |_, _, cx| cx.notify());
 		let sub_teaching = cx.observe(&teaching, |_, _, cx| cx.notify());
 		let sub_plugins = cx.observe(&plugins, |_, _, cx| cx.notify());
@@ -160,6 +167,7 @@ impl SettingsPage {
 			teacher,
 			teaching,
 			plugins,
+			preview,
 			_events: events,
 			_read: Task::ready(()),
 			_save: Task::ready(()),

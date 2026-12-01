@@ -9,6 +9,7 @@ use crate::kit::agent_card::draw_agent_card;
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
+use crate::kit::settings::settings_row;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -39,7 +40,7 @@ pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut 
 
 /// Renders the `"Your teacher"` Quiet section card so the Settings shell can embed it directly.
 pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (setup, name_input, teacher_name, command_input, changing_command, busy, error, folder_short, start_command) = {
+	let (setup, name_input, command_input, changing_command, busy, error, folder_short, start_command) = {
 		let s = page.read(cx);
 		let agent_setup = s.agent_setup.clone();
 		let (folder_short, start_command) = {
@@ -49,35 +50,24 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, window: &mut Wind
 			let cmd = a.folder.as_ref().and_then(|f| f.start_command(agent)).map(str::to_owned);
 			(short, cmd)
 		};
-		(agent_setup, s.name_input.clone(), s.teacher_name.clone(), s.command_input.clone(), s.changing_command, s.busy, s.error.clone(), folder_short, start_command)
+		(agent_setup, s.name_input.clone(), s.command_input.clone(), s.changing_command, s.busy, s.error.clone(), folder_short, start_command)
 	};
 
-	let name_dirty = name_input.read(cx).value().trim() != teacher_name.as_ref();
-	let foot = draw_foot(page, (&name_input, name_dirty), (&command_input, changing_command), (&folder_short, start_command.as_deref()), (busy, error), window, cx);
+	let foot = draw_foot(page, &name_input, (&command_input, changing_command), (&folder_short, start_command.as_deref()), (busy, error), window, cx);
 	let card_inner = draw_agent_card(&setup, Some(foot), window, cx);
 	let tokens = &cx.look().tokens;
 
+	// Wide, the card takes the first of two columns, as General's groups do.
 	sheet(None, cx)
 		.id(reg("settings-teacher:card"))
 		.flex()
 		.flex_col()
 		.w_full()
-		.max_w(px(720.))
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.gap(px(16.))
-		.child(
-			v_flex()
-				.w_full()
-				.gap(px(4.))
-				.child(Words::new("Your teacher", Role::Display, tokens.text.one).named(PAGE, "heading"))
-				.child(
-					Words::new("Which agent runs your lessons, what you call it, and where godspeed keeps its folder.", Role::Ui, tokens.text.two)
-						.named(PAGE, "about")
-						.wraps(),
-				),
-		)
+		.gap(px(12.))
+		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new("Your teacher", Role::Display, tokens.text.one).named(PAGE, "heading")))
 		.child(card_inner)
 		.test_support()
 		.into_any_element()
@@ -85,7 +75,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, window: &mut Wind
 
 fn draw_foot(
 	page: &Entity<SettingsTeacherPage>,
-	(name_input, name_dirty): (&Entity<gpui_kit::component::input::InputState>, bool),
+	name_input: &Entity<gpui_kit::component::input::InputState>,
 	(command_input, changing_command): (&Entity<gpui_kit::component::input::InputState>, bool),
 	(folder_short, start_command): (&str, Option<&str>),
 	(busy, error): (bool, Option<gpui_kit::SharedString>),
@@ -93,13 +83,6 @@ fn draw_foot(
 	cx: &mut App,
 ) -> AnyElement {
 	let name_field = field(PAGE, "name", name_input, None, window, cx);
-	let save_page = page.clone();
-	let mut save_name = keys::plain(PAGE, "save-name", "Save", cx);
-	if busy || !name_dirty {
-		save_name = save_name.opacity(0.5);
-	} else {
-		save_name = save_name.on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_name(window, cx)));
-	}
 
 	let folder_page = page.clone();
 	let mut change_folder = keys::quiet(PAGE, "change-folder", "Change folder", cx);
@@ -114,42 +97,12 @@ fn draw_foot(
 	let folder_label = if folder_short.is_empty() { "Not set" } else { folder_short };
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 
+	// Settings rows (`FolderRows`): the folder's path in the quiet italic, the command in code.
+	let folder_value = h_flex().min_w_0().items_center().gap(px(12.)).child(div().min_w_0().child(Words::new(folder_label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "folder-path").wraps())).child(change_folder);
 	v_flex()
 		.w_full()
-		.gap(px(14.))
-		.child(
-			h_flex()
-				.w_full()
-				.items_center()
-				.justify_between()
-				.gap(px(12.))
-				.child(Words::new("Teacher name", Role::Body, tokens.text.two).named(PAGE, "name-label"))
-				.child(
-					h_flex()
-						.w(px(260.))
-						.flex_none()
-						.items_center()
-						.gap(px(8.))
-						.child(div().flex_1().min_w_0().child(name_field))
-						.child(save_name),
-				),
-		)
-		.child(
-			h_flex()
-				.w_full()
-				.items_center()
-				.justify_between()
-				.gap(px(12.))
-				.child(
-					v_flex()
-						.flex_1()
-						.min_w_0()
-						.gap(px(2.))
-						.child(Words::new("godspeed folder", Role::Body, tokens.text.two).named(PAGE, "folder-label"))
-						.child(Words::new(folder_label.to_owned(), Role::Code, tokens.text.three).named(PAGE, "folder-path").cut()),
-				)
-				.child(change_folder),
-		)
+		.child(settings_row("name", "Name", None, div().w(px(200.)).child(name_field).into_any_element(), cx))
+		.child(settings_row("folder", "Folder", None, folder_value.into_any_element(), cx))
 		.child(cmd_block)
 		.children(err_el)
 		.into_any_element()
@@ -174,21 +127,8 @@ fn draw_start_command_row(
 		}
 		let tokens = &cx.look().tokens;
 		let display = current.unwrap_or("Default");
-		return h_flex()
-			.w_full()
-			.items_center()
-			.justify_between()
-			.gap(px(12.))
-			.child(
-				v_flex()
-					.flex_1()
-					.min_w_0()
-					.gap(px(2.))
-					.child(Words::new("Start command", Role::Body, tokens.text.two).named(PAGE, "command-label"))
-					.child(Words::new(display.to_owned(), Role::Code, tokens.text.three).named(PAGE, "command-value").cut()),
-			)
-			.child(edit_btn)
-			.into_any_element();
+		let value = h_flex().items_center().gap(px(12.)).child(Words::new(display.to_owned(), Role::Code, tokens.text.two).named(PAGE, "command-value").cut()).child(edit_btn);
+		return settings_row("command", "Start command", None, value.into_any_element(), cx);
 	}
 
 	let cmd_field = field(PAGE, "command", command_input, None, window, cx);

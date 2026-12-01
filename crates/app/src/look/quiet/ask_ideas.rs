@@ -1,5 +1,5 @@
-//! `v0.6.83` Ask `"Try asking"` notched starter chips, `"All ideas"` collapsible multi-column
-//! groups, and active-chat Ideas pop-up card.
+//! Ask's `"Try asking"` row of starter lines, the `"All ideas"` key that unfolds every group, and
+//! an open chat's Ideas pop-up card.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -8,20 +8,19 @@ use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Windo
 
 use crate::derive::ideas::IdeaGroup;
 use crate::kit::ask::PAGE;
-use crate::kit::fold::{FoldSpec, fold};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::popup::{self, PopupControl};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::motion::glide::glide;
 use crate::pages::ask::AskModel;
 
-/// Renders the `"Try asking"` notched starter chips and collapsible `"All ideas"` columns under
-/// `NewChat`.
+/// Renders `"Try asking"` and its starter lines under `NewChat`, then every group once unfolded.
 pub(super) fn try_asking(model: &AskModel, two_col: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let askable = model.health.askable;
 	let tokens = &cx.look().tokens;
-	let head = Words::new("Try asking", Role::Section, tokens.text.two).named(PAGE, "try-asking-head");
+	let head = Words::new("Try asking", Role::Section, tokens.text.two).upright().named(PAGE, "try-asking-head");
 
 	let chips: Vec<AnyElement> = model
 		.starters
@@ -30,12 +29,14 @@ pub(super) fn try_asking(model: &AskModel, two_col: bool, window: &mut Window, c
 		.map(|(at, line)| {
 			let (ask, text) = (model.ask.clone(), line.clone());
 			let tokens = &cx.look().tokens;
-			Key::new(ctl(PAGE, &format!("starter-{at}")), KeyKind::Plain)
+			// As wide as its words, on the idea rows' tone (`IDEA_KEY`).
+			Key::new(ctl(PAGE, &format!("starter-{at}")), KeyKind::Flat)
+				.fill(tokens.surface.hover)
 				.max_w_full()
-				.min_h(tokens.size.key)
+				.h_auto()
 				.px(px(12.))
-				.py(px(6.))
-				.corner(tokens.radius.key)
+				.py(px(8.))
+				.corner(tokens.radius.row)
 				.child(Words::new(line.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("starter-{at}")).wraps())
 				.on_click(move |_, _, cx| {
 					if askable {
@@ -46,31 +47,21 @@ pub(super) fn try_asking(model: &AskModel, two_col: bool, window: &mut Window, c
 		})
 		.collect();
 
-	let groups_body = idea_groups_view(model, &model.all_ideas, two_col, cx);
-	let ask_fold = model.ask.clone();
-	let all_fold = fold(
-		FoldSpec {
-			page: PAGE,
-			thing: "all-ideas".into(),
-			motion_key: "ask:all-ideas".into(),
-			title: "All ideas".into(),
-			count: None,
-			open: model.all_ideas_open,
-		},
-		groups_body,
-		move |_, _, cx| ask_fold.update(cx, |page, cx| page.toggle_all_ideas(cx)),
-		window,
-		cx,
-	);
+	// "All ideas" ends the row and goes once it has unfolded every group under it.
+	let open = model.all_ideas_open;
+	let all_key = (!open).then(|| {
+		let ask = model.ask.clone();
+		keys::plain(PAGE, "all-ideas", "All ideas", cx).on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_all_ideas(cx)))
+	});
+	let groups = if open { idea_groups_view(model, &model.all_ideas, two_col, cx) } else { v_flex().w_full().into_any_element() };
 
-	let row = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(div().pr(px(4.)).child(head)).children(chips);
+	let row = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(div().pr(px(8.)).child(head)).children(chips).children(all_key);
 	v_flex()
 		.id(reg("ask:try-asking"))
 		.w_full()
-		.gap(px(12.))
 		.when(!askable, |el| el.opacity(0.45))
 		.child(row)
-		.child(all_fold)
+		.child(glide("ask:all-ideas", groups, window, cx))
 		.test_support()
 		.into_any_element()
 }
@@ -128,9 +119,9 @@ fn idea_groups_view(model: &AskModel, groups: &[IdeaGroup], two_col: bool, cx: &
 				rows.push(h_flex().w_full().items_start().gap(px(16.)).child(first).child(div().flex_1()).into_any_element());
 			}
 		}
-		v_flex().w_full().pt(px(10.)).gap(px(16.)).children(rows).into_any_element()
+		v_flex().w_full().pt(px(16.)).gap(px(16.)).children(rows).into_any_element()
 	} else {
-		v_flex().w_full().pt(px(10.)).gap(px(14.)).children(sections).into_any_element()
+		v_flex().w_full().pt(px(16.)).gap(px(16.)).children(sections).into_any_element()
 	}
 }
 

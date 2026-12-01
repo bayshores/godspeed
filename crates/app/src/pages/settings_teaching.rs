@@ -72,7 +72,7 @@ pub(crate) struct SettingsTeachingPage {
 
 impl SettingsTeachingPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule for your teacher"));
+		let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add a rule"));
 		let tavily_input = cx.new(|cx| InputState::new(window, cx).placeholder("tvly-..."));
 		let instructions_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Instructions..."));
 		let rule_sub = cx.subscribe_in(&rule_input, window, |this, _, event: &InputEvent, window, cx| {

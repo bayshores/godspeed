@@ -280,9 +280,11 @@ fn scale_type(base: TypeScale, factor: f32) -> TypeScale {
 		ui: scale_role(base.ui, factor),
 		body: scale_role(base.body, factor),
 		key: scale_role(base.key, factor),
+		main_key: scale_role(base.main_key, factor),
 		field: scale_role(base.field, factor),
 		section: scale_role(base.section, factor),
 		title: scale_role(base.title, factor),
+		ask: scale_role(base.ask, factor),
 		display: scale_role(base.display, factor),
 		page_title: scale_role(base.page_title, factor),
 		page_title_narrow: scale_role(base.page_title_narrow, factor),
@@ -370,7 +372,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		max: rgb_to_hsla(max),
 		on_main: rgb_to_hsla(bg),
 		on_space: hex(ON_SPACE),
-		main_mark: rgb_to_hsla(edge),
 	};
 	tokens.bar = bar_tones(bar_hsla, fg_hsla, border_hsla, highlight_hsla, (right, wrong, soon));
 	tokens.status = Status {
@@ -459,7 +460,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		max: rgb_to_hsla(max),
 		on_main: rgb_to_hsla(bg),
 		on_space: hex(ON_SPACE),
-		main_mark: rgb_to_hsla(edge),
 	};
 	// On Paper, floating pop-ups use bar-dark fill with readable status inks from globals.css `:root:not(.dark) .lh-popup`.
 	tokens.bar = bar_tones(bar_hsla, bar_ink_hsla, bar_hsla, hex(0x5a5332), (hex(0x7db290), hex(0xda958b), hex(0xc9a938)));

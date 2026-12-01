@@ -81,7 +81,7 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 		("progress", "now-next".into()),
 		("progress", "now-done".into()),
 		("progress", "now-undo".into()),
-		("progress", "group-today".into()),
+		("progress", "lessons-show-all".into()),
 		("progress", "lesson-chat_c".into()),
 		("progress", "detail-close".into()),
 		("progress", "now-main".into()),

@@ -24,6 +24,7 @@ use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::motion::moment::Moment;
 use crate::pages::onboarding::{OnboardingPage, OnboardingStep, picked_summary};
+use crate::look::fonts::display_face;
 
 const PAGE: &str = "onboarding";
 const OB_EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
@@ -320,7 +321,7 @@ fn page_heading(text: &'static str, thing: &str, wide: bool, cx: &App) -> AnyEle
 	let role = if wide { tokens.type_.page_title } else { tokens.type_.page_title_narrow };
 	div()
 		.id(ElementId::Name(format!("txt:{PAGE}:{thing}").into()))
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(role.size))
 		.text_size(role.size)
 		.line_height(role.line)
 		.font_weight(role.weight)

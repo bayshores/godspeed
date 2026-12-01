@@ -18,8 +18,9 @@ use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
 use crate::kit::deadlines::material::deadline_material;
 use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, request_doing, request_failed_line, when_line};
 use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
-use crate::kit::keys;
-use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::keys::{self, KeyKind};
+use crate::kit::marks::step_blocks;
+use crate::kit::meters::{meter, status_color};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -149,7 +150,13 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 		let line = request_failed_line(&detail.request, ask_ref, RequestKind::About, &model.teacher);
 		about_sheet(&model.page, about, snap.about_md.clone(), model.color_index, &model.teacher, (requesting, line), cx)
 	});
-	let homework_el = has_problems(&detail.deadline.kind).then(|| homework_card(&model.page, &detail.deadline, &detail.files, model.color_index, snap.saving, window, cx));
+	// The problems run in two columns from 760 px of card (`@[760px]:columns-2`).
+	let two_col = room.size.width >= px(900.);
+	let side = cx.look().tokens.space.page_side.at(room.width);
+	let page_w = (room.size.width - side * 2.).min(cx.look().tokens.size.page_max_w);
+	let left_w = if two_col { page_w - px(424.) } else { page_w };
+	let problem_columns = left_w - px(48.) >= px(760.);
+	let homework_el = has_problems(&detail.deadline.kind).then(|| homework_card(&model.page, &detail.deadline, &detail.files, (model.color_index, problem_columns), snap.saving, window, cx));
 	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty());
 	let covers_el = show_covers.then(|| {
 		covers_sheet(
@@ -197,7 +204,6 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	let left_col = v_flex().flex_1().min_w_0().gap(px(24.)).children(about_el).children(homework_el).children(covers_el);
 	let right_col = v_flex().w_full().min_w_0().gap(px(24.)).child(path_el).children(lessons_el);
 
-	let two_col = room.size.width >= px(900.);
 	let columns: AnyElement = if two_col {
 		h_flex()
 			.id(reg("deadline:body-two"))
@@ -224,7 +230,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 
 fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, saving: bool, mute_primary: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let block_el = deadline_block(DETAIL_PAGE, &detail.deadline, (model.color_index, model.now_ms, BlockSize::Head, false), window, cx);
-	let strip_el = head_readiness_strip(detail, model.color_index, window, cx);
+	let strip_el = head_readiness_strip(detail, window, cx);
 	let actions_el = head_actions(model, detail, past, saving, mute_primary, cx);
 	let tokens = &cx.look().tokens;
 	sheet(Some(model.color_index), cx)
@@ -242,16 +248,15 @@ fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, pa
 				.min_w_0()
 				.flex_wrap()
 				.items_center()
-				.gap(px(20.))
+				.gap(px(24.))
 				.px(px(24.))
 				.py(px(16.))
 				.child(
 					v_flex()
 						.flex_1()
 						.min_w(px(220.))
-						.gap(px(8.))
-						.child(Words::new(detail.deadline.name.clone(), Role::Display, tokens.text.one).named(DETAIL_PAGE, "title").wraps())
-						.child(Words::new(when_line(&detail.deadline), Role::Count, tokens.text.two).named(DETAIL_PAGE, "when"))
+						.gap(px(12.))
+						.child(Words::new(when_line(&detail.deadline), Role::Ask, tokens.text.one).named(DETAIL_PAGE, "when").wraps())
 						.children(strip_el),
 				)
 				.children(actions_el),
@@ -260,84 +265,49 @@ fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, pa
 		.into_any_element()
 }
 
-fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// Under the head's when line (`deadline-body.tsx`): the problems as 12 px steps with how many are
+/// done, then the topics as one 16 px bar in the ramp's colors with a count of each status.
+fn head_readiness_strip(detail: &DeadlineDetailData, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let progress = &detail.progress;
-	if let Some(p) = progress.problems
-		&& p.total > 0
-	{
-		let shares: Vec<_> = (0..p.total).map(|i| (1., problem_color(i < p.done, color_index, cx))).collect();
-		let bar = meter(&format!("dl-head-hw:{}", detail.deadline.id), &shares, 1., window, cx);
-		let label = progress_words(progress).unwrap_or_default();
-		let text_two = cx.look().tokens.text.two;
-		return Some(
-			v_flex()
-				.w_full()
-				.max_w(px(360.))
-				.gap(px(6.))
-				.child(bar)
-				.child(Words::new(label, Role::Ui, text_two).named(DETAIL_PAGE, "head-progress"))
-				.into_any_element(),
-		);
-	}
-	if progress.topics.is_empty() {
-		return None;
-	}
-	let mut counts = [0usize; 4];
-	let shares: Vec<_> = progress
-		.topics
-		.iter()
-		.map(|t| {
-			let st = topic_status(t["rate"].as_f64());
-			let idx = match st {
-				TopicStatus::Strong => 0,
-				TopicStatus::Shaky => 1,
-				TopicStatus::Weak => 2,
-				TopicStatus::Untested => 3,
-			};
-			counts[idx] += 1;
-			(1., status_color(st, color_index, cx))
-		})
-		.collect();
-	let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., window, cx);
-	let legend_items = [
-		(TopicStatus::Strong, "strong", counts[0]),
-		(TopicStatus::Shaky, "shaky", counts[1]),
-		(TopicStatus::Weak, "needs work", counts[2]),
-		(TopicStatus::Untested, "not tested", counts[3]),
-	];
-	let legend: Vec<AnyElement> = legend_items
-		.into_iter()
-		.filter(|(_, _, n)| *n > 0)
-		.map(|(st, label, n)| {
-			let dot_c = status_color(st, color_index, cx);
-			let text_two = cx.look().tokens.text.two;
+	let words = progress_words(progress);
+	let tokens = &cx.look().tokens;
+	let (ink, ink_two) = (tokens.text.one, tokens.text.two);
+	let problems = (progress.problems.is_some() || progress.topics.is_empty()).then_some(()).and(words.clone()).map(|said| {
+		let steps = progress.problems.map(|p| step_blocks(p.done, p.total, cx));
+		h_flex().flex_wrap().items_center().gap(px(12.)).children(steps).child(Words::new(said, Role::Section, ink_two).named(DETAIL_PAGE, "head-progress")).into_any_element()
+	});
+	let topics = (!progress.topics.is_empty()).then(|| {
+		let mut counts = [0usize; 4];
+		let shares: Vec<_> = progress
+			.topics
+			.iter()
+			.map(|t| {
+				let status = topic_status(t["rate"].as_f64());
+				counts[status_at(status)] += 1;
+				(1., status_color(status, cx))
+			})
+			.collect();
+		let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., Some(px(16.)), window, cx);
+		let legend = [(TopicStatus::Strong, "strong"), (TopicStatus::Shaky, "shaky"), (TopicStatus::Weak, "weak"), (TopicStatus::Untested, "not tested")].into_iter().filter(|(status, _)| counts[status_at(*status)] > 0).map(|(status, label)| {
 			h_flex()
 				.items_center()
-				.gap(px(5.))
-				.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_c))
-				.child(Words::new(format!("{n} {label}"), Role::Ui, text_two).named(DETAIL_PAGE, &format!("leg-{}", label.replace(' ', "-"))))
-				.into_any_element()
-		})
-		.collect();
-	let summary = progress_words(progress).unwrap_or_else(|| format!("{} of {} topics strong", counts[0], progress.topics.len()));
-	let text_two = cx.look().tokens.text.two;
-	Some(
-		v_flex()
-			.w_full()
-			.max_w(px(540.))
-			.gap(px(6.))
-			.child(bar)
-			.child(
-				h_flex()
-					.w_full()
-					.flex_wrap()
-					.items_center()
-					.gap(px(12.))
-					.child(Words::new(summary, Role::Ui, text_two).named(DETAIL_PAGE, "head-progress"))
-					.children(legend),
-			)
-			.into_any_element(),
-	)
+				.gap(px(6.))
+				.child(div().size(px(10.)).flex_none().bg(status_color(status, cx)))
+				.child(Words::new(format!("{} {label}", counts[status_at(status)]), Role::Ui, ink_two).named(DETAIL_PAGE, &format!("leg-{}", label.replace(' ', "-"))))
+		});
+		let ready = progress.problems.is_none().then_some(words).flatten().map(|ready| Words::new(ready, Role::Section, ink).named(DETAIL_PAGE, "head-progress"));
+		v_flex().w_full().gap(px(8.)).child(bar).child(h_flex().w_full().flex_wrap().items_center().gap_x(px(18.)).gap_y(px(4.)).children(ready).children(legend)).into_any_element()
+	});
+	(problems.is_some() || topics.is_some()).then(|| v_flex().w_full().gap(px(12.)).children(problems).children(topics).into_any_element())
+}
+
+fn status_at(status: TopicStatus) -> usize {
+	match status {
+		TopicStatus::Strong => 0,
+		TopicStatus::Shaky => 1,
+		TopicStatus::Weak => 2,
+		TopicStatus::Untested => 3,
+	}
 }
 
 fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: bool, saving: bool, mute_primary: bool, cx: &App) -> Option<AnyElement> {
@@ -360,18 +330,15 @@ fn head_actions(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past: 
 		let f_work = model.frame.clone();
 		let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
 		let study_btn = (!past).then(|| {
-			keys::plain(DETAIL_PAGE, "study", "Study", cx)
-				.h(px(48.))
+			keys::big(KeyKind::Plain, DETAIL_PAGE, "study", "Study", cx)
 				.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)))
 		});
-		let work_btn = if mute_primary { keys::plain(DETAIL_PAGE, "work", "Work on it", cx) } else { keys::main(DETAIL_PAGE, "work", "Work on it", cx) }
-			.h(px(48.))
+		let work_btn = keys::big(if mute_primary { KeyKind::Plain } else { KeyKind::Main }, DETAIL_PAGE, "work", "Work on it", cx)
 			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
 		Some(h_flex().flex_none().items_center().gap(px(10.)).child(done_btn).children(study_btn).child(work_btn).into_any_element())
 	} else {
 		let label = if detail.progress.continue_study.is_some() { "Continue" } else { "Study" };
-		let study_btn = if mute_primary { keys::plain(DETAIL_PAGE, "study", label, cx) } else { keys::main(DETAIL_PAGE, "study", label, cx) }
-			.h(px(48.))
+		let study_btn = keys::big(if mute_primary { KeyKind::Plain } else { KeyKind::Main }, DETAIL_PAGE, "study", label, cx)
 			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 		Some(h_flex().flex_none().items_center().gap(px(10.)).child(done_btn).child(study_btn).into_any_element())
 	}

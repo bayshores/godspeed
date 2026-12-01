@@ -75,7 +75,8 @@ pub(super) fn chats_column(model: &AskModel, width: Option<Pixels>, window: &mut
 		.track_scroll(&model.chats_scroll)
 		.child(body)
 		.test_support();
-	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1();
+	// The rows reach 12 px past the card's sides, so their words line up with its title.
+	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1().w_auto().mx(px(-12.));
 
 	let card = sheet(None, cx)
 		.id(reg_fills("ask:chats", "fills the Chats card beside the active Ask chat"))
@@ -119,16 +120,16 @@ fn chat_row(model: &AskModel, chat: &crate::records::ask::TalkChatSummary, at: u
 			.child(Words::new(model.chat_age(chat.updated_at), Role::Count, tokens.text.two).named(PAGE, &format!("chat-status-{at}")))
 			.into_any_element(),
 	};
-	let title_color = if is_picked { tokens.text.one } else { tokens.text.body };
 	Key::new(ctl(PAGE, &format!("chat-{at}")), KeyKind::Flat)
 		.row_accent(tokens.active_spot)
 		.slid(is_picked)
 		.w_full()
-		.h(px(38.))
-		.px(px(10.))
-		.gap(px(10.))
+		.h_auto()
+		.px(px(12.))
+		.py(px(8.))
+		.gap(px(12.))
 		.tip(chat.title.clone())
-		.child(div().flex_1().min_w_0().flex().child(Words::new(title, Role::Ui, title_color).named(PAGE, &format!("chat-title-{at}")).cut()))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(title, Role::Ui, tokens.text.one).named(PAGE, &format!("chat-title-{at}")).cut()))
 		.child(status_el)
 		.on_click(go_to(&model.frame, Place::Ask(Some(chat.id.clone())), window))
 		.into_any_element()

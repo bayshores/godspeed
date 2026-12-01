@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -18,6 +18,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// Renders the Ask writing row with an optional leading slot (`Ideas` popup trigger in active
 /// chats), the upward model picker, `Stop` / `Send`, and any failure well above it.
@@ -37,7 +38,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			Key::new(ctl(PAGE, "retry"), btn_kind)
 				.h(tokens.size.small_key)
 				.px(px(12.))
-				.child(Words::new(label, Role::Key, fg).named(PAGE, "retry"))
+				.child(Words::new(label, btn_kind.words_role(), fg).named(PAGE, "retry"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.retry_turn(reload_only, cx)))
 		});
 		let tokens = &cx.look().tokens;
@@ -76,7 +77,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.when(!enabled, |k| k.opacity(0.5))
-			.child(Words::new("Send", Role::Key, fg).named(PAGE, "send"))
+			.child(Words::new("Send", kind.words_role(), fg).named(PAGE, "send"))
 			.on_click(move |_, _, cx| {
 				if enabled {
 					ask.update(cx, |page, cx| page.submit_box(cx));
@@ -126,7 +127,7 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 		.px(px(10.))
 		.gap(px(4.))
 		.child(Words::new(label, Role::Key, tokens.text.two).named(PAGE, "model").cut())
-		.child(Icon::new(IconName::ChevronUp).size(px(13.)).text_color(tokens.text.three));
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.three));
 
 	let active_id = model.current_model_id.as_deref();
 	let items: Vec<MenuItem> = model

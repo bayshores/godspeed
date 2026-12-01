@@ -5,9 +5,8 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -15,8 +14,8 @@ use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::menu;
-use crate::kit::pixel_icon::PixelGlyph;
-use crate::kit::sheet::sheet;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -28,25 +27,26 @@ use crate::writing::attachments::draw_tray;
 pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
 	let busy = model.frame.read(cx).lesson_start_busy();
-	let (field_entity, picks_count, has_text, tray) = {
+	let (field_entity, picks_count, tray) = {
 		let state = page.read(cx);
-		let has_text = state.can_start_typed(cx);
 		let remove_page = page.clone();
 		let tray = draw_tray(&state.attachments, move |id, cx| remove_page.update(cx, |p, cx| p.remove_attachment(id, cx)), cx);
-		(state.field.clone(), state.picks.len(), has_text, tray)
+		(state.field.clone(), state.picks.len(), tray)
 	};
 	let focused = field_entity.read(cx).focus_handle(cx).is_focused(window);
 	let moves_focus = cx.look().moves.focus;
 	let tokens = &cx.look().tokens;
-	let (border_rest, border_focus) = (tokens.surface.border, tokens.field.focus_border);
+	// A well (`lh-well`): no line at rest, the focus ring inside it while it is typed in.
+	let (border_rest, border_focus) = (tokens.field.focus_border.opacity(0.), tokens.field.focus_border);
 	let border = window.with_element_namespace(reg("study:topic-box"), |window| motion::to("border", if focused { border_focus } else { border_rest }, moves_focus, Travel::Tone, window, cx));
 
 	let tokens = &cx.look().tokens;
+	// Item size on snug lines (`leading-snug`).
 	let textarea = Textarea::new(&field_entity)
 		.appearance(false)
 		.font_family(tokens.fonts.ui)
 		.text_size(tokens.type_.section.size)
-		.line_height(tokens.type_.section.line)
+		.line_height(px(23.))
 		.text_color(tokens.text.one);
 
 	let can_pick = !model.facts.is_empty() || picks_count > 0;
@@ -73,21 +73,15 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 
 	let attach_btn = {
 		let attach_page = page.clone();
-		keys::icon("study", "attach", PixelGlyph::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| attach_page.update(cx, StudyPage::pick_attachments))
+		keys::plain("study", "attach", "Add pictures or PDFs", cx).on_click(move |_, _, cx| attach_page.update(cx, StudyPage::pick_attachments))
 	};
 
 	let space_chip = (model.open_spaces.len() >= 2).then(|| space_picker(model, window, cx));
 	let tokens = &cx.look().tokens;
 
 	let study_key = {
-		let kind = if has_text && !busy { KeyKind::Main } else { KeyKind::Plain };
-		let (words, mark) = if kind == KeyKind::Main { (tokens.text.on_main, tokens.text.main_mark) } else { (tokens.text.one, tokens.text.three) };
-		let key = Key::new(ctl("study", "start"), kind)
-			.h(tokens.size.key)
-			.px(tokens.space.key_side)
-			.gap(px(6.))
-			.child(Words::new("Study", Role::Key, words).named("study", "start"))
-			.child(Icon::new(IconName::CornerDownLeft).size(px(14.)).text_color(mark));
+		let key = keys::main("study", "start", "Study", cx);
+		// Drawn whole while the box is empty, as Tauri's aria-disabled key is; a press then does nothing.
 		if busy {
 			div().opacity(0.5).child(key).into_any_element()
 		} else {
@@ -109,21 +103,24 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 
 	let controls = h_flex().w_full().items_center().justify_between().gap(px(8.)).child(left_tools).child(div().flex_none().child(study_key));
 
-	let space_color = model.active_space.as_ref().map(|s| s.color_index);
-	let box_el = sheet(space_color, cx)
+	let box_el = div()
 		.id(reg("study:topic-box"))
+		.relative()
 		.w_full()
-		.min_h(px(172.))
+		.min_h(px(170.))
 		.flex()
 		.flex_col()
-		.pt(px(14.))
-		.px(px(18.))
-		.pb(px(14.))
-		.gap(px(12.))
+		.pt(px(2.))
+		.pl(px(16.))
+		.pr(px(10.))
+		.pb(px(10.))
 		.border_2()
 		.border_color(border)
+		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
 		.children(tray)
-		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(86.)).child(textarea).test_support())
+		// The kit's multi-line field keeps 12 px of room at its sides and 8 px over and under its
+		// text, so its box gives that much less for the text to start where Tauri's does.
+		.child(div().id(ctl("study", "topic")).w_full().flex_1().min_h(px(86.)).ml(px(-12.)).py(px(4.)).child(textarea).test_support())
 		.child(controls)
 		.test_support();
 
@@ -141,16 +138,16 @@ fn space_picker(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyEle
 			.max_w(px(200.))
 			.px(px(8.))
 			.gap(px(8.))
-			.child(square(space.color_index, cx).size(px(10.)))
+			.child(square(space.color_index, cx))
 			.child(Words::new(space.name.clone(), Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
 		None => Key::new(ctl("study", "space"), KeyKind::Flat)
 			.h(tokens.size.key)
 			.min_w_0()
 			.px(px(8.))
 			.gap(px(6.))
 			.child(Words::new("No space", Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three)),
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
 	};
 	let page = model.page.clone();
 	div()

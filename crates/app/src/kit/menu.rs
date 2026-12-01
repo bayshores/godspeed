@@ -227,7 +227,7 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, highlighted: bool,
 		.items_center()
 		.gap(px(8.))
 		.child(lead)
-		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Key, word_color).named("menu", &item.id).cut()))
 		.children(hint);
 	let mut row = div()
 		.id(ctl("menu", &item.id))

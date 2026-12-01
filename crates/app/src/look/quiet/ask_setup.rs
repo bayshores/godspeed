@@ -63,7 +63,7 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
 					.when(model.setup_busy, |el| el.opacity(0.6))
-					.child(Words::new("Submit code", Role::Key, tokens.text.on_main).named(PAGE, "login-submit"))
+					.child(Words::new("Submit code", Role::MainKey, tokens.text.on_main).named(PAGE, "login-submit"))
 					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
 			.child(
@@ -127,19 +127,19 @@ fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
 		SetupFix::SignIn => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Sign in", Role::Key, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.child(Words::new("Sign in", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_login(cx))),
 		SetupFix::Update => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
-			.child(Words::new("Update", Role::Key, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.child(Words::new("Update", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
 		SetupFix::Install { link } => {
 			let url = link.clone();
 			Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
-				.child(Words::new("Install", Role::Key, tokens.text.on_main).named(PAGE, "setup-fix"))
+				.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
 		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Plain)

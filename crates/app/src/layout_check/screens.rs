@@ -377,8 +377,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 		let got = cx.update(|cx| {
 			let feed = frame.read(cx).feed().read(cx);
 			let progress = frame.read(cx).progress().clone();
-			let folds = &frame.read(cx).view_state().folds;
-			let model = crate::pages::progress::ProgressModel::new(feed, Some(&space.into()), now_ms, (frame.clone(), progress), folds, cx);
+			let model = crate::pages::progress::ProgressModel::new(feed, Some(&space.into()), now_ms, (frame.clone(), progress), cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");

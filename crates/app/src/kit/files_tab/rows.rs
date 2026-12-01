@@ -9,6 +9,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
+use gs_core::spaces::today_note::day_label;
 
 use super::model::{
 	EntryRow, FileConfirm, FileRowState, RowPick, ShownGroup, can_build_facts, can_remove, can_retry, file_browser_name, file_state, file_type, is_new_folder_file, kind_title, studied_fill,
@@ -17,7 +18,9 @@ use crate::frame::{Frame, go_to};
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::marks::step_blocks;
 use crate::kit::meters::meter;
+use crate::kit::pixel;
 use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -78,21 +81,23 @@ pub(crate) fn file_group_card(
 					})
 					.collect();
 				if let Some(label) = &item.label {
+					// An entry's name and day stand in a column beside its files (`files-sections.tsx`).
 					let tokens = &cx.look().tokens;
-					let date_el = item.date.as_ref().map(|d| Words::new(d.clone(), Role::Count, tokens.text.three).named(PAGE, &format!("item-date-{}", item.key)));
-					v_flex()
+					let date_el = item.date.as_ref().map(|d| Words::new(day_label(d), Role::Count, tokens.text.two).named(PAGE, &format!("item-date-{}", item.key)));
+					h_flex()
 						.w_full()
-						.gap(px(4.))
-						.pt(px(6.))
-						.child(h_flex().w_full().gap(px(8.)).px(px(fold::HEAD_SIDE)).child(Words::new(label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("item-{}", item.key))).children(date_el))
-						.children(rows)
+						.items_start()
+						.gap(px(12.))
+						.py(px(5.))
+						.child(v_flex().w(px(110.)).flex_none().pt(px(6.)).child(Words::new(label.clone(), Role::Ui, tokens.text.one).medium().named(PAGE, &format!("item-{}", item.key)).cut()).children(date_el))
+						.child(v_flex().flex_1().min_w_0().children(rows))
 						.into_any_element()
 				} else {
 					v_flex().w_full().children(rows).into_any_element()
 				}
 			})
 			.collect();
-		v_flex().w_full().gap(px(2.)).children(items).into_any_element()
+		v_flex().w_full().children(items).into_any_element()
 	};
 	let p_toggle = ctx.page.clone();
 	let group_key = group.key.clone();
@@ -105,13 +110,14 @@ pub(crate) fn file_group_card(
 			title: group.label.clone(),
 			count: Some(count_label.into()),
 			open: !collapsed,
+			card: true,
 		},
 		body,
 		move |_, _, cx| p_toggle.update(cx, |p, cx| p.toggle_group(group_key.clone(), cx)),
 		window,
 		cx,
 	);
-	sheet(Some(ctx.color_index), cx).id(reg(&format!("files:group:{}", group.key))).flex().flex_col().w_full().p(px(16.)).child(fold_el).test_support().into_any_element()
+	sheet(Some(ctx.color_index), cx).id(reg(&format!("files:group:{}", group.key))).flex().flex_col().w_full().px(px(24.)).pt(px(20.)).pb(px(24.)).child(fold_el).test_support().into_any_element()
 }
 
 /// One file row: optional tick box, extension badge, file name + `.tex` + `New` chip, Study/Info
@@ -130,20 +136,18 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 			div().size(px(16.)).flex_none().rounded(tokens.radius.block).bg(box_bg).flex().items_center().justify_center().children(mark)
 		});
 		let ext_text = file_type(&file.name);
-		let badge_bg = if file.kind == FileKind::Study { tokens.surface.page } else { tokens.surface.hover };
-		let badge_fg = if file.kind == FileKind::Study { tokens.text.one } else { tokens.text.three };
+		// Study material, which makes the facts, is the dark tile.
+		let (badge_bg, badge_fg) = if file.kind == FileKind::Study { (tokens.text.one, tokens.surface.page) } else { (tokens.surface.well, tokens.text.two) };
 		let badge = div()
-			.h(px(24.))
-			.w(px(42.))
+			.relative()
+			.h(px(32.))
+			.w(px(48.))
 			.flex_none()
-			.rounded(tokens.radius.block)
-			.bg(badge_bg)
-			.border_1()
-			.border_color(tokens.surface.border)
 			.flex()
 			.items_center()
 			.justify_center()
-			.child(Words::new(if ext_text.is_empty() { "FILE".to_owned() } else { ext_text }, Role::Small, badge_fg).named(PAGE, &format!("ext-{}", file.id)));
+			.child(pixel::notched_backdrop(badge_bg, None))
+			.child(Words::new(if ext_text.is_empty() { "FILE".to_owned() } else { ext_text }, Role::Count, badge_fg).upright().named(PAGE, &format!("ext-{}", file.id)));
 		let tex_el = entry.has_tex_source.then(|| Words::new(".tex", Role::Small, tokens.text.three).named(PAGE, &format!("tex-{}", file.id)));
 		let new_el = is_new_folder_file(file, ctx.now_ms).then(|| {
 			div()
@@ -163,9 +167,9 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 			.row_accent(spot)
 			.flex_1()
 			.min_w_0()
-			.h(px(38.))
+			.py(px(6.))
 			.px(px(8.))
-			.gap(px(10.))
+			.gap(px(12.))
 			.corner(tokens.radius.row)
 			.selected(picked)
 			.when(held, |el| el.opacity(0.55))
@@ -175,13 +179,13 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 				h_flex()
 					.flex_1()
 					.min_w_0()
-					.gap(px(6.))
+					.gap(px(8.))
 					.items_center()
-					.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("name-{}", file.id)).cut()))
+					.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("name-{}", file.id)).cut()))
 					.children(tex_el)
 					.children(new_el),
 			)
-			.child(Words::new(kind_label, Role::Ui, tokens.text.three).named(PAGE, &format!("kind-{}", file.id)))
+			.child(div().w(px(40.)).flex_none().child(Words::new(kind_label, Role::Ui, tokens.text.two).upright().named(PAGE, &format!("kind-{}", file.id))))
 			.on_click(move |_, _, cx| p_pick.update(cx, |p, cx| p.toggle_file_pick(pick_id.clone(), held, cx)))
 	};
 
@@ -225,30 +229,37 @@ fn row_state_slot(ctx: RowContext<'_>, file: &SpaceFile, state: &FileRowState, w
 	{
 		let text_two = cx.look().tokens.text.two;
 		let label = format!("{} of {} problems done", work.problems.done, work.problems.total);
+		// The problems as blocks in the width of the facts' bar, then the words (`Blocks`).
+		let blocks = div().w(px(80.)).flex_none().child(step_blocks(work.problems.done, work.problems.total, cx));
+		let words = Words::new(label, Role::Ui, text_two).upright().named(PAGE, &format!("status-{}", file.id));
 		if let Some(lesson_id) = &work.lesson_id {
 			return Key::new(ctl(PAGE, &format!("work-{}", file.id)), KeyKind::Flat)
+				.w(px(236.))
 				.h(px(28.))
-				.px(px(8.))
-				.child(Words::new(label, Role::Ui, text_two).named(PAGE, &format!("status-{}", file.id)))
+				.gap(px(8.))
+				.child(blocks)
+				.child(words)
 				.on_click(go_to(ctx.frame, Place::SavedLesson(lesson_id.clone()), window))
 				.into_any_element();
 		}
-		return Words::new(label, Role::Ui, text_two).named(PAGE, &format!("status-{}", file.id)).into_any_element();
+		return h_flex().w(px(236.)).flex_none().items_center().gap(px(8.)).child(blocks).child(words).into_any_element();
 	}
 	match state {
 		FileRowState::Coverage { facts: 0, .. } => Words::new("No facts yet", Role::Ui, cx.look().tokens.text.three).named(PAGE, &format!("status-{}", file.id)).into_any_element(),
 		FileRowState::Coverage { facts, in_lessons } => {
 			let fill = studied_fill(*facts, *in_lessons);
-			let accent = cx.look().tokens.spaces[ctx.color_index].fill;
-			let bar = div().w(px(64.)).flex_none().child(meter(&format!("file-cov-{}", file.id), &[(1.0, accent)], fill, window, cx));
+			let ink = cx.look().tokens.text.one;
+			let bar = div().w(px(80.)).flex_none().child(meter(&format!("file-cov-{}", file.id), &[(1.0, ink)], fill, None, window, cx));
 			let label = format!("{in_lessons} of {facts} facts studied");
 			let text_two = cx.look().tokens.text.two;
+			// Inside the row's key, so upright, in a slot as wide in every row (`SLOT`).
 			h_flex()
+				.w(px(236.))
 				.flex_none()
 				.items_center()
 				.gap(px(8.))
 				.child(bar)
-				.child(Words::new(label, Role::Ui, text_two).named(PAGE, &format!("status-{}", file.id)))
+				.child(Words::new(label, Role::Ui, text_two).upright().named(PAGE, &format!("status-{}", file.id)))
 				.into_any_element()
 		}
 		FileRowState::Building => Words::new("Building facts", Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("status-{}", file.id)).into_any_element(),

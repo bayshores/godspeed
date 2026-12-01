@@ -51,6 +51,8 @@ pub(crate) struct FilesPage {
 	pub(crate) view_mode: FilesViewMode,
 	pub(crate) find_input: Entity<InputState>,
 	pub(crate) find_query: String,
+	/// Find is open in the top bar.
+	pub(crate) finding: bool,
 	pub(crate) collapsed: HashSet<SharedString>,
 	/// Set for a new space until its kept view and folded groups are read.
 	kept_unread: bool,
@@ -113,6 +115,7 @@ impl FilesPage {
 			view_mode: FilesViewMode::Groups,
 			find_input,
 			find_query: String::new(),
+			finding: false,
 			collapsed: HashSet::new(),
 			kept_unread: false,
 			show_all_recent: false,
@@ -286,7 +289,15 @@ impl FilesPage {
 		cx.notify();
 	}
 
+	pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.finding = true;
+		self.find_input.update(cx, |input, cx| input.focus(window, cx));
+		cx.notify();
+	}
+
+	/// Closes Find in the top bar and shows every file again.
 	pub(crate) fn clear_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.finding = false;
 		self.find_query.clear();
 		self.search_inside = None;
 		self.find_input.update(cx, |input, cx| input.set_value("", window, cx));

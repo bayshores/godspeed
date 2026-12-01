@@ -15,6 +15,7 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::pages::home::HomeModel;
+use crate::look::fonts::display_face;
 
 /// `"godspeed"` page title in Literata Light (`64 px` wide, `44 px` narrow).
 pub(super) fn wordmark(narrow: bool, cx: &App) -> AnyElement {
@@ -23,7 +24,7 @@ pub(super) fn wordmark(narrow: bool, cx: &App) -> AnyElement {
 	div()
 		.id(ElementId::Name("txt:home:wordmark".into()))
 		.flex_none()
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(role.size))
 		.text_size(role.size)
 		.line_height(role.line)
 		.font_weight(role.weight)

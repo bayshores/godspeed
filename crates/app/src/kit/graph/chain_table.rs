@@ -21,6 +21,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::graph::GraphModel;
 use crate::records::graph::{GraphProposition, GraphSnapshotView};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 const SORTS: [(ChainSortCol, &str, &str); 3] = [
 	(ChainSortCol::Name, "Name", "sort-name"),
@@ -68,8 +69,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		let on = model.chain_sort.col == col;
 		let page = model.page.clone();
 		let arrow = on.then(|| {
-			let icon = if model.chain_sort.asc { IconName::ChevronUp } else { IconName::ChevronDown };
-			Icon::new(icon).size(px(12.)).text_color(tokens.text.two)
+			PixelIcon::new(PixelGlyph::Chevron).rotate(if model.chain_sort.asc { 270 } else { 90 }).color(tokens.text.two)
 		});
 		let key = Key::new(ctl(PAGE, slug), if on { KeyKind::Plain } else { KeyKind::Flat })
 			.h(tokens.size.bar_key)
@@ -263,11 +263,10 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 
 fn expander(slug: &str, open: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };
 	Key::new(ctl(PAGE, slug), KeyKind::Flat)
 		.size(px(22.))
 		.justify_center()
-		.child(Icon::new(icon).size(px(13.)).text_color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 90 } else { 0 }).color(tokens.text.two))
 		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }

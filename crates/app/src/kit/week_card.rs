@@ -58,13 +58,13 @@ pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teac
 			let deadline_page = Place::Deadline(id.clone());
 			let lines = lines.child(Words::new(words.title.clone(), Role::Section, one).named("card", "title").wraps()).child(Words::new(words.line.clone(), Role::Ui, two).named("card", "line").wraps());
 			let shares: Vec<(f32, Hsla)> = match parts {
-				Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, color_index, cx))).collect(),
+				Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, cx))).collect(),
 				Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
 				Meter::None => Vec::new(),
 			};
 			let how_far = (!shares.is_empty() && !done).then(|| {
 				let ready = words.ready.clone().map(|ready| Words::new(ready, Role::Count, two).named("card", "ready"));
-				h_flex().pt(px(12.)).gap(px(12.)).items_center().child(div().flex_1().child(meter(&format!("card:{id}"), &shares, 1., window, cx))).children(ready)
+				h_flex().pt(px(12.)).gap(px(12.)).items_center().child(div().flex_1().child(meter(&format!("card:{id}"), &shares, 1., None, window, cx))).children(ready)
 			});
 			let (tick_id, dl_id, tick) = (id.clone(), id.clone(), !done);
 			let toggle = {

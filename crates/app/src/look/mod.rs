@@ -4,7 +4,7 @@
 pub(crate) mod compose;
 pub(crate) mod controls;
 pub(crate) mod derive_theme;
-mod fonts;
+pub(crate) mod fonts;
 pub(crate) mod moves;
 pub(crate) mod quiet;
 mod theme;

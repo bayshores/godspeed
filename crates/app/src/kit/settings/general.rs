@@ -192,7 +192,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 			.items_center()
 			.gap(px(6.))
 			.children(status.obsidian.then(|| PixelIcon::new(PixelGlyph::Crystal).color(tokens.text.one)))
-			.child(div().flex_1().min_w_0().child(Words::new(folder_title(folder, status.obsidian), Role::Body, tokens.text.one).named(PAGE, "vault-title").wraps()));
+			.child(div().flex_1().min_w_0().child(Words::new(folder_title(folder, status.obsidian), Role::Section, tokens.text.one).named(PAGE, "vault-title").wraps()));
 		v_flex()
 			.w_full()
 			.gap(px(10.))
@@ -242,7 +242,7 @@ fn vault_folder_block(page: &Entity<SettingsPage>, status: &VaultStatusRecord, u
 	});
 	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "vault-error").wraps());
 
-	v_flex().w_full().gap(px(8.)).child(body).children(typing_row).children(err_el).into_any_element()
+	v_flex().w_full().gap(px(10.)).py(px(14.)).child(body).children(typing_row).children(err_el).into_any_element()
 }
 
 fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatusRecord, teacher_name: &str, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -267,9 +267,10 @@ fn vault_who_writes(page: &Entity<SettingsPage>, status: &VaultStatusRecord, tea
 	let text_one = cx.look().tokens.text.one;
 	v_flex()
 		.w_full()
-		.gap(px(8.))
-		.pt(px(4.))
-		.child(Words::new("Who writes the note", Role::Body, text_one).named(PAGE, "vault-who-lbl"))
+		.gap(px(12.))
+		.pt(px(10.))
+		.pb(px(14.))
+		.child(Words::new("Who writes the note", Role::Section, text_one).named(PAGE, "vault-who-lbl"))
 		.child(h_flex().child(seg))
 		.into_any_element()
 }
@@ -296,6 +297,7 @@ fn folders_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, cx: &App)
 fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: Option<&UpdateSnapshot>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let p_notes = page.clone();
 	let notes_btn = keys::quiet(PAGE, "release-notes", "Release notes", cx)
+		.px(px(0.))
 		.on_click(move |_, window, cx| p_notes.update(cx, |p, cx| p.open_release_notes(window, cx)));
 	let p_bug = page.clone();
 	let bug_btn = keys::plain(PAGE, "report-bug", "Report a bug", cx)

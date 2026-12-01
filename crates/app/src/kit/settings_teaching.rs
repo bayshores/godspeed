@@ -4,16 +4,19 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::settings_agent::{SETTINGS_TWO_COL_MIN, TeachingAreaMeta, area_edited, saved_day_label, teaching_areas, tool_switch_label};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::error_line::error_line;
+use crate::kit::chips::item_chip;
 use crate::kit::field::field;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::settings::settings_row;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings_teaching_panels::{draw_instructions, draw_remembered, draw_web_search};
 use crate::kit::sheet::sheet;
@@ -53,10 +56,9 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 
 /// Embeddable Teaching section (2-column when `wide`, stacked when narrow).
 pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (settings, segments, notes_count, pick) = {
+	let (settings, segments, pick) = {
 		let s = page.read(cx);
-		let count = s.notes.ready().map_or(0, Vec::len);
-		(s.settings.clone(), s.segments.clone(), count, s.pick.clone())
+		(s.settings.clone(), s.segments.clone(), s.pick.clone())
 	};
 	let view = match settings {
 		Read::Ready(v) => v,
@@ -70,7 +72,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 	};
 	let segs = segments.ready().cloned().unwrap_or_default();
 	let areas = teaching_areas();
-	let nav = draw_area_list(page, &areas, (&view, &segs), notes_count, &pick, cx);
+	let nav = draw_area_list(page, &areas, &pick, cx);
 	let detail = if pick == "remembered" {
 		draw_remembered(page, &view.teacher_name, cx)
 	} else {
@@ -99,73 +101,25 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 	}
 }
 
-fn draw_area_list(
-	page: &Entity<SettingsTeachingPage>,
-	areas: &[TeachingAreaMeta],
-	(view, segs): (&TeachingSettingsView, &[PromptSegmentRecord]),
-	notes_count: usize,
-	pick: &str,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let area_rows: Vec<AnyElement> = areas
-		.iter()
-		.map(|area| {
-			let active = pick == area.id;
-			let rules = view.rules_for(area.id).len();
-			let edited = area_edited(area, segs);
-			let hint = match (rules, edited) {
-				(0, false) => None,
-				(n, false) => Some(format!("{n}")),
-				(0, true) => Some("edited".to_owned()),
-				(n, true) => Some(format!("{n} · edited")),
-			};
-			let click_page = page.clone();
-			let id = area.id;
-			let color = if active { tokens.text.one } else { tokens.text.two };
-			let mut row = Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
-				.selected(active)
-				.w_full()
-				.h(tokens.size.nav_row)
-				.px(px(12.))
-				.justify_between()
-				.gap(px(8.))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(area.label, Role::Body, color).named(PAGE, &format!("area-label-{id}")).cut()))
-				.children(hint.map(|h| Words::new(h, Role::Count, if active { tokens.text.one } else { tokens.text.three }).named(PAGE, &format!("area-hint-{id}"))))
-				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)));
-			if active {
-				row = row.fill(tokens.surface.highlight);
-			}
-			row.into_any_element()
-		})
-		.collect();
-
-	let rem_active = pick == "remembered";
-	let rem_page = page.clone();
-	let mut rem_row = Key::new(ctl(PAGE, "area-remembered"), KeyKind::Flat)
-		.selected(rem_active)
-		.w_full()
-		.h(tokens.size.nav_row)
-		.px(px(12.))
-		.justify_between()
-		.gap(px(8.))
-		.child(Words::new("Remembered", Role::Body, if rem_active { tokens.text.one } else { tokens.text.two }).named(PAGE, "area-label-remembered"))
-		.children((notes_count > 0).then(|| Words::new(notes_count.to_string(), Role::Count, if rem_active { tokens.text.one } else { tokens.text.three }).named(PAGE, "area-hint-remembered")))
-		.on_click(move |_, _, cx| rem_page.update(cx, |p, cx| p.select_item("remembered", cx)));
-	if rem_active {
-		rem_row = rem_row.fill(tokens.surface.highlight);
-	}
-
-	sheet(None, cx)
-		.flex()
-		.flex_col()
-		.w_full()
-		.p(px(8.))
-		.gap(px(2.))
-		.children(area_rows)
-		.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)))
-		.child(rem_row)
-		.into_any_element()
+fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta], pick: &str, cx: &App) -> AnyElement {
+	// One row per area, then Remembered, each a word in ink, the picked one medium on the
+	// highlighter (`teaching-section.tsx` AreaButton).
+	let rows = areas.iter().map(|area| (area.id, area.label)).chain([("remembered", "Remembered")]).map(|(id, label)| {
+		let tokens = &cx.look().tokens;
+		let active = pick == id;
+		let click_page = page.clone();
+		let words = Words::new(label, Role::Ui, tokens.text.one).upright().named(PAGE, &format!("area-label-{id}"));
+		let row = Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
+			.selected(active)
+			.w_full()
+			.h_auto()
+			.px(px(12.))
+			.py(px(10.))
+			.child(div().flex_1().min_w_0().flex().child(if active { words.medium() } else { words }.cut()))
+			.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)));
+		if active { row.fill(tokens.surface.highlight) } else { row }
+	});
+	sheet(None, cx).flex().flex_col().w_full().p(px(8.)).children(rows).into_any_element()
 }
 
 fn draw_area_sheet(
@@ -189,6 +143,8 @@ fn draw_area_sheet(
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 
+	// A settings card (`SettingsGroup`): its head, the area's line, then its rows close together.
+	let full_hint = format!("What {} reads before every lesson.{}", view.teacher_name, if edited { " You changed these." } else { "" });
 	sheet(None, cx)
 		.id(reg("settings-teaching:sheet"))
 		.flex()
@@ -197,47 +153,16 @@ fn draw_area_sheet(
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.gap(px(20.))
+		.gap(px(12.))
+		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new(area.label, Role::Display, tokens.text.one).named(PAGE, "sheet-title")))
+		.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps())
 		.child(
 			v_flex()
 				.w_full()
-				.gap(px(4.))
-				.child(Words::new(area.label, Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
-				.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps()),
-		)
-		.children(controls)
-		.child(rules_block)
-		.children(err_el)
-		.child(
-			v_flex()
-				.w_full()
-				.pt(px(12.))
-				.gap(px(10.))
-				.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
-				.child(
-					h_flex()
-						.w_full()
-						.items_center()
-						.justify_between()
-						.gap(px(12.))
-						.child(
-							v_flex()
-								.flex_1()
-								.min_w_0()
-								.gap(px(2.))
-								.child(Words::new("Full instructions", Role::Body, tokens.text.one).named(PAGE, "full-title"))
-								.child(
-									Words::new(
-										if edited { "Using your edited instructions for this area." } else { "View or customize the underlying prompt files." },
-										Role::Ui,
-										tokens.text.three,
-									)
-									.named(PAGE, "full-note")
-									.wraps(),
-								),
-						)
-						.child(edit_btn),
-				),
+				.children(controls)
+				.child(rules_block)
+				.children(err_el)
+				.child(settings_row("full-instructions", "Full instructions", Some(full_hint.into()), edit_btn.into_any_element(), cx)),
 		)
 		.test_support()
 		.into_any_element()
@@ -365,9 +290,9 @@ fn draw_named_switch(
 
 fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, view: &TeachingSettingsView, window: &mut Window, cx: &mut App) -> AnyElement {
 	let rules = view.rules_for(area_id);
-	let (rule_input, editing, busy) = {
+	let (rule_input, editing) = {
 		let s = page.read(cx);
-		(s.rule_input.clone(), s.editing_rule.clone(), s.busy)
+		(s.rule_input.clone(), s.editing_rule.clone())
 	};
 	let chips: Vec<AnyElement> = rules
 		.iter()
@@ -393,63 +318,43 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 			let remove_page = page.clone();
 			let rule_for_edit = rule.clone();
 			let rule_for_rm = rule.clone();
-			let saved_line = saved_at.map(|iso| format!("Saved by {}, {}", view.teacher_name, saved_day_label(iso)));
+			// "Saved by" names who saved it; its day is on hover (`RuleChip`).
+			let saved = saved_at.map(|iso| {
+				let day = SharedString::from(saved_day_label(iso));
+				let words = Words::new(format!("Saved by {}", view.teacher_name), Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("rule-saved-{i}"));
+				div().id(ctl(PAGE, &format!("rule-saved-tip-{i}"))).flex_none().child(words).tooltip(move |window, cx| Tooltip::new(day.clone()).build(window, cx))
+			});
 			let tokens = &cx.look().tokens;
 			let rm_btn = Key::new(ctl(PAGE, &format!("rule-rm-{i}")), KeyKind::Flat)
-				.size(px(26.))
+				.size(px(22.))
 				.justify_center()
 				.tip("Remove rule")
-				.child(Icon::new(IconName::Close).size(px(13.)).text_color(tokens.text.three))
+				.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
 				.on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
 			let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Flat)
-				.flex_1()
 				.min_w_0()
-				.px(px(10.))
-				.py(px(7.))
-				.child(
-					v_flex()
-						.w_full()
-						.gap(px(2.))
-						.child(Words::new(rule.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("rule-text-{i}")).wraps())
-						.children(saved_line.map(|line| Words::new(line, Role::Ui, tokens.text.three).named(PAGE, &format!("rule-saved-{i}")))),
-				)
+				.h_auto()
+				.p(px(0.))
+				.child(Words::new(rule.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-text-{i}")).wraps())
 				.on_click(move |_, window, cx| edit_page.update(cx, |p, cx| p.begin_edit_rule(rule_for_edit.clone(), window, cx)));
-			h_flex()
-				.w_full()
-				.items_center()
-				.gap(px(6.))
-				.pr(px(4.))
-				.rounded(tokens.radius.row)
-				.border_1()
-				.border_color(tokens.surface.border)
-				.bg(tokens.surface.page)
-				.child(text_btn)
-				.child(rm_btn)
-				.into_any_element()
+			item_chip(tokens.surface.well).child(text_btn).children(saved).child(rm_btn).into_any_element()
 		})
 		.collect();
 
+	// Return adds the typed rule (`RuleChips`), so the field has no key of its own.
 	let add_field = field(PAGE, "rule-add-input", &rule_input, None, window, cx);
-	let add_page = page.clone();
-	let mut add_btn = keys::plain(PAGE, "rule-add", "Add", cx);
-	if busy {
-		add_btn = add_btn.opacity(0.5);
-	} else {
-		add_btn = add_btn.on_click(move |_, window, cx| add_page.update(cx, |p, cx| p.add_rule(area_id, window, cx)));
-	}
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.w_full()
-		.gap(px(10.))
-		.child(Words::new("Your rules", Role::Body, tokens.text.one).named(PAGE, "rules-title"))
-		.children((!chips.is_empty()).then(|| v_flex().w_full().gap(px(6.)).children(chips)))
+		.gap(px(8.))
+		.py(px(12.))
+		.child(Words::new("Your rules", Role::Section, tokens.text.one).medium().named(PAGE, "rules-title"))
 		.child(
-			h_flex()
+			v_flex()
 				.w_full()
-				.items_center()
-				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(add_field))
-				.child(add_btn),
+				.gap(px(6.))
+				.children((!chips.is_empty()).then(|| h_flex().w_full().flex_wrap().items_center().gap(px(6.)).children(chips)))
+				.child(add_field),
 		)
 		.into_any_element()
 }

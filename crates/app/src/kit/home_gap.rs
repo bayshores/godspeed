@@ -79,7 +79,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		.min_w_0()
 		.items_start()
 		.gap(px(8.))
-		.child(div().pt(px(5.)).flex_none().child(square(model.space_color, cx).size(px(10.))))
+		.child(div().pt(px(5.)).flex_none().child(square(model.space_color, cx)))
 		.child(div().flex_1().min_w_0().child(Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps()));
 	let line = Words::new(model.gap.line.clone(), Role::Ui, bar.muted).named("gap-notice", "line").wraps();
 	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, bar.wrong).named("gap-notice", "error").wraps());

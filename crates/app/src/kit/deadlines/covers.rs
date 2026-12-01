@@ -226,15 +226,16 @@ fn day_group(label: &str, days: &[MaterialDay], cx: &App) -> AnyElement {
 		.w_full()
 		.min_w_0()
 		.items_start()
-		.gap(px(10.))
-		.child(div().w(px(66.)).flex_none().pt(px(4.)).child(Words::new(label.to_owned(), Role::Key, text_one).named(DETAIL_PAGE, &format!("wk-{}", label.replace(' ', "-")))))
-		.child(v_flex().flex_1().min_w_0().gap(px(4.)).children(rows))
+		.gap(px(8.))
+		.py(px(4.))
+		.child(div().w(px(70.)).flex_none().py(px(5.)).child(Words::new(label.to_owned(), Role::Count, text_one).named(DETAIL_PAGE, &format!("wk-{}", label.replace(' ', "-")))))
+		.child(v_flex().flex_1().min_w_0().children(rows))
 		.into_any_element()
 }
 
 fn day_row(day: &MaterialDay, open: bool, actions: Option<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let date_el = day.date.as_deref().map(|d| div().w(px(62.)).flex_none().child(Words::new(month_day(d), Role::Count, tokens.text.two).named(DETAIL_PAGE, &format!("dd-{}", day.key))));
+	let date_el = day.date.as_deref().map(|d| div().w(px(56.)).flex_none().child(Words::new(month_day(d), Role::Count, tokens.text.two).named(DETAIL_PAGE, &format!("dd-{}", day.key))));
 	let parts_text = if day.state == DayState::Failed {
 		DayState::Failed.word().to_owned()
 	} else if day.state == DayState::Info && day.parts.is_empty() {
@@ -242,14 +243,14 @@ fn day_row(day: &MaterialDay, open: bool, actions: Option<AnyElement>, cx: &App)
 	} else {
 		day.parts.join(", ")
 	};
-	let parts_color = if day.state == DayState::Failed { tokens.status.wrong } else { tokens.text.three };
+	let parts_color = if day.state == DayState::Failed { tokens.status.wrong } else { tokens.text.two };
 	let parts_el = (!parts_text.is_empty()).then(|| Words::new(parts_text, Role::Ui, parts_color).named(DETAIL_PAGE, &format!("dp-{}", day.key)).cut());
 	h_flex()
 		.w_full()
 		.min_w_0()
 		.items_center()
-		.gap(px(8.))
-		.py(px(3.))
+		.gap(px(10.))
+		.py(px(5.))
 		.child(day_mark(day.state, open, cx))
 		.children(date_el)
 		.child(div().flex_1().min_w_0().child(Words::new(day.title.clone(), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("dt-{}", day.key)).cut()))

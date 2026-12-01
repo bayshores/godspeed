@@ -200,6 +200,7 @@ fn question_card(
 			title: label,
 			count: None,
 			open: wrote_open,
+			card: false,
 		};
 		fold(spec, body, move |_, _, cx| toggle_page.update(cx, |m, cx| m.toggle_wrote(qid.clone(), cx)), window, cx)
 	});

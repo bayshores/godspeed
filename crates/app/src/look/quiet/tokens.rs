@@ -57,7 +57,6 @@ pub(crate) fn tokens() -> Tokens {
 			max: hex(0xe8e4dd),
 			on_main: hex(0x0c0c0c),
 			on_space: hex(0x0c0c0c),
-			main_mark: edge,
 		},
 		bar,
 		status: Status {
@@ -79,7 +78,7 @@ pub(crate) fn tokens() -> Tokens {
 			(0xa9836a, 0xe7b18d),
 		]),
 		active_spot: hex(0xc7c4bd),
-		fonts: Fonts { ui: "Literata", display: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
+		fonts: Fonts { ui: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
 		type_: type_scale(),
 		space: spacing(),
 		size: sizes(),
@@ -122,7 +121,6 @@ fn sizes() -> Sizes {
 		strip_w: px(28.),
 		page_max_w: px(1460.),
 		activity: px(360.),
-		nav_row: px(36.),
 		head: px(44.),
 		starter_row: px(40.),
 		spaces_row: px(52.),
@@ -139,12 +137,15 @@ fn sizes() -> Sizes {
 fn type_scale() -> TypeScale {
 	TypeScale {
 		small: TypeRole { size: px(13.), line: px(20.), weight: FontWeight::NORMAL },
-		ui: TypeRole { size: px(15.), line: px(21.), weight: FontWeight::NORMAL },
+		// Interface words and a row's name stand on the page's 1.6 lines (`body`); a key's on 1.4.
+		ui: TypeRole { size: px(15.), line: px(24.), weight: FontWeight::NORMAL },
 		body: TypeRole { size: px(15.), line: px(24.), weight: FontWeight::NORMAL },
-		key: TypeRole { size: px(15.), line: px(21.), weight: FontWeight::MEDIUM },
+		key: TypeRole { size: px(15.), line: px(21.), weight: FontWeight::NORMAL },
+		main_key: TypeRole { size: px(15.), line: px(21.), weight: FontWeight::MEDIUM },
 		field: TypeRole { size: px(15.), line: px(21.), weight: FontWeight::NORMAL },
-		section: TypeRole { size: px(17.), line: px(24.), weight: FontWeight::NORMAL },
+		section: TypeRole { size: px(17.), line: px(27.), weight: FontWeight::NORMAL },
 		title: TypeRole { size: px(22.), line: px(28.), weight: FontWeight::LIGHT },
+		ask: TypeRole { size: px(34.), line: px(42.), weight: FontWeight::LIGHT },
 		display: TypeRole { size: px(28.), line: px(34.), weight: FontWeight::LIGHT },
 		page_title: TypeRole { size: px(64.), line: px(72.), weight: FontWeight::LIGHT },
 		page_title_narrow: TypeRole { size: px(44.), line: px(50.), weight: FontWeight::LIGHT },

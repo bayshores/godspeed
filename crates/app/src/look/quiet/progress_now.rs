@@ -1,15 +1,16 @@
-//! Quiet's Now object on a space's Progress: the page's one raised object, holding what to do in
-//! the space next and its one main key. A deadline ahead shows its name, the time left in the
-//! space's color, its line, its meter and its keys; ticked done here it strikes through and keeps
-//! only "Undo". With no deadline ahead it holds the path's next topic, else the topic to work on,
-//! else a way to start. When it turns to another thing, the new one slides in from the right, and
-//! its height glides.
+//! Quiet's Now card on a space's Progress, under Continue in the side column: what to do in the
+//! space next. A deadline ahead shows the time left as a band in the space's color (across the
+//! card's top in a side column, down its left in a wider card), its name, its line, its meter and
+//! its keys; ticked done here it strikes through and keeps only "Undo". With no deadline ahead it
+//! holds the path's next topic, else the topic to work on, else a way to start, else that nothing
+//! is coming up. Its keys are bright only with no Continue card above, so the column has one bright
+//! key. When it turns to another thing, the new one slides in from the right, and its height
+//! glides.
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress::PAGE;
 use crate::derive::progress::{CHANGE_PATH_LINE, PATH_LINE};
@@ -17,8 +18,8 @@ use crate::frame::go_to;
 use crate::kit::deadlines::cards::{BlockSize, count_block, done_block};
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::done_share;
-use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::marks::{done_share, status_blocks, step_blocks};
+use crate::kit::meters::{meter, status_color};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, striking};
 use crate::kit::pixel::SheetEdge;
@@ -29,6 +30,7 @@ use crate::motion::swap::Swap;
 use crate::pages::home::Meter;
 use crate::pages::progress::{DeadlineNow, Now, PathMark, PathNow, ProgressModel, ProgressPage, Tone};
 use crate::pages::{Place, SpacePage};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// Inside a plain Now card (no flush edge block).
 const PAD_X: f32 = 24.;
@@ -51,7 +53,11 @@ fn split_left_words(raw: &str) -> (SharedString, SharedString) {
 	(trimmed.to_owned().into(), SharedString::default())
 }
 
-pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Wider than this, the time left runs down the card's left side.
+const BAND_BESIDE: f32 = 480.;
+
+/// The Now card `width` wide, its keys bright when `main`.
+pub(super) fn now_object(model: &ProgressModel, now: &Now, (width, main): (Pixels, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let key: SharedString = match now {
 		Now::Deadline(deadline) => deadline.id.clone(),
 		Now::Path(_) => "path".into(),
@@ -68,28 +74,28 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 		swap.drawn(moves, window, cx)
 	});
 	let body = match now {
-		Now::Deadline(deadline) => deadline_body(model, deadline, window, cx),
-		Now::Path(path) => padded(path_body(model, path, window, cx)),
+		Now::Deadline(deadline) => deadline_body(model, deadline, (width >= px(BAND_BESIDE), main), window, cx),
+		Now::Path(path) => padded(path_body(model, path, main, window, cx)),
 		Now::Topic { topic_id, name, status, meter: segments } => {
-			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, model.space.color_index, cx))).collect();
+			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, cx))).collect();
 			let tokens = &cx.look().tokens;
 			let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), topic_id.to_string());
-			let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
-			let keys = h_flex().gap(px(4.)).child(add_deadline(model, false, window, cx)).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(div().flex_1()).child(study_key);
+			let study_key = lead_key(main, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
+			let keys = key_row().child(add_deadline(model, (false, main), window, cx)).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(study_key);
 			padded(
 				v_flex()
 					.child(title_row(Words::new(name.clone(), Role::Display, tokens.text.one).named(PAGE, "now-title").clamped(2).into_any_element(), Some(Words::new(*status, Role::Count, tokens.text.three).named(PAGE, "now-status").into_any_element())))
 					.child(line("No deadlines yet.", cx))
-					.child(meter_row(meter("progress:now", &shares, 1., window, cx), None, cx))
+					.child(meter_row(meter("progress:now", &shares, 1., None, window, cx), None, cx))
 					.child(keys.pt(px(20.)))
 					.into_any_element(),
 			)
 		}
 		Now::NoTopic => {
-			let keys = h_flex().gap(px(4.)).child(div().flex_1()).child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(add_deadline(model, true, window, cx));
+			let keys = key_row().child(ask_path(model, PATH_LINE, "now-ask-path", cx)).child(add_deadline(model, (true, main), window, cx));
 			padded(starting(("No deadlines yet.", Some("An exam, homework, quiz, project or interview.")), keys, cx))
 		}
-		Now::AllPast => padded(starting(("Nothing is coming up.", None), h_flex().child(div().flex_1()).child(add_deadline(model, true, window, cx)), cx)),
+		Now::AllPast => padded(nothing_ahead(model, window, cx)),
 	};
 	let inside = div().w_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(body);
 	sheet(Some(model.space.color_index), cx)
@@ -103,6 +109,31 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 
 fn padded(inner: AnyElement) -> AnyElement {
 	div().w_full().px(px(PAD_X)).pt(px(PAD_TOP)).pb(px(PAD_BOTTOM)).child(inner).into_any_element()
+}
+
+/// The card's big key with `words`: the bright main one, or with `main` false a plate.
+fn lead_key(main: bool, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	keys::big(if main { KeyKind::Main } else { KeyKind::Plain }, PAGE, thing, words, cx)
+}
+
+/// A row of keys at the card's right, going onto more lines where the card is too narrow.
+fn key_row() -> Div {
+	h_flex().w_full().flex_wrap().justify_end().items_center().gap(px(4.))
+}
+
+/// "Nothing is coming up." and "Add a deadline", beside it where the card is wide enough.
+fn nothing_ahead(model: &ProgressModel, window: &Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let deadlines = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let add = Key::new(ctl(PAGE, "now-add-deadline"), KeyKind::Plain)
+		.h(tokens.size.key)
+		.px(px(18.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
+		.child(Words::new("Add a deadline", Role::Key, tokens.text.one).named(PAGE, "now-add-deadline"))
+		.on_click(go_to(&model.frame, deadlines, window));
+	let said = div().flex_grow(1.).flex_basis(px(160.)).min_w_0().child(Words::new("Nothing is coming up.", Role::Section, tokens.text.two).named(PAGE, "now-title").wraps());
+	h_flex().w_full().flex_wrap().items_center().justify_end().gap(px(16.)).child(said).child(add).into_any_element()
 }
 
 /// The title at the left and, beside its first line at the right, what says where it stands.
@@ -120,19 +151,25 @@ fn meter_row(drawn: AnyElement, ready: Option<String>, cx: &App) -> Div {
 	h_flex().w_full().pt(px(18.)).gap(px(12.)).child(div().flex_1().min_w_0().child(drawn)).children(ready.map(|ready| Words::new(ready, Role::Ui, two).named(PAGE, "now-ready")))
 }
 
+/// How far a deadline is as blocks (`DeadlineMarks`), with its words under them.
+fn marks_row(marks: Div, ready: Option<String>, cx: &App) -> Div {
+	let one = cx.look().tokens.text.one;
+	v_flex().w_full().pt(px(18.)).gap(px(8.)).child(marks).children(ready.map(|ready| Words::new(ready, Role::Ui, one).named(PAGE, "now-ready")))
+}
+
 /// A form with nothing to study yet: its title, its line and its keys.
 fn starting((title, said): (&'static str, Option<&'static str>), keys: Div, cx: &App) -> AnyElement {
 	let one = cx.look().tokens.text.one;
 	v_flex().child(Words::new(title, Role::Display, one).named(PAGE, "now-title").wraps()).children(said.map(|said| line(said, cx))).child(keys.w_full().pt(px(20.))).into_any_element()
 }
 
-fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Window, cx: &mut App) -> AnyElement {
+fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, (beside, main): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let color_index = model.space.color_index;
 	let (check, strike) = done_share(deadline.done, model.ticks.moment(&deadline.id).as_ref(), window, cx);
 	let tokens = &cx.look().tokens;
 	let ink = tokens.text.one.interpolate(&tokens.text.three, strike);
 	let name = |named: bool| {
-		let words = Words::new(deadline.words.title.clone(), Role::Display, ink).clamped(2);
+		let words = Words::new(deadline.words.title.clone(), Role::Ask, ink).clamped(2);
 		if named { words.named(PAGE, "now-title") } else { words }
 	};
 	let deadline_page = Place::Deadline(deadline.id.clone());
@@ -142,36 +179,34 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		Tone::Ahead | Tone::Soon | Tone::Late => space_fill,
 	};
 	let (num, unit) = split_left_words(&deadline.left);
-	let left_block = count_block(PAGE, ("now-left", "now-left-unit"), (num, unit), (block_bg, tokens.text.on_space, Some(SheetEdge::Left)), BlockSize::Band, cx).into_any_element();
+	let edge = if beside { SheetEdge::Left } else { SheetEdge::Top };
+	let across = |block: gpui_kit::Div| if beside { block } else { block.w_full() };
+	let left_block = across(count_block(PAGE, ("now-left", "now-left-unit"), (num, unit), (block_bg, tokens.text.on_space, Some(edge)), BlockSize::Band, cx)).into_any_element();
 	let stamp_key = format!("progress-now:{}", deadline.id);
 	let tick_moment = model.ticks.moment(&deadline.id);
 	let done_mark = if deadline.done {
-		done_block(PAGE, "now-done-mark", BlockSize::Band, (&stamp_key, tick_moment.as_ref()), window, cx).into_any_element()
+		across(done_block(PAGE, "now-done-mark", BlockSize::Band, (&stamp_key, tick_moment.as_ref()), window, cx)).into_any_element()
 	} else {
 		let _ = crate::kit::deadlines::cards::done_print_share(&stamp_key, false, None, window, cx);
-		done_block(PAGE, "now-done-mark", BlockSize::Band, (&format!("{stamp_key}:idle"), None), window, cx).into_any_element()
+		across(done_block(PAGE, "now-done-mark", BlockSize::Band, (&format!("{stamp_key}:idle"), None), window, cx)).into_any_element()
 	};
 	// The count block gives way to the Done stamp as the deadline is ticked done, and back on "Undo".
 	let (to, from, share) = if deadline.done { (done_mark, left_block, check) } else { (left_block, done_mark, 1. - check) };
 	let edge_block = if share >= 1. {
 		to
 	} else {
-		div()
-			.relative()
-			.flex_none()
-			.flex()
-			.items_stretch()
-			.child(div().h_full().opacity(share).child(to))
+		across(div().relative().flex_none().flex().items_stretch())
+			.child(across(div().h_full().opacity(share)).child(to))
 			.child(div().absolute().inset_0().opacity(1. - share).child(from))
 			.into_any_element()
 	};
-	let shares: Vec<(f32, Hsla)> = match &deadline.meter {
-		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, color_index, cx))).collect(),
-		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
-		Meter::None => Vec::new(),
+	let marks = match &deadline.meter {
+		Meter::Topics(statuses) if !statuses.is_empty() => Some(status_blocks(statuses, cx)),
+		Meter::Problems(count) if count.total > 0 => Some(step_blocks(count.done, count.total, cx)),
+		_ => None,
 	};
-	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
-	let keys = deadline_keys(model, deadline, cx);
+	let how_far = marks.filter(|_| !deadline.done).map(|marks| marks_row(marks, deadline.words.ready.clone(), cx));
+	let keys = deadline_keys(model, deadline, (beside, main), cx);
 	let title = focus::take(title, &ctl(PAGE, &format!("now-open-{}", deadline.id)), cx.look().tokens.radius.key, window, cx);
 	let right = v_flex()
 		.flex_1()
@@ -183,12 +218,13 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		.child(line(deadline.words.line.clone(), cx))
 		.children(how_far)
 		.child(keys.pt(px(20.)));
-	h_flex().w_full().items_stretch().child(edge_block).child(right).into_any_element()
+	let card = if beside { h_flex().items_stretch() } else { v_flex() };
+	card.w_full().child(edge_block).child(right).into_any_element()
 }
 
-/// "Next" at the left when another deadline follows; "Mark done" and the main key at the right;
-/// only "Undo" once it is done.
-fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, cx: &App) -> Div {
+/// "Next" at the left when another deadline follows; "Mark done" and the main key at the right,
+/// the main key under them where the card is narrow; only "Undo" once it is done.
+fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, (beside, main): (bool, bool), cx: &App) -> Div {
 	let tick = |page: &Entity<ProgressPage>, id: &SharedString, done: bool| {
 		let (page, id) = (page.clone(), id.clone());
 		move |_: &ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.set_done(id.clone(), done, cx))
@@ -205,19 +241,20 @@ fn deadline_keys(model: &ProgressModel, deadline: &DeadlineNow, cx: &App) -> Div
 			.gap(px(2.))
 			.tip(format!("Show {name}"))
 			.child(Words::new("Next", Role::Key, tokens.text.two).named(PAGE, "now-next"))
-			.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.two))
+			.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.two))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.turn_to(id.clone(), cx)))
 	});
 	let done = keys::quiet(PAGE, "now-done", "Mark done", cx).on_click(tick(&model.page, &deadline.id, true));
-	let main = deadline.words.key.map(|key| {
+	let start = deadline.words.key.map(|key| {
 		let (frame, space_id, dl_id) = (model.frame.clone(), model.space.id.clone(), deadline.id.clone());
 		let homework = key == crate::derive::home::MainKey::WorkOnIt;
-		keys::main(PAGE, "now-main", key.words(), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), dl_id.clone(), homework, cx)))
+		lead_key(main, "now-main", key.words(), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), dl_id.clone(), homework, cx)))
 	});
-	h_flex().w_full().gap(px(4.)).children(next).child(div().flex_1()).child(done).children(main)
+	let row = h_flex().w_full().items_center().gap(px(4.)).children(next).child(div().flex_1()).child(done);
+	if beside { row.children(start) } else { v_flex().w_full().items_end().gap(px(16.)).child(row).children(start) }
 }
 
-fn path_body(model: &ProgressModel, path: &PathNow, window: &mut Window, cx: &mut App) -> AnyElement {
+fn path_body(model: &ProgressModel, path: &PathNow, main: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let color_index = model.space.color_index;
 	let tokens = &cx.look().tokens;
 	let fill = tokens.spaces[color_index].fill;
@@ -234,15 +271,15 @@ fn path_body(model: &ProgressModel, path: &PathNow, window: &mut Window, cx: &mu
 	let count = Words::new(path.count.clone(), Role::Count, tokens.text.three).named(PAGE, "now-count").into_any_element();
 	let covers = (!path.covers.is_empty()).then(|| line(path.covers.clone(), cx));
 	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), path.id.to_string());
-	let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space_id.clone(), topic_id.clone(), cx)));
-	let keys = h_flex().w_full().gap(px(4.)).child(div().flex_1()).child(ask_path(model, CHANGE_PATH_LINE, "now-change-path", cx)).child(study_key);
-	v_flex().child(title_row(title, Some(count))).children(covers).child(meter_row(meter("progress:now:path", &shares, 1., window, cx), None, cx)).child(keys.pt(px(24.))).into_any_element()
+	let study_key = lead_key(main, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space_id.clone(), topic_id.clone(), cx)));
+	let keys = key_row().child(ask_path(model, CHANGE_PATH_LINE, "now-change-path", cx)).child(study_key);
+	v_flex().child(title_row(title, Some(count))).children(covers).child(meter_row(meter("progress:now:path", &shares, 1., None, window, cx), None, cx)).child(keys.pt(px(24.))).into_any_element()
 }
 
-/// "Add a deadline": the space's Deadlines tab; the main key where nothing else is to do.
-fn add_deadline(model: &ProgressModel, main: bool, window: &Window, cx: &App) -> Key {
+/// "Add a deadline": the space's Deadlines tab; the card's lead key where nothing else is to do.
+fn add_deadline(model: &ProgressModel, (lead, main): (bool, bool), window: &Window, cx: &App) -> Key {
 	let deadlines = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
-	let key = if main { keys::main(PAGE, "now-main", "Add a deadline", cx) } else { keys::quiet(PAGE, "now-add-deadline", "Add a deadline", cx) };
+	let key = if lead { lead_key(main, "now-main", "Add a deadline", cx) } else { keys::quiet(PAGE, "now-add-deadline", "Add a deadline", cx) };
 	key.on_click(go_to(&model.frame, deadlines, window))
 }
 

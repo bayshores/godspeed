@@ -192,8 +192,8 @@ impl SpaceProgress {
 		}
 	}
 
-	/// With the description and note of the space's `record`, and the pages of its `notes` folder
-	/// listing.
+	/// With the description and note of `record`, the space's line in the space list, and the pages
+	/// of its `notes` folder listing.
 	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>) -> SpaceProgress {
 		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
 		SpaceProgress { description, note: record.and_then(Note::of), notes: notes.map(NotePage::list).unwrap_or_default(), ..self }

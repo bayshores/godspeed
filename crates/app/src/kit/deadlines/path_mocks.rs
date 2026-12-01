@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
@@ -26,8 +25,9 @@ use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::PixelGlyph;
-use crate::kit::meters::{meter, problem_color, status_color};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::marks::step_blocks;
+use crate::kit::meters::status_color;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -79,7 +79,7 @@ pub(crate) fn path_sheet(spec: PathSpec<'_>, window: &mut Window, cx: &mut App) 
 	let guide_err = (needs_guide && spec.guide_line.is_some()).then(|| {
 		Words::new(spec.guide_line.clone().unwrap_or_default(), Role::Ui, cx.look().tokens.text.two).named(DETAIL_PAGE, "guide-line").wraps()
 	});
-	let ramp_el = (ahead && !plan.is_empty()).then(|| plan_ramp(&plan, spec.deadline, spec.tallies, spec.color_index, cx));
+	let ramp_el = (ahead && !plan.is_empty()).then(|| plan_ramp(&plan, spec.deadline, spec.tallies, cx));
 	let mocks_el = kind_takes_mocks(&spec.deadline.kind).then(|| mocks_section(&spec, window, cx));
 
 	let tokens = &cx.look().tokens;
@@ -122,7 +122,7 @@ fn path_note(progress: &DeadlineProgress, has_plan: bool, all_strong: bool, mate
 	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts."
 }
 
-fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<SharedString, TopicTallyRecord>, color_index: usize, cx: &App) -> AnyElement {
+fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mut day_blocks: Vec<AnyElement> = Vec::with_capacity(plan.len() + 1);
 	for (idx, day) in plan.iter().enumerate() {
@@ -138,7 +138,7 @@ fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<Sh
 					let tid = t["id"].str_or_empty();
 					let tname = t["name"].str_or_empty().to_owned();
 					let status = topic_status(t["rate"].as_f64());
-					let dot_color = status_color(status, color_index, cx);
+					let dot_color = status_color(status, cx);
 					let tally_text = tallies
 						.get(tid)
 						.filter(|t| t.answered > 0)
@@ -353,9 +353,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 			.into_any_element();
 	}
 	let score_meter = (mock.state == MockState::Graded).then(|| {
-		let solved = mock.solved.unwrap_or(0);
-		let shares: Vec<_> = (0..mock.questions).map(|i| (1., problem_color(i < solved, spec.color_index, cx))).collect();
-		div().w(px(56.)).flex_none().child(meter(&format!("dl-mock:{}", mock.id), &shares, 1., window, cx))
+		step_blocks(mock.solved.unwrap_or(0), mock.questions, cx)
 	});
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;
@@ -369,7 +367,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(div().flex_1().min_w_0().child(Words::new(day, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("mock-d-{}", mock.id)).cut()))
 		.children(score_meter)
 		.child(Words::new(mock_row_line(mock), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("mock-s-{}", mock.id)))
-		.child(Icon::new(IconName::ChevronRight).size(px(12.)).text_color(tokens.text.three))
+		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
 	let rm_btn = keys::icon(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), PixelGlyph::Close, "Remove mock", cx)

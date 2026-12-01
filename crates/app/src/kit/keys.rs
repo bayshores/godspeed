@@ -13,7 +13,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
 
 use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
-use super::pixel_icon::PixelIcon;
+use super::pixel;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
@@ -34,6 +35,13 @@ pub(crate) enum KeyKind {
 	Main,
 	/// A red confirmation tile key: 2 px wrong border and 1 px checkerboard shadow.
 	Danger,
+}
+
+impl KeyKind {
+	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
+	pub(crate) fn words_role(self) -> Role {
+		if matches!(self, KeyKind::Main | KeyKind::Danger) { Role::MainKey } else { Role::Key }
+	}
 }
 
 /// Where the pointer is, kept for each key between frames.
@@ -288,6 +296,23 @@ pub(crate) fn hint(id: &str) -> Option<SharedString> {
 	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
 }
 
+/// The key of the action `id` as a keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with the
+/// key in `ink` at 13 px, drawn inside the button after its label; none when the action has no key.
+pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
+	let key = hint(id)?;
+	Some(
+		div()
+			.relative()
+			.flex_none()
+			.flex()
+			.items_center()
+			.px(px(5.))
+			.child(pixel::notched_backdrop(ink.opacity(0.14), None))
+			.child(Words::new(key, Role::Small, ink).upright().named(page, thing))
+			.into_any_element(),
+	)
+}
+
 fn written(key: &str, mac: bool) -> String {
 	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
 	let last = match last {
@@ -327,6 +352,17 @@ pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx:
 	Key::new(ctl(page, thing), KeyKind::Quiet).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
+/// A word key that adds something: a pixel plus before its words.
+pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let ink = cx.look().tokens.text.one;
+	Key::new(ctl(page, thing), KeyKind::Quiet)
+		.h(cx.look().tokens.size.key)
+		.px(px(10.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(ink))
+		.child(Words::new(words, Role::Key, ink).named(page, thing))
+}
+
 /// A key inside another key: a press on it is its own, so the outer key does not take it too.
 pub(crate) fn own_press(key: Key) -> Div {
 	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key)
@@ -335,13 +371,22 @@ pub(crate) fn own_press(key: Key) -> Div {
 /// The view's one main tile key, with `words` in the main key's dark ink.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+}
+
+/// A big key of `kind` (`BIG_KEY`, `MAIN_KEY`): 48 high with its legend at item size, for a page's
+/// main action and the plate beside it.
+pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
+	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
+	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.on_main).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.

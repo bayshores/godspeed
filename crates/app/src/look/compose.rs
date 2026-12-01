@@ -14,6 +14,8 @@ use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doi
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
+use crate::pages::files::FilesPage;
+use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
@@ -80,7 +82,7 @@ pub(crate) enum Head {
 	/// Home: date and clock live in the Top Bar on every page.
 	Home,
 	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
-	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
+	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin>, counts: TabCounts },
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
@@ -107,7 +109,34 @@ impl Head {
 	}
 }
 
+/// The counts beside a space's tabs (`tabCount`): the share of its facts studied, in percent, its
+/// files, and its deadlines still coming up; none while its read is out.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TabCounts {
+	pub(crate) studied: Option<u32>,
+	pub(crate) files: Option<usize>,
+	pub(crate) deadlines: Option<usize>,
+}
+
+impl TabCounts {
+	/// The count shown beside `page`'s tab: the studied share reads "19%".
+	pub(crate) fn of(&self, page: SpacePage) -> Option<String> {
+		match page {
+			SpacePage::Progress => self.studied.map(|n| format!("{n}%")),
+			SpacePage::Files => self.files.map(|n| n.to_string()),
+			SpacePage::Deadlines => self.deadlines.map(|n| n.to_string()),
+			SpacePage::Graph => None,
+		}
+	}
+}
+
 /// Everything the frame hands the look to arrange.
+/// A page whose words stand in the top bar.
+pub(crate) enum BarPage {
+	Files(Entity<FilesPage>),
+	Graph(Entity<GraphPage>),
+}
+
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
@@ -151,6 +180,8 @@ pub(crate) struct FrameParts {
 	pub(crate) noise_playing: bool,
 	/// Global Quick File Tree drawer entity (`⌘B`).
 	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
+	/// The page that puts words in the top bar (Find and its keys), when one is shown.
+	pub(crate) bar_page: Option<BarPage>,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.
 	pub(crate) file_tree_width: Option<f32>,
 }

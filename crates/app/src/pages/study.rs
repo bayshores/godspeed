@@ -24,7 +24,7 @@ use crate::frame::Frame;
 use crate::kit::dialog;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::records::feed::Feed;
-use crate::records::progress::SpaceProgress;
+use crate::records::progress::{Count, SpaceProgress};
 use crate::records::spaces::Space;
 use crate::writing::attachments::{AttachmentTray, DraftAttachment};
 
@@ -53,6 +53,7 @@ pub(crate) struct StudyDeadlineRow {
 	pub(crate) pale: bool,
 	pub(crate) due_line: SharedString,
 	pub(crate) progress_line: Option<SharedString>,
+	pub(crate) problems: Option<Count>,
 	pub(crate) statuses: Vec<TopicStatus>,
 	pub(crate) has_continue: bool,
 }
@@ -176,10 +177,6 @@ impl StudyPage {
 
 	pub(crate) fn focus_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.field.update(cx, |input, cx| input.focus(window, cx));
-	}
-
-	pub(crate) fn can_start_typed(&self, cx: &App) -> bool {
-		!self.field.read(cx).value().trim().is_empty() || !self.picks.is_empty()
 	}
 
 	fn is_starting(&self, cx: &App) -> bool {
@@ -405,6 +402,7 @@ impl StudyModel {
 					pale,
 					due_line: SharedString::from(due_line),
 					progress_line: progress_words(dp).map(SharedString::from),
+					problems: dp.problems,
 					statuses: dp.statuses(),
 					has_continue: dp.continue_study.is_some(),
 				}

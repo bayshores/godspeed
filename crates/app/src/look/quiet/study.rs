@@ -4,15 +4,14 @@
 //! deadline `.lh-sheet` rows with solid space-color DotGothic16 count blocks flush on their left
 //! edge on right), plus the `"Start from facts"` `.lh-popup` dialog.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::study_suggestions::{COMING_UP_ROWS, Suggestion, suggestion_line};
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::meters::{meter, status_color};
+use crate::kit::marks::{status_blocks, step_blocks};
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::study_page::facts_picker::facts_picker_dialog;
@@ -24,6 +23,8 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::pages::study::{StudyDeadlineRow, StudyModel, StudyPage};
 use crate::pages::{Place, SpacePage};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::look::fonts::display_face;
 
 const COUNT_W: f32 = 96.;
 
@@ -39,7 +40,8 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
 	let narrow = room.width == Width::Narrow;
-	let two_col = matches!(room.width, Width::Wide | Width::VeryWide) && !model.deadlines.is_empty();
+	// Wide, the box and the suggestions are the left half whether or not deadlines fill the right.
+	let two_col = matches!(room.width, Width::Wide | Width::VeryWide);
 	let space_color_index = model.active_space.as_ref().map(|s| s.color_index);
 
 	let back_place = match &model.active_space {
@@ -51,16 +53,16 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 		.h(tokens.size.small_key)
 		.pl(px(0.))
 		.pr(px(8.))
-		.gap(px(4.))
-		.child(Icon::new(IconName::ChevronLeft).size(px(14.)).text_color(tokens.text.two))
-		.child(Words::new(back_label, Role::Key, tokens.text.two).named("study", "back"))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.one))
+		.child(Words::new(back_label, Role::Key, tokens.text.one).named("study", "back"))
 		.on_click(go_to(&model.frame, back_place, window));
 
 	let title_role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
 	let title_el = div()
 		.id(ElementId::Name("txt:study:title".into()))
 		.w_full()
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(title_role.size))
 		.text_size(title_role.size)
 		.line_height(title_role.line)
 		.font_weight(title_role.weight)
@@ -185,12 +187,13 @@ fn deadline_card(
 		Some(progress) => progress.to_string(),
 		None => row.due_line.to_string(),
 	};
-	let meta = (!meta_text.is_empty()).then(|| Words::new(meta_text, Role::Ui, tokens.text.two).named("study", &format!("dl-meta-{at}")).wraps());
-	let bar = (!row.statuses.is_empty()).then(|| {
-		let idx = color_index.unwrap_or(0);
-		let parts: Vec<(f32, Hsla)> = row.statuses.iter().map(|&s| (1., status_color(s, idx, cx))).collect();
-		div().w_full().max_w(px(180.)).pt(px(2.)).child(meter(&format!("study-dl-{}", row.id), &parts, 1., window, cx))
-	});
+	let meta = (!meta_text.is_empty()).then(|| Words::new(meta_text, Role::Ui, tokens.text.two).named("study", &format!("dl-meta-{at}")));
+	// How far it is as blocks after the line (`DeadlineMarks`): its problems, or its topics.
+	let marks = match row.problems {
+		Some(count) => Some(step_blocks(count.done, count.total, cx)),
+		None => (!row.statuses.is_empty()).then(|| status_blocks(&row.statuses, cx)),
+	};
+	let line = h_flex().w_full().flex_wrap().items_center().gap_x(px(14.)).gap_y(px(6.)).children(meta).children(marks);
 
 	let study_label = if row.has_continue { "Continue" } else { "Study" };
 	let study_key = action_key(
@@ -218,7 +221,7 @@ fn deadline_card(
 		)
 	});
 
-	let words = v_flex().flex_1().min_w_0().gap(px(4.)).child(name_link).children(meta).children(bar);
+	let words = v_flex().flex_1().min_w_0().gap(px(6.)).child(name_link).child(line);
 	let actions = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).child(study_key).children(work_key);
 
 	let right_body: AnyElement = if stack_keys {
@@ -310,12 +313,17 @@ fn suggestion_row(page: &gpui_kit::Entity<StudyPage>, item: &Suggestion, at: usi
 			(work.name.clone(), btn)
 		}
 	};
+	let blocks = match item {
+		Suggestion::Continue(lesson) => lesson.blocks().map(|count| step_blocks(count.done, count.total, cx)),
+		_ => None,
+	};
+	let line = h_flex().w_full().min_w_0().items_center().gap(px(10.)).children(blocks).child(div().flex_1().min_w_0().child(Words::new(subtitle, Role::Ui, tokens.text.two).named("study", &format!("suggest-sub-{at}")).cut()));
 	let words = v_flex()
 		.flex_1()
 		.min_w_0()
-		.gap(px(2.))
+		.gap(px(4.))
 		.child(Words::new(title, Role::Section, tokens.text.one).named("study", &format!("suggest-title-{at}")).cut())
-		.child(Words::new(subtitle, Role::Ui, tokens.text.two).named("study", &format!("suggest-sub-{at}")).cut());
+		.child(line);
 	h_flex().w_full().items_center().gap(px(14.)).child(words).child(button).into_any_element()
 }
 

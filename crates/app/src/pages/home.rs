@@ -24,7 +24,7 @@ use crate::records::deadlines::Deadline;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson_start::LessonStartState;
 use crate::records::ticks::Ticks;
-use crate::records::progress::{Count, DeadlineProgress, SpaceProgress};
+use crate::records::progress::{Count, DeadlineProgress};
 use crate::records::spaces::Space;
 
 /// What Home keeps between frames.
@@ -253,8 +253,6 @@ pub(crate) struct SpaceRow {
 	pub(crate) line: String,
 	/// Its topics by status, strongest first; empty with none.
 	pub(crate) segments: Vec<(TopicStatus, u32)>,
-	/// Its topics as a share of the most any open space has, 0 to 1.
-	pub(crate) share: f32,
 	pub(crate) next_up: Option<SharedString>,
 	/// "2 new files since Monday".
 	pub(crate) new_files: Option<String>,
@@ -381,8 +379,6 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 }
 
 fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
-	let total = |progress: &SpaceProgress| status_segments(progress).iter().map(|(_, count)| *count).sum::<u32>();
-	let most = open.iter().filter_map(|space| data.progress.get(&space.id).and_then(Read::ready)).map(total).max().unwrap_or(0).max(1);
 	open.iter()
 		.map(|space| {
 			let read = data.progress.get(&space.id);
@@ -393,7 +389,6 @@ fn space_rows(data: &Snapshot, open: &[&Space], now_ms: i64) -> Vec<SpaceRow> {
 				color_index: space.color_index,
 				line: space_line(progress, matches!(read, Some(Read::Failed(_)))),
 				segments: progress.map(status_segments).unwrap_or_default(),
-				share: progress.map_or(0., |progress| total(progress) as f32 / most as f32),
 				next_up: progress.and_then(|progress| progress.next_up.clone()),
 				new_files: new_files_line(&space.found, now_ms),
 				no_files: progress.is_some_and(|progress| progress.files == 0),

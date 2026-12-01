@@ -3,9 +3,8 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_json::Json;
@@ -18,6 +17,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select, switch};
 use crate::kit::error_line::error_line;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -122,19 +122,20 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
 				Some(("Broken", if active { tokens.text.one } else { tokens.status.wrong }))
 			} else if plugin.is_disabled() {
-				Some(("Off", if active { tokens.text.one } else { tokens.text.three }))
+				Some(("Off", if active { tokens.text.one } else { tokens.text.two }))
 			} else {
 				None
 			};
-			let color = if active { tokens.text.one } else { tokens.text.two };
+			let name = Words::new(plugin.display_name().to_owned(), Role::Ui, tokens.text.one).upright().named(PAGE, &format!("plugin-name-{i}"));
 			let mut row = Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Flat)
 				.selected(active)
 				.w_full()
-				.h(tokens.size.nav_row)
-				.px(px(12.))
+				.h_auto()
+				.px(px(14.))
+				.py(px(12.))
 				.justify_between()
 				.gap(px(8.))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(plugin.display_name().to_owned(), Role::Body, color).upright().named(PAGE, &format!("plugin-name-{i}")).cut()))
+				.child(div().flex_1().min_w_0().flex().child(if active { name.medium() } else { name }.cut()))
 				.children(badge.map(|(label, tint)| Words::new(label, Role::Ui, tint).upright().named(PAGE, &format!("plugin-badge-{i}"))))
 				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)));
 			if active {
@@ -145,24 +146,22 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.collect();
 
 	let add_page = page.clone();
+	let add_words = Words::new("Add", Role::Ui, tokens.text.one).upright().named(PAGE, "add-tab-label");
 	let mut add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
 		.selected(show_add)
 		.w_full()
-		.h(tokens.size.nav_row)
-		.px(px(12.))
+		.h_auto()
+		.px(px(14.))
+		.py(px(12.))
 		.gap(px(8.))
-		.child(Icon::new(IconName::Plus).size(px(14.)).text_color(if show_add { tokens.text.one } else { tokens.text.two }))
-		.child(Words::new("Add", Role::Body, if show_add { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, "add-tab-label"))
+		.child(PixelIcon::new(PixelGlyph::Plus).size(px(10.)).color(tokens.text.one))
+		.child(if show_add { add_words.medium() } else { add_words })
 		.on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add));
 	if show_add {
 		add_row = add_row.fill(tokens.surface.highlight);
 	}
 
-	let mut list = sheet(None, cx).flex().flex_col().w_full().p(px(8.)).gap(px(2.)).children(rows);
-	if !installed.is_empty() {
-		list = list.child(div().w_full().py(px(6.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)));
-	}
-	list.child(add_row).into_any_element()
+	sheet(None, cx).flex().flex_col().w_full().p(px(8.)).children(rows).child(add_row).into_any_element()
 }
 
 fn draw_plugin_sheet(
@@ -196,7 +195,7 @@ fn draw_plugin_sheet(
 		.map(|(i, spec)| draw_setting_row(page, plugin, spec, loaded.values.get(&spec.key), i, window, cx))
 		.collect();
 	let settings_box = (!setting_rows.is_empty()).then(|| {
-		let mut box_el = v_flex().w_full().gap(px(14.)).children(setting_rows);
+		let mut box_el = v_flex().w_full().children(setting_rows);
 		if !loaded.enabled {
 			box_el = box_el.opacity(0.55);
 		}
@@ -216,22 +215,18 @@ fn draw_plugin_sheet(
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.gap(px(18.))
+		.gap(px(12.))
 		.child(
-			v_flex()
+			h_flex()
 				.w_full()
-				.gap(px(6.))
-				.child(
-					h_flex()
-						.w_full()
-						.items_center()
-						.justify_between()
-						.gap(px(12.))
-						.child(Words::new(loaded.name.clone(), Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
-						.child(enable_sw),
-				)
-				.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps()),
+				.min_h(px(48.))
+				.items_center()
+				.justify_between()
+				.gap(px(16.))
+				.child(Words::new(loaded.name.clone(), Role::Display, tokens.text.one).named(PAGE, "sheet-title"))
+				.child(enable_sw),
 		)
+		.child(Words::new(about, Role::Ui, tokens.text.two).named(PAGE, "sheet-about").wraps())
 		.children(settings_box)
 		.children(err_el)
 		.child(foot)
@@ -327,8 +322,9 @@ fn draw_setting_row(
 		.w_full()
 		.items_center()
 		.justify_between()
-		.gap(px(14.))
-		.child(div().flex_1().min_w_0().child(Words::new(spec.label.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("{thing}-label")).wraps()))
+		.gap(px(24.))
+		.py(px(14.))
+		.child(div().flex_1().min_w_0().child(Words::new(spec.label.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("{thing}-label")).wraps()))
 		.child(control)
 		.into_any_element()
 }
@@ -347,8 +343,8 @@ fn draw_plugin_footer(
 		return draw_remove_confirm(page, plugin, busy.is_some(), cx);
 	}
 	let meta = match (version.is_empty(), author.is_empty()) {
-		(false, false) => format!("v{version} · {author}"),
-		(false, true) => format!("v{version}"),
+		(false, false) => format!("{version} by {author}"),
+		(false, true) => version.to_owned(),
 		(true, false) => author.to_owned(),
 		(true, true) => String::new(),
 	};
@@ -367,26 +363,22 @@ fn draw_plugin_footer(
 		btn
 	});
 	let ask_page = page.clone();
-	let remove_btn = keys::quiet(PAGE, "remove-plugin", "Remove", cx).on_click(move |_, _, cx| {
+	let remove_btn = keys::plain(PAGE, "remove-plugin", "Remove", cx).on_click(move |_, _, cx| {
 		ask_page.update(cx, |s, cx| {
 			s.asking_remove = true;
 			s.error = None;
 			cx.notify();
 		});
 	});
-	v_flex()
+	h_flex()
 		.w_full()
-		.pt(px(12.))
-		.gap(px(10.))
-		.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
-		.child(
-			h_flex()
-				.w_full()
-				.items_center()
-				.justify_between()
-				.gap(px(12.))
-				.child(Words::new(meta, Role::Count, tokens.text.three).named(PAGE, "plugin-meta"))
-				.child(h_flex().flex_none().items_center().gap(px(8.)).children(update_btn).child(show_btn).child(remove_btn)),
-		)
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap_x(px(24.))
+		.gap_y(px(12.))
+		.pt(px(24.))
+		.child(Words::new(meta, Role::Ui, tokens.text.two).named(PAGE, "plugin-meta"))
+		.child(h_flex().flex_none().items_center().gap(px(8.)).children(update_btn).child(show_btn).child(remove_btn))
 		.into_any_element()
 }

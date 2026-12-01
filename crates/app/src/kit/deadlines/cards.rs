@@ -9,8 +9,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px, rgb};
 use image::{Frame as ImageFrame, RgbaImage};
@@ -22,6 +21,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -308,7 +308,7 @@ pub(crate) fn homework_card(
 	page: &Entity<DeadlineDetailPage>,
 	deadline: &SpaceDeadlineRecord,
 	files: &[SpaceFile],
-	color_index: usize,
+	(color_index, columns): (usize, bool),
 	saving: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -329,8 +329,15 @@ pub(crate) fn homework_card(
 		};
 		Words::new(msg, Role::Ui, cx.look().tokens.text.two).named(DETAIL_PAGE, "hw-none").wraps().into_any_element()
 	} else {
-		let rows: Vec<AnyElement> = deadline.problems.iter().map(|p| problem_row(p, next_num.as_ref() == Some(&p.number), cx)).collect();
-		v_flex().id(reg("deadline:hw-problems")).w_full().gap(px(6.)).children(rows).test_support().into_any_element()
+		let mut rows: Vec<AnyElement> = deadline.problems.iter().map(|p| problem_row(p, next_num.as_ref() == Some(&p.number), cx)).collect();
+		let list = h_flex().id(reg("deadline:hw-problems")).w_full().items_start().gap(px(24.));
+		let list = if columns && rows.len() > 1 {
+			let second = rows.split_off(rows.len().div_ceil(2));
+			list.child(v_flex().flex_1().min_w_0().children(rows)).child(v_flex().flex_1().min_w_0().children(second))
+		} else {
+			list.child(v_flex().flex_1().min_w_0().children(rows))
+		};
+		list.test_support().into_any_element()
 	};
 
 	let mut options = vec![ChoiceOption { id: "assign-none".into(), label: "None picked".into() }];
@@ -401,26 +408,26 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 		(tokens.surface.page, tokens.text.one)
 	};
 	let title_fg = if problem.done { tokens.text.two } else { tokens.text.one };
-	let check = problem.done.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one));
+	let check = problem.done.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.text.one));
 	h_flex()
 		.w_full()
 		.min_w_0()
 		.items_center()
-		.gap(px(10.))
+		.gap(px(12.))
+		.py(px(4.))
 		.child(
 			div()
-				.h(px(28.))
-				.min_w(px(38.))
-				.px(px(6.))
+				.relative()
+				.h(px(32.))
+				.w(px(44.))
 				.flex_none()
-				.rounded(tokens.radius.block)
-				.bg(badge_bg)
 				.flex()
 				.items_center()
 				.justify_center()
+				.child(pixel::notched_backdrop(badge_bg, None))
 				.child(Words::new(problem.number.clone(), Role::Count, badge_fg).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
 		)
-		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Body, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Section, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
 		.children(check)
 		.into_any_element()
 }
@@ -474,7 +481,7 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 		.map(|lesson| {
 			let step_meter = lesson.step.or(lesson.problems).map(|count| {
 				let shares: Vec<_> = (0..count.total).map(|i| (1., problem_color(i < count.done, color_index, cx))).collect();
-				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &shares, 1., window, cx))
+				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &shares, 1., None, window, cx))
 			});
 			let tokens = &cx.look().tokens;
 			let tag = lesson.unfinished.then(|| Words::new("In progress", Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("lsn-st-{}", lesson.chat_id)));

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
@@ -64,15 +64,16 @@ pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSna
 	let bg_card = background_card(page, &snap.appearance, window, cx);
 	let reading_card = reading_card(page, &snap.appearance, text_size, window, cx);
 	let icon_card = cfg!(target_os = "macos").then(|| app_icon_card(page, &snap.appearance, cx));
-	let preview_card = live_preview_card(cx);
+	let preview_card = live_preview_card(page, cx);
 
+	// Two even columns (`grid-cols-2`); the reading and icon cards keep 340 px of the left one.
 	if wide {
 		h_flex()
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(v_flex().flex_1().min_w_0().gap(px(24.)).child(bg_card).child(reading_card).children(icon_card))
-			.child(div().w(px(380.)).flex_none().child(preview_card))
+			.child(v_flex().flex_1().min_w_0().gap(px(24.)).child(bg_card).child(div().w(px(340.)).child(reading_card)).children(icon_card.map(|card| div().w(px(340.)).child(card))))
+			.child(div().flex_1().min_w_0().child(preview_card))
 			.into_any_element()
 	} else {
 		v_flex().w_full().gap(px(24.)).child(bg_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
@@ -105,7 +106,7 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 	let p_custom = page.clone();
 	tiles.push(custom_theme_tile(shown_bg, !is_preset, move |window, cx| p_custom.update(cx, |p, cx| p.toggle_custom_hex(window, cx)), cx));
 
-	let grid = h_flex().w_full().flex_wrap().gap(px(10.)).children(tiles).into_any_element();
+	let grid = h_flex().w_full().items_start().gap(px(10.)).children(tiles).into_any_element();
 	let mut rows = vec![grid];
 
 	if custom_open {
@@ -128,48 +129,28 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 	settings_group("background", "Background", rows, cx)
 }
 
+/// A palette as a notched page of its own with three lines of its ink (`ThemeTile`), framed in
+/// ink when it is the one shown.
 fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
-	let (fill, bar, ink) = preset_swatch(hex);
-	let tokens = &cx.look().tokens;
-	let ring = if active { tokens.text.one } else { tokens.surface.track };
-	let slug = name.to_lowercase();
-	Key::new(ctl(PAGE, &format!("theme-{slug}")), KeyKind::Flat)
-		.h_auto()
-		.w(px(76.))
-		.p(px(4.))
-		.child(
-			v_flex()
-				.w_full()
-				.items_center()
-				.gap(px(6.))
-				.child(
-					v_flex()
-						.w_full()
-						.h(px(56.))
-						.p(px(8.))
-						.gap(px(5.))
-						.rounded(tokens.radius.block)
-						.bg(fill)
-						.border_2()
-						.border_color(ring)
-						.child(div().h(px(4.)).w(px(28.)).rounded(px(1.)).bg(ink))
-						.child(div().h(px(3.)).w_full().rounded(px(1.)).bg(bar))
-						.child(div().h(px(3.)).w(px(38.)).rounded(px(1.)).bg(ink).opacity(0.6)),
-				)
-				.child(Words::new(name.to_owned(), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("theme-lbl-{slug}"))),
-		)
-		.on_click(move |_, _, cx| on_pick(cx))
-		.into_any_element()
+	let (fill, _, ink) = preset_swatch(hex);
+	let swatch = v_flex()
+		.gap(px(6.))
+		.child(div().h(px(5.)).w(px(40.)).bg(ink))
+		.child(div().h(px(3.)).w(px(70.)).max_w_full().bg(ink))
+		.child(div().h(px(3.)).w(px(54.)).max_w_full().bg(ink));
+	tile(&format!("theme-{}", name.to_lowercase()), name, (fill, active), swatch, cx).on_click(move |_, _, cx| on_pick(cx)).into_any_element()
 }
 
-fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+/// One of the Background card's seven tiles: a 64 px notched swatch over its 13 px name.
+fn tile(thing: &str, name: &str, (fill, active): (Hsla, bool), inside: impl IntoElement, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let fill = if active { preset_swatch(shown_bg).0 } else { tokens.surface.hover };
-	let ring = if active { tokens.text.one } else { tokens.surface.track };
-	Key::new(ctl(PAGE, "theme-custom"), KeyKind::Flat)
+	let ring = if active { tokens.text.one } else { tokens.surface.border };
+	let words = Words::new(name.to_owned(), Role::Small, tokens.text.one).upright().named(PAGE, &format!("{thing}-lbl"));
+	// No narrower than its name, as a grid column (`grid-cols-7`) keeps its content's width.
+	Key::new(ctl(PAGE, thing), KeyKind::Flat)
+		.flex_1()
 		.h_auto()
-		.w(px(76.))
-		.p(px(4.))
+		.p(px(0.))
 		.child(
 			v_flex()
 				.w_full()
@@ -177,27 +158,44 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 				.gap(px(6.))
 				.child(
 					div()
+						.relative()
 						.w_full()
-						.h(px(56.))
-						.rounded(tokens.radius.block)
-						.bg(fill)
-						.border_2()
-						.border_color(ring)
-						.flex()
-						.items_center()
-						.justify_center()
-						.child(PixelIcon::new(PixelGlyph::Plus).size(px(15.)).color(tokens.text.one)),
+						.h(px(64.))
+						.p(px(2.))
+						.child(pixel::notched_backdrop(ring, None))
+						.child(div().relative().size_full().p(px(8.)).child(pixel::notched_backdrop(fill, None)).child(div().relative().size_full().child(inside))),
 				)
-				.child(Words::new("Custom", Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, "theme-lbl-custom")),
+				.child(if active { words.medium() } else { words }),
 		)
-		.on_click(move |_, window, cx| on_click(window, cx))
-		.into_any_element()
+}
+
+fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let fill = if active { preset_swatch(shown_bg).0 } else { tokens.surface.page };
+	// A plus on a square of the page, on the color it would set (`theme-custom`).
+	let plus = div().size_full().flex().items_center().justify_center().child(
+		div().size(px(26.)).flex().items_center().justify_center().bg(tokens.surface.page).child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one)),
+	);
+	tile("theme-custom", "Custom", (fill, active), plus, cx).on_click(move |_, window, cx| on_click(window, cx)).into_any_element()
 }
 
 fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let font_el = reading_font_block(page, appearance, window, cx);
 	let size_el = text_size_block(page, text_size, window, cx);
-	settings_group("reading", "Reading", vec![font_el, size_el], cx)
+	// A card with no head, its two controls 24 px apart (`appearance-section.tsx`).
+	crate::kit::sheet::sheet(None, cx)
+		.id(reg("settings:card-reading"))
+		.flex()
+		.flex_col()
+		.w_full()
+		.px(px(24.))
+		.pt(px(20.))
+		.pb(px(24.))
+		.gap(px(24.))
+		.child(font_el)
+		.child(size_el)
+		.test_support()
+		.into_any_element()
 }
 
 fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -237,7 +235,7 @@ fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettin
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Reading font", Role::Body, text_one).named(PAGE, "font-lbl"))
+		.child(Words::new("Reading font", Role::Section, text_one).named(PAGE, "font-lbl"))
 		.child(picker)
 		.into_any_element()
 }
@@ -462,7 +460,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Text size", Role::Body, tokens.text.one).named(PAGE, "size-lbl"))
+		.child(Words::new("Text size", Role::Section, tokens.text.one).named(PAGE, "size-lbl"))
 		.child(
 			h_flex()
 				.w_full()
@@ -531,17 +529,8 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 		.into_any_element()
 }
 
-fn live_preview_card(cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let body = v_flex()
-		.w_full()
-		.gap(px(10.))
-		.child(Words::new("Why a derivative is a slope", Role::Title, tokens.text.one).named(PAGE, "prev-h1").wraps())
-		.child(Words::new("Zoom in on a smooth curve and it looks straight.", Role::Reading, tokens.text.one).named(PAGE, "prev-p1").wraps())
-		.child(Words::new("That line's slope is the derivative at the point.", Role::Reading, tokens.text.two).named(PAGE, "prev-p2").wraps())
-		.child(Words::new("Picking the line", Role::Section, tokens.text.one).named(PAGE, "prev-h2").wraps())
-		.child(Words::new("Take two points and slide one toward the other.", Role::Reading, tokens.text.one).named(PAGE, "prev-p3").wraps())
-		.into_any_element();
+fn live_preview_card(page: &Entity<SettingsPage>, cx: &App) -> AnyElement {
+	let body = div().id(reg("settings:preview-prose")).w_full().child(page.read(cx).preview.clone()).test_support().into_any_element();
 	settings_group("preview", "Preview", vec![body], cx)
 }
 

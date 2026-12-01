@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, H
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
+use crate::look::fonts::display_face;
 
 /// Old-style proportional figures for running prose and interface text.
 static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
@@ -16,15 +17,19 @@ static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Ar
 static TABULAR_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("tnum".into(), 1)])));
 
 /// Which of the look's type roles a line takes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
 	/// Shortcut hints, tags, compact marks (`text-sm`, 13 px).
 	Small,
 	Ui,
 	Body,
 	Key,
+	/// The words on a main or danger tile.
+	MainKey,
 	Section,
 	Title,
+	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Literata).
+	Ask,
 	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
 	Display,
 	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
@@ -48,8 +53,10 @@ impl Role {
 			Role::Ui => tokens.type_.ui,
 			Role::Body => tokens.type_.body,
 			Role::Key => tokens.type_.key,
+			Role::MainKey => tokens.type_.main_key,
 			Role::Section => tokens.type_.section,
 			Role::Title => tokens.type_.title,
+			Role::Ask => tokens.type_.ask,
 			Role::Display => tokens.type_.display,
 			Role::Count => tokens.type_.count,
 			Role::Note => tokens.type_.note,
@@ -64,11 +71,11 @@ impl Role {
 
 	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(self.of(tokens).size)),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Small | Role::Ui | Role::Body | Role::Key | Role::Section => SharedString::from(tokens.fonts.ui),
+			Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
 	}
 
@@ -248,13 +255,16 @@ impl RenderOnce for Words {
 		let role = self.role.of(tokens);
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
 		let italic = self.should_italicize(tokens);
+		// Inside a space a quiet count takes the space's second ink, as `.font-count.text-ink-2`
+		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
+		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
 		let line = div()
 			.font_family(self.role.face(tokens))
 			.font_features(self.role.features())
 			.text_size(role.size)
 			.line_height(role.line)
 			.font_weight(weight)
-			.text_color(self.color);
+			.text_color(color);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),

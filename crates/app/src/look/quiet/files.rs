@@ -1,8 +1,7 @@
 //! Quiet's Space Files tab (`Place::Space { page: SpacePage::Files }` and `Place::NoSpace(SpacePage::Files)`):
-//! - Top toolbar: Find field, Groups / Folders view toggle, Linked folder popover (or Link a folder),
-//!   and Add files button.
 //! - Summary header: file count, study/info breakdown, new/removed notes, live linked-folder status,
-//!   Show shortcuts in Finder, and Pick files to study.
+//!   the Groups / Folders view, Show shortcuts in Finder, and Pick files to study. Find, the linked
+//!   folder and Add files are words in the top bar (`top_bar/menus.rs`).
 //! - Groups mode: 2-column wide layout (Recent changes in the side column, collapsible file groups
 //!   in the main column), empty state, and empty-Find "Search inside files" calling `gs_services`.
 //! - Folders mode: resizable split view with live `FileTree` on the left and `FileInspector` +
@@ -12,18 +11,15 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, segmented_on_page};
-use crate::kit::field::on_page;
 use crate::kit::files_in::{DropSpec, drop_zone};
-use crate::kit::files_tab::cards::{folder_status_row, linked_folder_button, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
+use crate::kit::files_tab::cards::{folder_status_row, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
 use crate::kit::pixel::SheetEdge;
-use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::files_tab::model::{
 	FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name, files_summary, grouped_and_filtered, new_since, recent_changes, removed_lately,
 };
@@ -61,7 +57,6 @@ pub(crate) struct FilesModel {
 struct PageSnapshot {
 	tree_read: Read<SpaceTreeData>,
 	view_mode: FilesViewMode,
-	find_input: Entity<InputState>,
 	find_query: String,
 	collapsed: HashSet<SharedString>,
 	show_all_recent: bool,
@@ -92,7 +87,6 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 			PageSnapshot {
 				tree_read: state.tree.clone(),
 				view_mode: state.view_mode,
-				find_input: state.find_input.clone(),
 				find_query: state.find_query.clone(),
 				collapsed: state.collapsed.clone(),
 				show_all_recent: state.show_all_recent,
@@ -133,7 +127,11 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 		.min_h_0()
 		.w_full()
 		.overflow_y_scroll()
-		.child(v_flex().w_full().max_w(max_w).mx_auto().px(side).pt(px(24.)).pb(px(64.)).gap(px(24.)).child(body))
+		.px(side)
+		.pt(px(24.))
+		.pb(px(64.))
+		// The side room is outside the widest line, as on every other page.
+		.child(v_flex().w_full().max_w(max_w).mx_auto().gap(px(24.)).child(body))
 		.test_support();
 	let inner = v_flex().size_full().min_h_0().child(scroll_col).children(foot);
 	let p_drop = model.page.clone();
@@ -164,8 +162,7 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 }
 
 fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let toolbar = toolbar_row(model, record, snap, window, cx);
-	let summary = summary_card(model, record, snap.boxes, cx);
+	let summary = summary_card(model, record, snap, window, cx);
 	let err_el = snap.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "error").wraps());
 	let waiting = record.waiting_proposal.as_ref().map(|prop| waiting_files_card(&model.page, prop, snap.busy, cx));
 	let has_any = !record.files.is_empty() || record.linked_folder.is_some();
@@ -180,7 +177,6 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 		.w_full()
 		.min_w_0()
 		.gap(px(24.))
-		.child(toolbar)
 		.children(summary)
 		.children(err_el)
 		.children(waiting)
@@ -188,70 +184,9 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 		.into_any_element()
 }
 
-fn toolbar_row(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
-	let has_files = !record.files.is_empty();
-	let has_any = has_files || record.linked_folder.is_some();
-	let find_box = has_files.then(|| {
-		let clear_btn = (!snap.find_query.is_empty()).then(|| {
-			let p = model.page.clone();
-			keys::icon(PAGE, "clear-find", PixelGlyph::Close, "Clear search", cx).on_click(move |_, window, cx| p.update(cx, |p, cx| p.clear_find(window, cx)))
-		});
-		h_flex()
-			.flex_1()
-			.min_w(px(180.))
-			.max_w(px(320.))
-			.gap(px(6.))
-			.items_center()
-			.child(div().flex_1().min_w_0().child(on_page(PAGE, "find", &snap.find_input, None, window, cx)))
-			.children(clear_btn)
-	});
-
-	let mode_toggle = has_any.then(|| {
-		let p = model.page.clone();
-		segmented_on_page(
-			"files-view",
-			PAGE,
-			vec![ChoiceOption { id: "view-groups".into(), label: "Groups".into() }, ChoiceOption { id: "view-folders".into(), label: "Folders".into() }],
-			usize::from(snap.view_mode == FilesViewMode::Folders),
-			Rc::new(move |idx, _, cx| p.update(cx, |p, cx| p.set_view_mode(if idx == 1 { FilesViewMode::Folders } else { FilesViewMode::Groups }, cx))),
-			window,
-			cx,
-		)
-	});
-
-	let folder_btn: Option<AnyElement> = if let Some(path) = &record.linked_folder {
-		Some(linked_folder_button(&model.page, path.clone(), &record.folder_status, snap.busy, window, cx))
-	} else {
-		let p = model.page.clone();
-		let mut btn = keys::plain(PAGE, "link-folder", "Link a folder", cx).h(cx.look().tokens.size.bar_key);
-		if !snap.busy {
-			btn = btn.on_click(move |_, _, cx| p.update(cx, FilesPage::pick_folder_to_link));
-		}
-		Some(btn.into_any_element())
-	};
-
-	let p_add = model.page.clone();
-	let mut add_btn = keys::plain(PAGE, "add-files", "Add files", cx).h(cx.look().tokens.size.bar_key);
-	if !snap.busy {
-		add_btn = add_btn.on_click(move |_, _, cx| p_add.update(cx, FilesPage::pick_files_to_add));
-	}
-
-	h_flex()
-		.id(reg("files:toolbar"))
-		.w_full()
-		.flex_wrap()
-		.items_center()
-		.gap(px(8.))
-		.children(find_box)
-		.child(div().flex_1())
-		.children(mode_toggle)
-		.children(folder_btn)
-		.child(add_btn)
-		.test_support()
-		.into_any_element()
-}
-
-fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &App) -> Option<AnyElement> {
+/// The count, the summary with the folder's live line, and the view, Show in Finder and Pick files to
+/// study (`files-head`); Find, the linked folder and Add files are words in the top bar.
+fn summary_card(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapshot, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if record.files.is_empty() && record.linked_folder.is_none() && record.shortcuts_dir.is_none() {
 		return None;
 	}
@@ -291,7 +226,19 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 				});
 			})
 	});
-	let pick_btn = (count > 0 && !boxes).then(|| {
+	let mode_toggle = (count > 0 || record.linked_folder.is_some()).then(|| {
+		let p = model.page.clone();
+		segmented_on_page(
+			"files-view",
+			PAGE,
+			vec![ChoiceOption { id: "view-groups".into(), label: "Groups".into() }, ChoiceOption { id: "view-folders".into(), label: "Folders".into() }],
+			usize::from(snap.view_mode == FilesViewMode::Folders),
+			Rc::new(move |idx, _, cx| p.update(cx, |p, cx| p.set_view_mode(if idx == 1 { FilesViewMode::Folders } else { FilesViewMode::Groups }, cx))),
+			window,
+			cx,
+		)
+	});
+	let pick_btn = (count > 0 && !snap.boxes).then(|| {
 		let p = model.page.clone();
 		keys::plain(PAGE, "pick-to-study", "Pick files to study", cx).on_click(move |_, _, cx| p.update(cx, FilesPage::start_picking))
 	});
@@ -315,7 +262,9 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 					.px(px(24.))
 					.py(px(16.))
 					.child(v_flex().flex_1().min_w(px(200.)).gap(px(6.)).children(summary_el).children(status_el))
-					.child(h_flex().flex_wrap().items_center().gap(px(8.)).children(shortcuts_btn).children(pick_btn)),
+					.children(mode_toggle)
+					.children(shortcuts_btn)
+					.children(pick_btn),
 			)
 			.test_support()
 			.into_any_element(),

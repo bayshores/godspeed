@@ -1,11 +1,11 @@
-//! What the frame keeps in `view-state.json`: text size, Follow, pane widths, folds, unsent
-//! drafts and the views the learner picked.
+//! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts
+//! and the views the learner picked.
 
 use gpui_kit::{App, Context, WeakEntity};
 use gs_json::Json;
 
 use super::Frame;
-use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, progress_fold_key, step_text_size};
+use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, step_text_size};
 
 impl Frame {
 	/// The saved view state; a page reads its kept views here when the frame is free.
@@ -37,15 +37,6 @@ impl Frame {
 		self.view_state.set_pane_width(key, width);
 		self.changes.lesson += 1;
 		self.changes.files += 1;
-		cx.notify();
-	}
-
-	/// Toggles one day group's fold on `space`'s Progress page and saves it to the view-state file.
-	pub(crate) fn toggle_progress_fold(&mut self, space: &str, group: &str, cx: &mut Context<Self>) {
-		let key = progress_fold_key(space, group);
-		let was_open = self.models.progress_group_open(group).or_else(|| self.view_state.state().fold(&key)).unwrap_or(true);
-		self.view_state.set_fold(key, !was_open);
-		self.changes.progress += 1;
 		cx.notify();
 	}
 

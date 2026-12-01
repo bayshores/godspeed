@@ -132,8 +132,6 @@ pub(crate) struct GraphModel {
 	pub(crate) space_name: Option<SharedString>,
 	pub(crate) teacher: SharedString,
 	pub(crate) data: Read<GraphData>,
-	pub(crate) find_open: bool,
-	pub(crate) find_input: Entity<InputState>,
 	pub(crate) matches: Option<FindMatches>,
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
@@ -148,7 +146,6 @@ pub(crate) struct GraphModel {
 	pub(crate) chain_selection: HashSet<String>,
 	pub(crate) expanded_clusters: HashSet<String>,
 	pub(crate) expanded_chains: HashSet<String>,
-	pub(crate) importing: bool,
 	pub(crate) import_errors: Vec<SharedString>,
 	pub(crate) source_error: Option<SharedString>,
 }
@@ -165,8 +162,6 @@ impl GraphModel {
 			space_name,
 			teacher: feed.data().teacher_name(),
 			data: g.data.clone(),
-			find_open: g.find_open,
-			find_input: g.find_input.clone(),
 			matches,
 			selected_topic: g.selected_topic.clone(),
 			selected_fact: g.selected_fact.clone(),
@@ -181,7 +176,6 @@ impl GraphModel {
 			chain_selection: g.chain_selection.clone(),
 			expanded_clusters: g.expanded_clusters.clone(),
 			expanded_chains: g.expanded_chains.clone(),
-			importing: g.importing,
 			import_errors: g.import_errors.clone(),
 			source_error: g.source_error.clone(),
 		}

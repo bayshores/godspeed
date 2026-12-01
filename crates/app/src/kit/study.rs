@@ -1,8 +1,6 @@
 //! Home's study field: the field where a new lesson's topic is typed, the space the lesson goes in
 //! (with two or more open spaces), and "Study", which opens it.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
@@ -14,6 +12,7 @@ use super::menu;
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::home::{HomeModel, HomePage};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// The field, in Literata item size (`17 px` matching `StudyLine`).
 pub(crate) fn study_field(model: &HomeModel, cx: &App) -> Textarea {
@@ -35,7 +34,7 @@ pub(crate) fn study_key(model: &HomeModel, kind: KeyKind, cx: &App) -> Key {
 	let mut key = Key::new(ctl("home", "study"), kind)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
-		.child(Words::new("Study", Role::Key, words).named("home", "study"));
+		.child(Words::new("Study", kind.words_role(), words).named("home", "study"));
 	if busy {
 		key = key.opacity(0.5);
 	} else {
@@ -54,9 +53,9 @@ pub(crate) fn space_chip(model: &HomeModel, window: &mut Window, cx: &mut App) -
 		.max_w(px(180.))
 		.px(px(8.))
 		.gap(px(6.))
-		.child(square(chosen.color_index, cx).size(px(10.)))
+		.child(square(chosen.color_index, cx))
 		.child(Words::new(chosen.name.clone(), Role::Key, tokens.text.two).named("home", "space").cut())
-		.child(Icon::new(IconName::ChevronDown).size(px(14.)).text_color(tokens.text.three));
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three));
 	let page = model.page.clone();
 	Some(div().min_w_0().child(menu::spaces("box-space", trigger, &model.open, move |space, _, cx| page.update(cx, |page: &mut HomePage, cx| page.choose(space, cx)), window, cx)).into_any_element())
 }

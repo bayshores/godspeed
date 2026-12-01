@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 
 use super::ctl;
 use super::keys::{self, Key, KeyKind};
-use super::marks::square;
+use super::marks::{square, step_blocks};
 use super::reg;
 use super::sheet::sheet;
 use super::words::{Role, Words};
@@ -17,9 +17,6 @@ use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::records::progress::Count;
 
-const STEP_W: f32 = 14.;
-const STEP_H: f32 = 6.;
-const STEP_GAP: f32 = 3.;
 
 /// One unfinished lesson projected for Home's Continue card.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,10 +48,10 @@ pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, m
 			.min_w_0()
 			.items_center()
 			.gap(px(8.))
-			.children(newest.color_index.map(|color| square(color, cx).size(px(10.))))
+			.children(newest.color_index.map(|color| square(color, cx)))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(meta_text, Role::Ui, tokens.text.two).named("home", "continue-left").cut()))
 	});
-	let progress = newest.blocks.map(|blocks| step_blocks("home", blocks, newest.color_index, newest.is_homework, cx));
+	let progress = newest.blocks.map(|blocks| blocks_line("home", blocks, newest.is_homework, cx));
 	let action = if main {
 		keys::main("home", "continue-key", newest.key_label, cx)
 	} else {
@@ -99,24 +96,20 @@ pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, m
 	Some(card.into_any_element())
 }
 
-/// Renders the step/problem progress blocks and DotGothic16 count label for a Continue card.
-pub(crate) fn step_blocks(page: &str, blocks: Count, color_index: Option<usize>, is_homework: bool, cx: &App) -> AnyElement {
+/// A Continue card's steps or problems as blocks with how many are done in the count face.
+pub(crate) fn blocks_line(page: &str, blocks: Count, is_homework: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let current = color_index.map_or(tokens.text.one, |color| tokens.spaces[color].fill);
-	let bars = (0..blocks.total.min(12)).map(|at| {
-		let fill = if at < blocks.done { tokens.text.two } else if at == blocks.done { current } else { tokens.surface.track };
-		div().w(px(STEP_W)).h(px(STEP_H)).flex_none().bg(fill)
-	});
 	let count = if is_homework {
 		format!("{} of {} problems done", blocks.done, blocks.total)
 	} else {
 		format!("{} of {}", blocks.done, blocks.total)
 	};
 	h_flex()
+		.flex_wrap()
 		.items_center()
-		.gap(px(10.))
-		.pt(px(2.))
-		.child(h_flex().flex_none().gap(px(STEP_GAP)).children(bars))
+		.gap_x(px(12.))
+		.gap_y(px(6.))
+		.child(step_blocks(blocks.done, blocks.total, cx))
 		.child(Words::new(count, Role::Count, tokens.text.two).named(page, "continue-count"))
 		.into_any_element()
 }
@@ -132,7 +125,7 @@ fn older_row(lesson: &ContinueLesson, frame: &Entity<Frame>, window: &Window, cx
 		.h(px(40.))
 		.px(px(12.))
 		.gap(px(10.))
-		.children(lesson.color_index.map(|color| square(color, cx).size(px(10.))))
+		.children(lesson.color_index.map(|color| square(color, cx)))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(lesson.title.clone(), Role::Section, tokens.text.one).named("home", &thing).cut()))
 		.children(detail)
 		.on_click(go_to(frame, Place::SavedLesson(lesson.chat_id.clone()), window))

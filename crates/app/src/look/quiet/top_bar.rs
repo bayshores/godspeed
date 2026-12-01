@@ -284,7 +284,7 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let has_marker = target_bounds.is_some();
 	let marker = lit_marker_element("top-bar", target_bounds, marker_tone, window, cx);
 
-	let tab_px = if compact { px(8.) } else { px(12.) };
+	let tab_px = if compact { px(8.) } else { px(16.) };
 	let home = wrap_lit_measure(
 		home_lit,
 		&geom,
@@ -427,7 +427,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let menu_id = format!("space-more:{}", space.id);
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	let fill = tokens.spaces[space.color_index % tokens.spaces.len()].fill;
-	let sq = if cfg.lit { div().size(px(8.)).flex_none().bg(cfg.ink) } else { square(space.color_index, cx) };
+	let sq = if cfg.lit { square(space.color_index, cx).bg(cfg.ink) } else { square(space.color_index, cx) };
 	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let work_tag = (!space.found.is_empty() && (!cfg.compact || cfg.lit)).then(|| {
@@ -443,11 +443,11 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 			.child(pixel::notched_backdrop(tag_bg, None))
 			.child(Words::new(count, Role::Small, tag_fg).named("nav", &format!("work-{}", space.id)))
 	});
-	let pad_x = if cfg.compact { px(8.) } else { px(12.) };
+	let pad_x = if cfg.compact { px(8.) } else { px(16.) };
 	let mut tab = Key::new(ctl("nav", &thing), KeyKind::Bar)
 		.h(px(TAB_H))
 		.px(pad_x)
-		.gap(px(6.))
+		.gap(px(8.))
 		.corner(px(0.))
 		.min_w_0()
 		.flex_shrink(1.)
@@ -496,8 +496,9 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 			.min_w_0()
 			.flex_shrink(1.)
 			.items_center()
-			.gap(px(4.))
-			.pr(px(8.))
+			// Compact, the crumb keeps closer to its tab, so the bar's words still fit.
+			.gap(px(if narrow { 4. } else { 16. }))
+			.pr(px(if narrow { 8. } else { 16. }))
 			.opacity(opacity)
 			.child(Words::new("›", Role::Ui, ink).named("top-bar", "crumb-sep"))
 			.child(inner)
@@ -507,7 +508,7 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 
 fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
 	div()
-		.max_w(px(if narrow { 130. } else { 180. }))
+		.max_w(px(if narrow { 130. } else { 480. }))
 		.min_w_0()
 		.child(Words::new(info.title.clone(), Role::Ui, ink).named("head", "where").medium().cut())
 		.into_any_element()

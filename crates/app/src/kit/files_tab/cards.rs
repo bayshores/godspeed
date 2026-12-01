@@ -13,6 +13,8 @@ use super::model::{
 use super::rows::PAGE;
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::fold::{self, FoldSpec};
+use gs_base::time::parse_date;
+use gs_core::spaces::today_note::{day_label, local_day};
 use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
 
@@ -112,10 +114,9 @@ pub(crate) fn folder_status_row(path: &str, status: &FolderStatus, now_ms: i64, 
 		.into_any_element()
 }
 
-/// Anchored Linked folder popover button with full path, problem/skipped lines, Pick folder again,
-/// Show in Finder, and Unlink.
-pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString, status: &FolderStatus, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let trigger = keys::plain(PAGE, "linked-folder", "Linked folder", cx).h(cx.look().tokens.size.bar_key);
+/// "Linked folder" (`trigger`, a word in the top bar) and the card it hangs: the path, what is
+/// skipped, and Pick folder again, Show in Finder and Unlink.
+pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path: SharedString, status: &FolderStatus, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let problem = status.problem;
 	let unreadable = matches!(problem, Some(FolderProblem::Missing | FolderProblem::NotResponding));
 	let skipped = skipped_lines(status.skipped.as_ref());
@@ -240,17 +241,17 @@ pub(crate) fn recent_changes_card(
 			.map(|c| {
 				let kind_word = if c.removed { "Removed" } else { "Added" };
 				let name_color = if c.removed { tokens.text.three } else { tokens.text.one };
-				let kind_color = if c.removed { tokens.status.wrong } else { tokens.text.two };
-				let day = c.at.get(..10).unwrap_or(&c.at).to_owned();
+				let kind_color = if c.removed { tokens.status.wrong } else { tokens.text.one };
+				let day = parse_date(&c.at).map_or_else(|| day_label(c.at.get(..10).unwrap_or(&c.at)), |at| day_label(&local_day(at)));
 				h_flex()
 					.w_full()
 					.min_w_0()
-					.py(px(5.))
-					.px(px(fold::HEAD_SIDE))
-					.gap(px(10.))
+					.items_center()
+					.py(px(6.))
+					.gap(px(12.))
 					.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut()))
-					.child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id)))
-					.child(Words::new(day, Role::Count, tokens.text.three).named(PAGE, &format!("chg-day-{}", c.id)))
+					.child(div().w(px(70.)).flex_none().child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id))))
+					.child(div().w(px(96.)).flex_none().child(Words::new(day, Role::Count, tokens.text.two).named(PAGE, &format!("chg-day-{}", c.id))))
 					.into_any_element()
 			})
 			.collect()
@@ -273,13 +274,14 @@ pub(crate) fn recent_changes_card(
 			title: "Recent changes".into(),
 			count: Some("last 14 days".into()),
 			open: !collapsed,
+			card: true,
 		},
 		body,
 		move |_, _, cx| p_toggle.update(cx, |p, cx| p.toggle_group("recent-changes".into(), cx)),
 		window,
 		cx,
 	);
-	sheet(None, cx).id(reg("files:recent")).flex().flex_col().w_full().p(px(16.)).child(fold_el).test_support().into_any_element()
+	sheet(None, cx).id(reg("files:recent")).flex().flex_col().w_full().px(px(24.)).pt(px(20.)).pb(px(24.)).child(fold_el).test_support().into_any_element()
 }
 
 /// Results card for "Search inside files" (`gs_services` hybrid passage search).

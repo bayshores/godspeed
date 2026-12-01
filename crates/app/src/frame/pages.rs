@@ -10,7 +10,7 @@ use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
-use crate::look::compose::{DeadlineHead, Head};
+use crate::look::compose::{DeadlineHead, Head, TabCounts};
 use crate::look::quiet::{self, DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
 use crate::pages::ask::AskModel;
@@ -21,16 +21,29 @@ use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
 use crate::pages::study::StudyModel;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::spaces::Space;
 
 impl Frame {
+	/// The counts beside `space`'s tabs, from the feed: a fact counts as studied once a lesson made or
+	/// touched it or it has an answer, and a deadline as coming up until it is due.
+	fn tab_counts(&self, space: &Space, cx: &App) -> TabCounts {
+		let data = self.feed.read(cx).data();
+		let studied = data.progress.get(&space.id).and_then(Read::ready).filter(|progress| !progress.facts.is_empty()).map(|progress| {
+			let studied = progress.facts.iter().filter(|fact| fact.in_lessons || fact.tally.answered > 0).count();
+			(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
+		});
+		let deadlines = data.deadlines.ready().map(|deadlines| deadlines.open.iter().filter(|d| d.space_id == space.id && d.due_ms.is_none_or(|due| due > self.now)).count());
+		TabCounts { studied, files: Some(space.file_count), deadlines }
+	}
+
 	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {
 		match self.place.shown() {
 			Place::Home => Head::Home,
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins }
+					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins, counts: self.tab_counts(space, cx) }
 				}
 				// The spaces are being read.
 				None => Head::Named { title: page.name().into() },
@@ -38,7 +51,7 @@ impl Frame {
 			Place::Plugin { space: id, plugin } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins }
+					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins, counts: self.tab_counts(space, cx) }
 				}
 				None => Head::Named { title: plugin.clone() },
 			},
@@ -122,15 +135,13 @@ impl Frame {
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
-				let folds = &self.view_state.state().folds;
-				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, folds, cx));
+				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, cx));
 				let space = ElementId::Name(format!("space:{id}").into());
 				Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::NoSpace(SpacePage::Progress) => {
 				let entities = (frame.clone(), self.progress.clone());
-				let folds = &self.view_state.state().folds;
-				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, folds, cx));
+				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, cx));
 				Rc::new(move |room, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::Space { id, page: SpacePage::Files } => self.files_page(Some(id), frame, cx),
@@ -304,14 +315,6 @@ pub(super) struct Models {
 	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,
-}
-
-impl Models {
-	/// Whether `group` was drawn open in the latest Progress model.
-	pub(super) fn progress_group_open(&self, group: &str) -> Option<bool> {
-		let shown = self.progress.0.as_ref()?.1.shown.ready()?;
-		shown.lessons.groups.iter().find(|each| each.key.as_ref() == group).map(|each| each.open)
-	}
 }
 
 /// A model kept between frames with what it was built from, and built again only once that

@@ -12,6 +12,7 @@ use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Windo
 use super::home_gap::dashed_outline;
 use super::keys::{self, Key, KeyKind};
 use super::marks::done_share;
+use super::pixel;
 use super::popup;
 use super::week_card::card;
 use super::words::{Role, Words, striking};
@@ -22,12 +23,14 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::pages::home::{HomeModel, HomePage, Week, color_index_of};
+use crate::pages::home_next::StarterAction;
 
 /// How Home places the week.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WeekForm {
-	/// The days side by side in even columns, Later last.
-	Band,
+	/// The days side by side in even columns, Later last; `wide` from 1000 px of week, where a
+	/// day's names are at interface size and their times show.
+	Band { wide: bool },
 	/// One row per day that has something, its day word in a column of its own, then its blocks.
 	Agenda,
 }
@@ -35,27 +38,29 @@ pub(crate) enum WeekForm {
 /// The day word's column in the narrow agenda view.
 const AGENDA_DAY: f32 = 76.;
 
-/// "Today" (highlighted), "Sat 28" (date in DotGothic16), or "Later".
+/// "Sat 28" (the date in DotGothic16), today's on the highlighter, or "Later".
 fn head(column: &WeekColumn, at: usize, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let thing = format!("day-{at}");
-	let line = h_flex().w_full().min_h(px(26.)).px(px(6.)).py(px(2.)).flex_none().items_baseline().gap(px(4.));
-	match column.date {
-		_ if column.today => line
-			.bg(tokens.surface.highlight)
-			.child(Words::new("Today", Role::Ui, tokens.text.one).named("week", &thing)),
-		Some(date) => line
-			.child(Words::new(column.short.clone(), Role::Ui, tokens.text.two).named("week", &thing))
-			.child(Words::new(date.to_string(), Role::Count, tokens.text.two).named("week", &format!("{thing}-date"))),
-		None => line.child(Words::new(column.short.clone(), Role::Ui, tokens.text.two).named("week", &thing)),
-	}
-	.into_any_element()
+	let ink = if column.today { tokens.text.one } else { tokens.text.two };
+	let line = h_flex().w_full().min_h(px(26.)).px(px(6.)).py(px(2.)).flex_none().items_baseline().gap(px(4.)).when(column.today, |line| line.bg(tokens.surface.highlight));
+	line.child(Words::new(column.short.clone(), Role::Ui, ink).upright().named("week", &thing))
+		.children(column.date.map(|date| Words::new(date.to_string(), Role::Count, ink).named("week", &format!("{thing}-date"))))
+		.into_any_element()
+}
+
+/// The deadline the next card above the week shows.
+fn shown_deadline(model: &HomeModel) -> Option<SharedString> {
+	model.starters.ready()?.iter().find_map(|starter| match &starter.action {
+		StarterAction::Deadline { deadline_id, .. } => Some(deadline_id.clone()),
+		_ => None,
+	})
 }
 
 /// The week inside Home's Deadlines card.
 pub(crate) fn week(model: &HomeModel, week: &Week, form: WeekForm, window: &mut Window, cx: &mut App) -> AnyElement {
 	let body = match form {
-		WeekForm::Band => band(model, week, window, cx),
+		WeekForm::Band { wide } => band(model, week, wide, window, cx),
 		WeekForm::Agenda => agenda(model, week, window, cx),
 	};
 	div().id(reg("home:week")).w_full().child(glide("week", body, window, cx)).test_support().into_any_element()
@@ -65,7 +70,7 @@ fn nothing_this_week(cx: &App) -> Words {
 	Words::new("Nothing due this week.", Role::Body, cx.look().tokens.text.two).named("week", "nothing")
 }
 
-fn band(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> AnyElement {
+fn band(model: &HomeModel, week: &Week, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well_bg, gap, head_line) = (tokens.surface.hover, px(6.), px(30.));
 	let quiet = !week.has_this_week();
@@ -74,7 +79,7 @@ fn band(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> An
 		.iter()
 		.enumerate()
 		.map(|(at, column)| {
-			let blocks = if quiet && column.date.is_some() { Vec::new() } else { blocks(model, week, (column, at), true, window, cx) };
+			let blocks = if quiet && column.date.is_some() { Vec::new() } else { blocks(model, week, (column, at), (column.date.is_none() || wide, wide), window, cx) };
 			v_flex()
 				.flex_1()
 				.flex_basis(px(0.))
@@ -109,7 +114,7 @@ fn agenda(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> 
 		.enumerate()
 		.filter(|(_, column)| !column.items.is_empty() || column.today)
 		.map(|(at, column)| {
-			let blocks = blocks(model, week, (column, at), false, window, cx);
+			let blocks = blocks(model, week, (column, at), (true, false), window, cx);
 			h_flex()
 				.w_full()
 				.items_start()
@@ -126,11 +131,10 @@ fn agenda(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> 
 }
 
 /// A column's blocks: the first few of a full day and its "+N more", or all once unfolded.
-fn blocks(model: &HomeModel, week: &Week, (column, at): (&WeekColumn, usize), under: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn blocks(model: &HomeModel, week: &Week, (column, at): (&WeekColumn, usize), (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let (first, rest) = cut_column(&column.items);
 	let shown = if model.unfolded { &column.items[..] } else { first };
-	let detail = column.today || column.date.is_none();
-	let mut blocks: Vec<AnyElement> = shown.iter().map(|item| block(model, week, item, (detail, under), window, cx)).collect();
+	let mut blocks: Vec<AnyElement> = shown.iter().map(|item| block(model, week, item, (when, wide), window, cx)).collect();
 	if !rest.is_empty() {
 		let tokens = &cx.look().tokens;
 		let words = if model.unfolded { "Show less".to_owned() } else { format!("+{} more", rest.len()) };
@@ -157,7 +161,9 @@ fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyEl
 	keys::own_press(key.on_click(move |_, _, cx| mark_done(&frame, &id, !done, cx))).into_any_element()
 }
 
-fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+/// One thing due (`WeekBlock`): "late" first when past due, its name, and its time or date under it
+/// when `when`; `wide` sets the name at interface size.
+fn block(model: &HomeModel, week: &Week, item: &WeekItem, (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let id = item.thing.id().clone();
 	let color_index = color_index_of(&model.open, &item.space_id);
@@ -168,35 +174,34 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 	let washed = space_fill.blend(tokens.surface.page.opacity(0.45));
 	let block_fill = space_fill.interpolate(&washed, check);
 	let on_block_ink = tokens.text.on_space.interpolate(&tokens.text.one, check);
-	let lit = model.frame.read(cx).is_target_lit(&format!("deadline:{id}"))
+	// The block the card above shows is picked: framed in ink, as is one the teacher points at.
+	let picked = shown_deadline(model).as_ref() == Some(&id)
+		|| model.frame.read(cx).is_target_lit(&format!("deadline:{id}"))
 		|| model.lit_deadline.as_ref().is_some_and(|(lit_id, moment)| {
 			let moves = &cx.look().moves.lesson;
 			*lit_id == id && moment.at(moves.lit_out, moves.lit_in.length + moves.lit_held, Travel::Tone, window, cx) < 1.
 		});
 	let late = item.late.then(|| {
-		div()
-			.px(px(5.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.status.wrong)
-			.child(Words::new("late", Role::Small, tokens.text.on_space).named("week", &format!("{id}-late")).medium())
+		h_flex()
+			.relative()
+			.flex_none()
+			.h(tokens.size.chip)
+			.px(px(8.))
+			.mb(px(2.))
+			.items_center()
+			.child(pixel::notched_backdrop(tokens.status.wrong, None))
+			.child(Words::new("late", Role::Small, tokens.surface.page).named("week", &format!("{id}-late")).medium())
 	});
-	let fit = |name: Words| if under { name.clamped(3) } else { name.cut() };
 	let name_color = if outline { tokens.text.one } else { on_block_ink };
-	let role = if under { Role::Small } else { Role::Ui };
-	let struck = striking(fit(Words::new(item.name.clone(), role, name_color).named("week", &id)), fit(Words::new(item.name.clone(), role, name_color)), strike);
-	let when_color = if outline || under { tokens.text.two } else { on_block_ink };
-	let when = item.detail.clone().filter(|_| detail).map(|when| Words::new(when, Role::Small, when_color).named("week", &format!("{id}-when")).cut());
-	let rest_mark = if check > 0.01 {
-		div().size(px(14.)).flex_none().flex().items_center().justify_center().opacity(check).child(Icon::new(IconName::Check).size(px(11.)).text_color(name_color)).into_any_element()
-	} else {
-		div().w(px(0.)).into_any_element()
-	};
+	let role = if wide { Role::Ui } else { Role::Small };
+	let struck = striking(Words::new(item.name.clone(), role, name_color).named("week", &id).clamped(3), Words::new(item.name.clone(), role, name_color).clamped(3), strike);
+	let when = item.detail.clone().filter(|_| when).map(|when| Words::new(when, Role::Small, name_color).upright().named("week", &format!("{id}-when")).cut());
 	let hover_tick = div().absolute().top(px(4.)).right(px(4.)).child(tick_key(model, &id, item.done, cx)).into_any_element();
 	let key = if outline {
 		Key::new(ctl("week", &id), KeyKind::Flat)
 			.relative()
 			.corner(px(0.))
-			.child(dashed_outline(if lit { tokens.text.one } else { space_fill }))
+			.child(dashed_outline(if picked { tokens.text.one } else { space_fill }))
 	} else {
 		Key::new(ctl("week", &id), KeyKind::Flat)
 			.relative()
@@ -204,28 +209,25 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (detail, under): (bool
 			.fill_share(1. - 0.25 * check)
 			.corner(px(0.))
 			.border_2()
-			.border_color(if lit { tokens.text.one } else { block_fill })
-			.lead(rest_mark, hover_tick)
+			.border_color(if picked { tokens.text.one } else { block_fill })
 	};
-	let key = key.w_full().min_w_0();
-	let (key, line) = if under {
-		let name_box = div().flex_1().min_w_0().py(px(4.)).child(struck);
-		(
-			key.px(px(6.)).gap(px(4.)).items_start().min_h(px(36.)).child(name_box),
-			(late.is_some() || when.is_some()).then(|| h_flex().min_w_0().px(px(2.)).gap(px(6.)).items_center().children(late).children(when)),
-		)
-	} else {
-		(key.px(px(8.)).gap(px(6.)).min_h(px(36.)).py(px(4.)).children(late).child(div().flex_1().min_w_0().child(struck)).children(when), None)
-	};
-	let block = match week.cards.get(&id).cloned() {
+	let key = key
+		.lead(div(), hover_tick)
+		.w_full()
+		.min_w_0()
+		.min_h(px(40.))
+		.px(px(6.))
+		.py(px(4.))
+		.flex_col()
+		.items_start()
+		.children(late)
+		.child(div().w_full().min_w_0().child(struck))
+		.children(when);
+	match week.cards.get(&id).cloned() {
 		None => key.into_any_element(),
 		Some(shown) => {
 			let (frame, teacher) = (model.frame.clone(), model.teacher.clone());
 			popup::card(format!("week:{id}"), key, Anchor::TopLeft, move |control, window, cx| card(&shown, &frame, color_index, &teacher, &control, window, cx), window, cx)
 		}
-	};
-	match line {
-		None => block,
-		Some(line) => v_flex().w_full().min_w_0().gap(px(3.)).child(block).child(line).into_any_element(),
 	}
 }

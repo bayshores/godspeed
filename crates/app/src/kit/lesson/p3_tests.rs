@@ -47,6 +47,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 		color_index: 2,
 		closed: false,
 		found: Vec::new(),
+		file_count: 0,
 	}]);
 	data
 }

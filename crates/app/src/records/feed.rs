@@ -12,6 +12,7 @@ use gs_base::clock;
 use gs_base::events::EventKind;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_core::spaces::new_files::is_recent;
+use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::today_note::local_day;
 
 use super::Read;
@@ -381,7 +382,8 @@ fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 	}
 }
 
-/// A space's progress, with the note on its record and the pages of its notes folder.
+/// A space's progress, with the description and note of its line in the space list (which leaves
+/// out a note an exam or quiz has passed since) and the pages of its notes folder.
 fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
 	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
@@ -390,7 +392,8 @@ fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgre
 		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
 		None
 	});
-	Ok(Some(SpaceProgress::from_payload(&payload).with_record(app.stores.spaces.get_space(id).as_ref(), notes.as_ref())))
+	let line = app.stores.spaces.get_space(id).map(|record| summarize(&record, clock::now_ms()));
+	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref())))
 }
 
 fn progress_read(what: &str, read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {

@@ -4,12 +4,14 @@
 //! - Actions (`lesson_bar_actions`): `Document` / `Cheat sheet` dock toggles, installed lesson
 //!   plugin words, `Find` (which replaces the other lesson words while open), and `More`.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex};
-use gpui_kit::component::input::Input;
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
+use std::rc::Rc;
 
+use gpui_kit::component::h_flex;
+use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, Window, div, px};
+
+use super::bar_find::{BarFind, Found, bar_find};
 use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::ctl;
@@ -33,7 +35,7 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();
-	let max_w = if narrow { px(100.) } else { px(180.) };
+	let max_w = if narrow { px(100.) } else { px(480.) };
 	let title = Words::new(lesson_title, Role::Ui, ink).named("head", "where").medium().cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.fill(block_bg)
@@ -67,8 +69,9 @@ pub(super) fn lesson_bar_actions(
 			state.panels.active_dock(),
 		)
 	};
-	if let Some((find_field, count, at)) = &finding {
-		return find_row(lesson, find_field, *count, *at, narrow, cx);
+	let find = lesson_find(lesson, finding.as_ref().map(|(field, count, at)| (field, *count, *at)), narrow, cx);
+	if finding.is_some() {
+		return find;
 	}
 	let doc_key = has_docs.then(|| {
 		let page = lesson.clone();
@@ -81,81 +84,36 @@ pub(super) fn lesson_bar_actions(
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
 	});
 	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));
-	let find = {
-		let lesson = lesson.clone();
-		let bar = cx.look().tokens.bar;
-		Key::new(ctl("head", "find"), KeyKind::Bar)
-			.h(px(WORD_H))
-			.px(px(10.))
-			.corner(px(0.))
-			.tip("Find")
-			.child(Icon::new(IconName::Search).size(px(15.)).text_color(bar.ink))
-			.on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
-	};
 	let more = lesson_more(lesson, window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()
-		.children(doc_key)
-		.children(sheet_key)
 		.children(plugin_el)
 		.child(find)
+		.children(doc_key)
+		.children(sheet_key)
 		.child(more)
 		.into_any_element()
 }
 
-/// The find field in the top bar's actions slot, with match count and prev/next/close keys.
-fn find_row(lesson: &Entity<LessonPage>, field: &Entity<gpui_kit::component::input::InputState>, count: usize, at: Option<usize>, narrow: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let well = div()
-		.w(if narrow { px(150.) } else { px(200.) })
-		.h(px(30.))
-		.px(px(8.))
-		.flex()
-		.items_center()
-		.rounded(tokens.radius.field)
-		.bg(bar.card)
-		.border_1()
-		.border_color(bar.edge)
-		.child(Input::new(field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.ui.size).text_color(bar.ink));
-	let said = if field.read(cx).value().is_empty() {
-		None
-	} else if count == 0 {
-		Some("No match".to_owned())
-	} else {
-		at.map(|at| format!("{} of {count}", at + 1))
-	};
-	let step = |thing: &str, icon: IconName, tip: &'static str, forward: bool| {
+/// Find in the lesson's text: the glass, or the field with how many places it found.
+fn lesson_find(lesson: &Entity<LessonPage>, finding: Option<(&Entity<InputState>, usize, Option<usize>)>, narrow: bool, cx: &App) -> AnyElement {
+	let toggle = |lesson: &Entity<LessonPage>| -> Rc<dyn Fn(&mut Window, &mut App)> {
 		let lesson = lesson.clone();
-		Key::new(ctl("head", thing), KeyKind::Bar)
-			.size(px(30.))
-			.justify_center()
-			.tip(tip)
-			.child(Icon::new(icon).size(px(14.)).text_color(bar.ink))
-			.on_click(move |_, _, cx| lesson.update(cx, |lesson, cx| lesson.find_step(forward, cx)))
+		Rc::new(move |window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
-	let close = {
+	let found = finding.map(|(field, count, at)| {
+		let said = if field.read(cx).value().is_empty() {
+			None
+		} else if count == 0 {
+			Some("No match".to_owned())
+		} else {
+			at.map(|at| format!("{} of {count}", at + 1))
+		};
 		let lesson = lesson.clone();
-		Key::new(ctl("head", "find-close"), KeyKind::Bar)
-			.size(px(30.))
-			.justify_center()
-			.tip("Close find")
-			.child(Icon::new(IconName::Close).size(px(14.)).text_color(bar.ink))
-			.on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
-	};
-	h_flex()
-		.id(ctl("head", "find-field"))
-		.flex_none()
-		.items_center()
-		.gap(px(4.))
-		.child(well)
-		.children(said.map(|said| Words::new(said, Role::Count, bar.muted).named("head", "found")))
-		.child(step("find-before", IconName::ChevronUp, "Place before", false))
-		.child(step("find-after", IconName::ChevronDown, "Place after", true))
-		.child(close)
-		.test_support()
-		.into_any_element()
+		Found { said, step: Rc::new(move |forward, _, cx| lesson.update(cx, |lesson, cx| lesson.find_step(forward, cx))) }
+	});
+	bar_find(BarFind { label: "Find in lesson", field: finding.map(|(field, _, _)| field), found, on_open: toggle(lesson), on_close: toggle(lesson), narrow }, cx)
 }
 
 /// Installed lesson plugin words in the Top Bar; lit while their plugin window is open.

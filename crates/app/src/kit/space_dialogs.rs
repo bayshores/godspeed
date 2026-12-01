@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSuppor
 use gs_core::contracts::space::SPACE_ICONS;
 use gs_core::records::teaching_areas::RULES_MAX;
 
+use super::chips::item_chip;
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY};
 use super::field::field;
@@ -294,14 +295,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}
-			h_flex()
-				.items_center()
-				.gap(px(6.))
-				.pl(px(10.))
-				.pr(px(4.))
-				.py(px(4.))
-				.rounded(tokens.radius.block)
-				.bg(bar.card)
+			item_chip(bar.card)
 				.child(Words::new(rule.clone(), Role::Ui, bar.ink).named(PAGE, &format!("rule-{at}")).wraps())
 				.children(saved_by)
 				.child(rm)

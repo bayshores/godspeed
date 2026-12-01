@@ -86,8 +86,8 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 				.px(px(24.))
 				.pb(px(24.))
 				.gap(px(12.))
-				.child(card_head("Deadlines", "this-week", None, cx))
-				.child(no_deadlines(model, window, cx));
+				.child(card_head("Deadlines", "this-week", Some(add_deadline(model, window, cx)), cx))
+				.child(no_deadlines(model, cx));
 			let spaces_el = spaces_card(model, page_w, if narrow { 1 } else { 2 }, false, window, cx);
 			let lower = lower_cards(model, room.width, true, window, cx);
 			v_flex()
@@ -131,7 +131,7 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 
 	let featured = featured_deadline(model, left_w, window, cx);
 	let has_main_above = featured.is_some();
-	let deadlines_el = deadlines_sheet(model, width, window, cx);
+	let deadlines_el = deadlines_sheet(model, width, left_w, window, cx);
 	let overdue = overdue_notice(
 		OverdueModel {
 			frame: model.frame.clone(),
@@ -163,7 +163,6 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 /// Featured next-deadline `.lh-sheet` card with solid space-color DotGothic16 count block flush on
 /// its left edge, title, supporting line + ready chip, and Home's one bright main key.
 fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let narrow = column < CARD_STRIP_BELOW;
 	let content = |rows: &Vec<Starter>, window: &mut Window, cx: &mut App| {
 		let swap = window.use_keyed_state("home:starters-swap", cx, |_, _| Swap::new(rows.clone()));
 		let moves = cx.look().moves.next;
@@ -173,7 +172,7 @@ fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx:
 			swap.drawn(moves, window, cx)
 		});
 		let deadline = drawn.content.iter().find(|s| s.kind == StarterKind::Deadline)?;
-		let card = next_deadline_sheet(model, deadline, narrow, window, cx);
+		let card = next_deadline_sheet(model, deadline, column, window, cx);
 		Some(div().w_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(card).into_any_element())
 	};
 	let part = part(("home", "starters"), &model.starters, |cx| block(column, px(104.), cx), content, ("Couldn't load your deadlines.", &model.frame), window, cx)?;
@@ -185,7 +184,8 @@ fn count_parts(detail: &str) -> (&str, &str) {
 	trimmed.split_once(' ').unwrap_or((trimmed, ""))
 }
 
-fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, window: &Window, cx: &App) -> AnyElement {
+fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: Pixels, window: &Window, cx: &App) -> AnyElement {
+	let narrow = column < CARD_STRIP_BELOW;
 	let tokens = &cx.look().tokens;
 	let color_index = starter.color_index;
 	let block_bg = color_index.map_or(tokens.surface.track, |idx| tokens.spaces[idx].fill);
@@ -234,26 +234,30 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 	let title_el: AnyElement = match &card_words {
 		Some((deadline_id, _)) => Key::new(ctl("home", "starter-deadline-open"), KeyKind::Flat)
 			.px(px(2.))
-			.child(Words::new(title_text, Role::Display, tokens.text.one).named("home", "starter-deadline-title").wraps())
+			.child(Words::new(title_text, Role::Ask, tokens.text.one).named("home", "starter-deadline-title").wraps())
 			.on_click(go_to(&model.frame, Place::Deadline(deadline_id.clone()), window))
 			.into_any_element(),
-		None => Words::new(title_text, Role::Display, tokens.text.one).named("home", "starter-deadline-title").wraps().into_any_element(),
+		None => Words::new(title_text, Role::Ask, tokens.text.one).named("home", "starter-deadline-title").wraps().into_any_element(),
 	};
+	// The line runs on with its chip beside it, as words in a paragraph do; where the two would not
+	// fit beside the key, the line wraps and the chip drops under it.
+	let line_room = column - px(COUNT_BLOCK_W + 48. + 24. + 56.) - width_of(key_words, Role::Section, window, cx);
+	let chip_w = card_words.as_ref().and_then(|(_, w)| w.ready.as_ref()).map_or(px(0.), |ready| width_of(ready, Role::Small, window, cx) + px(28.));
+	let line_fits = line_text.as_ref().is_none_or(|line| narrow || width_of(line, Role::Section, window, cx) + chip_w <= line_room);
 	let sub_el = (line_text.is_some() || ready_chip.is_some()).then(|| {
 		h_flex()
 			.w_full()
 			.flex_wrap()
 			.items_center()
-			.gap(px(10.))
-			.children(line_text.map(|l| Words::new(l, Role::Section, tokens.text.two).named("home", "starter-deadline-line").wraps()))
+			.gap(px(12.))
+			.children(line_text.map(|l| {
+				let line = Words::new(l, Role::Section, tokens.text.two).named("home", "starter-deadline-line");
+				if line_fits { line } else { line.wraps() }
+			}))
 			.children(ready_chip)
 	});
 
-	let main_btn = keys::main("home", "starter-deadline", key_words, cx)
-		.h(px(48.))
-		.min_w(px(124.))
-		.justify_center()
-		.px(px(20.))
+	let main_btn = keys::big(KeyKind::Main, "home", "starter-deadline", key_words, cx)
 		.on_click(run_starter(starter.action.clone(), model.frame.clone()));
 
 	let body = if narrow {
@@ -263,10 +267,10 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 			.flex_1()
 			.min_w_0()
 			.items_center()
-			.gap(px(20.))
+			.gap(px(24.))
 			.px(px(24.))
-			.py(px(18.))
-			.child(v_flex().flex_1().min_w_0().gap(px(4.)).child(title_el).children(sub_el))
+			.py(px(12.))
+			.child(v_flex().flex_1().min_w_0().gap(px(4.)).pb(px(8.)).child(title_el).children(sub_el))
 			.child(div().flex_none().child(main_btn))
 			.into_any_element()
 	};
@@ -279,8 +283,9 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 	}
 }
 
-fn deadlines_sheet(model: &HomeModel, width: Width, window: &mut Window, cx: &mut App) -> AnyElement {
-	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band };
+fn deadlines_sheet(model: &HomeModel, width: Width, card_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	// The week fills the card less its 24 px sides; from 1000 px it sets names larger (`@min-[1000px]`).
+	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band { wide: card_w - px(48.) >= px(1000.) } };
 	let head = card_head("Deadlines", "this-week", Some(add_deadline(model, window, cx)), cx);
 	let blocks = |cx: &App| v_flex().w_full().gap(px(8.)).child(block(px(96.), px(20.), cx)).child(block(px(240.), cx.look().tokens.size.block, cx));
 	let shown = part(("home", "week"), &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
@@ -434,12 +439,12 @@ fn spaces_card(model: &HomeModel, width: Pixels, per_row: usize, fill_height: bo
 fn space_line(space: &SpaceRow, thing: &str, chip: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let two = cx.look().tokens.text.two;
 	let drawn = space_meter(space, thing, two, window, cx);
-	let next = space.next_up.as_ref().filter(|_| !space.segments.is_empty()).map(|next| Words::new(format!("Next up: {next}"), Role::Ui, two).upright().named("home", &format!("{thing}-next")).cut());
-	let summary = (!space.segments.is_empty()).then(|| Words::new(space.line.clone(), Role::Ui, two).upright().named("home", &format!("{thing}-summary")).cut());
+	let next = space.next_up.as_ref().filter(|_| !space.segments.is_empty()).map(|next| Words::new(format!("Next up: {next}"), Role::Ui, two).named("home", &format!("{thing}-next")).wraps());
+	let summary = (!space.segments.is_empty()).then(|| Words::new(space.line.clone(), Role::Ui, two).named("home", &format!("{thing}-summary")).wraps());
 	v_flex()
 		.w_full()
 		.min_w_0()
-		.gap(px(4.))
+		.gap(px(8.))
 		.child(h_flex().w_full().min_w_0().items_center().gap(px(8.)).child(drawn).children(chip))
 		.children(next.or(summary))
 		.into_any_element()
@@ -471,7 +476,7 @@ fn space_item(space: &SpaceRow, width: Pixels, frame: &Entity<Frame>, window: &m
 		.flex_col()
 		.items_stretch()
 		.justify_center()
-		.gap(px(6.))
+		.gap(px(8.))
 		.w(width)
 		.min_w_0()
 		.min_h(tokens.size.spaces_row)

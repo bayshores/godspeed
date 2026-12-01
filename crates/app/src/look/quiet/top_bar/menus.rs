@@ -9,11 +9,13 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
+use super::super::bar_find::{BarFind, bar_find};
 use super::super::lesson_head::lesson_bar_actions;
 use super::super::mock::mock_bar_clock;
 use super::{TAB_H, WORD_H, active_crumb, bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
+use crate::kit::files_tab::cards::linked_folder_button;
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
@@ -22,9 +24,12 @@ use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head};
+use crate::look::compose::{BarPage, FrameParts, Head};
 use crate::magnifier;
+use crate::pages::files::FilesPage;
+use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::spaces::Space;
 
 const APP_MENU: [(&str, IconName, Option<&str>); 6] = [
@@ -166,12 +171,21 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 }
 
 pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let page_words = match &parts.bar_page {
+		Some(BarPage::Files(files)) => files_bar_words(files, narrow, window, cx),
+		Some(BarPage::Graph(graph)) => graph_bar_words(graph, narrow, cx),
+		None => None,
+	};
 	match &parts.head {
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
 			let edit_id = space.id.clone();
 			let edit = bar_word("head", "edit-space", "Edit space", false, cx)
 				.on_click(move |_, window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx)));
+			if let Some((words, finding)) = page_words {
+				// Open, Find takes the place of the page's other words.
+				return Some(h_flex().flex_none().items_center().child(words).when(!finding, |el| el.child(edit)).into_any_element());
+			}
 			Some(edit.into_any_element())
 		}
 		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, window, cx)),
@@ -190,7 +204,8 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			SheetHeadProps { can_export: *can_export, printing: *printing, page },
 			cx,
 		),
-		Head::Home | Head::Named { .. } => None,
+		Head::Named { .. } => page_words.map(|(words, _)| words),
+		Head::Home => None,
 	}
 }
 
@@ -202,8 +217,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 	let open = parts.file_tree.read(cx).open;
 	let bar = cx.look().tokens.bar;
 	let fg = if open { bar.fill } else { bar.ink };
-	let hint_fg = if open { bar.fill.opacity(0.75) } else { bar.muted };
-	let hint = keys::hint("toggle-file-tree").map(|h| Words::new(h, Role::Small, hint_fg).named("head", "file-tree-key"));
+	let hint = keys::keycap("toggle-file-tree", fg, "head", "file-tree-key");
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(px(WORD_H))
 		.px(px(10.))
@@ -282,4 +296,73 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 		})
 		.collect();
 	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
+}
+
+/// The Files page's words (`files-page.tsx` BarActions): Find while it has files, then the linked
+/// folder (or Link a folder) and Add files, which give way while Find is open.
+fn files_bar_words(files: &Entity<FilesPage>, narrow: bool, window: &mut Window, cx: &mut App) -> Option<(AnyElement, bool)> {
+	let page = files.read(cx);
+	let Read::Ready(record) = &page.record else { return None };
+	let (finding, busy, has_files) = (page.finding, page.busy, !record.files.is_empty());
+	let (linked, status) = (record.linked_folder.clone(), record.folder_status.clone());
+	let field = page.find_input.clone();
+	let (open, close) = (files.clone(), files.clone());
+	let find = has_files.then(|| {
+		bar_find(
+			BarFind {
+				label: "Find a file",
+				field: finding.then_some(&field),
+				found: None,
+				on_open: Rc::new(move |window, cx| open.update(cx, |files, cx| files.open_find(window, cx))),
+				on_close: Rc::new(move |window, cx| close.update(cx, |files, cx| files.clear_find(window, cx))),
+				narrow,
+			},
+			cx,
+		)
+	});
+	if finding {
+		return find.map(|find| (find, true));
+	}
+	let folder = match linked {
+		Some(path) => linked_folder_button(bar_word("files", "linked-folder", "Linked folder", false, cx), files, path, &status, busy, window, cx),
+		None => {
+			let files = files.clone();
+			let key = bar_word("files", "link-folder", "Link a folder", false, cx);
+			if busy { key.opacity(0.5) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_folder_to_link)) }.into_any_element()
+		}
+	};
+	let add = {
+		let files = files.clone();
+		let key = bar_word("files", "add-files", "Add files", false, cx);
+		if busy { key.opacity(0.5) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_files_to_add)) }
+	};
+	Some((h_flex().flex_none().items_center().children(find).child(folder).child(add).into_any_element(), false))
+}
+
+/// The Graph page's words (`graph-bar.tsx`): Find while it has facts, and with no space Add files,
+/// which gives way while Find is open.
+fn graph_bar_words(graph: &Entity<GraphPage>, narrow: bool, cx: &App) -> Option<(AnyElement, bool)> {
+	let page = graph.read(cx);
+	let has_facts = page.data.ready().is_some_and(|data| !data.facts.is_empty());
+	let (finding, field) = (page.find_open, page.find_input.clone());
+	let import = (page.scope.is_none() && !finding).then(|| {
+		let key = bar_word("graph", "import-notes", if page.importing { "Adding…" } else { "Add files" }, false, cx);
+		let graph = graph.clone();
+		if page.importing { key.opacity(0.5) } else { key.on_click(move |_, _, cx| graph.update(cx, GraphPage::pick_import_notes)) }
+	});
+	let (open, close) = (graph.clone(), graph.clone());
+	let find = has_facts.then(|| {
+		bar_find(
+			BarFind {
+				label: "Find a topic or fact",
+				field: finding.then_some(&field),
+				found: None,
+				on_open: Rc::new(move |window, cx| open.update(cx, |graph, cx| graph.toggle_find(window, cx))),
+				on_close: Rc::new(move |window, cx| close.update(cx, |graph, cx| graph.close_find(window, cx))),
+				narrow,
+			},
+			cx,
+		)
+	});
+	(find.is_some() || import.is_some()).then(|| (h_flex().flex_none().items_center().children(find).children(import).into_any_element(), finding))
 }

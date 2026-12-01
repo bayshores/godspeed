@@ -7,8 +7,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::space_gaps::Gap;
@@ -31,6 +30,7 @@ use crate::pages::deadlines::DeadlinesPage;
 use crate::records::Read;
 use crate::records::deadlines_page::{SpaceDeadlineRecord, SpaceDeadlinesData, WaitingDeadlineRecord};
 use crate::records::progress::DeadlineProgress;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// Everything needed to draw the Space Deadlines tab for a room.
 pub(crate) struct DeadlinesModel {
@@ -115,7 +115,7 @@ fn ready_body(
 	let ask_btn = keys::quiet(PAGE, "ask-update", format!("Ask {} to update", model.teacher), cx)
 		.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.ask_update(&space_name, cx)));
 	let p_add = model.page.clone();
-	let add_btn = keys::quiet(PAGE, "add-deadline", "+ Add a deadline", cx)
+	let add_btn = keys::quiet_plus(PAGE, "add-deadline", "Add a deadline", cx)
 		.on_click(move |_, window, cx| p_add.update(cx, |p, cx| p.open_add(None, window, cx)));
 
 	let waiting_el = data.waiting_deadline.as_ref().map(|w| waiting_row(&model.page, w, cx));
@@ -193,7 +193,7 @@ fn ready_body(
 }
 
 fn card_grid(name: &'static str, items: Vec<AnyElement>, two_col: bool) -> AnyElement {
-	if !two_col || items.len() <= 1 {
+	if !two_col {
 		return v_flex().id(reg(name)).w_full().gap(px(24.)).children(items).test_support().into_any_element();
 	}
 	let mut rows: Vec<AnyElement> = Vec::with_capacity(items.len().div_ceil(2));
@@ -248,9 +248,9 @@ fn deadline_row(
 		.flex_1()
 		.min_w_0()
 		.h_full()
-		.px(px(20.))
+		.px(px(24.))
 		.py(px(12.))
-		.gap(px(14.))
+		.gap(px(24.))
 		.corner(px(0.))
 		.items_center()
 		.child(
@@ -265,10 +265,10 @@ fn deadline_row(
 			h_flex()
 				.flex_none()
 				.items_center()
-				.gap(px(6.))
+				.gap(px(10.))
 				.children(sheet_btn)
 				.child(done_btn)
-				.child(Icon::new(IconName::ChevronRight).size(px(14.)).text_color(tokens.text.one)),
+				.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.one)),
 		)
 		.on_click(go_to(&model.frame, Place::Deadline(d.id.clone()), window));
 
@@ -329,7 +329,7 @@ fn gap_row(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let title = gap.name.clone().or_else(|| gap.label.clone()).unwrap_or_else(|| "Missing deadline".to_owned());
+	let title = gap.label.clone().or_else(|| gap.name.clone()).unwrap_or_else(|| "Missing deadline".to_owned());
 	let when = gap_due_ms(gap).map(|due| crate::kit::deadlines::model::count_block_parts(due, now_ms));
 	let block_el = count_block(
 		PAGE,
@@ -365,29 +365,22 @@ fn gap_row(
 		.h_full()
 		.min_h(px(84.))
 		.min_w_0()
-		.items_stretch()
-		.bg(tokens.surface.sheet)
+		.items_center()
 		.overflow_hidden()
-		.child(dashed_outline(dash_color))
 		.child(block_el)
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w_0()
-				.px(px(20.))
+				.px(px(24.))
 				.py(px(12.))
-				.gap(px(8.))
-				.justify_center()
-				.child(
-					v_flex()
-						.w_full()
-						.gap(px(3.))
-						.child(Words::new(title, Role::Title, tokens.text.one).named(PAGE, &format!("gap-title-{}", gap.key)).cut())
-						.child(Words::new(gap.line.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("gap-detail-{}", gap.key)).wraps()),
-				)
-				.children(err_el)
-				.child(h_flex().w_full().flex_wrap().justify_end().gap(px(6.)).child(answer_btn).child(add_btn)),
+				.gap(px(3.))
+				.child(Words::new(title, Role::Title, tokens.text.one).named(PAGE, &format!("gap-title-{}", gap.key)).wraps())
+				.child(err_el.unwrap_or_else(|| Words::new(gap.line.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("gap-detail-{}", gap.key)).wraps())),
 		)
+		.child(h_flex().flex_none().items_center().gap(px(10.)).pr(px(24.)).child(answer_btn).child(add_btn))
+		// Drawn last, so the outline runs over the count block too (`lh-dashed` is an outline).
+		.child(dashed_outline(dash_color))
 		.test_support()
 		.into_any_element()
 }

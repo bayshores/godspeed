@@ -7,10 +7,8 @@ use std::collections::HashSet;
 use gpui_kit::SharedString;
 use gs_core::messages::native_messages::{failed_output_call_ids, user_facing_text_of};
 use gs_core::messages::role::Role;
-use gs_core::spaces::today_note::local_day;
 use gs_json::Json;
 
-use crate::derive::home::month_day;
 use crate::derive::learner_files::{LearnerFile, learner_said};
 
 /// The teacher's tool for asking a deadline date, and the one that starts a lesson.
@@ -160,27 +158,6 @@ pub(crate) fn talk_error(message: &str) -> (SharedString, Option<TalkRetry>) {
 	(SharedString::from("The reply stopped with an error."), Some(TalkRetry::Again))
 }
 
-/// Compact age label for a chat row in the Chats list: `just now`, `5m`, `2h`, `3d`, or `Apr 4`.
-pub(crate) fn ago_label(ms: i64, now_ms: i64) -> SharedString {
-	let diff = (now_ms - ms).max(0);
-	let mins = diff / 60_000;
-	if mins < 1 {
-		return SharedString::from("just now");
-	}
-	if mins < 60 {
-		return SharedString::from(format!("{mins}m"));
-	}
-	let hours = mins / 60;
-	if hours < 24 {
-		return SharedString::from(format!("{hours}h"));
-	}
-	let days = hours / 24;
-	if days < 7 {
-		return SharedString::from(format!("{days}d"));
-	}
-	SharedString::from(month_day(&local_day(ms)))
-}
-
 /// Priority status for a chat row: `NeedsYou` wins over `Working`, which wins over `Idle`.
 pub(crate) fn chat_state(running: bool, asking: bool) -> ChatRowState {
 	if asking {
@@ -283,16 +260,6 @@ mod tests {
 		let mut user_replied = asking;
 		user_replied.push(json!({ "role": "user", "content": [{ "type": "text", "text": "Next Friday" }] }));
 		assert!(!asks_date(&user_replied));
-	}
-
-	#[test]
-	fn ago_label_formats_minutes_hours_days_and_older_dates() {
-		let now = 1_776_000_000_000_i64;
-		assert_eq!(ago_label(now - 10_000, now).as_ref(), "just now");
-		assert_eq!(ago_label(now - 5 * 60_000, now).as_ref(), "5m");
-		assert_eq!(ago_label(now - 3 * 3_600_000, now).as_ref(), "3h");
-		assert_eq!(ago_label(now - 4 * 86_400_000, now).as_ref(), "4d");
-		assert!(!ago_label(now - 10 * 86_400_000, now).ends_with('d'));
 	}
 
 	#[test]
