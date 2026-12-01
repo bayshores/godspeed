@@ -259,7 +259,8 @@ impl CheatSheetPage {
 		.detach();
 	}
 
-	/// Prints the current sheet PDF via the native PDFKit print sheet (Mac) or OS PDF viewer.
+	/// Prints the current sheet PDF with the system's print dialog. Print stays busy until the
+	/// dialog closes.
 	pub(crate) fn print_current(&mut self, window: &Window, cx: &mut Context<Self>) {
 		if self.printing {
 			return;
@@ -272,6 +273,7 @@ impl CheatSheetPage {
 		self.printing = true;
 		self.action_error = None;
 		cx.notify();
+		let printer = app.clone();
 		bridge::read(
 			cx,
 			"cheat-sheet-print",
@@ -280,20 +282,32 @@ impl CheatSheetPage {
 				if page.deadline_id.as_ref() != Some(&expected_dl) {
 					return;
 				}
-				page.printing = false;
-				let printed = result.and_then(|r| r).and_then(|path| {
+				let started = result.and_then(|r| r).and_then(|path| {
 					window_handle
-						.update(cx, |_, window, _| crate::os::print::print_pdf(window, &path))
-						.map_err(|err| format!("The window is no longer open: {err}"))?
+						.update(cx, |_, window, cx| crate::os::print::print_pdf(window, &printer, &path, cx))
+						.map_err(|err| format!("The window is no longer open: {err}"))
 				});
-				if let Err(why) = printed {
-					eprintln!("[cheat-sheet] print failed: {why}");
-					page.action_error = Some(SharedString::from(format!("Couldn't print: {why}")));
+				match started {
+					Ok(printing) => cx
+						.spawn(async move |page, cx| {
+							let printed = printing.await;
+							let _ = page.update(cx, |page, cx| page.printed(printed, cx));
+						})
+						.detach(),
+					Err(why) => page.printed(Err(why), cx),
 				}
-				cx.notify();
 			},
 		)
 		.detach();
+	}
+
+	fn printed(&mut self, printed: Result<(), String>, cx: &mut Context<Self>) {
+		self.printing = false;
+		if let Err(why) = printed {
+			eprintln!("[cheat-sheet] print failed: {why}");
+			self.action_error = Some(SharedString::from(format!("Couldn't print: {why}")));
+		}
+		cx.notify();
 	}
 
 	/// True while an approval card's inline steering input is open.

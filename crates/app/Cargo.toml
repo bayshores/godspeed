@@ -36,6 +36,8 @@ merman = { version = "0.11.0", default-features = false, features = ["all-diagra
 # Verifies minisign signatures on downloaded update archives.
 minisign-verify = "0.3.0"
 os_info.workspace = true
+# The window's native handle, which the print dialogs open over.
+raw-window-handle = "0.6.2"
 ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-layout.workspace = true
@@ -57,10 +59,18 @@ objc2-app-kit = { workspace = true, features = ["NSApplication", "NSButton", "NS
 objc2-foundation = { workspace = true, features = ["NSData", "NSError", "NSGeometry", "NSObjCRuntime", "NSString", "NSURL", "block2"] }
 objc2-pdf-kit = { workspace = true, features = ["PDFDocument", "PDFPage", "objc2-app-kit"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
-raw-window-handle = "0.6.2"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
+
+# The print dialog, and the PDF's pages drawn for the printer.
+[target.'cfg(target_os = "windows")'.dependencies]
+gs-pdf.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Controls_Dialogs"] }
+
+# The desktop's print portal; gpui already brings this version for its file dialogs.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "print", "raw_handle", "wayland"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

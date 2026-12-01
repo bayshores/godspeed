@@ -7,7 +7,7 @@
 | Color | `appearance.background` from `<data>/settings.json`, read for each new window, else Graphite `#0c0c0c`. |
 | Title | `godspeed`, then the page's `document.title` (empty and unchanged titles skipped). |
 | Mac title bar | `TitleBarStyle::Overlay`, `hidden_title(true)`, `traffic_light_position(16, 25)`. |
-| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it. |
+| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it (Alt pressed with any other key in between does nothing). |
 | First paint | Starts hidden on `boot/index.html`, a blank page with no background. Moves to the app once the server is ready; `show_window` shows it. |
 | Show fallback | 5 s after the first finished load of an app page, the shell shows a window still hidden. |
 | Other settings | `zoom_hotkeys_enabled(false)`, `disable_drag_drop_handler()`, and on the Mac `allow_link_preview(false)`. |
@@ -131,5 +131,15 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 ### Printing
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
+
+The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes.
+
+| System | What opens | Code |
+|---|---|---|
+| Mac | The PDFKit sheet, as above. | `crates/app/src/os/mac/print.rs` |
+| Windows | The system print dialog (`PrintDlgExW`) over the window: printer, pages and copies. Each chosen page is drawn by pdfium at the printer's resolution, up to 300 dpi, and placed at its own size, scaled down only to fit and centered. The dialog and the printer run on a thread of their own. | `crates/app/src/os/print/win.rs` |
+| Linux | The desktop's print portal (`org.freedesktop.portal.Print`): `PreparePrint` shows the dialog over the window, then `Print` hands the portal the PDF with the chosen settings. | `crates/app/src/os/print/linux.rs` |
+
+On Windows and Linux, when the dialog cannot open (no print portal, a dialog error), the PDF opens in the default viewer instead and the reason is logged as `[print]`. Cancelling the dialog prints nothing and shows nothing. A failure after the learner chose Print shows under the sheet as "Couldn't print: …".
 
 The app icon is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#app-icon).
