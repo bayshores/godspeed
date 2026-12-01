@@ -109,14 +109,17 @@ fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::fram
 	page
 }
 
-/// Move holds until another space is picked; "No space", the last row, is picked from the keys
-/// with Space, as a radio is (Enter is the dialog's own key).
+/// Move holds until another space is picked. Tab reaches the group at its picked row, and Up moves
+/// the pick round to "No space", the last row, as in a radio group.
 fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
-	let last = ctl("move-lesson", &format!("space-{}", rows - 1));
-	tab_to(cx, window, &last);
-	cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+	let picked = cx.update_window(window, |_, window, _| (0..rows).find(|at| window.find(ctl("move-lesson", &format!("space-{at}"))).checked() == Some(true))).unwrap().expect("no row is picked");
+	tab_to(cx, window, &ctl("move-lesson", &format!("space-{picked}")));
+	cx.update_window(window, |_, window, cx| window.press("up", cx)).unwrap();
 	settle(cx, window);
+	let last = ctl("move-lesson", &format!("space-{}", rows - 1));
+	let (checked, focused) = cx.update_window(window, |_, window, _| (window.find(last.clone()).checked(), window.find(last.clone()).focused())).unwrap();
+	assert_eq!((checked, focused), (Some(true), Some(true)), "Up did not move the pick and the keys round to the last row");
 	// With the keys, the row wears no fill: only its box is ringed, as Tauri's label is drawn.
 	let row = cx.update_window(window, |_, window, _| window.find(last).bounds()).unwrap();
 	let shot = headless::picture(cx, window, "lesson-move-lesson-1500");

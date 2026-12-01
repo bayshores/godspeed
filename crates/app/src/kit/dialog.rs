@@ -169,7 +169,7 @@ pub(crate) struct FootQuestion {
 pub(crate) fn foot_question(q: FootQuestion, keep: impl Fn(&mut Window, &mut App) + 'static, go: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	// It rises in from when it is first drawn, as Tauri's `.lh-rise` does. Reduced motion turns
 	// that off whole, so the fade travels as a place does and is skipped with the rise.
-	let asked = *window.use_keyed_state(ElementId::Name(format!("rise:{}:{}", q.page, q.ask).into()), cx, |_, cx| Moment::now(cx)).read(cx);
+	let asked = Moment::first_drawn(ElementId::Name(format!("rise:{}:{}", q.page, q.ask).into()), window, cx);
 	let rise = cx.look().moves.rise;
 	let risen = asked.at(rise.enter, Duration::ZERO, Travel::Place, window, cx);
 	let bar = cx.look().tokens.bar;

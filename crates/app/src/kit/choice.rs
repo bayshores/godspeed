@@ -165,7 +165,6 @@ fn segmented_with(
 		.collect();
 	let list = h_flex().gap(gap).items_center().children(items);
 	let body = sliding(id, list, (count > 0).then_some(active), picked_tone, window, cx);
-	let on_arrow = on_pick;
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.relative()
@@ -174,26 +173,41 @@ fn segmented_with(
 		.flex_none()
 		.items_center()
 		.child(pixel::notched_backdrop(fill, None))
-		.on_key_down(move |event: &KeyDownEvent, window, cx| {
-			if count == 0 || event.keystroke.modifiers.modified() {
-				return;
-			}
-			let current = handles.iter().position(|handle| handle.is_focused(window)).unwrap_or(active);
-			let next = match event.keystroke.key.as_str() {
-				"left" => (current + count - 1) % count,
-				"right" => (current + 1) % count,
-				_ => return,
-			};
-			cx.stop_propagation();
-			window.prevent_default();
-			if let Some(handle) = handles.get(next) {
-				window.focus(handle, cx);
-			}
-			on_arrow(next, window, cx);
-		})
+		.on_key_down(arrow_picks(handles, active, (&["left"], &["right"]), on_pick))
 		.child(body)
 		.test_support()
 		.into_any_element()
+}
+
+/// The arrow keys of a pick-one group: a key in `back` or `ahead` moves the pick through `handles`,
+/// wrapping round, and takes the keys with it.
+pub(crate) fn arrow_picks(
+	handles: Vec<gpui_kit::FocusHandle>,
+	active: usize,
+	(back, ahead): (&'static [&'static str], &'static [&'static str]),
+	on_pick: OnPickIndex,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+	move |event, window, cx| {
+		let count = handles.len();
+		if count == 0 || event.keystroke.modifiers.modified() {
+			return;
+		}
+		let current = handles.iter().position(|handle| handle.is_focused(window)).unwrap_or(active);
+		let key = event.keystroke.key.as_str();
+		let next = if back.contains(&key) {
+			(current + count - 1) % count
+		} else if ahead.contains(&key) {
+			(current + 1) % count
+		} else {
+			return;
+		};
+		cx.stop_propagation();
+		window.prevent_default();
+		if let Some(handle) = handles.get(next) {
+			window.focus(handle, cx);
+		}
+		on_pick(next, window, cx);
+	}
 }
 
 /// Select trigger implementing `Selectable` so `kit::menu::menu` marks it open while its list shows.

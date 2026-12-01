@@ -24,7 +24,7 @@ const LINE_EDGE: f32 = 1.;
 
 pub(crate) fn confidence_bars(page: &str, bars: &[Bar], window: &mut Window, cx: &mut App) -> AnyElement {
 	let key = ElementId::Name(format!("bars:{page}").into());
-	let shown = *window.use_keyed_state(key.clone(), cx, |_, cx| Moment::now(cx)).read(cx);
+	let shown = Moment::first_drawn(key.clone(), window, cx);
 	let moves = cx.look().moves.meter;
 	let columns: Vec<AnyElement> = window.with_element_namespace(key, |window| {
 		bars.iter()
