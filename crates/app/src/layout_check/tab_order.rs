@@ -55,6 +55,9 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 	cx.update_window(window, |_, window, _| {
 		let elements = window.elements();
 		let region = within.and_then(|name| elements.iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|element| element.path().to_vec()));
+		let groups: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioGroup)).map(|element| element.path()).collect();
+		let radios: Vec<(&[ElementId], bool)> =
+			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioButton)).map(|element| (element.path(), element.checked() == Some(true))).collect();
 		let mut found: Vec<Control> = Vec::new();
 		for element in &elements {
 			if let Some(prefix) = &region
@@ -62,10 +65,17 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			{
 				continue;
 			}
-			// A radio that is not picked is no Tab stop: its group's picked radio is the one stop,
-			// and the arrows move the pick, as in a browser.
-			if element.disabled() == Some(true) || (element.role() == Some(gpui_kit::Role::RadioButton) && element.checked() == Some(false)) {
+			if element.disabled() == Some(true) {
 				continue;
+			}
+			if element.role() == Some(gpui_kit::Role::RadioButton) {
+				let group = groups.iter().find(|group| element.path().starts_with(group));
+				let mates: Vec<&(&[ElementId], bool)> = radios.iter().filter(|(path, _)| group.is_some_and(|group| path.starts_with(group)) || *path == element.path()).collect();
+				let picked: Vec<bool> = mates.iter().map(|(_, picked)| *picked).collect();
+				let at = mates.iter().position(|(path, _)| *path == element.path()).unwrap_or(0);
+				if !radio_stop(&picked, at) {
+					continue;
+				}
 			}
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
 			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|seen| seen.name == name) {
@@ -148,6 +158,16 @@ impl<T> Round<T> {
 		let reached: Vec<String> = self.stops.iter().map(|(name, _)| name.clone()).collect();
 		let held = (!self.back).then(|| format!("tab reach: Tab never came back to the first control, held after {:?}", reached.last()));
 		held.into_iter().chain(reach_breach(names, &reached)).collect()
+	}
+}
+
+/// Whether the radio `at` of a group whose radios are `picked` or not is the group's one Tab stop:
+/// its picked radio, or its first when none is picked, as in a browser, where the arrows move the
+/// pick.
+fn radio_stop(picked: &[bool], at: usize) -> bool {
+	match picked.iter().position(|&is| is) {
+		Some(chosen) => chosen == at,
+		None => at == 0,
 	}
 }
 
@@ -276,6 +296,12 @@ fn only_a_control_that_walks_its_parts_is_one_stop_and_a_trap_or_a_second_stop_f
 	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", TIME, "ctl:d:close"]).is_empty(), "a control reached again later is reached twice");
 	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", "ctl:d:save", "ctl:d:close"]).is_empty(), "a second stop inside a control is a second stop");
 	assert!(!walked(&["ctl:d:close", TIME, "ctl:d:save", "ctl:d:save", "ctl:d:save", "ctl:d:save"]).is_empty(), "keys held in the last control never come back");
+}
+
+#[test]
+fn a_radio_group_is_one_stop_at_its_picked_radio_or_its_first_when_none_is_picked() {
+	assert_eq!((0..3).map(|at| radio_stop(&[false, true, false], at)).collect::<Vec<_>>(), [false, true, false]);
+	assert_eq!((0..3).map(|at| radio_stop(&[false, false, false], at)).collect::<Vec<_>>(), [true, false, false]);
 }
 
 /// The part of the frame a control is in, by its id's page part.

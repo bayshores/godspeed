@@ -112,6 +112,11 @@ fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::fram
 /// Move holds until another space is picked. Tab reaches the group at its picked row, and Up moves
 /// the pick round to "No space", the last row, as in a radio group.
 fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let group = cx.update_window(window, |_, window, _| {
+		let group = window.find(gpui_kit::ElementId::Name("move-lesson:spaces".into()));
+		(group.role(), group.label().map(str::to_owned))
+	});
+	assert_eq!(group.unwrap(), (Some(gpui_kit::Role::RadioGroup), Some("Space".to_owned())), "the rows are not one radio group named Space");
 	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
 	let picked = cx.update_window(window, |_, window, _| (0..rows).find(|at| window.find(ctl("move-lesson", &format!("space-{at}"))).checked() == Some(true))).unwrap().expect("no row is picked");
 	tab_to(cx, window, &ctl("move-lesson", &format!("space-{picked}")));

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FocusHandle, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::choice::{OnPickIndex, arrow_picks};
 use super::ctl;
@@ -49,7 +49,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	let MoveActions { pick, cancel, confirm } = acts;
 	let options: Vec<(Option<SharedString>, SharedString)> =
 		spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]).collect();
-	// One radio group, as Tauri's: the picked row is its one Tab stop, and the arrows move the pick.
+	// The rows' one Tab stop is the picked row, or the first when none is; the arrows move the pick.
 	let picked_at = options.iter().position(|(id, _)| *id == target).unwrap_or(0);
 	let handles: Vec<FocusHandle> = (0..options.len()).map(|at| focus::handle(&ctl(NAME, &format!("space-{at}")), window, cx).tab_stop(at == picked_at)).collect();
 	let (ids, arrow_pick): (Vec<Option<SharedString>>, OnPickSpace) = (options.iter().map(|(id, _)| id.clone()).collect(), pick.clone());
@@ -60,7 +60,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	});
 	let arrows = arrow_picks(handles.clone(), picked_at, (&["up", "left"], &["down", "right"]), on_index);
 	let rows: Vec<AnyElement> =
-		options.into_iter().enumerate().map(|(at, (id, name))| space_row(at, (at == picked_at, from == id), name, busy, (id, pick.clone(), handles[at].clone()), window, cx)).collect();
+		options.into_iter().enumerate().map(|(at, (id, name))| space_row(at, (target == id, from == id), name, busy, (id, pick.clone(), handles[at].clone()), window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 
@@ -79,7 +79,16 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		.w_full()
 		.gap(px(14.))
 		.child(Words::new(title, Role::Body, bar.ink).named(NAME, "title").cut())
-		.child(v_flex().w_full().children(rows).when(!busy, |group| group.on_key_down(arrows)))
+		.child(
+			v_flex()
+				.id(ElementId::Name(format!("{NAME}:spaces").into()))
+				.role(A11yRole::RadioGroup)
+				.aria_label("Space")
+				.w_full()
+				.children(rows)
+				.when(!busy, |group| group.on_key_down(arrows))
+				.test_support(),
+		)
 		.child(Words::new(NOTE, Role::Ui, bar.muted).named(NAME, "note").wraps())
 		.children(error)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
