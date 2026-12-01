@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::dialog::{self, CANCEL, Card, Open};
-use super::keys::{Key, KeyKind};
+use super::focus;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
@@ -46,10 +46,10 @@ pub(crate) struct MoveActions {
 pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MoveLesson { open, title, spaces, from, target, busy, error } = view;
 	let MoveActions { pick, cancel, confirm } = acts;
+	let options = spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]);
+	let rows: Vec<AnyElement> = options.enumerate().map(|(at, (id, name))| space_row(at, (target == id, from == id), name, busy, (id, pick.clone()), window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let options = spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]);
-	let rows: Vec<Key> = options.enumerate().map(|(at, (id, name))| space_row(at, (target == id, from == id), name, busy, (id, pick.clone()), cx)).collect();
 
 	let on_cancel = cancel.clone();
 	let mut cancel_key = dialog::plain_key(NAME, "cancel", CANCEL, cx).disabled(busy);
@@ -76,11 +76,21 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 }
 
 /// One pick of the radio group, as Tauri's `CheckRow` draws it: the drawn box, the space's name and,
-/// for the space the lesson is in, "current" at the right.
-fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick): (Option<SharedString>, OnPickSpace), cx: &App) -> Key {
+/// for the space the lesson is in, "current" at the right. The row has no fill of its own; from the
+/// keyboard the box wears a ring in the ink and drops its cut corners, as Tauri's box does.
+fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick): (Option<SharedString>, OnPickSpace), window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let thing = format!("space-{at}");
-	let backdrop = if picked { pixel::notched_backdrop(bar.ink, None) } else { pixel::notched_backdrop(bar.fill, Some(bar.ink)) };
+	let control = ctl(NAME, &thing);
+	let keys = focus::handle(&control, window, cx);
+	let keyboard = !busy && keys.is_focused(window) && window.last_input_was_keyboard();
+	let ring = focus::ring_off(bar.ink, px(2.), keyboard, &control, window, cx);
+	let face = match (keyboard, picked) {
+		(false, true) => pixel::notched_backdrop(bar.ink, None),
+		(false, false) => pixel::notched_backdrop(bar.fill, Some(bar.ink)),
+		(true, true) => div().absolute().inset_0().bg(bar.ink).into_any_element(),
+		(true, false) => div().absolute().inset_0().bg(bar.fill).border_2().border_color(bar.ink).into_any_element(),
+	};
 	let check_box = div()
 		.relative()
 		.size(px(20.))
@@ -88,20 +98,25 @@ fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, bus
 		.flex()
 		.items_center()
 		.justify_center()
-		.child(backdrop)
-		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.fill)));
+		.child(face)
+		.children(picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar.fill)))
+		.children(ring);
 	let note = current.then(|| Words::new("current", Role::Ui, bar.muted).named(NAME, &format!("{thing}-current")));
-	let mut row = Key::new(ctl(NAME, &thing), KeyKind::Bar)
+	let row = h_flex()
+		.id(control)
 		.w_full()
 		.py(px(6.))
-		.px(px(8.))
 		.gap(px(10.))
-		.disabled(busy)
 		.child(check_box)
 		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Ui, bar.ink).named(NAME, &thing).cut()))
 		.children(note);
-	if !busy {
-		row = row.on_click(move |_, window, cx| pick(id.clone(), window, cx));
+	if busy {
+		return row.test_support().into_any_element();
 	}
-	row
+	row.cursor_pointer()
+		.on_click(move |_, window, cx| pick(id.clone(), window, cx))
+		.test_support()
+		.track_focus(&keys)
+		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+		.into_any_element()
 }

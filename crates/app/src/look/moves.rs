@@ -29,6 +29,8 @@ pub(crate) struct Moves {
 	pub(crate) nudge: Duration,
 	/// A row arriving in a list fades in.
 	pub(crate) arrive: Move,
+	/// A thing arriving once in its place (`.lh-rise`), as a dialog's foot question does.
+	pub(crate) rise: Rise,
 	/// A group's chevron turning as the group folds or opens.
 	pub(crate) turn: Move,
 	pub(crate) lesson: LessonMoves,
@@ -43,6 +45,13 @@ pub(crate) struct PopMoves {
 	pub(crate) enter: Move,
 	pub(crate) travel: Pixels,
 	pub(crate) leave: Move,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Rise {
+	/// It fades in as it rises `by` into its place.
+	pub(crate) enter: Move,
+	pub(crate) by: Pixels,
 }
 
 #[derive(Clone, Copy)]

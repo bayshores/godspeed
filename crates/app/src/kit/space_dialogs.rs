@@ -68,7 +68,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	};
 
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.bar.wrong).named(PAGE, "error").wraps());
-	let foot = dialog_foot(dialog_entity, &mode, asking, busy, loading || load_failed, cx);
+	let foot = dialog_foot(dialog_entity, &mode, asking, (busy, loading || load_failed), window, cx);
 	let scroll = dialog_entity.read(cx).scroll.clone();
 	let max_body_h = (window.viewport_size().height - px(220.)).max(px(200.));
 	let scrollable = div()
@@ -314,7 +314,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 		.into_any_element()
 }
 
-fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, asking: Option<SpaceDialogAsk>, busy: bool, disabled: bool, cx: &App) -> AnyElement {
+fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, asking: Option<SpaceDialogAsk>, (busy, disabled): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	if asking == Some(SpaceDialogAsk::Discard) {
@@ -328,6 +328,7 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 			ask,
 			move |_, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask),
 			move |window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)),
+			window,
 			cx,
 		);
 	}

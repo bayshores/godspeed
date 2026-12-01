@@ -87,11 +87,11 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
-	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, nudge, arrive, turn, lesson, pop, dialog } = moves;
+	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, nudge, arrive, rise, turn, lesson, pop, dialog } = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, activity.width.length,
-		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length,
+		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
 	]
 	.len()
@@ -101,7 +101,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 18);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -255,6 +255,39 @@ fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
 	settle(&mut cx, window);
 	check_drawn(&mut cx, window, "dialog leave (end)");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "dialog leave at rest asked for frames");
+}
+
+/// Covers `rise`: the space dialog's "Discard your changes?" rises 4 px into its place as it fades
+/// in, and under reduced motion it is in its place at once.
+#[test]
+fn rise_breaks_no_rule_rests_quietly_and_is_skipped_under_reduced_motion() {
+	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("menu", "new-space"));
+	settle(&mut cx, window);
+	let foot_top = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.find(reg("space-dialog:discard")).bounds().top())).unwrap();
+	// A typed name is what Add a space asks about before it closes.
+	click(&mut cx, window, ctl("space-dialog", "name"));
+	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
+	settle(&mut cx, window);
+	let ask = |cx: &mut HeadlessAppContext| {
+		press_key(cx, window, "escape");
+		draw(cx, window);
+	};
+	ask(&mut cx);
+	let start = foot_top(&mut cx);
+	check_stages(&mut cx, window, 80, 300, "rise", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:space-dialog"), label));
+	let rested = foot_top(&mut cx);
+	assert!((start - rested - 4.).abs() < 0.5, "the question rose {} px, not 4", start - rested);
+
+	click(&mut cx, window, ctl("space-dialog", "discard-keep"));
+	settle(&mut cx, window);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	ask(&mut cx);
+	assert!((foot_top(&mut cx) - rested).abs() < 0.5, "under reduced motion the question did not start in its place");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the question under reduced motion asked for frames");
 }
 
 struct RevealProbe {

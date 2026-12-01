@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, SharedString, point, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{CHAT_ID, PAGE_BYTES};
@@ -109,6 +109,22 @@ fn seed_panels(cx: &mut HeadlessAppContext, frame: &gpui_kit::Entity<crate::fram
 	page
 }
 
+/// Move holds until another space is picked; "No space", the last row, is picked from the keys
+/// with Space, as a radio is (Enter is the dialog's own key).
+fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
+	let last = ctl("move-lesson", &format!("space-{}", rows - 1));
+	tab_to(cx, window, &last);
+	cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+	settle(cx, window);
+	// With the keys, the row wears no fill: only its box is ringed, as Tauri's label is drawn.
+	let row = cx.update_window(window, |_, window, _| window.find(last).bounds()).unwrap();
+	let shot = headless::picture(cx, window, "lesson-move-lesson-1500");
+	let card = *shot.image.get_pixel(((f32::from(row.right()) - 8.) * shot.scale) as u32, ((f32::from(row.bottom()) + 7.) * shot.scale) as u32);
+	let blank = Bounds::from_corners(point(row.right() - px(120.), row.top() + px(2.)), point(row.right() - px(4.), row.bottom() - px(2.)));
+	assert_eq!(headless::differing(&shot, blank, card, 3), 0, "the row with the keys wears a fill");
+}
+
 fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str) {
 	let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
 	let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
@@ -182,12 +198,8 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-move"));
 	settle(&mut cx, window);
-	// Move holds until another space is picked; "No space" is the last row.
-	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
-	click_in_sight(&mut cx, window, ctl("move-lesson", &format!("space-{}", rows - 1)));
-	settle(&mut cx, window);
+	pick_no_space_from_the_keys(&mut cx, window);
 	check_dialog_rules(&mut cx, window, "reg:dialog:move-lesson");
-	headless::picture(&mut cx, window, "lesson-move-lesson-1500");
 	click_in_sight(&mut cx, window, ctl("move-lesson", "cancel"));
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| page.read(cx).space().map(|s| s.as_ref().to_owned())).as_deref(), Some("spc_prob"));

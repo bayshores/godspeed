@@ -74,7 +74,7 @@ fn dialog_body(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &m
 	let time_row = time_section(entity, &time_state, time_enabled, busy, window, cx);
 	let files_el = files_section(entity, window, cx);
 	let done_el = is_edit.then(|| done_checkbox(entity, done, busy, cx));
-	let foot_el = dialog_footer(entity, cx);
+	let foot_el = dialog_footer(entity, window, cx);
 	let bar = cx.look().tokens.bar;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(DIALOG_PAGE, "error").wraps());
 
@@ -212,7 +212,7 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, c
 	key.into_any_element()
 }
 
-fn dialog_footer(entity: &Entity<DeadlineDialogState>, cx: &App) -> AnyElement {
+fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (asking, saved_name, mock_count, busy) = {
 		let s = entity.read(cx);
 		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy)
@@ -221,7 +221,7 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, cx: &App) -> AnyElement {
 		Some(DialogAsk::Discard) => {
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
 			let ask = FootQuestion { page: DIALOG_PAGE, ask: "discard", line: "Discard your changes?".into(), note: None, keep: "Keep editing", go: "Discard", quiet: true, busy };
-			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.force_close(window, cx)), cx);
+			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.force_close(window, cx)), window, cx);
 			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		Some(DialogAsk::Remove) => {
@@ -229,7 +229,7 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, cx: &App) -> AnyElement {
 			let line = format!("Remove {name}? This can't be undone.").into();
 			let ask = FootQuestion { page: DIALOG_PAGE, ask: "remove", line, note: mocks_removed_line(mock_count).map(Into::into), keep: "Cancel", go: "Remove deadline", quiet: false, busy };
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
-			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)), cx);
+			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)), window, cx);
 			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		None => {

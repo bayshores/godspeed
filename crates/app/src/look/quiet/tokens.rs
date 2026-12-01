@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::{FontWeight, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
-use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, SwapMoves};
+use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Plate, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
 
 pub(crate) fn tokens() -> Tokens {
@@ -217,6 +217,7 @@ pub(crate) fn moves() -> Moves {
 		focus: Move::ms(110, out),
 		nudge: Duration::from_millis(400),
 		arrive: Move::ms(160, out),
+		rise: Rise { enter: Move::ms(160, out), by: px(4.) },
 		turn: Move::ms(160, out),
 		lesson: LessonMoves {
 			wait: Move::ms(160, out),
