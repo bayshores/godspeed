@@ -1,11 +1,14 @@
 //! `Words`: the one way a line of text is drawn, in the look's face, size, OpenType numerals,
 //! quiet italic voice, and line height.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{ElementExt as _, SelectableText};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
+use gpui_kit::{AnyElement, AnyView, App, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
@@ -250,7 +253,7 @@ pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pix
 }
 
 impl RenderOnce for Words {
-	fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let role = self.role.of(tokens);
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
@@ -274,15 +277,46 @@ impl RenderOnce for Words {
 		let line = if self.struck { line.line_through() } else { line };
 		let line = if italic { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
+		let full = self.text.clone();
 		let text: AnyElement = match (&self.name, self.selectable) {
 			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
 			_ => self.text.into_any_element(),
 		};
 		let element: AnyElement = match self.name {
-			Some(name) => line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text).test_support().into_any_element(),
+			Some(name) => {
+				let line = line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text);
+				let lines = match self.fit {
+					Fit::Cut => Some(1),
+					Fit::Clamped(lines) => Some(lines),
+					Fit::Own | Fit::Wraps => None,
+				};
+				match lines {
+					Some(lines) => full_on_hover(line, (full, self.role, lines), &name, window, cx).test_support().into_any_element(),
+					None => line.test_support().into_any_element(),
+				}
+			}
 			None => line.child(text).into_any_element(),
 		};
 		element
+	}
+}
+
+/// Shows the whole of words cut to `lines` lines in a tooltip, as the Tauri app's hover titles
+/// do, but only when they are cut: the words are measured against the room they were given.
+fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, lines): (SharedString, Role, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+	let cut = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
+	let (measure, seen, tip) = (full.clone(), cut.clone(), full);
+	line.on_prepaint(move |bounds, window, cx| seen.set(width_of(&measure, role, window, cx) > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
+		if cut.get() { Tooltip::new(tip.clone()).build(window, cx) } else { AnyView::from(cx.new(|_| NoTip)) }
+	})
+}
+
+/// A tooltip with nothing in it, for words that fit their room.
+struct NoTip;
+
+impl Render for NoTip {
+	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		div()
 	}
 }
 
@@ -366,5 +400,46 @@ mod headless_tests {
 			}
 		})
 		.unwrap();
+	}
+
+	/// Two names in 90 point boxes, far apart: one long enough to be cut, one that fits.
+	#[cfg(target_os = "macos")]
+	struct TwoNames;
+
+	#[cfg(target_os = "macos")]
+	impl Render for TwoNames {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let ink = cx.look().tokens.text.one;
+			let slot = |left: f32, words: Words| div().absolute().top(gpui_kit::px(20.)).left(gpui_kit::px(left)).w(gpui_kit::px(90.)).flex().child(words);
+			div()
+				.size_full()
+				.bg(cx.look().tokens.surface.page)
+				.child(slot(20., Words::new("Lecture 2 - Conditional Independence.md", Role::Ui, ink).named("t", "long").cut()))
+				.child(slot(400., Words::new("Notes", Role::Ui, ink).named("t", "short").cut()))
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_cut_name_shows_in_full_on_hover_and_one_that_fits_shows_no_tip() {
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Bounds, MouseMoveEvent, PlatformInput, point, px, size};
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(720.), px(240.)), |_, cx| cx.new(|_| TwoNames));
+		let mut hover_and_look = |x: f32| {
+			for _ in 0..2 {
+				cx.run_until_parked();
+				cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			}
+			let at = point(px(x), px(30.));
+			cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx)).unwrap();
+			cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			let picture = crate::headless::picture(&mut cx, window, "words-full-on-hover");
+			crate::headless::ink_in(&picture, Bounds::new(point(px(x - 60.), px(45.)), size(px(300.), px(120.))))
+		};
+		assert!(hover_and_look(60.) > 200, "the cut name showed no tooltip");
+		assert_eq!(hover_and_look(420.), 0, "a name that fits showed a tooltip");
 	}
 }
