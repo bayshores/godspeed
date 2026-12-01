@@ -17,12 +17,14 @@ use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, quick_file_tree_drawer};
+use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::settings::{tab_key_bare, tab_row_sliding};
+use crate::kit::words::{Role, Words};
 use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head, Width};
+use crate::look::compose::{FrameParts, Head, TabCounts, Width};
 use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
@@ -150,7 +152,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let bar = top_bar(&parts, window, cx);
 	let right_strip = strip(&parts, window, cx);
 	let space_tabs = match &parts.head {
-		Head::Space { space, page, active_plugin, plugins } => Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), Width::of(page_room), window, cx)),
+		Head::Space { space, page, active_plugin, plugins, counts } => Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx)),
 		_ => None,
 	};
 	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx);
@@ -267,6 +269,7 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full,
 fn space_tabs_bar(
 	frame: &Entity<Frame>,
 	(space, page, active_plugin, plugins): (&Space, Option<SpacePage>, Option<&SharedString>, &[ShownPlugin]),
+	counts: TabCounts,
 	width: Width,
 	window: &mut Window,
 	cx: &mut App,
@@ -286,7 +289,10 @@ fn space_tabs_bar(
 				picked_idx = Some(i);
 			}
 			let place = Place::Space { id: space.id.clone(), page: tab };
-			tab_key_bare("head", &thing, tab.name(), picked, cx).on_click(go_to(frame, place, window)).into_any_element()
+			let ink = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
+			let keycap = (tab == SpacePage::Graph).then(|| keys::keycap("jump-graph", ink, "head", "tab-graph-key")).flatten();
+			let count = counts.of(tab).map(|count| Words::new(count, Role::Count, spot).named("head", &format!("{thing}-count")));
+			tab_key_bare("head", &thing, tab.name(), picked, cx).gap(px(7.)).children(keycap).children(count).on_click(go_to(frame, place, window)).into_any_element()
 		})
 		.collect();
 	let base_len = SpacePage::ALL.len();

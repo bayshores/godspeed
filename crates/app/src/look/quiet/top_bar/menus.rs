@@ -202,8 +202,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 	let open = parts.file_tree.read(cx).open;
 	let bar = cx.look().tokens.bar;
 	let fg = if open { bar.fill } else { bar.ink };
-	let hint_fg = if open { bar.fill.opacity(0.75) } else { bar.muted };
-	let hint = keys::hint("toggle-file-tree").map(|h| Words::new(h, Role::Small, hint_fg).named("head", "file-tree-key"));
+	let hint = keys::keycap("toggle-file-tree", fg, "head", "file-tree-key");
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(px(WORD_H))
 		.px(px(10.))

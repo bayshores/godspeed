@@ -15,6 +15,8 @@ pub(crate) struct Space {
 	/// When each file a scan of its linked folder found lately was added: read only while the
 	/// summary says a scan found some in the last few days.
 	pub(crate) found: Vec<String>,
+	/// How many files the space holds, counted beside its Files tab.
+	pub(crate) file_count: usize,
 }
 
 impl Space {
@@ -27,6 +29,7 @@ impl Space {
 			color_index: stored.map_or(0, |n| n as usize - 1),
 			closed: summary["closed"].as_bool() == Some(true),
 			found: Vec::new(),
+			file_count: summary["fileCount"].as_f64().map_or(0, |n| n as usize),
 		}
 	}
 
@@ -45,7 +48,7 @@ mod tests {
 	#[test]
 	fn a_summary_keeps_its_id_name_color_and_closed_and_missing_fields_are_empty() {
 		let space = Space::from_summary(&json!({ "id": "spc_1", "name": "Calculus", "closed": true, "color": 3, "fileCount": 3 }));
-		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, closed: true, found: vec![] });
+		assert_eq!(space, Space { id: "spc_1".into(), name: "Calculus".into(), color_index: 2, closed: true, found: vec![], file_count: 3 });
 		let bare = Space::from_summary(&json!({ "id": "spc_2" }));
 		assert_eq!((bare.name.as_ref(), bare.color_index, bare.closed), ("", 0, false));
 		assert_eq!(Space::from_summary(&json!({ "id": "spc_3", "color": 9 })).color_index, 0, "a color outside 1 to 8 is the first");

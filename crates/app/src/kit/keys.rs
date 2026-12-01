@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
 
 use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
+use super::pixel;
 use super::pixel_icon::PixelIcon;
 use super::words::{Role, Words};
 use super::{ctl, focus, keymap};
@@ -293,6 +294,23 @@ impl RenderOnce for Key {
 /// The key of the action `id` of the app's one list, as the short text shown beside it.
 pub(crate) fn hint(id: &str) -> Option<SharedString> {
 	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
+}
+
+/// The key of the action `id` as a keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with the
+/// key in `ink` at 13 px, drawn inside the button after its label; none when the action has no key.
+pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
+	let key = hint(id)?;
+	Some(
+		div()
+			.relative()
+			.flex_none()
+			.flex()
+			.items_center()
+			.px(px(5.))
+			.child(pixel::notched_backdrop(ink.opacity(0.14), None))
+			.child(Words::new(key, Role::Small, ink).upright().named(page, thing))
+			.into_any_element(),
+	)
 }
 
 fn written(key: &str, mac: bool) -> String {

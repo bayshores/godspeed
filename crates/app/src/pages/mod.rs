@@ -106,12 +106,12 @@ pub(crate) const GONE: &str = "This page doesn't exist.";
 pub(crate) enum SpacePage {
 	Progress,
 	Files,
-	Deadlines,
 	Graph,
+	Deadlines,
 }
 
 impl SpacePage {
-	pub(crate) const ALL: [SpacePage; 4] = [SpacePage::Progress, SpacePage::Files, SpacePage::Deadlines, SpacePage::Graph];
+	pub(crate) const ALL: [SpacePage; 4] = [SpacePage::Progress, SpacePage::Files, SpacePage::Graph, SpacePage::Deadlines];
 
 	pub(crate) fn name(self) -> &'static str {
 		match self {

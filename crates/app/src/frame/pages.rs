@@ -10,7 +10,7 @@ use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
-use crate::look::compose::{DeadlineHead, Head};
+use crate::look::compose::{DeadlineHead, Head, TabCounts};
 use crate::look::quiet::{self, DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
 use crate::pages::ask::AskModel;
@@ -21,16 +21,29 @@ use crate::pages::lesson::LessonModel;
 use crate::pages::progress::ProgressModel;
 use crate::pages::study::StudyModel;
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 use crate::records::spaces::Space;
 
 impl Frame {
+	/// The counts beside `space`'s tabs, from the feed: a fact counts as studied once a lesson made or
+	/// touched it or it has an answer, and a deadline as coming up until it is due.
+	fn tab_counts(&self, space: &Space, cx: &App) -> TabCounts {
+		let data = self.feed.read(cx).data();
+		let studied = data.progress.get(&space.id).and_then(Read::ready).filter(|progress| !progress.facts.is_empty()).map(|progress| {
+			let studied = progress.facts.iter().filter(|fact| fact.in_lessons || fact.tally.answered > 0).count();
+			(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
+		});
+		let deadlines = data.deadlines.ready().map(|deadlines| deadlines.open.iter().filter(|d| d.space_id == space.id && d.due_ms.is_none_or(|due| due > self.now)).count());
+		TabCounts { studied, files: Some(space.file_count), deadlines }
+	}
+
 	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {
 		match self.place.shown() {
 			Place::Home => Head::Home,
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins }
+					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins, counts: self.tab_counts(space, cx) }
 				}
 				// The spaces are being read.
 				None => Head::Named { title: page.name().into() },
@@ -38,7 +51,7 @@ impl Frame {
 			Place::Plugin { space: id, plugin } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins }
+					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins, counts: self.tab_counts(space, cx) }
 				}
 				None => Head::Named { title: plugin.clone() },
 			},

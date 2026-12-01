@@ -153,8 +153,8 @@ fn check_sidebar_add_space_menu_and_no_space_progress() {
 		|_| {
 			let mut snap = progress_full(clock::now_ms());
 			if let Read::Ready(spaces) = &mut snap.spaces {
-				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new() });
-				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new() });
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
+				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0 });
 			}
 			let unspaced = json!({
 				"lessons": [{

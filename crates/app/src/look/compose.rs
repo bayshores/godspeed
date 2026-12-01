@@ -79,7 +79,7 @@ pub(crate) enum Head {
 	/// Home: date and clock live in the Top Bar on every page.
 	Home,
 	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
-	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
+	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin>, counts: TabCounts },
 	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
 	/// that show in lessons where the services list them.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
@@ -102,6 +102,27 @@ impl Head {
 			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
 			Head::Deadline(head) => head.space.as_ref().map(|s| s.color_index),
 			Head::Home | Head::Named { .. } => None,
+		}
+	}
+}
+
+/// The counts beside a space's tabs (`tabCount`): the share of its facts studied, in percent, its
+/// files, and its deadlines still coming up; none while its read is out.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TabCounts {
+	pub(crate) studied: Option<u32>,
+	pub(crate) files: Option<usize>,
+	pub(crate) deadlines: Option<usize>,
+}
+
+impl TabCounts {
+	/// The count shown beside `page`'s tab: the studied share reads "19%".
+	pub(crate) fn of(&self, page: SpacePage) -> Option<String> {
+		match page {
+			SpacePage::Progress => self.studied.map(|n| format!("{n}%")),
+			SpacePage::Files => self.files.map(|n| n.to_string()),
+			SpacePage::Deadlines => self.deadlines.map(|n| n.to_string()),
+			SpacePage::Graph => None,
 		}
 	}
 }
