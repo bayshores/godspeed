@@ -58,17 +58,16 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 	let model_row = show_model.then(|| draw_model_row(state, &model_list, saved_model.as_deref(), window, cx));
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
-	let foot_box = foot.map(|el| v_flex().w_full().pt(px(14.)).gap(px(12.)).child(div().w_full().h(px(1.)).bg(tokens.surface.border)).child(el));
-
+	// Its parts 16 px apart, the rows close with their own room (`AgentCard`), the foot under them.
 	v_flex()
 		.id(reg("agent:card"))
 		.w_full()
-		.gap(px(14.))
+		.gap(px(16.))
 		.child(h_flex().w_full().items_center().justify_between().gap(px(12.)).child(switcher))
-		.child(v_flex().w_full().gap(px(10.)).children(drawn_rows))
+		.child(v_flex().w_full().children(drawn_rows))
 		.children(model_row)
 		.children(err_el)
-		.children(foot_box)
+		.children(foot)
 		.test_support()
 		.into_any_element()
 }
@@ -147,30 +146,31 @@ fn draw_card_row(state: &Entity<AgentSetupState>, row: CardRow, busy: bool, copi
 
 	v_flex()
 		.w_full()
+		.py(px(8.))
 		.gap(px(6.))
 		.child(
 			h_flex()
 				.w_full()
-				.min_h(px(28.))
+				.min_h(px(40.))
 				.items_center()
 				.justify_between()
-				.gap(px(10.))
+				.gap(px(12.))
 				.child(
 					h_flex()
 						.flex_1()
 						.min_w_0()
 						.items_center()
-						.gap(px(8.))
+						.gap(px(12.))
 						.child(mark)
-						.child(Words::new(row.name, Role::Body, tokens.text.one).named(PAGE, &format!("{id}-name")))
+						.child(Words::new(row.name, Role::Section, tokens.text.one).named(PAGE, &format!("{id}-name")))
 						.children(fact_el)
 						.children(note_el),
 				)
 				.children(keys_row),
 		)
-		.children(tip_el.map(|el| div().pl(px(24.)).w_full().child(el)))
-		.children(signing_el.map(|el| div().pl(px(24.)).w_full().child(el)))
-		.children(cmd_el.map(|el| div().pl(px(24.)).w_full().child(el)))
+		.children(tip_el.map(|el| div().pl(px(28.)).w_full().child(el)))
+		.children(signing_el.map(|el| div().pl(px(28.)).w_full().child(el)))
+		.children(cmd_el.map(|el| div().pl(px(28.)).w_full().child(el)))
 		.into_any_element()
 }
 
@@ -280,8 +280,9 @@ fn draw_model_row(state: &Entity<AgentSetupState>, models: &[AgentModelOption], 
 		.w_full()
 		.items_center()
 		.justify_between()
-		.gap(px(16.))
-		.child(Words::new("Model", Role::Body, tokens.text.two).named(PAGE, "model-label"))
-		.child(div().w(px(220.)).flex_none().child(control))
+		.gap(px(24.))
+		.py(px(8.))
+		.child(Words::new("Model", Role::Section, tokens.text.one).named(PAGE, "model-label"))
+		.child(div().w(px(224.)).flex_none().child(control))
 		.into_any_element()
 }

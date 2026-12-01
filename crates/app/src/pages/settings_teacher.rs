@@ -40,7 +40,8 @@ impl SettingsTeacherPage {
 		let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. claude --model sonnet"));
 		let name_sub = cx.subscribe_in(&name_input, window, |this, _, event: &InputEvent, window, cx| match event {
 			InputEvent::Change => cx.notify(),
-			InputEvent::PressEnter { .. } => this.save_name(window, cx),
+			// Kept on Return or on leaving the field, when it changed (`CommitInput`).
+			InputEvent::PressEnter { .. } | InputEvent::Blur if this.name_input.read(cx).value().trim() != this.teacher_name.as_ref() => this.save_name(window, cx),
 			_ => {}
 		});
 		let cmd_sub = cx.subscribe(&command_input, |this, _, event: &InputEvent, cx| {

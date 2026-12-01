@@ -479,8 +479,9 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 			.min_w_0()
 			.flex_shrink(1.)
 			.items_center()
-			.gap(px(16.))
-			.pr(px(16.))
+			// Compact, the crumb keeps closer to its tab, so the bar's words still fit.
+			.gap(px(if narrow { 4. } else { 16. }))
+			.pr(px(if narrow { 8. } else { 16. }))
 			.opacity(opacity)
 			.child(Words::new("›", Role::Ui, ink).named("top-bar", "crumb-sep"))
 			.child(inner)

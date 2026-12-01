@@ -92,7 +92,8 @@ pub(super) fn lesson_bar_actions(
 			.gap(px(8.))
 			.tip("Find")
 			.child(PixelIcon::new(PixelGlyph::Search).color(bar.ink))
-			.children(keys::keycap("find", bar.ink, "head", "find-key"))
+			// Compact, the glass alone, so the lesson's bar words still fit.
+			.children((!narrow).then(|| keys::keycap("find", bar.ink, "head", "find-key")).flatten())
 			.on_click(move |_, window, cx| lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx)))
 	};
 	let more = lesson_more(lesson, window, cx);

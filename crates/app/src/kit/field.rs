@@ -6,7 +6,7 @@
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::pixel;
@@ -66,6 +66,6 @@ pub(crate) fn on_page(page: &str, thing: &str, state: &Entity<InputState>, error
 fn field_with(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, fill: gpui_kit::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let focused = state.read(cx).focus_handle(cx).is_focused(window);
 	let tokens = &cx.look().tokens;
-	let input = Input::new(state).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.body.size).line_height(tokens.type_.body.line).text_color(tokens.text.one);
+	let input = Input::new(state).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.body.size).line_height(tokens.type_.body.line).text_color(tokens.text.one).px(px(0.));
 	well_with(WellSpec { page, thing, focused, full_width: true, error }, fill, div().flex_1().min_w_0().child(input), window, cx)
 }

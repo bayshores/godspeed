@@ -294,7 +294,6 @@ pub(crate) struct Sizes {
 	pub(crate) page_max_w: Pixels,
 	/// Activity docked beside the page.
 	pub(crate) activity: Pixels,
-	pub(crate) nav_row: Pixels,
 	/// Page sub-head height (when a page draws a head row).
 	pub(crate) head: Pixels,
 	pub(crate) starter_row: Pixels,

@@ -382,9 +382,10 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
 
-		// 2. Pop-up card (week card) at 4 widths.
+		// 2. Pop-up card (week card) at 4 widths; narrow, the week sits below the next card.
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
+		super::reach::scroll_to(&mut cx, window, &ctl("week", "dl_mid"));
 		click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
 		check_overlay(&mut cx, window, "reg:card:week:dl_mid", &format!("week card at {width}"));
 

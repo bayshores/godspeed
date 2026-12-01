@@ -127,7 +127,7 @@ impl FieldsHarness {
 		let (raised_bg, text_one, text_two) = (tokens.surface.raised, tokens.text.one, tokens.text.two);
 		let e1 = entity.clone();
 		let open_fold = fold(
-			FoldSpec { page: PAGE, thing: "fold-open".into(), motion_key: "fields:fold-open".into(), title: "Study notes".into(), count: Some("2".into()), open: self.fold_open },
+			FoldSpec { page: PAGE, thing: "fold-open".into(), motion_key: "fields:fold-open".into(), title: "Study notes".into(), count: Some("2".into()), open: self.fold_open, card: false },
 			v_flex().w_full().px(px(12.)).py(px(8.)).gap(px(4.))
 				.child(Words::new("Lecture 1 — Bayes' rule", Role::Body, text_one).named(PAGE, "fold-row-1"))
 				.child(Words::new("Lecture 2 — Conditional probability", Role::Body, text_two).named(PAGE, "fold-row-2")),
@@ -136,7 +136,7 @@ impl FieldsHarness {
 		);
 		let e2 = entity.clone();
 		let shut_fold = fold(
-			FoldSpec { page: PAGE, thing: "fold-shut".into(), motion_key: "fields:fold-shut".into(), title: "Earlier weeks".into(), count: Some("3".into()), open: self.fold_shut },
+			FoldSpec { page: PAGE, thing: "fold-shut".into(), motion_key: "fields:fold-shut".into(), title: "Earlier weeks".into(), count: Some("3".into()), open: self.fold_shut, card: false },
 			div().px(px(12.)).py(px(8.)).child(Words::new("Archived notes", Role::Body, text_two).named(PAGE, "fold-shut-row")),
 			move |_, _, cx| e2.update(cx, |this, cx| { this.fold_shut = !this.fold_shut; cx.notify(); }),
 			window, cx,

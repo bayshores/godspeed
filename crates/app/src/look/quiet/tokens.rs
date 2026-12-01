@@ -121,7 +121,6 @@ fn sizes() -> Sizes {
 		strip_w: px(28.),
 		page_max_w: px(1460.),
 		activity: px(360.),
-		nav_row: px(36.),
 		head: px(44.),
 		starter_row: px(40.),
 		spaces_row: px(52.),

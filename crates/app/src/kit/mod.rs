@@ -12,6 +12,7 @@ pub(crate) mod agent_card;
 mod agent_card_state;
 pub(crate) mod ask;
 pub(crate) mod cheat_sheet;
+pub(crate) mod chips;
 pub(crate) mod choice;
 pub(crate) mod confidence;
 pub(crate) mod date;

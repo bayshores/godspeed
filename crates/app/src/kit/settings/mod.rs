@@ -220,12 +220,13 @@ pub(crate) fn tab_key_bare(page: &str, thing: &str, label: impl Into<SharedStrin
 /// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.
 pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	// Each row keeps its own room above and below (`SettingsGroup`), so the rows stack close.
 	let inner = v_flex()
 		.id(reg(&format!("settings:group-{id}")))
 		.w_full()
-		.gap(px(14.))
-		.child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}")))
-		.children(rows)
+		.gap(px(12.))
+		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}"))))
+		.child(v_flex().w_full().children(rows))
 		.test_support();
 	crate::kit::sheet::sheet(None, cx)
 		.id(reg_fills(&format!("settings:card-{id}"), "settings cards stretch to match the tallest card in their row"))
@@ -250,13 +251,15 @@ pub(crate) fn settings_row(thing: &str, label: impl Into<SharedString>, hint: Op
 		.flex_wrap()
 		.items_center()
 		.justify_between()
-		.gap(px(12.))
+		.gap_x(px(24.))
+		.gap_y(px(12.))
+		.py(px(14.))
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w(px(180.))
-				.gap(px(3.))
-				.child(Words::new(label, Role::Body, tokens.text.one).named(PAGE, &format!("lbl-{thing}")))
+				.gap(px(2.))
+				.child(Words::new(label, Role::Section, tokens.text.one).named(PAGE, &format!("lbl-{thing}")))
 				.children(hint_el),
 		)
 		.child(div().flex_none().max_w_full().child(control))
