@@ -59,6 +59,8 @@ pub(crate) struct SettingsTeachingPage {
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) instructions_scroll: ScrollHandle,
 	read_gen: u64,
+	/// Teaching saves started. A read begun before or during one leaves the saved settings alone.
+	saves: u64,
 	search_gen: u64,
 	_read: Option<Task<()>>,
 	_search_read: Option<Task<()>>,
@@ -113,6 +115,7 @@ impl SettingsTeachingPage {
 			scroll: ScrollHandle::new(),
 			instructions_scroll: ScrollHandle::new(),
 			read_gen: 0,
+			saves: 0,
 			search_gen: 0,
 			_read: None,
 			_search_read: None,
@@ -133,6 +136,7 @@ impl SettingsTeachingPage {
 		let Some(app) = self.app.clone() else { return };
 		self.read_gen = self.read_gen.wrapping_add(1);
 		let token = self.read_gen;
+		let saves = (!self.busy).then_some(self.saves);
 		self._read = Some(bridge::run(
 			cx,
 			"load teaching settings",
@@ -148,10 +152,12 @@ impl SettingsTeachingPage {
 				}
 				match res {
 					Ok((s, seg, notes)) => {
-						this.settings = match s {
-							Ok(v) => Read::Ready(v),
-							Err(e) => Read::Failed(e),
-						};
+						if saves == Some(this.saves) {
+							this.settings = match s {
+								Ok(v) => Read::Ready(v),
+								Err(e) => Read::Failed(e),
+							};
+						}
 						this.segments = match seg {
 							Ok(v) => Read::Ready(v),
 							Err(e) => Read::Failed(e),
@@ -161,9 +167,10 @@ impl SettingsTeachingPage {
 							Err(e) => Read::Failed(e),
 						};
 					}
-					Err(err) => {
+					Err(err) if saves == Some(this.saves) => {
 						this.settings = Read::Failed(err);
 					}
+					Err(err) => eprintln!("[settings] teaching settings read dropped after a save: {err}"),
 				}
 				cx.notify();
 			},
@@ -213,6 +220,7 @@ impl SettingsTeachingPage {
 		let Some(app) = self.app.clone() else { return };
 		let prev = self.settings.ready().map(|v| v.agent_raw.clone());
 		self.busy = true;
+		self.saves = self.saves.wrapping_add(1);
 		self.error = None;
 		if let Read::Ready(view) = &mut self.settings {
 			view.agent_raw = next_agent.clone();
