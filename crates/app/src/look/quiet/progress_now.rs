@@ -21,6 +21,7 @@ use crate::kit::marks::done_share;
 use crate::kit::meters::{meter, problem_color, status_color};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, striking};
+use crate::kit::pixel::SheetEdge;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
@@ -141,7 +142,7 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 		Tone::Ahead | Tone::Soon | Tone::Late => space_fill,
 	};
 	let (num, unit) = split_left_words(&deadline.left);
-	let left_block = count_block(PAGE, ("now-left", "now-left-unit"), (num, unit), (block_bg, tokens.text.on_space), BlockSize::Band, cx).into_any_element();
+	let left_block = count_block(PAGE, ("now-left", "now-left-unit"), (num, unit), (block_bg, tokens.text.on_space, Some(SheetEdge::Left)), BlockSize::Band, cx).into_any_element();
 	let stamp_key = format!("progress-now:{}", deadline.id);
 	let tick_moment = model.ticks.moment(&deadline.id);
 	let done_mark = if deadline.done {

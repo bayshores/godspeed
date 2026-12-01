@@ -145,6 +145,43 @@ pub(crate) fn stepped_sheet_backdrop(fill_color: Hsla, lip: Hsla) -> AnyElement 
 	.into_any_element()
 }
 
+/// The sheet edge a filled block sits flush against.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SheetEdge {
+	/// Down the sheet's left side, ending above its lip.
+	Left,
+	/// Across the sheet's top, as a narrow layout's strip.
+	Top,
+}
+
+/// The fill of a block flush on a sheet's edge, cut to the sheet's corners as `.lh-sheet` clips
+/// its content: two 4 px steps at each outer top corner, and on the left one step at the bottom,
+/// where the block ends above the lip.
+pub(crate) fn sheet_edge_fill(color: Hsla, edge: SheetEdge) -> AnyElement {
+	canvas(
+		|_, _, _| {},
+		move |bounds, (), window, _| {
+			let w = f32::from(bounds.size.width);
+			let h = f32::from(bounds.size.height);
+			let s = SHEET_STEP;
+			if w < 4. * s || h < 4. * s {
+				paint_rect(window, bounds.origin, 0., 0., w, h, color);
+				return;
+			}
+			match edge {
+				SheetEdge::Left => {
+					paint_stepped_polygon(window, bounds.origin, (0., 0., w, h - s), [s, 0., 0., 0.], color);
+					paint_rect(window, bounds.origin, s, h - s, w - s, s, color);
+				}
+				SheetEdge::Top => paint_stepped_polygon(window, bounds.origin, (0., 0., w, h), [s, s, 0., 0.], color),
+			}
+		},
+	)
+	.absolute()
+	.inset_0()
+	.into_any_element()
+}
+
 /// Paints a pop-up, menu or dialog backdrop with per-corner two-step cuts `[tl, tr, br, bl]`
 /// (`4 px` default, `0 px` on flush edges) and an optional 2 px stepped pixel rim.
 pub(crate) fn stepped_popup_backdrop(fill_color: Hsla, rim: Option<Hsla>, corners: [f32; 4]) -> AnyElement {

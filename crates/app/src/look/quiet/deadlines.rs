@@ -335,7 +335,8 @@ fn gap_row(
 		PAGE,
 		(&format!("gap-n-{}", gap.key), &format!("gap-u-{}", gap.key)),
 		(when.as_ref().map_or("?".into(), |(n, _)| n.clone().into()), when.map_or("missing".into(), |(_, u)| u.into())),
-		(tokens.surface.page, tokens.text.one),
+		// The gap row is a square dashed box, not a sheet, so its block keeps square corners.
+		(tokens.surface.page, tokens.text.one, None),
 		BlockSize::List,
 		cx,
 	);

@@ -18,6 +18,7 @@ use crate::kit::sheet::sheet;
 use crate::kit::study_page::facts_picker::facts_picker_dialog;
 use crate::kit::study_page::topic_box::topic_box;
 use crate::kit::words::{Role, Words};
+use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
@@ -157,7 +158,8 @@ fn count_block(row: &StudyDeadlineRow, at: usize, color_index: Option<usize>, cx
 		.justify_center()
 		.px(px(8.))
 		.py(px(10.))
-		.bg(block_bg)
+		.relative()
+		.child(pixel::sheet_edge_fill(block_bg, SheetEdge::Left))
 		.child(num_el)
 		.children(unit_el)
 		.into_any_element()

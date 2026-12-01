@@ -22,6 +22,7 @@ use crate::kit::choice::{ChoiceOption, segmented_on_page};
 use crate::kit::field::on_page;
 use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::files_tab::cards::{folder_status_row, linked_folder_button, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
+use crate::kit::pixel::SheetEdge;
 use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::files_tab::model::{
 	FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name, files_summary, grouped_and_filtered, new_since, recent_changes, removed_lately,
@@ -259,7 +260,7 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, boxes: bool, cx: &A
 	let count_el = (count > 0).then(|| {
 		let accent = tokens.spaces[model.color_index % tokens.spaces.len()].fill;
 		let unit = if count == 1 { "file" } else { "files" };
-		count_block(PAGE, ("count-num", "count-unit"), (count.to_string().into(), unit.into()), (accent, tokens.text.on_space), BlockSize::Card, cx)
+		count_block(PAGE, ("count-num", "count-unit"), (count.to_string().into(), unit.into()), (accent, tokens.text.on_space, Some(SheetEdge::Left)), BlockSize::Card, cx)
 	});
 
 	let mut summary_text = files_summary(&record.files);

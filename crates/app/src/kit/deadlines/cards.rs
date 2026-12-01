@@ -22,7 +22,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
-use crate::kit::pixel;
+use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -174,7 +174,7 @@ pub(crate) fn count_block(
 	page: &'static str,
 	(num_thing, unit_thing): (&str, &str),
 	(num, unit): (SharedString, SharedString),
-	(bg, fg): (Hsla, Hsla),
+	(bg, fg, edge): (Hsla, Hsla, Option<SheetEdge>),
 	size: BlockSize,
 	cx: &App,
 ) -> gpui_kit::Div {
@@ -199,9 +199,18 @@ pub(crate) fn count_block(
 		.px(px(6.))
 		.py(px(10.))
 		.gap(px(2.))
-		.bg(bg)
+		.relative()
+		.child(block_fill(bg, edge))
 		.child(num_el)
 		.children(unit_el)
+}
+
+/// A block's fill: cut to the sheet's corners on the edge it sits on, or square off a sheet.
+fn block_fill(color: Hsla, edge: Option<SheetEdge>) -> AnyElement {
+	match edge {
+		Some(edge) => pixel::sheet_edge_fill(color, edge),
+		None => div().absolute().inset_0().bg(color).into_any_element(),
+	}
 }
 
 /// Red `8deg`-rotated rubber-stamp `Done` block on grey (`DoneBlock` / `Stamp` in `v0.6.83`),
@@ -249,7 +258,8 @@ pub(crate) fn done_block(
 		.flex_none()
 		.items_center()
 		.justify_center()
-		.bg(grey_block_bg(cx))
+		.relative()
+		.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
 		.child(stamp)
 }
 
@@ -278,7 +288,8 @@ pub(crate) fn deadline_block(
 			.flex_none()
 			.items_center()
 			.justify_center()
-			.bg(grey_block_bg(cx))
+			.relative()
+			.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
 			.child(Words::new("was due", Role::Count, tokens.text.one).named(page, &format!("blk-due-{id}")))
 			.into_any_element();
 	}
@@ -289,7 +300,7 @@ pub(crate) fn deadline_block(
 	} else {
 		(space_fill, tokens.text.on_space)
 	};
-	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg), size, cx).into_any_element()
+	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg, Some(SheetEdge::Left)), size, cx).into_any_element()
 }
 
 /// Homework / project problems card with numbered chips, Mark done, and Assignment file selector.

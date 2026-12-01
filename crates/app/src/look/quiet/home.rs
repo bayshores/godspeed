@@ -21,6 +21,7 @@ use crate::kit::placeholder::{block, part};
 use crate::kit::sheet::sheet;
 use crate::kit::week::{WeekForm, week};
 use crate::kit::words::{Role, Words, width_of};
+use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
@@ -34,7 +35,9 @@ pub(super) const COLUMN: f32 = 680.;
 const SPACES_BESIDE: f32 = 340.;
 const SPACES_VERY_WIDE: f32 = 360.;
 const STUDY_LINE_W: f32 = 560.;
-const COUNT_BLOCK_W: f32 = 120.;
+/// The count block's width beside the words; a card narrower than `CARD_STRIP_BELOW` puts it above them as a strip.
+const COUNT_BLOCK_W: f32 = 208.;
+const CARD_STRIP_BELOW: Pixels = px(540.);
 const ITEM_SIDE: f32 = 12.;
 const SQUARE: Pixels = px(10.);
 
@@ -126,7 +129,7 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 	};
 	let left_w = if beside { (page_w - spaces_w - px(24.)).max(px(360.)) } else { page_w };
 
-	let featured = featured_deadline(model, left_w, width == Width::Narrow, window, cx);
+	let featured = featured_deadline(model, left_w, window, cx);
 	let has_main_above = featured.is_some();
 	let deadlines_el = deadlines_sheet(model, width, window, cx);
 	let overdue = overdue_notice(
@@ -159,7 +162,8 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 
 /// Featured next-deadline `.lh-sheet` card with solid space-color DotGothic16 count block flush on
 /// its left edge, title, supporting line + ready chip, and Home's one bright main key.
-fn featured_deadline(model: &HomeModel, column: Pixels, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let narrow = column < CARD_STRIP_BELOW;
 	let content = |rows: &Vec<Starter>, window: &mut Window, cx: &mut App| {
 		let swap = window.use_keyed_state("home:starters-swap", cx, |_, _| Swap::new(rows.clone()));
 		let moves = cx.look().moves.next;
@@ -190,8 +194,8 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 	let num_el = div()
 		.id(ElementId::Name("txt:home:starter-deadline-when".into()))
 		.font_family(tokens.fonts.pixel)
-		.text_size(if narrow { px(32.) } else { px(48.) })
-		.line_height(if narrow { px(36.) } else { px(52.) })
+		.text_size(px(48.))
+		.line_height(px(52.))
 		.text_color(block_ink)
 		.whitespace_nowrap()
 		.flex_none()
@@ -199,9 +203,11 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 		.test_support();
 	let unit_el = (!unit.is_empty()).then(|| Words::new(unit.to_owned(), Role::Count, block_ink).named("home", "starter-deadline-unit"));
 	let count_block = if narrow {
-		h_flex().w_full().items_baseline().justify_center().gap(px(8.)).py(px(10.)).px(px(16.)).bg(block_bg).child(num_el).children(unit_el).into_any_element()
+		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Top);
+		h_flex().relative().w_full().items_baseline().justify_center().gap(px(12.)).py(px(8.)).px(px(16.)).child(fill).child(num_el).children(unit_el).into_any_element()
 	} else {
-		v_flex().w(px(COUNT_BLOCK_W)).flex_none().items_center().justify_center().px(px(12.)).py(px(14.)).bg(block_bg).child(num_el).children(unit_el).into_any_element()
+		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Left);
+		v_flex().relative().w(px(COUNT_BLOCK_W)).flex_none().items_center().justify_center().px(px(12.)).py(px(14.)).child(fill).child(num_el).children(unit_el).into_any_element()
 	};
 
 	let card_words = match &starter.action {
@@ -214,11 +220,13 @@ fn next_deadline_sheet(model: &HomeModel, starter: &Starter, narrow: bool, windo
 	let title_text = card_words.as_ref().map_or_else(|| starter.label.clone(), |(_, w)| w.title.to_string());
 	let line_text = card_words.as_ref().map(|(_, w)| w.line.clone());
 	let ready_chip = card_words.as_ref().and_then(|(_, w)| w.ready.clone()).map(|ready| {
-		div()
+		h_flex()
+			.relative()
+			.h(px(24.))
 			.px(px(8.))
-			.py(px(2.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.highlight)
+			.items_center()
+			.flex_none()
+			.child(pixel::notched_backdrop(tokens.surface.highlight, None))
 			.child(Words::new(ready, Role::Small, tokens.text.one).named("home", "starter-deadline-ready").medium())
 	});
 	let key_words = card_words.as_ref().and_then(|(_, w)| w.key.map(|k| k.words())).unwrap_or("Study");
