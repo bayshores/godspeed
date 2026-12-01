@@ -138,9 +138,8 @@ pub(crate) struct Frame {
 	lesson_start: LessonStartState,
 	/// A reopen save started from a Close space notice's Undo key.
 	_reopen: Task<()>,
-	/// A page of a newly created or reopened space, waiting for `Feed` to list it open, and whether
-	/// Follow's tour asked for it.
-	pending_place: Option<(Place, bool)>,
+	/// A newly created or reopened space waiting for `Feed` to list it open before navigating.
+	pending_space: Option<SharedString>,
 	/// The pages' models, kept between frames, and how many times the feed and each page have
 	/// changed, which a kept model is checked against.
 	models: Models,
@@ -308,7 +307,7 @@ impl Frame {
 			follow: FollowEngine::default(),
 			lesson_start: LessonStartState::default(),
 			_reopen: Task::ready(()),
-			pending_place: None,
+			pending_space: None,
 			models: Models::default(),
 			changes: Changes::default(),
 			home,
@@ -392,7 +391,13 @@ impl Frame {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 			}
 			frame.progress.update(cx, |progress, cx| progress.reconcile_feed(&feed, cx));
-			frame.release_pending_place(cx);
+			if let Some(pending) = frame.pending_space.clone()
+				&& frame.space_is_open(&pending, cx)
+			{
+				frame.pending_space = None;
+				frame.go(Place::Space { id: pending, page: crate::pages::SpacePage::Progress }, cx);
+			}
+			frame.retry_waiting_follow(cx);
 			if frame.gone(frame.place.shown(), cx) {
 				frame.go(Place::Home, cx);
 			}

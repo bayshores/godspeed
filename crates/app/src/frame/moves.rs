@@ -34,37 +34,20 @@ impl Frame {
 
 	/// Goes to `place`: the page there comes in with the look's page change.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
-		self.pending_place = None;
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
 		self.travel(place, cx);
 	}
 
-	/// Navigates to `space_id`'s Progress once `Feed` lists it open.
+	/// Navigates to `space_id`'s Progress once `Feed` lists it open, avoiding a race where a stale
+	/// space list bounces a newly created or reopened space back to Home.
 	pub(crate) fn open_when_space_ready(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		self.go_when_ready(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
-	}
-
-	/// Navigates to `place` now, or once `Feed` lists its space open: a stale space list would
-	/// otherwise bounce a page of a newly created or reopened space back to Home.
-	pub(crate) fn go_when_ready(&mut self, place: Place, cx: &mut Context<Self>) {
-		if self.app.is_none() || place.space().is_none_or(|id| self.space_is_open(id, cx)) {
-			self.go(place, cx);
+		if self.app.is_none() || self.space_is_open(&space_id, cx) {
+			self.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx);
 		} else {
-			self.pending_place = Some((place, self.follow.tour_moving));
+			self.pending_space = Some(space_id);
 			cx.notify();
-		}
-	}
-
-	/// Goes to the waiting place once `Feed` lists its space open, as Follow's tour when Follow's
-	/// tour started the move, so its Back still returns.
-	pub(super) fn release_pending_place(&mut self, cx: &mut Context<Self>) {
-		let Some((place, tour)) = self.pending_place.clone() else { return };
-		if place.space().is_some_and(|id| self.space_is_open(id, cx)) {
-			self.follow.tour_moving = tour;
-			self.go(place, cx);
-			self.follow.tour_moving = false;
 		}
 	}
 
@@ -92,6 +75,8 @@ impl Frame {
 	}
 
 	fn travel(&mut self, place: Place, cx: &mut Context<Self>) {
+		// Any move, Back and Forward too, drops a space still waiting to open.
+		self.pending_space = None;
 		let changing = place != *self.place.shown();
 		let from_space = self.place.shown().space().cloned().or_else(|| self.last_space.clone());
 		if changing {

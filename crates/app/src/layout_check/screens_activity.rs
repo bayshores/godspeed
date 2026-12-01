@@ -393,4 +393,17 @@ fn follow_to_a_space_not_listed_yet_waits_for_it_and_back_still_returns() {
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.follow_back(cx)));
 	settle(&mut h.cx, h.window);
 	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Back after a waited Follow");
+
+	// A move of the learner's own while Follow waits drops the wait: the reopened space pulls
+	// nobody away later.
+	let later = h.app.stores.spaces.create_space(&json!({ "name": "Later" })).unwrap()["id"].str_or_empty().to_owned();
+	h.app.stores.spaces.update_space(&later, &json!({ "closed": true })).unwrap();
+	h.until("the list has the second space closed", |cx, _, frame| listed_closed(cx, frame, &later));
+	let action = json!({ "id": "act_later", "at": iso(clock::now_ms()), "agent": "Claude", "label": "Adding notes", "spaceId": later.clone(), "target": { "kind": "file", "id": "f_2" }, "page": "/space/files" });
+	h.app.events.emit(EventKind::AgentAction, action);
+	settle(&mut h.cx, h.window);
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Ask(None), cx)));
+	h.app.stores.spaces.update_space(&later, &json!({ "closed": false })).unwrap();
+	h.until("the list has the second space open", |cx, _, frame| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == later && !space.closed))));
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Ask(None), "a dropped wait moved the learner");
 }
