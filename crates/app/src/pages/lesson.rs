@@ -24,7 +24,7 @@ use crate::kit::lesson::review::FromEarlierRow;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LiveWork, PendingQuestion, RecordItem};
+use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LiveWork, PendingQuestion, RecordItem, StepJump};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::LessonDraft;
@@ -168,6 +168,7 @@ pub(crate) struct LessonPage {
 	pub(super) teacher_spoke: bool,
 	pub(super) posed_problem: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
+	pub(crate) plan_jumps: Vec<Option<StepJump>>,
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -188,6 +189,8 @@ pub(crate) struct LessonPage {
 	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
 	pub(crate) find: Option<Find>,
+	/// The answer to show once the lesson holds it.
+	pub(super) reveal: Option<SharedString>,
 	pub(super) saved_draft: Option<LessonDraft>,
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
@@ -238,6 +241,7 @@ impl LessonPage {
 			teacher_spoke: false,
 			posed_problem: false,
 			plan_steps: Vec::new(),
+			plan_jumps: Vec::new(),
 			done: 0,
 			current: None,
 			lit: None,
@@ -258,6 +262,7 @@ impl LessonPage {
 			turn_scroll: ScrollHandle::new(),
 			following: true,
 			find: None,
+			reveal: None,
 			saved_draft: None,
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
@@ -362,6 +367,8 @@ impl LessonPage {
 		self.space = space;
 		self.deadline_id = None;
 		self.plan_steps.clear();
+		self.plan_jumps.clear();
+		self.reveal = None;
 		self.done = 0;
 		self.current = None;
 		self.lit = None;
@@ -417,7 +424,7 @@ impl LessonPage {
 		}
 		self.deadline_id = record.deadline_id;
 		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.has_teacher_words, record.posed_problem);
-		self.plan_steps = record.plan.steps.into_iter().map(|s| s.title).collect();
+		(self.plan_steps, self.plan_jumps) = record.plan.steps.into_iter().map(|s| (s.title, s.jump)).unzip();
 		self.done = record.plan.done;
 		self.current = record.plan.current;
 		if self.done > prev_done && prev_done > 0 {
@@ -467,6 +474,7 @@ impl LessonPage {
 			self.waits_changed = Some(Moment::now(cx));
 		}
 		self.refresh_go();
+		self.show_revealed(cx);
 		if matches!(&self.waits, Waits::Nothing(_))
 			&& let Some(chat_id) = self.chat_id.clone()
 		{

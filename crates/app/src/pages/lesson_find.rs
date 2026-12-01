@@ -1,7 +1,7 @@
 //! Find-in-lesson state and passage highlighting for `LessonPage`.
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
 use super::lesson::{Block, LessonPage};
 use crate::reading::TeacherText;
@@ -16,6 +16,26 @@ pub(crate) struct Find {
 }
 
 impl LessonPage {
+	/// Scrolls the reading column to the card of answer `tool_call_id`, now or once the lesson
+	/// holds it: a done plan step and "Sure but wrong" on Progress go back to an answer this way.
+	pub(crate) fn reveal_answer(&mut self, tool_call_id: SharedString, cx: &mut Context<Self>) {
+		self.reveal = Some(tool_call_id);
+		self.show_revealed(cx);
+	}
+
+	pub(super) fn show_revealed(&mut self, cx: &mut Context<Self>) {
+		let Some(id) = &self.reveal else { return };
+		// The column has one child per block, less the answer still held in Your turn.
+		let in_turn = self.in_turn_id();
+		let mut shown = self.blocks.iter().filter(|block| !matches!(block, Block::Answered(done) if Some(&done.tool_call_id) == in_turn));
+		let Some(at) = shown.position(|block| matches!(block, Block::Answered(done) if &done.tool_call_id == id)) else { return };
+		self.reveal = None;
+		self.following = false;
+		self.homework.scrolled_up = true;
+		self.column.scroll_to_top_of_item(at);
+		cx.notify();
+	}
+
 	/// Opens Find in the lesson's head, or closes it and clears its marks.
 	pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.find.is_some() {

@@ -350,6 +350,16 @@ impl Frame {
 		);
 	}
 
+	/// Opens lesson `chat_id` scrolled to answer `tool_call_id`, as "Sure but wrong" on Progress does.
+	pub(crate) fn open_lesson_at(&mut self, chat_id: SharedString, tool_call_id: SharedString, cx: &mut Context<Self>) {
+		if chat_id.is_empty() {
+			self.go(Place::SavedLesson("chat_new".into()), cx);
+			return;
+		}
+		self.go(Place::SavedLesson(chat_id), cx);
+		self.lesson.update(cx, |lesson, cx| lesson.reveal_answer(tool_call_id, cx));
+	}
+
 	fn open_started_lesson(&mut self, space: Option<SharedString>, chat_id: String, initial_prompt: Option<String>, cx: &mut Context<Self>) {
 		if chat_id.is_empty() {
 			return;

@@ -111,13 +111,14 @@ impl Level {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SureButWrong {
 	pub(crate) chat_id: SharedString,
+	pub(crate) tool_call_id: SharedString,
 	pub(crate) question: SharedString,
 	pub(crate) level: u8,
 }
 
 impl SureButWrong {
 	pub(crate) fn of(answer: &Json) -> SureButWrong {
-		SureButWrong { chat_id: text(&answer["chatId"]), question: text(&answer["question"]), level: answer["level"].as_f64().map_or(0, |n| n as u8) }
+		SureButWrong { chat_id: text(&answer["chatId"]), tool_call_id: text(&answer["toolCallId"]), question: text(&answer["question"]), level: answer["level"].as_f64().map_or(0, |n| n as u8) }
 	}
 }
 

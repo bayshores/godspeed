@@ -365,8 +365,8 @@ pub(crate) struct PathSide {
 pub(crate) struct Confidence {
 	pub(crate) takeaway: Option<String>,
 	pub(crate) bars: Vec<Bar>,
-	/// Each sure-but-wrong answer as `(chat_id, question)`.
-	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString)>,
+	/// Each sure-but-wrong answer as `(chat_id, question, tool_call_id)`.
+	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString, SharedString)>,
 }
 
 pub(crate) struct Bar {

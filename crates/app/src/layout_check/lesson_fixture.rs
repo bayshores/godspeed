@@ -38,7 +38,7 @@ pub(super) fn plan(done: usize, current: Option<usize>) -> LessonPlan {
 	let steps = ["False positives", "Bayes' rule", "Base rates", "Updating twice"]
 		.into_iter()
 		.enumerate()
-		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title) })
+		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title), jump: None })
 		.collect();
 	LessonPlan { steps, done, current }
 }

@@ -32,6 +32,15 @@ use crate::derive::lesson::Verdict;
 pub(crate) struct PlanStep {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
+	/// Where the step goes back to once done.
+	pub(crate) jump: Option<StepJump>,
+}
+
+/// A step's first answered question, and how its graded answers went as `(right, graded)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StepJump {
+	pub(crate) to: SharedString,
+	pub(crate) right: Option<(usize, usize)>,
 }
 
 /// The lesson's plan and where the learner stands in it.
@@ -261,12 +270,13 @@ fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&s
 	let opener_nodes: HashMap<String, String> = openers.iter().filter_map(|(id, o)| o["quiz"]["nodeId"].as_str().map(|n| (id.clone(), n.to_owned()))).collect();
 	let statuses = derive_plan_statuses_lh(tree, messages, &opener_nodes);
 	let nodes = tree["nodes"].items();
+	let answers = step_answers(messages);
 	let steps: Vec<PlanStep> = ordered_plan_ids(tree)
 		.into_iter()
 		.filter_map(|id| {
 			let node = nodes.iter().rev().find(|n| n["id"].str_or_empty() == id)?;
 			let title = node["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(id);
-			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()) })
+			Some(PlanStep { id: SharedString::from(id.to_owned()), title: SharedString::from(title.to_owned()), jump: answers.get(id).and_then(|list| step_jump(list)) })
 		})
 		.collect();
 	let current = statuses.current.as_deref().and_then(|curr| steps.iter().position(|step| step.id.as_ref() == curr));
@@ -347,6 +357,50 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 		}
 	}
 	(items, has_teacher_words)
+}
+
+/// Each plan step's answered questions in order, as `planStepBar` in plan-step-bar.ts finds them:
+/// the call id, and whether it was right, or None for an explain answer, which is not graded.
+fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
+	let mut asked: HashMap<&str, (&str, &str)> = HashMap::new();
+	let mut answers: HashMap<String, Vec<(SharedString, Option<bool>)>> = HashMap::new();
+	for msg in messages {
+		match Role::of(msg) {
+			Some(Role::Assistant) => {
+				for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
+					if let (Some(tool @ ("quiz" | "explain")), Some(node)) = (call["name"].as_str(), call["arguments"]["nodeId"].as_str()) {
+						asked.insert(call["id"].str_or_empty(), (tool, node));
+					}
+				}
+			}
+			Some(Role::ToolResult) if is_ok_tool_result(msg) => {
+				let call_id = msg["toolCallId"].str_or_empty();
+				let (Some((tool, node)), details) = (asked.get(call_id), &msg["details"]) else { continue };
+				if details["dismissed"].truthy() {
+					continue;
+				}
+				let outcome = match (details["dontKnow"].truthy(), *tool) {
+					(true, _) => Some(false),
+					(false, "explain") => None,
+					(false, _) => match details["correct"].as_bool() {
+						Some(right) => Some(right),
+						None => continue,
+					},
+				};
+				answers.entry((*node).to_owned()).or_default().push((SharedString::from(call_id.to_owned()), outcome));
+			}
+			_ => {}
+		}
+	}
+	answers
+}
+
+/// A step goes back to its first answered question; its hint counts only graded answers.
+fn step_jump(answers: &[(SharedString, Option<bool>)]) -> Option<StepJump> {
+	let (to, _) = answers.first()?;
+	let graded = answers.iter().filter(|(_, outcome)| outcome.is_some()).count();
+	let right = answers.iter().filter(|(_, outcome)| *outcome == Some(true)).count();
+	Some(StepJump { to: to.clone(), right: (graded > 0).then_some((right, graded)) })
 }
 
 fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
@@ -437,6 +491,25 @@ mod tests {
 
 	use super::*;
 	use crate::records::lesson_questions::build_choice_answer;
+
+	#[test]
+	fn a_done_step_goes_back_to_its_first_answer_and_counts_graded_ones() {
+		let call = |id: &str, name: &str| json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": name, "arguments": { "nodeId": "a", "question": "Q?" } }] });
+		let result = |id: &str, details: Json| json!({ "role": "toolResult", "toolCallId": id, "content": [], "details": details });
+		let messages = [
+			call("e1", "explain"),
+			result("e1", json!({ "kind": "explain", "text": "because" })),
+			call("q1", "quiz"),
+			result("q1", json!({ "correct": true })),
+			call("q2", "quiz"),
+			result("q2", json!({ "dontKnow": true })),
+			call("q3", "quiz"),
+			result("q3", json!({ "dismissed": true })),
+		];
+		let answers = step_answers(&messages);
+		assert_eq!(step_jump(&answers["a"]), Some(StepJump { to: "e1".into(), right: Some((1, 2)) }));
+		assert_eq!(step_jump(&[(SharedString::from("e1"), None)]), Some(StepJump { to: "e1".into(), right: None }));
+	}
 
 	#[test]
 	fn project_chat_extracts_plan_messages_pending_quiz_and_stop() {

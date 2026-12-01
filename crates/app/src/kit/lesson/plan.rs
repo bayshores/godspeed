@@ -22,12 +22,15 @@ use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::kit::keys::own_press;
 use crate::pages::lesson::LessonPage;
+use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{ProblemListItem, problem_title};
 
 /// Where the plan is: its steps, steps done, the current one, the one lit and since when.
 #[derive(Clone, Copy)]
 pub(crate) struct PlanAt<'a> {
 	pub(crate) steps: &'a [SharedString],
+	/// Where each step goes back to once done.
+	pub(crate) jumps: &'a [Option<StepJump>],
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -91,7 +94,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 		}
 	};
 	let content = if at.open {
-		let cells = at.steps.iter().enumerate().map(|(step, name)| {
+		let cells = at.steps.iter().enumerate().map(|(step, name)| -> AnyElement {
 			let is_current = Some(step) == at.current;
 			let fill = lit.filter(|(lit, _)| *lit == step).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
 			let check = (step < at.done).then(|| PixelIcon::new(PixelGlyph::Check).color(tokens.text.two));
@@ -114,7 +117,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 			};
 			let head = h_flex().items_center().gap(px(6.)).children(check).child(num_el);
 			let name_color = if is_current { tokens.text.one } else { tokens.text.two };
-			v_flex()
+			let cell = v_flex()
 				.min_w(px(150.))
 				.max_w(px(260.))
 				.flex_1()
@@ -124,7 +127,20 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 				.bg(fill)
 				.child(head)
 				.child(Words::new(name.clone(), Role::Ui, name_color).named("lesson", &format!("plan-{step}")).wraps())
-				.child(div().h(px(6.)).w_full().bg(tone(step)))
+				.child(div().h(px(6.)).w_full().bg(tone(step)));
+			// A done step goes back to its first answer (`jumpTarget` in plan-row-model.ts).
+			let Some(jump) = at.jumps.get(step).cloned().flatten().filter(|_| step < at.done) else { return cell.into_any_element() };
+			let tip = match jump.right {
+				Some((right, graded)) => format!("{name}, {right} of {graded} right"),
+				None => name.to_string(),
+			};
+			let jump_page = page.clone();
+			let key = Key::new(ctl("lesson", &format!("plan-{step}-jump")), KeyKind::Flat)
+				.w_full()
+				.tip(tip)
+				.child(cell.w_full().max_w_full())
+				.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)));
+			own_press(key).flex_1().min_w(px(150.)).max_w(px(260.)).into_any_element()
 		});
 		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
 	} else {

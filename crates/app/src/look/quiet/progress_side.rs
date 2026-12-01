@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress_now::ask_path;
 use super::progress::PAGE;
@@ -181,12 +181,13 @@ fn confidence_section(model: &ProgressModel, confidence: &Confidence, color_inde
 		.sure_but_wrong
 		.iter()
 		.enumerate()
-		.map(|(at, (chat_id, question))| {
+		.map(|(at, (chat_id, question, answer))| {
 			let thing = format!("sure-wrong-{at}");
 			let line = in_role(Role::Body, cx.look().tokens.text.two, cx).flex_1().min_w_0().child(math_line(SharedString::from(thing.clone()), question.clone()).max_lines(1));
-			let target = if chat_id.is_empty() { Place::SavedLesson("chat_new".into()) } else { Place::SavedLesson(chat_id.clone()) };
+			let (chat_id, answer) = (chat_id.clone(), answer.clone());
+			let open = window.listener_for(&model.frame, move |frame, _: &ClickEvent, _, cx| frame.open_lesson_at(chat_id.clone(), answer.clone(), cx));
 			let spot = cx.look().tokens.spot(color_index);
-			Key::new(ctl(PAGE, &thing), KeyKind::Flat).row_accent(spot).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(go_to(&model.frame, target, window)).into_any_element()
+			Key::new(ctl(PAGE, &thing), KeyKind::Flat).row_accent(spot).w_full().h(cx.look().tokens.size.bar_key).px(px(6.)).child(line).on_click(open).into_any_element()
 		})
 		.collect();
 	let bars = confidence_bars(PAGE, &confidence.bars, window, cx);

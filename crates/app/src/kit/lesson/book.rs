@@ -24,6 +24,7 @@ use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 use crate::pages::lesson_state::BoxView;
+use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
 
@@ -209,6 +210,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) work: Option<Work>,
 	pub(crate) steps: Vec<SharedString>,
 	pub(crate) plan_steps: Vec<SharedString>,
+	pub(crate) plan_jumps: Vec<Option<StepJump>>,
 	pub(crate) plan_done: usize,
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
@@ -245,6 +247,7 @@ impl LessonSeen {
 			work: page.work.clone(),
 			steps: page.steps.clone(),
 			plan_steps: page.plan_steps.clone(),
+			plan_jumps: page.plan_jumps.clone(),
 			plan_done: page.done,
 			plan_current: page.current,
 			plan_lit: page.lit,
@@ -275,6 +278,7 @@ impl LessonSeen {
 	pub(crate) fn plan_at(&self, show_printed_toggle: bool) -> PlanAt<'_> {
 		PlanAt {
 			steps: &self.plan_steps,
+			jumps: &self.plan_jumps,
 			done: self.plan_done,
 			current: self.plan_current,
 			lit: self.plan_lit,

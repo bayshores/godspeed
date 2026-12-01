@@ -157,7 +157,7 @@ pub(super) fn confidence(progress: &SpaceProgress) -> Option<Confidence> {
 	has_calibration(&progress.levels).then(|| Confidence {
 		takeaway: takeaway(&progress.levels),
 		bars: progress.levels.iter().map(|level| Bar { level: level.level, share: level.rate.unwrap_or(0.) as f32, target: (level.target / 100.) as f32, short: is_overconfident(level), tip: level_words(level) }).collect(),
-		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone())).collect(),
+		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone(), answer.tool_call_id.clone())).collect(),
 	})
 }
 

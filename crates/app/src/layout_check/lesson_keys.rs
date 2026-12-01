@@ -21,6 +21,7 @@ use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
+use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::pages::{Place, SpacePage};
 
@@ -161,6 +162,18 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 	assert_eq!(headless::differing(&lit, strip, lit_tone, 12), 0, "the done step's cell has its fill");
 	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { a.verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
 	assert_eq!((record, lit, done), (Some(Verdict::Wrong), Some(1), 2), "the verdict, the lit step and the steps done");
+	// The done step now goes back to its answer.
+	let answer = lesson.read(|page| page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { Some(a.tool_call_id.clone()) } else { None })).unwrap();
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.plan_jumps = vec![None, Some(StepJump { to: answer, right: Some((0, 1)) })];
+			page.following = true;
+		})
+	});
+	lesson.play(200);
+	lesson.press("plan-1-jump");
+	assert_eq!(lesson.read(|page| (page.following, page.homework.scrolled_up)), (false, true), "the done step did not go back to its answer");
 }
 
 #[test]
