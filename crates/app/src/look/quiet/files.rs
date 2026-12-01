@@ -133,7 +133,11 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 		.min_h_0()
 		.w_full()
 		.overflow_y_scroll()
-		.child(v_flex().w_full().max_w(max_w).mx_auto().px(side).pt(px(24.)).pb(px(64.)).gap(px(24.)).child(body))
+		.px(side)
+		.pt(px(24.))
+		.pb(px(64.))
+		// The side room is outside the widest line, as on every other page.
+		.child(v_flex().w_full().max_w(max_w).mx_auto().gap(px(24.)).child(body))
 		.test_support();
 	let inner = v_flex().size_full().min_h_0().child(scroll_col).children(foot);
 	let p_drop = model.page.clone();

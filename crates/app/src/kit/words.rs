@@ -15,7 +15,7 @@ static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Ar
 static TABULAR_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("tnum".into(), 1)])));
 
 /// Which of the look's type roles a line takes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
 	/// Shortcut hints, tags, compact marks (`text-sm`, 13 px).
 	Small,
@@ -244,13 +244,16 @@ impl RenderOnce for Words {
 		let role = self.role.of(tokens);
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
 		let italic = self.should_italicize(tokens);
+		// Inside a space a quiet count takes the space's second ink, as `.font-count.text-ink-2`
+		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
+		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
 		let line = div()
 			.font_family(self.role.face(tokens))
 			.font_features(self.role.features())
 			.text_size(role.size)
 			.line_height(role.line)
 			.font_weight(weight)
-			.text_color(self.color);
+			.text_color(color);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
 			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),

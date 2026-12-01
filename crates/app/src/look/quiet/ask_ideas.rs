@@ -56,6 +56,7 @@ pub(super) fn try_asking(model: &AskModel, two_col: bool, window: &mut Window, c
 			title: "All ideas".into(),
 			count: None,
 			open: model.all_ideas_open,
+			card: false,
 		},
 		groups_body,
 		move |_, _, cx| ask_fold.update(cx, |page, cx| page.toggle_all_ideas(cx)),

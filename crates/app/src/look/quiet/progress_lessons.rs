@@ -109,6 +109,7 @@ fn group(model: &ProgressModel, group: &Group, window: &mut Window, cx: &mut App
 		title: group.name.clone(),
 		count: Some(group.count.to_string().into()),
 		open: group.open,
+		card: false,
 	};
 	fold::fold(spec, body, move |_, _, cx| page.update(cx, |page, cx| page.fold(key.clone(), cx)), window, cx)
 }
