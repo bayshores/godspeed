@@ -52,6 +52,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A `pub` line at the root of a binary (the shell's and the server's `main.rs`), which hides what is under it from rustc's dead code report | `tests/repo/rust-pub-used.test.ts` | the test |
 | A Rust save or delete whose error is thrown away (`let _ =`, `.ok();`) | `tests/repo/ignored-writes.test.ts` | the test |
 | A Rust file over 17,000 characters, about 500 lines | `tests/repo/file-size.test.ts` | `tests/repo/exceptions/file-size.json` |
+| A link, file or folder handed to the system (`open`, `xdg-open`, `explorer`, `rundll32`, `open_url`) outside `crates/app/src/os/open.rs`, whose `start` keeps the command under tests so checks open no browser tab or window | `tests/repo/system-launch.test.ts` | `tests/repo/exceptions/system-launch.json` |
 | An unused Rust dependency | `cargo machete` | `package.json`, `rust:check` |
 | A heading drawn with classes of its own instead of `.lh-page-title`, `.lh-card-title` or `.lh-inner-title` | `tests/repo/headings.test.ts` | `tests/repo/exceptions/own-headings.json` |
 | The counting face (`font-count`) set at a size of the type ladder | `npm run lint` | `eslint.config.mjs` |

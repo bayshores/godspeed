@@ -148,8 +148,11 @@ impl PluginSession {
 					page.read(cx).post(&PluginTalk::host_refused(&rpc_id, "godspeed opens a link only after a click in the plugin."));
 					return;
 				}
-				cx.open_url(&url);
-				page.read(cx).post(&rpc_ok_empty(&rpc_id));
+				// Through the app's one opener, which takes only http and https links.
+				match crate::os::open::open_external_url(&url) {
+					Ok(()) => page.read(cx).post(&rpc_ok_empty(&rpc_id)),
+					Err(why) => page.read(cx).post(&PluginTalk::host_refused(&rpc_id, &why)),
+				}
 				return;
 			}
 			HostCall::StorageGet { id: rpc_id, key } => (
