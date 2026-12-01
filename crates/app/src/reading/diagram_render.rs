@@ -11,6 +11,7 @@ use merman::svg::{CssOverridePolicy, SvgOutputPolicy, SvgPipelinePreset, SvgRend
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use resvg::{tiny_skia, usvg};
 
+use crate::kit::lesson::figure::free;
 use crate::look::tokens::Tokens;
 
 /// Maximum cached rasterized diagrams kept in memory.
@@ -241,11 +242,12 @@ pub(super) fn request_diagram(source: &SharedString, palette: DiagramPalette, en
 	}
 	cache.next_gen = cache.next_gen.wrapping_add(1);
 	let generation = cache.next_gen;
-	if cache.entries.len() >= MAX_CACHED_DIAGRAMS {
-		cache.entries.remove(0);
-	}
+	let evicted = (cache.entries.len() >= MAX_CACHED_DIAGRAMS).then(|| cache.entries.remove(0));
 	cache.entries.push(CacheEntry { key: key.clone(), generation, state: DiagramState::Pending });
 
+	if let Some(CacheEntry { state: DiagramState::Ready(old), .. }) = evicted {
+		free(old.image, cx);
+	}
 	let max_px = if enlarged { FOCUS_MAX_PX } else { INLINE_MAX_PX };
 	let bg_source = source.clone();
 	let window_handle = window.window_handle();

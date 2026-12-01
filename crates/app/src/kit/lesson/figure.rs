@@ -115,7 +115,7 @@ fn picture(bytes: &[u8], printed: bool, cx: &mut App) -> Option<Arc<RenderImage>
 
 /// Frees a picture the cache let go of from every window's GPU atlas, which gpui keeps until told.
 /// A window still drawing it uploads it again.
-fn free(image: Arc<RenderImage>, cx: &mut App) {
+pub(crate) fn free(image: Arc<RenderImage>, cx: &mut App) {
 	cx.defer(move |cx| {
 		for window in cx.windows() {
 			let image = image.clone();
