@@ -184,7 +184,7 @@ impl Frame {
 		Some(dialog::draw(open, card, close, window, cx))
 	}
 	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
-	/// thing, Progress's picked lesson.
+	/// thing, Progress's picked lesson, or in a lesson stops the reply or asks to skip or discard.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(dialog) = self.space_dialog.clone()
 			&& !dialog.read(cx).open.closing()
@@ -268,6 +268,11 @@ impl Frame {
 				self.settings.update(cx, |page, cx| {
 					let _ = page.close_popovers(cx);
 				});
+			}
+			Place::SavedLesson(_) => {
+				if !self.lesson.read(cx).has_open_modal() {
+					self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
+				}
 			}
 			_ => {}
 		}

@@ -17,6 +17,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
+use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
 use crate::pages::{Place, SpacePage};
 
@@ -172,6 +173,22 @@ fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 	lesson.press("stop");
 	lesson.press("dont-know");
 	assert_eq!(lesson.sent(), Some(Answer::DontKnow));
+}
+
+#[test]
+fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	assert!(lesson.busy(), "the hint was not sent");
+	let escape = |lesson: &mut Opened| {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	};
+	escape(&mut lesson);
+	assert!(!lesson.busy(), "Esc did not stop the reply");
+	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc stopped the reply and asked too");
+	escape(&mut lesson);
+	assert!(lesson.read(|page| matches!(page.panels.dialog.as_ref().map(|d| &d.kind), Some(LessonDialogKind::SkipQuestion))), "Esc did not ask to skip the question");
 }
 
 #[test]

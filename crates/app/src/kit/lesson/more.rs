@@ -17,7 +17,7 @@ use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::pages::lesson::{LessonPage, Waits};
+use crate::pages::lesson::LessonPage;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::records::lesson_panels::LessonStatsData;
 use crate::records::spaces::Space;
@@ -74,8 +74,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	let (waiting_question, has_open_problem) = {
 		let state = lesson.read(cx);
-		let waiting_question = matches!(&state.waits, Waits::Asking(asking) if asking.sent.is_none());
-		(waiting_question, state.homework.open_problem.is_some())
+		(state.waiting_question(), state.homework.open_problem.is_some())
 	};
 	let mut items = Vec::new();
 	if waiting_question {

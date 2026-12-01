@@ -14,7 +14,7 @@ use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
 use super::{Place, SpacePage};
 use crate::later::update_later;
 use crate::bridge;
-use crate::derive::lesson::Verdict;
+use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
@@ -24,6 +24,23 @@ use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
 use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
 
 impl LessonPage {
+	/// A question waits for the learner's answer, not yet sent.
+	pub(crate) fn waiting_question(&self) -> bool {
+		matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none())
+	}
+
+	/// Esc with nothing open: stops the running reply, or asks before skipping the waiting
+	/// question or discarding the open problem. False when it had nothing to do.
+	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+		match esc_target(self.waiting_question(), self.homework.open_problem.is_some(), self.busy()) {
+			Some(EscTarget::StopReply) => self.stop(cx),
+			Some(EscTarget::SkipQuestion) => self.open_dialog(LessonDialogKind::SkipQuestion, window, cx),
+			Some(EscTarget::DiscardProblem) => self.open_dialog(LessonDialogKind::DiscardProblem, window, cx),
+			None => return false,
+		}
+		true
+	}
+
 	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks,
 	/// enlarged diagram modal requests, and find updates.
 	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {

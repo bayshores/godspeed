@@ -66,6 +66,29 @@ pub(crate) fn stop_line(next: &str) -> String {
 pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
 pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
+/// What one Esc does in a lesson when nothing is open (`escAbortTarget` in chat-helpers.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscTarget {
+	/// Stops the running reply at once; what it wrote stays.
+	StopReply,
+	/// Asks first: "Skip this question?"
+	SkipQuestion,
+	/// Asks first: "Discard this problem?"
+	DiscardProblem,
+}
+
+/// A waiting question comes first, while the reply runs its stop does; then an open problem,
+/// then the running reply.
+pub(crate) fn esc_target(waiting_question: bool, open_problem: bool, busy: bool) -> Option<EscTarget> {
+	if waiting_question {
+		return Some(if busy { EscTarget::StopReply } else { EscTarget::SkipQuestion });
+	}
+	if open_problem {
+		return Some(EscTarget::DiscardProblem);
+	}
+	busy.then_some(EscTarget::StopReply)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -95,5 +118,14 @@ mod tests {
 	fn verdicts_and_stops_use_todays_words() {
 		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word()], ["Right", "Wrong", "Didn't know"]);
 		assert_eq!(stop_line("Base rates"), "Base rates is next.");
+	}
+
+	#[test]
+	fn esc_stops_the_reply_or_asks_before_skipping_a_question_or_discarding_a_problem() {
+		assert_eq!(esc_target(true, false, true), Some(EscTarget::StopReply));
+		assert_eq!(esc_target(true, true, false), Some(EscTarget::SkipQuestion));
+		assert_eq!(esc_target(false, true, true), Some(EscTarget::DiscardProblem));
+		assert_eq!(esc_target(false, false, true), Some(EscTarget::StopReply));
+		assert_eq!(esc_target(false, false, false), None);
 	}
 }
