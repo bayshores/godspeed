@@ -11,6 +11,8 @@ How the page magnifies under a pinch, how the Mac menu bar item is drawn, and ho
 - A mini map in the page's bottom-left corner shows the shown part as a box. A press or drag on it moves the part there.
 - It ends on a page change and with a click on the bar word.
 
+The gpui app (`crates/app`) does the same. `crates/app/src/magnifier.rs` holds the camera math, `Magnified` draws the page area's page through it with gpui's paint transform (the vendored copy, [The vendored gpui](../gpui-vendored.md)), and `mini_map` draws the map. The pinch, `mod+scroll`, pan and map handlers are in `crates/app/src/frame/magnify.rs`. As with a CSS `transform`, the page keeps its layout and its hitboxes: a click, typing, a drag-select and hover act on what is drawn under the pointer, and text is drawn again at the larger size, so it stays sharp. The headless checks are in `crates/app/src/layout_check/screens_magnified.rs`.
+
 ## Menu bar countdown
 
 On the Mac, `menu_bar_countdown.rs` draws a menu bar item from the server's `menu_bar_countdown` lines ([The line protocol](the-line-protocol.md#the-line-protocol)). The server decides every word ([architecture/06.6](../architecture/06.6-deadline-reminders-and-the-menu-bar.md#menu-bar-countdown)); the shell only draws them.

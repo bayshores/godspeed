@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, px};
 
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
+use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
 use crate::pages::cheat_sheet::CheatSheetPage;
@@ -140,8 +141,8 @@ pub(crate) struct FrameParts {
 	pub(crate) follow: bool,
 	/// Saved Activity pane width when the learner resized it; `None` uses the look's default.
 	pub(crate) activity_width: Option<f32>,
-	/// Current page magnifier zoom (`1.0` at rest).
-	pub(crate) magnifier_zoom: f32,
+	/// The page magnifier's camera (`magnifier::UNMAGNIFIED` at rest).
+	pub(crate) magnifier: Camera,
 	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
 	pub(crate) page_bounds: Rc<Cell<Bounds<Pixels>>>,
 	/// Whether Settings -> General's Sounds switch is on (controls the Top Bar Noise word).

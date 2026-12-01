@@ -7,12 +7,9 @@
 
 use std::time::Duration;
 
-use gpui_kit::{App, Bounds, Context, PinchEvent, Pixels, ScrollEvent, Size, Subscription, Window, WindowBounds, point, px, size};
+use gpui_kit::{App, Bounds, Context, Pixels, Size, Subscription, Window, WindowBounds, point, px, size};
 
 use super::Frame;
-#[cfg(all(test, target_os = "macos"))]
-use crate::magnifier::Camera;
-use crate::magnifier::{self, Room};
 use crate::view_state::{SavedWindow, WindowMode};
 
 /// The default window size when no valid saved bounds exist.
@@ -127,57 +124,6 @@ impl Frame {
 			// The frame is gone only once its window has closed, which already flushed on close.
 			let _ = frame.update(cx, |frame, _| frame.view_state.flush());
 		});
-	}
-
-	/// Zooms the page magnifier about the fingers on a trackpad pinch over the page area.
-	pub(crate) fn pinch_page(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
-		let bounds = self.page_bounds.get();
-		let room = Room { w: f32::from(bounds.size.width), h: f32::from(bounds.size.height) };
-		let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
-		let next = magnifier::pinch_at(self.magnifier, (1. + event.delta).max(0.01), at, room);
-		if next != self.magnifier {
-			self.magnifier = next;
-			cx.notify();
-		}
-	}
-
-	/// Handles `mod+scroll` zoom over the page area. Plain scrolling is left to the page's own
-	/// scroll container because GPUI does not scale arbitrary flex subtrees (`look/quiet/frame.rs`),
-	/// so swallowing plain scroll here would block scrolling without moving the rendered view.
-	pub(crate) fn scroll_page(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-		if !event.modifiers.secondary(cx) {
-			return;
-		}
-		let bounds = self.page_bounds.get();
-		let room = Room { w: f32::from(bounds.size.width), h: f32::from(bounds.size.height) };
-		let delta = event.delta.pixel_delta(px(20.));
-		let at = (f32::from(event.position.x - bounds.origin.x), f32::from(event.position.y - bounds.origin.y));
-		let by = magnifier::scroll_zoom_factor(f32::from(delta.y));
-		let next = magnifier::pinch_at(self.magnifier, by, at, room);
-		if next != self.magnifier {
-			self.magnifier = next;
-			cx.notify();
-		}
-		cx.stop_propagation();
-	}
-
-	/// Resets the page magnifier back to 100%.
-	pub(crate) fn reset_magnifier(&mut self, cx: &mut Context<Self>) {
-		if self.magnifier != magnifier::UNMAGNIFIED {
-			self.magnifier = magnifier::UNMAGNIFIED;
-			cx.notify();
-		}
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn magnifier(&self) -> Camera {
-		self.magnifier
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn set_magnifier(&mut self, cam: Camera, cx: &mut Context<Self>) {
-		self.magnifier = cam;
-		cx.notify();
 	}
 }
 

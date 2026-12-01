@@ -133,23 +133,26 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 		.collect()
 }
 
-/// True when `element` sits inside the floating bottom corner slot (`reg:corner-slot`, drawn on a
-/// deferred overlay layer over the page).
-fn in_corner_slot(element: &Found) -> bool {
-	element.region_base() == "reg:corner-slot" || element.around.iter().any(|name| region_base(name) == "reg:corner-slot")
+/// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
+/// layer, and the magnifier's mini-map.
+const FLOATING: &[&str] = &["reg:corner-slot", "reg:magnifier:mini-map"];
+
+/// The floating region `element` is or sits in, if any.
+fn floats_in(element: &Found) -> Option<&'static str> {
+	FLOATING.iter().copied().find(|floating| element.region_base() == *floating || element.around.iter().any(|name| region_base(name) == *floating))
 }
 
 /// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
-/// scrolling region only the part it shows is compared. Elements in the floating corner slot are
-/// compared against each other so corner cards never collide with notices or each other, without
-/// treating intentional floating over the page as a breach.
+/// scrolling region only the part it shows is compared. Elements in a floating region are compared
+/// only against others in the same one, so corner cards never collide with notices or each other,
+/// without treating intentional floating over the page as a breach.
 pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	for kinds in [REGIONS, CONTROLS_AND_TEXTS] {
 		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
 		for (at, one) in group.iter().enumerate() {
 			for other in &group[at + 1..] {
-				if in_corner_slot(one) != in_corner_slot(other) {
+				if floats_in(one) != floats_in(other) {
 					continue;
 				}
 				if !one.inside(other) && !other.inside(one) && overlap(one.shown, other.shown) {
