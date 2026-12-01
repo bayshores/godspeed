@@ -1,81 +1,31 @@
-//! Graph page's quiet top action strip (Find + No-space Add files) and pinned foot line
-//! (topic & fact counts, All-facts trigger, Find match status, and in-view counts + Whole space).
+//! Graph page's failed-import lines and pinned foot line (topic & fact counts, All-facts trigger,
+//! Find match status, and in-view counts + Whole space).
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, px};
 
 use super::PAGE;
 use crate::derive::graph::{FindMatches, InView};
-use crate::kit::field::on_page;
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::graph::GraphModel;
 
-/// Quiet top strip inside the Graph page: Find toggle / Find input and, on No space, Add files.
-pub(crate) fn top_strip(model: &GraphModel, has_facts: bool, pad_x: gpui_kit::Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let show_import = model.scope.is_none() && !model.find_open;
-	if !has_facts && !show_import && model.import_errors.is_empty() {
+/// The lines saying which added files failed, over the graph; Find and No space's Add files are
+/// words in the top bar (`graph-bar.tsx`).
+pub(crate) fn import_errors(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App) -> Option<AnyElement> {
+	if model.import_errors.is_empty() {
 		return None;
 	}
-	let find_box = (has_facts && model.find_open).then(|| div().w(px(260.)).max_w_full().child(on_page(PAGE, "find-field", &model.find_input, None, window, cx)));
 	let tokens = &cx.look().tokens;
-	let mut row = h_flex().id(reg("graph:bar")).w_full().max_w(tokens.size.page_max_w).mx_auto().min_h(px(36.)).px(pad_x).pt(px(12.)).pb(px(4.)).items_center().justify_end().gap(px(8.)).test_support();
-
-	if has_facts {
-		if let Some(box_el) = find_box {
-			let close_page = model.page.clone();
-			let close_key = keys::icon(PAGE, "find-close", PixelGlyph::Close, "Close find", cx).on_click(move |_, window, cx| close_page.update(cx, |g, cx| g.close_find(window, cx)));
-			row = row.child(h_flex().items_center().gap(px(6.)).child(box_el).child(close_key));
-		} else {
-			let open_page = model.page.clone();
-			let find_key = Key::new(ctl(PAGE, "find"), KeyKind::Flat)
-				.h(tokens.size.bar_key)
-				.px(px(10.))
-				.gap(px(6.))
-				.tip("Find a topic or fact")
-				.child(PixelIcon::new(PixelGlyph::Search).color(tokens.text.two))
-				.child(Words::new("Find", Role::Ui, tokens.text.two).upright().named(PAGE, "find-label"))
-				.on_click(move |_, window, cx| open_page.update(cx, |g, cx| g.toggle_find(window, cx)));
-			row = row.child(find_key);
-		}
-	}
-
-	if show_import {
-		let import_page = model.page.clone();
-		let label: SharedString = if model.importing { "Adding…".into() } else { "Add files".into() };
-		let mut key = Key::new(ctl(PAGE, "import-notes"), KeyKind::Plain)
-			.h(tokens.size.bar_key)
-			.px(px(12.))
-			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "import-notes-label"));
-		if model.importing {
-			key = key.opacity(0.5);
-		} else {
-			key = key.on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)));
-		}
-		row = row.child(key);
-	}
-
-	if model.import_errors.is_empty() {
-		return Some(row.into_any_element());
-	}
-	let errs: Vec<AnyElement> = model
+	let errs = model
 		.import_errors
 		.iter()
 		.enumerate()
-		.map(|(i, err)| Words::new(err.clone(), Role::Ui, tokens.status.wrong).named(PAGE, &format!("import-err-{i}")).wraps().into_any_element())
-		.collect();
-	Some(
-		v_flex()
-			.w_full()
-			.gap(px(4.))
-			.child(row)
-			.child(v_flex().w_full().px(pad_x).gap(px(2.)).children(errs))
-			.into_any_element(),
-	)
+		.map(|(i, err)| Words::new(err.clone(), Role::Ui, tokens.status.wrong).named(PAGE, &format!("import-err-{i}")).wraps());
+	Some(v_flex().id(reg("graph:import-errors")).w_full().max_w(tokens.size.page_max_w).mx_auto().px(pad_x).pt(px(12.)).gap(px(2.)).children(errs).test_support().into_any_element())
 }
 
 /// Pinned foot line at the bottom of the Graph page (topic/fact counts, All facts, Whole space).

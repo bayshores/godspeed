@@ -34,8 +34,7 @@ impl Frame {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Files, .. }) {
-					let input = frame.files.read(cx).find_input.clone();
-					input.update(cx, |input, cx| input.focus(window, cx));
+					frame.files.update(cx, |files, cx| files.open_find(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
 					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}

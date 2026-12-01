@@ -40,7 +40,7 @@ use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::notice::{NoticeSpec, NoticeStack};
 use crate::kit::whats_new::WhatsNewModal;
 use crate::lesson_bar::{LessonBar, LessonBarNotice};
-use crate::look::compose::FrameParts;
+use crate::look::compose::{BarPage, FrameParts};
 use crate::look::quiet;
 use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
@@ -685,6 +685,11 @@ impl Render for Frame {
 			noise_playing: self.audio.noise_playing(),
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
+			bar_page: match self.place.shown() {
+				Place::Space { page: crate::pages::SpacePage::Files, .. } | Place::NoSpace(crate::pages::SpacePage::Files) => Some(BarPage::Files(self.files.clone())),
+				Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::NoSpace(crate::pages::SpacePage::Graph) => Some(BarPage::Graph(self.graph.clone())),
+				_ => None,
+			},
 		};
 		let (notices, shortcuts, about, search, ask) = (
 			self.notices_drawn(window, cx),

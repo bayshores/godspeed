@@ -13,6 +13,8 @@ use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doi
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
+use crate::pages::files::FilesPage;
+use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
@@ -128,6 +130,12 @@ impl TabCounts {
 }
 
 /// Everything the frame hands the look to arrange.
+/// A page whose words stand in the top bar.
+pub(crate) enum BarPage {
+	Files(Entity<FilesPage>),
+	Graph(Entity<GraphPage>),
+}
+
 pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
@@ -171,6 +179,8 @@ pub(crate) struct FrameParts {
 	pub(crate) noise_playing: bool,
 	/// Global Quick File Tree drawer entity (`⌘B`).
 	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
+	/// The page that puts words in the top bar (Find and its keys), when one is shown.
+	pub(crate) bar_page: Option<BarPage>,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.
 	pub(crate) file_tree_width: Option<f32>,
 }

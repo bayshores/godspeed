@@ -114,10 +114,9 @@ pub(crate) fn folder_status_row(path: &str, status: &FolderStatus, now_ms: i64, 
 		.into_any_element()
 }
 
-/// Anchored Linked folder popover button with full path, problem/skipped lines, Pick folder again,
-/// Show in Finder, and Unlink.
-pub(crate) fn linked_folder_button(page: &Entity<FilesPage>, path: SharedString, status: &FolderStatus, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let trigger = keys::plain(PAGE, "linked-folder", "Linked folder", cx).h(cx.look().tokens.size.bar_key);
+/// "Linked folder" (`trigger`, a word in the top bar) and the card it hangs: the path, what is
+/// skipped, and Pick folder again, Show in Finder and Unlink.
+pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path: SharedString, status: &FolderStatus, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let problem = status.problem;
 	let unreadable = matches!(problem, Some(FolderProblem::Missing | FolderProblem::NotResponding));
 	let skipped = skipped_lines(status.skipped.as_ref());

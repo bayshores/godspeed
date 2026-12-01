@@ -13,7 +13,7 @@ use crate::derive::graph_figures::figures_of;
 use crate::derive::graph_layout::{fit_picture, star_pitch};
 use crate::frame::go_to;
 use crate::kit::graph::PAGE;
-use crate::kit::graph::bar::{foot_bar, top_strip};
+use crate::kit::graph::bar::{foot_bar, import_errors};
 use crate::kit::graph::canvas::constellation_canvas;
 use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
@@ -89,7 +89,7 @@ fn ready_graph(
 	}
 
 	let has_facts = !data.facts.is_empty();
-	let top = top_strip(model, has_facts, pad_x, window, cx);
+	let top = import_errors(model, pad_x, cx);
 
 	if data.topics.is_empty() || !has_facts {
 		return v_flex()

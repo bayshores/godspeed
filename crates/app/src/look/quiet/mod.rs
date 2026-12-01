@@ -15,6 +15,7 @@ mod home;
 mod home_box;
 mod home_sparse;
 mod lesson;
+mod bar_find;
 mod lesson_head;
 mod mock;
 mod plugin_tab;
