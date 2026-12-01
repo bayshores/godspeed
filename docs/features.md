@@ -58,6 +58,10 @@ To add a row:
 | Delete facts | Graph, All facts | `chain-delete` | | learner | |
 | Import notes | Graph | `import-notes` | | learner | `import_notes` |
 | Graph zoom and pan | Graph | none: scroll, pinch or drag only | | learner | |
+| A diagram close up: Enlarge opens it fitted, a drag pans, a scroll or pinch zooms about the pointer, and Zoom out, Fit and Zoom in sit along its foot | Lesson | `md-mermaid-expand` | | learner | |
+| A figure close up, the same way: Open fullscreen on the figure the teacher drew | Lesson | `visual-open` | | learner | |
+| The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `plan-map-open` | | learner | |
+| The cheat sheet canvas: every kept version's pages on a dotted plane, newest on the left, a drag or scroll pans, a pinch or Ctrl and a scroll zooms, and −, the percent, +, Fit and Point at the sheet below | Cheat sheet | `cheat-sheet-zoom` | | learner | |
 | Deadlines | Deadlines | `nav-deadlines` | | learner | `space/deadlines` |
 | Add a deadline | Home, Deadlines | `home-add-deadline` | Home, the Add deadline menu | learner | `add_space_deadline` |
 | A card when a space looks to be missing a deadline | Any page | `gap-notice` | Files while the top bar asks about a missing deadline | learner | |

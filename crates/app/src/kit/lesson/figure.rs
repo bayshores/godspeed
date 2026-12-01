@@ -19,6 +19,7 @@ use resvg::{tiny_skia, usvg};
 use crate::derive::lesson_layout::{figure_size, themed_figure};
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::pencil::WorkStripes;
 use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
@@ -26,6 +27,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::look::tokens::hex;
+use crate::magnifier::Room;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Enlarged, LessonPage};
@@ -334,7 +336,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: u
 
 /// The figure large over the lesson, fitted to the window, with Download and Done.
 pub(crate) fn enlarged_figure(
-	(svg, accent): (&SharedString, Hsla),
+	(svg, accent, view): (&SharedString, Hsla, &Entity<FitView>),
 	open: &Open,
 	on_close: impl Fn(&mut Window, &mut App) + 'static,
 	on_download: impl Fn(SharedString, &mut App) + 'static,
@@ -343,24 +345,11 @@ pub(crate) fn enlarged_figure(
 ) -> AnyElement {
 	let card_w = dialog::width(px(1080.), window, cx);
 	let inks = figure_inks(accent, cx);
-	let (pad, sheet_bg, radius) = {
-		let tokens = &cx.look().tokens;
-		(f32::from(tokens.dialog.padding) * 2., tokens.surface.sheet, tokens.radius.row)
-	};
-	let room_h = (f32::from(window.viewport_size().height) - 234.).max(180.);
-	let room_w = (f32::from(card_w) - pad - 24.).max(200.);
+	let fill = cx.look().tokens.surface.page;
+	let height = px((f32::from(window.viewport_size().height) - 234.).max(180.));
 	let canvas = cached_visual(svg, inks, cx).map(|(image, w, h)| {
-		let fit = (room_w / w.max(1.)).min(room_h / h.max(1.));
-		div()
-			.id(reg("lesson:figure-focus"))
-			.w_full()
-			.flex()
-			.justify_center()
-			.rounded(radius)
-			.bg(sheet_bg)
-			.p(px(12.))
-			.child(img(ImageSource::Render(image)).w(px(w * fit)).h(px(h * fit)))
-			.test_support()
+		let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
+		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
 	});
 	let shown = shown_svg(svg, inks);
 	let on_close = std::rc::Rc::new(on_close);

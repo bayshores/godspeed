@@ -17,10 +17,12 @@ use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::Tokens;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::kit::keys::own_press;
+use crate::kit::lesson::plan_map::mini_map;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{ProblemListItem, problem_title};
@@ -31,6 +33,8 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) steps: &'a [SharedString],
 	/// Where each step goes back to once done.
 	pub(crate) jumps: &'a [Option<StepJump>],
+	/// The plan's links between steps, for its map.
+	pub(crate) links: &'a [(usize, usize)],
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
@@ -80,19 +84,23 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 	Some(glide("lesson:plan", row, window, cx))
 }
 
+/// A step's color in the row: done in ink, the current one in the space's `color`, the rest light.
+pub(crate) fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Tokens) -> Hsla {
+	if step < at.done {
+		tokens.text.one
+	} else if Some(step) == at.current {
+		color
+	} else {
+		tokens.surface.border
+	}
+}
+
 /// A plan lesson's row as the key that folds and unfolds it.
 fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Key {
 	let lit = lit_share(at.lit, window, cx);
+	let map = if at.open { mini_map(page, at, color, cx) } else { None };
 	let tokens = &cx.look().tokens;
-	let tone = |step: usize| {
-		if step < at.done {
-			tokens.text.one
-		} else if Some(step) == at.current {
-			color
-		} else {
-			tokens.surface.border
-		}
-	};
+	let tone = |step: usize| step_tone(at, step, color, tokens);
 	let content = if at.open {
 		let cells = at.steps.iter().enumerate().map(|(step, name)| -> AnyElement {
 			let is_current = Some(step) == at.current;
@@ -142,7 +150,8 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 				.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)));
 			own_press(key).flex_1().min_w(px(150.)).max_w(px(260.)).into_any_element()
 		});
-		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
+		let cells = h_flex().flex_1().min_w_0().flex_wrap().gap(px(12.)).children(cells);
+		h_flex().w_full().items_start().gap(px(24.)).child(cells).children(map).into_any_element()
 	} else {
 		let segments = at.steps.iter().enumerate().map(|(step, name)| {
 			let tip = name.to_string();

@@ -2,7 +2,7 @@
 //! Markdown export for `LessonPage`.
 
 
-use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Task, Window};
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, SharedString, Task, Window};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
 use gs_services::spaces::move_chat_to_space;
@@ -16,7 +16,9 @@ use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_out::save_as;
 use crate::kit::lesson::figure::{FIGURE_FILE, enlarged_figure};
+use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
+use crate::kit::pan_zoom::FitView;
 use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_dialog, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
@@ -75,7 +77,7 @@ impl LessonPage {
 	/// Shows `what` large over the lesson.
 	pub(crate) fn enlarge(&mut self, what: Enlarged, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		self.enlarged = Some((what, Open::new(back_to, window, cx), ScrollHandle::new()));
+		self.enlarged = Some((what, Open::new(back_to, window, cx), cx.new(|_| FitView::new())));
 		cx.notify();
 	}
 
@@ -97,15 +99,19 @@ impl LessonPage {
 		if self.enlarged.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
 			self.enlarged = None;
 		}
-		let (what, open, scroll) = self.enlarged.as_ref()?;
+		let (what, open, view) = self.enlarged.as_ref()?;
 		let this = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
 		Some(match what {
-			Enlarged::Diagram(source) => enlarged_dialog(source, open, scroll, close, window, cx),
+			Enlarged::Diagram(source) => enlarged_dialog((source, view), open, close, window, cx),
 			Enlarged::Figure(svg, accent) => {
 				let page = cx.entity();
 				let download = move |svg: SharedString, cx: &mut App| page.update(cx, |page, cx| page.save_file(FIGURE_FILE, svg.as_bytes().to_vec(), cx));
-				enlarged_figure((svg, *accent), open, close, download, window, cx)
+				enlarged_figure((svg, *accent, view), open, close, download, window, cx)
+			}
+			Enlarged::Plan => {
+				let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
+				plan_dialog(steps, open, view, close, window, cx)
 			}
 		})
 	}

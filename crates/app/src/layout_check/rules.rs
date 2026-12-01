@@ -33,7 +33,7 @@ pub(super) struct Found {
 
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
-	name.starts_with("reg:scroll:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
+	name.starts_with("reg:scroll:") || name.starts_with("reg:pan:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
 }
 
 impl Found {
@@ -47,7 +47,8 @@ impl Found {
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
 				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
-				let clipped_move = around.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:")) || is_region(id, "reg:activity"));
+				// A pan surface moves what it holds in both directions, so only its shown part counts.
+				let clipped_move = around.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:")) || is_region(id, "reg:activity"));
 				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move })
 			})
 			.collect()
@@ -134,8 +135,9 @@ pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<St
 }
 
 /// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
-/// layer, and the magnifier's mini-map.
-const FLOATING: &[&str] = &["reg:corner-slot", "reg:magnifier:mini-map"];
+/// layer, the magnifier's mini-map, and the cheat sheet canvas's toolbar, pointing line and the box
+/// being pointed with, over its pages.
+const FLOATING: &[&str] = &["reg:corner-slot", "reg:magnifier:mini-map", "reg:cheat-sheet:tools-float", "reg:cheat-sheet:pointing", "reg:cheat-sheet:pointing-box"];
 
 /// The floating region `element` is or sits in, if any.
 fn floats_in(element: &Found) -> Option<&'static str> {

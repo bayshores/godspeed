@@ -74,7 +74,7 @@ fn ready_studio(
 	let canvas_w = if quiet || stacked { (room_w - 48.0).max(240.0) } else { (room_w - chat_w - 64.0).max(260.0) };
 
 	let left: AnyElement = if view.current().is_some() {
-		sheet_canvas(model, view, canvas_w, cx)
+		sheet_canvas(model, view, cx)
 	} else {
 		let bare = quiet.then(|| bare_sheet_box(model, view, cx));
 		empty_canvas(model, view, canvas_w >= 860.0, bare, cx)

@@ -1,5 +1,5 @@
-//! Pure layout, version-label, zoom, and region-pointing helpers for Cheat Sheet Studio,
-//! matching `canvas-model.ts`, `studio-states.tsx`, and `sheet-box-model.ts`.
+//! Pure layout, version-label and pointed-region helpers for Cheat Sheet Studio, matching
+//! `studio-states.tsx` and `sheet-box-model.ts`; the canvas's math is in `sheet_canvas`.
 
 use std::sync::Arc;
 
@@ -14,28 +14,11 @@ pub(crate) const REMAKE_PROMPT: &str = "Make my cheat sheet again from what I as
 /// Canvas width below which the studio stacks the chat panel under the PDF canvas.
 pub(crate) const STUDIO_STACK_BELOW: f32 = 768.0;
 
-/// Minimum width and height in CSS pixels for a dragged region box on a page.
-const MIN_REGION_PX: f32 = 8.0;
-
-/// Discrete zoom ladder used by the toolbar's `-` and `+` buttons.
-const ZOOM_STEPS: &[f32] = &[0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-
 /// A PDF page's dimensions in points (72 per inch).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SheetPageSize {
 	pub(crate) width_pt: f32,
 	pub(crate) height_pt: f32,
-}
-
-impl SheetPageSize {
-	/// Aspect ratio (`width / height`), falling back to US Letter (`8.5 / 11`).
-	pub(crate) fn aspect(self) -> f32 {
-		if self.width_pt > 1.0 && self.height_pt > 1.0 {
-			self.width_pt / self.height_pt
-		} else {
-			612.0 / 792.0
-		}
-	}
 }
 
 /// Normalized rectangle on a kept version's page (`page` is 1-based; coordinates are 0..=1).
@@ -137,33 +120,6 @@ fn short_timestamp(iso: &str) -> Option<String> {
 	Some(local(ms).strftime("%b %-d, %-I:%M %p").to_string())
 }
 
-/// Moves one step up (`dir > 0`) or down (`dir < 0`) along the toolbar zoom ladder.
-pub(crate) fn zoom_step(zoom: f32, dir: i8) -> f32 {
-	let eps = 0.001;
-	if dir > 0 {
-		ZOOM_STEPS.iter().copied().find(|&s| s > zoom + eps).unwrap_or(3.0)
-	} else {
-		ZOOM_STEPS.iter().rev().copied().find(|&s| s < zoom - eps).unwrap_or(0.25)
-	}
-}
-
-/// Clamps two local page coordinates (in pixels within `page_size`) into normalized `[0..=1]`
-/// fractions, returning `None` when the dragged box is smaller than `MIN_REGION_PX` on either side.
-pub(crate) fn clamp_region(a: (f32, f32), b: (f32, f32), page_size: (f32, f32)) -> Option<(f32, f32, f32, f32)> {
-	let (pw, ph) = page_size;
-	if pw < MIN_REGION_PX || ph < MIN_REGION_PX {
-		return None;
-	}
-	let left = a.0.min(b.0).clamp(0.0, pw);
-	let top = a.1.min(b.1).clamp(0.0, ph);
-	let right = a.0.max(b.0).clamp(0.0, pw);
-	let bottom = a.1.max(b.1).clamp(0.0, ph);
-	if right - left < MIN_REGION_PX || bottom - top < MIN_REGION_PX {
-		return None;
-	}
-	Some((left / pw, top / ph, (right - left) / pw, (bottom - top) / ph))
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -185,20 +141,12 @@ mod tests {
 	}
 
 	#[test]
-	fn version_labels_zoom_steps_and_region_clamping_behave_cleanly() {
+	fn version_labels_and_the_studio_stacking_behave_cleanly() {
 		assert_eq!(version_label("Add Bayes", "2026-11-10T15:00:00Z", false, true).as_ref(), "Current, Add Bayes");
 		assert_eq!(version_label("", "2026-11-10T15:00:00Z", true, true).as_ref(), "Current, From the working folder");
 		assert_eq!(version_label("", "2026-11-10T15:00:00Z", false, true).as_ref(), "Current, From the files you sent");
 		assert!(!version_label("v1", "2026-11-10T15:00:00Z", false, false).starts_with("Current"));
 
-		assert_eq!(zoom_step(1.0, 1), 1.25);
-		assert_eq!(zoom_step(1.0, -1), 0.75);
-		assert_eq!(zoom_step(3.0, 1), 3.0);
-		assert_eq!(zoom_step(0.25, -1), 0.25);
-
-		assert_eq!(clamp_region((10.0, 20.0), (14.0, 24.0), (400.0, 500.0)), None);
-		let (x, y, w, h) = clamp_region((-10.0, 50.0), (100.0, 250.0), (400.0, 500.0)).expect("valid region");
-		assert!((x - 0.0).abs() < 1e-5 && (y - 0.1).abs() < 1e-5 && (w - 0.25).abs() < 1e-5 && (h - 0.4).abs() < 1e-5);
 		assert!(stacks_studio(720.0));
 		assert!(!stacks_studio(1100.0));
 	}

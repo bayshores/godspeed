@@ -59,7 +59,7 @@ fn camera(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Camera {
 	cx.update(|cx| frame.read(cx).magnifier())
 }
 
-fn send(cx: &mut HeadlessAppContext, window: AnyWindowHandle, events: impl IntoIterator<Item = PlatformInput>) {
+pub(super) fn send(cx: &mut HeadlessAppContext, window: AnyWindowHandle, events: impl IntoIterator<Item = PlatformInput>) {
 	cx.update_window(window, |_, window, cx| {
 		for event in events {
 			window.dispatch_event(event, cx);
@@ -69,19 +69,19 @@ fn send(cx: &mut HeadlessAppContext, window: AnyWindowHandle, events: impl IntoI
 	.unwrap();
 }
 
-fn down(at: Point<Pixels>) -> PlatformInput {
+pub(super) fn down(at: Point<Pixels>) -> PlatformInput {
 	PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() })
 }
 
-fn up(at: Point<Pixels>) -> PlatformInput {
+pub(super) fn up(at: Point<Pixels>) -> PlatformInput {
 	PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() })
 }
 
-fn to(at: Point<Pixels>, held: bool) -> PlatformInput {
+pub(super) fn to(at: Point<Pixels>, held: bool) -> PlatformInput {
 	PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: held.then_some(MouseButton::Left), ..Default::default() })
 }
 
-fn scroll(at: Point<Pixels>, dy: f32) -> PlatformInput {
+pub(super) fn scroll(at: Point<Pixels>, dy: f32) -> PlatformInput {
 	PlatformInput::Scroll(ScrollEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), modifiers: Modifiers::none(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer })
 }
 

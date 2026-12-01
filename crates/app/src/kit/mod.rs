@@ -47,6 +47,7 @@ pub(crate) mod not_built;
 pub(crate) mod notice;
 pub(crate) mod old_setup_notice;
 pub(crate) mod onboarding;
+pub(crate) mod pan_zoom;
 pub(crate) mod pane;
 pub(crate) mod pencil;
 pub(crate) mod pixel;

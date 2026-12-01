@@ -34,7 +34,7 @@ impl Drop for TempDir {
 	}
 }
 
-fn pinch_event(position: Point<Pixels>, delta: f32, phase: TouchPhase) -> PlatformInput {
+pub(super) fn pinch_event(position: Point<Pixels>, delta: f32, phase: TouchPhase) -> PlatformInput {
 	PlatformInput::Pinch(PinchEvent { position, delta, modifiers: Modifiers::none(), phase })
 }
 
