@@ -28,8 +28,7 @@ use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 use crate::records::activity::{ActivitySnapshot, read_activity_snapshot};
 use crate::records::feed::Snapshot;
-
-static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap());
+use crate::records::feed::tests::RUNTIME;
 
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
