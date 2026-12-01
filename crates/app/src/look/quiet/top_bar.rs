@@ -5,6 +5,7 @@
 //! actions/zoom/crumb, `Files ⌘B`, `Noise`, `Menu`, and `DotGothic16` date & clock.
 
 mod menus;
+mod window_keys;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,6 +35,7 @@ use crate::motion::fill::{MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
+use window_keys::window_keys;
 use menus::{PlusTabCfg, app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
@@ -158,6 +160,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let files = file_tree_word(parts, window, cx);
 	let noise = noise_word(parts, window, cx);
 	let menu = app_menu(parts, window, cx);
+	let window_buttons = window_keys(window, cx);
 
 	if two_lines {
 		let line_one = h_flex()
@@ -168,7 +171,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.child(date_el)
 			.child(drag_spacer())
 			.children(actions)
-			.child(clock_el);
+			.child(clock_el)
+			.children(window_buttons);
 		let line_two = h_flex()
 			.w_full()
 			.h(row_h)
@@ -207,6 +211,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.children(noise)
 		.child(menu)
 		.child(clock_el)
+		.children(window_buttons)
 		.test_support()
 		.into_any_element()
 }
@@ -223,7 +228,7 @@ fn traffic_gutter() -> AnyElement {
 /// Makes a plain part of the bar move the window, as a title bar does: press and drag moves it,
 /// and a double click does what the system's title bar double click does. Windows reads the
 /// control area; the Mac and Linux never ask for it, so a press starts the move itself.
-fn drags(area: gpui_kit::Div) -> gpui_kit::Div {
+pub(super) fn drags(area: gpui_kit::Div) -> gpui_kit::Div {
 	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
 		if event.modifiers.modified() {
 			return;

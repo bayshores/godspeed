@@ -186,6 +186,8 @@ pub(crate) struct FrameParts {
 	pub(crate) bar_page: Option<BarPage>,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.
 	pub(crate) file_tree_width: Option<f32>,
+	/// Whether the menu row shows above the top bar (Windows and Linux, after a lone Alt).
+	pub(crate) menu_row: bool,
 }
 
 #[cfg(test)]

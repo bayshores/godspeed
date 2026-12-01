@@ -27,6 +27,9 @@ pub(crate) enum PixelGlyph {
 	Crystal,
 	Pencil,
 	PencilSmall,
+	/// The window keys of the top bar on Windows and Linux.
+	Maximize,
+	Restore,
 }
 
 impl PixelGlyph {
@@ -75,6 +78,8 @@ impl PixelGlyph {
 				"#........",
 			],
 			PixelGlyph::PencilSmall => &["....#.", "...###", "..###.", ".###..", "##....", "#....."],
+			PixelGlyph::Maximize => &["#####", "#...#", "#...#", "#...#", "#####"],
+			PixelGlyph::Restore => &["..####", "..#..#", "####.#", "#..###", "#..#..", "####.."],
 		}
 	}
 
@@ -219,7 +224,7 @@ impl RenderOnce for PixelIcon {
 mod tests {
 	use super::*;
 
-	const ALL: [PixelGlyph; 19] = [
+	const ALL: [PixelGlyph; 21] = [
 		PixelGlyph::Chevron,
 		PixelGlyph::More,
 		PixelGlyph::Plus,
@@ -239,10 +244,12 @@ mod tests {
 		PixelGlyph::Crystal,
 		PixelGlyph::Pencil,
 		PixelGlyph::PencilSmall,
+		PixelGlyph::Maximize,
+		PixelGlyph::Restore,
 	];
 
 	#[test]
-	fn all_nineteen_glyphs_have_rectangular_bitmaps_and_positive_integer_scales() {
+	fn all_twenty_one_glyphs_have_rectangular_bitmaps_and_positive_integer_scales() {
 		for glyph in ALL {
 			let rows = glyph.rows();
 			assert!(!rows.is_empty());

@@ -10,7 +10,7 @@ use gpui_kit::base::Selectable;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
+use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
 
 use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
 use super::pixel;
@@ -313,8 +313,33 @@ pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<Any
 	)
 }
 
+/// The key `binding` presses, as the short text shown beside a menu item; none for a binding of
+/// several presses in turn.
+pub(crate) fn binding_hint(binding: &KeyBinding) -> Option<SharedString> {
+	let [press] = binding.keystrokes() else { return None };
+	Some(pressed(press.inner(), cfg!(target_os = "macos")).into())
+}
+
+fn pressed(press: &Keystroke, mac: bool) -> String {
+	let held = &press.modifiers;
+	let mods: Vec<&str> = [
+		(mac && held.control, "ctrl"),
+		((mac && held.platform) || (!mac && held.control), "mod"),
+		(held.alt, "alt"),
+		(held.shift, "shift"),
+	]
+	.into_iter()
+	.filter_map(|(on, name)| on.then_some(name))
+	.collect();
+	spelled(&mods, &press.key, mac)
+}
+
 fn written(key: &str, mac: bool) -> String {
 	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
+	spelled(&mods, last, mac)
+}
+
+fn spelled(mods: &[&str], last: &str, mac: bool) -> String {
 	let last = match last {
 		"arrowup" => "↑".to_owned(),
 		"arrowdown" => "↓".to_owned(),
@@ -329,6 +354,7 @@ fn written(key: &str, mac: bool) -> String {
 	};
 	let name = |modifier: &str| match (modifier, mac) {
 		("mod", true) => "⌘",
+		("ctrl", true) => "⌃",
 		("mod", false) => "Ctrl",
 		("alt", true) => "⌥",
 		("alt", false) => "Alt",
@@ -424,6 +450,19 @@ mod tests {
 		assert_eq!(both("mod+scroll"), ("⌘Scroll".to_owned(), "Ctrl+Scroll".to_owned()));
 		assert_eq!(both("f2"), ("F2".to_owned(), "F2".to_owned()));
 		assert_eq!(written("arrowdown", true), "↓");
+	}
+
+	#[test]
+	fn a_bound_press_is_written_the_same_way() {
+		fn both(press: &'static str) -> (String, String) {
+			let press = Keystroke::parse(press).unwrap();
+			(pressed(&press, true), pressed(&press, false))
+		}
+		assert_eq!(both("ctrl-shift-f").1, "Ctrl+Shift+F");
+		assert_eq!(both("cmd-q").0, "⌘Q");
+		assert_eq!(both("ctrl-cmd-f").0, "⌃⌘F");
+		assert_eq!(both("ctrl-+").1, "Ctrl++", "a plus key is not taken for a joiner");
+		assert_eq!(both("f11"), ("F11".to_owned(), "F11".to_owned()));
 	}
 
 	#[test]

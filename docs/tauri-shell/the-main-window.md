@@ -7,7 +7,7 @@
 | Color | `appearance.background` from `<data>/settings.json`, read for each new window, else Graphite `#0c0c0c`. |
 | Title | `godspeed`, then the page's `document.title` (empty and unchanged titles skipped). |
 | Mac title bar | `TitleBarStyle::Overlay`, `hidden_title(true)`, `traffic_light_position(16, 25)`. |
-| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it. |
+| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it (Alt pressed with any other key in between does nothing). |
 | First paint | Starts hidden on `boot/index.html`, a blank page with no background. Moves to the app once the server is ready; `show_window` shows it. |
 | Show fallback | 5 s after the first finished load of an app page, the shell shows a window still hidden. |
 | Other settings | `zoom_hotkeys_enabled(false)`, `disable_drag_drop_handler()`, and on the Mac `allow_link_preview(false)`. |
@@ -15,6 +15,15 @@
 | Debug builds | Mac: `data_store_identifier(*b"godspeed-dev-web")`. Windows and Linux: `data_directory(<userData>/webview)`. A debug build never shares localStorage or cookies with the installed app. |
 
 The window is built by `window::create`: the shim, the navigation and new-window rules, downloads, the window color, the page's own drops, the Windows browser arguments and the debug profile above, and `allow_link_preview(false)` on the Mac.
+
+### The gpui app's title bar on Windows and Linux
+
+The gpui app (`crates/app`) has no system title bar on Windows: its top bar is the window's top edge. On Linux the system draws one where it can (KDE, X11); GNOME on Wayland draws none.
+
+| Part | What it does | Code |
+|---|---|---|
+| Menu row | A lone Alt shows a 32 px row above the top bar, which moves the page down. It holds the menus of `os::menus` (godspeed, Edit, View, Window, Help) as bar words, each opening the app's own hanging menu with the item's key beside it. Alt again, Esc or a pick hides it. | `crates/app/src/look/quiet/menu_row.rs`, `crates/app/src/frame/menu_row.rs` |
+| Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a press there acts as the system's button does, snap layouts included. | `crates/app/src/look/quiet/top_bar/window_keys.rs` |
 
 ### Mac traffic lights
 
@@ -131,5 +140,15 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 ### Printing
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
+
+The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes. Before that, on every system, `os::print::printable` takes the file's real path and refuses anything that is not a `.pdf` file inside the data folder or the godspeed folder in use: "Only a PDF in the godspeed folder or the data folder can be printed." A cheat sheet's PDF lives in the godspeed folder, which a release build keeps outside the data folder.
+
+| System | What opens | Code |
+|---|---|---|
+| Mac | The PDFKit sheet, as above. | `crates/app/src/os/mac/print.rs` |
+| Windows | The system print dialog (`PrintDlgExW`) over the window: printer, pages and copies. Each chosen page is drawn by pdfium at the printer's resolution, up to 300 dpi, and placed at its own size, scaled down only to fit and centered. The dialog and the printer run on a thread of their own. | `crates/app/src/os/print/win.rs` |
+| Linux | The desktop's print portal (`org.freedesktop.portal.Print`): `PreparePrint` shows the dialog over the window, then `Print` hands the portal the PDF with the chosen settings. | `crates/app/src/os/print/linux.rs` |
+
+On Windows and Linux, when the dialog cannot open (no print portal, a dialog error), the PDF opens in the default viewer instead and the reason is logged as `[print]`. Cancelling the dialog prints nothing and shows nothing. A failure after the learner chose Print shows under the sheet as "Couldn't print: …".
 
 The app icon is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#app-icon).

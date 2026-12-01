@@ -24,7 +24,8 @@ use crate::pages::{Place, SpacePage};
 impl Frame {
 	/// `root` answering every key of the list.
 	pub(super) fn answering(root: Div, cx: &mut Context<Self>) -> Div {
-		root.key_context(keymap::FRAME)
+		Frame::hearing_alt(root, cx)
+			.key_context(keymap::FRAME)
 			// A mouse's side buttons go back and forward, as in a browser.
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
@@ -193,13 +194,17 @@ impl Frame {
 		};
 		Some(dialog::draw(open, card, close, window, cx))
 	}
-	/// Esc that no dialog, menu or pop-up took: it leaves a field, or else closes the page's own
-	/// thing, Progress's picked lesson, or in a lesson stops the reply or asks to skip or discard.
+	/// Esc that no dialog, menu or pop-up took: it hides the menu row, leaves a field, or else
+	/// closes the page's own thing, Progress's picked lesson, or in a lesson stops the reply or
+	/// asks to skip or discard.
 	fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(dialog) = self.space_dialog.clone()
 			&& !dialog.read(cx).open.closing()
 		{
 			dialog.update(cx, |s, cx| s.request_close(window, cx));
+			return;
+		}
+		if self.hide_menu_row(cx) {
 			return;
 		}
 		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress)) {

@@ -328,6 +328,7 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "getrandom 0.4.3",
+ "raw-window-handle",
  "serde",
  "serde_repr",
  "wayland-backend",
@@ -4270,6 +4271,7 @@ dependencies = [
 name = "gs-app"
 version = "0.0.0"
 dependencies = [
+ "ashpd",
  "block2 0.6.2",
  "dugong",
  "flate2",
@@ -4279,6 +4281,7 @@ dependencies = [
  "gs-base",
  "gs-core",
  "gs-json",
+ "gs-pdf",
  "gs-runtime",
  "gs-services",
  "gs-shell-rpc",
@@ -4307,6 +4310,7 @@ dependencies = [
  "tar",
  "tokio",
  "ttf-parser",
+ "windows 0.62.2",
  "wry",
 ]
 

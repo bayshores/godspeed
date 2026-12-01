@@ -18,6 +18,7 @@ mod home_sparse;
 mod lesson;
 mod bar_find;
 mod lesson_head;
+mod menu_row;
 mod mock;
 mod plugin_tab;
 mod progress;
