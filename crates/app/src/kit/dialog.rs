@@ -12,7 +12,7 @@ use std::time::Duration;
 use gpui_kit::base::{Dialog, ElementExt as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::keys::{Key, KeyKind};
 use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
@@ -98,11 +98,11 @@ pub(crate) struct Card {
 
 /// Bar-dark quiet key for use inside dialogs and pop-up cards (high contrast on Graphite & Paper).
 pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Bar)
-		.h(tokens.size.key)
-		.px(px(12.))
-		.child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
+	quiet_key_in(page, thing, words, cx.look().tokens.bar.ink, cx)
+}
+
+fn quiet_key_in(page: &str, thing: &str, words: impl Into<SharedString>, ink: Hsla, cx: &App) -> Key {
+	Key::new(ctl(page, thing), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))
 }
 
 /// The plate key inside dialogs and pop-up cards, in the bar's ink.
@@ -150,6 +150,53 @@ pub(crate) const CLOSE_SPACE_ACTION: &str = "Close space";
 pub(crate) const DELETE_SPACE_ACTION: &str = "Delete space";
 pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
 pub(crate) const CLOSE_SPACE_BODY: &str = "Closing hides the space from your sidebar without deleting anything. You can reopen it later from Add a space.";
+
+/// A dialog foot that asks before something is lost, as Tauri's `FootQuestion` does: the question
+/// with an optional note, the way back, and the red way on. `quiet` draws the way on as a red word
+/// (throwing away typed text); without it the way on is the danger tile (deleting something).
+pub(crate) struct FootQuestion {
+	pub(crate) page: &'static str,
+	/// Names the foot (`reg("page:ask")`) and its keys (`ask-keep`, `ask-go`).
+	pub(crate) ask: &'static str,
+	pub(crate) line: SharedString,
+	pub(crate) note: Option<SharedString>,
+	pub(crate) keep: &'static str,
+	pub(crate) go: &'static str,
+	pub(crate) quiet: bool,
+	pub(crate) busy: bool,
+}
+
+pub(crate) fn foot_question(q: FootQuestion, keep: impl Fn(&mut Window, &mut App) + 'static, go: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+	let bar = cx.look().tokens.bar;
+	let (keep_thing, go_thing) = (format!("{}-keep", q.ask), format!("{}-go", q.ask));
+	let mut keep_key = plain_key(q.page, &keep_thing, q.keep, cx).disabled(q.busy);
+	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, bar.wrong, cx) } else { danger_key(q.page, &go_thing, q.go, cx) };
+	let mut go_key = go_key.disabled(q.busy);
+	if !q.busy {
+		keep_key = keep_key.on_click(move |_, window, cx| keep(window, cx));
+		go_key = go_key.on_click(move |_, window, cx| go(window, cx));
+	}
+	let note = q.note.map(|note| Words::new(note, Role::Ui, bar.muted).named(q.page, &format!("{}-note", q.ask)).wraps());
+	let words = v_flex()
+		.flex_1()
+		.flex_basis(px(200.))
+		.min_w_0()
+		.gap(px(1.))
+		.child(Words::new(q.line, Role::Ui, bar.ink).named(q.page, &format!("{}-line", q.ask)).wraps())
+		.children(note);
+	h_flex()
+		.id(reg(&format!("{}:{}", q.page, q.ask)))
+		.w_full()
+		.min_w_0()
+		.flex_wrap()
+		.items_center()
+		.gap(px(10.))
+		.child(words)
+		.child(keep_key)
+		.child(go_key)
+		.test_support()
+		.into_any_element()
+}
 
 pub(crate) struct AskFirst {
 	pub(crate) name: &'static str,
@@ -209,7 +256,7 @@ fn stagger_child(open: &Open, index: usize, window: &mut Window, cx: &App) -> (f
 fn wrap_dialog_popup(
 	name: &'static str,
 	card_box: AnyElement,
-	(hang, card_width, look_fill): (bool, Pixels, gpui_kit::Hsla),
+	(hang, card_width, look_fill): (bool, Pixels, Hsla),
 	(reveal, nook_share, measured): (f32, f32, Option<Pixels>),
 ) -> AnyElement {
 	if !hang {
@@ -246,7 +293,8 @@ fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f
 	}
 }
 
-fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `draw`, with the close key held while `closable` is false (as a busy dialog holds it).
+pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let rise = cx.look().moves.dialog.rise;
 	let (shown, reveal, dimmed, nook_share) = dialog_motion(open, window, cx);
 	let hang = has_top_bar(cx);

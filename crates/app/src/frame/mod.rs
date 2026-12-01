@@ -602,7 +602,7 @@ impl Render for Frame {
 		let frame = cx.entity();
 		let all_spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
 		let spaces: Vec<Space> = all_spaces.iter().filter(|space| !space.closed).cloned().collect();
-		let closed_spaces: Vec<Space> = all_spaces.into_iter().filter(|space| space.closed).collect();
+		let closed_spaces: Vec<Space> = all_spaces.iter().filter(|space| space.closed).cloned().collect();
 		let has_no_space_lessons = self.feed.read(cx).data().no_space.ready().is_some_and(|p| !p.lessons.is_empty());
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
@@ -615,7 +615,7 @@ impl Render for Frame {
 			self.field_waits = false;
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
-		let page_modals = self.page_modals_drawn(&frame, &spaces, &teacher, window, cx);
+		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let (activity, activity_changed, watched) = (self.activity, self.activity_changed, self.watched.clone());
 		let doing = self.teacher_doing(cx);
 		let follow = self.view_state.state().follow;

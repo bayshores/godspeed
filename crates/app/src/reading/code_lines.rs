@@ -32,13 +32,18 @@ const GAP: f32 = 16.;
 const INLINE_SIDE: f32 = 6.;
 const INLINE_STEP: f32 = 2.;
 
+/// The size of a code block's type and of its line numbers, so the numbers stay on their lines: the
+/// look's small type (Tauri's `--text-sm`), which follows the text size setting.
+fn code_size(cx: &App) -> Pixels {
+	cx.look().tokens.type_.small.size
+}
+
 /// The code block's look on top of `block`: unwrapped lines that scroll sideways, its type at
-/// `size` (the look's small type, Tauri's `--text-sm`, which its numbers share), and the numbers'
-/// room when `numbered`.
-pub(super) fn block_style(block: StyleRefinement, numbered: bool, size: Pixels) -> StyleRefinement {
+/// the code size, and the numbers' room when `numbered`.
+pub(super) fn block_style(block: StyleRefinement, numbered: bool, cx: &App) -> StyleRefinement {
 	let left = if numbered { SIDE + COLUMN + GAP } else { SIDE };
 	// A row lets the code be as wide as its longest line, so the block has that much to scroll.
-	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(size).line_height(relative(LEADING));
+	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(code_size(cx)).line_height(relative(LEADING));
 	// Scrolling on both axes puts the block in the Kit's scroll mode; it is never taller than its code.
 	block.overflow.x = Some(Overflow::Scroll);
 	block.overflow.y = Some(Overflow::Scroll);
@@ -81,7 +86,7 @@ pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> O
 	// `<pre>`, it keys by an index this view cannot see.
 	let id: ElementId = ("codeblock-scroll", block.span?.start).into();
 	let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::default()).read(cx).clone();
-	let (ink, size) = (cx.look().tokens.text.two.opacity(0.5), cx.look().tokens.type_.small.size);
+	let (ink, size) = (cx.look().tokens.text.two.opacity(0.5), code_size(cx));
 	let face = font(BaseTheme::global(cx).tokens.typography.mono.clone());
 	let paint = move |_, (), window: &mut Window, cx: &mut App| {
 		let (bounds, offset) = (scroll.bounds(), scroll.offset());

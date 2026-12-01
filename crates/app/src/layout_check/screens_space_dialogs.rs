@@ -87,6 +87,7 @@ fn check_progress_continue_and_more_menu() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-move")).is_some()).unwrap(), "More menu missing Move option");
 	click_and_settle(&mut cx, window, ctl("menu", "lesson-move"));
 	check_overlay(&mut cx, window, "reg:dialog:move-lesson", "Move lesson dialog");
+	headless::picture(&mut cx, window, "progress-move-lesson-1500");
 	press_key(&mut cx, window, "escape");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:move-lesson")).is_none()).unwrap(), "Esc did not close Move lesson dialog");
 
@@ -143,7 +144,8 @@ fn check_add_and_edit_space_dialogs() {
 	click_and_settle(&mut cx, window, ctl("space-dialog", "color-5"));
 	press_key(&mut cx, window, "escape");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Esc with unsaved edits should ask Discard");
-	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-confirm"));
+	headless::picture(&mut cx, window, "space-discard-foot-1500");
+	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-go"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
 }
 

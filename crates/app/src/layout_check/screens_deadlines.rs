@@ -432,6 +432,9 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "close"), cx)).unwrap();
 			settle(&mut cx, window);
 			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:discard")).is_some()).unwrap(), "closing edited dialog must ask Discard");
+			if pictures {
+				headless::picture(&mut cx, window, "deadline-discard-foot-1500");
+			}
 		}
 	}
 
@@ -457,6 +460,18 @@ pub(super) fn deadlines_tab_dialog_and_detail_pass_at_all_four_widths() {
 			if pictures {
 				headless::picture(&mut cx, window, "deadline-detail-1500");
 			}
+			// Remove deadline in the edit dialog asks first, with Cancel as the way back.
+			cx.update_window(window, |_, window, cx| frame.read(cx).deadline_detail().clone().update(cx, |p, cx| p.open_edit(window, cx))).unwrap();
+			settle(&mut cx, window);
+			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "remove"), cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:remove")).is_some()).unwrap(), "Remove deadline must ask first");
+			if pictures {
+				headless::picture(&mut cx, window, "deadline-remove-foot-1500");
+			}
+			cx.update_window(window, |_, window, cx| window.click(ctl("deadline-dialog", "remove-keep"), cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("deadline-dialog:remove")).is_none()).unwrap(), "Cancel must take the question back");
 		}
 	}
 

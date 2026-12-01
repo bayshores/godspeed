@@ -15,7 +15,7 @@ use gs_core::records::teaching_areas::RULES_MAX;
 
 use super::chips::item_chip;
 use super::choice::{ChoiceOption, segmented};
-use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY};
+use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY, FootQuestion};
 use super::field::field;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::PixelGlyph;
@@ -322,27 +322,14 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 			SpaceDialogMode::Create => "What you typed here hasn't been saved.",
 			SpaceDialogMode::Edit { .. } => "What you changed here hasn't been saved.",
 		};
-		let keep_entity = dialog_entity.clone();
-		let go_entity = dialog_entity.clone();
-		let keep = dialog::plain_key(PAGE, "discard-keep", "Keep editing", cx).on_click(move |_, _, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask));
-		let discard = dialog::plain_key(PAGE, "discard-confirm", "Discard", cx).on_click(move |_, window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)));
-		return h_flex()
-			.id(reg("space-dialog:discard"))
-			.w_full()
-			.items_center()
-			.justify_between()
-			.gap(px(12.))
-			.child(
-				v_flex()
-					.flex_1()
-					.min_w_0()
-					.gap(px(2.))
-					.child(Words::new("Discard your changes?", Role::Key, bar.ink).named(PAGE, "discard-line"))
-					.child(Words::new(note, Role::Ui, bar.muted).named(PAGE, "discard-note").wraps()),
-			)
-			.child(h_flex().flex_none().gap(px(6.)).child(keep).child(discard))
-			.test_support()
-			.into_any_element();
+		let (keep_entity, go_entity) = (dialog_entity.clone(), dialog_entity.clone());
+		let ask = FootQuestion { page: PAGE, ask: "discard", line: "Discard your changes?".into(), note: Some(note.into()), keep: "Keep editing", go: "Discard", quiet: true, busy };
+		return dialog::foot_question(
+			ask,
+			move |_, cx| keep_entity.update(cx, SpaceDialogState::cancel_ask),
+			move |window, cx| go_entity.update(cx, |s, cx| s.close_now(window, cx)),
+			cx,
+		);
 	}
 
 	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {

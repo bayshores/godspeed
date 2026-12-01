@@ -12,7 +12,7 @@ use gs_core::spaces::file_state::FileKind;
 use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, mocks_removed_line};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
-use crate::kit::dialog::{self, Card};
+use crate::kit::dialog::{self, Card, FootQuestion};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
@@ -217,49 +217,20 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, cx: &App) -> AnyElement {
 		let s = entity.read(cx);
 		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy)
 	};
-	let bar = cx.look().tokens.bar;
 	match asking {
 		Some(DialogAsk::Discard) => {
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
-			let mut keep = dialog::plain_key(DIALOG_PAGE, "discard-keep", "Keep editing", cx);
-			let mut go = dialog::quiet_key(DIALOG_PAGE, "discard-go", "Discard", cx);
-			if !busy {
-				keep = keep.on_click(move |_, _, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask));
-				go = go.on_click(move |_, window, cx| e_go.update(cx, |d, cx| d.force_close(window, cx)));
-			}
-			h_flex()
-				.id(reg("deadline-dialog:discard"))
-				.w_full()
-				.flex_wrap()
-				.items_center()
-				.gap(px(8.))
-				.pt(px(8.))
-				.child(div().flex_1().min_w(px(160.)).child(Words::new("Discard your changes?", Role::Ui, bar.ink).named(DIALOG_PAGE, "discard-line")))
-				.child(keep)
-				.child(go)
-				.test_support()
-				.into_any_element()
+			let ask = FootQuestion { page: DIALOG_PAGE, ask: "discard", line: "Discard your changes?".into(), note: None, keep: "Keep editing", go: "Discard", quiet: true, busy };
+			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.force_close(window, cx)), cx);
+			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		Some(DialogAsk::Remove) => {
 			let name = saved_name.unwrap_or_else(|| "this deadline".into());
-			let note = mocks_removed_line(mock_count).map(|line| Words::new(line, Role::Ui, bar.muted).named(DIALOG_PAGE, "remove-mocks").wraps());
+			let line = format!("Remove {name}? This can't be undone.").into();
+			let ask = FootQuestion { page: DIALOG_PAGE, ask: "remove", line, note: mocks_removed_line(mock_count).map(Into::into), keep: "Cancel", go: "Remove deadline", quiet: false, busy };
 			let (e_keep, e_go) = (entity.clone(), entity.clone());
-			let mut cancel = dialog::plain_key(DIALOG_PAGE, "remove-cancel", "Cancel", cx);
-			let mut confirm = dialog::danger_key(DIALOG_PAGE, "remove-confirm", "Remove deadline", cx);
-			if !busy {
-				cancel = cancel.on_click(move |_, _, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask));
-				confirm = confirm.on_click(move |_, window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)));
-			}
-			v_flex()
-				.id(reg("deadline-dialog:remove"))
-				.w_full()
-				.gap(px(8.))
-				.pt(px(8.))
-				.child(Words::new(format!("Remove {name}? This can't be undone."), Role::Ui, bar.ink).named(DIALOG_PAGE, "remove-line").wraps())
-				.children(note)
-				.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
-				.test_support()
-				.into_any_element()
+			let foot = dialog::foot_question(ask, move |_, cx| e_keep.update(cx, DeadlineDialogState::cancel_ask), move |window, cx| e_go.update(cx, |d, cx| d.confirm_remove(window, cx)), cx);
+			div().w_full().pt(px(8.)).child(foot).into_any_element()
 		}
 		None => {
 			let remove_btn = saved_name.is_some().then(|| {

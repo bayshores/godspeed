@@ -1,5 +1,8 @@
-//! Quiet's modal dialogs on the Progress page: "Move lesson to another space", "Delete lesson?"
-//! (with optional graph-trace removal checkbox), and the Vault note Markdown preview dialog.
+//! Quiet's modal dialogs on the Progress page: "Move lesson to another space" (the lesson page's
+//! own, from `kit::move_lesson`), "Delete lesson?" (with optional graph-trace removal checkbox), and
+//! the Vault note Markdown preview dialog.
+
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -10,12 +13,13 @@ use super::progress::PAGE;
 use crate::kit::dialog::{self, Card};
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::marks::square;
+use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::pages::progress_actions::ProgressDialogKind;
+use crate::records::spaces::Space;
 
 /// Draws the open Progress modal dialog (Move lesson, Delete lesson, or Vault note preview).
 pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -30,8 +34,15 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 
 	match &modal.kind {
 		ProgressDialogKind::MoveLesson { title, from, target, .. } => {
-			let view = MoveView { open: &open, title: title.clone(), from: from.clone(), target: target.clone(), busy, error };
-			Some(draw_move_dialog(model, view, on_close, window, cx))
+			let spaces: Vec<Space> = model.frame.read(cx).feed().read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
+			let view = MoveLesson { open: &open, title: title.clone(), spaces: &spaces, from: from.clone(), target: target.clone(), busy, error };
+			let (pick_page, confirm_page) = (model.page.clone(), model.page.clone());
+			let acts = MoveActions {
+				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),
+				cancel: Rc::new(on_close),
+				confirm: Rc::new(move |window, cx| confirm_page.update(cx, |p, cx| p.confirm_dialog(window, cx))),
+			};
+			Some(move_lesson_dialog(view, acts, window, cx))
 		}
 		ProgressDialogKind::DeleteLesson { title, remove_traces, .. } => {
 			let view = DeleteView { open: &open, title: title.clone(), remove_traces: *remove_traces, busy, error };
@@ -42,90 +53,6 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 			Some(draw_note_dialog(&model.page, view, on_close, window, cx))
 		}
 	}
-}
-
-struct MoveView<'a> {
-	open: &'a dialog::Open,
-	title: SharedString,
-	from: Option<SharedString>,
-	target: Option<SharedString>,
-	busy: bool,
-	error: Option<SharedString>,
-}
-
-fn draw_move_dialog(model: &ProgressModel, view: MoveView<'_>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
-	let MoveView { open, title, from, target, busy, error } = view;
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let mut options: Vec<(Option<SharedString>, SharedString, Option<usize>)> = model
-		.open_spaces
-		.iter()
-		.map(|s| (Some(s.id.clone()), s.name.clone(), Some(s.color_index)))
-		.collect();
-	options.push((None, SharedString::from("No space"), None));
-
-	let rows = options.into_iter().enumerate().map(|(at, (id, name, color))| {
-		let picked = target == id;
-		let is_current = from == id;
-		let p = model.page.clone();
-		let chosen = id.clone();
-		let radio = div()
-			.size(px(16.))
-			.flex_none()
-			.rounded_full()
-			.bg(if picked { bar.ink } else { bar.border })
-			.flex()
-			.items_center()
-			.justify_center()
-			.when(picked, |el| el.child(div().size(px(6.)).rounded_full().bg(bar.fill)));
-		let note = is_current.then(|| Words::new("current", Role::Ui, bar.muted).named(PAGE, &format!("move-cur-{at}")));
-		let mut row = Key::new(ctl(PAGE, &format!("move-opt-{at}")), KeyKind::Bar)
-			.w_full()
-			.h(px(36.))
-			.px(px(8.))
-			.gap(px(10.))
-			.disabled(busy)
-			.child(radio)
-			.children(color.map(|c| square(c, cx)))
-			.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, bar.ink).named(PAGE, &format!("move-opt-{at}")).cut()))
-			.children(note);
-		if !busy {
-			row = row.on_click(move |_, _, cx| p.update(cx, |page, cx| page.set_move_target(chosen.clone(), cx)));
-		}
-		row
-	});
-
-	let cancel_p = model.page.clone();
-	let confirm_p = model.page.clone();
-	let same = target == from;
-	let mut cancel = dialog::plain_key(PAGE, "move-cancel", dialog::CANCEL, cx).disabled(busy);
-	let mut confirm = dialog::main_key(PAGE, "move-confirm", "Move", cx).disabled(busy || same);
-	if !busy {
-		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
-	}
-	if !(busy || same) {
-		confirm = confirm.on_click(move |_, window, cx| confirm_p.update(cx, |p, cx| p.confirm_dialog(window, cx)));
-	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "move-error").wraps());
-	let body = v_flex()
-		.w_full()
-		.gap(px(12.))
-		.child(Words::new(title, Role::Body, bar.ink).named(PAGE, "move-title").cut())
-		.child(v_flex().w_full().gap(px(2.)).children(rows))
-		.child(
-			Words::new(
-				"Its facts leave the current space's graph (facts another lesson or file also taught stay) and are rebuilt in the new space's graph. Rebuilding is done by your agent.",
-				Role::Ui,
-				bar.muted,
-			)
-			.named(PAGE, "move-note")
-			.wraps(),
-		)
-		.children(err)
-		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
-		.into_any_element();
-	let card = Card { name: "move-lesson", title: SharedString::from("Move lesson to another space"), width: dialog::width(tokens.dialog.width, window, cx), body };
-	dialog::draw(open, card, on_close, window, cx)
 }
 
 struct DeleteView<'a> {

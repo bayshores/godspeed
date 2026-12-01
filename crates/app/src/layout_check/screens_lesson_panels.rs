@@ -182,8 +182,13 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-move"));
 	settle(&mut cx, window);
-	check_dialog_rules(&mut cx, window, "reg:dialog:lesson-move");
-	click_in_sight(&mut cx, window, ctl("lesson-move", "cancel"));
+	// Move holds until another space is picked; "No space" is the last row.
+	let rows = cx.update_window(window, |_, window, _| (0..).take_while(|at| window.try_find(ctl("move-lesson", &format!("space-{at}"))).is_some()).count()).unwrap();
+	click_in_sight(&mut cx, window, ctl("move-lesson", &format!("space-{}", rows - 1)));
+	settle(&mut cx, window);
+	check_dialog_rules(&mut cx, window, "reg:dialog:move-lesson");
+	headless::picture(&mut cx, window, "lesson-move-lesson-1500");
+	click_in_sight(&mut cx, window, ctl("move-lesson", "cancel"));
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| page.read(cx).space().map(|s| s.as_ref().to_owned())).as_deref(), Some("spc_prob"));
 

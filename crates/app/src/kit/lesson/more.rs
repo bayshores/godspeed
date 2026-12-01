@@ -10,10 +10,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
 
 use crate::derive::lesson_dock::{lesson_size_label, pages_label, plan_cost_label};
-use crate::kit::choice::{ChoiceOption, SelectSpec, select};
-use crate::kit::dialog::{self, AskFirst, CANCEL, Card};
+use crate::kit::dialog::{self, AskFirst};
 use crate::kit::keys;
 use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -201,7 +201,8 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 }
 
 /// Draws whichever lesson dialog (`SkipQuestion`, `DiscardProblem`, `MoveSpace`, `DeleteLesson`)
-/// is currently open or leaving, dropping it once its leave finishes.
+/// is currently open or leaving, dropping it once its leave finishes. `spaces` is every space,
+/// closed ones too, for the move dialog.
 pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teacher: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let gone = lesson.read(cx).panels.dialog.as_ref().is_some_and(|modal| modal.open.gone(window, cx));
 	if gone {
@@ -242,55 +243,14 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 			dialog::ask_first(&modal.open, ask, cancel, confirm, window, cx)
 		}
 		LessonDialogKind::MoveSpace { picked } => {
-			let mut options: Vec<(Option<SharedString>, ChoiceOption)> = spaces
-				.iter()
-				.map(|space| (Some(space.id.clone()), ChoiceOption { id: format!("move-{}", space.id).into(), label: space.name.clone() }))
-				.collect();
-			options.push((None, ChoiceOption { id: "move-none".into(), label: "No space".into() }));
-			let picked_idx = options.iter().position(|(id, _)| id == picked);
-			let target_ids: Vec<Option<SharedString>> = options.iter().map(|(id, _)| id.clone()).collect();
-			let choice_opts: Vec<ChoiceOption> = options.into_iter().map(|(_, opt)| opt).collect();
-			let unchanged = *picked == current_space;
 			let pick_page = lesson.clone();
-			let picker = select(
-				SelectSpec { id: "lesson-move-space".into(), page: "lesson-move", thing: "space".into(), placeholder: "Choose a space".into(), options: choice_opts, picked: picked_idx },
-				Rc::new(move |idx, _, cx| {
-					if let Some(target) = target_ids.get(idx).cloned() {
-						pick_page.update(cx, |p, cx| p.set_move_target(target, cx));
-					}
-				}),
-				window,
-				cx,
-			);
-			let tokens = &cx.look().tokens;
-			let card_width = dialog::width(tokens.dialog.width, window, cx);
-			let cancel_rc = Rc::new(cancel);
-			let on_cancel = cancel_rc.clone();
-			let mut cancel_key = dialog::plain_key("lesson-move", "cancel", CANCEL, cx);
-			if busy {
-				cancel_key = cancel_key.opacity(0.5);
-			} else {
-				cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
-			}
-			let mut move_key = dialog::main_key("lesson-move", "confirm", "Move", cx);
-			if busy || unchanged {
-				move_key = move_key.opacity(0.5);
-			} else {
-				move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
-			}
-			let note = "Its facts leave the current space's graph and are rebuilt in the new space's graph.";
-			let err_el = error.map(|err| Words::new(err, Role::Ui, tokens.bar.wrong).named("lesson-move", "error").wraps());
-			let body = v_flex()
-				.w_full()
-				.gap(px(12.))
-				.child(Words::new(title, Role::Body, tokens.bar.ink).named("lesson-move", "lesson-title").cut())
-				.child(picker)
-				.child(Words::new(note, Role::Ui, tokens.bar.muted).named("lesson-move", "note").wraps())
-				.children(err_el)
-				.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
-				.into_any_element();
-			let card = Card { name: "lesson-move", title: "Move lesson to another space".into(), width: card_width, body };
-			dialog::draw(&modal.open, card, move |window, cx| cancel_rc(window, cx), window, cx)
+			let view = MoveLesson { open: &modal.open, title, spaces, from: current_space, target: picked.clone(), busy, error };
+			let acts = MoveActions {
+				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),
+				cancel: Rc::new(cancel),
+				confirm: Rc::new(confirm),
+			};
+			move_lesson_dialog(view, acts, window, cx)
 		}
 	};
 	lesson.update(cx, |page, _| {

@@ -284,7 +284,7 @@ impl TeacherText {
 /// when `numbered`, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
 fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
-	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block), numbered, tokens.type_.small.size);
+	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block), numbered, cx);
 	let table = StyleRefinement::default().border_0();
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
 	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
