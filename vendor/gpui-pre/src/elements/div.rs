@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -2627,9 +2628,11 @@ impl Interactivity {
 
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
-                    window
-                        .next_frame
-                        .record_debug_bounds(debug_selector.clone(), bounds);
+                    // Modified for godspeed: recorded as drawn, in the window's space.
+                    window.next_frame.record_debug_bounds(
+                        debug_selector.clone(),
+                        window.paint_transform.apply_bounds(bounds),
+                    );
                 }
 
                 self.paint_hover_group_handler(window, cx);
@@ -4034,7 +4037,8 @@ fn show_tooltip(
         ActiveTooltip::Visible {
             tooltip: AnyTooltip {
                 view,
-                mouse_position: window.mouse_position(),
+                // Modified for godspeed: tooltips are placed in the window's space.
+                mouse_position: window.window_mouse_position(),
                 check_visible_and_update: Rc::new(move |tooltip_bounds, window, cx| {
                     if long_press_tooltip_active
                         .as_ref()
@@ -4085,7 +4089,7 @@ fn handle_tooltip_check_visible_and_update(
     }
 
     let is_hovered = check_is_hovered(window)
-        || (tooltip_is_hoverable && tooltip_bounds.contains(&window.mouse_position()));
+        || (tooltip_is_hoverable && tooltip_bounds.contains(&window.window_mouse_position()));
     let action = match active_tooltip.borrow().as_ref() {
         Some(ActiveTooltip::Visible { tooltip, .. }) => {
             if is_hovered {

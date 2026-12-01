@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 //! Touch gesture recognition vocabulary.
 //!
 //! GPUI recognizes gestures from raw [`TouchEvent`](crate::TouchEvent)s using
@@ -395,7 +396,14 @@ impl InputEvent for TouchDragEvent {
     }
 }
 impl GestureEvent for TouchDragEvent {}
-impl MouseEvent for TouchDragEvent {}
+impl MouseEvent for TouchDragEvent {
+    fn map_position(&self, f: &dyn Fn(Point<Pixels>) -> Point<Pixels>) -> Self {
+        Self {
+            start_position: f(self.start_position), position: f(self.position),
+            ..self.clone()
+        }
+    }
+}
 
 /// A back-navigation gesture, such as the iOS swipe from the leading screen
 /// edge.
@@ -438,7 +446,14 @@ impl InputEvent for BackGestureEvent {
     }
 }
 impl GestureEvent for BackGestureEvent {}
-impl MouseEvent for BackGestureEvent {}
+impl MouseEvent for BackGestureEvent {
+    fn map_position(&self, f: &dyn Fn(Point<Pixels>) -> Point<Pixels>) -> Self {
+        Self {
+            start_position: f(self.start_position),
+            ..self.clone()
+        }
+    }
+}
 
 /// A phased long-press gesture recognized from a touch.
 #[derive(Clone, Debug)]
@@ -468,7 +483,14 @@ impl InputEvent for LongPressEvent {
     }
 }
 impl GestureEvent for LongPressEvent {}
-impl MouseEvent for LongPressEvent {}
+impl MouseEvent for LongPressEvent {
+    fn map_position(&self, f: &dyn Fn(Point<Pixels>) -> Point<Pixels>) -> Self {
+        Self {
+            start_position: f(self.start_position), position: f(self.position),
+            ..self.clone()
+        }
+    }
+}
 
 /// Platform gesture recognition services.
 ///

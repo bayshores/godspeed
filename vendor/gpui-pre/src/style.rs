@@ -1,3 +1,4 @@
+// Modified for godspeed: a test module switched off (NOTICE-MODIFICATIONS.md).
 use std::{
     hash::{Hash, Hasher},
     iter, mem,

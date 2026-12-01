@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
@@ -69,6 +70,9 @@ use uuid::Uuid;
 
 pub(crate) mod a11y;
 mod native_view;
+// Modified for godspeed: paint transform.
+mod paint_transform;
+pub use paint_transform::PaintTransform;
 mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
@@ -879,7 +883,10 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position);
+        // Modified for godspeed: `position` is in the current paint transform's space.
+        let hit_test = window
+            .rendered_frame
+            .hit_test(window.paint_transform.apply(position));
         hit_test
             .ids
             .iter()
@@ -968,8 +975,9 @@ impl TooltipId {
             .tooltip_bounds
             .as_ref()
             .is_some_and(|tooltip_bounds| {
+                // Modified for godspeed: tooltips are placed in the window's space.
                 tooltip_bounds.id == *self
-                    && tooltip_bounds.bounds.contains(&window.mouse_position())
+                    && tooltip_bounds.bounds.contains(&window.mouse_position)
             })
     }
 }
@@ -1040,6 +1048,8 @@ pub(crate) struct DeferredDraw {
     element_id_stack: ElementIdStack,
     text_style_stack: Vec<TextStyleRefinement>,
     content_mask: Option<ContentMask<Pixels>>,
+    // Modified for godspeed: the paint transform the element was deferred under.
+    paint_transform: PaintTransform,
     rem_size: Pixels,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
@@ -1059,6 +1069,8 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    // Modified for godspeed: each hitbox's paint transform, by index.
+    pub(crate) hitbox_transforms: Vec<PaintTransform>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1115,6 +1127,7 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            hitbox_transforms: Vec::new(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1145,6 +1158,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
+        self.hitbox_transforms.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
@@ -1181,9 +1195,10 @@ impl Frame {
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
-        for hitbox in self.hitboxes.iter().rev() {
+        // Modified for godspeed: each hitbox is tested in its own paint transform's space.
+        for (hitbox, transform) in self.hitboxes.iter().zip(&self.hitbox_transforms).rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
+            if bounds.contains(&transform.unapply(position)) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1256,6 +1271,10 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    // Modified for godspeed: from the space being drawn to the window's, and the window-space
+    // clip in force where the transform was set, which every painted mask is cut to.
+    pub(crate) paint_transform: PaintTransform,
+    paint_clip: Option<Bounds<Pixels>>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2452,6 +2471,8 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            paint_transform: PaintTransform::IDENTITY,
+            paint_clip: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3603,8 +3624,11 @@ impl Window {
         width: Pixels,
         style: &UnderlineStyle,
     ) -> Bounds<ScaledPixels> {
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let (origin, width) = (t.apply(origin), t.len(width));
         let scale_factor = self.scale_factor();
-        let thickness = self.snap_stroke(style.thickness);
+        let thickness = self.snap_stroke(t.len(style.thickness));
         let height = if style.wavy {
             ScaledPixels(thickness.0 * 3.)
         } else {
@@ -3683,7 +3707,7 @@ impl Window {
                 .color
                 .unwrap_or_default()
                 .opacity(self.element_opacity()),
-            thickness: self.snap_stroke(style.thickness),
+            thickness: self.snap_stroke(self.paint_transform.len(style.thickness)),
             wavy: style.wavy.into(),
         }
     }
@@ -3739,7 +3763,19 @@ impl Window {
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         ContentMask {
-            bounds: self.cover_bounds(self.content_mask().bounds),
+            bounds: self.cover_bounds(self.painted_mask_bounds()),
+        }
+    }
+
+    /// Modified for godspeed: the content mask as drawn, in the window's space, cut to the clip
+    /// in force where the paint transform was set so rounding never lets a pixel past it.
+    fn painted_mask_bounds(&self) -> Bounds<Pixels> {
+        let bounds = self
+            .paint_transform
+            .apply_bounds(self.content_mask().bounds);
+        match self.paint_clip {
+            Some(clip) => bounds.intersect(&clip),
+            None => bounds,
         }
     }
 
@@ -3772,7 +3808,16 @@ impl Window {
     }
 
     /// The position of the mouse relative to the window.
+    ///
+    /// Modified for godspeed: inside a paint transform, while drawing or in a mouse listener
+    /// registered there, the position is in that transform's space, as event positions are.
     pub fn mouse_position(&self) -> Point<Pixels> {
+        self.paint_transform.unapply(self.mouse_position)
+    }
+
+    /// Modified for godspeed: the position of the mouse in the window's space, whatever paint
+    /// transform is in force.
+    pub(crate) fn window_mouse_position(&self) -> Point<Pixels> {
         self.mouse_position
     }
 
@@ -4309,7 +4354,7 @@ impl Window {
             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
 
             for deferred_draw_ix in traversal_order {
-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
+                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range, paint_transform) = {
                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
                     self.element_id_stack
                         .clone_from(&deferred_draw.element_id_stack);
@@ -4322,6 +4367,7 @@ impl Window {
                         deferred_draw.rem_size,
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
+                        deferred_draw.paint_transform,
                     )
                 };
                 self.next_frame.dispatch_tree.set_active_node(parent_node);
@@ -4331,8 +4377,13 @@ impl Window {
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
-                                window.with_absolute_element_offset(absolute_offset, |window| {
-                                    element.prepaint(window, cx);
+                                // Modified for godspeed: drawn through the transform it was
+                                // deferred under, which is absolute since nothing is drawn
+                                // around it here.
+                                window.with_paint_transform(paint_transform, |window| {
+                                    window.with_absolute_element_offset(absolute_offset, |window| {
+                                        element.prepaint(window, cx);
+                                    });
                                 });
                             });
                         });
@@ -4384,10 +4435,13 @@ impl Window {
             if let Some(element) = deferred_draw.element.as_mut() {
                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
-                            });
+                        // Modified for godspeed: as in the prepaint above.
+                        window.with_paint_transform(deferred_draw.paint_transform, |window| {
+                            window.with_content_mask(content_mask, |window| {
+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                    element.paint(window, cx);
+                                });
+                            })
                         })
                     })
                 });
@@ -4426,6 +4480,10 @@ impl Window {
                 .iter()
                 .cloned(),
         );
+        self.next_frame.hitbox_transforms.extend_from_slice(
+            &self.rendered_frame.hitbox_transforms
+                [range.start.hitboxes_index..range.end.hitboxes_index],
+        );
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -4461,6 +4519,7 @@ impl Window {
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
+                    paint_transform: deferred_draw.paint_transform,
                     rem_size: deferred_draw.rem_size,
                     priority: deferred_draw.priority,
                     element: None,
@@ -4655,6 +4714,35 @@ impl Window {
         result
     }
 
+    /// Modified for godspeed: draws what `f` prepaints or paints through `transform`, from the
+    /// space of the elements inside to the space outside. Layout, hitbox bounds, content masks
+    /// and event positions stay in the inside space, as with a CSS `transform`; the window maps
+    /// them when it paints, hit tests and hands a mouse event to a listener. Call it around
+    /// both the prepaint and the paint of the same elements.
+    pub fn with_paint_transform<R>(
+        &mut self,
+        transform: PaintTransform,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if transform.is_identity() {
+            return f(self);
+        }
+        let outer = self.paint_transform;
+        let outer_mask = self.content_mask();
+        let clip = self.painted_mask_bounds();
+        let previous_clip = self.paint_clip.replace(clip);
+        self.paint_transform = transform.then(outer);
+        self.content_mask_stack.push(ContentMask {
+            bounds: transform.unapply_bounds(outer_mask.bounds),
+        });
+        let result = f(self);
+        self.content_mask_stack.pop();
+        self.paint_transform = outer;
+        self.paint_clip = previous_clip;
+        result
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -4666,6 +4754,9 @@ impl Window {
         let result = f(self);
         if result.is_err() {
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
+            self.next_frame
+                .hitbox_transforms
+                .truncate(index.hitboxes_index);
             self.next_frame
                 .tooltip_requests
                 .truncate(index.tooltips_index);
@@ -4944,6 +5035,7 @@ impl Window {
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
+            paint_transform: self.paint_transform,
             rem_size: self.rem_size(),
             priority,
             element: Some(element),
@@ -4984,6 +5076,10 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let bounds = t.apply_bounds(bounds);
+        let corner_radii = corner_radii.map(|radius| t.len(*radius));
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
@@ -4991,6 +5087,7 @@ impl Window {
             if shadow.inset {
                 continue;
             }
+            let shadow = &t.shadow(shadow);
             let shape_bounds =
                 self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
             if shape_bounds.is_empty() {
@@ -5024,6 +5121,10 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let bounds = t.apply_bounds(bounds);
+        let corner_radii = corner_radii.map(|radius| t.len(*radius));
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
@@ -5033,6 +5134,7 @@ impl Window {
             if !shadow.inset {
                 continue;
             }
+            let shadow = &t.shadow(shadow);
             let hole = (bounds + shadow.offset).dilate(-shadow.spread_radius);
             // Clamp at zero so a large spread can't produce negative radii, which would
             // break the SDF in the shader.
@@ -5113,15 +5215,21 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let opacity = self.element_opacity();
-        let snapped_bounds = self.snap_bounds(quad.bounds);
-        let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let snapped_bounds = self.snap_bounds(t.apply_bounds(quad.bounds));
+        let snapped_border_widths =
+            self.snap_border_widths(quad.border_widths.map(|width| t.len(*width)));
         let quad = Quad {
             order: 0,
             bounds: snapped_bounds,
             content_mask: self.snapped_content_mask(),
             background: quad.background.opacity(opacity),
             border_color: quad.border_color.opacity(opacity),
-            corner_radii: quad.corner_radii.scale(self.scale_factor()),
+            corner_radii: quad
+                .corner_radii
+                .map(|radius| t.len(*radius))
+                .scale(self.scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
         };
@@ -5225,7 +5333,11 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let content_mask = self.content_mask();
+        // Modified for godspeed: drawn through the paint transform.
+        let content_mask = ContentMask {
+            bounds: self.painted_mask_bounds(),
+        };
+        let path = path.transformed(self.paint_transform);
         let opacity = self.element_opacity();
         let color: Background = color.into();
         self.next_frame.scene.insert_primitive(PaintedPath::new(
@@ -5261,8 +5373,11 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let (origin, width) = (t.apply(origin), t.len(width));
         let scale_factor = self.scale_factor();
-        let height = style.thickness;
+        let height = t.len(style.thickness);
         let bounds = Bounds {
             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
             size: size(self.snap_stroke(width), self.snap_stroke(height)),
@@ -5274,7 +5389,7 @@ impl Window {
             pad: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
-            thickness: self.snap_stroke(style.thickness),
+            thickness: self.snap_stroke(height),
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
         });
@@ -5300,7 +5415,11 @@ impl Window {
 
         let element_opacity = self.element_opacity();
         let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
+        // Modified for godspeed: drawn through the paint transform, rasterized at a step near
+        // its scale and stretched by the rest.
+        let (raster, stretch) = self.paint_transform.raster_step();
+        let font_size = font_size * raster;
+        let glyph_origin = self.paint_transform.apply(origin).scale(scale_factor);
 
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
@@ -5335,9 +5454,10 @@ impl Window {
                     Ok(Some((size, Cow::Owned(bytes))))
                 })?
                 .expect("Callback above only errors or returns Some");
+            let stretched = |length: DevicePixels| ScaledPixels(length.0 as f32 * stretch);
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
+                origin: integer_origin + raster_bounds.origin.map(stretched),
+                size: tile.bounds.size.map(stretched),
             };
             let content_mask = self.snapped_content_mask();
 
@@ -5405,7 +5525,11 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
+        // Modified for godspeed: drawn through the paint transform, rasterized at a step near
+        // its scale and stretched by the rest.
+        let (raster, stretch) = self.paint_transform.raster_step();
+        let font_size = font_size * raster;
+        let glyph_origin = self.paint_transform.apply(origin).scale(scale_factor);
         let integer_origin = glyph_origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)));
         let params = RenderGlyphParams {
             font_id,
@@ -5428,9 +5552,10 @@ impl Window {
                 })?
                 .expect("Callback above only errors or returns Some");
 
+            let stretched = |length: DevicePixels| ScaledPixels(length.0 as f32 * stretch);
             let bounds = Bounds {
-                origin: integer_origin + raster_bounds.origin.map(Into::into),
-                size: tile.bounds.size.map(Into::into),
+                origin: integer_origin + raster_bounds.origin.map(stretched),
+                size: tile.bounds.size.map(stretched),
             };
             let content_mask = self.snapped_content_mask();
             let opacity = self.element_opacity();
@@ -5479,12 +5604,16 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
-        let bounds = self.snap_bounds(bounds);
+        // Modified for godspeed: drawn through the paint transform, rasterized at a step near
+        // its scale and stretched by the rest.
+        let (raster, stretch) = self.paint_transform.raster_step();
+        let raster_size = self.snap_bounds(bounds).size;
+        let bounds = self.snap_bounds(self.paint_transform.apply_bounds(bounds));
 
         let params = RenderSvgParams {
             path,
-            size: bounds.size.map(|pixels| {
-                DevicePixels::from((pixels.0 * SMOOTH_SVG_SCALE_FACTOR).ceil() as i32)
+            size: raster_size.map(|pixels| {
+                DevicePixels::from((pixels.0 * raster * SMOOTH_SVG_SCALE_FACTOR).ceil() as i32)
             }),
         };
 
@@ -5504,13 +5633,17 @@ impl Window {
         let svg_bounds = Bounds {
             origin: bounds.center()
                 - Point::new(
-                    ScaledPixels(tile.bounds.size.width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR / 2.),
-                    ScaledPixels(tile.bounds.size.height.0 as f32 / SMOOTH_SVG_SCALE_FACTOR / 2.),
+                    ScaledPixels(
+                        tile.bounds.size.width.0 as f32 * stretch / SMOOTH_SVG_SCALE_FACTOR / 2.,
+                    ),
+                    ScaledPixels(
+                        tile.bounds.size.height.0 as f32 * stretch / SMOOTH_SVG_SCALE_FACTOR / 2.,
+                    ),
                 ),
             size: tile
                 .bounds
                 .size
-                .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
+                .map(|value| ScaledPixels(value.0 as f32 * stretch / SMOOTH_SVG_SCALE_FACTOR)),
         };
         let final_bounds = svg_bounds
             .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
@@ -5555,6 +5688,10 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        // Modified for godspeed: drawn through the paint transform.
+        let t = self.paint_transform;
+        let (bounds, image_bounds) = (t.apply_bounds(bounds), t.apply_bounds(image_bounds));
+        let corner_radii = corner_radii.map(|radius| t.len(*radius));
         let visible_bounds = bounds.intersect(&image_bounds);
         if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
             return Ok(());
@@ -5655,7 +5792,8 @@ impl Window {
 
         self.invalidator.debug_assert_paint();
 
-        let bounds = self.snap_bounds(bounds);
+        // Modified for godspeed: drawn through the paint transform.
+        let bounds = self.snap_bounds(self.paint_transform.apply_bounds(bounds));
         let content_mask = self.snapped_content_mask();
         self.next_frame.scene.insert_primitive(PaintSurface {
             order: 0,
@@ -5799,6 +5937,7 @@ impl Window {
             behavior,
         };
         self.next_frame.hitboxes.push(hitbox.clone());
+        self.next_frame.hitbox_transforms.push(self.paint_transform);
         hitbox
     }
 
@@ -5892,8 +6031,11 @@ impl Window {
 
         if focus_handle.is_focused(self) {
             let cx = self.to_async(cx);
+            // Modified for godspeed: with the paint transform, for the IME's caret and clicks.
             self.next_frame.input_handlers.push(Some(
-                PlatformInputHandler::new(cx, Box::new(input_handler)).with_focus(focus_handle.id),
+                PlatformInputHandler::new(cx, Box::new(input_handler))
+                    .with_focus(focus_handle.id)
+                    .with_paint_transform(self.paint_transform),
             ));
         }
     }
@@ -5951,11 +6093,21 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
+        // Modified for godspeed: a listener registered inside a paint transform gets the event,
+        // and reads `mouse_position`, in that transform's space.
+        let transform = self.paint_transform;
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
+                let Some(event) = event.downcast_ref::<Event>() else {
+                    return;
+                };
+                if transform.is_identity() {
+                    return listener(event, phase, window, cx);
                 }
+                let event = event.map_position(&|position| transform.unapply(position));
+                let outer = mem::replace(&mut window.paint_transform, transform);
+                listener(&event, phase, window, cx);
+                window.paint_transform = outer;
             },
         )));
     }
@@ -6455,7 +6607,7 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+        self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -11003,6 +11155,255 @@ mod tests {
             cursor_observer.test_platform().cursor_style(),
             CursorStyle::IBeam
         );
+    }
+
+    // Modified for godspeed: paint transform tests.
+    mod paint_transform {
+        use super::*;
+        use crate::{
+            App, HitboxBehavior, PaintTransform, PlatformInputHandler, UTF16Selection,
+        };
+        use std::ops::Range;
+
+        fn zoom() -> PaintTransform {
+            PaintTransform {
+                scale: 2.,
+                offset: point(px(10.), px(20.)),
+            }
+        }
+
+        #[gpui::test]
+        fn a_quad_is_doubled_and_shifted_and_its_clip_mapped(cx: &mut TestAppContext) {
+            test_paint_at_scales(cx, |window| {
+                let quad = Bounds::new(point(px(5.), px(6.)), size(px(10.), px(4.)));
+                let inner = Bounds::new(point(px(0.), px(0.)), size(px(50.), px(30.)));
+                let outer = Bounds::new(point(px(0.), px(0.)), size(px(60.), px(70.)));
+                window.next_frame.scene.clear();
+                window.with_content_mask(Some(ContentMask { bounds: outer }), |window| {
+                    window.with_paint_transform(zoom(), |window| {
+                        // Inside, the mask reads in the inside's space: the outer clip mapped back.
+                        assert_eq!(
+                            window.content_mask().bounds,
+                            Bounds::new(point(px(-5.), px(-10.)), size(px(30.), px(35.)))
+                        );
+                        window.with_content_mask(Some(ContentMask { bounds: inner }), |window| {
+                            window.paint_quad(crate::fill(quad, crate::red()));
+                        });
+                    });
+                });
+                let painted = window.next_frame.scene.quads.last().unwrap();
+                let drawn = Bounds::new(point(px(20.), px(32.)), size(px(20.), px(8.)));
+                assert_eq!(painted.bounds, window.snap_bounds(drawn));
+                // The inner mask drawn at (10, 20) to (110, 80), cut by the outer one.
+                let clip = Bounds::from_corners(point(px(10.), px(20.)), point(px(60.), px(70.)));
+                assert_eq!(painted.content_mask.bounds, window.cover_bounds(clip));
+            });
+        }
+
+        #[gpui::test]
+        fn nested_transforms_compose_and_identity_changes_nothing(cx: &mut TestAppContext) {
+            test_paint_at_scales(cx, |window| {
+                let quad = Bounds::new(point(px(5.), px(6.)), size(px(10.), px(4.)));
+                window.next_frame.scene.clear();
+                window.with_paint_transform(PaintTransform::IDENTITY, |window| {
+                    window.paint_quad(crate::fill(quad, crate::red()));
+                });
+                let plain = window.next_frame.scene.quads.last().unwrap().bounds;
+                assert_eq!(plain, window.snap_bounds(quad));
+
+                let inner = PaintTransform::about(2., point(px(5.), px(6.)));
+                window.with_paint_transform(zoom(), |window| {
+                    window.with_paint_transform(inner, |window| {
+                        window.paint_quad(crate::fill(quad, crate::red()));
+                    });
+                });
+                let both = inner.then(zoom()).apply_bounds(quad);
+                let painted = window.next_frame.scene.quads.last().unwrap().bounds;
+                assert_eq!(painted, window.snap_bounds(both));
+                assert!(window.paint_transform.is_identity());
+            });
+        }
+
+        fn target() -> Bounds<Pixels> {
+            Bounds::new(point(px(30.), px(30.)), size(px(10.), px(10.)))
+        }
+
+        /// A target inside the zoom, which records each mouse down it is hovered for: the
+        /// event's position and the window's mouse position, as the listener reads them.
+        struct ZoomedTarget(Rc<RefCell<Vec<(Point<Pixels>, Point<Pixels>)>>>);
+
+        impl Render for ZoomedTarget {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let seen = self.0.clone();
+                canvas(
+                    |_, window, _| {
+                        window.with_paint_transform(zoom(), |window| {
+                            window.insert_hitbox(target(), HitboxBehavior::Normal)
+                        })
+                    },
+                    move |_, hitbox, window, _| {
+                        window.with_paint_transform(zoom(), |window| {
+                            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                                if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                                    seen.borrow_mut()
+                                        .push((event.position, window.mouse_position()));
+                                }
+                            });
+                        });
+                    },
+                )
+                .size_full()
+            }
+        }
+
+        #[gpui::test]
+        fn a_click_where_a_target_is_drawn_reaches_it_in_its_own_space(cx: &mut TestAppContext) {
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let window = cx.add_window({
+                let seen = seen.clone();
+                move |_, _| ZoomedTarget(seen)
+            });
+            let local = point(px(35.), px(36.));
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                // The unmapped point is outside the target as drawn, from (70, 80) to (90, 100).
+                for position in [local, zoom().apply(local)] {
+                    window.dispatch_event(
+                        MouseDownEvent {
+                            position,
+                            button: MouseButton::Left,
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                }
+                assert_eq!(window.mouse_position(), zoom().apply(local));
+            })
+            .unwrap();
+            assert_eq!(*seen.borrow(), vec![(local, local)]);
+        }
+
+        /// A text field whose every character is at `FIELD`, and which keeps the last point
+        /// it was asked about.
+        struct Field(Rc<Cell<Option<Point<Pixels>>>>);
+
+        const FIELD: Bounds<Pixels> = Bounds {
+            origin: Point {
+                x: Pixels(4.),
+                y: Pixels(8.),
+            },
+            size: crate::Size {
+                width: Pixels(2.),
+                height: Pixels(10.),
+            },
+        };
+
+        impl crate::InputHandler for Field {
+            fn selected_text_range(
+                &mut self,
+                _: bool,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<UTF16Selection> {
+                Some(UTF16Selection {
+                    range: 1..1,
+                    reversed: false,
+                })
+            }
+
+            fn marked_text_range(&mut self, _: &mut Window, _: &mut App) -> Option<Range<usize>> {
+                None
+            }
+
+            fn text_for_range(
+                &mut self,
+                _: Range<usize>,
+                _: &mut Option<Range<usize>>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<String> {
+                None
+            }
+
+            fn replace_text_in_range(
+                &mut self,
+                _: Option<Range<usize>>,
+                _: &str,
+                _: &mut Window,
+                _: &mut App,
+            ) {
+            }
+
+            fn replace_and_mark_text_in_range(
+                &mut self,
+                _: Option<Range<usize>>,
+                _: &str,
+                _: Option<Range<usize>>,
+                _: &mut Window,
+                _: &mut App,
+            ) {
+            }
+
+            fn unmark_text(&mut self, _: &mut Window, _: &mut App) {}
+
+            fn bounds_for_range(
+                &mut self,
+                _: Range<usize>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<Bounds<Pixels>> {
+                Some(FIELD)
+            }
+
+            fn selection_bounds_for_range(
+                &mut self,
+                _: Range<usize>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Vec<Bounds<Pixels>> {
+                vec![FIELD]
+            }
+
+            fn character_index_for_point(
+                &mut self,
+                point: Point<Pixels>,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<usize> {
+                self.0.set(Some(point));
+                Some(0)
+            }
+
+            fn element_bounds(&mut self, _: &mut Window, _: &mut App) -> Option<Bounds<Pixels>> {
+                Some(FIELD)
+            }
+        }
+
+        #[gpui::test]
+        fn the_ime_gets_bounds_as_drawn_and_points_back_in_the_fields_space(
+            cx: &mut TestAppContext,
+        ) {
+            let asked = Rc::new(Cell::new(None));
+            let window = cx.add_window(|_, _| Empty);
+            let mut input = cx
+                .update_window(window.into(), |_, window, cx| {
+                    PlatformInputHandler::new(window.to_async(cx), Box::new(Field(asked.clone())))
+                        .with_paint_transform(zoom())
+                })
+                .unwrap();
+            let drawn = zoom().apply_bounds(FIELD);
+            assert_eq!(input.bounds_for_range(0..1), Some(drawn));
+            assert_eq!(input.selection_bounds_for_range(0..1), vec![drawn]);
+            assert_eq!(input.element_bounds(), Some(drawn));
+            assert_eq!(input.ime_candidate_bounds(), Some(drawn));
+            let selected = cx
+                .update_window(window.into(), |_, window, cx| input.selected_bounds(window, cx))
+                .unwrap();
+            assert_eq!(selected, Some(drawn));
+            assert_eq!(input.character_index_for_point(zoom().apply(point(px(5.), px(9.)))), Some(0));
+            assert_eq!(asked.get(), Some(point(px(5.), px(9.))));
+        }
     }
 }
 

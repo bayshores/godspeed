@@ -1,3 +1,4 @@
+// Modified for godspeed: a test module switched off (NOTICE-MODIFICATIONS.md).
 use crate::{
     AssetSource, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
     swap_rgba_pa_to_bgra,

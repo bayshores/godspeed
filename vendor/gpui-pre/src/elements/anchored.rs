@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 use std::cmp::Ordering;
 
 use smallvec::SmallVec;
@@ -178,10 +179,11 @@ impl Element for Anchored {
             self.offset,
         );
 
-        let limits = Bounds {
+        // Modified for godspeed: the window's edges in the paint transform's space.
+        let limits = window.paint_transform.unapply_bounds(Bounds {
             origin: Point::default(),
             size: window.viewport_size(),
-        };
+        });
 
         if let Placement::Attached { target, mut corner } = self.placement {
             // Compare against the window edges, not the snap margin, so an element that

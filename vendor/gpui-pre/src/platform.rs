@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 mod app_menu;
 mod keyboard;
 mod keystroke;
@@ -2121,6 +2122,9 @@ pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
     focus_id: Option<crate::FocusId>,
+    // Modified for godspeed: the paint transform the field was drawn through. Bounds the
+    // platform asks for map out of it, and points it hands over map into it.
+    paint_transform: crate::PaintTransform,
 }
 
 #[expect(missing_docs)]
@@ -2137,11 +2141,17 @@ impl PlatformInputHandler {
             cx,
             handler,
             focus_id: None,
+            paint_transform: crate::PaintTransform::IDENTITY,
         }
     }
 
     pub(crate) fn with_focus(mut self, focus_id: crate::FocusId) -> Self {
         self.focus_id = Some(focus_id);
+        self
+    }
+
+    pub(crate) fn with_paint_transform(mut self, paint_transform: crate::PaintTransform) -> Self {
+        self.paint_transform = paint_transform;
         self
     }
 
@@ -2231,19 +2241,25 @@ impl PlatformInputHandler {
     }
 
     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+        let transform = self.paint_transform;
         self.cx
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
             .flatten()
+            .map(|bounds| transform.apply_bounds(bounds))
     }
 
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let transform = self.paint_transform;
         self.cx
             .update(|window, cx| {
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
             })
             .unwrap_or_default()
+            .into_iter()
+            .map(|bounds| transform.apply_bounds(bounds))
+            .collect()
     }
 
     #[allow(dead_code)]
@@ -2302,6 +2318,7 @@ impl PlatformInputHandler {
         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
             self.handler.bounds_for_range(range, window, cx)
         })
+        .map(|bounds| self.paint_transform.apply_bounds(bounds))
     }
 
     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
@@ -2314,6 +2331,7 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = self.paint_transform.unapply(point);
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()
@@ -2332,10 +2350,12 @@ impl PlatformInputHandler {
 
     /// See [`InputHandler::element_bounds`].
     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
+        let transform = self.paint_transform;
         self.cx
             .update(|window, cx| self.handler.element_bounds(window, cx))
             .ok()
             .flatten()
+            .map(|bounds| transform.apply_bounds(bounds))
     }
 
     /// See [`InputHandler::text_length_utf16`].

@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 //! Elements are the workhorses of GPUI. They are responsible for laying out and painting all of
 //! the contents of a window. Elements form a tree and are laid out according to the web layout
 //! standards as implemented by [taffy](https://github.com/DioxusLabs/taffy). Most of the time,
@@ -439,6 +440,9 @@ impl<E: Element> Drawable<E> {
                             let node_id = global_id.accesskit_node_id();
                             let mut node = accesskit::Node::new(role);
                             let scale = window.scale_factor();
+                            // Modified for godspeed: in the window's space, where the platform
+                            // reads it and an accessibility click lands.
+                            let bounds = window.paint_transform.apply_bounds(bounds);
                             node.set_bounds(accesskit::Rect {
                                 x0: (bounds.origin.x.0 * scale) as f64,
                                 y0: (bounds.origin.y.0 * scale) as f64,

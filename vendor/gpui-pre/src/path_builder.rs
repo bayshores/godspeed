@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 use anyhow::{Error, bail};
 use etagere::euclid::{Point2D, Vector2D};
 use lyon_path::geom::{Angle, CubicBezierSegment, QuadraticBezierSegment};
@@ -400,6 +401,32 @@ impl Path {
 
     pub(crate) fn even_odd(&self) -> bool {
         self.even_odd
+    }
+
+    /// Modified for godspeed: the path as drawn through `transform`. A curve's quadratic and
+    /// linear terms only scale, since the shift cancels out of them.
+    pub(crate) fn transformed(self, transform: crate::PaintTransform) -> Self {
+        if transform.is_identity() {
+            return self;
+        }
+        let scale = transform.scale;
+        let offset = point(f32::from(transform.offset.x), f32::from(transform.offset.y));
+        let at = |p: Point<f32>| point(p.x * scale + offset.x, p.y * scale + offset.y);
+        let by = |p: Point<f32>| point(p.x * scale, p.y * scale);
+        Self {
+            curves: self
+                .curves
+                .iter()
+                .map(|curve| PathCurve {
+                    p0: at(curve.p0),
+                    p1: at(curve.p1),
+                    a: by(curve.a),
+                    b: by(curve.b),
+                    ..*curve
+                })
+                .collect(),
+            even_odd: self.even_odd,
+        }
     }
 
     /// Bin the curves into tiles in device pixels, for painting at the given

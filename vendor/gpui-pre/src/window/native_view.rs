@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 use crate::{Action, KeyBinding, KeyDownEvent, PlatformInput};
 use crate::{
     AnyWindowHandle, App, Bounds, Element, ElementId, FocusHandle, FocusId, Focusable,
@@ -251,7 +252,8 @@ impl Element for NativeViewElement {
             return;
         };
         let id = self.0.0.id;
-        let bounds = window.snap_bounds(hitbox.bounds);
+        // Modified for godspeed: placed as drawn through the paint transform.
+        let bounds = window.snap_bounds(window.paint_transform.apply_bounds(hitbox.bounds));
         let content_mask = window.snapped_content_mask();
         window.next_frame.scene.insert_primitive(PaintNativeView {
             order: 0,

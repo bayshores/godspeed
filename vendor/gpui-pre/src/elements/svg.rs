@@ -1,3 +1,4 @@
+// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
 use std::{
     f32::consts::TAU,
     fs,
@@ -155,7 +156,8 @@ impl Element for Svg {
             window,
             cx,
             |style, window, cx| {
-                let center = bounds.center();
+                // Modified for godspeed: the pose turns about the center as drawn.
+                let center = window.paint_transform.apply(bounds.center());
                 let scale_factor = window.scale_factor();
                 let animation = self
                     .transformation
