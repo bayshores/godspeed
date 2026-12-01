@@ -9,18 +9,20 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, ElementId, ImageSource, MouseButton, ScrollHandle, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, MouseButton, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
 
 use super::code_copy::COPIED_FOR;
 use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
 use super::teacher_text::TeacherText;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::magnifier::Room;
 
 const PLUGIN_NAME: &str = "mermaid-diagram";
 const PAGE: &str = "reading";
@@ -308,11 +310,11 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 		.into_any_element()
 }
 
-/// Renders the click-to-enlarge Diagram focus modal over the window via `kit::dialog::draw`.
+/// Renders the click-to-enlarge Diagram focus modal over the window via `kit::dialog::draw`, the
+/// diagram in a fitted pan and zoom view.
 pub(crate) fn enlarged_dialog(
-	source: &SharedString,
+	(source, view): (&SharedString, &Entity<FitView>),
 	open: &Open,
-	scroll: &ScrollHandle,
 	on_close: impl Fn(&mut Window, &mut App) + 'static,
 	window: &mut Window,
 	cx: &mut App,
@@ -320,12 +322,11 @@ pub(crate) fn enlarged_dialog(
 	let palette = DiagramPalette::from_tokens(&cx.look().tokens);
 	let state = request_diagram(source, palette, true, window, cx);
 	let card_w = dialog::width(px(1080.), window, cx);
-	let tokens = &cx.look().tokens;
-	let dialog_pad = f32::from(tokens.dialog.padding) * 2.;
-	let max_body_h = (f32::from(window.viewport_size().height) - 210.).max(220.);
-	let inner_w = (f32::from(card_w) - dialog_pad - 24.).max(200.);
-	let inner_h = (max_body_h - 24.).max(180.);
-	let (sheet_bg, border, radius, wrong) = (tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.bar.wrong);
+	let view_h = px((f32::from(window.viewport_size().height) - 210.).max(220.));
+	let (sheet_bg, border, radius, wrong) = {
+		let tokens = &cx.look().tokens;
+		(tokens.surface.sheet, tokens.surface.border, tokens.radius.row, tokens.bar.wrong)
+	};
 
 	let canvas: AnyElement = match state {
 		DiagramState::Pending => div()
@@ -335,26 +336,11 @@ pub(crate) fn enlarged_dialog(
 			.border_1()
 			.border_color(border)
 			.p(px(12.))
-			.child(block(px(inner_w.min(640.)), px(220.), cx))
+			.child(block(px(640.).min(card_w - px(48.)), px(220.), cx))
 			.into_any_element(),
 		DiagramState::Ready(diagram) => {
-			let fit = (inner_w / diagram.width.max(1.)).min(inner_h / diagram.height.max(1.)).clamp(0.25, 2.0);
-			let disp_w = (diagram.width * fit).max(1.);
-			let disp_h = (diagram.height * fit).max(1.);
-			div()
-				.id(ElementId::Name("reg:scroll:mermaid-focus".into()))
-				.w_full()
-				.max_h(px(max_body_h))
-				.overflow_y_scroll()
-				.track_scroll(scroll)
-				.rounded(radius)
-				.bg(sheet_bg)
-				.border_1()
-				.border_color(border)
-				.p(px(12.))
-				.child(div().w_full().flex().justify_center().child(img(ImageSource::Render(diagram.image)).w(px(disp_w)).h(px(disp_h))))
-				.test_support()
-				.into_any_element()
+			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height: view_h, fill: sheet_bg };
+			fit_view(spec, view, img(ImageSource::Render(diagram.image)).size_full().into_any_element(), window, cx)
 		}
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),
 	};

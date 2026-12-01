@@ -14,11 +14,12 @@ use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
+use crate::kit::pan_zoom::view_id;
 use crate::kit::reg;
 use crate::pages::Place;
 use crate::records::lesson::RecordItem;
 
-const DIAGRAM_PASSAGE: &str = concat!(
+pub(super) const DIAGRAM_PASSAGE: &str = concat!(
 	"Let's trace how Bayes' rule updates our belief step by step.\n\n",
 	"```mermaid\n",
 	"flowchart LR\n",
@@ -52,7 +53,7 @@ pub(super) fn mermaid_diagrams_enlarge_and_error_fallback_pass_at_all_four_width
 	check_streaming_incomplete_fence();
 }
 
-fn open_lesson_with_passage(width: f32, passage: &str) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<crate::frame::Frame>) {
+pub(super) fn open_lesson_with_passage(width: f32, passage: &str) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<crate::frame::Frame>) {
 	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	let mut record = lesson_fixture::arrival_record();
@@ -66,7 +67,7 @@ fn open_lesson_with_passage(width: f32, passage: &str) -> (HeadlessAppContext, A
 	(cx, window, frame)
 }
 
-fn find_by_prefix(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> Vec<ElementId> {
+pub(super) fn find_by_prefix(cx: &mut HeadlessAppContext, window: AnyWindowHandle, prefix: &str) -> Vec<ElementId> {
 	cx.update_window(window, |_, window, _| {
 		window
 			.elements()
@@ -131,7 +132,7 @@ fn check_inline_diagrams_and_enlarge() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mermaid-focus")).is_some()).unwrap(), "reload must not dismiss enlarged diagram");
 
 	let pic = headless::picture(&mut cx, window, "diagrams-enlarged-1500");
-	let focus_bounds = cx.update_window(window, |_, window, _| window.find(ElementId::Name("reg:scroll:mermaid-focus".into())).bounds()).unwrap();
+	let focus_bounds = cx.update_window(window, |_, window, _| window.find(view_id("mermaid-focus")).bounds()).unwrap();
 	assert!(headless::ink_in(&pic, focus_bounds) > 300, "enlarged diagram painted no visible ink");
 
 	click_and_settle(&mut cx, window, ElementId::Name("ctl:reading:mermaid-copy-focus".into()));

@@ -21,6 +21,7 @@ use crate::frame::Frame;
 use crate::kit::dialog::Open;
 use crate::kit::lesson::code_question::{CodeEditorBox, CodeEvent};
 use crate::kit::lesson::review::FromEarlierRow;
+use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
@@ -196,9 +197,8 @@ pub(crate) struct LessonPage {
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
-	/// Enlarged Mermaid diagram focus modal, kept on `LessonPage` so reloads never dismiss it.
-	/// The diagram or figure shown large over the lesson.
-	pub(crate) enlarged: Option<(Enlarged, Open, ScrollHandle)>,
+	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
+	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
 	pub(super) _events: Task<()>,

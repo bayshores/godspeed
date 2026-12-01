@@ -14,6 +14,7 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::pan_zoom::view_id;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
@@ -252,7 +253,7 @@ fn a_figure_opens_fullscreen_and_esc_closes_it() {
 	lesson.press(&format!("visual-open-{at}"));
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Open fullscreen did not enlarge the figure");
-	assert!(lesson.shows(reg("lesson:figure-focus")), "the enlarged figure is not drawn");
+	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
 	headless::picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
