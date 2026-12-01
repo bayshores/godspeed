@@ -23,6 +23,8 @@ use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
+use crate::derive::learner_files::LearnerFile;
+use crate::kit::message_files::message_files;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::moves::{Curve, Move};
@@ -191,7 +193,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.iter()
 		.enumerate()
 		.map(|(at, item)| match item {
-			AskThreadItem::You { text, attachments } => learner_plate(text, attachments, at, cx),
+			AskThreadItem::You { text, files } => learner_plate(text, files, at, window, cx),
 			AskThreadItem::Teacher { text } => div()
 				.id(reg(&format!("ask:teacher-{at}")))
 				.w_full()
@@ -319,27 +321,9 @@ fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyEleme
 }
 
 /// Learner message `.lh-sheet` plate aligned to the right edge (`<= 82%` of the column).
-fn learner_plate(text: &gpui_kit::SharedString, attachments: &[gpui_kit::SharedString], at: usize, cx: &App) -> AnyElement {
+fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let files_row = message_files(PAGE, at, files, window, cx);
 	let tokens = &cx.look().tokens;
-	let files_row = (!attachments.is_empty()).then(|| {
-		let chips: Vec<AnyElement> = attachments
-			.iter()
-			.enumerate()
-			.map(|(f_at, name)| {
-				h_flex()
-					.px(px(8.))
-					.py(px(4.))
-					.gap(px(6.))
-					.rounded(tokens.radius.block)
-					.bg(tokens.surface.hover)
-					.child(Icon::new(IconName::File).size(px(13.)).text_color(tokens.text.two))
-					.child(Words::new(name.clone(), Role::Small, tokens.text.two).named(PAGE, &format!("msg-file-{at}-{f_at}")).cut())
-					.into_any_element()
-			})
-			.collect();
-		h_flex().w_full().flex_wrap().gap(px(6.)).children(chips)
-	});
-
 	let plate = sheet(None, cx)
 		.id(reg(&format!("ask:you-{at}")))
 		.max_w(relative(0.82))

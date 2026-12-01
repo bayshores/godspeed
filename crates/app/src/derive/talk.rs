@@ -11,6 +11,7 @@ use gs_core::spaces::today_note::local_day;
 use gs_json::Json;
 
 use crate::derive::home::month_day;
+use crate::derive::learner_files::{LearnerFile, learner_said};
 
 /// The teacher's tool for asking a deadline date, and the one that starts a lesson.
 pub(crate) const DATE_TOOL: &str = "ask_deadline_date";
@@ -38,7 +39,7 @@ pub(crate) struct TalkLine {
 	pub(crate) key: SharedString,
 	pub(crate) who: Speaker,
 	pub(crate) text: SharedString,
-	pub(crate) attachments: Vec<SharedString>,
+	pub(crate) files: Vec<LearnerFile>,
 }
 
 /// What the error row's action button does when a talk turn fails.
@@ -81,51 +82,30 @@ pub(crate) fn talk_lines(messages: &[Json], earlier: &[EarlierWord]) -> Vec<Talk
 	let mut lines: Vec<TalkLine> = earlier
 		.iter()
 		.enumerate()
-		.map(|(at, word)| TalkLine { key: SharedString::from(format!("earlier:{at}")), who: word.who, text: word.text.clone(), attachments: Vec::new() })
+		.map(|(at, word)| TalkLine { key: SharedString::from(format!("earlier:{at}")), who: word.who, text: word.text.clone(), files: Vec::new() })
 		.collect();
 
 	for (at, msg) in messages.iter().enumerate() {
 		let key = msg["id"].as_str().filter(|id| !id.is_empty()).map_or_else(|| SharedString::from(format!("m:{at}")), |id| SharedString::from(id.to_owned()));
 		match Role::of(msg) {
 			Some(Role::User) => {
-				let texts = user_facing_text_of(&msg["content"], None);
-				let attachments = attachment_names(&msg["content"]);
-				let text = texts.join("\n");
-				if !text.is_empty() || !attachments.is_empty() {
-					lines.push(TalkLine { key, who: Speaker::You, text: SharedString::from(text), attachments });
+				let (words, files) = learner_said(&msg["content"]);
+				let text = words.join("\n");
+				if !text.is_empty() || !files.is_empty() {
+					lines.push(TalkLine { key, who: Speaker::You, text: SharedString::from(text), files });
 				}
 			}
 			Some(Role::Assistant) => {
 				let texts = user_facing_text_of(&msg["content"], Some(&failed));
 				let text = texts.join("\n\n");
 				if !text.is_empty() {
-					lines.push(TalkLine { key, who: Speaker::Teacher, text: SharedString::from(text), attachments: Vec::new() });
+					lines.push(TalkLine { key, who: Speaker::Teacher, text: SharedString::from(text), files: Vec::new() });
 				}
 			}
 			_ => {}
 		}
 	}
 	lines
-}
-
-/// Names of attached images or PDFs carried on a learner message.
-fn attachment_names(content: &Json) -> Vec<SharedString> {
-	content
-		.items()
-		.iter()
-		.filter_map(|block| {
-			let kind = block["type"].as_str()?;
-			if kind == "image" {
-				let name = block["name"].as_str().filter(|n| !n.trim().is_empty()).unwrap_or("Image");
-				return Some(SharedString::from(name.to_owned()));
-			}
-			if kind == "file" {
-				let name = block["filename"].as_str().or_else(|| block["name"].as_str()).filter(|n| !n.trim().is_empty()).unwrap_or("File");
-				return Some(SharedString::from(name.to_owned()));
-			}
-			None
-		})
-		.collect()
 }
 
 /// True when the chat ends on the teacher's question for a deadline date: the trailing assistant

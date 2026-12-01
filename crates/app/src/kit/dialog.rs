@@ -66,6 +66,16 @@ impl Open {
 		}
 	}
 
+	/// The focus the open dialog keys from.
+	pub(crate) fn keys(&self) -> FocusHandle {
+		self.keys.clone()
+	}
+
+	/// How far in the dialog is shown: 0 to 1 as it comes in, back to 0 as it leaves.
+	pub(crate) fn shown(&self, window: &mut Window, cx: &mut App) -> f32 {
+		dialog_motion(self, window, cx).0
+	}
+
 	pub(crate) fn closing(&self) -> bool {
 		self.closing.is_some()
 	}

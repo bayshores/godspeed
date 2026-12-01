@@ -10,6 +10,7 @@ use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::{open, settle, views};
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
 use crate::headless;
@@ -65,7 +66,7 @@ impl Opened {
 	}
 
 	fn plates(&mut self) -> Vec<String> {
-		self.read(|page| page.blocks.iter().filter_map(|block| if let Block::Plate(words) = block { Some(words.to_string()) } else { None }).collect())
+		self.read(|page| page.blocks.iter().filter_map(|block| if let Block::Plate(words, _) = block { Some(words.to_string()) } else { None }).collect())
 	}
 
 	fn sent(&mut self) -> Option<Answer> {
@@ -189,6 +190,33 @@ fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc stopped the reply and asked too");
 	escape(&mut lesson);
 	assert!(lesson.read(|page| matches!(page.panels.dialog.as_ref().map(|d| &d.kind), Some(LessonDialogKind::SkipQuestion))), "Esc did not ask to skip the question");
+}
+
+#[test]
+fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it() {
+	let mut lesson = Opened::at(WIDE);
+	let mut png = Vec::new();
+	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+	let files = vec![LearnerFile::Picture(png.into()), LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }];
+	let at = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.blocks.push(Block::Plate("Is this right?".into(), files));
+			cx.notify();
+			page.blocks.len() - 1
+		})
+	});
+	lesson.play(300);
+	let drawn = |lesson: &mut Opened, id: ElementId| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-picture-{at}-0"))), "the picture is not drawn under the words");
+	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-pdf-{at}-1"))), "the PDF chip is not drawn");
+	lesson.press(&format!("msg-picture-{at}-0"));
+	lesson.play(400);
+	assert!(drawn(&mut lesson, "picture-overlay".into()), "a click did not show the picture full size");
+	headless::picture(&mut lesson.cx, lesson.window, "lesson-picture-full-size");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
+	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
 }
 
 #[test]

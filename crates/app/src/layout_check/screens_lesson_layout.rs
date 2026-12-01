@@ -123,7 +123,7 @@ fn check_problem_choices_send_formatted_picks() {
 	settle(&mut cx, window);
 	let (picked_empty, sent_plate) = cx.update(|cx| {
 		let p = page.read(cx);
-		let plate = p.blocks.iter().rev().find_map(|b| if let Block::Plate(w) = b { Some(w.clone()) } else { None });
+		let plate = p.blocks.iter().rev().find_map(|b| if let Block::Plate(w, _) = b { Some(w.clone()) } else { None });
 		(p.homework.problem_picked.is_empty(), plate)
 	});
 	assert!(picked_empty, "sending picked choices should clear problem_picked");

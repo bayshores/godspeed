@@ -23,6 +23,7 @@ use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
 use crate::records::lesson::{StreamEvent, parse_sse_line};
+use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::writing::attachments::DraftAttachment;
 
 struct TurnRollback {
@@ -243,10 +244,10 @@ impl AskPage {
 			return;
 		};
 		let attachments: Option<Vec<ChatAttachment>> = (!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect());
-		let draft_names: Vec<SharedString> = drafts.iter().map(|d| SharedString::from(d.attachment.name.clone())).collect();
+		let sent_files = draft_files(attachments.as_deref().unwrap_or_default());
 
 		if let Some(chat_id) = self.chat_id.clone() {
-			self.push_optimistic_user(text.clone(), draft_names);
+			self.push_optimistic_user(text.clone(), sent_files);
 			let rollback = TurnRollback { text: Some(text.clone()), drafts, optimistic: true };
 			self.dispatch_turn(app, chat_id, ChatInput::Text { text, attachments, about: None }, rollback, cx);
 			return;
@@ -281,7 +282,7 @@ impl AskPage {
 						page.chat_id = Some(new_id.clone());
 						page.chat_model = page.pre_model.clone();
 						page.navigate_to_chat(new_id.clone(), cx);
-						page.push_optimistic_user(text.clone(), draft_names);
+						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {
 							let rollback = TurnRollback { text: Some(text.clone()), drafts, optimistic: true };
 							page.dispatch_turn(app, new_id, ChatInput::Text { text, attachments, about: None }, rollback, cx);
@@ -311,7 +312,7 @@ impl AskPage {
 	}
 
 	fn apply_local_send(&mut self, text: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
-		let names: Vec<SharedString> = drafts.iter().map(|d| SharedString::from(d.attachment.name.clone())).collect();
+		let sent_files = draft_files(&drafts.iter().map(|d| d.attachment.clone()).collect::<Vec<_>>());
 		if self.chat_id.is_none() {
 			let new_id = SharedString::from("talk_local");
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
@@ -322,13 +323,13 @@ impl AskPage {
 			self.navigate_to_chat(new_id, cx);
 		}
 		self.asks_date = false;
-		self.push_optimistic_user(text, names);
+		self.push_optimistic_user(text, sent_files);
 		self.follow_end();
 		cx.notify();
 	}
 
-	fn push_optimistic_user(&mut self, text: String, attachments: Vec<SharedString>) {
-		self.thread.push(AskThreadItem::You { text: SharedString::from(text), attachments });
+	fn push_optimistic_user(&mut self, text: String, files: Vec<LearnerFile>) {
+		self.thread.push(AskThreadItem::You { text: SharedString::from(text), files });
 	}
 
 	fn dispatch_turn(

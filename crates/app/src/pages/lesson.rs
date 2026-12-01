@@ -13,6 +13,7 @@ use super::lesson_find::Find;
 use super::lesson_homework::LessonHomework;
 use super::lesson_panels::LessonPanels;
 use super::{Place, SpacePage};
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, Verdict, stop_line};
 use crate::frame::Frame;
 use crate::kit::dialog::Open;
@@ -86,7 +87,8 @@ pub(crate) enum Block {
 	Figure(FigureData),
 	Visual(VisualFigure),
 	Demo(DemoArtifact),
-	Plate(SharedString),
+	/// The learner's words and the files sent with them.
+	Plate(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredBlock),
 	Thinking { id: SharedString, text: SharedString },
 }
@@ -452,7 +454,7 @@ impl LessonPage {
 					passage_idx += 1;
 					self.blocks.push(Block::Passage { label, text: passage });
 				}
-				RecordItem::Learner(text) => self.blocks.push(Block::Plate(text)),
+				RecordItem::Learner(text, files) => self.blocks.push(Block::Plate(text, files)),
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Thinking { id, text } => self.blocks.push(Block::Thinking { id, text }),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),

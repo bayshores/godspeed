@@ -277,10 +277,8 @@ impl Frame {
 					let _ = page.close_popovers(cx);
 				});
 			}
-			Place::SavedLesson(_) => {
-				if !self.lesson.read(cx).has_open_modal() {
-					self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
-				}
+			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
+				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
 			}
 			_ => {}
 		}

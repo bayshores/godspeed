@@ -21,6 +21,7 @@ use super::lesson::AnsweredBlock;
 use super::lesson::{Answer, Block, LessonPage, NextKey, Waits, Work};
 use super::lesson_drafts::learner_message_input;
 use crate::bridge;
+use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
@@ -384,13 +385,11 @@ impl LessonPage {
 	}
 
 	pub(super) fn send_learner_message(&mut self, words: SharedString, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
-		if !words.is_empty() {
-			self.blocks.push(Block::Plate(words.clone()));
-		} else if !drafts.is_empty() {
-			let names = drafts.iter().map(|d| d.attachment.name.as_str()).collect::<Vec<_>>().join(", ");
-			self.blocks.push(Block::Plate(SharedString::from(names)));
-		}
 		let attachments = attachments_of(&drafts);
+		let files = draft_files(attachments.as_deref().unwrap_or_default());
+		if !words.is_empty() || !files.is_empty() {
+			self.blocks.push(Block::Plate(words.clone(), files));
+		}
 		let input = learner_message_input(&self.waits, words.to_string(), attachments);
 		self.dispatch_turn_input(input, drafts, cause, cx);
 	}

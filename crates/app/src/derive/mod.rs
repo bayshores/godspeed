@@ -11,6 +11,7 @@ pub(crate) mod graph_figures;
 pub(crate) mod graph_layout;
 pub(crate) mod home;
 pub(crate) mod ideas;
+pub(crate) mod learner_files;
 pub(crate) mod lesson;
 pub(crate) mod lesson_dock;
 pub(crate) mod lesson_layout;

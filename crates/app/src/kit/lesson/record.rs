@@ -10,7 +10,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
 
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
+use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pencil::print_reveal;
 use crate::kit::pixel;
@@ -45,15 +47,22 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 	(1. - easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(settle)).clamp(0., 1.)
 }
 
-/// The learner's words, `at` in the column, as wide as they need up to 82 % of it, on a `.lh-sheet` plate.
-pub(crate) fn plate(words: &SharedString, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
+/// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on a
+/// `.lh-sheet` plate.
+pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let files = message_files("lesson", at, files, window, cx);
 	let tokens = &cx.look().tokens;
+	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps());
 	let plate = sheet(space_color, cx)
 		.id(reg(&format!("lesson:plate-{at}")))
 		.max_w(relative(0.82))
+		.flex()
+		.flex_col()
+		.gap(px(8.))
 		.px(px(16.))
 		.py(px(10.))
-		.child(Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps())
+		.children(words)
+		.children(files)
 		.test_support();
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }

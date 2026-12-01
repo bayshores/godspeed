@@ -15,6 +15,7 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_services::talk::{create_talk_chat, set_talk_model};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::{EarlierWord, SKIP_LINE, Speaker, TalkLine};
 use crate::frame::Frame;
 use crate::headless;
@@ -92,13 +93,13 @@ fn active_date_chat() -> AskChatLoad {
 				key: "u1".into(),
 				who: Speaker::You,
 				text: "Help me get ready for my Probability midterm on conditional expectation and Bayes' rule.".into(),
-				attachments: vec!["midterm-review.pdf".into()],
+				files: vec![LearnerFile::Pdf { name: "midterm-review.pdf".into(), path: "/godspeed/files/midterm-review.pdf".into() }],
 			},
 			TalkLine {
 				key: "a1".into(),
 				who: Speaker::Teacher,
 				text: "I can start a focused study lesson on **conditional expectation** and **Bayes' rule** ($P(A \\mid B) = \\frac{P(B \\mid A)P(A)}{P(B)}$).\n\nWhen is your midterm? Give me a date so I can add it to your schedule, or skip straight into the lesson.".into(),
-				attachments: Vec::new(),
+				files: Vec::new(),
 			},
 		],
 		asks_date: true,
@@ -115,7 +116,7 @@ fn active_plan_chat() -> AskChatLoad {
 			key: "u1".into(),
 			who: Speaker::You,
 			text: "Check my syllabus and add the upcoming homework deadlines to Probability.".into(),
-			attachments: Vec::new(),
+			files: Vec::new(),
 		}],
 		asks_date: false,
 		running: true,

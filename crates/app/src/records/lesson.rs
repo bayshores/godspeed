@@ -24,6 +24,7 @@ use super::lesson_approvals::parse_approval;
 use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question, choice_options_descriptions_and_right};
 use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
+use crate::derive::learner_files::{LearnerFile, learner_said};
 use crate::derive::lesson::Verdict;
 
 /// One step of the lesson's plan, in learning order.
@@ -93,7 +94,8 @@ pub(crate) struct FigureData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RecordItem {
 	Teacher(SharedString),
-	Learner(SharedString),
+	/// The learner's words and the files sent with them.
+	Learner(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredRecord),
 	Thinking { id: SharedString, text: SharedString },
 	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
@@ -302,8 +304,17 @@ fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem
 				}
 			}
 			Some(Role::User) => {
-				for text in user_facing_text_of(&msg["content"], None) {
-					items.push(RecordItem::Learner(SharedString::from(text)));
+				let (words, files) = learner_said(&msg["content"]);
+				let last = words.len().saturating_sub(1);
+				if words.is_empty() && !files.is_empty() {
+					items.push(RecordItem::Learner(SharedString::default(), files));
+				} else {
+					// The files show under the message's last words.
+					let mut files = Some(files);
+					for (at, text) in words.into_iter().enumerate() {
+						let with = if at == last { files.take().unwrap_or_default() } else { Vec::new() };
+						items.push(RecordItem::Learner(SharedString::from(text), with));
+					}
 				}
 			}
 			Some(Role::ToolResult) if is_ok_tool_result(msg) => {

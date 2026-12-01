@@ -9,6 +9,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, everything, starters_for};
+use crate::derive::learner_files::LearnerFile;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::talk::{Speaker, TalkLine, ago_label, shown_model};
@@ -34,7 +35,7 @@ pub(crate) fn ask_draft_key(chat_id: Option<&SharedString>) -> String {
 pub(crate) enum AskThreadItem {
 	You {
 		text: SharedString,
-		attachments: Vec<SharedString>,
+		files: Vec<LearnerFile>,
 	},
 	Teacher {
 		text: Entity<TeacherText>,
@@ -434,7 +435,7 @@ impl AskPage {
 		let mut keep = HashSet::new();
 		for line in lines {
 			match line.who {
-				Speaker::You => items.push(AskThreadItem::You { text: line.text.clone(), attachments: line.attachments.clone() }),
+				Speaker::You => items.push(AskThreadItem::You { text: line.text.clone(), files: line.files.clone() }),
 				Speaker::Teacher => {
 					keep.insert(line.key.clone());
 					let entity = match self.passages.get(&line.key) {
@@ -514,7 +515,7 @@ impl AskPage {
 					.earlier
 					.into_iter()
 					.enumerate()
-					.map(|(at, word)| TalkLine { key: format!("earlier:{at}").into(), who: word.who, text: word.text, attachments: Vec::new() })
+					.map(|(at, word)| TalkLine { key: format!("earlier:{at}").into(), who: word.who, text: word.text, files: Vec::new() })
 					.collect();
 				prefixed.extend(load.lines);
 				load.lines = prefixed;
