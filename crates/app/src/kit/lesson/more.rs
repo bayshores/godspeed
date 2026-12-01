@@ -181,12 +181,12 @@ fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Lesson stats", Role::Title, tokens.text.one).named("stats", "title"))
+		.child(Words::new("Lesson stats", Role::Title, tokens.bar.ink).named("stats", "title"))
 		.children(size.map(|val| stat_row("Lesson size", val, "size", cx)))
 		.child(stat_row("Replies", stats.replies.to_string(), "replies", cx))
 		.child(stat_row("Paid by", paid, "cost", cx))
 		.children(coverage.map(|val| stat_row("Graph coverage", val, "coverage", cx)))
-		.children(threshold.map(|line| Words::new(line, Role::Ui, tokens.text.two).named("stats", "threshold").wraps()))
+		.children(threshold.map(|line| Words::new(line, Role::Ui, tokens.bar.muted).named("stats", "threshold").wraps()))
 		.into_any_element()
 }
 
@@ -196,8 +196,8 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 		.w_full()
 		.justify_between()
 		.gap(px(12.))
-		.child(Words::new(label, Role::Ui, tokens.text.one).named("stats", &format!("{thing}-label")))
-		.child(Words::new(value, Role::Ui, tokens.text.two).named("stats", thing))
+		.child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label")))
+		.child(Words::new(value, Role::Ui, tokens.bar.muted).named("stats", thing))
 		.into_any_element()
 }
 
@@ -267,26 +267,26 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 			let card_width = dialog::width(tokens.dialog.width, window, cx);
 			let cancel_rc = Rc::new(cancel);
 			let on_cancel = cancel_rc.clone();
-			let mut cancel_key = keys::quiet("lesson-move", "cancel", CANCEL, cx);
+			let mut cancel_key = dialog::quiet_key("lesson-move", "cancel", CANCEL, cx);
 			if busy {
 				cancel_key = cancel_key.opacity(0.5);
 			} else {
 				cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 			}
-			let mut move_key = keys::main("lesson-move", "confirm", "Move", cx);
+			let mut move_key = dialog::main_key("lesson-move", "confirm", "Move", cx);
 			if busy || unchanged {
 				move_key = move_key.opacity(0.5);
 			} else {
 				move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
 			}
 			let note = "Its facts leave the current space's graph and are rebuilt in the new space's graph.";
-			let err_el = error.map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("lesson-move", "error").wraps());
+			let err_el = error.map(|err| Words::new(err, Role::Ui, tokens.bar.wrong).named("lesson-move", "error").wraps());
 			let body = v_flex()
 				.w_full()
 				.gap(px(12.))
-				.child(Words::new(title, Role::Body, tokens.text.one).named("lesson-move", "lesson-title").cut())
+				.child(Words::new(title, Role::Body, tokens.bar.ink).named("lesson-move", "lesson-title").cut())
 				.child(picker)
-				.child(Words::new(note, Role::Ui, tokens.text.two).named("lesson-move", "note").wraps())
+				.child(Words::new(note, Role::Ui, tokens.bar.muted).named("lesson-move", "note").wraps())
 				.children(err_el)
 				.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
 				.into_any_element();

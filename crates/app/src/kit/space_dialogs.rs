@@ -15,7 +15,6 @@ use gs_core::records::teaching_areas::RULES_MAX;
 
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY};
-use super::error_line::error_line;
 use super::field::field;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::PixelGlyph;
@@ -55,7 +54,12 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 
 	let body: AnyElement = if load_failed {
 		let retry_entity = dialog_entity.clone();
-		error_line(PAGE, "load-failed", "Couldn't load this space.", move |window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx)), cx)
+		v_flex()
+			.items_center()
+			.gap(px(12.))
+			.child(Words::new("Couldn't load this space.", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "load-failed"))
+			.child(dialog::plain_key(PAGE, "load-failed-retry", "Try again", cx).on_click(move |_, window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx))))
+			.into_any_element()
 	} else if loading {
 		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
 	} else {

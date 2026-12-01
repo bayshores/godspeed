@@ -132,7 +132,7 @@ fn packaged_data_dir(os: &str, home: &Path, appdata: Option<&Path>, xdg_config_h
 	let config_dir = match os {
 		"macos" => home.join("Library").join("Application Support"),
 		"windows" => appdata.map(Path::to_path_buf).unwrap_or_else(|| home.join("AppData").join("Roaming")),
-		_ => xdg_config_home.map(Path::to_path_buf).unwrap_or_else(|| home.join(".config")),
+		_ => xdg_config_home.filter(|p| p.is_absolute()).map(Path::to_path_buf).unwrap_or_else(|| home.join(".config")),
 	};
 	config_dir.join("godspeed").join("data")
 }
@@ -232,9 +232,11 @@ mod tests {
 			Path::new("/roaming/godspeed/data")
 		);
 		assert_eq!(packaged_data_dir("windows", home, None, None), Path::new("/home/ada/AppData/Roaming/godspeed/data"));
+		let xdg = if cfg!(windows) { Path::new(r"C:\xdg-cfg") } else { Path::new("/xdg-cfg") };
+		assert_eq!(packaged_data_dir("linux", home, None, Some(xdg)), xdg.join("godspeed").join("data"));
 		assert_eq!(
-			packaged_data_dir("linux", home, None, Some(Path::new("/xdg-cfg"))),
-			Path::new("/xdg-cfg/godspeed/data")
+			packaged_data_dir("linux", home, None, Some(Path::new("relative/cfg"))),
+			Path::new("/home/ada/.config/godspeed/data")
 		);
 		assert_eq!(packaged_data_dir("linux", home, None, None), Path::new("/home/ada/.config/godspeed/data"));
 	}

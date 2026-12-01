@@ -17,7 +17,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
 use crate::derive::graph::{answer_line, fact_links, same_words, share_links, sure_miss_note, topic_count_line, topic_neighbors};
-use crate::kit::deadlines::cards::{PRINT_MS, print_reveal_share};
+use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel::{self, SHEET_STEP};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -57,7 +57,7 @@ fn fact_moon_reveal(fact_id: &SharedString, motion: PanelMotion, window: &mut Wi
 	};
 	let elapsed = now.saturating_duration_since(began);
 	let share = print_reveal_share(elapsed, reduced);
-	if reduced || elapsed >= Duration::from_millis(PRINT_MS) {
+	if reduced || elapsed >= Duration::from_millis(PRINT_DURATION_MS) {
 		state.update(cx, |st, _| st.began = None);
 		return 1.;
 	}

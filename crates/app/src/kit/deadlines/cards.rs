@@ -21,6 +21,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::meters::{meter, problem_color};
+use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::pixel;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -36,10 +37,6 @@ use crate::records::progress::LessonRow;
 
 /// How long a freshly ticked deadline keeps its active Done moment (`MOMENT_MS` in `presence.ts`).
 pub(crate) const MOMENT_MS: u64 = 840;
-/// Length of the 9-step e-ink top-to-bottom print reveal (`.lh-print`, `globals.css:2822`).
-pub(crate) const PRINT_MS: u64 = 180;
-/// Number of discrete horizontal print steps in `.lh-print`.
-pub(crate) const PRINT_STEPS: u32 = 9;
 /// Logical dimensions of the rotated `8deg` Done rubber stamp.
 const STAMP_W: f32 = 84.;
 const STAMP_H: f32 = 44.;
@@ -54,16 +51,6 @@ static STAMP_FONT_DB: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
 });
 
 static STAMP_CACHE: LazyLock<Mutex<HashMap<u32, Arc<RenderImage>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Quantized `steps(9, end)` top-to-bottom print-reveal fraction in `0.0..=1.0` over `180 ms`.
-/// Returns `1.0` immediately under reduced motion or once `elapsed >= 180 ms`.
-pub(crate) fn print_reveal_share(elapsed: Duration, reduced: bool) -> f32 {
-	if reduced || elapsed >= Duration::from_millis(PRINT_MS) {
-		return 1.0;
-	}
-	let raw = elapsed.as_secs_f32() / (PRINT_MS as f32 / 1000.0);
-	((raw * PRINT_STEPS as f32).floor() / PRINT_STEPS as f32).clamp(0.0, 1.0)
-}
 
 fn hsla_to_rgb24(color: Hsla) -> u32 {
 	let c = color.to_rgb();
@@ -144,7 +131,7 @@ pub(crate) fn done_print_share(key: &str, done: bool, external_tick: Option<&Mom
 		return 1.0;
 	}
 	let share = print_reveal_share(elapsed, reduced);
-	if elapsed < Duration::from_millis(PRINT_MS) {
+	if elapsed < Duration::from_millis(PRINT_DURATION_MS) {
 		window.request_animation_frame();
 	}
 	share
@@ -519,7 +506,7 @@ mod tests {
 		assert_eq!(print_reveal_share(Duration::ZERO, false), 0.0);
 		let mid = print_reveal_share(Duration::from_millis(90), false);
 		assert!((mid - (4.0 / 9.0)).abs() < 1e-4, "expected 4/9 at 90 ms, got {mid}");
-		assert_eq!(print_reveal_share(Duration::from_millis(PRINT_MS), false), 1.0);
+		assert_eq!(print_reveal_share(Duration::from_millis(PRINT_DURATION_MS), false), 1.0);
 		assert_eq!(print_reveal_share(Duration::ZERO, true), 1.0, "reduced motion must reveal immediately");
 		let stamp = done_stamp_image(rgb(0xb3665c).into());
 		assert!(stamp.is_some(), "rotated red Done stamp should rasterize cleanly");
