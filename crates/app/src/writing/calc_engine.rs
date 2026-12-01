@@ -76,9 +76,10 @@ fn send_job(job: Job) -> bool {
 	}
 }
 
-/// Evaluates `calc` on the background QuickJS worker without blocking any executor thread. If
-/// `latest` advances past `version` before this job finishes, the superseded job is interrupted
-/// and returns `None` without affecting unrelated callers.
+/// Evaluates `calc` on the background QuickJS worker without blocking any executor thread. A job
+/// that `latest` has moved past answers `None`: skipped if it has not started, else let finish.
+/// Stopping it midway could leave the bundle's one shared ComputeEngine half-changed, and
+/// starting a new engine takes seconds.
 pub(crate) async fn calculate_versioned(calc: &Calculation, version: u64, latest: Arc<AtomicU64>) -> Option<CalcAnswer> {
 	let payload = gs_json::stringify(&calc.to_engine_json());
 	let (reply_tx, reply_rx) = oneshot::channel();
@@ -88,16 +89,11 @@ pub(crate) async fn calculate_versioned(calc: &Calculation, version: u64, latest
 	reply_rx.await.ok().flatten()
 }
 
-struct ActiveJob {
-	version: u64,
-	latest: Arc<AtomicU64>,
-	deadline: Instant,
-}
-
 struct JsEngine {
 	_runtime: Runtime,
 	context: Context,
-	active: Arc<Mutex<Option<ActiveJob>>>,
+	/// When the running script must stop; None while idle.
+	deadline: Arc<Mutex<Option<Instant>>>,
 }
 
 impl JsEngine {
@@ -111,32 +107,22 @@ impl JsEngine {
 		runtime.set_memory_limit(MEMORY_LIMIT);
 		runtime.set_max_stack_size(MAX_STACK_SIZE);
 
-		let load_deadline = Instant::now() + LOAD_TIMEOUT;
-		let active: Arc<Mutex<Option<ActiveJob>>> = Arc::new(Mutex::new(Some(ActiveJob {
-			version: 0,
-			latest: Arc::new(AtomicU64::new(0)),
-			deadline: load_deadline,
-		})));
-		let check = Arc::clone(&active);
-		runtime.set_interrupt_handler(Some(Box::new(move || {
-			check.lock().ok().and_then(|g| {
-				let job = g.as_ref()?;
-				Some(job.latest.load(Ordering::Acquire) > job.version || Instant::now() >= job.deadline)
-			}).unwrap_or(false)
-		})));
+		let deadline = Arc::new(Mutex::new(Some(Instant::now() + LOAD_TIMEOUT)));
+		let check = Arc::clone(&deadline);
+		runtime.set_interrupt_handler(Some(Box::new(move || check.lock().ok().and_then(|g| *g).is_some_and(|until| Instant::now() >= until))));
 
 		let context = Context::full(&runtime).map_err(|err| format!("init quickjs context: {err}"))?;
 		let load_res = context.with(|ctx| ctx.eval::<(), _>(script.into_bytes()).map_err(|err| format!("load calc bundle: {err}")));
-		if let Ok(mut guard) = active.lock() {
+		if let Ok(mut guard) = deadline.lock() {
 			*guard = None;
 		}
 		load_res?;
-		Ok(Self { _runtime: runtime, context, active })
+		Ok(Self { _runtime: runtime, context, deadline })
 	}
 
-	fn eval(&self, version: u64, latest: Arc<AtomicU64>, payload: &str) -> Result<Option<CalcAnswer>, String> {
-		if let Ok(mut guard) = self.active.lock() {
-			*guard = Some(ActiveJob { version, latest, deadline: Instant::now() + WORK_TIMEOUT });
+	fn eval(&self, payload: &str) -> Result<Option<CalcAnswer>, String> {
+		if let Ok(mut guard) = self.deadline.lock() {
+			*guard = Some(Instant::now() + WORK_TIMEOUT);
 		}
 		let out = self.context.with(|ctx| {
 			let calc_ns: Object = ctx.globals().get("GodspeedCalc").map_err(|err| format!("missing GodspeedCalc: {err}"))?;
@@ -144,7 +130,7 @@ impl JsEngine {
 			let raw: String = run.call((payload,)).map_err(|err| format!("runCalc failed: {err}"))?;
 			Ok::<String, String>(raw)
 		});
-		if let Ok(mut guard) = self.active.lock() {
+		if let Ok(mut guard) = self.deadline.lock() {
 			*guard = None;
 		}
 		let raw = out?;
@@ -180,13 +166,11 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
 			}
 		}
 		let answer = if let Some(js) = &engine {
-			match js.eval(job.version, Arc::clone(&job.latest), &job.payload) {
-				Ok(ans) => ans,
+			match js.eval(&job.payload) {
+				Ok(ans) => ans.filter(|_| job.latest.load(Ordering::Acquire) <= job.version),
 				Err(err) => {
-					// Superseded or timed-out evaluations reset the engine cleanly for the next job.
-					if job.latest.load(Ordering::Acquire) <= job.version {
-						eprintln!("[calc] {err}");
-					}
+					// Only a timeout stops a script midway, which may leave the engine half-changed.
+					eprintln!("[calc] {err}");
 					engine = None;
 					None
 				}
