@@ -56,6 +56,12 @@ impl AttachmentTray {
 				refusal = Some(TOO_MANY_REFUSAL.to_owned());
 				break;
 			}
+			// Refused by name and size on disk first, so a huge file is never read on the UI thread.
+			let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+			if let Some(why) = attachment_refusal(&name, "", size) {
+				refusal = Some(why);
+				continue;
+			}
 			let bytes = match std::fs::read(path) {
 				Ok(bytes) => bytes,
 				Err(err) => {
@@ -240,6 +246,16 @@ mod tests {
 		let path = dir.join(name);
 		gs_base::fsx::write_atomic(&path, bytes, None).unwrap();
 		path
+	}
+
+	#[test]
+	fn a_file_too_big_is_refused_by_its_size_on_disk() {
+		let pdf = write_temp("huge.pdf", b"%PDF-1.4\n");
+		// Sparse: 40 MB on paper, no disk used.
+		std::fs::File::options().write(true).open(&pdf).unwrap().set_len(40 * 1024 * 1024).unwrap();
+		let mut tray = AttachmentTray::default();
+		assert_eq!(tray.add_paths(std::slice::from_ref(&pdf)).as_deref(), Some("huge.pdf is too big. PDFs can be up to 30 MB."));
+		assert!(tray.is_empty());
 	}
 
 	#[test]
