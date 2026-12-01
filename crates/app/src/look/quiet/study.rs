@@ -24,6 +24,7 @@ use crate::look::compose::{Room, Width};
 use crate::pages::study::{StudyDeadlineRow, StudyModel, StudyPage};
 use crate::pages::{Place, SpacePage};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::look::fonts::display_face;
 
 const COUNT_W: f32 = 96.;
 
@@ -61,7 +62,7 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 	let title_el = div()
 		.id(ElementId::Name("txt:study:title".into()))
 		.w_full()
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(title_role.size))
 		.text_size(title_role.size)
 		.line_height(title_role.line)
 		.font_weight(title_role.weight)

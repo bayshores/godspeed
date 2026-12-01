@@ -5,8 +5,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
@@ -29,6 +28,7 @@ use crate::pages::lesson_state::{BoxView, TRY_ASKING};
 use crate::reading::math_line;
 use crate::records::lesson_sheets::EndNotesData;
 use crate::writing::{TypedMath, WritingBox};
+use crate::look::fonts::display_face;
 
 /// What Your turn is drawn from.
 pub(crate) struct TurnParts<'a> {
@@ -134,7 +134,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.id(reg("lesson:question"))
 		.flex_1()
 		.min_w_0()
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(q_size))
 		.text_size(q_size)
 		.line_height(q_line)
 		.font_weight(FontWeight::LIGHT)
@@ -240,16 +240,14 @@ fn next_row(page: &Entity<LessonPage>, next: &NextKey, changed: Option<crate::mo
 	h_flex().w_full().items_center().gap(px(12.)).justify_end().children(line).child(key).into_any_element()
 }
 
-/// `"Try asking"` row over the writing well: compact quiet keys that send their prompt on click.
+/// `"Try asking"` row over the writing well: small quiet word keys that send their line on click.
 fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let icons = [IconName::Pencil, IconName::Play, IconName::Globe, IconName::CircleCheck];
-	let keys = TRY_ASKING.iter().zip(icons).enumerate().map(|(at, (line, icon))| {
+	let keys = TRY_ASKING.iter().enumerate().map(|(at, line)| {
 		let page = page.clone();
 		let thing = format!("try-{at}");
 		Key::new(ctl("lesson", &thing), KeyKind::Quiet)
 			.small()
-			.child(Icon::new(icon).size(px(14.)).flex_none().text_color(tokens.text.two))
 			.child(Words::new(*line, Role::Key, tokens.text.two).named("lesson", &thing))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.say(SharedString::from(*line), cx)))
 	});
@@ -257,7 +255,7 @@ fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 		.w_full()
 		.items_baseline()
 		.gap(px(10.))
-		.child(Words::new("Try asking", Role::Ui, tokens.text.two).named("lesson", "try-asking"))
-		.child(h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.)).children(keys))
+		.child(div().mr(px(4.)).flex_none().child(Words::new("Try asking", Role::Ui, tokens.text.two).named("lesson", "try-asking")))
+		.child(h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(10.)).children(keys))
 		.into_any_element()
 }

@@ -20,6 +20,7 @@ use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::motion::{self, Travel};
 use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord, VaultWaitingRecord};
+use crate::look::fonts::display_face;
 
 pub(crate) const PAGE: &str = "settings";
 
@@ -58,7 +59,7 @@ pub(crate) fn page_title(page: &str, thing: &str, text: impl Into<SharedString>,
 	let role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
 	div()
 		.id(gpui_kit::ElementId::Name(format!("txt:{page}:{thing}").into()))
-		.font_family(tokens.fonts.display)
+		.font_family(display_face(role.size))
 		.text_size(role.size)
 		.line_height(role.line)
 		.font_weight(role.weight)

@@ -1,6 +1,5 @@
-//! Quiet hover-revealed Copy key for fenced code blocks in the teacher's text. At rest only the
-//! quiet language label shows; hovering the block's action corner (or clicking to copy) fades the
-//! Copy key in over `110ms`, flips to "Copied" with a check icon, then returns to rest asking zero
+//! Quiet hover-revealed Copy key for fenced code blocks in the teacher's text. At rest the corner
+//! is empty, as `CopyCorner` is; hovering it (or clicking to copy) fades the Copy key in over `110ms`, flips to "Copied" with a check icon, then returns to rest asking zero
 //! frames.
 
 use std::time::Duration;
@@ -32,13 +31,12 @@ impl CopyState {
 	}
 }
 
-/// Renders the top-right corner actions for one fenced code block: the quiet language tag (when
-/// present) beside a hover-revealed Copy key. `owner` scopes state and element ids to the
+/// Renders the top-right corner of one fenced code block: its hover-revealed Copy key. `owner` scopes state and element ids to the
 /// enclosing `TeacherText` so two passages with code blocks at the same offset never collide.
 pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (page_well, text_two, text_three, right, hover_mv) = {
+	let (page_well, text_two, right, hover_mv) = {
 		let look = cx.look();
-		(look.tokens.surface.page_well, look.tokens.text.two, look.tokens.text.three, look.tokens.status.right, look.moves.hover)
+		(look.tokens.surface.page_well, look.tokens.text.two, look.tokens.status.right, look.moves.hover)
 	};
 	let place = block.span.map_or(0, |span| span.start);
 	let key = format!("{owner}-{place}");
@@ -48,7 +46,6 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 		(read.copied, read.hovered)
 	};
 	let code = block.code();
-	let lang = block.lang().filter(|lang| !lang.is_empty());
 
 	let visible = hovered || copied;
 	let mv = if visible { hover_mv.enter } else { hover_mv.leave };
@@ -67,7 +64,7 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 		.px(px(8.))
 		.gap(px(5.))
 		.child(PixelIcon::new(glyph).color(tone))
-		.child(Words::new(label, Role::Ui, tone).upright().named("reading", &label_name))
+		.child(Words::new(label, Role::Key, tone).named("reading", &label_name))
 		.on_click(move |_, _, cx| {
 			cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
 			click_state.update(cx, |this, cx| {
@@ -98,7 +95,6 @@ pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &m
 				});
 			}
 		})
-		.when_some(lang, |row, lang| row.child(Words::new(lang, Role::Ui, text_three)))
 		.child(div().opacity(alpha).child(button))
 		.into_any_element()
 }

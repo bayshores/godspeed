@@ -11,7 +11,8 @@ use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, everything, starters_for};
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
-use crate::derive::talk::{Speaker, TalkLine, ago_label, shown_model};
+use crate::derive::activity::ago_label;
+use crate::derive::talk::{Speaker, TalkLine, shown_model};
 use crate::frame::Frame;
 use crate::pages::Place;
 use crate::reading::{TeacherText, reveal_in};
@@ -149,7 +150,7 @@ impl AskModel {
 
 	/// Relative age label for a chat row in the Chats list.
 	pub(crate) fn chat_age(&self, updated_at: i64) -> SharedString {
-		ago_label(updated_at, self.now_ms)
+		ago_label(updated_at, self.now_ms).into()
 	}
 }
 
@@ -294,8 +295,8 @@ impl AskPage {
 		cx.notify();
 	}
 
-	pub(crate) fn toggle_all_ideas(&mut self, cx: &mut Context<Self>) {
-		self.all_ideas_open = !self.all_ideas_open;
+	pub(crate) fn open_all_ideas(&mut self, cx: &mut Context<Self>) {
+		self.all_ideas_open = true;
 		cx.notify();
 	}
 

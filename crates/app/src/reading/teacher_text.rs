@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::bold_mark::bold_ranges;
@@ -282,7 +282,9 @@ fn prose_view_style(cx: &App) -> TextViewStyle {
 	let code_block = StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block);
 	let table = StyleRefinement::default().border_0();
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
-	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
+	// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
+	let inline_code = HighlightStyle { background_color: Some(tokens.surface.hover), ..HighlightStyle::default() };
+	TextViewStyle::default().code_block(code_block).inline_code(inline_code).table(table).table_head(table_head)
 }
 
 impl Render for TeacherText {

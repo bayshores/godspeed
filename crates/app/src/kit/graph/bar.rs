@@ -172,8 +172,8 @@ fn count_pair(n: usize, singular: &str, name: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let word = if n == 1 { singular.to_owned() } else { format!("{singular}s") };
 	h_flex()
-		.items_center()
-		.gap(px(6.))
+		.items_baseline()
+		.gap(px(8.))
 		.child(Words::new(format!("{n}"), Role::Count, tokens.text.one).named(PAGE, &format!("{name}-n")))
 		.child(Words::new(word, Role::Ui, tokens.text.two).named(PAGE, &format!("{name}-w")))
 		.into_any_element()

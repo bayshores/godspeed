@@ -154,6 +154,9 @@ fn groups_fold_show_all_and_a_finished_lesson_opens_its_detail() {
 	press(&mut cx, window, "detail-close");
 	assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
 	press(&mut cx, window, "lesson-chat_c");
+	// The detail scrolls to its foot, where the homework notice in the corner would take the press.
+	click_in_sight(&mut cx, window, ctl("gap-notice", "answer"));
+	settle(&mut cx, window);
 	press(&mut cx, window, "detail-open");
 	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_c".into()), "Open lesson did not open the lesson");
 }

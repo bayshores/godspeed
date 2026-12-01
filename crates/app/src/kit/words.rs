@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Font, FontFeatures, FontStyle, H
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole};
+use crate::look::fonts::display_face;
 
 /// Old-style proportional figures for running prose and interface text.
 static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
@@ -69,7 +70,7 @@ impl Role {
 
 	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(tokens.fonts.display),
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(self.of(tokens).size)),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),

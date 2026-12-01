@@ -216,8 +216,6 @@ pub(crate) struct SpaceColors {
 /// Family names as the bundled files give them (reading may carry a saved user family).
 pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
-	/// Display headings (Literata Light).
-	pub(crate) display: &'static str,
 	pub(crate) reading: SharedString,
 	pub(crate) mono: &'static str,
 	/// Pixel face for dates, clocks and counts (`DotGothic16`).
