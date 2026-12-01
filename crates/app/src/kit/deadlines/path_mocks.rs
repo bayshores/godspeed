@@ -79,7 +79,7 @@ pub(crate) fn path_sheet(spec: PathSpec<'_>, window: &mut Window, cx: &mut App) 
 	let guide_err = (needs_guide && spec.guide_line.is_some()).then(|| {
 		Words::new(spec.guide_line.clone().unwrap_or_default(), Role::Ui, cx.look().tokens.text.two).named(DETAIL_PAGE, "guide-line").wraps()
 	});
-	let ramp_el = (ahead && !plan.is_empty()).then(|| plan_ramp(&plan, spec.deadline, spec.tallies, spec.color_index, cx));
+	let ramp_el = (ahead && !plan.is_empty()).then(|| plan_ramp(&plan, spec.deadline, spec.tallies, cx));
 	let mocks_el = kind_takes_mocks(&spec.deadline.kind).then(|| mocks_section(&spec, window, cx));
 
 	let tokens = &cx.look().tokens;
@@ -122,7 +122,7 @@ fn path_note(progress: &DeadlineProgress, has_plan: bool, all_strong: bool, mate
 	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts."
 }
 
-fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<SharedString, TopicTallyRecord>, color_index: usize, cx: &App) -> AnyElement {
+fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mut day_blocks: Vec<AnyElement> = Vec::with_capacity(plan.len() + 1);
 	for (idx, day) in plan.iter().enumerate() {
@@ -138,7 +138,7 @@ fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<Sh
 					let tid = t["id"].str_or_empty();
 					let tname = t["name"].str_or_empty().to_owned();
 					let status = topic_status(t["rate"].as_f64());
-					let dot_color = status_color(status, color_index, cx);
+					let dot_color = status_color(status, cx);
 					let tally_text = tallies
 						.get(tid)
 						.filter(|t| t.answered > 0)
@@ -355,7 +355,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 	let score_meter = (mock.state == MockState::Graded).then(|| {
 		let solved = mock.solved.unwrap_or(0);
 		let shares: Vec<_> = (0..mock.questions).map(|i| (1., problem_color(i < solved, spec.color_index, cx))).collect();
-		div().w(px(56.)).flex_none().child(meter(&format!("dl-mock:{}", mock.id), &shares, 1., window, cx))
+		div().w(px(56.)).flex_none().child(meter(&format!("dl-mock:{}", mock.id), &shares, 1., None, window, cx))
 	});
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;

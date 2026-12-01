@@ -71,7 +71,7 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 		Now::Deadline(deadline) => deadline_body(model, deadline, window, cx),
 		Now::Path(path) => padded(path_body(model, path, window, cx)),
 		Now::Topic { topic_id, name, status, meter: segments } => {
-			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, model.space.color_index, cx))).collect();
+			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, cx))).collect();
 			let tokens = &cx.look().tokens;
 			let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), topic_id.to_string());
 			let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
@@ -80,7 +80,7 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, window: &mut Window, 
 				v_flex()
 					.child(title_row(Words::new(name.clone(), Role::Display, tokens.text.one).named(PAGE, "now-title").clamped(2).into_any_element(), Some(Words::new(*status, Role::Count, tokens.text.three).named(PAGE, "now-status").into_any_element())))
 					.child(line("No deadlines yet.", cx))
-					.child(meter_row(meter("progress:now", &shares, 1., window, cx), None, cx))
+					.child(meter_row(meter("progress:now", &shares, 1., None, window, cx), None, cx))
 					.child(keys.pt(px(20.)))
 					.into_any_element(),
 			)
@@ -166,11 +166,11 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, window: &mut Win
 			.into_any_element()
 	};
 	let shares: Vec<(f32, Hsla)> = match &deadline.meter {
-		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, color_index, cx))).collect(),
+		Meter::Topics(statuses) => statuses.iter().map(|status| (1., status_color(*status, cx))).collect(),
 		Meter::Problems(count) => (0..count.total).map(|at| (1., problem_color(at < count.done, color_index, cx))).collect(),
 		Meter::None => Vec::new(),
 	};
-	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., window, cx), deadline.words.ready.clone(), cx));
+	let how_far = (!shares.is_empty() && !deadline.done).then(|| meter_row(meter(&format!("progress:now:{}", deadline.id), &shares, 1., None, window, cx), deadline.words.ready.clone(), cx));
 	let keys = deadline_keys(model, deadline, cx);
 	let title = focus::take(title, &ctl(PAGE, &format!("now-open-{}", deadline.id)), cx.look().tokens.radius.key, window, cx);
 	let right = v_flex()
@@ -236,7 +236,7 @@ fn path_body(model: &ProgressModel, path: &PathNow, window: &mut Window, cx: &mu
 	let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), path.id.to_string());
 	let study_key = keys::main(PAGE, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_path_lesson(space_id.clone(), topic_id.clone(), cx)));
 	let keys = h_flex().w_full().gap(px(4.)).child(div().flex_1()).child(ask_path(model, CHANGE_PATH_LINE, "now-change-path", cx)).child(study_key);
-	v_flex().child(title_row(title, Some(count))).children(covers).child(meter_row(meter("progress:now:path", &shares, 1., window, cx), None, cx)).child(keys.pt(px(24.))).into_any_element()
+	v_flex().child(title_row(title, Some(count))).children(covers).child(meter_row(meter("progress:now:path", &shares, 1., None, window, cx), None, cx)).child(keys.pt(px(24.))).into_any_element()
 }
 
 /// "Add a deadline": the space's Deadlines tab; the main key where nothing else is to do.

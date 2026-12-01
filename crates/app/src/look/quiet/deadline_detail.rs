@@ -266,7 +266,7 @@ fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window:
 		&& p.total > 0
 	{
 		let shares: Vec<_> = (0..p.total).map(|i| (1., problem_color(i < p.done, color_index, cx))).collect();
-		let bar = meter(&format!("dl-head-hw:{}", detail.deadline.id), &shares, 1., window, cx);
+		let bar = meter(&format!("dl-head-hw:{}", detail.deadline.id), &shares, 1., None, window, cx);
 		let label = progress_words(progress).unwrap_or_default();
 		let text_two = cx.look().tokens.text.two;
 		return Some(
@@ -295,10 +295,10 @@ fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window:
 				TopicStatus::Untested => 3,
 			};
 			counts[idx] += 1;
-			(1., status_color(st, color_index, cx))
+			(1., status_color(st, cx))
 		})
 		.collect();
-	let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., window, cx);
+	let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., None, window, cx);
 	let legend_items = [
 		(TopicStatus::Strong, "strong", counts[0]),
 		(TopicStatus::Shaky, "shaky", counts[1]),
@@ -309,7 +309,7 @@ fn head_readiness_strip(detail: &DeadlineDetailData, color_index: usize, window:
 		.into_iter()
 		.filter(|(_, _, n)| *n > 0)
 		.map(|(st, label, n)| {
-			let dot_c = status_color(st, color_index, cx);
+			let dot_c = status_color(st, cx);
 			let text_two = cx.look().tokens.text.two;
 			h_flex()
 				.items_center()

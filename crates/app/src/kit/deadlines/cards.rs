@@ -474,7 +474,7 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 		.map(|lesson| {
 			let step_meter = lesson.step.or(lesson.problems).map(|count| {
 				let shares: Vec<_> = (0..count.total).map(|i| (1., problem_color(i < count.done, color_index, cx))).collect();
-				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &shares, 1., window, cx))
+				div().w(px(72.)).flex_none().child(meter(&format!("dl-lesson:{}", lesson.chat_id), &shares, 1., None, window, cx))
 			});
 			let tokens = &cx.look().tokens;
 			let tag = lesson.unfinished.then(|| Words::new("In progress", Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("lsn-st-{}", lesson.chat_id)));

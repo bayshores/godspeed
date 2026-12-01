@@ -240,7 +240,7 @@ fn row_state_slot(ctx: RowContext<'_>, file: &SpaceFile, state: &FileRowState, w
 		FileRowState::Coverage { facts, in_lessons } => {
 			let fill = studied_fill(*facts, *in_lessons);
 			let accent = cx.look().tokens.spaces[ctx.color_index].fill;
-			let bar = div().w(px(64.)).flex_none().child(meter(&format!("file-cov-{}", file.id), &[(1.0, accent)], fill, window, cx));
+			let bar = div().w(px(64.)).flex_none().child(meter(&format!("file-cov-{}", file.id), &[(1.0, accent)], fill, None, window, cx));
 			let label = format!("{in_lessons} of {facts} facts studied");
 			let text_two = cx.look().tokens.text.two;
 			h_flex()

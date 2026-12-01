@@ -187,9 +187,8 @@ fn deadline_card(
 	};
 	let meta = (!meta_text.is_empty()).then(|| Words::new(meta_text, Role::Ui, tokens.text.two).named("study", &format!("dl-meta-{at}")).wraps());
 	let bar = (!row.statuses.is_empty()).then(|| {
-		let idx = color_index.unwrap_or(0);
-		let parts: Vec<(f32, Hsla)> = row.statuses.iter().map(|&s| (1., status_color(s, idx, cx))).collect();
-		div().w_full().max_w(px(180.)).pt(px(2.)).child(meter(&format!("study-dl-{}", row.id), &parts, 1., window, cx))
+		let parts: Vec<(f32, Hsla)> = row.statuses.iter().map(|&s| (1., status_color(s, cx))).collect();
+		div().w_full().max_w(px(180.)).pt(px(2.)).child(meter(&format!("study-dl-{}", row.id), &parts, 1., None, window, cx))
 	});
 
 	let study_label = if row.has_continue { "Continue" } else { "Study" };
