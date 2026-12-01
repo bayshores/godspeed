@@ -206,9 +206,18 @@ pub(crate) fn teacher_popover(frame: &Entity<Frame>, model: &TeacherPopoverModel
 		.selected(is_open)
 		.children(count_box)
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(if has_urgent { bar_t.soon } else { bar_t.muted }))
-		.on_click(move |_, window, cx| {
-			toggle_state.update(cx, |s, cx| s.open_click(window, cx));
-			cx.notify(parent);
+		.on_click({
+			let frame = frame.clone();
+			// The pointer opens the peek by hovering the strip, and a press on the strip opens the
+			// panel; from the keyboard this key is how the peek opens.
+			move |event, window, cx| {
+				if event.is_keyboard() {
+					toggle_state.update(cx, |s, cx| s.open_click(window, cx));
+					cx.notify(parent);
+				} else {
+					frame.update(cx, Frame::toggle_activity);
+				}
+			}
 		});
 	if !is_open {
 		trigger = trigger.tip(format!("{} updates", model.teacher));

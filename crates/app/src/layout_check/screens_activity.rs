@@ -17,7 +17,7 @@ use gs_services::talk::create_talk_chat;
 
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, teacher_key, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, press_from_keys, settle, tab_order, teacher_key, views};
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, CostRun, FailedJob, GraphCostData, ReadyLesson, StageCost, TalkSummary, TeacherRound,
 	TeacherStep,
@@ -247,7 +247,8 @@ fn check_sidebar_popover(now: i64, snap: &ActivitySnapshot) {
 		let mut base_breaches = check_frame_rules(&mut cx, window, class, false);
 		base_breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(base_breaches.is_empty(), "Sidebar with teacher popover trigger at {width}:\n{}", base_breaches.join("\n"));
-		click_and_settle(&mut cx, window, ctl("nav", "teacher-peek"));
+		// A pointer opens the peek by hovering the strip; a press on its key opens the panel.
+		press_from_keys(&mut cx, window, ctl("nav", "teacher-peek"));
 		assert!(shows(&mut cx, window, reg("teacher-popover")), "Sidebar teacher popover card missing at {width}");
 		assert!(shows(&mut cx, window, ctl("teacher-popover", "open-chat_a")), "Ready lesson Open key missing at {width}");
 		assert!(shows(&mut cx, window, ctl("teacher-popover", "go")), "Go to offer missing in popover at {width}");

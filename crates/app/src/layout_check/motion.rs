@@ -16,7 +16,7 @@ use super::lesson_views::{QUIET, load_arrival, play_for};
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{frames_asked_at_rest, open, settle, views};
+use super::{frames_asked_at_rest, open, press_from_keys, settle, views};
 use crate::derive::lesson::Verdict;
 use crate::headless;
 use crate::kit::placeholder::{block, part};
@@ -349,8 +349,7 @@ fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 			headless::picture(&mut cx, window, "p2-space-progress-strip-1500");
 		}
 		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap() {
-			click(&mut cx, window, ctl("nav", "teacher-peek"));
-			settle(&mut cx, window);
+			press_from_keys(&mut cx, window, ctl("nav", "teacher-peek"));
 			check_overlay(&mut cx, window, Some("reg:teacher-popover"), "p2-space-progress-peek-1500");
 			if pictures {
 				headless::picture(&mut cx, window, "p2-space-progress-peek-1500");

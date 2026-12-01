@@ -160,12 +160,16 @@ fn strip_toggle(parts: &FrameParts, open: bool, sq_color: Hsla, arrow_dx: gpui_k
 		Doing::YourTurn => Some(("•", bar.highlight, bar.ink)),
 		Doing::Idle | Doing::Working(_) => None,
 	};
+	// It fills the strip down to the peek's key, so a press anywhere on the strip opens or closes
+	// the panel, as Tauri's strip is one button.
 	let mut toggle = Key::new(ctl("nav", "teacher"), KeyKind::Bar)
 		.w_full()
+		.flex_1()
+		.min_h_0()
 		.py(px(12.))
 		.corner(px(0.))
 		.flex_col()
-		.justify_center()
+		.justify_start()
 		.gap(px(10.))
 		.selected(open)
 		.tip(status_tip);
@@ -273,7 +277,6 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		})
 		.child(div().absolute().top_0().left(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopRight, bar.fill)))
 		.child(toggle)
-		.child(div().flex_1())
 		.children(peek)
 		.test_support()
 		.into_any_element()

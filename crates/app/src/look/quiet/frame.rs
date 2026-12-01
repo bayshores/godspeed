@@ -270,7 +270,10 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full,
 		inner.into_any_element()
 	};
 	let bar_fill = cx.look().tokens.bar.fill;
-	let panel = div().id(reg("activity")).size_full().bg(bar_fill).overflow_hidden().child(body).test_support();
+	// Held at the strip, as Tauri's clip opens from it: the panel shows more of itself leftward
+	// while what it holds stays where it ends, never cut off on the strip's side.
+	let held = div().absolute().top_0().right_0().w(full).h_full().child(body);
+	let panel = div().id(reg("activity")).relative().size_full().bg(bar_fill).overflow_hidden().child(held).test_support();
 	div().flex_none().w(full * shown).h_full().child(panel).into_any_element()
 }
 
