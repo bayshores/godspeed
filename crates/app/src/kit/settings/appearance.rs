@@ -257,7 +257,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 			let picked = active_family == *fam;
 			let (p, chosen, ctrl) = (page.clone(), fam.map(str::to_owned), control.clone());
 			let tokens = &cx.look().tokens;
-			let spot = if tokens.is_light { tokens.bar.ink } else { tokens.active_spot };
+			let spot = tokens.popup_spot();
 			let suffix = if fam.is_none() {
 				Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
 			} else if picked {
@@ -284,7 +284,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	if matches.is_empty() && !trimmed.is_empty() {
 		let (p, custom, ctrl) = (page.clone(), trimmed.to_owned(), control);
 		let tokens = &cx.look().tokens;
-		let spot = if tokens.is_light { tokens.bar.ink } else { tokens.active_spot };
+		let spot = tokens.popup_spot();
 		rows.push(
 			Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
 				.row_accent(spot)

@@ -197,8 +197,7 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, highlighted: bool,
 	let hover_t = window.with_element_namespace(row_id, |window| motion::to("hover", if highlighted { 1. } else { 0. }, mv, Travel::Tone, window, cx));
 	let (spot, row_h, row_hover, word_color, icon_color, muted) = {
 		let tokens = &cx.look().tokens;
-		// On Paper light, bar-dark pop-ups take bar ink as their spot accent (globals.css:275).
-		let spot = if tokens.is_light { tokens.bar.ink } else { tokens.active_spot };
+		let spot = tokens.popup_spot();
 		let wc = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
 		let ic = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
 		(spot, tokens.menu.row, tokens.menu.row_hover, wc, ic, tokens.bar.muted)
