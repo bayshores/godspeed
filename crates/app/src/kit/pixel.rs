@@ -271,8 +271,9 @@ pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> 
 	.into_any_element()
 }
 
-/// Paints a plate key's 3 px pixel-notched face above a bottom lip of height `lip_h` with zero
-/// outer border and zero overdraw across translucent faces.
+/// Paints a plate key's 3 px pixel-notched face with a bottom lip of height `lip_h` and no outer
+/// border. The face runs under the lip, which lies over it, as a CSS border lies over its box's
+/// background.
 pub(crate) fn stepped_key_backdrop(fill_color: Hsla, lip_color: Hsla, lip_h: f32) -> AnyElement {
 	canvas(
 		|_, _, _| {},
@@ -295,8 +296,10 @@ pub(crate) fn stepped_key_backdrop(fill_color: Hsla, lip_color: Hsla, lip_h: f32
 				}
 				let ym = (y0 + y1) * 0.5;
 				let inset = if ym < n || ym > h - n { n } else { 0. };
-				let tone = if ym >= split { lip_color } else { fill_color };
-				paint_rect(window, bounds.origin, inset, y0, (w - 2. * inset).max(0.), y1 - y0, tone);
+				paint_rect(window, bounds.origin, inset, y0, (w - 2. * inset).max(0.), y1 - y0, fill_color);
+				if ym >= split {
+					paint_rect(window, bounds.origin, inset, y0, (w - 2. * inset).max(0.), y1 - y0, lip_color);
+				}
 			}
 		},
 	)

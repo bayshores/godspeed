@@ -42,6 +42,7 @@ mod screens_plugins_demos;
 mod screens_popups;
 mod screens_questions;
 mod screens_reading;
+mod screens_reading_code;
 mod screens_settings;
 mod screens_settings_agent;
 mod screens_sheet_canvas;

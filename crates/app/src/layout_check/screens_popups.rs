@@ -26,6 +26,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::records::feed::tests::RUNTIME;
 
@@ -411,4 +412,48 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:dialog:search", &format!("Search lessons at {width}"));
 	}
+}
+
+struct PlateInDialog {
+	dialog: Open,
+}
+
+impl Render for PlateInDialog {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let body = v_flex().items_start().child(dialog::plain_key("test", "plate", "Plate", cx)).into_any_element();
+		let card = Card { name: "plate", title: "Dialog".into(), width: px(360.), body };
+		div().size_full().child(dialog::draw(&self.dialog, card, |_, _| {}, window, cx))
+	}
+}
+
+/// A plain key in a dialog is a plate in the bar's ink, as `.lh-btn` is inside `.lh-popup`: a face
+/// of the ink at 15 %, one step cut from each corner, a lip of the ink at 14 % over the face and no
+/// edge.
+#[test]
+fn a_plain_key_in_a_dialog_is_a_plate_in_the_bars_ink() {
+	let mut cx = headless::context();
+	let (window, _) = headless::open(&mut cx, size(px(1100.), px(HEIGHT)), |window, cx| {
+		cx.new(|cx| {
+			let root = cx.focus_handle();
+			PlateInDialog { dialog: Open::new(root, window, cx) }
+		})
+	});
+	settle(&mut cx, window);
+	let (key, ink) = cx.update_window(window, |_, window, cx| (window.find(ctl("test", "plate")).bounds(), cx.look().tokens.bar.ink)).unwrap();
+	let picture = headless::picture(&mut cx, window, "popup-plate-key");
+	let at = |x: f32, y: f32| *picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32);
+	let (left, top, bottom, middle) = (f32::from(key.left()), f32::from(key.top()), f32::from(key.bottom()), f32::from(key.center().y));
+	let under = at(left - 6., middle);
+	let over = |share: f32| {
+		let ink = headless::pixel_of(ink);
+		let mix = |c: usize| (f32::from(under.0[c]) * (1. - share) + f32::from(ink.0[c]) * share).round() as u8;
+		image::Rgba([mix(0), mix(1), mix(2), 255])
+	};
+	let near = |got: image::Rgba<u8>, wanted: image::Rgba<u8>| got.0.iter().zip(wanted.0).take(3).all(|(a, b)| a.abs_diff(b) <= 6);
+	assert!(near(at(left + 0.5, middle), over(0.15)), "the plate's face at its left edge is {:?}, wanted the ink at 15 % {:?} and no edge", at(left + 0.5, middle), over(0.15));
+	assert!(near(at(left + 0.5, top + 0.5), under), "the plate's top left corner should be cut, found {:?}", at(left + 0.5, top + 0.5));
+	let face = over(0.15);
+	let ink = headless::pixel_of(ink);
+	let lip = image::Rgba([0, 1, 2, 3].map(|c| if c == 3 { 255 } else { (f32::from(face.0[c]) * 0.86 + f32::from(ink.0[c]) * 0.14).round() as u8 }));
+	assert!(near(at(f32::from(key.center().x), bottom - 1.), lip), "the plate's lip is {:?}, wanted the ink at 14 % over the face {:?}", at(f32::from(key.center().x), bottom - 1.), lip);
 }

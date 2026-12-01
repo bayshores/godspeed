@@ -5,6 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel::{self, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -98,13 +99,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		_ => None,
 	};
 	let on_undo = view.on_undo.clone();
-	let mut undo_btn = Key::new(ctl("space-notice", "undo"), KeyKind::Bar)
-		.h(tokens.size.small_key)
-		.px(px(10.))
-		.fill(bar.card)
-		.border_1()
-		.border_color(bar.edge)
-		.child(Words::new("Undo", Role::Key, bar.ink).named("space-notice", "undo"));
+	let mut undo_btn = dialog::plain_key("space-notice", "undo", "Undo", cx);
 	if busy {
 		undo_btn = undo_btn.opacity(0.5);
 	} else {

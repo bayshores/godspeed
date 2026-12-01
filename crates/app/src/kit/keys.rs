@@ -31,6 +31,9 @@ pub(crate) enum KeyKind {
 	Plain,
 	/// A plate key on a raised sheet.
 	OnRaised,
+	/// A plate key in a dialog or pop-up: the plate drawn in the bar's ink, as `.lh-btn` is inside
+	/// `.lh-popup`.
+	OnPopup,
 	/// The view's one main tile key: 2 px active-spot border and 1 px checkerboard shadow.
 	Main,
 	/// A red confirmation tile key: 2 px wrong border and 1 px checkerboard shadow.
@@ -240,7 +243,7 @@ impl RenderOnce for Key {
 				let (pt, pb) = vertical_pads(gt, gb, d, drop);
 				key = key.pt(pt).pb(pb).pl(px((gl - drop * 0.5 + d).max(0.))).pr(px((gr + drop * 0.5 - d).max(0.)));
 			}
-			KeyKind::Plain | KeyKind::OnRaised => {
+			KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup => {
 				let base_lip = if self.small { 2. } else { 3. };
 				let top_y = (base_lip - 1.) * frame.sink - frame.lift;
 				let (pt, pb) = vertical_pads(gt, gb, top_y, base_lip);

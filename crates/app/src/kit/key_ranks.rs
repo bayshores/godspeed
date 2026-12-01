@@ -1,4 +1,4 @@
-//! Three-rank tactile key physics: `Main`/`Danger` checkerboard-shadow tiles, `Plain`/`OnRaised`
+//! Three-rank tactile key physics: `Main`/`Danger` checkerboard-shadow tiles, `Plain`/`OnRaised`/`OnPopup`
 //! stepped-corner plates with bottom lip, and `Quiet` spot-ink highlighter sweeps.
 
 use gpui_kit::base::Interpolate as _;
@@ -49,6 +49,8 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 	match kind {
 		KeyKind::Plain => tokens.keys.plain,
 		KeyKind::OnRaised => tokens.keys.on_raised,
+		// `.lh-popup` sets the foreground to the bar's ink, so the plate's face mixes from it.
+		KeyKind::OnPopup => KeyTones { rest: tokens.bar.ink.opacity(0.15), hover: tokens.bar.ink.opacity(0.26), pressed: tokens.bar.ink.opacity(0.26) },
 		KeyKind::Main => tokens.keys.main,
 		KeyKind::Danger => KeyTones {
 			rest: tokens.status.wrong,
@@ -85,7 +87,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 				(false, false) => tones.rest,
 			};
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			let mixed = if matches!(input.kind, KeyKind::Main | KeyKind::Danger | KeyKind::Plain | KeyKind::OnRaised) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
+			let mixed = if matches!(input.kind, KeyKind::Main | KeyKind::Danger | KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
 			mixed.opacity(share)
 		};
 		KeyFrame { fill, sink, lift, hover_t }
@@ -104,11 +106,12 @@ pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) 
 			let face = div().absolute().left(px(d)).top(px(d)).right(px(drop - d)).bottom(px(drop - d)).bg(frame.fill).border_2().border_color(edge.opacity(share));
 			vec![shadow.into_any_element(), face.into_any_element()]
 		}
-		KeyKind::Plain | KeyKind::OnRaised => {
+		KeyKind::Plain | KeyKind::OnRaised | KeyKind::OnPopup => {
 			let base_lip = if input.small { 2. } else { 3. };
 			let top_y = (base_lip - 1.) * frame.sink - frame.lift;
 			let lip_h = (base_lip + frame.lift - (base_lip - 1.) * frame.sink).max(1.);
-			let lip_color = tokens.text.one.opacity(0.14 * share);
+			let lip_ink = if input.kind == KeyKind::OnPopup { tokens.bar.ink } else { tokens.text.one };
+			let lip_color = lip_ink.opacity(0.14 * share);
 			let plate = div().absolute().top(px(top_y)).left_0().right_0().bottom_0().child(pixel::stepped_key_backdrop(frame.fill, lip_color, lip_h));
 			vec![plate.into_any_element()]
 		}

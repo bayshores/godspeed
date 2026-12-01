@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::bold_mark::bold_ranges;
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
+use super::code_lines;
 use super::diagram::MermaidDiagram;
 use super::find::places;
 use super::math_nodes::{MathTally, width_sensor, with_math};
@@ -72,6 +73,8 @@ pub(crate) struct TeacherText {
 	shown: String,
 	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
 	finished: bool,
+	/// Whether a code block in it shows line numbers, so its blocks keep their room.
+	numbered: bool,
 	math: Arc<MathTally>,
 	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
 	width: Arc<AtomicU32>,
@@ -132,6 +135,7 @@ impl TeacherText {
 		Self {
 			state,
 			written: text.to_owned(),
+			numbered: code_lines::wants_room(&shown),
 			shown,
 			finished,
 			math: Arc::default(),
@@ -195,6 +199,7 @@ impl TeacherText {
 		let shown = transform_math_delimiters(&marked);
 		self.highlight_sig = None;
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
+		self.numbered = code_lines::wants_room(&shown);
 		(self.shown, self.sources) = (shown, sources);
 	}
 
@@ -275,16 +280,14 @@ impl TeacherText {
 	}
 }
 
-/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks and borderless tables with a
-/// `2px` header rule (`globals.css:1456-1485`).
-fn prose_view_style(cx: &App) -> TextViewStyle {
+/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks, with room for line numbers
+/// when `numbered`, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
+fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
-	let code_block = StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block);
+	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.page_well).rounded(tokens.radius.block), numbered);
 	let table = StyleRefinement::default().border_0();
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
-	// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
-	let inline_code = HighlightStyle { background_color: Some(tokens.surface.hover), ..HighlightStyle::default() };
-	TextViewStyle::default().code_block(code_block).inline_code(inline_code).table(table).table_head(table_head)
+	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
 }
 
 impl Render for TeacherText {
@@ -292,10 +295,12 @@ impl Render for TeacherText {
 		let owner = cx.entity_id().as_u64();
 		let view = with_math(
 			TextView::new(&self.state)
-				.style(prose_view_style(cx))
+				.style(prose_view_style(self.numbered, cx))
 				.selectable(true)
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
-				.code_block_actions(move |block, window, cx| code_copy::actions(owner, block, window, cx)),
+				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
+				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover))
+				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(code_lines::numbers(block, window, cx))),
 			&self.math,
 			Some(self.width.clone()),
 			owner,

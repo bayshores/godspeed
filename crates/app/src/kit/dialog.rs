@@ -105,16 +105,10 @@ pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>,
 		.child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
 }
 
-/// Bar-dark plain plate key for use inside dialogs and pop-up cards.
+/// The plate key inside dialogs and pop-up cards, in the bar's ink.
 pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Bar)
-		.h(tokens.size.key)
-		.px(px(16.))
-		.fill(tokens.bar.hover)
-		.border_1()
-		.border_color(tokens.bar.edge)
-		.child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::OnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
 }
 
 /// Bar-dark primary action key for use inside dialogs and pop-up cards (`bar.ink` fill / `bar.fill` text).

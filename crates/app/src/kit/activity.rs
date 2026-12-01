@@ -10,7 +10,8 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::activity_sections::{bar_main_key, bar_plain_key, costs_section, jobs_section, recent_section, section_head};
+use super::activity_sections::{bar_main_key, costs_section, jobs_section, recent_section, section_head};
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -173,7 +174,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			let stopping = live.stopping_talks.contains(&row.id);
 			let f = frame.clone();
 			let cid = row.id.clone();
-			let mut key = bar_plain_key(&format!("stop-{}", row.id), "Stop", cx);
+			let mut key = dialog::plain_key("activity", &format!("stop-{}", row.id), "Stop", cx).small();
 			if stopping {
 				key = key.opacity(0.45);
 			} else {
@@ -182,7 +183,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			key
 		}
 		AskedState::NeedsYou => bar_main_key(&format!("open-{}", row.id), "Answer", cx).on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
-		AskedState::Replied => bar_plain_key(&format!("open-{}", row.id), "Read", cx).on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
+		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {
 		let last_idx = live.round_rows.len().saturating_sub(1);
@@ -281,7 +282,7 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 			.items_center()
 			.child(Words::new(format!("{teacher} replied"), Role::Ui, bar.ink).named("activity", &thing))
 			.child(div().flex_1())
-			.child(bar_plain_key("read", "Read", cx).on_click(go_to(frame, Place::Ask(None), window)))
+			.child(dialog::plain_key("activity", "read", "Read", cx).small().on_click(go_to(frame, Place::Ask(None), window)))
 			.into_any_element(),
 	};
 	div().w_full().opacity(shown).child(line).into_any_element()
