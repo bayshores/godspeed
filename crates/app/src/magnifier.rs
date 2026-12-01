@@ -3,14 +3,13 @@
 //! A trackpad pinch or `mod+scroll` over the page zooms about the point under the pointer while
 //! keeping the shown part inside the page's room; while magnified a plain scroll moves the shown
 //! part. State is transient per visit and resets when leaving a page or clicking the bar's size
-//! word. `Magnified` draws the page through the camera, and `mini_map` shows the shown part.
+//! word. `kit::pan_zoom::Through::page` draws the page through the camera, and `mini_map` shows the
+//! shown part.
 
-mod magnified;
 mod mini_map;
 
-use gpui_kit::{PaintTransform, Pixels, Point, point, px};
+use gpui_kit::{PaintTransform, Pixels, Point, Size, point, px};
 
-pub(crate) use magnified::Magnified;
 pub(crate) use mini_map::mini_map;
 
 /// A view that pans and zooms: a room point `p` draws at `p * zoom + (x, y)`.
@@ -26,6 +25,13 @@ pub(crate) struct Camera {
 pub(crate) struct Room {
 	pub(crate) w: f32,
 	pub(crate) h: f32,
+}
+
+impl Room {
+	/// The room a box of `size` gives.
+	pub(crate) fn of(size: Size<Pixels>) -> Self {
+		Self { w: f32::from(size.width), h: f32::from(size.height) }
+	}
 }
 
 pub(crate) const UNMAGNIFIED: Camera = Camera { x: 0., y: 0., zoom: 1. };

@@ -19,6 +19,7 @@ use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, quick_file_tree_drawer};
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
+use crate::kit::pan_zoom::Through;
 use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::settings::{tab_key_bare, tab_row_sliding};
 use crate::kit::words::{Role, Words};
@@ -26,7 +27,7 @@ use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, TabCounts, Width};
 use crate::look::moves::{Curve, Move};
-use crate::magnifier::{self, Magnified};
+use crate::magnifier;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::activity::{ActivityRoom, FollowSlipModel};
@@ -161,10 +162,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	};
 	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx);
 	let page_bounds = parts.page_bounds.clone();
-	let page_area = {
-		let size = parts.page_bounds.get().size;
-		magnifier::Room { w: f32::from(size.width), h: f32::from(size.height) }
-	};
+	let page_area = magnifier::Room::of(parts.page_bounds.get().size);
 	let mini_map = magnifier::mini_map(parts.magnifier, page_area, map_shown, &parts.frame, window, cx);
 	let frame_pinch = parts.frame.clone();
 	let frame_scroll = parts.frame.clone();
@@ -185,7 +183,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
 			frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
 		})
-		.child(Magnified::new(parts.page, parts.magnifier, parts.frame.clone()))
+		.child(Through::page(parts.page, parts.magnifier, parts.frame.clone()))
 		.children(mini_map)
 		.test_support()
 		.into_any_element();

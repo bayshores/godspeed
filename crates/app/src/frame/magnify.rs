@@ -12,8 +12,7 @@ use crate::magnifier::{self, Room};
 impl Frame {
 	/// The page area's room, from its bounds in the last frame.
 	fn page_room(&self) -> Room {
-		let size = self.page_bounds.get().size;
-		Room { w: f32::from(size.width), h: f32::from(size.height) }
+		Room::of(self.page_bounds.get().size)
 	}
 
 	/// `at`, a window point, as a point of the page's room.
@@ -38,7 +37,7 @@ impl Frame {
 	}
 
 	/// Zooms on `mod+scroll` over the page area. A plain scroll is the page's, or pans while
-	/// magnified (`magnifier::Magnified`).
+	/// magnified (`kit::pan_zoom::Through::page`).
 	pub(crate) fn scroll_page(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
 		if !event.modifiers.secondary(cx) {
 			return;
