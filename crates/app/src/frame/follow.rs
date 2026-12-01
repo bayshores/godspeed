@@ -23,7 +23,7 @@ pub(super) struct FollowEngine {
 	held: Option<AgentActionRecord>,
 	return_to: Option<Place>,
 	/// True while `navigate_to_page` is moving the window automatically so `return_to` stays set.
-	tour_moving: bool,
+	pub(super) tour_moving: bool,
 	pub(super) lit: LitTargets,
 	slip_open: bool,
 	round_ended_at: Option<i64>,
@@ -208,7 +208,8 @@ impl Frame {
 			}
 			let dest = route::place_of(safe, space_id);
 			self.follow.tour_moving = !asked;
-			self.go(dest, cx);
+			// The teacher may act in a space it made a moment ago, before the space list has it.
+			self.go_when_ready(dest, cx);
 			self.follow.tour_moving = false;
 		}
 		if !target_keys.is_empty() {

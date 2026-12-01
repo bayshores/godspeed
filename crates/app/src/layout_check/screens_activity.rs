@@ -372,3 +372,25 @@ fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 	let deadlines_place = Place::Space { id: space_id.into(), page: SpacePage::Deadlines };
 	h.until("open_page visits even with Follow off", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == deadlines_place));
 }
+
+/// Follow to a space the space list has not caught up with waits for it, rather than landing and
+/// being sent back Home by the older list, and its Back still returns.
+#[test]
+fn follow_to_a_space_not_listed_yet_waits_for_it_and_back_still_returns() {
+	let mut h = LiveActivityHarness::open();
+	// The list holds the space closed, as an older list holds a space just reopened.
+	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Brand new" })).unwrap()["id"].str_or_empty().to_owned();
+	h.app.stores.spaces.update_space(&space_id, &json!({ "closed": true })).unwrap();
+	let listed_closed = |cx: &mut HeadlessAppContext, frame: &Entity<Frame>, id: &str| cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id.as_ref() == id && space.closed)));
+	h.until("the list has the space closed", |cx, _, frame| listed_closed(cx, frame, &space_id));
+	let action = json!({ "id": "act_new", "at": iso(clock::now_ms()), "agent": "Claude", "label": "Adding notes", "spaceId": space_id.clone(), "target": { "kind": "file", "id": "f_1" }, "page": "/space/files" });
+	h.app.events.emit(EventKind::AgentAction, action);
+	settle(&mut h.cx, h.window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Follow went to a space the list does not have open");
+	h.app.stores.spaces.update_space(&space_id, &json!({ "closed": false })).unwrap();
+	let files = Place::Space { id: space_id.into(), page: SpacePage::Files };
+	h.until("Follow goes once the list has the space", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == files));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.follow_back(cx)));
+	settle(&mut h.cx, h.window);
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), Place::Home, "Back after a waited Follow");
+}
