@@ -303,4 +303,14 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
 	});
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+
+	// Edit space fills its fields from the record, and Save closes it: both land in a callback
+	// that already holds the dialog.
+	let edit_id = closed_id.clone();
+	env.cx.update_window(env.window, |_, window, cx| env.frame.update(cx, |frame, cx| frame.open_edit_space(edit_id, window, cx))).unwrap();
+	env.until("Edit space to load its fields", |cx, frame| {
+		cx.update(|cx| frame.read(cx).space_dialog().is_some_and(|dialog| dialog.read(cx).seeded.is_some()))
+	});
+	click_and_settle(&mut env.cx, env.window, ctl("space-dialog", "save"));
+	env.until("Edit space to close after Save", |cx, frame| cx.update(|cx| frame.read(cx).space_dialog().is_none_or(|dialog| dialog.read(cx).open.closing())));
 }

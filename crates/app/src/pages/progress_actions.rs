@@ -310,7 +310,10 @@ impl ProgressPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(_) => {
 					let entity = cx.entity();
-					let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, false, window, cx)));
+					// Deferred: this callback already holds the page, and updating it again here panics.
+					cx.defer(move |cx| {
+						let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, false, window, cx)));
+					});
 				}
 				Err(why) => {
 					eprintln!("[progress] couldn't move lesson {chat_id}: {why}");
@@ -351,7 +354,10 @@ impl ProgressPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(()) => {
 					let entity = cx.entity();
-					let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, true, window, cx)));
+					// Deferred: this callback already holds the page, and updating it again here panics.
+					cx.defer(move |cx| {
+						let _ = win.update(cx, |_, window, cx| entity.update(cx, |p, cx| p.finish_lesson_gone(&chat_id, true, window, cx)));
+					});
 				}
 				Err(why) => {
 					eprintln!("[progress] couldn't delete lesson {chat_id}: {why}");
