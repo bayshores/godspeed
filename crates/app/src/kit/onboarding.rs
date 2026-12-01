@@ -3,6 +3,7 @@
 //! `360 ms` `.ob-step` rise-in on step transitions, `1.6 s` `.ob-pulse` breathing status dot while
 //! waiting, centered `.lh-sheet` cards, Literata Light titles, and DotGothic16 step badges.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -12,6 +13,7 @@ use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Bounds, ElementId,
 
 use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
+use super::files_in::{DropSpec, drop_zone};
 use super::keys;
 use super::pixel;
 use super::sheet::sheet;
@@ -496,11 +498,13 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 		btn
 	});
 	let hint_text = summary.unwrap_or_else(|| "A linked folder keeps adding new notes by itself.".to_owned());
+	let p_drop = page.clone();
 	let notes_well = v_flex()
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Notes and slides (optional)", Role::Ui, tokens.text.two).named(PAGE, "notes-lbl"))
-		.child(
+		.child(drop_zone(
+			DropSpec { id: reg("onboarding:notes-drop"), page: PAGE, thing: "notes".into(), label: "Drop files or a folder here".into() },
 			v_flex()
 				.id(reg("onboarding:notes-well"))
 				.w_full()
@@ -513,7 +517,9 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 				.child(Words::new(hint_text, Role::Ui, tokens.text.two).named(PAGE, "notes-hint").wraps())
 				.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(folder_btn).child(files_btn).children(clear_btn))
 				.test_support(),
-		);
+			Rc::new(move |paths, cx| p_drop.update(cx, |page, cx| page.drop_notes(paths, cx))),
+			cx,
+		));
 
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "space-error").wraps().into_any_element());
 

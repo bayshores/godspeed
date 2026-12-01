@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, px, size};
 use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 
@@ -138,6 +138,21 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	}
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "agent-continue"), cx)).unwrap();
+	settle(cx, window);
+	// A folder dropped with files is linked; files alone are added.
+	let folder = std::env::temp_dir();
+	for (dropped, picked) in [
+		(vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()], OnboardingPicked::Folder(folder.clone())),
+		(vec![PathBuf::from("/nowhere/notes.pdf")], OnboardingPicked::Files(vec![PathBuf::from("/nowhere/notes.pdf")])),
+	] {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.find(reg("onboarding:notes-drop")).bounds().center();
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(dropped.into()) }), cx);
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+		})
+		.unwrap();
+		assert_eq!(cx.update(|cx| onboarding.read(cx).picked.clone()), Some(picked), "a drop on Notes and slides was not taken");
+	}
 	cx.update_window(window, |_, window, cx| {
 		let input = onboarding.read(cx).space_name_input.clone();
 		input.update(cx, |i, cx| i.set_value("CSE 21: Discrete Math", window, cx));

@@ -175,6 +175,20 @@ impl OnboardingPage {
 		));
 	}
 
+	/// Files dropped on Notes and slides, as the Tauri app takes them: a folder among them is
+	/// linked, else the files are added.
+	pub(crate) fn drop_notes(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		self.picked = Some(match paths.iter().find(|path| path.is_dir()) {
+			Some(folder) => OnboardingPicked::Folder(folder.clone()),
+			None => OnboardingPicked::Files(paths),
+		});
+		self.error = None;
+		cx.notify();
+	}
+
 	pub(crate) fn clear_picked(&mut self, cx: &mut Context<Self>) {
 		if self.busy {
 			return;
