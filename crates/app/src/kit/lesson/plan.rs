@@ -9,7 +9,7 @@ use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px, relative};
 
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
@@ -98,36 +98,25 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 		});
 		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
 	} else {
+		// Folded, the steps run across the row as blocks, the current step's name and the count
+		// after them (`StepsRow`).
 		let segments = at.steps.iter().enumerate().map(|(step, name)| {
 			let tip = name.to_string();
-			div().id(("plan-segment", step)).py(px(6.)).child(div().w(px(24.)).h(px(8.)).bg(tone(step))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+			div().id(("plan-segment", step)).flex_1().min_w_0().h(px(8.)).bg(tone(step)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		});
 		// With every step done, the last one keeps its name in the row.
 		let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);
-		let step_badge = div()
-			.relative()
-			.h(px(24.))
-			.min_w(px(28.))
-			.px(px(6.))
-			.flex_none()
-			.flex()
-			.items_center()
-			.justify_center()
-			.child(pixel::notched_backdrop(color, None))
-			.child(Words::new((active_index + 1).to_string(), Role::Count, tokens.text.on_space).named("lesson", "plan-step-num"));
-		let name = at.steps.get(active_index).map(|name| Words::new(name.clone(), Role::Ui, tokens.text.two).named("lesson", "plan-current").cut());
+		let name = at.steps.get(active_index).map(|name| div().max_w(relative(0.45)).min_w_0().flex().child(Words::new(name.clone(), Role::Ui, tokens.text.two).upright().named("lesson", "plan-current").cut()));
 		let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Count, tokens.text.two).named("lesson", "plan-count");
 		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two);
 		h_flex()
 			.w_full()
 			.min_w_0()
-			.gap(px(10.))
+			.gap(px(16.))
 			.items_center()
-			.child(h_flex().flex_none().gap(px(4.)).children(segments))
-			.child(step_badge)
+			.child(h_flex().flex_1().min_w_0().gap(px(4.)).children(segments))
 			.children(name)
-			.child(div().flex_1())
-			.child(count)
+			.child(div().flex_none().child(count))
 			.child(chevron)
 			.into_any_element()
 	};
