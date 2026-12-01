@@ -49,6 +49,7 @@ To add a row:
 | Browse and organize files in a live folder tree with inline preview | Files | `files-view` | | learner | |
 | Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `toggle-file-tree` | | learner | `toggle-file-tree` |
 | Find a file by name | Files | `files-find` | Files, Find open | learner | |
+| A "new" mark on the Files tab while a space has files the learner has not seen there yet | Space tabs | `nav-files` | | learner | |
 | Pick files, then Study | Files | `files-pick` | Files, picking files | learner | |
 | Search inside files | Files | `files-ask-inside` | Files, nothing found | teacher | `search_space_files` |
 | Graph | Graph | `nav-graph` | | learner | `graph`, `jump-graph` |
