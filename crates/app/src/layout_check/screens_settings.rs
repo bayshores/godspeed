@@ -14,6 +14,7 @@ use crate::kit::settings::PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
+use crate::look::derive_theme::BACKGROUND_PRESETS;
 use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
 use crate::records::settings_page::{
@@ -109,6 +110,17 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		settle(&mut cx, window);
 		let page_l = cx.update(|cx| cx.look().tokens.surface.page.l);
 		assert!(page_l > 0.7, "Paper preset must derive light Quiet surface at {width}, got l={page_l}");
+		// The seven Background tiles stay inside their card.
+		let (group, tiles) = cx
+			.update_window(window, |_, window, _| {
+				let names = BACKGROUND_PRESETS.iter().map(|(name, _)| name.to_lowercase()).chain(["custom".to_owned()]);
+				let tiles: Vec<_> = names.map(|t| window.find(ctl(PAGE, &format!("theme-{t}"))).bounds()).collect();
+				(window.find(reg("settings:group-background")).bounds(), tiles)
+			})
+			.unwrap();
+		for tile in &tiles {
+			assert!(tile.right() <= group.right() + px(0.5), "a Background tile ends past its card at {width}: {tile:?} in {group:?}");
+		}
 		let mut app_breaches = check_frame_rules(&mut cx, window, class, false);
 		let asked_app = frames_asked_at_rest(&mut cx, window);
 		if asked_app > 0 {

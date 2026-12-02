@@ -24,11 +24,12 @@ pub(crate) const BACKGROUND_PRESETS: [(&str, Option<&str>); 6] = [
 	("Paper", Some(PAPER_HEX)),
 ];
 
-/// App icon choices in stored order (`None` = Graphite default).
-pub(crate) const ICON_CHOICES: [(&str, Option<&str>); 3] = [
-	("Graphite", None),
-	("Paper", Some("paper")),
-	("Classic", Some("classic")),
+/// App icon choices in stored order (`None` = Graphite default), each with the picture the Mac
+/// icon is made from (`scripts/make-icons.mjs`).
+pub(crate) const ICON_CHOICES: [(&str, Option<&str>, &[u8]); 3] = [
+	("Graphite", None, include_bytes!("../../../../public/app-icons/graphite.svg")),
+	("Paper", Some("paper"), include_bytes!("../../../../public/app-icons/paper.svg")),
+	("Classic", Some("classic"), include_bytes!("../../../../public/app-icons/classic.svg")),
 ];
 
 /// Default reading family when no reading font override is saved.
