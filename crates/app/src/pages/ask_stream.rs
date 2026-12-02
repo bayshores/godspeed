@@ -11,7 +11,7 @@ use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
-use gs_services::talk::{create_talk_chat, set_talk_model};
+use gs_services::talk::{create_talk_chat, set_talk_effort, set_talk_model};
 use gs_services::turns::chat_handler::handle_chat_input;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
@@ -22,7 +22,7 @@ use crate::bridge;
 use crate::derive::talk::SKIP_LINE;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
+use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_ask_models, read_ask_work, read_talk_chat, read_talk_chats};
 use crate::records::lesson::{StreamEvent, parse_sse_line};
 use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::writing::attachments::DraftAttachment;
@@ -186,11 +186,12 @@ impl AskPage {
 		self._models_load = bridge::run(
 			cx,
 			"ask-models",
-			async move { read_agent_models(&app).await },
+			async move { read_ask_models(&app).await },
 			|page, result, cx| {
-				if let Ok((_, models, saved)) = result {
-					page.models = models;
-					page.default_model = saved;
+				if let Ok(read) = result {
+					page.models = read.models;
+					page.default_model = read.saved_model;
+					page.default_effort = read.saved_effort;
 					cx.notify();
 				}
 			},
@@ -267,6 +268,7 @@ impl AskPage {
 			text.clone()
 		};
 		let model = self.next_model().as_deref().map(str::to_owned);
+		let effort = self.pre_effort.clone().map(|level| level.map(String::from));
 		let space = self.new_chat_space_id(cx);
 		self.sending = true;
 		self.failure = None;
@@ -275,7 +277,13 @@ impl AskPage {
 		self._send = bridge::read(
 			cx,
 			"ask-create-chat",
-			move || create_talk_chat(&app, &title_seed, model.as_deref(), space.as_deref()),
+			move || {
+				let created = create_talk_chat(&app, &title_seed, model.as_deref(), space.as_deref())?;
+				if let Some(level) = effort {
+					set_talk_effort(&app, created["id"].str_or_empty(), level.as_deref())?;
+				}
+				Ok::<_, String>(created)
+			},
 			move |page, result, cx| {
 				page.sending = false;
 				match result {
@@ -289,6 +297,7 @@ impl AskPage {
 						}
 						page.chat_id = Some(new_id.clone());
 						page.chat_model = page.spend_next_model(cx);
+						page.chat_effort = page.pre_effort.take();
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {
@@ -495,21 +504,25 @@ impl AskPage {
 		task.detach();
 	}
 
+	pub(super) fn save_chat_effort(&mut self, chat_id: SharedString, level: Option<SharedString>, cx: &mut Context<Self>) {
+		let level = level.map(String::from);
+		self.save_chat_pick("ask-set-effort", move |app| set_talk_effort(app, &chat_id, level.as_deref()), cx);
+	}
+
 	pub(super) fn save_chat_model(&mut self, chat_id: SharedString, model: SharedString, cx: &mut Context<Self>) {
+		self.save_chat_pick("ask-set-model", move |app| set_talk_model(app, &chat_id, &model), cx);
+	}
+
+	/// Saves one of the open chat's own picks; a refusal shows on the page.
+	fn save_chat_pick(&mut self, label: &'static str, save: impl FnOnce(&gs_services::App) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let (id, model_str) = (chat_id.to_string(), model.to_string());
-		let task = bridge::read(
-			cx,
-			"ask-set-model",
-			move || set_talk_model(&app, &id, &model_str),
-			|page, result, cx| {
-				if let Ok(Err(why)) | Err(why) = result {
-					eprintln!("[ask] set_talk_model failed: {why}");
-					page.failure = Some(SharedString::from(why));
-					cx.notify();
-				}
-			},
-		);
+		let task = bridge::read(cx, label, move || save(&app), move |page, result, cx| {
+			if let Ok(Err(why)) | Err(why) = result {
+				eprintln!("[ask] {label} failed: {why}");
+				page.failure = Some(SharedString::from(why));
+				cx.notify();
+			}
+		});
 		task.detach();
 	}
 

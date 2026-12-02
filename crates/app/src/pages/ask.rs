@@ -13,13 +13,15 @@ use crate::derive::learner_files::LearnerFile;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
+use crate::derive::effort::{EffortChoice, effort_choices, model_row};
 use crate::derive::talk::{Speaker, TalkLine, shown_model};
 use crate::frame::{Frame, keep_later};
 use crate::pages::Place;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
-use crate::records::ask::{AgentHealthSummary, AgentModelOption, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
+use crate::records::ask::{AgentHealthSummary, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
+use crate::records::settings_agent::AgentModelOption;
 use crate::records::feed::Feed;
 use crate::view_state::{LessonDraft, NEXT_MODEL_KEY};
 use gs_json::{Json, Obj};
@@ -64,6 +66,9 @@ pub(crate) struct AskModel {
 	pub(crate) models: Vec<AgentModelOption>,
 	pub(crate) current_model_id: Option<SharedString>,
 	pub(crate) current_model_label: Option<SharedString>,
+	/// The current model's effort choices, none when it takes no effort, and the one picked.
+	pub(crate) efforts: Vec<EffortChoice>,
+	pub(crate) effort_picked: usize,
 	pub(crate) starters: Vec<Starter>,
 	pub(crate) all_ideas: Vec<IdeaGroup>,
 	pub(crate) all_ideas_open: bool,
@@ -117,8 +122,9 @@ impl AskModel {
 		});
 
 		let current_model_id = page.active_model_id();
-		let model_tuples: Vec<(SharedString, SharedString, bool)> = page.models.iter().map(|m| (m.id.clone(), m.label.clone(), m.default)).collect();
+		let model_tuples: Vec<(SharedString, SharedString, bool)> = page.models.iter().map(|m| (m.id.clone().into(), m.name.clone().into(), m.is_default)).collect();
 		let current_model_label = shown_model(&model_tuples, current_model_id.as_deref());
+		let (efforts, effort_picked) = model_row(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
 		let has_text = !page.writing.read(cx).text(cx).trim().is_empty();
 		let has_files = page.writing.read(cx).has_files();
@@ -153,6 +159,8 @@ impl AskModel {
 			models: page.models.clone(),
 			current_model_id,
 			current_model_label,
+			efforts,
+			effort_picked,
 			starters,
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
@@ -211,6 +219,9 @@ pub(crate) struct AskPage {
 	pub(super) chat_id: Option<SharedString>,
 	pub(super) chats: Read<Vec<TalkChatSummary>>,
 	pub(super) chat_model: Option<SharedString>,
+	/// The open chat's own effort pick: None runs at the saved effort, Some(None) at the model's
+	/// own default.
+	pub(super) chat_effort: Option<Option<SharedString>>,
 	pub(super) thread: Vec<AskThreadItem>,
 	pub(super) passages: HashMap<SharedString, Entity<TeacherText>>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
@@ -225,6 +236,10 @@ pub(crate) struct AskPage {
 	/// The model picked for a new chat in an earlier run, as `(agent, model)`, until a chat takes it.
 	pub(super) kept_model: Option<(SharedString, SharedString)>,
 	pub(super) default_model: Option<SharedString>,
+	/// The effort picked for the next new chat in this run, as `chat_effort`.
+	pub(super) pre_effort: Option<Option<SharedString>>,
+	/// The effort the learner saved for new chats and lessons.
+	pub(super) default_effort: Option<SharedString>,
 	pub(super) models: Vec<AgentModelOption>,
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup_busy: bool,
@@ -274,6 +289,7 @@ impl AskPage {
 			chat_id: None,
 			chats: if app.is_some() { Read::Waiting { since: std::time::Instant::now() } } else { Read::Ready(Vec::new()) },
 			chat_model: None,
+			chat_effort: None,
 			thread: Vec::new(),
 			passages: HashMap::new(),
 			stream_passage: None,
@@ -287,6 +303,8 @@ impl AskPage {
 			pre_model: None,
 			kept_model: None,
 			default_model: None,
+			pre_effort: None,
+			default_effort: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
 			setup_busy: false,
@@ -329,6 +347,7 @@ impl AskPage {
 			self._stream = Task::ready(());
 			self.chat_id = next_id.clone();
 			self.chat_model = None;
+			self.chat_effort = None;
 			self.thread.clear();
 			self.passages.clear();
 			self.asks_date = false;
@@ -373,6 +392,17 @@ impl AskPage {
 			let kept = Obj::from_iter([("agent", self.health.agent.as_ref()), ("model", model_id.as_ref())]);
 			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), Some(Json::Obj(kept)), cx);
 			self.pre_model = Some(model_id);
+		}
+		cx.notify();
+	}
+
+	/// None is the model's own default effort.
+	pub(crate) fn pick_effort(&mut self, level: Option<SharedString>, cx: &mut Context<Self>) {
+		if let Some(chat_id) = self.chat_id.clone() {
+			self.chat_effort = Some(level.clone());
+			self.save_chat_effort(chat_id, level, cx);
+		} else {
+			self.pre_effort = Some(level);
 		}
 		cx.notify();
 	}
@@ -459,6 +489,13 @@ impl AskPage {
 		}
 	}
 
+	/// The effort the open chat, or the next new one, asks for; None is the model's own default.
+	/// The model shows it as Default when it does not offer it.
+	pub(super) fn active_effort(&self) -> Option<SharedString> {
+		let own = if self.chat_id.is_some() { self.chat_effort.clone() } else { self.pre_effort.clone() };
+		own.unwrap_or_else(|| self.default_effort.clone())
+	}
+
 	/// The model picked for the next new chat: this run's pick, or one kept for the same agent.
 	pub(super) fn next_model(&self) -> Option<SharedString> {
 		self.pre_model.clone().or_else(|| self.kept_model.as_ref().filter(|(agent, _)| *agent == self.health.agent).map(|(_, model)| model.clone()))
@@ -475,6 +512,7 @@ impl AskPage {
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {
 		self.chat_model = load.model;
+		self.chat_effort = load.effort;
 		self.asks_date = load.asks_date;
 		self.running = load.running;
 		self.failure = load.failure;
@@ -582,6 +620,10 @@ pub(crate) struct AskFixture {
 impl AskPage {
 	pub(crate) fn thread_items(&self) -> &[AskThreadItem] {
 		&self.thread
+	}
+
+	pub(crate) fn effort_pick(&self) -> Option<Option<SharedString>> {
+		self.chat_effort.clone()
 	}
 
 	pub(crate) fn plan_checked_count(&self, approval_id: &str) -> usize {

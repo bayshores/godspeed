@@ -5,13 +5,19 @@ use gs_json::{Json, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::event::{Ask, End, Part, ToolCall, ToolReply, Usage};
-use crate::session::{Runtime, Session};
+use crate::session::{Runtime, Session, SessionSpec};
 use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
 
 /// Opens a session on a new app-server: the handshake, and the thread started or resumed. Gives
 /// the thread request's params too.
 async fn open(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>, resume: Option<&str>) -> (Session, Peer, Json) {
-	let (session, (peer, params)) = tokio::join!(runtime.open(spec(resume)), async {
+	open_with(runtime, peers, spec(resume)).await
+}
+
+async fn open_with(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>, spec: SessionSpec) -> (Session, Peer, Json) {
+	let resume = spec.resume.clone();
+	let resume = resume.as_deref();
+	let (session, (peer, params)) = tokio::join!(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let init = peer.answer("initialize", json!({ "userAgent": "godspeed/0.169.0", "codexHome": "/h", "platformFamily": "unix", "platformOs": "macos" })).await;
 		assert_eq!(init["capabilities"], json!({ "experimentalApi": true, "requestAttestation": false }));
@@ -55,6 +61,15 @@ async fn a_thread_starts_with_godspeeds_tools_and_without_what_codex_adds_by_def
 	);
 	let turn = send(&session, &mut peer, "turn_1").await;
 	assert_eq!(turn, json!({ "threadId": "thr_1", "input": [{ "type": "text", "text": "Explain what a derivative is.", "text_elements": [] }] }));
+}
+
+#[tokio::test]
+async fn a_threads_effort_goes_with_its_first_turn_since_a_thread_starts_without_one() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, params) = open_with(&runtime, &mut peers, SessionSpec { effort: Some("low".into()), ..spec(None) }).await;
+	assert!(params["effort"].is_null());
+	assert_eq!(send(&session, &mut peer, "turn_1").await["effort"], json!("low"));
+	assert!(send(&session, &mut peer, "turn_2").await["effort"].is_null(), "Codex keeps it for the turns after");
 }
 
 #[tokio::test]
@@ -176,14 +191,18 @@ async fn a_resumed_thread_takes_a_new_model_and_a_steer() {
 	assert_eq!(params["developerInstructions"], json!("You are a tutor inside godspeed."));
 
 	session.set_model("gpt-6").unwrap();
-	assert_eq!(send(&session, &mut peer, "turn_5").await["model"], json!("gpt-6"));
+	session.set_effort(Some("high")).unwrap();
+	let started = send(&session, &mut peer, "turn_5").await;
+	assert_eq!((&started["model"], &started["effort"]), (&json!("gpt-6"), &json!("high")));
+	assert!(session.set_effort(None).is_err(), "Codex's default is named, never sent as none");
 	let steer = [Part::Text("Use an example.".into())];
 	let (steered, params) = tokio::join!(session.steer(&steer), peer.answer("turn/steer", json!({ "turnId": "turn_5" })));
 	steered.unwrap();
 	assert_eq!(params, json!({ "threadId": "thr_old", "input": [{ "type": "text", "text": "Use an example.", "text_elements": [] }], "expectedTurnId": "turn_5" }));
 	peer.send(&note("turn/completed", json!({ "threadId": "thr_old", "turn": { "id": "turn_5", "status": "failed", "error": { "message": "usage limit reached" } } }))).await;
 	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Failed("usage limit reached".into()))]);
-	assert!(send(&session, &mut peer, "turn_6").await["model"].is_null(), "the model went with the turn it was picked for");
+	let next = send(&session, &mut peer, "turn_6").await;
+	assert!(next["model"].is_null() && next["effort"].is_null(), "the model and effort went with the turn they were picked for");
 
 	peer.send(&json!({ "id": 9, "method": "attestation/generate", "params": {} })).await;
 	assert_eq!(peer.recv().await["error"]["code"], json!(-32601));

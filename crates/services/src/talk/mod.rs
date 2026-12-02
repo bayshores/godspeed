@@ -1,7 +1,7 @@
 //! Free talk: the learner's chats with the teacher on the Ask page. A talk chat is a chat
 //! record of kind "talk" in the lessons' store, so its turns run like a lesson's (the same lock,
 //! stream, Stop, desk and Allow cards); only its instructions and tools differ (`setup`). It is
-//! made on its first message, named by the learner's first line in it (`name`), and keeps its own model. The
+//! made on its first message, named by the learner's first line in it (`name`), and keeps its own model and effort. The
 //! chats from the teacher's terminal in an older build carry over the first time the chats are
 //! read (`old_chats`).
 
@@ -17,7 +17,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_json::Json;
 
 use crate::App;
-use crate::app::agent_folder::{chat_model, folder_agent, start_model, usable_model};
+use crate::app::agent_folder::{chat_model, folder_agent, saved_effort, start_model, usable_effort, usable_model};
 use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::turn_failure;
 pub(crate) use setup::{talk_opening, talk_setup};
@@ -73,10 +73,25 @@ pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), Strin
 	if !usable_model(model) {
 		return Err(MODEL_REFUSED.to_owned());
 	}
-	if !app.stores.chats.get_chat(chat_id).is_some_and(|chat| ChatKind::of(&chat) == ChatKind::Talk) {
-		return Err("no such talk chat".to_owned());
-	}
+	talk_chat(app, chat_id)?;
 	app.stores.chats.set_chat_model(chat_id, model)
+}
+
+/// The reasoning effort the chat's next replies ask for, over the learner's saved one; None is
+/// the model's own default. Err is the refusal.
+pub fn set_talk_effort(app: &App, chat_id: &str, effort: Option<&str>) -> Result<(), String> {
+	if effort.is_some_and(|effort| !usable_effort(effort)) {
+		return Err("effort must be one word naming one of the model's effort levels".to_owned());
+	}
+	talk_chat(app, chat_id)?;
+	app.stores.chats.set_chat_effort(chat_id, saved_effort(effort))
+}
+
+fn talk_chat(app: &App, chat_id: &str) -> Result<(), String> {
+	match app.stores.chats.get_chat(chat_id) {
+		Some(chat) if ChatKind::of(&chat) == ChatKind::Talk => Ok(()),
+		_ => Err("no such talk chat".to_owned()),
+	}
 }
 
 /// What a talk chat carried over from the terminal said before it came to godspeed, for its read:

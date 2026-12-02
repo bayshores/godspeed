@@ -8,7 +8,7 @@ use gs_base::events::EventKind;
 use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, json};
-use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_agent_models, set_folder_agent, set_start_command, set_up_agent_folder};
+use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_agent_efforts, set_agent_models, set_folder_agent, set_start_command, set_up_agent_folder};
 use gs_services::app::agent_health::{check_health, health_view};
 use gs_services::app::agent_login::{cancel_login, send_login_code, start_login};
 use gs_services::app::agent_memory::agent_notes_view;
@@ -70,6 +70,7 @@ pub(crate) struct AgentFolderView {
 	pub(crate) start_commands: HashMap<&'static str, String>,
 	pub(crate) picked_agent: Option<FolderAgent>,
 	pub(crate) models: HashMap<&'static str, String>,
+	pub(crate) efforts: HashMap<&'static str, String>,
 }
 
 impl AgentFolderView {
@@ -80,6 +81,10 @@ impl AgentFolderView {
 	pub(crate) fn saved_model(&self, agent: FolderAgent) -> Option<&str> {
 		self.models.get(agent.name()).map(String::as_str)
 	}
+
+	pub(crate) fn saved_effort(&self, agent: FolderAgent) -> Option<&str> {
+		self.efforts.get(agent.name()).map(String::as_str)
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +92,10 @@ pub(crate) struct AgentModelOption {
 	pub(crate) id: String,
 	pub(crate) name: String,
 	pub(crate) is_default: bool,
+	/// The model's reasoning effort levels; none when it takes no effort.
+	pub(crate) efforts: Vec<String>,
+	/// The level it runs at when none is sent, when the agent says.
+	pub(crate) default_effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,21 +157,15 @@ pub(crate) fn parse_health_view(raw: &Json) -> AgentHealthView {
 }
 
 pub(crate) fn parse_folder_view(raw: &Json) -> AgentFolderView {
-	let mut start_commands = HashMap::new();
-	let mut models = HashMap::new();
-	for agent in FolderAgent::ALL {
-		if let Some(cmd) = raw["startCommands"][agent.name()].as_str().filter(|s| !s.is_empty()) {
-			start_commands.insert(agent.name(), cmd.to_owned());
-		}
-		if let Some(model) = raw["model"][agent.name()].as_str().filter(|s| !s.is_empty()) {
-			models.insert(agent.name(), model.to_owned());
-		}
-	}
+	let per_agent = |key: &str| -> HashMap<&'static str, String> {
+		FolderAgent::ALL.iter().filter_map(|agent| raw[key][agent.name()].as_str().filter(|s| !s.is_empty()).map(|value| (agent.name(), value.to_owned()))).collect()
+	};
 	AgentFolderView {
 		short: raw["short"].str_or_empty().to_owned(),
-		start_commands,
+		start_commands: per_agent("startCommands"),
 		picked_agent: raw["agent"].as_str().and_then(FolderAgent::from_name),
-		models,
+		models: per_agent("model"),
+		efforts: per_agent("effort"),
 	}
 }
 
@@ -196,6 +199,8 @@ pub(crate) async fn read_agent_models(app: Arc<gs_services::App>) -> Result<Agen
 			id: m["id"].str_or_empty().to_owned(),
 			name: m["name"].str_or_empty().to_owned(),
 			is_default: m["default"] == Json::Bool(true),
+			efforts: m["efforts"].strs().into_iter().map(str::to_owned).collect(),
+			default_effort: m["defaultEffort"].as_str().map(str::to_owned),
 		})
 		.collect();
 	Ok(AgentModelsList { agent, models })
@@ -213,17 +218,24 @@ fn setup_err(err: SetUpError) -> String {
 }
 
 pub(crate) async fn pick_agent_model(app: Arc<gs_services::App>, agent: FolderAgent, model: Option<String>) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking("set agent model", move || {
-		let mut patch = Obj::new();
-		match model {
-			Some(id) => {
-				patch.insert(agent.name(), id);
-			}
-			None => {
-				patch.insert(agent.name(), Json::Null);
-			}
-		}
-		set_agent_models(&app, &Json::Obj(patch)).map_err(setup_err)
+	pick_for_agent(app, agent, model, "set agent model", set_agent_models).await
+}
+
+pub(crate) async fn pick_agent_effort(app: Arc<gs_services::App>, agent: FolderAgent, effort: Option<String>) -> Result<AgentFolderView, String> {
+	pick_for_agent(app, agent, effort, "set agent effort", set_agent_efforts).await
+}
+
+/// Sends `agent`'s one pick, None clearing it, to `set`, which merges it under the lock.
+async fn pick_for_agent(
+	app: Arc<gs_services::App>,
+	agent: FolderAgent,
+	value: Option<String>,
+	label: &'static str,
+	set: fn(&gs_services::App, &Json) -> Result<Json, SetUpError>,
+) -> Result<AgentFolderView, String> {
+	let raw = tasks::spawn_blocking(label, move || {
+		let patch = Obj::from_iter([(agent.name(), value.map_or(Json::Null, Json::from))]);
+		set(&app, &Json::Obj(patch)).map_err(setup_err)
 	})
 	.await
 	.map_err(|e| e.to_string())??;

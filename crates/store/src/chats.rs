@@ -228,6 +228,11 @@ impl ChatStore {
 		self.update(id, |record| set_field(record, "model", model)).map(drop)
 	}
 
+	/// A talk chat's own reasoning effort pick.
+	pub fn set_chat_effort(&self, id: &str, effort: &str) -> Result<(), String> {
+		self.update(id, |record| set_field(record, "effort", effort)).map(drop)
+	}
+
 	/// Saves which agent session holds the lesson (`{agent, id, promptHash, seen}`, null for none).
 	/// Quiet like a plan save.
 	pub fn set_agent_session(&self, id: &str, session: &Json) -> Result<(), String> {

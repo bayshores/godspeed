@@ -6,8 +6,8 @@ use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_json::{Json, json};
 use gs_runtime::fake::FakeStep;
 
-use super::{create_talk_chat, earlier_words, set_talk_model, talk_chats};
-use crate::app::agent_folder::{agent_folder, set_agent_models};
+use super::{create_talk_chat, earlier_words, set_talk_effort, set_talk_model, talk_chats};
+use crate::app::agent_folder::{agent_folder, set_agent_efforts, set_agent_models};
 use crate::turns::chat_handler::handle_chat_input;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
 use crate::turns::turn_liveness::is_turn_running;
@@ -97,6 +97,31 @@ async fn a_chat_lists_the_model_its_next_reply_runs_on() {
 	assert!(create_talk_chat(&fx.app, "Hi", Some("two\nlines"), None).is_err());
 	fx.app.stores.chats.set_agent_session(&picked, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
 	assert_eq!(listed(&picked), json!("claude-sonnet-5-5"), "a pick made on the other agent is not sent to this one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_holds_for_it() {
+	let fx = talk("talk-effort", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")], vec![text("Four.")]]);
+	set_agent_efforts(&fx.app, &json!({ "claude": "high" })).unwrap();
+	fx.say("Hi").await;
+	fx.settled().await;
+	assert_eq!(opens(&fx)[0]["effort"], json!("high"), "the saved effort, which the default model offers");
+	let changes = || fx.sent("effort").iter().map(|sent| sent["effort"].clone()).collect::<Vec<_>>();
+
+	set_talk_effort(&fx.app, &fx.chat_id, None).unwrap();
+	fx.say("Again").await;
+	fx.settled().await;
+	assert_eq!(changes(), [Json::Null], "the chat picked the model's own default over the saved effort");
+
+	set_talk_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
+	fx.say("Harder").await;
+	fx.settled().await;
+	set_talk_model(&fx.app, &fx.chat_id, "sonnet").unwrap();
+	fx.say("Faster").await;
+	fx.settled().await;
+	assert_eq!(changes(), [Json::Null, json!("max"), Json::Null], "a model that offers no effort runs at its own default");
+	assert_eq!(opens(&fx).len(), 1, "every change went to the open session");
+	assert!(set_talk_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -49,7 +49,7 @@ use super::turn_service::{persist_turn, trigger_extraction};
 use super::turn_work;
 use crate::App;
 use crate::app::agent_actions::record_answer;
-use crate::app::agent_folder::{chat_model, start_model, working_folder};
+use crate::app::agent_folder::{chat_effort, chat_model, start_model, working_folder};
 use crate::app::agents;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
@@ -340,6 +340,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		cwd: working_folder(app)?,
 		attachments: app.stores.chats.attachments_dir(chat_id)?,
 		model: chat_model(&record, agent, start_model(app, agent)),
+		effort: chat_effort(app, &record, agent),
 		tools: setup.host.specs(),
 		prompt: setup.prompt,
 		stored: record["agentSession"].clone(),

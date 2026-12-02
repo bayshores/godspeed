@@ -75,6 +75,7 @@ function stubQuery(seen: { options: Options[]; calls: string[] }) {
 		return Object.assign(turns, {
 			interrupt: async () => void seen.calls.push("interrupt"),
 			setModel: async (model: string) => void seen.calls.push(`model ${model}`),
+			applyFlagSettings: async (settings: Json) => void seen.calls.push(`settings ${JSON.stringify(settings)}`),
 			close: () => void seen.calls.push("close"),
 			supportedModels: async () => {
 				if (options.pathToClaudeCodeExecutable === "/missing/claude") throw new Error("Claude Code executable not found at /missing/claude");
@@ -112,7 +113,7 @@ const open = (session: string, extra: Json) => ({ type: "open", session, cwd: "/
 test("two sessions open at once, one new and one resumed, each with its own options", async () => {
 	const { seen, send, next } = helper();
 	send(open("s1", { claudePath: "/bin/claude", readDirs: ["/data/chats/c1"] }));
-	send(open("s2", { resume: "sess-old", launcher: "my-launcher --" }));
+	send(open("s2", { resume: "sess-old", launcher: "my-launcher --", effort: "high" }));
 	const first = await next();
 	const second = await next();
 	assert.equal(first.type, "opened");
@@ -125,6 +126,8 @@ test("two sessions open at once, one new and one resumed, each with its own opti
 	assert.equal(resumed!.sessionId, undefined);
 	assert.deepEqual(fresh!.additionalDirectories, ["/data/chats/c1"], "the learner's files are read there without asking");
 	assert.deepEqual(resumed!.additionalDirectories, []);
+	assert.equal(fresh!.effort, undefined, "no effort is the model's own default");
+	assert.equal(resumed!.effort, "high");
 	for (const options of [fresh!, resumed!]) {
 		assert.deepEqual(options.settingSources, []);
 		assert.deepEqual(options.settings, { autoMemoryEnabled: false }, "Claude Code's own memory is off in a lesson");
@@ -149,9 +152,11 @@ test("two sessions open at once, one new and one resumed, each with its own opti
 
 	send({ type: "interrupt", session: "s1" });
 	send({ type: "model", session: "s2", model: "claude-opus-5-5" });
+	send({ type: "effort", session: "s2", effort: "max" });
+	send({ type: "effort", session: "s2", effort: null });
 	send({ type: "close", session: "s1" });
 	assert.deepEqual(await next(), { type: "closed", session: "s1" });
-	assert.deepEqual(seen.calls, ["interrupt", "model claude-opus-5-5", "close"]);
+	assert.deepEqual(seen.calls, ["interrupt", "model claude-opus-5-5", 'settings {"effortLevel":"max"}', 'settings {"effortLevel":null}', "close"]);
 	send({ type: "send", session: "s1", content: [] });
 	assert.deepEqual(await next(), { type: "error", session: "s1", message: "no open session s1" });
 });

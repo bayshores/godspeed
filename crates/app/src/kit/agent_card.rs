@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::agent_folder::FolderAgent;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
+use crate::derive::effort::{EffortChoice, effort_choices, model_row as model_row_of};
 use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_label, agent_ready, card_rows, compact_card};
 use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select};
 use crate::kit::field::field;
@@ -25,9 +26,10 @@ use crate::records::settings_agent::AgentModelOption;
 
 const PAGE: &str = "agent";
 
-/// Renders the full Quiet agent setup card (agent switcher, status rows, model picker, optional footer).
+/// Renders the full Quiet agent setup card (agent switcher, status rows, model and effort pickers,
+/// optional footer).
 pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (agent, rows, show_model, model_list, saved_model, error, busy, copied) = {
+	let (agent, rows, show_model, model_list, saved_model, saved_effort, error, busy, copied) = {
 		let s = state.read(cx);
 		let health = s.health.as_ref();
 		let update = s.update.as_ref().or_else(|| health.and_then(|h| h.update.as_ref()));
@@ -36,7 +38,8 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 		let models = s.models.as_ref().filter(|m| m.agent == agent).map(|m| m.models.clone()).unwrap_or_default();
 		let show_model = agent_ready(health) && !models.is_empty();
 		let saved = s.folder.as_ref().and_then(|f| f.saved_model(agent)).map(str::to_owned);
-		(agent, rows, show_model, models, saved, s.error.clone(), s.busy, s.copied)
+		let effort = s.folder.as_ref().and_then(|f| f.saved_effort(agent)).map(str::to_owned);
+		(agent, rows, show_model, models, saved, effort, s.error.clone(), s.busy, s.copied)
 	};
 
 	let picked = usize::from(agent == FolderAgent::Codex);
@@ -56,6 +59,11 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 
 	let drawn_rows: Vec<AnyElement> = rows.into_iter().map(|row| draw_card_row(state, row, busy, copied, window, cx)).collect();
 	let model_row = show_model.then(|| draw_model_row(state, &model_list, saved_model.as_deref(), window, cx));
+	// The picked model's levels; a model that takes no effort has no row.
+	let effort_row = model_row_of(&model_list, saved_model.as_deref())
+		.map(|model| effort_choices(model, saved_effort.as_deref()))
+		.filter(|(choices, _)| show_model && !choices.is_empty())
+		.map(|(choices, picked)| draw_effort_row(state, choices, picked, window, cx));
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 	// Its parts 16 px apart, the rows close with their own room (`AgentCard`), the foot under them.
@@ -66,6 +74,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 		.child(h_flex().w_full().items_center().justify_between().gap(px(12.)).child(switcher))
 		.child(v_flex().w_full().children(drawn_rows))
 		.children(model_row)
+		.children(effort_row)
 		.children(err_el)
 		.children(foot)
 		.test_support()
@@ -275,6 +284,27 @@ fn draw_model_row(state: &Entity<AgentSetupState>, models: &[AgentModelOption], 
 		window,
 		cx,
 	);
+	picker_row("Model", "model-label", control, cx)
+}
+
+fn draw_effort_row(state: &Entity<AgentSetupState>, choices: Vec<EffortChoice>, picked: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let options = choices.iter().map(|choice| ChoiceOption { id: format!("effort-{}", choice.level.as_deref().unwrap_or("default")).into(), label: choice.label.clone().into() }).collect();
+	let levels: Vec<Option<String>> = choices.into_iter().map(|choice| choice.level).collect();
+	let pick_state = state.clone();
+	let control = select(
+		SelectSpec { id: "agent-effort".into(), page: PAGE, thing: "effort".into(), placeholder: "Default".into(), options, picked: Some(picked) },
+		Rc::new(move |idx, _, cx| {
+			let level = levels.get(idx).cloned().flatten();
+			pick_state.update(cx, |s, cx| s.pick_effort(level, cx));
+		}),
+		window,
+		cx,
+	);
+	picker_row("Effort", "effort-label", control, cx)
+}
+
+/// A picker's row: its name on the left, the picker on the right.
+fn picker_row(name: &'static str, name_id: &str, control: AnyElement, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	h_flex()
 		.w_full()
@@ -282,7 +312,7 @@ fn draw_model_row(state: &Entity<AgentSetupState>, models: &[AgentModelOption], 
 		.justify_between()
 		.gap(px(24.))
 		.py(px(8.))
-		.child(Words::new("Model", Role::Section, tokens.text.one).named(PAGE, "model-label"))
+		.child(Words::new(name, Role::Section, tokens.text.one).named(PAGE, name_id))
 		.child(div().w(px(224.)).flex_none().child(control))
 		.into_any_element()
 }

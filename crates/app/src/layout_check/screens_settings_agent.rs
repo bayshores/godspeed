@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestQueryExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyElement, AnyWindowHandle, Context, Entity, HeadlessAppContext, Render, TestSupportExt as _, Window, div, px, size};
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -166,6 +166,7 @@ pub(super) fn sample_folder() -> AgentFolderView {
 		start_commands: HashMap::new(),
 		picked_agent: Some(FolderAgent::Claude),
 		models: HashMap::from([("claude", "claude-sonnet-4-6".to_owned())]),
+		efforts: HashMap::from([("claude", "high".to_owned())]),
 	}
 }
 
@@ -173,8 +174,8 @@ pub(super) fn sample_models() -> AgentModelsList {
 	AgentModelsList {
 		agent: FolderAgent::Claude,
 		models: vec![
-			AgentModelOption { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), is_default: true },
-			AgentModelOption { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), is_default: false },
+			AgentModelOption { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), is_default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
+			AgentModelOption { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), is_default: false, efforts: Vec::new(), default_effort: None },
 		],
 	}
 }
@@ -359,6 +360,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	if width == 1500. {
 		headless::picture(cx, window, "settings-teacher-1500");
 	}
+	check_effort_picker(cx, window, harness, width);
 
 	cx.update_window(window, |_, window, cx| {
 		harness.update(cx, |h, cx| {
@@ -388,6 +390,32 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	})
 	.unwrap();
 	check_harness_rules(cx, window, "agent-compact-failed-update", width);
+}
+
+/// The Effort picker sits under Model, opens like it, and is gone for a model that takes no effort.
+fn check_effort_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
+	let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	let top = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.find(ctl("agent", thing)).bounds().top()).unwrap();
+	assert!(shows(cx, ctl("agent", "effort")), "the Effort picker shows for a model with effort levels at {width}");
+	assert!(top(cx, "effort") > top(cx, "model"), "Effort sits under Model at {width}");
+	if width == 1500. {
+		super::click_and_settle(cx, window, ctl("agent", "effort"));
+		assert!(shows(cx, reg("menu:agent-effort")), "the Effort picker opens its list");
+		headless::picture(cx, window, "settings-teacher-effort-open-1500");
+		super::click_and_settle(cx, window, ctl("agent", "effort"));
+	}
+	cx.update_window(window, |_, _, cx| {
+		harness.update(cx, |h, cx| {
+			let setup = h.teacher.read(cx).agent_setup.clone();
+			let mut folder = sample_folder();
+			folder.models.insert("claude", "claude-opus-4-6".to_owned());
+			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(folder), Some(sample_models()), None, cx));
+			cx.notify();
+		});
+	})
+	.unwrap();
+	settle(cx, window);
+	assert!(!shows(cx, ctl("agent", "effort")), "a model that takes no effort has no Effort picker at {width}");
 }
 
 fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {

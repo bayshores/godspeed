@@ -31,7 +31,7 @@ async fn send(session: &Session, peer: &mut Peer) {
 #[tokio::test]
 async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let spec = SessionSpec { read_dirs: vec!["/data/chats/c1".into()], ..spec(None) };
+	let spec = SessionSpec { read_dirs: vec!["/data/chats/c1".into()], effort: Some("high".into()), ..spec(None) };
 	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
@@ -43,6 +43,7 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 				"cwd": "/work",
 				"readDirs": ["/data/chats/c1"],
 				"model": "claude-sonnet-5-5",
+				"effort": "high",
 				"resume": null,
 				"persist": true,
 				"systemPrompt": "You are a tutor inside godspeed.",
@@ -57,6 +58,10 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 	assert_eq!(session.native_id(), "sess-1");
 	session.set_model("claude-opus-5-5").unwrap();
 	assert_eq!(peer.recv().await, json!({ "type": "model", "session": "s1", "model": "claude-opus-5-5" }));
+	session.set_effort(Some("max")).unwrap();
+	assert_eq!(peer.recv().await, json!({ "type": "effort", "session": "s1", "effort": "max" }));
+	session.set_effort(None).unwrap();
+	assert_eq!(peer.recv().await, json!({ "type": "effort", "session": "s1", "effort": null }), "null is the model's own default");
 	session.send(&[Part::Image { mime: "image/png".into(), base64: "iVBO".into() }]).await.unwrap();
 	assert_eq!(peer.recv().await, json!({ "type": "send", "session": "s1", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBO" } }] }));
 	drop(session);
@@ -209,7 +214,7 @@ async fn when_the_helper_stops_its_sessions_end_and_the_next_open_starts_it_agai
 
 
 #[tokio::test]
-async fn the_models_come_from_claude_code_through_the_helper() {
+async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_and_are_kept() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
 	let (models, ()) = tokio::join!(runtime.models(), async {
 		let mut peer = peers.recv().await.unwrap();
@@ -217,13 +222,19 @@ async fn the_models_come_from_claude_code_through_the_helper() {
 		assert_eq!(asked, json!({ "type": "models", "id": "m1", "claudePath": "claude" }));
 		// What the SDK's supportedModels() gives, trimmed.
 		let models = json!([
-			{ "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "supportsEffort": true },
+			{ "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
 			{ "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "description": "Most efficient for simpler tasks" },
 		]);
 		peer.send(&json!({ "type": "models", "id": "m1", "models": models })).await;
 	});
-	let listed: Vec<(String, String, bool)> = models.unwrap().into_iter().map(|model| (model.id, model.name, model.default)).collect();
-	assert_eq!(listed, [("default".to_owned(), "Default (recommended)".to_owned(), true), ("sonnet".to_owned(), "Sonnet 5.5".to_owned(), false)]);
+	let listed: Vec<(String, String, bool, Vec<String>)> = models.unwrap().into_iter().map(|model| (model.id, model.name, model.default, model.efforts)).collect();
+	let efforts = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
+	assert_eq!(listed, [("default".to_owned(), "Default (recommended)".to_owned(), true, efforts), ("sonnet".to_owned(), "Sonnet 5.5".to_owned(), false, Vec::new())]);
+	// The list is kept: no second question, and None names the default row.
+	assert_eq!(runtime.model(Some("sonnet")).await.unwrap().map(|model| model.name), Some("Sonnet 5.5".to_owned()));
+	let default = runtime.model(None).await.unwrap().unwrap();
+	assert_eq!((default.id.as_str(), default.default_effort), ("default", None), "Claude Code names no default level");
+	assert_eq!(runtime.model(Some("haiku")).await, Ok(None));
 }
 
 #[tokio::test]

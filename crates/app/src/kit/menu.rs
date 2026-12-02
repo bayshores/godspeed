@@ -60,7 +60,16 @@ pub(crate) fn menu<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, i
 where
 	T: Selectable + IntoElement + 'static,
 {
-	menu_with(id, trigger, anchor, items, false, window, cx)
+	menu_with(id, trigger, anchor, items, None, false, window, cx)
+}
+
+/// A menu like `menu` whose items from the one at `heading.0` on are a group under the quiet word
+/// `heading.1`, which is not an item: the keys and the highlight pass over it.
+pub(crate) fn menu_headed<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, heading: (usize, SharedString), window: &mut Window, cx: &mut App) -> AnyElement
+where
+	T: Selectable + IntoElement + 'static,
+{
+	menu_with(id, trigger, anchor, items, Some(heading), false, window, cx)
 }
 
 /// A top-bar hanging menu flush under the bar with concave side nooks, 220 ms grow-down clip
@@ -69,10 +78,11 @@ pub(crate) fn hanging<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor
 where
 	T: Selectable + IntoElement + 'static,
 {
-	menu_with(id, trigger, anchor, items, true, window, cx)
+	menu_with(id, trigger, anchor, items, None, true, window, cx)
 }
 
-fn menu_with<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, hang: bool, window: &mut Window, cx: &mut App) -> AnyElement
+#[expect(clippy::too_many_arguments, reason = "the public menu kinds each set a different one of heading and hang")]
+fn menu_with<T>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, heading: Option<(usize, SharedString)>, hang: bool, window: &mut Window, cx: &mut App) -> AnyElement
 where
 	T: Selectable + IntoElement + 'static,
 {
@@ -124,13 +134,14 @@ where
 		move |control, phase, window, cx| {
 			let picked = cursor.read(cx).picked.min(count.saturating_sub(1));
 			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
-			let rows: Vec<AnyElement> = items
+			let mut rows: Vec<AnyElement> = items
 				.into_iter()
 				.enumerate()
 				.map(|(index, item)| menu_row(&host, index, item, window, cx))
 				.collect();
+			let picked_row = add_heading(&mut rows, heading.clone(), picked, &menu_ns, cx);
 			let row_hover = cx.look().tokens.menu.row_hover;
-			let rows = fill::sliding_hover(&format!("menu:{menu_ns}"), v_flex().w_full().children(rows), Some(picked), row_hover, window, cx);
+			let rows = fill::sliding_hover(&format!("menu:{menu_ns}"), v_flex().w_full().children(rows), Some(picked_row), row_hover, window, cx);
 			let (fill, rim_color, padding, width, enter_mv, leave_mv) = {
 				let look = cx.look();
 				let m = &look.tokens.menu;
@@ -184,6 +195,32 @@ fn hang_progress(phase: PopupPhase, enter_mv: crate::look::moves::Move, leave_mv
 	let reveal = opened.at(enter_mv, Duration::ZERO, Travel::Place, window, cx);
 	let nook = opened.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Place, window, cx);
 	(reveal, nook)
+}
+
+/// Puts the heading before its item, if it has one, and gives the picked item's place in the list,
+/// where the highlight finds a row and the heading takes one place.
+fn add_heading(rows: &mut Vec<AnyElement>, heading: Option<(usize, SharedString)>, picked: usize, menu: &str, cx: &App) -> usize {
+	match heading.filter(|(at, _)| *at < rows.len()) {
+		Some((at, word)) => {
+			rows.insert(at, menu_heading(menu, word, cx));
+			picked + usize::from(picked >= at)
+		}
+		None => picked,
+	}
+}
+
+/// A group's word, as tall as a row and lined up with the rows' words, in the menu's quiet ink.
+fn menu_heading(menu: &str, word: SharedString, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	h_flex()
+		.w_full()
+		.h(tokens.menu.row)
+		.px(px(10.))
+		.gap(px(8.))
+		.items_center()
+		.child(div().size(px(15.)).flex_none())
+		.child(Words::new(word, Role::Key, tokens.bar.muted).named("menu", &format!("{menu}-heading")))
+		.into_any_element()
 }
 
 struct RowHost<'a> {
