@@ -238,10 +238,12 @@ fn is_track(element: &Found) -> bool {
 	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
 }
 
-/// Rule 10's known faults, each a region and the start of a control's name, with why it waits: the
-/// lesson's turn panel takes its height cap from the sheets layout still to come, and the cheat
-/// sheet's chat holds its Rules key inside the thread it scrolls.
-const ALMOST_FITS_WAITS: &[(&str, &str)] = &[("reg:scroll:lesson:turn", "ctl:lesson:choice-"), ("reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle")];
+/// Rule 10's known faults: the screens they show on, the region, the start of the control's name,
+/// and why each waits. The branch lands only once this list is empty.
+const ALMOST_FITS_WAITS: &[(&str, &str, &str, &str)] = &[
+	("lesson, a short window and the error screen docked", "reg:scroll:lesson:turn", "ctl:lesson:choice-", "step 4 sets the turn panel's cap"),
+	("cheat sheet studio", "reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle", "cheat sheet thread, to be fixed in step 4"),
+];
 
 /// Rule 10: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
 /// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
@@ -254,7 +256,7 @@ pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
 			continue;
 		}
-		let waits = |control: &Found| ALMOST_FITS_WAITS.iter().any(|(name, start)| region.region_base() == *name && control.name.starts_with(start));
+		let waits = |control: &Found| ALMOST_FITS_WAITS.iter().any(|(_, name, start, _)| region.region_base() == *name && control.name.starts_with(start));
 		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
 			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
 			if shown > SLACK && shown < whole - SLACK {
