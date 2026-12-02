@@ -179,6 +179,9 @@ Shared helpers sit in `tests/` itself.
 | `dev-resources.mjs` | Makes `.dev-resources/`, the folder a debug server runs in. |
 | `dev-fresh.sh` | The `dev:fresh` instance. |
 | `install-hooks.mjs` | Points git at the hooks in `.githooks`, for every worktree. `npm install` runs it. |
+| `prune-builds.mjs` | `npm run prune`, above. |
+| `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
+| `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
 | `stage-app.mjs` | Builds what `tauri bundle` packs: the UI, the pdf.js files, the Claude helper, the release server and, with `--app`, the app's binary beside it. |
 | `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; `stage-app.mjs` and `dev-resources.mjs` run it. |
 | `smoke-server.mjs`, `smoke-app.mjs` | Start the release server, or the packaged app, once to prove it runs. |

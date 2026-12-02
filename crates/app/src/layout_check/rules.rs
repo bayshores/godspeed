@@ -193,6 +193,18 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
+/// Rule 9: a lit space tab, with its crumb, lies across inside the space strip, so lighting one
+/// tab never makes the strip scroll or pushes the tab under Home and Ask.
+pub(super) fn lit_tab_in_strip(found: &[Found]) -> Vec<String> {
+	let Some(strip) = found.iter().find(|element| element.name == "reg:space-strip") else { return Vec::new() };
+	let (left, right) = (strip.bounds.left() - px(SLACK), strip.bounds.right() + px(SLACK));
+	found
+		.iter()
+		.filter(|element| element.name == "reg:lit-tab" && element.inside(strip) && (element.bounds.left() < left || element.bounds.right() > right))
+		.map(|lit| format!("rule 9, the lit tab reaches outside the space strip: {} in {}", lit.shows(), strip.shows()))
+		.collect()
+}
+
 /// Rule 8: the choice tiles of one line are all as tall as its tallest.
 pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 	let tiles: Vec<&Found> = found
@@ -238,16 +250,16 @@ fn is_track(element: &Found) -> bool {
 	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
 }
 
-/// Rule 10's known older faults, as (region, start of the control's name). The list only shrinks.
+/// Rule 11's known older faults, as (region, start of the control's name). The list only shrinks.
 const ALMOST_FITS_WAITS: &[(&str, &str)] = &[
 	// The sheet's rules scroll inside its thread; moving them is a design choice not yet made.
 	("reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle"),
 ];
 
-/// Rule 10: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
+/// Rule 11: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
 /// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
 /// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
-/// rule 11, and so is a control taller than two fade bands (a whole diagram that opens on a click),
+/// rule 12, and so is a control taller than two fade bands (a whole diagram that opens on a click),
 /// since the fade hides only a sliver of it.
 pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
@@ -260,14 +272,14 @@ pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
 			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
 			if whole <= 2. * DITHER_BAND && shown > SLACK && shown < whole - SLACK {
-				breaches.push(format!("rule 10, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
+				breaches.push(format!("rule 11, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
 			}
 		}
 	}
 	breaches
 }
 
-/// Rule 9: while a `reg:scroll:` region's content overflows it, so its scrollbar shows, no control
+/// Rule 10: while a `reg:scroll:` region's content overflows it, so its scrollbar shows, no control
 /// or text lies on the bar, the right `SCROLLBAR_W` of the gutter just right of the region.
 pub(super) fn under_the_scrollbar(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
@@ -279,13 +291,13 @@ pub(super) fn under_the_scrollbar(found: &[Found]) -> Vec<String> {
 		let t = track.bounds;
 		let bar = Bounds::from_corners(point(t.right() - px(SCROLLBAR_W), t.top()), t.bottom_right());
 		for element in found.iter().filter(|element| element.is(CONTROLS_AND_TEXTS) && overlap(element.shown, bar)) {
-			breaches.push(format!("rule 9, under the scrollbar of {}: {}", region.shows(), element.shows()));
+			breaches.push(format!("rule 10, under the scrollbar of {}: {}", region.shows(), element.shows()));
 		}
 	}
 	breaches
 }
 
-/// Rule 11: a control lies on no region it is not inside, as a key placed over a picture would.
+/// Rule 12: a control lies on no region it is not inside, as a key placed over a picture would.
 /// A region inside the control is its own, a floating region is compared as in rule 2, and a drag
 /// grip (a control named `...resize`, a few points wide) lies on the edge of the panel it resizes.
 pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
@@ -293,7 +305,7 @@ pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
 	for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize")) {
 		for region in found.iter().filter(|element| element.is(REGIONS)) {
 			if floats_in(control) == floats_in(region) && !control.inside(region) && !region.inside(control) && overlap(control.shown, region.shown) {
-				breaches.push(format!("rule 11, a control over a region it is not in: {} over {}", control.shows(), region.shows()));
+				breaches.push(format!("rule 12, a control over a region it is not in: {} over {}", control.shows(), region.shows()));
 			}
 		}
 	}

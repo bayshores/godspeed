@@ -13,25 +13,13 @@
  * A worktree where cargo is running is skipped, so no build loses files it is using. The check
  * runs again just before each worktree, so a build started during the prune is seen too.
  */
-import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { busyTargets, listWorktrees, ownPackages } from "./worktree-builds.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Package names of the workspace's own crates: the `name` under `[package]` in `crates/*\/Cargo.toml`. @param {string} root */
-function ownPackages(root) {
-	const names = new Set();
-	for (const crate of fs.readdirSync(path.join(root, "crates"))) {
-		const manifest = path.join(root, "crates", crate, "Cargo.toml");
-		if (!fs.existsSync(manifest)) continue;
-		const name = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(manifest, "utf8"));
-		if (name) names.add(name[1]);
-	}
-	return names;
-}
 
 /** Newest write time of any file under a folder, or 0 when it holds none. @param {string} dir */
 function newestWrite(dir) {
@@ -86,26 +74,6 @@ export function staleBuildFolders(target, packages, cutoffMs) {
 	return stale;
 }
 
-/** Folders cargo is running in right now. */
-function cargoFolders() {
-	const lsof = spawnSync("lsof", ["-a", "-c", "cargo", "-d", "cwd", "-Fn"], { encoding: "utf8" });
-	// lsof exits 1 when no cargo runs; any other failure means we cannot tell, so stop.
-	if (lsof.status === 1 && lsof.stdout === "") return [];
-	if (lsof.status !== 0) throw new Error(`prune-builds: lsof failed: ${lsof.stderr}`);
-	return lsof.stdout.split("\n").filter((line) => line.startsWith("n")).map((line) => line.slice(1));
-}
-
-/**
- * The worktree a folder belongs to: the longest worktree path holding it. The main checkout
- * holds the others under `.claude/worktrees`, so the first match is not enough.
- * @param {string} dir @param {string[]} worktrees
- */
-export function owningWorktree(dir, worktrees) {
-	return worktrees
-		.filter((worktree) => dir === worktree || dir.startsWith(worktree + path.sep))
-		.sort((a, b) => b.length - a.length)[0];
-}
-
 /** Bytes freed by deleting a folder: a file hard-linked elsewhere (cargo links the current binary into `target/debug`) frees nothing. @param {string} dir */
 function sizeOf(dir) {
 	let bytes = 0;
@@ -118,18 +86,8 @@ function sizeOf(dir) {
 }
 
 function main() {
-	const worktrees = execFileSync("git", ["-C", ROOT, "worktree", "list", "--porcelain"], { encoding: "utf8" })
-		.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+	const worktrees = listWorktrees(ROOT);
 	const packages = ownPackages(ROOT);
-	// A target folder shared through a symlink is busy when cargo runs in any worktree using it.
-	const busyTargets = () => {
-		const busy = new Set();
-		for (const dir of cargoFolders()) {
-			const owner = owningWorktree(dir, worktrees);
-			if (owner && fs.existsSync(path.join(owner, "target"))) busy.add(fs.realpathSync(path.join(owner, "target")));
-		}
-		return busy;
-	};
 	const cutoffMs = Date.now() - DAY_MS;
 	const seen = new Set();
 	let freed = 0;
@@ -139,7 +97,7 @@ function main() {
 		const target = fs.realpathSync(link);
 		if (seen.has(target)) continue;
 		seen.add(target);
-		if (busyTargets().has(target)) {
+		if (busyTargets(worktrees).has(target)) {
 			console.log(`skipped ${worktree}: cargo is running there`);
 			continue;
 		}
