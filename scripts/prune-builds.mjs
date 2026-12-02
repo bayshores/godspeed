@@ -5,10 +5,13 @@
  *
  * Since Rust 1.100, cargo keeps each build of a crate in its own folder,
  * `target/<profile>/build/<package>/<hash>/`, and never removes the old ones: every rebuild of
- * the app leaves about 1.4 GB behind. This removes the folders of the workspace's own packages
- * where nothing was written for a day. Cargo builds one again if it is ever needed.
+ * the app leaves about 1.4 GB behind. Each folder's `fingerprint` names the kind of build it holds
+ * (the library, its tests, one test file). For the workspace's own packages, this keeps the
+ * newest folder of each kind, which is the one cargo uses, and removes older ones where nothing
+ * was written for a day. Cargo builds one again if it is ever needed.
  * Libraries from crates.io are left alone, since they rarely change and take long to rebuild.
- * A worktree where cargo is running is skipped, so no build loses files it is using.
+ * A worktree where cargo is running is skipped, so no build loses files it is using. The check
+ * runs again just before each worktree, so a build started during the prune is seen too.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -18,13 +21,14 @@ import { pathToFileURL } from "node:url";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Package names of the workspace's own crates, read from `crates/*\/Cargo.toml`. @param {string} root */
-export function ownPackages(root) {
+/** Package names of the workspace's own crates: the `name` under `[package]` in `crates/*\/Cargo.toml`. @param {string} root */
+function ownPackages(root) {
 	const names = new Set();
 	for (const crate of fs.readdirSync(path.join(root, "crates"))) {
 		const manifest = path.join(root, "crates", crate, "Cargo.toml");
 		if (!fs.existsSync(manifest)) continue;
-		for (const match of fs.readFileSync(manifest, "utf8").matchAll(/^name\s*=\s*"([^"]+)"/gm)) names.add(match[1]);
+		const name = /^\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(fs.readFileSync(manifest, "utf8"));
+		if (name) names.add(name[1]);
 	}
 	return names;
 }
@@ -38,9 +42,16 @@ function newestWrite(dir) {
 	return newest;
 }
 
+/** The kind of build a `build/<package>/<hash>` folder holds, from its fingerprint's file names. @param {string} folder */
+function buildKind(folder) {
+	const fingerprint = path.join(folder, "fingerprint");
+	if (!fs.existsSync(fingerprint)) return "";
+	return fs.readdirSync(fingerprint).filter((name) => name !== "invoked.timestamp").sort().join(" ");
+}
+
 /**
- * The `build/<package>/<hash>` folders of `packages` under a target folder where nothing was
- * written since `cutoffMs`. Looks in `target/<profile>/build` and `target/<triple>/<profile>/build`.
+ * The `build/<package>/<hash>` folders of `packages` under a target folder that are not the
+ * newest of their kind and where nothing was written since `cutoffMs`. Looks in `target/<profile>/build` and `target/<triple>/<profile>/build`.
  * @param {string} target @param {Set<string>} packages @param {number} cutoffMs
  */
 export function staleBuildFolders(target, packages, cutoffMs) {
@@ -58,9 +69,17 @@ export function staleBuildFolders(target, packages, cutoffMs) {
 	for (const build of buildDirs) {
 		for (const pkg of fs.readdirSync(build)) {
 			if (!packages.has(pkg)) continue;
+			/** @type {Map<string, { folder: string, written: number }[]>} */
+			const byKind = new Map();
 			for (const hash of fs.readdirSync(path.join(build, pkg), { withFileTypes: true })) {
+				if (!hash.isDirectory()) continue;
 				const folder = path.join(build, pkg, hash.name);
-				if (hash.isDirectory() && newestWrite(folder) < cutoffMs) stale.push(folder);
+				const kind = buildKind(folder);
+				byKind.set(kind, [...(byKind.get(kind) ?? []), { folder, written: newestWrite(folder) }]);
+			}
+			for (const copies of byKind.values()) {
+				copies.sort((a, b) => b.written - a.written);
+				for (const copy of copies.slice(1)) if (copy.written < cutoffMs) stale.push(copy.folder);
 			}
 		}
 	}
@@ -87,11 +106,13 @@ export function owningWorktree(dir, worktrees) {
 		.sort((a, b) => b.length - a.length)[0];
 }
 
-/** Total size in bytes of the files under a folder. @param {string} dir */
+/** Bytes freed by deleting a folder: a file hard-linked elsewhere (cargo links the current binary into `target/debug`) frees nothing. @param {string} dir */
 function sizeOf(dir) {
 	let bytes = 0;
 	for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
-		if (entry.isFile()) bytes += fs.statSync(path.join(entry.parentPath, entry.name)).size;
+		if (!entry.isFile()) continue;
+		const stat = fs.statSync(path.join(entry.parentPath, entry.name));
+		if (stat.nlink === 1) bytes += stat.size;
 	}
 	return bytes;
 }
@@ -101,11 +122,14 @@ function main() {
 		.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
 	const packages = ownPackages(ROOT);
 	// A target folder shared through a symlink is busy when cargo runs in any worktree using it.
-	const busyTargets = new Set();
-	for (const dir of cargoFolders()) {
-		const owner = owningWorktree(dir, worktrees);
-		if (owner && fs.existsSync(path.join(owner, "target"))) busyTargets.add(fs.realpathSync(path.join(owner, "target")));
-	}
+	const busyTargets = () => {
+		const busy = new Set();
+		for (const dir of cargoFolders()) {
+			const owner = owningWorktree(dir, worktrees);
+			if (owner && fs.existsSync(path.join(owner, "target"))) busy.add(fs.realpathSync(path.join(owner, "target")));
+		}
+		return busy;
+	};
 	const cutoffMs = Date.now() - DAY_MS;
 	const seen = new Set();
 	let freed = 0;
@@ -115,7 +139,7 @@ function main() {
 		const target = fs.realpathSync(link);
 		if (seen.has(target)) continue;
 		seen.add(target);
-		if (busyTargets.has(target)) {
+		if (busyTargets().has(target)) {
 			console.log(`skipped ${worktree}: cargo is running there`);
 			continue;
 		}
