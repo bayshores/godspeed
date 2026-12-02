@@ -23,6 +23,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
+use crate::motion::fill;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -253,7 +254,7 @@ fn peek_body(
 	(is_open, opened, closing): (bool, Option<Moment>, Option<Moment>),
 	(width, max_h): (gpui_kit::Pixels, gpui_kit::Pixels),
 	window: &mut Window,
-	cx: &App,
+	cx: &mut App,
 ) -> AnyElement {
 	let bar_t = cx.look().tokens.bar;
 	let status_line: SharedString = if model.waits_at.is_some() {
@@ -278,24 +279,18 @@ fn peek_body(
 		.child(Words::new(model.teacher.clone(), Role::Key, bar_t.ink).named("teacher-popover", "teacher"))
 		.child(div().flex_1())
 		.child(Words::new(status_line, Role::Small, if model.waits_at.is_some() { bar_t.soon } else { bar_t.muted }).named("teacher-popover", "status"));
-	let rows: Vec<AnyElement> = popover_rows(frame, model, close_fn, cx)
-		.into_iter()
-		.enumerate()
-		.map(|(i, row)| {
-			let (op, dx) = stagger_side(is_open, opened, closing, i + 1, window, cx);
-			div().relative().left(dx).opacity(op).w_full().child(row).into_any_element()
-		})
-		.collect();
+	let (rows, due) = popover_rows(frame, model, close_fn, cx);
+	let mut rows: Vec<AnyElement> = rows.into_iter().chain(due).collect();
+	let pressable_from = rows.len() - usize::from(model.due_soon.is_some());
 	let activity_label = if model.activity_open { "Close Activity" } else { "Open Activity" };
 	let (toggle_frame, toggle_close) = (frame.clone(), close_fn.clone());
-	let spot = if cx.look().tokens.is_light { bar_t.ink } else { cx.look().tokens.active_spot };
 	let foot = div().w_full().pt(px(4.)).child(
 		Key::new(ctl("teacher-popover", "activity"), KeyKind::Bar)
 			.w_full()
 			.h(px(36.))
 			.px(px(16.))
 			.gap(px(8.))
-			.row_accent(spot)
+			.fill_share(0.)
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if model.activity_open { 0 } else { 180 }).color(bar_t.muted))
 			.child(Words::new(activity_label, Role::Ui, bar_t.ink).named("teacher-popover", "activity"))
 			.on_click(move |_, window, cx| {
@@ -303,6 +298,19 @@ fn peek_body(
 				toggle_frame.update(cx, |f, cx| f.toggle_activity(cx));
 			}),
 	);
+	rows.push(foot.into_any_element());
+	let rows: Vec<AnyElement> = rows
+		.into_iter()
+		.enumerate()
+		.map(|(i, row)| {
+			let (op, dx) = stagger_side(is_open, opened, closing, i + 1, window, cx);
+			div().relative().left(dx).opacity(op).w_full().child(row).into_any_element()
+		})
+		.collect();
+	// The rows that press as a whole (the deadline due soon and Activity) share the menus' gliding highlight.
+	let mut rows = rows;
+	let pressable = rows.split_off(pressable_from);
+	let pressable = fill::hover_list("teacher-popover", pressable, cx.look().tokens.menu.row_hover, window, cx);
 	v_flex()
 		.id(reg(POPOVER_ID))
 		.relative()
@@ -312,7 +320,7 @@ fn peek_body(
 		.child(pixel::stepped_popup_backdrop(bar_t.fill, None, [0., 0., 0., SHEET_STEP]))
 		.child(head)
 		.children(rows)
-		.child(foot)
+		.child(pressable)
 		.test_support()
 		.into_any_element()
 }
@@ -404,10 +412,10 @@ fn answer_key(cx: &App) -> Key {
 		.child(Words::new("Answer", Role::Key, tokens.bar.fill).named("teacher-popover", "answer"))
 }
 
-fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAction, cx: &App) -> Vec<AnyElement> {
+/// The pop-up's rows, and apart from them the row of the deadline due soon, which presses as a whole.
+fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAction, cx: &App) -> (Vec<AnyElement>, Option<AnyElement>) {
 	let tokens = &cx.look().tokens;
 	let bar_t = tokens.bar;
-	let spot = if tokens.is_light { bar_t.ink } else { tokens.active_spot };
 	let mut rows: Vec<AnyElement> = Vec::new();
 	if let Some(place) = model.waits_at.clone() {
 		let (frame, close) = (frame.clone(), close.clone());
@@ -474,16 +482,15 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.into_any_element(),
 		);
 	}
-	if let Some(due) = model.due_soon.clone() {
+	let due_row = model.due_soon.clone().map(|due| {
 		let (frame, close, space_id) = (frame.clone(), close.clone(), due.space_id.clone());
-		rows.push(
 			Key::new(ctl("teacher-popover", "due"), KeyKind::Bar)
 				.w_full()
 				.min_h(px(36.))
 				.px(px(16.))
 				.py(px(6.))
 				.gap(px(8.))
-				.row_accent(spot)
+				.fill_share(0.)
 				.child(square(due.space_color, cx))
 				.child(div().flex_1().min_w_0().flex().child(Words::new(due.name, Role::Ui, bar_t.ink).named("teacher-popover", "due-name").cut()))
 				.child(Words::new(due.left, Role::Count, bar_t.soon).named("teacher-popover", "due-left"))
@@ -491,8 +498,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 					close(window, cx);
 					frame.update(cx, |f, cx| f.open_due_soon_space(space_id.clone(), cx));
 				})
-				.into_any_element(),
-		);
-	}
-	rows
+				.into_any_element()
+	});
+	(rows, due_row)
 }

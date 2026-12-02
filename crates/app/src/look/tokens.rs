@@ -40,12 +40,6 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
-	/// The row accent in a bar-dark pop-up: bar ink on Paper light, where the active spot is too
-	/// dark to see on the bar.
-	pub(crate) fn popup_spot(&self) -> Hsla {
-		if self.is_light { self.bar.ink } else { self.active_spot }
-	}
-
 	/// The active space's readable second ink (`--lh-spot`), or main text ink outside a space.
 	pub(crate) fn spot(&self, space_color: Option<usize>) -> Hsla {
 		space_color.map_or(self.text.one, |i| self.spaces[i % self.spaces.len()].spot)

@@ -1,7 +1,9 @@
-//! Sliding indicators: a list's picked row, a tab bar's bottom underline (`.lh-tabs`), or the
-//! top bar's lit marker (`.lh-lit-marker`) drawn as one animated surface behind its items.
-//! Children are measured as they are laid out; color and bounds glide in `moves.fill` (220 ms).
+//! Sliding indicators: a list's picked row, a menu's highlighted row, a tab bar's bottom underline,
+//! or the top bar's lit marker, drawn as one animated surface behind its items. Children are
+//! measured as they are laid out; a menu's highlight glides at hover speed (`moves.hover`), the
+//! others in `moves.fill`.
 
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, Window, div, px};
 
@@ -22,6 +24,31 @@ pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, wi
 pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.hover.enter;
 	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), window, cx)
+}
+
+/// A pop-up's list of `rows` with the menus' gliding highlight under the one the pointer is over,
+/// and none while it is over none. The rows must not draw their own hover fill.
+pub(crate) fn hover_list(id: &str, rows: Vec<AnyElement>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+	let over = window.use_keyed_state(ElementId::Name(format!("hover-list:{id}").into()), cx, |_, _| None::<usize>);
+	let picked = *over.read(cx);
+	let rows = rows.into_iter().enumerate().map(|(at, row)| {
+		let over = over.clone();
+		div()
+			.id(ElementId::Name(format!("hover-list:{id}:{at}").into()))
+			.w_full()
+			.on_hover(move |entered, _, cx| {
+				over.update(cx, |over, cx| {
+					if *entered {
+						*over = Some(at);
+					} else if *over == Some(at) {
+						*over = None;
+					}
+					cx.notify();
+				});
+			})
+			.child(row)
+	});
+	sliding_hover(id, v_flex().w_full().children(rows), picked, tone, window, cx)
 }
 
 fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {

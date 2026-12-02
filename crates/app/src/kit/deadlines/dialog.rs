@@ -3,8 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
@@ -182,9 +181,7 @@ fn files_section(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 
 fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: bool, on_toggle: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let box_bg = if checked { bar.ink } else { bar.border };
-	let mark = checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(bar.fill));
-	let checkbox = div().size(px(16.)).flex_none().rounded(px(2.)).bg(box_bg).flex().items_center().justify_center().children(mark);
+	let checkbox = check_box(checked, (bar.ink, bar.border, bar.fill), cx);
 	let note_el = note.map(|n| Words::new(n, Role::Ui, bar.muted).named(DIALOG_PAGE, &format!("fday-{}", file.id)));
 	let mut key = Key::new(ctl(DIALOG_PAGE, &format!("file-{}", file.id)), KeyKind::Bar)
 		.w_full()

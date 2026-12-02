@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::{PAGE, filter_fonts, settings_group};
+use crate::motion::fill;
 use crate::kit::field::field;
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -255,7 +256,6 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 			let picked = active_family == *fam;
 			let (p, chosen, ctrl) = (page.clone(), fam.map(str::to_owned), control.clone());
 			let tokens = &cx.look().tokens;
-			let spot = tokens.popup_spot();
 			let suffix = if fam.is_none() {
 				Some(Words::new("default", Role::Ui, tokens.bar.muted).named(PAGE, "font-def-tag").into_any_element())
 			} else if picked {
@@ -264,7 +264,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				None
 			};
 			Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
-				.row_accent(spot)
+				.fill_share(0.)
 				.w_full()
 				.h(px(32.))
 				.px(px(10.))
@@ -282,10 +282,9 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	if matches.is_empty() && !trimmed.is_empty() {
 		let (p, custom, ctrl) = (page.clone(), trimmed.to_owned(), control);
 		let tokens = &cx.look().tokens;
-		let spot = tokens.popup_spot();
 		rows.push(
 			Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
-				.row_accent(spot)
+				.fill_share(0.)
 				.w_full()
 				.h(px(32.))
 				.px(px(10.))
@@ -299,6 +298,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.into_any_element(),
 		);
 	}
+	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens;
 	let fill_color = tokens.surface.overlay;
 	let rim = (tokens.bar.rim != fill_color).then_some(tokens.bar.rim);
@@ -310,7 +310,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 		.gap(px(6.))
 		.child(pixel::stepped_popup_backdrop(fill_color, rim, [SHEET_STEP; 4]))
 		.child(search_el)
-		.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(210.)).overflow_y_scroll().gap(px(2.)).children(rows).test_support())
+		.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(210.)).overflow_y_scroll().child(list).test_support())
 		.test_support()
 		.into_any_element()
 }

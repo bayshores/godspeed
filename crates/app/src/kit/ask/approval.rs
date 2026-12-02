@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::PAGE;
+use crate::kit::marks::check_box;
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::sheet::sheet;
@@ -227,16 +228,7 @@ fn plan_body(model: &AskModel, plan: PlanCardView<'_>, window: &mut Window, cx: 
 fn plan_item_row(model: &AskModel, approval_id: &SharedString, item: &PlanApprovalItem, checked: bool, at: usize, idx: usize, cx: &App) -> AnyElement {
 	let (ask_toggle, app_id, item_id) = (model.ask.clone(), approval_id.clone(), item.id.clone());
 	let tokens = &cx.look().tokens;
-	let check_box = div()
-		.size(px(16.))
-		.mt(px(2.))
-		.flex_none()
-		.flex()
-		.items_center()
-		.justify_center()
-		.rounded(tokens.radius.mark_key)
-		.bg(if checked { tokens.text.one } else { tokens.surface.track })
-		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(tokens.text.on_main)));
+	let check_box = check_box(checked, (tokens.text.one, tokens.surface.track, tokens.text.on_main), cx).mt(px(2.));
 	let detail = item.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("plan-detail-{at}-{idx}")).wraps());
 	Key::new(ctl(PAGE, &format!("plan-item-{at}-{idx}")), KeyKind::Flat)
 		.fill(tokens.surface.hover)

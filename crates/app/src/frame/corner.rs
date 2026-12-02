@@ -397,8 +397,8 @@ impl Frame {
 				cx,
 			)];
 		}
-		// On Home the next card shows the late deadline with Mark done, as in Tauri; on other pages
-		// overdue deadlines wait here.
+		// On Home the next card shows the late deadline with its done box; on other pages overdue
+		// deadlines wait here.
 		if *place != Place::Home {
 			let overdue: Vec<_> = overdue_to_ask(&deadlines.open, &deadlines.overdue_asked, self.now)
 				.into_iter()

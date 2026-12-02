@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
@@ -14,6 +14,7 @@ use gs_core::spaces::today_note::day_label;
 use super::model::{
 	EntryRow, FileConfirm, FileRowState, RowPick, ShownGroup, can_build_facts, can_remove, can_retry, file_browser_name, file_state, file_type, is_new_folder_file, kind_title, studied_fill,
 };
+use crate::kit::marks::check_box;
 use crate::frame::{Frame, go_to};
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -130,11 +131,7 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 	let held = pick == RowPick::Held;
 	let main_btn = {
 		let tokens = &cx.look().tokens;
-		let check = boxes.then(|| {
-			let box_bg = if picked { tokens.spaces[ctx.color_index % tokens.spaces.len()].fill } else { tokens.surface.track };
-			let mark = picked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(tokens.text.on_space));
-			div().size(px(16.)).flex_none().rounded(tokens.radius.block).bg(box_bg).flex().items_center().justify_center().children(mark)
-		});
+		let check = boxes.then(|| check_box(picked, (tokens.spaces[ctx.color_index % tokens.spaces.len()].fill, tokens.surface.track, tokens.text.on_space), cx));
 		let ext_text = file_type(&file.name);
 		// Study material, which makes the facts, is the dark tile.
 		let (badge_bg, badge_fg) = if file.kind == FileKind::Study { (tokens.text.one, tokens.surface.page) } else { (tokens.surface.well, tokens.text.two) };
