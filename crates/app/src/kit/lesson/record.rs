@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;

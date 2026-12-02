@@ -1,7 +1,7 @@
 //! The lesson's plan, under the head. Folded, one short segment per step (done, the current one in
 //! the space's color, still to come) and the current step's name; a click unfolds every step as a
 //! cell with its number, name and bar. A step marked done lights: its row fills, stays lit for two
-//! seconds, then goes out.
+//! seconds, then goes out. An unstarted lesson shows every step as plain rows, with no key to fold them.
 
 use std::time::Duration;
 

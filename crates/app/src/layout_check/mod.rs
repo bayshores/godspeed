@@ -31,6 +31,7 @@ mod screens_first_run;
 mod screens_graph;
 mod screens_home_live;
 mod screens_lesson_layout;
+mod screens_lesson_sheets;
 mod screens_lesson_panels;
 mod screens_live_lesson;
 mod screens_magnified;

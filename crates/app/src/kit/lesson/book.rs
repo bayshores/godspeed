@@ -148,6 +148,11 @@ pub(crate) fn book_motion(mode: BookMode, room_w: f32, window: &mut Window, cx: 
 /// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
 /// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`.
 pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
+	// short room can shrink the scroller to nothing while each item keeps its index for Find.
+	let last = items.len().saturating_sub(1);
+	let foot = px(16.) + corner_room::height(cx);
+	let items = items.into_iter().enumerate().map(|(at, item)| div().w_full().when(at == 0, |item| item.pt(px(20.))).when(at == last, |item| item.pb(foot)).child(item).into_any_element());
 	let page = page.clone();
 	let watch_handle = handle.clone();
 	let region = div()
@@ -157,8 +162,6 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		.min_h_0()
 		.flex()
 		.flex_col()
-		.pt(px(20.))
-		.pb(px(16.) + corner_room::height(cx))
 		.overflow_y_scroll()
 		.track_scroll(handle)
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
