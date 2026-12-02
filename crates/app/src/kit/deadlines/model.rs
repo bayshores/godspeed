@@ -299,7 +299,12 @@ pub(crate) enum ComingRow<'a> {
 }
 
 pub(crate) fn gap_due_ms(gap: &Gap) -> Option<i64> {
-	gap.day.as_deref().and_then(|day| parse_date(&format!("{day}T23:59:59.999")))
+	gap.day.as_deref().and_then(day_end_ms)
+}
+
+/// The last moment of `day`, YYYY-MM-DD, when an outline expected that day is due.
+pub(crate) fn day_end_ms(day: &str) -> Option<i64> {
+	parse_date(&format!("{day}T23:59:59.999"))
 }
 
 /// Merges upcoming deadlines and gap outlines by due moment.

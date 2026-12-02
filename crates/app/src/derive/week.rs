@@ -80,12 +80,12 @@ fn by_time(mut items: Vec<WeekItem>) -> Vec<WeekItem> {
 	items
 }
 
-/// The day of `day`, YYYY-MM-DD, as a column names it: "Mon" and 16.
 /// "Thu Nov 26" for 2026-11-26.
 pub(crate) fn day_words(day: &str) -> String {
 	format!("{} {}", short_day(day).0, month_day(day))
 }
 
+/// The day of `day`, YYYY-MM-DD, as a column names it: "Mon" and 16.
 fn short_day(day: &str) -> (String, u32) {
 	let noon = gs_base::time::parse_date(&format!("{day}T12:00")).unwrap_or_default();
 	(weekday(noon)[..3].to_owned(), gs_base::time::local(noon).day().unsigned_abs().into())

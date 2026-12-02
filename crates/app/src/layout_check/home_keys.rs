@@ -140,7 +140,8 @@ fn mark_done_on_the_next_card_keeps_it_there_stamped_until_undo() {
 }
 
 /// A deadline dragged onto another day in the week moves there and keeps its time; the notice
-/// says where, and its Undo moves it back. Later and outlines take no drag.
+/// says where, and its Undo moves it back. A deadline in Later can be dragged out of it, but Later
+/// takes no drop, and a deadline done today takes no drag.
 #[test]
 fn a_deadline_dragged_to_another_day_moves_there_keeping_its_time_and_undo_takes_it_back() {
 	let now = clock::now_ms();
@@ -159,7 +160,7 @@ fn a_deadline_dragged_to_another_day_moves_there_keeping_its_time_and_undo_takes
 		.expect("the move raised no notice with Undo");
 	click_and_settle(&mut cx, window, undo);
 	assert_eq!(quiz(&mut cx).date, today, "Undo did not move Quiz 3 back");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_final".into())).is_some()).unwrap(), "a deadline in Later cannot be dragged");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_final".into())).is_some()).unwrap(), "a deadline in Later should be draggable out of it");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_lab".into())).is_none()).unwrap(), "a deadline done today can be dragged");
 }
 

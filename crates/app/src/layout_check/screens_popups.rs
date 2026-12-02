@@ -397,6 +397,12 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
 
+		// 2. Change date's calendar on Home's top card at 4 widths.
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("home", "starter-deadline-date"));
+		check_overlay(&mut cx, window, "reg:card:home-date", &format!("Change date at {width}"));
+
 		// 3. Ask first dialog (Delete space) at 4 widths.
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);

@@ -19,6 +19,7 @@ use crate::derive::time_left;
 use crate::derive::week::{Thing, WeekColumn, week_columns};
 use crate::frame::{Frame, move_deadline};
 use crate::kit::date::{format_date, parse_date};
+use crate::kit::deadlines::model::day_end_ms;
 use crate::kit::popup::PopupControl;
 use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
@@ -51,8 +52,10 @@ pub(crate) struct HomePage {
 	_field: Subscription,
 }
 
+/// A calendar is made again when its deadline moved, so it always opens on the day it is on now.
 struct DatePick {
 	id: SharedString,
+	day: String,
 	calendar: Entity<CalendarState>,
 	_picked: Subscription,
 }
@@ -93,7 +96,6 @@ impl HomePage {
 		cx.notify();
 	}
 
-	/// The "+2" under a full day: every block shows, or only the first few again.
 	/// Shows `thing` in the card above the week. A deadline ticked done there lets go, as Tauri's does.
 	pub(crate) fn pick(&mut self, thing: Thing, cx: &mut Context<Self>) {
 		self.ticked = None;
@@ -104,7 +106,7 @@ impl HomePage {
 	/// The card's Change date calendar for the deadline `id` (named `name`, in the space color
 	/// `color`), on its day `day`: a day picked on it closes the card and moves the deadline there.
 	pub(crate) fn date_calendar(&mut self, (id, name, color): (&SharedString, &SharedString, Option<usize>), day: &str, card: PopupControl, window: &mut Window, cx: &mut Context<Self>) -> Entity<CalendarState> {
-		if let Some(pick) = self.date_pick.as_ref().filter(|pick| pick.id == *id) {
+		if let Some(pick) = self.date_pick.as_ref().filter(|pick| pick.id == *id && pick.day == day) {
 			return pick.calendar.clone();
 		}
 		let calendar = cx.new(|cx| {
@@ -124,10 +126,11 @@ impl HomePage {
 				None => eprintln!("[home] couldn't move {deadline}: the window is gone"),
 			}
 		});
-		self.date_pick = Some(DatePick { id: id.clone(), calendar: calendar.clone(), _picked: picked });
+		self.date_pick = Some(DatePick { id: id.clone(), day: day.to_owned(), calendar: calendar.clone(), _picked: picked });
 		calendar
 	}
 
+	/// The "+2" under a full day: every block shows, or only the first few again.
 	pub(crate) fn unfold(&mut self, cx: &mut Context<Self>) {
 		self.unfolded = !self.unfolded;
 		cx.notify();
@@ -414,7 +417,7 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 	for outline in &lists.outlines {
 		let line = format!("{}. {}", space_name(&outline.space_id), outline.line);
 		// Due, as a deadline with no time is, at the end of its day.
-		let left = gs_base::time::parse_date(&format!("{}T23:59", outline.day)).map(|due| time_left::long(due, now_ms)).unwrap_or_default();
+		let left = day_end_ms(&outline.day).map(|due| time_left::long(due, now_ms)).unwrap_or_default();
 		cards.insert(outline.key.clone(), Card::Outline { space_id: outline.space_id.clone(), title: outline.label.clone(), line, answer: outline.answer.clone(), asks: outline.title.clone(), left });
 	}
 	Week { columns: week_columns(&home, &lists.outlines, now_ms), cards }

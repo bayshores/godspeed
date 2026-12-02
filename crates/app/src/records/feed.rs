@@ -56,6 +56,16 @@ impl Snapshot {
 	}
 }
 
+/// What a deadline's move came to.
+pub(crate) enum Moved {
+	/// Moved, from this day.
+	From(String),
+	/// It is on that day already.
+	Already,
+	/// It is not open, or a save of it is still out.
+	Refused,
+}
+
 pub(crate) struct Feed {
 	/// None for a fixed feed in a test.
 	app: Option<Arc<gs_services::App>>,
@@ -112,7 +122,8 @@ impl Feed {
 	/// it saves nothing.
 	pub(crate) fn set_done(&mut self, id: &SharedString, done: bool, cx: &mut Context<Self>) -> bool {
 		let space = self.read_deadlines.as_ref().and_then(|read| read.open.iter().chain(&read.done_today).find(|deadline| deadline.id == *id).map(|deadline| deadline.space_id.to_string()));
-		if !self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx)) {
+		// One save at a time for a deadline: a second would take the first one's place unanswered.
+		if self.saving.contains_key(id) || !self.ticks.set_done(id, done.then(clock::now_ms), Moment::now(cx)) {
 			return false;
 		}
 		self.lay_ticks(cx);
@@ -133,19 +144,23 @@ impl Feed {
 	}
 
 	/// Moves the open deadline `id` to `day` (YYYY-MM-DD), keeping its time, and saves only the
-	/// date. Its day before, or none when it is already on `day`, is not open, or its last move's
-	/// save is still out.
-	pub(crate) fn move_to(&mut self, id: &SharedString, day: &str, cx: &mut Context<Self>) -> Option<String> {
-		let (space, before) = self.read_deadlines.as_ref().and_then(|read| self.ticks.over(read).open.into_iter().find(|deadline| deadline.id == *id).map(|deadline| (deadline.space_id.to_string(), deadline.date)))?;
-		if before == day || !self.ticks.move_to(id, day) {
-			return None;
+	/// date.
+	pub(crate) fn move_to(&mut self, id: &SharedString, day: &str, cx: &mut Context<Self>) -> Moved {
+		let Some((space, before)) = self.read_deadlines.as_ref().and_then(|read| self.ticks.over(read).open.into_iter().find(|deadline| deadline.id == *id).map(|deadline| (deadline.space_id.to_string(), deadline.date))) else {
+			return Moved::Refused;
+		};
+		if before == day {
+			return Moved::Already;
+		}
+		if self.saving.contains_key(id) || !self.ticks.move_to(id, day) {
+			return Moved::Refused;
 		}
 		self.lay_ticks(cx);
 		let (deadline, day) = (id.to_string(), day.to_owned());
 		self.save(id, "Couldn't move it. Try again.", cx, Some(move |app: &Arc<gs_services::App>| {
 			crate::records::deadlines_page::update_deadline_now(app, &space, &deadline, &gs_json::json!({ "date": day })).map(|_| ()).map_err(|err| err.message)
 		}));
-		Some(before)
+		Moved::From(before)
 	}
 
 	/// What the learner ticked, with each tick's moment.
