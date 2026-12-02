@@ -191,6 +191,18 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
+/// Rule 9: the lit space tab, with its crumb, fits across inside the space strip, so lighting one
+/// tab never makes the strip scroll or pushes the tab under Home and Ask.
+pub(super) fn lit_tab_in_strip(found: &[Found]) -> Vec<String> {
+	let Some(strip) = found.iter().find(|element| element.name == "reg:space-strip") else { return Vec::new() };
+	let (left, right) = (strip.bounds.left() - px(SLACK), strip.bounds.right() + px(SLACK));
+	found
+		.iter()
+		.filter(|element| element.name == "reg:lit-space" && (element.bounds.left() < left || element.bounds.right() > right))
+		.map(|lit| format!("rule 9, the lit tab is wider than the space strip: {} in {}", lit.shows(), strip.shows()))
+		.collect()
+}
+
 /// Rule 8: the choice tiles of one line are all as tall as its tallest.
 pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 	let tiles: Vec<&Found> = found

@@ -216,8 +216,39 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.into_any_element()
 }
 
+/// The least a drag spacer keeps of the bar.
+const SPACER_MIN: f32 = 4.;
+
 fn drag_spacer() -> AnyElement {
-	drags(div().flex_1().min_w(px(4.)).h_full()).into_any_element()
+	drags(div().flex_1().min_w(px(SPACER_MIN)).h_full()).into_any_element()
+}
+
+/// The space strip's width and the drag spacer's after it, as last drawn. Their sum is the room
+/// the strip has whatever its tabs hold, since the spacer takes what the strip leaves.
+#[derive(Clone, Copy, Default)]
+struct StripRoom {
+	strip: Pixels,
+	spacer: Pixels,
+}
+
+impl StripRoom {
+	/// The widest the lit tab may be: unknown until both have been drawn once.
+	fn lit_max(self) -> Option<Pixels> {
+		(self.strip > px(0.)).then(|| self.strip + self.spacer - px(SPACER_MIN))
+	}
+}
+
+/// A prepaint that keeps one of `room`'s widths and draws again when it changed.
+fn measure_room(room: &Rc<Cell<StripRoom>>, field: fn(&mut StripRoom) -> &mut Pixels) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+	let room = room.clone();
+	move |bounds, window, _| {
+		let mut cur = room.get();
+		if *field(&mut cur) != bounds.size.width {
+			*field(&mut cur) = bounds.size.width;
+			room.set(cur);
+			window.refresh();
+		}
+	}
 }
 
 /// The space left for the window buttons, a part of the bar that moves the window.
@@ -301,6 +332,8 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		top_tab(("ask", "Ask"), (ask_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Ask(None), window), cx),
 	);
 
+	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
+	let lit_max = room.get().lit_max();
 	let max_tab_w = if compact { px(96.) } else { px(240.) };
 	let spaces: Vec<AnyElement> = parts
 		.spaces
@@ -308,12 +341,12 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		.map(|space| {
 			let lit = lit_space == Some(space.id.as_ref());
 			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
-			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, compact };
+			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, lit_max, compact };
 			wrap_lit_measure(lit, &geom, space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
-	let spaces_strip = scrollable_spaces(spaces, window, cx);
+	let spaces_strip = scrollable_spaces(spaces, &room, window, cx);
 	let plus_cfg = PlusTabCfg { lit: plus_lit, has_marker, lit_ink, crumb_op, narrow: compact };
 	let plus = wrap_lit_measure(plus_lit, &geom, plus_tab(parts, plus_cfg, window, cx));
 	let host_geom = geom;
@@ -338,7 +371,7 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		.child(ask)
 		.child(spaces_strip)
 		.child(plus)
-		.child(drag_spacer())
+		.child(drags(div().flex_1().min_w(px(SPACER_MIN)).h_full()).on_prepaint(measure_room(&room, |r| &mut r.spacer)))
 		.into_any_element()
 }
 
@@ -365,7 +398,7 @@ fn wrap_lit_measure(lit: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElemen
 }
 
 /// Horizontally scrollable space-tabs container with 24 px ordered Bayer dither masks on clipped ends.
-fn scrollable_spaces(spaces: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn scrollable_spaces(spaces: Vec<AnyElement>, room: &Rc<Cell<StripRoom>>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let handle = window.use_keyed_state(ElementId::Name("top-bar:spaces-scroll".into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let offset_x = f32::from(handle.offset().x);
 	let max_x = f32::from(handle.max_offset().x);
@@ -373,14 +406,15 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, window: &mut Window, cx: &mut App)
 	let cut_right = max_x > 1. && (-offset_x) < (max_x - 1.);
 	let bar_bg = cx.look().tokens.surface.bar;
 	let scroller = h_flex()
-		.id(ElementId::Name("top-bar:spaces-scroller".into()))
+		.id(reg("space-strip"))
 		.h_full()
 		.min_w_0()
 		.flex_shrink(1.)
 		.overflow_x_scroll()
 		.track_scroll(&handle)
 		.items_center()
-		.children(spaces);
+		.children(spaces)
+		.test_support();
 	div()
 		.relative()
 		.h_full()
@@ -388,6 +422,7 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, window: &mut Window, cx: &mut App)
 		.flex_shrink(1.)
 		.flex()
 		.items_center()
+		.on_prepaint(measure_room(room, |r| &mut r.strip))
 		.child(scroller)
 		.children(cut_left.then(|| div().absolute().top_0().bottom_0().left_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Left, bar_bg))))
 		.children(cut_right.then(|| div().absolute().top_0().bottom_0().right_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Right, bar_bg))))
@@ -423,6 +458,8 @@ struct SpaceTabCfg {
 	ink: Hsla,
 	crumb_op: f32,
 	max_w: Pixels,
+	/// The room the strip has, which the lit tab and its crumb never pass.
+	lit_max: Option<Pixels>,
 	compact: bool,
 }
 
@@ -470,10 +507,13 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let more = space_more_anchor(&parts.frame, space, &menu_id, window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
+		// Only the lit tab carries a kit name, which the layout gate's rule 9 reads.
+		.id(if cfg.lit { reg("lit-space") } else { ElementId::Name(format!("space-tab:{}", space.id).into()) })
 		.h_full()
 		.items_center()
 		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
-		.when(cfg.lit, |el| el.flex_none())
+		// Never wider than the strip, so one lit tab and its crumb never make the strip scroll.
+		.when(cfg.lit, |el| el.flex_none().when_some(cfg.lit_max, |el, max| el.max_w(max)))
 		.when(!cfg.lit, |el| el.min_w_0().flex_shrink(1.).max_w(cfg.max_w))
 		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
 			cx.stop_propagation();
@@ -482,6 +522,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		.child(tab)
 		.children(crumb)
 		.child(more)
+		.test_support()
 		.into_any_element()
 }
 
@@ -499,7 +540,8 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 	Some(
 		h_flex()
 			.min_w_0()
-			.flex_shrink(1.)
+			// The crumb gives way before the space's own name does.
+			.flex_shrink(9999.)
 			.items_center()
 			// Compact, the crumb keeps closer to its tab, so the bar's words still fit.
 			.gap(px(if narrow { 4. } else { 16. }))

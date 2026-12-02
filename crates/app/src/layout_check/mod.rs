@@ -50,6 +50,7 @@ mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
 mod screens_study;
+mod screens_top_bar;
 mod shortcuts;
 mod tab_order;
 mod views;
@@ -178,6 +179,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::activity(&found, room, beside, without),
 		rules::choice_tiles_level(&found),
 		rules::hollow_boxes(&found),
+		rules::lit_tab_in_strip(&found),
 	]
 	.concat();
 	if let Some((predicted, class)) = page {
