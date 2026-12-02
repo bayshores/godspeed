@@ -195,9 +195,10 @@ jobs:
             *) target/debug/godspeed --self-test ;;
           esac
       # The gpui app's build and lint on Windows and Linux; the Mac runs its tests in the window job.
+      # Takes 9 to 15 minutes; a tighter limit fails runs on a slow runner.
       - name: Build and lint the gpui app
         if: runner.os != 'macOS'
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           cargo build -p gs-app
           cargo clippy -p gs-app --all-targets -- -D warnings
@@ -236,9 +237,10 @@ jobs:
         if: matrix.part == 4
         timeout-minutes: 15
         run: cargo test -p gs-shell
+      # Takes 13 to 15 minutes; a tighter limit fails runs on a slow runner.
       - name: gpui app tests and layout check
         if: matrix.part == 4
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: cargo test -p gs-app
       - name: Demo runner self-test in the real app
         if: matrix.part == 4
