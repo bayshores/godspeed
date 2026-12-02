@@ -10,8 +10,10 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels a branch's older run. Each commit on main gets a group of its own instead,
+# so its run always finishes: main moves often, and the slow jobs would otherwise never check it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
