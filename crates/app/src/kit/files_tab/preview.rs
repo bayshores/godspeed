@@ -1,7 +1,7 @@
 //! Right-hand Inspector and live inline File Preview for the Files tab's Folders split view:
 //! - Selected file: breadcrumbs, metadata chips, Copy name / relative path / full path, Mention in
 //!   chat, Open, Show in Finder, Pick to study, and inline preview (rendered Markdown with Raw
-//!   toggle, plain text/code with Copy text, PDF page viewer via `figure::inked_image`, or binary
+//!   toggle, plain text/code with Copy text, PDF page viewer via `figure_image::inked_image`, or binary
 //!   note).
 //! - Selected folder (or root): breadcrumbs, Copy path / Show in Finder, subfolder buttons, tracked
 //!   space file rows, and other files in the folder.

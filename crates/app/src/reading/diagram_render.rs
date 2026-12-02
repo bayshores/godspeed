@@ -11,7 +11,7 @@ use merman::svg::{CssOverridePolicy, SvgOutputPolicy, SvgPipelinePreset, SvgRend
 use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest};
 use resvg::{tiny_skia, usvg};
 
-use crate::kit::lesson::figure::free;
+use crate::kit::lesson::figure_image::free;
 use crate::look::tokens::Tokens;
 
 /// Maximum cached rasterized diagrams kept in memory.

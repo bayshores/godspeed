@@ -107,7 +107,7 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 	let p_custom = page.clone();
 	tiles.push(custom_theme_tile(shown_bg, !is_preset, move |window, cx| p_custom.update(cx, |p, cx| p.toggle_custom_hex(window, cx)), cx));
 
-	let grid = h_flex().w_full().items_start().gap(px(10.)).children(tiles).into_any_element();
+	let grid = h_flex().w_full().flex_wrap().items_start().gap(px(10.)).children(tiles).into_any_element();
 	let mut rows = vec![grid];
 
 	if custom_open {

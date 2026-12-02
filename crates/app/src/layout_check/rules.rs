@@ -3,8 +3,9 @@
 //! box it found.
 
 use gpui_kit::test::ElementSnapshot;
-use gpui_kit::{Bounds, ElementId, Pixels, Size, px};
+use gpui_kit::{Bounds, ElementId, Pixels, Size, point, px};
 
+use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
 use crate::pages::activity::ActivityRoom;
 
@@ -214,6 +215,46 @@ pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
+/// Whether the content of the scrolling region `region` reaches past its top or its bottom.
+fn overflows(found: &[Found], region: &Found) -> bool {
+	let (top, bottom) = (f32::from(region.bounds.top()) - SLACK, f32::from(region.bounds.bottom()) + SLACK);
+	found.iter().filter(|element| element.inside(region)).any(|element| f32::from(element.bounds.top()) < top || f32::from(element.bounds.bottom()) > bottom)
+}
+
+/// Rule 9: while a `reg:scroll:` region's content overflows it, so its scrollbar shows, no control
+/// or text lies on the bar, the right `SCROLLBAR_W` of the gutter just right of the region.
+pub(super) fn under_the_scrollbar(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for track in found.iter().filter(|element| element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)) {
+		let beside = |region: &&Found| (f32::from(region.bounds.right()) - f32::from(track.bounds.left())).abs() < SLACK && (f32::from(region.bounds.top()) - f32::from(track.bounds.top())).abs() < SLACK;
+		let Some(region) = found.iter().filter(|element| element.is(&["reg:scroll:"])).find(beside) else { continue };
+		if !overflows(found, region) {
+			continue;
+		}
+		let t = track.bounds;
+		let bar = Bounds::from_corners(point(t.right() - px(SCROLLBAR_W), t.top()), t.bottom_right());
+		for element in found.iter().filter(|element| element.is(CONTROLS_AND_TEXTS) && overlap(element.shown, bar)) {
+			breaches.push(format!("rule 9, under the scrollbar of {}: {}", region.shows(), element.shows()));
+		}
+	}
+	breaches
+}
+
+/// Rule 11: a control lies on no region it is not inside, as a key placed over a picture would.
+/// A region inside the control is its own, a floating region is compared as in rule 2, and a drag
+/// grip (a control named `...resize`, a few points wide) lies on the edge of the panel it resizes.
+pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize")) {
+		for region in found.iter().filter(|element| element.is(REGIONS)) {
+			if floats_in(control) == floats_in(region) && !control.inside(region) && !region.inside(control) && overlap(control.shown, region.shown) {
+				breaches.push(format!("rule 11, a control over a region it is not in: {} over {}", control.shows(), region.shows()));
+			}
+		}
+	}
+	breaches
+}
+
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
@@ -336,7 +377,7 @@ pub(super) fn ring_inside_the_window(name: &str, bounds: Bounds<Pixels>, scrolls
 
 #[cfg(test)]
 mod tests {
-	use gpui_kit::{point, size};
+	use gpui_kit::size;
 
 	use super::*;
 
@@ -371,6 +412,36 @@ mod tests {
 			found_item("txt:card:only", &["reg:card", "txt:card:only"], (16., 240., 200., 24.)),
 		];
 		assert!(hollow_boxes(&one).is_empty(), "a box with one item has no band between two");
+	}
+
+	#[test]
+	fn under_the_scrollbar_catches_a_key_on_the_bar_only_while_the_region_overflows() {
+		let scroller = |content_h: f32, key: (f32, f32, f32, f32)| {
+			vec![
+				found_item("reg:list", &["reg:list"], (0., 0., 412., 300.)),
+				found_item("reg:scroll:list", &["reg:list", "reg:scroll:list"], (0., 0., 400., 300.)),
+				found_item("txt:list:row", &["reg:list", "reg:scroll:list", "txt:list:row"], (0., 0., 400., content_h)),
+				found_item("reg:scroll-track", &["reg:list", "reg:scroll-track"], (400., 0., 12., 300.)),
+				found_item("ctl:list:more", &["reg:list", "ctl:list:more"], key),
+			]
+		};
+		let on_bar = (380., 10., 30., 20.);
+		assert_eq!(under_the_scrollbar(&scroller(900., on_bar)).len(), 1, "a key on the bar of a list that scrolls fails");
+		assert!(under_the_scrollbar(&scroller(200., on_bar)).is_empty(), "no bar shows while nothing overflows");
+		assert!(under_the_scrollbar(&scroller(900., (360., 10., 40., 20.))).is_empty(), "a key that ends where the gutter starts is clear");
+	}
+
+	#[test]
+	fn control_over_region_catches_a_key_laid_on_a_picture_it_is_not_in() {
+		let figure = |key_path: &[&str]| {
+			vec![
+				found_item("reg:figure", &["reg:figure"], (0., 0., 400., 300.)),
+				found_item("reg:figure:image", &["reg:figure", "reg:figure:image"], (0., 40., 400., 260.)),
+				found_item("ctl:figure:enlarge", key_path, (300., 50., 90., 26.)),
+			]
+		};
+		assert_eq!(control_over_region(&figure(&["reg:figure", "ctl:figure:enlarge"])).len(), 1, "a key placed over the picture fails");
+		assert!(control_over_region(&figure(&["reg:figure", "reg:figure:image", "ctl:figure:enlarge"])).is_empty(), "a key inside the region it lies on is its own");
 	}
 
 	#[test]

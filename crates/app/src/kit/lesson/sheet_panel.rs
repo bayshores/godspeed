@@ -219,7 +219,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 		.flex_1()
 		.min_h_0()
 		.gap(px(10.))
-		.px(px(12.))
+		.pl(px(12.))
 		.pb(px(16.))
 		.overflow_y_scroll()
 		.track_scroll(scroll)

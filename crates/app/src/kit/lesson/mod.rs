@@ -11,6 +11,7 @@ pub(crate) mod code_question;
 pub(crate) mod doc_panel;
 pub(crate) mod end_notes;
 pub(crate) mod figure;
+pub(crate) mod figure_image;
 pub(crate) mod focus;
 pub(crate) mod more;
 #[cfg(all(test, target_os = "macos"))]

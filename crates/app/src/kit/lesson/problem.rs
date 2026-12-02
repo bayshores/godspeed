@@ -4,18 +4,18 @@
 //! - In single-column rooms (`TurnPlace::Pinned`): pinned under the step line, folding to
 //!   `fold_room` after the learner sends once, with a `"Whole problem"` / `"Less"` toggle key
 //!   (`ctl("lesson", "turn-whole")`) gliding height via `motion::glide::glide`.
-//! - Printed PDF problems reuse `kit/lesson/figure::inked_image` with Quiet's `"As printed"` toggle.
+//! - Printed PDF problems reuse `kit/lesson/figure_image::inked_image` with Quiet's `"As printed"` toggle.
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
-use super::figure::inked_image;
+use super::figure_image::inked_image;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
@@ -130,7 +130,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.p(px(20.))
 			.gap(px(12.))
 			.children(head)
-			.child(glide("lesson:problem-pin", framed, window, cx))
+			.child(div().mr(px(-SCROLL_GUTTER)).child(glide("lesson:problem-pin", framed, window, cx)))
 			.test_support();
 		return card.into_any_element();
 	}
@@ -153,7 +153,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		.p(px(24.))
 		.gap(px(14.))
 		.children(head)
-		.child(with_edge_fades(scroller, pane.scroll, sheet_bg).flex_1())
+		.child(with_edge_fades(scroller, pane.scroll, sheet_bg).flex_1().mr(px(-SCROLL_GUTTER)))
 		.test_support()
 		.into_any_element()
 }

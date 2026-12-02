@@ -19,7 +19,7 @@ use crate::kit::ask::PAGE;
 use crate::kit::ask::approval::desk_block;
 use crate::kit::ask::writing::writing_row;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
@@ -297,7 +297,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.child(thread_inner)
 		.child(corner_room::foot(cx))
 		.test_support();
-	let thread_area = with_edge_fades(scroll, &model.thread_scroll, surface).flex_1();
+	let thread_area = with_edge_fades(scroll, &model.thread_scroll, surface).flex_1().mr(px(-SCROLL_GUTTER));
 
 	let foot = gliding_foot(model, window, cx);
 

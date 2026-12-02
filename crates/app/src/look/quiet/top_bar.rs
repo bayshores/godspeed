@@ -24,8 +24,9 @@ use crate::frame::go_to;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
-use crate::kit::pixel::{self, DITHER_BAND, DitherEdge};
+use crate::kit::pixel;
 use crate::kit::popup;
+use crate::kit::scroll_edges::edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -367,10 +368,6 @@ fn wrap_lit_measure(lit: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElemen
 /// Horizontally scrollable space-tabs container with 24 px ordered Bayer dither masks on clipped ends.
 fn scrollable_spaces(spaces: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let handle = window.use_keyed_state(ElementId::Name("top-bar:spaces-scroll".into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
-	let offset_x = f32::from(handle.offset().x);
-	let max_x = f32::from(handle.max_offset().x);
-	let cut_left = offset_x < -1.;
-	let cut_right = max_x > 1. && (-offset_x) < (max_x - 1.);
 	let bar_bg = cx.look().tokens.surface.bar;
 	let scroller = h_flex()
 		.id(ElementId::Name("top-bar:spaces-scroller".into()))
@@ -389,8 +386,7 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, window: &mut Window, cx: &mut App)
 		.flex()
 		.items_center()
 		.child(scroller)
-		.children(cut_left.then(|| div().absolute().top_0().bottom_0().left_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Left, bar_bg))))
-		.children(cut_right.then(|| div().absolute().top_0().bottom_0().right_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Right, bar_bg))))
+		.child(edge_fades(&handle, bar_bg))
 		.into_any_element()
 }
 

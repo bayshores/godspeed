@@ -1,7 +1,7 @@
 //! Inline file preview bodies for the Space Files tab inspector:
 //! - Rendered Markdown (via `TeacherText` with KaTeX math) and Raw source toggle + Copy text.
 //! - Plain text / code view with monospace font and Copy text.
-//! - PDF page viewer via `figure::inked_image` with Previous / Next page controls.
+//! - PDF page viewer via `figure_image::inked_image` with Previous / Next page controls.
 //! - Binary / unsupported fallback note.
 
 use std::rc::Rc;
@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, ImageSource, TestSupportExt as _, Window
 use super::rows::PAGE;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys;
-use crate::kit::lesson::figure::inked_image;
+use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;

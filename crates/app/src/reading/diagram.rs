@@ -7,14 +7,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, MouseButton, Pixels, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, Entity, ImageSource, Pixels, SharedString, Task, TestSupportExt as _, WeakEntity, Window, div, img, px};
 
 use super::code_copy::COPIED_FOR;
 use super::diagram_render::{DiagramPalette, DiagramState, evict_diagram, is_fence_incomplete, request_diagram};
 use super::teacher_text::TeacherText;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::figure_sheet::{figure_key, figure_sheet};
+use crate::kit::keys::{self, Key};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
@@ -121,13 +122,7 @@ fn copy_source_key(key_id: &str, source: SharedString, window: &mut Window, cx: 
 	let copied = state.read(cx).copied;
 	let tokens = &cx.look().tokens;
 	let (icon, label, tone) = if copied { (IconName::Check, "Copied", tokens.status.right) } else { (IconName::Copy, "Copy", tokens.text.two) };
-	let key = Key::new(ctl(PAGE, &format!("mermaid-copy-{key_id}")), KeyKind::OnRaised)
-		.h(px(26.))
-		.px(px(8.))
-		.gap(px(5.))
-		.child(Icon::new(icon).size(px(13.)).text_color(tone))
-		.child(Words::new(label, Role::Ui, tone).named(PAGE, &format!("mermaid-copy-lbl-{key_id}")));
-	key.on_click(move |_, _, cx| {
+	figure_key(PAGE, &format!("mermaid-copy-{key_id}"), icon, label, tone).on_click(move |_, _, cx| {
 		cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()));
 		state.update(cx, |this, cx| {
 			this.copied = true;
@@ -167,17 +162,11 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let copy_btn = copy_source_key(key, source.clone(), window, cx);
 	let open_host = host.clone();
 	let open_src = source.clone();
-	let expand_btn = Key::new(ctl(PAGE, &format!("mermaid-expand-{key}")), KeyKind::OnRaised)
-		.h(px(26.))
-		.px(px(8.))
-		.gap(px(5.))
-		.child(Icon::new(IconName::Maximize).size(px(13.)).text_color(text_two))
-		.child(Words::new("Enlarge", Role::Ui, text_two).named(PAGE, &format!("mermaid-expand-lbl-{key}")))
-		.on_click(move |_, window, cx| {
-			let src = open_src.clone();
-			let handle = window.window_handle();
-			open_host.update(cx, |text, cx| text.open_diagram(src, handle, cx)).unwrap_or_default();
-		});
+	let expand_btn = figure_key(PAGE, &format!("mermaid-expand-{key}"), IconName::Maximize, "Enlarge", text_two).on_click(move |_, window, cx| {
+		let src = open_src.clone();
+		let handle = window.window_handle();
+		open_host.update(cx, |text, cx| text.open_diagram(src, handle, cx)).unwrap_or_default();
+	});
 
 	let click_src = source.clone();
 	let figure = div()
@@ -196,30 +185,8 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		})
 		.test_support();
 
-	let bar = h_flex()
-		.w_full()
-		.justify_end()
-		.gap(px(6.))
-		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-		.child(copy_btn)
-		.child(expand_btn);
-
-	div()
-		.w_full()
-		.py(px(8.))
-		.child(
-			sheet(None, cx)
-				.id(reg(&format!("reading:mermaid-{key}")))
-				.w_full()
-				.flex()
-				.flex_col()
-				.p(px(14.))
-				.gap(px(8.))
-				.child(bar)
-				.child(div().w_full().flex().justify_center().child(figure))
-				.test_support(),
-		)
-		.into_any_element()
+	let keys = vec![copy_btn.into_any_element(), expand_btn.into_any_element()];
+	div().w_full().py(px(8.)).child(figure_sheet(&format!("reading:mermaid-{key}"), keys, figure, cx)).into_any_element()
 }
 
 struct ErrorViewState {

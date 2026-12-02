@@ -14,7 +14,7 @@ use super::PAGE;
 use crate::derive::cheat_sheet::{empty_chat_line, page_caption, paper_label, version_label};
 use crate::derive::sheet_canvas::{Artboard, Rect, bounds, dot_step, on_screen};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::lesson::figure::inked_image;
+use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pan_zoom::{Through, ThroughEvents};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;

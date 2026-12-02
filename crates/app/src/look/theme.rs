@@ -8,6 +8,7 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, px, transparent_black};
 
 use super::tokens::Tokens;
+use crate::kit::scroll_edges::SCROLLBAR_W;
 
 pub(super) fn apply(tokens: &Tokens, is_light: bool, cx: &mut App) {
 	Theme::change(if is_light { ThemeMode::Light } else { ThemeMode::Dark }, None, cx);
@@ -37,17 +38,17 @@ pub(super) fn apply(tokens: &Tokens, is_light: bool, cx: &mut App) {
 		theme.radius = px(0.);
 		theme.radius_lg = px(0.);
 	});
-	// Thin 8 px square scrollbars matching the app's craft (transparent track, border thumb
+	// Thin square scrollbars matching the app's craft (transparent track, border thumb
 	// brightening to muted-foreground on hover, zero idle fade timer at rest).
 	BaseTheme::global_mut(cx).scrollbar = ScrollbarTheme::new()
 		.with_mode(ScrollbarMode::Always)
 		.with_motion(ScrollbarMotion::default().with_idle(Duration::ZERO))
 		.with_styles(
 			ScrollbarStyles::default()
-				.track(|s| s.bg(transparent_black()).width(px(8.)))
-				.track_hover(|s| s.bg(transparent_black()).width(px(8.)))
-				.track_active(|s| s.bg(transparent_black()).width(px(8.)))
-				.thumb(|s| s.bg(tokens.surface.border).width(px(8.)).inset(px(0.)).radius(px(0.)))
-				.thumb_hover(|s| s.bg(tokens.text.two).width(px(8.)).inset(px(0.)).radius(px(0.))),
+				.track(|s| s.bg(transparent_black()).width(px(SCROLLBAR_W)))
+				.track_hover(|s| s.bg(transparent_black()).width(px(SCROLLBAR_W)))
+				.track_active(|s| s.bg(transparent_black()).width(px(SCROLLBAR_W)))
+				.thumb(|s| s.bg(tokens.surface.border).width(px(SCROLLBAR_W)).inset(px(0.)).radius(px(0.)))
+				.thumb_hover(|s| s.bg(tokens.text.two).width(px(SCROLLBAR_W)).inset(px(0.)).radius(px(0.))),
 		);
 }

@@ -14,7 +14,7 @@ const KEY_STEP: f32 = 3.;
 /// Side length of an inner concave corner nook (two 4 px steps).
 pub(crate) const NOOK_SIZE: f32 = 8.;
 /// Depth of a dissolving scroll-edge dither band.
-pub(crate) const DITHER_BAND: f32 = 24.;
+const DITHER_BAND: f32 = 24.;
 /// Size of one ordered dither cell in points.
 const DITHER_CELL: f32 = 2.;
 /// Kept share of content (in sixteenths) in each quarter of a dissolving band, from edge inward.
@@ -319,37 +319,33 @@ pub(crate) fn dither_covered(depth_idx: usize, along_idx: usize, depth_cells: us
 	BAYER_RANK[depth_idx % 4][along_idx % 4] >= keep_share
 }
 
-/// Paints a 2 px ordered 4×4 Bayer dither dissolve band in `surface` along `edge`.
-pub(crate) fn dither_strip(edge: DitherEdge, surface: Hsla) -> AnyElement {
-	canvas(
-		|_, _, _| {},
-		move |bounds, (), window, _| {
-			let w = f32::from(bounds.size.width);
-			let h = f32::from(bounds.size.height);
-			let cell = DITHER_CELL;
-			let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
-			let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
-			let (depth_px, along_px) = if upright { (w, h) } else { (h, w) };
-			let depth_cells = (depth_px / cell).ceil() as usize;
-			let along_cells = (along_px / cell).ceil() as usize;
-			if depth_cells == 0 || along_cells == 0 {
-				return;
+/// Paints a 2 px ordered 4×4 Bayer dither dissolve band in `surface` along `edge` of `bounds`,
+/// `DITHER_BAND` deep or as deep as `bounds` allows.
+pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window) {
+	let cell = DITHER_CELL;
+	let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
+	let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
+	let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+	let (depth_px, along_px) = if upright { (w.min(DITHER_BAND), h) } else { (h.min(DITHER_BAND), w) };
+	let depth_cells = (depth_px / cell).ceil() as usize;
+	let along_cells = (along_px / cell).ceil() as usize;
+	// The band's own corner: the far edges count back from the region's right or bottom.
+	let origin = match edge {
+		DitherEdge::Right => bounds.origin + point(px(w - depth_px), px(0.)),
+		DitherEdge::Bottom => bounds.origin + point(px(0.), px(h - depth_px)),
+		DitherEdge::Top | DitherEdge::Left => bounds.origin,
+	};
+	for r in 0..depth_cells {
+		let depth = if far { depth_px - ((r + 1) as f32) * cell } else { (r as f32) * cell };
+		for c in 0..along_cells {
+			if !dither_covered(r, c, depth_cells) {
+				continue;
 			}
-			for r in 0..depth_cells {
-				let depth = if far { depth_px - ((r + 1) as f32) * cell } else { (r as f32) * cell };
-				for c in 0..along_cells {
-					if !dither_covered(r, c, depth_cells) {
-						continue;
-					}
-					let along = (c as f32) * cell;
-					let (x, y) = if upright { (depth, along) } else { (along, depth) };
-					paint_rect(window, bounds.origin, x, y, cell, cell, surface);
-				}
-			}
-		},
-	)
-	.size_full()
-	.into_any_element()
+			let along = (c as f32) * cell;
+			let (x, y) = if upright { (depth, along) } else { (along, depth) };
+			paint_rect(window, origin, x, y, cell, cell, surface);
+		}
+	}
 }
 
 /// Paints a quarter-tone dotted track (2 px squares on a 4 px grid, matching `QUARTER_TONE`)
@@ -385,7 +381,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn dither_strip_is_densest_at_the_edge_and_thins_inward() {
+	fn dither_band_is_densest_at_the_edge_and_thins_inward() {
 		let count_at = |band: usize| (0..4).filter(|&col| dither_covered(band, col, 12)).count();
 		let outer: usize = (0..3).map(count_at).sum();
 		let inner: usize = (9..12).map(count_at).sum();

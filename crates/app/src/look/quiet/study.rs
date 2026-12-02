@@ -13,7 +13,7 @@ use crate::derive::study_suggestions::{COMING_UP_ROWS, Suggestion, suggestion_li
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{status_blocks, step_blocks};
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::study_page::facts_picker::facts_picker_dialog;
 use crate::kit::study_page::topic_box::topic_box;
@@ -91,9 +91,11 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 	let inner = v_flex()
 		.id(reg("study:content"))
 		.w_full()
-		.max_w(tokens.size.page_max_w + side * 2.)
+		// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
+		.max_w(tokens.size.page_max_w + side * 2. - px(SCROLL_GUTTER))
 		.mx_auto()
-		.px(side)
+		.pl(side)
+		.pr(side - px(SCROLL_GUTTER))
 		.pt(px(40.))
 		.pb(px(64.))
 		.gap(px(32.))

@@ -93,10 +93,10 @@ impl Opened {
 
 	/// The share of the printed page's pixels that are near white, in a picture named `name`.
 	fn paper(&mut self, name: &str) -> f32 {
-		let figure = self.bounds(reg("lesson:figure"));
+		let figure = self.bounds(reg("lesson:figure-image"));
 		let window = self.cx.update_window(self.window, |_, window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size())).unwrap();
 		// Only the part inside the window is drawn.
-		let shown = Bounds::new(figure.origin, size(figure.size.width, figure.size.width * (640. / 1200.))).intersect(&window);
+		let shown = figure.intersect(&window);
 		let picture = headless::picture(&mut self.cx, self.window, name);
 		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
 		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
@@ -268,7 +268,7 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 }
 
 #[test]
-fn a_figure_opens_fullscreen_and_esc_closes_it() {
+fn a_figure_enlarges_and_esc_closes_it() {
 	let mut lesson = Opened::at(WIDE);
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
 	let at = lesson.cx.update(|cx| {
@@ -281,7 +281,7 @@ fn a_figure_opens_fullscreen_and_esc_closes_it() {
 	lesson.play(300);
 	lesson.press(&format!("visual-open-{at}"));
 	lesson.play(400);
-	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Open fullscreen did not enlarge the figure");
+	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
 	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
 	headless::picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();

@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, ObjectFit, Rende
 use super::ctl;
 use super::dialog::Open;
 use super::keys::{Key, KeyKind};
-use super::lesson::figure;
+use super::lesson::figure_image;
 use super::pixel;
 use super::words::{Role, Words};
 use crate::derive::learner_files::LearnerFile;
@@ -50,7 +50,7 @@ pub(crate) fn message_files(page: &'static str, at: usize, files: &[LearnerFile]
 fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well, ink) = (tokens.surface.well, tokens.text.two);
-	let Some(image) = figure::inked_image(bytes, true, cx) else {
+	let Some(image) = figure_image::inked_image(bytes, true, cx) else {
 		return Words::new("This picture can't be shown.", Role::Small, ink).named(page, &format!("msg-picture-{at}-{n}")).into_any_element();
 	};
 	let natural = image.size(0);

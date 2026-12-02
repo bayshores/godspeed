@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 use crate::kit::dialog::{self, Card};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -58,7 +58,7 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 			.track_scroll(&scroll)
 			.child(v_flex().w_full().gap(px(4.)).children(rows))
 			.test_support();
-		with_edge_fades(region, &scroll, tokens.dialog.fill).into_any_element()
+		with_edge_fades(region, &scroll, tokens.dialog.fill).mr(px(-SCROLL_GUTTER)).into_any_element()
 	};
 
 	let count_words = match picked_ids.len() {

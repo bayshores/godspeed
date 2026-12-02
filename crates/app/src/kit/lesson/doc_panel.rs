@@ -12,7 +12,7 @@ use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, DOC
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::keys;
-use crate::kit::lesson::figure::inked_image;
+use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::scroll_edges::with_edge_fades;
@@ -195,13 +195,13 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.flex_1()
 		.min_h_0()
 		.gap(px(12.))
-		.px(px(12.))
+		.pl(px(12.))
 		.pb(px(16.))
 		.overflow_y_scroll()
 		.track_scroll(scroll)
 		.on_scroll(move |_: &ScrollEvent, _, cx| {
 			let bounds = watch_scroll.bounds();
-			let content_w = (f32::from(bounds.size.width) - 24.0).max(120.0);
+			let content_w = (f32::from(bounds.size.width) - 12.0).max(120.0);
 			let mut tops = Vec::with_capacity(watch_aspects.len());
 			let mut y = 0.0_f32;
 			for &a in &watch_aspects {

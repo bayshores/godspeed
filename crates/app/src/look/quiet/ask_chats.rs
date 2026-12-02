@@ -78,8 +78,9 @@ pub(super) fn chats_column(model: &AskModel, width: Option<Pixels>, window: &mut
 		.child(body)
 		.child(corner_room::foot(cx))
 		.test_support();
-	// The rows reach 12 px past the card's sides, so their words line up with its title.
-	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1().w_auto().mx(px(-12.));
+	// The rows reach 12 px past the card's left side, so their words line up with its title, and 8
+	// px past its right, where the scrollbar's gutter takes 12 more, leaving the bar 4 px from the edge.
+	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1().ml(px(-12.)).mr(px(-20.));
 
 	let card = sheet(None, cx)
 		.id(reg_fills("ask:chats", "fills the Chats card beside the active Ask chat"))

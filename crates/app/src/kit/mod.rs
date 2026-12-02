@@ -24,6 +24,7 @@ pub(crate) mod dialog;
 pub(crate) mod error_line;
 pub(crate) mod fact_grid;
 pub(crate) mod field;
+pub(crate) mod figure_sheet;
 pub(crate) mod files_in;
 pub(crate) mod files_out;
 pub(crate) mod files_tab;

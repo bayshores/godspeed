@@ -17,7 +17,7 @@ use super::wait::{WaitShow, wait_block};
 use crate::derive::lesson_layout::LEFT_SHARE;
 use crate::kit::demo_card::demo_block;
 use crate::kit::reg;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
@@ -156,6 +156,8 @@ pub(crate) fn book_motion(mode: BookMode, room_w: f32, window: &mut Window, cx: 
 pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyElement>, (side, bottom): (Pixels, Pixels), cx: &App) -> AnyElement {
 	let page = page.clone();
 	let watch_handle = handle.clone();
+	// The scrollbar's gutter comes out of the right padding, or out of the room beside a column with none.
+	let from_pad = side.min(px(SCROLL_GUTTER));
 	let region = div()
 		.id(reg("scroll:lesson:column"))
 		.w_full()
@@ -163,7 +165,8 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		.min_h_0()
 		.flex()
 		.flex_col()
-		.px(side)
+		.pl(side)
+		.pr(side - from_pad)
 		.pt(px(24.))
 		.pb(bottom + corner_room::height(cx))
 		.overflow_y_scroll()
@@ -182,7 +185,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		})
 		.children(items)
 		.test_support();
-	with_edge_fades(region, handle, cx.look().tokens.surface.page).flex_1().into_any_element()
+	with_edge_fades(region, handle, cx.look().tokens.surface.page).flex_1().mr(from_pad - px(SCROLL_GUTTER)).into_any_element()
 }
 
 /// Your turn on the open page: what waits scrolls above the pinned `.lh-answer-box` writing row.
@@ -198,7 +201,7 @@ pub(crate) fn turn_panel(parts: &TurnParts, max_height: Pixels, padding: Pixels,
 		.when(!docked, |el| el.px(padding))
 		.gap(px(20.))
 		.bg(tokens.surface.page)
-		.child(with_edge_fades(div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support(), parts.scroll, tokens.surface.page).flex_shrink(1.))
+		.child(with_edge_fades(div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support(), parts.scroll, tokens.surface.page).flex_shrink(1.).mr(px(-SCROLL_GUTTER)))
 		.child(well)
 		.test_support()
 		.into_any_element()
