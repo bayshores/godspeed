@@ -221,11 +221,14 @@ fn a_scroll_pans_until_the_edge_the_mini_map_moves_the_part_and_a_pinch_over_the
 	for zoom in ZOOMS {
 		let cam = camera_on(zoom, page.center(), page);
 		magnify(&mut cx, window, &frame, cam);
+		// A scroll down (content moving up, as gpui counts it) shows a part further down.
+		send(&mut cx, window, [scroll(page.center(), -120.)]);
+		assert_eq!(camera(&mut cx, &frame), Camera { y: cam.y - 120., ..cam }, "a scroll down did not show more of the page below at {zoom}x");
 		send(&mut cx, window, [scroll(page.center(), 120.)]);
-		assert_eq!(camera(&mut cx, &frame), Camera { y: cam.y - 120., ..cam }, "a scroll did not pan the page at {zoom}x");
+		assert_eq!(camera(&mut cx, &frame), cam, "a scroll up did not go back at {zoom}x");
 
 		// Far past the bottom edge, the pan stops there.
-		send(&mut cx, window, (0..40).map(|_| scroll(page.center(), 400.)));
+		send(&mut cx, window, (0..40).map(|_| scroll(page.center(), -400.)));
 		let bottom = camera(&mut cx, &frame);
 		assert_eq!(bottom.y, Room::of(page.size).h * (1. - zoom), "the pan went past the page's bottom at {zoom}x");
 

@@ -74,9 +74,10 @@ pub(crate) fn pinch_at(cam: Camera, by: f32, at: (f32, f32), room: Room) -> Came
 }
 
 /// A scroll by `dx`, `dy` moves the shown part; `None` at the room's edge in that direction, where
-/// the scroll is the page's own.
+/// the scroll is the page's own. gpui's delta is how far the content moves (a browser's runs the
+/// other way), so the room moves with it, as a scrolled page does.
 pub(crate) fn pan_by(cam: Camera, dx: f32, dy: f32, room: Room) -> Option<Camera> {
-	let next = keep_in_room(Camera { x: cam.x - dx, y: cam.y - dy, ..cam }, room);
+	let next = keep_in_room(Camera { x: cam.x + dx, y: cam.y + dy, ..cam }, room);
 	(next.x != cam.x || next.y != cam.y).then_some(next)
 }
 
@@ -137,9 +138,9 @@ mod tests {
 	fn a_scroll_pans_until_the_rooms_edge_and_the_map_centers_the_part() {
 		let room = Room { w: 800., h: 600. };
 		let cam = Camera { x: -400., y: -300., zoom: 2. };
-		assert_eq!(pan_by(cam, 100., -50., room), Some(Camera { x: -500., y: -250., zoom: 2. }));
+		assert_eq!(pan_by(cam, -100., 50., room), Some(Camera { x: -500., y: -250., zoom: 2. }));
 		let at_edge = Camera { x: -800., y: 0., zoom: 2. };
-		assert_eq!(pan_by(at_edge, 30., -30., room), None, "a scroll past both edges is the page's");
+		assert_eq!(pan_by(at_edge, -30., 30., room), None, "a scroll past both edges is the page's");
 		assert_eq!(pan_by(UNMAGNIFIED, 0., 40., room), None);
 
 		assert_eq!(shown_part(cam, room), Part { x: 0.25, y: 0.25, w: 0.5, h: 0.5 });
