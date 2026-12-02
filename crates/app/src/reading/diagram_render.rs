@@ -38,10 +38,10 @@ pub(crate) struct DiagramPalette {
 
 impl DiagramPalette {
 	pub(crate) fn from_tokens(tokens: &Tokens) -> Self {
-		let page_rgba = Rgba::from(tokens.surface.sheet);
+		let page_rgba = Rgba::from(tokens.surface.well);
 		let luma = 0.2126 * page_rgba.r + 0.7152 * page_rgba.g + 0.0722 * page_rgba.b;
 		Self {
-			page: to_rgb(tokens.surface.sheet),
+			page: to_rgb(tokens.surface.well),
 			raised: to_rgb(tokens.surface.page),
 			hover: to_rgb(tokens.surface.hover),
 			track: to_rgb(tokens.surface.border),

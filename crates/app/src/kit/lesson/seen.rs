@@ -94,8 +94,13 @@ impl LessonSeen {
 
 	/// The plan as the step line draws it. Before the lesson starts it lies open with nothing to fold,
 	/// so the learner sees the steps ahead, while the saved `plan_open` stays as it was.
+	/// A lesson not started yet, waiting on Start, with no turn running.
+	pub(crate) fn unstarted(&self) -> bool {
+		self.work.is_none() && matches!(self.waits, Waits::Nothing(Some(NextKey::Start)))
+	}
+
 	pub(crate) fn plan_at(&self) -> PlanAt<'_> {
-		let unstarted = matches!(self.waits, Waits::Nothing(Some(NextKey::Start)));
+		let unstarted = self.unstarted();
 		PlanAt {
 			steps: &self.plan_steps,
 			jumps: &self.plan_jumps,

@@ -15,8 +15,10 @@ use crate::derive::lesson::letter;
 
 /// Room width from which the lesson lays its sheets side by side.
 pub(crate) const WIDE_ROOM: f32 = 1000.0;
-/// Three lines of a problem's text: the height a folded strip keeps.
-pub(crate) const FOLD_MIN: f32 = 96.0;
+/// The most lines of the current part a folded strip shows.
+const FOLD_LINES: usize = 4;
+/// The least height the open strip's problem gets.
+pub(crate) const OPEN_MIN: f32 = 96.0;
 /// Gap between sheets side by side, as on the Ask page.
 pub(crate) const SHEETS_GAP: f32 = 24.0;
 /// The problem card's share of the sheets' width, and its narrowest and widest.
@@ -61,9 +63,20 @@ pub(crate) fn problem_card_w(pair_w: f32, printed_page: bool) -> f32 {
 
 /// How tall the open strip's problem may be: a share of the sheets' height `area_h`, and never so
 /// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
-/// `chrome` for the paddings and gap around them). Never below the folded height.
+/// `chrome` for the paddings and gap around them). Never below `OPEN_MIN`.
 pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
-	(area_h * STRIP_SHARE).min(area_h - foot_h - TALK_MIN_H - chrome).max(FOLD_MIN)
+	(area_h * STRIP_SHARE).min(area_h - foot_h - TALK_MIN_H - chrome).max(OPEN_MIN)
+}
+
+/// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room
+/// shrinks so the conversation keeps `TALK_MIN_H`, down to none (the strip's head alone). Before the
+/// room is measured (`area_h` 0) it shows them all.
+pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32) -> usize {
+	if area_h <= 0. {
+		return FOLD_LINES;
+	}
+	let room = area_h - foot_h - TALK_MIN_H - chrome;
+	((room / line_h).floor().max(0.) as usize).min(FOLD_LINES)
 }
 
 /// Whether a pinned problem is folded (`turn-fold-model.ts`): honors the learner's choice for this
@@ -321,7 +334,15 @@ mod tests {
 		assert!(problem_folded(false, Some(false)), "Less overrides initial whole");
 		assert_eq!(strip_open_cap(1000., 120., 80.), 600.);
 		assert_eq!(strip_open_cap(600., 120., 80.), 240.);
-		assert_eq!(strip_open_cap(300., 120., 80.), FOLD_MIN);
+		assert_eq!(strip_open_cap(300., 120., 80.), OPEN_MIN);
+	}
+
+	#[test]
+	fn the_folded_excerpt_gives_way_in_a_short_room_down_to_no_lines() {
+		assert_eq!(excerpt_lines(0., 120., 200., 28.), 4, "unmeasured shows all four");
+		assert_eq!(excerpt_lines(900., 120., 200., 28.), 4);
+		assert_eq!(excerpt_lines(540., 120., 200., 28.), 2);
+		assert_eq!(excerpt_lines(400., 120., 200., 28.), 0, "the head alone");
 	}
 
 	#[test]

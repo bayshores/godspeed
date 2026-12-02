@@ -1,4 +1,4 @@
-//! The sheet a picture lies on in the reading column: a diagram, a figure the teacher drew or a
+//! The inset a picture lies in in the reading column: a diagram, a figure the teacher drew or a
 //! printed page. Its keys stand in a bar above the picture, always shown, so none lies on it.
 
 use gpui_kit::assets::IconName;
@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Hsla, MouseButton, SharedString, TestSupportExt as _, div, px};
 
 use super::keys::{Key, KeyKind};
-use super::sheet::sheet;
+use super::sheet::inset;
 use super::words::{Role, Words};
 use super::{ctl, reg};
 
@@ -25,7 +25,7 @@ pub(crate) fn figure_key(page: &str, thing: &str, icon: IconName, words: impl In
 pub(crate) fn figure_sheet(region: &str, keys: Vec<AnyElement>, picture: impl IntoElement, cx: &App) -> AnyElement {
 	// A press on the bar is the bar's own, so a picture that opens on a click does not take it too.
 	let bar = h_flex().w_full().justify_end().gap(px(6.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(keys);
-	sheet(None, cx)
+	inset(cx)
 		.id(reg(region))
 		.w_full()
 		.flex()

@@ -15,7 +15,7 @@ use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -121,7 +121,7 @@ pub(crate) fn approval_card_with(
 			plan_body(page_name, item, title, summary.as_ref(), *weight_tier, weight_label.as_ref(), items, &state.checked, &suffix, state.steering.as_ref(), &actions, window, cx)
 		}
 	};
-	sheet(None, cx)
+	inset(cx)
 		.id(reg(&format!("{page_name}:allow{suffix}")))
 		.w_full()
 		.flex()

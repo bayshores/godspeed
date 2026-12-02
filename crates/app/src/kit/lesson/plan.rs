@@ -101,7 +101,7 @@ pub(crate) fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Token
 /// A plan lesson's row, folded or open.
 fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Div {
 	let lit = lit_share(at.lit, window, cx);
-	let map = if at.open { mini_map(page, at, color, cx) } else { None };
+	let map = if at.open && at.folds { mini_map(page, at, color, cx) } else { None };
 	let tokens = &cx.look().tokens;
 	let tone = |step: usize| step_tone(at, step, color, tokens);
 	let content = if at.open {

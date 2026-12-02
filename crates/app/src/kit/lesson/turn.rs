@@ -152,7 +152,7 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 		.w_full()
 		.p(px(14.))
 		.gap(px(8.))
-		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
+		.child(pixel::notched_backdrop(tokens.surface.well, None))
 		.child(h_flex().gap(px(12.)).child(given).children(word))
 		.children(right)
 		.test_support()

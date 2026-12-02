@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Hsla, TestSupportExt as _, div, px, rgb};
 
 use crate::kit::reg;
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, VaultNoteCard};
@@ -52,7 +52,7 @@ fn note_card(card: &VaultNoteCard, at: usize, fallback_accent: Hsla, cx: &App) -
 	}
 	let recall = card.recall.as_ref().map(|q| Words::new(q.clone(), Role::Ui, tokens.text.two).named("lesson", &format!("note-recall-{at}")).clamped(3));
 	let mark = (card.kind == NoteKind::Mine).then(|| Words::new("Yours", Role::Count, tokens.text.three).named("lesson", &format!("note-mark-{at}")));
-	sheet(None, cx)
+	inset(cx)
 		.id(reg(&format!("lesson:note-page-{at}")))
 		.min_w(px(152.))
 		.w(px(156.))

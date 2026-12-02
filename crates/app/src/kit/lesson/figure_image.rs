@@ -180,10 +180,10 @@ pub(super) fn cached_visual(svg: &str, inks: [Rgb; 4], cx: &mut App) -> Option<(
 	}
 }
 
-/// The inks a figure is drawn in: text, quiet text, the space's color and the sheet it lies on.
+/// The inks a figure is drawn in: text, quiet text, the space's color and the well it lies in.
 pub(super) fn figure_inks(accent: Hsla, cx: &App) -> [Rgb; 4] {
 	let tokens = &cx.look().tokens;
-	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.sheet)]
+	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.well)]
 }
 
 /// The figure's SVG as shown, recolored in `inks` when it can be, so a download matches the page.

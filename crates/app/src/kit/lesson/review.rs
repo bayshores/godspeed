@@ -10,7 +10,7 @@ use gs_json::Json;
 use crate::derive::lesson::{Verdict, answer_was};
 use crate::kit::keys;
 use crate::kit::reg;
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
@@ -210,7 +210,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 			.children(source)
 	});
 
-	sheet(None, cx)
+	inset(cx)
 		.id(reg("lesson:review-card"))
 		.w_full()
 		.flex()

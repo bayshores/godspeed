@@ -18,7 +18,7 @@ use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::keys::{self, Key};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::placeholder::block;
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -152,7 +152,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let InlineDiagram { key, source, image, natural: (nat_w, nat_h), col_w, host } = spec;
 	let tokens = &cx.look().tokens;
 	let radius = tokens.radius.row;
-	let sheet_bg = tokens.surface.sheet;
+	let well = tokens.surface.well;
 	let text_two = tokens.text.two;
 	let max_w = (col_w - 36.).max(180.);
 	// Never stretch a small diagram wider than its natural 16px-font width; shrink wide ones to fit.
@@ -174,7 +174,7 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 		.w(px(disp_w))
 		.h(px(disp_h))
 		.rounded(radius)
-		.bg(sheet_bg)
+		.bg(well)
 		.overflow_hidden()
 		.cursor_pointer()
 		.child(img(ImageSource::Render(image)).w(px(disp_w)).h(px(disp_h)))
@@ -247,7 +247,7 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 		.w_full()
 		.py(px(8.))
 		.child(
-			sheet(None, cx)
+			inset(cx)
 				.id(reg(&format!("reading:mermaid-error-{key}")))
 				.w_full()
 				.flex()
@@ -274,14 +274,14 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 /// The diagram fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
 pub(crate) fn enlarged_diagram((source, view): (&SharedString, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let palette = DiagramPalette::from_tokens(&cx.look().tokens);
-	let (sheet_bg, wrong) = {
+	let (well, wrong) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.sheet, tokens.bar.wrong)
+		(tokens.surface.well, tokens.bar.wrong)
 	};
 	match request_diagram(source, palette, true, window, cx) {
 		DiagramState::Pending => div().w_full().h(height).flex().items_center().justify_center().child(block(px(640.), px(220.), cx)).into_any_element(),
 		DiagramState::Ready(diagram) => {
-			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height, fill: sheet_bg };
+			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height, fill: well };
 			fit_view(spec, view, img(ImageSource::Render(diagram.image)).size_full().into_any_element(), window, cx)
 		}
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),

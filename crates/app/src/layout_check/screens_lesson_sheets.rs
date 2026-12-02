@@ -11,7 +11,7 @@ use super::lesson_fixture::{self, CHAT_ID};
 use super::lesson_views::{load_arrival, play_for};
 use super::reach::click_in_sight;
 use super::screens_lesson_layout::long_homework_problem;
-use super::{check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
@@ -80,6 +80,14 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 			});
 		});
 		settle(&mut cx, window);
+		// A lesson follows its conversation's end, as a real one rests.
+		cx.update(|cx| page.update(cx, |page, _| page.column.scroll_to_bottom()));
+		settle(&mut cx, window);
+		let (offset, end) = cx.update(|cx| {
+			let column = &page.read(cx).column;
+			(f32::from(column.offset().y), f32::from(column.max_offset().y))
+		});
+		assert!((offset + end).abs() <= 1., "the conversation rests {} pt above its end at {width}, so a bottom fade would paint", offset + end);
 		let breaches = check_frame_rules(&mut cx, window, class, false);
 		assert!(breaches.is_empty(), "homework lesson at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework lesson asks frames at rest at {width}");
@@ -92,6 +100,53 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 				.unwrap();
 			let (room_h, talk_h) = (f32::from(room.size.height), f32::from(talk.size.height));
 			assert!(talk_h >= 0.45 * room_h, "the conversation shows {talk_h} of the room's {room_h} with the strip folded at 720");
+		}
+	}
+}
+
+#[test]
+fn an_unstarted_lesson_holds_its_plan_and_start_in_the_middle_and_the_row_glides_down_on_start() {
+	for (width, class) in WIDTHS {
+		for reduce_motion in [false, true] {
+			let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+			cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+			let page = load_arrival(&mut cx, &frame);
+			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::Start)), cx)));
+			settle(&mut cx, window);
+			if !reduce_motion {
+				headless::picture(&mut cx, window, &format!("unstarted-{width}"));
+			}
+			let breaches = check_frame_rules(&mut cx, window, class, false);
+			assert!(breaches.is_empty(), "unstarted lesson at {width}:\n{}", breaches.join("\n"));
+			let (sheet, row, plan_key, map) = cx
+				.update_window(window, |_, window, _| {
+					(
+						window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
+						window.find(reg("lesson:writing")).bounds(),
+						window.try_find(ctl("lesson", "plan")).is_some(),
+						window.try_find(ctl("lesson", "plan-map-open")).is_some(),
+					)
+				})
+				.unwrap();
+			assert!(!plan_key && !map, "an unstarted lesson's plan is plain, with no key or map, at {width}");
+			let room_mid = f32::from(sheet.origin.y + sheet.size.height / 2.);
+			assert!(f32::from(row.bottom()) < f32::from(sheet.bottom()) - 60. && f32::from(row.top()) > room_mid - 260., "Start's row stands in the sheet's middle at {width}");
+			let before = f32::from(row.top());
+
+			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(None), cx)));
+			play_for(&mut cx, window, 60);
+			let moving = f32::from(cx.update_window(window, |_, window, _| window.find(reg("lesson:writing")).bounds().top()).unwrap());
+			settle(&mut cx, window);
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the row still moves after Start at {width}");
+			let rest = f32::from(cx.update_window(window, |_, window, _| window.find(reg("lesson:writing")).bounds().top()).unwrap());
+			assert!(rest > before + 20., "the row goes down to the sheet's foot on Start at {width}");
+			if reduce_motion {
+				assert!((moving - rest).abs() < 1., "under reduced motion the row is at the foot at once ({moving} against {rest}) at {width}");
+			} else {
+				assert!(moving < rest - 1., "the row glides to the foot on Start ({moving} against {rest}) at {width}");
+			}
+			let after = check_frame_rules(&mut cx, window, class, false);
+			assert!(after.is_empty(), "started lesson at {width}:\n{}", after.join("\n"));
 		}
 	}
 }

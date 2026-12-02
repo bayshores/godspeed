@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px, relative};
 
 use super::ask_chats::chats_column;
 use super::ask_ideas::{send_idea, try_asking};
@@ -47,6 +47,13 @@ const THREAD_MAX_W: f32 = 820.;
 pub(crate) fn glide_duration_ms(distance: f32) -> u64 {
 	let share = (distance.abs() / 420.).clamp(0., 1.);
 	(110. + share * 210.).round() as u64
+}
+
+/// How far a writing row gliding by `dy` since `started` over `ms` still lies from its rest, or
+/// None once it has arrived. The lesson's row from an unstarted lesson's middle glides the same way.
+pub(crate) fn row_glide_offset((dy, started, ms): (f32, Moment, u64), window: &mut Window, cx: &App) -> Option<Pixels> {
+	let t = started.at(Move::ms(ms, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx);
+	(t < 1.).then(|| px(dy * (1. - t)))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -321,17 +328,13 @@ fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyEleme
 	let glide = glide_state(window, cx);
 	let glide_offset = {
 		let active = glide.read(cx).active;
-		if let Some((dy, started, dur_ms)) = active {
-			let mv = Move::ms(dur_ms, Curve::Bezier(0.2, 0., 0., 1.));
-			let t = started.at(mv, Duration::ZERO, Travel::Place, window, cx);
-			if t >= 1. {
+		match active.map(|active| row_glide_offset(active, window, cx)) {
+			Some(Some(offset)) => offset,
+			Some(None) => {
 				glide.update(cx, |st, _| st.active = None);
 				px(0.)
-			} else {
-				px(dy * (1. - t))
 			}
-		} else {
-			px(0.)
+			None => px(0.),
 		}
 	};
 	let glide_measure = glide.clone();

@@ -89,7 +89,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let (page_well, surface_page, text_one, text_two, status_right, status_wrong, selected, on_main, chip_h) = {
 		let t = &cx.look().tokens;
-		(t.surface.page_well, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.wrong, t.surface.selected, t.text.on_main, t.size.chip)
+		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.wrong, t.surface.selected, t.text.on_main, t.size.chip)
 	};
 	let card_bg = flash_tone.map_or(page_well, |tone| page_well.interpolate(&tone, flash));
 	let q_ink = text_two.interpolate(&surface_page, flash);
@@ -250,7 +250,7 @@ pub(crate) fn thinking_row(
 	let box_el = if in_card {
 		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_glided)
 	} else {
-		let well_bg = cx.look().tokens.surface.page_well;
+		let well_bg = cx.look().tokens.surface.well;
 		v_flex()
 			.id(reg(&format!("lesson:{thing}")))
 			.relative()

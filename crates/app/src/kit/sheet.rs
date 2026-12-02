@@ -18,3 +18,9 @@ pub(crate) fn sheet(space_color: Option<usize>, cx: &App) -> Div {
 		.pb(px(4.))
 		.child(pixel::stepped_sheet_backdrop(tokens.surface.sheet, tokens.sheet_lip_for(space_color)))
 }
+
+/// A block set into a sheet (a figure, a review card, an Allow card, a note page): the sheet's
+/// well fill in a notched box, so it reads as inset rather than as a second sheet on the first.
+pub(crate) fn inset(cx: &App) -> Div {
+	div().relative().child(pixel::notched_backdrop(cx.look().tokens.surface.well, None))
+}

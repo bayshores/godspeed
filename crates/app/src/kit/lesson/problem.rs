@@ -1,8 +1,9 @@
 //! The open homework or practice problem on its own sheet:
 //! - From 1000 points of room (`TurnPlace::Left`), a card left of the lesson sheet, as tall as it,
 //!   scrolling inside when the problem is longer.
-//! - In one column (`TurnPlace::Pinned`), a strip over the lesson sheet. Folded it shows three
-//!   lines; "Whole problem" glides it open to its text, up to its cap, and then reads "Less".
+//! - In one column (`TurnPlace::Pinned`), a strip over the lesson sheet. Folded it is a still
+//!   excerpt, whole lines of the part the learner is on, with no scroll; "Whole problem" glides it
+//!   open to its text, up to its cap, scrolling there, and then reads "Less".
 //! - A printed problem page carries "As printed" and "Enlarge" in the sheet's head row.
 
 use gpui_kit::assets::IconName;
@@ -12,7 +13,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::figure_image::inked_image;
-use crate::derive::lesson_layout::FOLD_MIN;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::choices::parse_choice_key;
@@ -46,19 +46,32 @@ pub(crate) struct StripFold {
 	pub(crate) folded: bool,
 	/// The most the problem takes open; past it the problem scrolls inside the strip.
 	pub(crate) open_cap: f32,
+	/// The whole lines of the current part the folded strip shows; none leaves its head alone.
+	pub(crate) lines: usize,
 }
 
-/// Whether a problem may be longer than the folded strip, so "Whole problem" is worth showing.
-/// A problem with choices never folds.
-pub(crate) fn problem_exceeds_fold(problem: &OpenProblem) -> bool {
+/// The paragraphs of a problem's statement.
+fn paragraphs(problem: &OpenProblem) -> impl Iterator<Item = &str> {
+	problem.statement.split("\n\n").map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// The paragraph the folded strip shows: the part the learner is on, else the statement's first.
+fn current_paragraph(problem: &OpenProblem) -> Option<(usize, &str)> {
+	let on_part = |(_, para): &(usize, &str)| problem.part.as_deref().is_some_and(|part| matches_part_prefix(para, part));
+	paragraphs(problem).enumerate().find(on_part).or_else(|| paragraphs(problem).enumerate().next())
+}
+
+/// Whether a problem is longer than its folded excerpt of `lines`, so "Whole problem" is worth
+/// showing. A problem with choices never folds.
+pub(crate) fn problem_exceeds_fold(problem: &OpenProblem, lines: usize) -> bool {
 	if problem.choices.is_some() {
 		return false;
 	}
-	if problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+	if lines == 0 || paragraphs(problem).count() > 1 || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		return true;
 	}
-	let line_count = problem.statement.lines().map(|l| (l.len() / 56).max(1)).sum::<usize>();
-	(line_count as f32 * 28.0 + 32.0) > FOLD_MIN
+	// About 56 characters to a line in the strip's narrowest column.
+	current_paragraph(problem).is_some_and(|(_, para)| para.len().div_ceil(56) > lines)
 }
 
 /// The open problem's sheet: the card in a wide room, the strip in one column.
@@ -82,7 +95,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone()), window, cx)));
 		[as_printed, enlarge]
 	});
-	let fold_key = pane.strip.filter(|_| problem_exceeds_fold(problem)).map(|fold| {
+	let fold_key = pane.strip.filter(|fold| problem_exceeds_fold(problem, fold.lines)).map(|fold| {
 		let page = pane.page.clone();
 		let label = if fold.folded { "Whole problem" } else { "Less" };
 		Key::new(ctl("lesson", "turn-whole"), KeyKind::OnRaised)
@@ -109,9 +122,13 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let sheet_bg = cx.look().tokens.surface.sheet;
 
 	if let Some(fold) = pane.strip {
-		let limit = if fold.folded { FOLD_MIN } else { fold.open_cap };
-		let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(limit)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
-		let framed = with_edge_fades(scroller, pane.scroll, sheet_bg);
+		let shown = if fold.folded {
+			excerpt(problem, pane.printed, spot, fold.lines, cx)
+		} else {
+			let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
+			Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
+		};
+		let body = div().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).children(shown);
 		return sheet(pane.space_color, cx)
 			.id(reg("lesson:problem-strip"))
 			.w_full()
@@ -123,7 +140,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.pb(px(20.))
 			.gap(px(12.))
 			.children(head)
-			.child(div().mr(px(-SCROLL_GUTTER)).child(glide("lesson:problem-pin", framed, window, cx)))
+			.child(glide("lesson:problem-pin", body, window, cx))
 			.test_support()
 			.into_any_element();
 	}
@@ -150,6 +167,29 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		.into_any_element()
 }
 
+/// The folded strip's still excerpt: `lines` whole lines of the current part (or the top of a
+/// printed page), cut at a line's foot with no fade. None with no lines to show.
+fn excerpt(problem: &OpenProblem, printed: bool, accent: Hsla, lines: usize, cx: &mut App) -> Option<AnyElement> {
+	if lines == 0 {
+		return None;
+	}
+	let line_h = f32::from(cx.look().tokens.type_.reading.line);
+	let shown: AnyElement = if problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+		problem_body(problem, printed, accent, cx)
+	} else {
+		let (at, para) = current_paragraph(problem)?;
+		paragraph(problem, at, para, accent, cx)
+	};
+	Some(div().id(reg("lesson:problem-excerpt")).w_full().max_h(px(line_h * lines as f32)).overflow_hidden().child(shown).test_support().into_any_element())
+}
+
+/// One paragraph of a problem's statement, the part the learner is on marked at its left.
+fn paragraph(problem: &OpenProblem, at: usize, para: &str, accent: Hsla, cx: &App) -> AnyElement {
+	let active_part = problem.part.as_deref().is_some_and(|part| matches_part_prefix(para, part));
+	let line = in_role(Role::Reading, cx.look().tokens.text.one, cx).w_full().child(math_line(("lesson-problem", at), SharedString::from(para.to_owned())));
+	if active_part { div().w_full().pl(px(12.)).border_l_2().border_color(accent).child(line).into_any_element() } else { line.into_any_element() }
+}
+
 fn problem_body(problem: &OpenProblem, printed: bool, accent: Hsla, cx: &mut App) -> AnyElement {
 	if let Some(piece) = &problem.piece
 		&& let Some(bytes) = &piece.bytes
@@ -166,24 +206,8 @@ fn problem_body(problem: &OpenProblem, printed: bool, accent: Hsla, cx: &mut App
 			.test_support()
 			.into_any_element();
 	}
-	let text_one = cx.look().tokens.text.one;
-	let paragraphs: Vec<AnyElement> = problem
-		.statement
-		.split("\n\n")
-		.filter(|p| !p.trim().is_empty())
-		.enumerate()
-		.map(|(i, para)| {
-			let trimmed = para.trim();
-			let active_part = problem.part.as_deref().is_some_and(|part| matches_part_prefix(trimmed, part));
-			let line = in_role(Role::Reading, text_one, cx).w_full().child(math_line(("lesson-problem", i), SharedString::from(trimmed.to_owned())));
-			if active_part {
-				div().w_full().pl(px(12.)).border_l_2().border_color(accent).child(line).into_any_element()
-			} else {
-				line.into_any_element()
-			}
-		})
-		.collect();
-	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).children(paragraphs).test_support().into_any_element()
+	let shown: Vec<AnyElement> = paragraphs(problem).enumerate().map(|(at, para)| paragraph(problem, at, para, accent, cx)).collect();
+	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).children(shown).test_support().into_any_element()
 }
 
 fn matches_part_prefix(paragraph: &str, part: &str) -> bool {

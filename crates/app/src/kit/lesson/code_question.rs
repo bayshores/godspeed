@@ -113,7 +113,7 @@ impl Render for CodeEditorBox {
 			.id(reg("lesson:code-editor"))
 			.w_full()
 			.rounded(tokens.radius.field)
-			.bg(tokens.surface.page_well)
+			.bg(tokens.surface.well)
 			.border_1()
 			.border_color(tokens.surface.edge)
 			.overflow_hidden()

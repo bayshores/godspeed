@@ -36,7 +36,7 @@ impl CopyState {
 pub(crate) fn actions(owner: u64, block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (page_well, text_two, right, hover_mv) = {
 		let look = cx.look();
-		(look.tokens.surface.page_well, look.tokens.text.two, look.tokens.status.right, look.moves.hover)
+		(look.tokens.surface.well, look.tokens.text.two, look.tokens.status.right, look.moves.hover)
 	};
 	let place = block.span.map_or(0, |span| span.start);
 	let key = format!("{owner}-{place}");

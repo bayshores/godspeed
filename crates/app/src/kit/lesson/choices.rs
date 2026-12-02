@@ -211,7 +211,7 @@ fn row(
 		Mark::Right => tokens.status.right_wash,
 		Mark::Wrong => tokens.status.wrong_wash,
 		Mark::None if picked => tokens.surface.selected,
-		Mark::None => tokens.surface.page_well,
+		Mark::None => tokens.surface.well,
 	};
 	let fill = window.with_element_namespace(ctl("lesson", &thing), |window| motion::to("wash", wash, moves.verdict, Travel::Tone, window, cx));
 	h_flex()
@@ -246,7 +246,7 @@ fn open_choice_plate(
 	let PlatePointer { over, held } = *pointer.read(cx);
 	let (hover_mv, press_mv, well_bg, hover_bg, ink_bg, walked_ring, radius) = {
 		let look = cx.look();
-		(look.moves.hover, look.moves.press, look.tokens.surface.page_well, look.tokens.surface.hover, look.tokens.text.one, look.tokens.text.three, look.tokens.radius.block)
+		(look.moves.hover, look.moves.press, look.tokens.keys.on_raised.face.rest, look.tokens.keys.on_raised.face.hover, look.tokens.text.one, look.tokens.text.three, look.tokens.radius.block)
 	};
 	let (lift, press, bg) = window.with_element_namespace(id.clone(), |window| {
 		let mv = if over { hover_mv.enter } else { hover_mv.leave };

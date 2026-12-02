@@ -36,8 +36,8 @@ const SHAPE: f32 = 1200. / 640.;
 /// The page piece in the reading column on its sheet, `printed` or in the look's ink, with "As
 /// printed" above it and its caption below.
 pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool, cx: &mut App) -> AnyElement {
-	let sheet_bg = cx.look().tokens.surface.sheet;
-	let picture = picture_on(&data.bytes, printed, sheet_bg, cx);
+	let well = cx.look().tokens.surface.well;
+	let picture = picture_on(&data.bytes, printed, well, cx);
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).selected(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
@@ -132,7 +132,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: u
 /// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over
 /// the lesson.
 pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let fill = cx.look().tokens.surface.sheet;
+	let fill = cx.look().tokens.surface.well;
 	picture_on(bytes, printed, fill, cx).map(|image| {
 		let natural = image.size(0);
 		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
@@ -144,7 +144,7 @@ pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitVie
 /// The figure fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
 pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inks = figure_inks(accent, cx);
-	let fill = cx.look().tokens.surface.sheet;
+	let fill = cx.look().tokens.surface.well;
 	cached_visual(svg, inks, cx).map(|(image, w, h)| {
 		let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
 		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
