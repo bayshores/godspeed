@@ -12,12 +12,13 @@ use crate::derive::lesson_layout::{SHEETS_GAP, TALK_MIN_H, TurnPlace, WIDE_ROOM,
 use crate::kit::lesson::book::{BookGeometry, BookMode, BookMotion, MEASURE, asked_floor, book_geometry, book_motion, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::plan::plan;
-use crate::kit::lesson::problem::{ProblemPane, StripFold, open_problem_pane};
+use crate::kit::lesson::problem::{ProblemPane, STRIP_FOOT, STRIP_GAP, STRIP_TOP, StripFold, open_problem_pane};
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
 use crate::kit::sheet::sheet;
-use super::ask::{glide_duration_ms, row_glide_offset};
+use super::ask::{SHEET_FOOT, SHEET_SIDE, SHEET_TOP};
+use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -26,11 +27,16 @@ use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonModel, Waits};
 use crate::records::lesson_sheets::OpenProblem;
 
-/// A sheet's sides, as the Ask page's chat sheet has them.
-const SHEET_SIDE: f32 = 32.;
-/// What the strip's cap leaves out besides the writing row: the strip's head, paddings and the gap
-/// under it, and the lesson sheet's edges.
-const STRIP_CHROME: f32 = 78. + 20. + SHEET_EDGES;
+/// The writing row's glide from an unstarted lesson's middle to the sheet's foot.
+const START_GLIDE: &str = "lesson:start-glide";
+/// The room between the problem strip and the lesson sheet under it.
+const STRIP_APART: f32 = 20.;
+
+/// What the strip's cap leaves out besides the writing row: the strip's head row, its paddings and
+/// the gap under the head, the room under the strip, and the lesson sheet's edges.
+fn strip_chrome(cx: &App) -> f32 {
+	f32::from(cx.look().tokens.size.small_key) + STRIP_TOP + STRIP_FOOT + STRIP_GAP + STRIP_APART + SHEET_EDGES
+}
 
 /// The lesson, with an enlarged diagram or figure over it while one is open.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -108,24 +114,8 @@ struct SheetsRoom {
 	foot: f32,
 }
 
-/// The writing row's trip from the middle of an unstarted lesson to the lesson sheet's foot when
-/// Start is pressed, as the Ask page's row travels from a new chat to its foot.
-#[derive(Clone, Copy, Default)]
-struct StartGlide {
-	unstarted: bool,
-	/// Where the row stood in the unstarted lesson, on the last frame drawn.
-	row_top: Option<f32>,
-	/// Start was pressed; the glide begins once the row's rest at the foot is measured.
-	pending: bool,
-	active: Option<(f32, Moment, u64)>,
-}
-
-fn start_glide(window: &mut Window, cx: &mut App) -> Entity<StartGlide> {
-	window.use_keyed_state("lesson:start-glide", cx, |_, _| StartGlide::default())
-}
-
-/// The lesson sheet's top and bottom padding with its lip.
-const SHEET_EDGES: f32 = 8. + 24. + 4.;
+/// The lesson sheet's top and foot padding; the foot's holds the sheet's lip.
+const SHEET_EDGES: f32 = SHEET_TOP + SHEET_FOOT;
 
 /// The page's frame, as Ask's: centered at most `page_max_w` wide, the step line across it, and the
 /// sheets under it down to the page's foot.
@@ -142,13 +132,8 @@ fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, 
 	let motion = book_motion(mode, room_w, window, cx);
 	let geom = book_geometry(room_w, f32::from(side), seen.has_printed_problem);
 	let unstarted = seen.unstarted();
-	start_glide(window, cx).update(cx, |glide, _| {
-		if unstarted {
-			*glide = StartGlide { unstarted: true, row_top: glide.row_top, ..StartGlide::default() };
-		} else if glide.unstarted {
-			(glide.unstarted, glide.pending) = (false, true);
-		}
-	});
+	// On Start the writing row glides from the sheet's middle to its foot, as Ask's does.
+	row_glide(START_GLIDE, unstarted, window, cx);
 	// Before Start the plan lies in the sheet's middle over the writing row, and the step line is
 	// empty; after it the plan glides back into the step line.
 	let plan_el = plan(&model.page, seen.plan_at(), accent, window, cx);
@@ -199,7 +184,7 @@ fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, 
 
 /// A lesson sheet's frame: Ask's chat sheet, reaching the foot of the room it is in.
 fn lesson_sheet(space_color: Option<usize>, cx: &App) -> Div {
-	sheet(space_color, cx).min_w_0().min_h_0().flex().flex_col().px(px(SHEET_SIDE)).pt(px(8.)).pb(px(24.))
+	sheet(space_color, cx).min_w_0().min_h_0().flex().flex_col().px(px(SHEET_SIDE)).pt(px(SHEET_TOP)).pb(px(SHEET_FOOT))
 }
 
 /// The reading column, centered at most `MEASURE` wide, with "Latest" under it while the learner
@@ -218,15 +203,8 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	let cap = (room.area - SHEET_EDGES - TALK_MIN_H).max(floor);
 	let panel = turn_w.map(|width| {
 		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), width), window, cx);
-		let glide = start_glide(window, cx);
-		let offset = match glide.read(cx).active.map(|active| row_glide_offset(active, window, cx)) {
-			Some(Some(offset)) => offset,
-			Some(None) => {
-				glide.update(cx, |glide, _| glide.active = None);
-				px(0.)
-			}
-			None => px(0.),
-		};
+		let glide = row_glide(START_GLIDE, false, window, cx);
+		let offset = offset(&glide, window, cx);
 		v_flex()
 			.w_full()
 			.max_w(px(MEASURE))
@@ -236,20 +214,7 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 			.when(room.area > 0., |el| el.max_h(px(cap)))
 			.relative()
 			.top(offset)
-			.on_children_prepainted(move |children, _, cx| {
-				let Some(rest) = children.first().map(|row| f32::from(row.origin.y - offset)) else { return };
-				let (pending, from) = (glide.read(cx).pending, glide.read(cx).row_top);
-				if let (true, Some(from)) = (pending, from) {
-					glide.update(cx, |glide, cx| {
-						glide.pending = false;
-						let dy = from - rest;
-						if dy.abs() > 2. {
-							glide.active = Some((dy, Moment::now(cx), glide_duration_ms(dy)));
-							cx.notify();
-						}
-					});
-				}
-			})
+			.on_children_prepainted(measure_rest(&glide, offset, <[_]>::first))
 			.child(panel)
 	});
 	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, items, cx));
@@ -276,16 +241,8 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 fn unstarted_sheet(parts: &Parts<'_>, plan: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let column_w = px((parts.geom.pair_w - 2. * SHEET_SIDE).min(MEASURE));
 	let panel = turn_panel(&parts.seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), column_w), window, cx);
-	let glide = start_glide(window, cx);
-	let row = div()
-		.w_full()
-		.on_children_prepainted(move |children, _, cx| {
-			let Some(top) = children.first().map(|row| f32::from(row.origin.y)) else { return };
-			if glide.read(cx).row_top != Some(top) {
-				glide.update(cx, |glide, _| glide.row_top = Some(top));
-			}
-		})
-		.child(panel);
+	let glide = row_glide(START_GLIDE, true, window, cx);
+	let row = div().w_full().on_children_prepainted(measure_from(&glide)).child(panel);
 	let group = v_flex().w_full().max_w(px(MEASURE)).mx_auto().gap(px(24.)).children(plan).child(row);
 	let centered = v_flex().w_full().min_h_full().justify_center().pt(px(20.)).pb(px(20.)).child(group);
 	let scroll = div()
@@ -371,12 +328,12 @@ fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElemen
 	let column_w = px((parts.geom.pair_w - 2. * SHEET_SIDE).min(MEASURE));
 	let strip = parts.seen.open_problem.as_ref().filter(|_| parts.place == TurnPlace::Pinned).map(|problem| {
 		let room = *measured.read(cx);
-		let open_cap = strip_open_cap(room.area, room.foot, STRIP_CHROME);
-		// The excerpt also leaves the gap between the strip's head and its text.
+		let chrome = strip_chrome(cx);
+		let open_cap = strip_open_cap(room.area, room.foot, chrome);
 		let line_h = f32::from(cx.look().tokens.type_.reading.line);
-		let lines = excerpt_lines(room.area, room.foot, STRIP_CHROME + 12., line_h);
+		let lines = excerpt_lines(room.area, room.foot, chrome, line_h);
 		let fold = StripFold { folded: parts.seen.problem_folded, open_cap, lines };
-		div().w_full().pb(px(20.)).child(problem_sheet(parts, problem, Some(fold), window, cx))
+		div().w_full().pb(px(STRIP_APART)).child(problem_sheet(parts, problem, Some(fold), window, cx))
 	});
 	// The strip comes and goes by gliding, so the lesson sheet under it grows and shrinks smoothly.
 	let strip = glide("lesson:strip", div().w_full().children(strip), window, cx);

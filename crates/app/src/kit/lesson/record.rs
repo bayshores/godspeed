@@ -87,11 +87,11 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => 0.,
 	};
 
-	let (page_well, surface_page, text_one, text_two, status_right, status_wrong, selected, on_main, chip_h) = {
+	let (plate_fill, surface_page, text_one, text_two, status_right, status_wrong, selected, on_main, chip_h) = {
 		let t = &cx.look().tokens;
 		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.wrong, t.surface.selected, t.text.on_main, t.size.chip)
 	};
-	let card_bg = flash_tone.map_or(page_well, |tone| page_well.interpolate(&tone, flash));
+	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two.interpolate(&surface_page, flash);
 	let a_ink = text_one.interpolate(&surface_page, flash);
 

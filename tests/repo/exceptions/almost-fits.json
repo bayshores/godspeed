@@ -1,0 +1,3 @@
+{
+	"reg:scroll:cheat-sheet:thread ctl:cheat-sheet:rules-toggle": "At 1100 wide the cheat sheet's thread overflows by 18 to 20 points, so its Rules key is cut at the thread's top. Main measures the same; moving the rules is a design choice the owner has not made yet."
+}

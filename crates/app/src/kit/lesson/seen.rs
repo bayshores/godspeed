@@ -92,13 +92,13 @@ impl LessonSeen {
 		}
 	}
 
-	/// The plan as the step line draws it. Before the lesson starts it lies open with nothing to fold,
-	/// so the learner sees the steps ahead, while the saved `plan_open` stays as it was.
 	/// A lesson not started yet, waiting on Start, with no turn running.
 	pub(crate) fn unstarted(&self) -> bool {
 		self.work.is_none() && matches!(self.waits, Waits::Nothing(Some(NextKey::Start)))
 	}
 
+	/// The plan as the step line draws it. Before the lesson starts it lies open with nothing to fold,
+	/// so the learner sees the steps ahead, while the saved `plan_open` stays as it was.
 	pub(crate) fn plan_at(&self) -> PlanAt<'_> {
 		let unstarted = self.unstarted();
 		PlanAt {
@@ -116,13 +116,10 @@ impl LessonSeen {
 	}
 
 	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, (space_color, accent): (Option<usize>, Hsla), width: Pixels) -> TurnParts<'a> {
-		let allow = self.work.as_ref().is_some_and(|work| !work.approvals.is_empty());
 		TurnParts {
 			page,
 			scroll: &self.turn_scroll,
 			waits: &self.waits,
-			busy: self.work.is_some(),
-			allow,
 			failure: self.failure.as_ref(),
 			end_notes: self.end_notes.as_ref(),
 			space_color,

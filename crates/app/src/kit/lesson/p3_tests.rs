@@ -1,6 +1,6 @@
 //! Headless Mac tests for Wave P3 craft:
 //! - `pencil.rs` primitives under reduced motion (0 frames at rest)
-//! - Open-book choice plates, 58% homework split, waiting desk (`WorkStripes`, `BrailleSpinner`,
+//! - Open-book choice plates, the homework split, waiting desk (`WorkStripes`, `BrailleSpinner`,
 //!   `PencilLine`, `.lh-paper`), and collapsible 1-line `AnsweredCard` + superscript citations.
 //!
 //! When `GS_P3_SHOTS` is set to a directory path, also writes 1500×900 PNG screenshots of all 4
@@ -207,7 +207,7 @@ fn choice_plates_and_visual_shots() {
 	advance(&mut cx, window, 400);
 	maybe_save(&mut cx, window, "p3-4-answered-card-citations");
 
-	// Switch to 58% open homework split.
+	// Switch to the open homework split.
 	let problem = OpenProblem {
 		tool_call_id: "p_hw_p3".into(),
 		number: Some("3".into()),
@@ -224,7 +224,7 @@ fn choice_plates_and_visual_shots() {
 		});
 	});
 	advance(&mut cx, window, 500);
-	maybe_save(&mut cx, window, "p3-2-homework-58-split");
+	maybe_save(&mut cx, window, "p3-2-homework-split");
 
 	// Switch to waiting desk with WorkStripes, BrailleSpinner, PencilLine::mark, and .lh-paper slip.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));

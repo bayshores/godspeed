@@ -131,7 +131,7 @@ fn check_problem_choices_send_formatted_picks() {
 }
 
 fn check_open_homework_split_and_pin() {
-	// 1. Wide 58% Left split vs single-column Pinned + Whole problem/Less height glide.
+	// 1. The wide Left split against the one-column Pinned strip, with the Whole problem and Less glide.
 	for reduce_motion in [false, true] {
 		for (window_width, expected_width) in WIDTHS {
 			let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));

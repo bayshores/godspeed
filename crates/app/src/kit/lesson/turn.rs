@@ -32,9 +32,6 @@ pub(crate) struct TurnParts<'a> {
 	/// Tracks what waits, where it scrolls above the writing box.
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) waits: &'a Waits,
-	pub(crate) busy: bool,
-	/// An Allow card waits, and holds the bright key.
-	pub(crate) allow: bool,
 	/// Error line from the last failed turn or refused input.
 	pub(crate) failure: Option<&'a SharedString>,
 	/// End-of-lesson vault notes shown at the last topic when notes arrive.
@@ -113,7 +110,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.children(kind_tag)
 		.into_any_element();
 	let control = if asking.question.is_choice() {
-		Some(choices(parts.page, asking, parts.busy, parts.width, parts.space_color, window, cx))
+		Some(choices(parts.page, asking, parts.view.busy, parts.width, parts.space_color, window, cx))
 	} else {
 		asking.sent.as_ref().map(|(answer, _)| typed_answer(answer, asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict), asking.typed_right.as_ref(), cx))
 	};
@@ -123,7 +120,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 /// The `"Stuck?"` row while a question waits, pinned over the writing row so no scroll cuts it.
 pub(crate) fn stuck(parts: &TurnParts, cx: &App) -> Option<AnyElement> {
 	let Waits::Asking(asking) = parts.waits else { return None };
-	(parts.docked != Some(true) && (asking.sent.is_none() || parts.busy)).then(|| stuck_keys(parts.page, parts.busy || asking.sent.is_some(), cx))
+	(parts.docked != Some(true) && (asking.sent.is_none() || parts.view.busy)).then(|| stuck_keys(parts.page, parts.view.busy || asking.sent.is_some(), cx))
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given

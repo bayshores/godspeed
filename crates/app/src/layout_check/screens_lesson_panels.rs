@@ -310,3 +310,33 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 		assert_eq!(doc_page, 2, "citation click did not jump to cited page 2 at {window_width}");
 	}
 }
+
+/// With the Document panel docked at its narrowest, the lesson room is its narrowest (about 490
+/// points: a room of 820 less the panel's 320 and its gap). "Whole problem" shows exactly when the
+/// folded excerpt cuts the part as drawn: a part of 191 characters fills its four lines there, and
+/// one of 205 wraps to five, though at 56 characters a line it would be guessed to fit.
+#[test]
+fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
+	let width = 880.;
+	let short = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point, how high that is, and when it lands below.";
+	let long = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point, how high that is, and when it lands, with g as 9.8 m/s².";
+	for (part, cut) in [(short, false), (long, true)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = seed_panels(&mut cx, &frame);
+		let problem = OpenProblem { tool_call_id: SharedString::from("p_long_part"), number: Some(SharedString::from("1")), statement: SharedString::from(part), part: Some(SharedString::from("a")), piece: None, choices: None, sent_after_open: true };
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+		settle(&mut cx, window);
+		click_in_sight(&mut cx, window, ctl("head", "document"));
+		settle(&mut cx, window);
+		let (strip, excerpt, key) = cx
+			.update_window(window, |_, window, _| {
+				(window.find(reg("lesson:problem-strip")).bounds(), window.find(reg("lesson:problem-excerpt")).bounds(), window.try_find(ctl("lesson", "turn-whole")).is_some())
+			})
+			.unwrap();
+		headless::picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));
+		assert!(strip.size.width < px(480.), "the lesson room is at its narrowest beside the Document panel: the strip is {:?} wide", strip.size.width);
+		assert_eq!(key, cut, "a part of {} characters in an excerpt {:?} tall: \"Whole problem\" shows only when the excerpt cuts it", part.len(), excerpt.size.height);
+		let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::of(px(width)), false);
+		assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+	}
+}

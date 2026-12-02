@@ -68,7 +68,7 @@ pub(crate) enum BookMode {
 	Shut,
 	/// Wide open book (`>= 1000` pt): reading left page + bottom-aligned Your turn right page.
 	OpenBook,
-	/// Wide 58% / 42% homework split: open problem left sheet + reading/writing right column.
+	/// Wide homework split: the open problem's card on the left (a third, 360 to 520 points), the conversation's sheet on the right.
 	LeftSplit,
 }
 
@@ -88,7 +88,7 @@ pub(crate) struct BookMotion {
 	pub(crate) slide: f32,
 	/// Right-page vertical rise progress (`220ms` ease-out after `240ms` slide).
 	pub(crate) rise: f32,
-	/// Left 58% problem sheet slide-in progress (`240ms` ease-out).
+	/// The problem card's slide-in progress (`240ms` ease-out).
 	pub(crate) left_slide: f32,
 	/// Previous layout before the active transition (equals current mode once settled).
 	pub(crate) from: BookMode,

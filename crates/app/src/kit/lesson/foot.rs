@@ -27,14 +27,14 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		Waits::Nothing(next) => next.as_ref(),
 		Waits::Asking(_) => None,
 	};
-	let ideas = (matches!(parts.waits, Waits::Nothing(_)) && !parts.busy && next != Some(&NextKey::Start)).then(|| {
+	let ideas = (matches!(parts.waits, Waits::Nothing(_)) && !parts.view.busy && next != Some(&NextKey::Start)).then(|| {
 		let page = parts.page.clone();
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
 		ideas_card(PAGE, vec![group], Rc::new(move |line, _, cx| page.update(cx, |page, cx| page.say(line, cx))), window, cx)
 	});
 
 	// Continue becoming Next problem swaps its words, and the line with them.
-	let shown = next.filter(|_| !parts.busy).cloned();
+	let shown = next.filter(|_| !parts.view.busy).cloned();
 	let swap = window.use_keyed_state("lesson:next-swap", cx, |_, _| Swap::new(shown.clone()));
 	let moves = cx.look().moves.next;
 	let drawn = swap.update(cx, |swap, cx| {
@@ -50,30 +50,31 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	if let Some(next) = &drawn.content {
 		trailing.extend(next_line(next, parts, window, cx).map(|line| div().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).flex_shrink(1.).min_w_0().child(line).into_any_element()));
 	}
-	if parts.busy {
+	if parts.view.busy {
 		let page = parts.page.clone();
 		trailing.push(row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, window, cx));
 	}
 	for key in &parts.view.keys {
 		let thing = match key.action {
 			BoxAction::Submit => "submit",
-			BoxAction::Send if parts.busy => "send",
+			BoxAction::Send if parts.view.busy => "send",
 			BoxAction::Send => "ask",
 			BoxAction::Next => "next",
 		};
 		// The next key shows the words it is swapping through.
-		let words = match (key.action, &drawn.content) {
-			(BoxAction::Next, Some(next)) => next.words(),
-			_ => SharedString::from(key.label.clone()),
+		let words = match (&key.label, &drawn.content) {
+			(Some(label), _) => SharedString::from(label.clone()),
+			(None, Some(next)) => next.words(),
+			(None, None) => continue,
 		};
 		let (page, action) = (parts.page.clone(), key.action);
-		let made = row_key(PAGE, RowKey { thing, words, bright: key.bright && !parts.allow, off: key.off, on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(action, cx))) }, window, cx);
+		let made = row_key(PAGE, RowKey { thing, words, bright: key.bright, off: key.off, on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(action, cx))) }, window, cx);
 		trailing.push(if key.action == BoxAction::Next { div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element() } else { made });
 	}
 
-	let failure = parts.failure.filter(|_| !parts.busy).map(|sentence| {
+	let failure = parts.failure.filter(|_| !parts.view.busy).map(|sentence| {
 		let page = parts.page.clone();
-		let retry = RowKey { thing: "retry", words: "Try again".into(), bright: parts.view.retry_bright(parts.allow), off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)) };
+		let retry = RowKey { thing: "retry", words: "Try again".into(), bright: parts.view.retry_bright, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)) };
 		Failure { sentence: sentence.clone(), retry: Some(retry) }
 	});
 	writing_row(WritingRow { page: PAGE, writing: parts.writing.clone().into_any_element(), leading: ideas, trailing, failure, dim: false }, window, cx)

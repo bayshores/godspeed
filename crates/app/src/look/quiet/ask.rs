@@ -3,11 +3,9 @@
 //! Try asking notched chips + All ideas columns), right-aligned learner plates (`<= 82%`), open
 //! teacher prose, desk steps & Plan Cards, `Skip, start the lesson`, and pinned `WritingRow`.
 
-use std::time::Duration;
-
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px, relative};
 
 use super::ask_chats::chats_column;
 use super::ask_ideas::{send_idea, try_asking};
@@ -30,9 +28,7 @@ use crate::derive::learner_files::LearnerFile;
 use crate::kit::message_files::message_files;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::look::moves::{Curve, Move};
-use crate::motion::Travel;
-use crate::motion::moment::Moment;
+use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
 use crate::pages::Place;
 use crate::pages::ask::{AskModel, AskThreadItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -45,56 +41,12 @@ const THREAD_MAX_W: f32 = 820.;
 /// The room at the thread's top and over the corner card at its foot.
 const THREAD_TOP: f32 = 20.;
 const THREAD_FOOT: f32 = 16.;
-
-/// Scales the Ask writing-row glide duration (`110–320 ms`) by vertical travel distance (`dy`).
-pub(crate) fn glide_duration_ms(distance: f32) -> u64 {
-	let share = (distance.abs() / 420.).clamp(0., 1.);
-	(110. + share * 210.).round() as u64
-}
-
-/// How far a writing row gliding by `dy` since `started` over `ms` still lies from its rest, or
-/// None once it has arrived. The lesson's row from an unstarted lesson's middle glides the same way.
-pub(crate) fn row_glide_offset((dy, started, ms): (f32, Moment, u64), window: &mut Window, cx: &App) -> Option<Pixels> {
-	let t = started.at(Move::ms(ms, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx);
-	(t < 1.).then(|| px(dy * (1. - t)))
-}
-
-#[derive(Clone, Copy, Default)]
-struct WritingGlideState {
-	was_new: bool,
-	new_row_top: Option<f32>,
-	foot_top: Option<f32>,
-	active: Option<(f32, Moment, u64)>,
-	pending_start: bool,
-}
-
-fn glide_state(window: &mut Window, cx: &mut App) -> Entity<WritingGlideState> {
-	window.use_keyed_state("ask:writing-glide", cx, |_, _| WritingGlideState::default())
-}
+/// The writing row's glide from a new chat's middle to the thread's foot.
+const GLIDE: &str = "ask:writing-glide";
 
 /// Renders the `v0.6.83` Ask page for `room`.
 pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let glide = glide_state(window, cx);
-	let is_new = model.chat_id.is_none();
-	let now_moment = Moment::now(cx);
-	glide.update(cx, |st, _| {
-		if is_new {
-			st.was_new = true;
-			st.active = None;
-			st.pending_start = false;
-		} else if st.was_new {
-			st.was_new = false;
-			if let (Some(from_y), Some(to_y)) = (st.new_row_top, st.foot_top) {
-				let dy = from_y - to_y;
-				if dy.abs() > 2. {
-					st.active = Some((dy, now_moment, glide_duration_ms(dy)));
-					st.pending_start = false;
-				}
-			} else if st.new_row_top.is_some() {
-				st.pending_start = true;
-			}
-		}
-	});
+	row_glide(GLIDE, model.chat_id.is_none(), window, cx);
 	let tokens = &cx.look().tokens;
 	let narrow = room.size.width < px(SPLIT_AT);
 	let side_w = if room.size.width >= px(WIDE_SIDE_AT) { px(SIDE_WIDE) } else { px(SIDE_STANDARD) };
@@ -157,6 +109,11 @@ fn page_head(model: &AskModel, narrow: bool, cx: &App) -> AnyElement {
 }
 
 /// The sheet that holds a new chat or the open chat, beside the Chats card.
+/// A chat sheet's padding at its sides, top and foot, shared by Ask's chat and the lesson's sheets.
+pub(crate) const SHEET_SIDE: f32 = 32.;
+pub(crate) const SHEET_TOP: f32 = 8.;
+pub(crate) const SHEET_FOOT: f32 = 24.;
+
 fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 	sheet(None, cx)
 		.id(reg_fills("ask:room", "holds the Ask chat beside the Chats card, top to bottom"))
@@ -166,9 +123,9 @@ fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 		.h_full()
 		.flex()
 		.flex_col()
-		.px(px(32.))
-		.pt(px(8.))
-		.pb(px(24.))
+		.px(px(SHEET_SIDE))
+		.pt(px(SHEET_TOP))
+		.pb(px(SHEET_FOOT))
 		.child(content)
 		.test_support()
 		.into_any_element()
@@ -177,17 +134,10 @@ fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 /// Centered NewChat view: `SetupFoot` + `WritingRow` + `TryAsking` ("All ideas" columns).
 fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = setup_foot(model, window, cx);
-	let glide = glide_state(window, cx);
+	let glide = row_glide(GLIDE, true, window, cx);
 	let box_el = div()
 		.w_full()
-		.on_children_prepainted(move |children, _, cx| {
-			if let Some(first) = children.first() {
-				let top = f32::from(first.origin.y);
-				if glide.read(cx).new_row_top != Some(top) {
-					glide.update(cx, |st, _| st.new_row_top = Some(top));
-				}
-			}
-		})
+		.on_children_prepainted(measure_from(&glide))
 		.child(writing_row(model, space_key(model, window, cx), window, cx));
 	let ideas = try_asking(model, two_col_ideas, window, cx);
 	let title = Words::new("What do you want to ask?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
@@ -329,19 +279,8 @@ fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyEleme
 	let ideas_trigger = ideas_card(PAGE, model.all_ideas.clone(), send_idea(model), window, cx);
 	let box_el = writing_row(model, Some(ideas_trigger), window, cx);
 
-	let glide = glide_state(window, cx);
-	let glide_offset = {
-		let active = glide.read(cx).active;
-		match active.map(|active| row_glide_offset(active, window, cx)) {
-			Some(Some(offset)) => offset,
-			Some(None) => {
-				glide.update(cx, |st, _| st.active = None);
-				px(0.)
-			}
-			None => px(0.),
-		}
-	};
-	let glide_measure = glide.clone();
+	let glide = row_glide(GLIDE, false, window, cx);
+	let glide_offset = offset(&glide, window, cx);
 	v_flex()
 		.w_full()
 		.max_w(px(THREAD_MAX_W))
@@ -351,29 +290,7 @@ fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyEleme
 		.top(glide_offset)
 		.pt(px(10.))
 		.gap(px(10.))
-		.on_children_prepainted(move |children, _, cx| {
-			let Some(last) = children.last() else { return };
-			let rest_top = f32::from(last.origin.y) - f32::from(glide_offset);
-			let should_start = {
-				let st = glide_measure.read(cx);
-				st.pending_start && st.new_row_top.is_some()
-			};
-			if should_start {
-				glide_measure.update(cx, |st, cx| {
-					st.foot_top = Some(rest_top);
-					st.pending_start = false;
-					if let Some(from_y) = st.new_row_top {
-						let dy = from_y - rest_top;
-						if dy.abs() > 2. {
-							st.active = Some((dy, Moment::now(cx), glide_duration_ms(dy)));
-							cx.notify();
-						}
-					}
-				});
-			} else if glide_measure.read(cx).foot_top != Some(rest_top) {
-				glide_measure.update(cx, |st, _| st.foot_top = Some(rest_top));
-			}
-		})
+		.on_children_prepainted(measure_rest(&glide, glide_offset, <[_]>::last))
 		.children(setup)
 		.child(box_el)
 		.into_any_element()
@@ -396,17 +313,4 @@ fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize
 		.test_support();
 
 	h_flex().w_full().justify_end().child(plate).into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn ask_writing_row_glide_scales_smoothly_between_110_and_320_ms() {
-		assert_eq!(glide_duration_ms(0.), 110);
-		assert_eq!(glide_duration_ms(-210.), 215);
-		assert_eq!(glide_duration_ms(-420.), 320);
-		assert_eq!(glide_duration_ms(-900.), 320);
-	}
 }

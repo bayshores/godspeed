@@ -21,6 +21,10 @@ use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 
+/// The pages' room at their left and the gap between pages, which the page count also reads.
+const PAGES_LEFT: f32 = 12.;
+const PAGES_GAP: f32 = 12.;
+
 /// Inputs needed to render the docked Document panel.
 pub(crate) struct DocPanelView<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
@@ -195,19 +199,19 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.w_full()
 		.flex_1()
 		.min_h_0()
-		.gap(px(12.))
-		.pl(px(12.))
+		.gap(px(PAGES_GAP))
+		.pl(px(PAGES_LEFT))
 		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(scroll)
 		.on_scroll(move |_: &ScrollEvent, _, cx| {
 			let bounds = watch_scroll.bounds();
-			let content_w = (f32::from(bounds.size.width) - 12.0).max(120.0);
+			let content_w = (f32::from(bounds.size.width) - PAGES_LEFT).max(120.0);
 			let mut tops = Vec::with_capacity(watch_aspects.len());
 			let mut y = 0.0_f32;
 			for &a in &watch_aspects {
 				tops.push(y);
-				y += content_w / a.clamp(0.4, 2.5) + 12.0;
+				y += content_w / a.clamp(0.4, 2.5) + PAGES_GAP;
 			}
 			let current = page_at(&tops, (-f32::from(watch_scroll.offset().y)).max(0.0), f32::from(bounds.size.height));
 			watch_page.update(cx, |p, cx| p.set_doc_page(current, cx));

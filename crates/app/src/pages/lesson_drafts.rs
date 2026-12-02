@@ -415,14 +415,14 @@ impl LessonPage {
 					BoxTurn::Written { takes_files: asking.question.takes_files() }
 				}
 			}
-			Waits::Asking(_) => BoxTurn::Ask { next_key: None, problem: false },
-			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.as_ref().map(|next| next.words().to_string()), problem: self.homework.has_pinned_problem(&self.waits) },
+			Waits::Asking(_) => BoxTurn::Ask { next: false, problem: false },
+			Waits::Nothing(next) => BoxTurn::Ask { next: next.is_some(), problem: self.homework.has_pinned_problem(&self.waits) },
 		};
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = !writing.text(cx).trim().is_empty() || has_problem_picks;
 		let has_files = writing.has_files();
-		lesson_box(teacher, self.busy() || self.sending, typed, has_files, turn)
+		lesson_box(teacher, self.busy() || self.sending, self.has_approval(), typed, has_files, turn)
 	}
 
 	pub(super) fn enter(&mut self, cx: &mut Context<Self>) {

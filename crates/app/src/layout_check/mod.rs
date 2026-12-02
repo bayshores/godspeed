@@ -158,7 +158,7 @@ fn frames_asked_at_rest(cx: &mut HeadlessAppContext, window: AnyWindowHandle) ->
 	.unwrap()
 }
 
-/// Checks every geometric rule (rules 1 to 3, 5, 6, 8, 9, 11 and hollow box) on the current frame.
+/// Checks every geometric rule (rules 1 to 3, 5, 6, 8 to 12 and hollow box) on the current frame.
 fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class: Width, activity: bool) -> Vec<String> {
 	let (found, viewport, without, beside) = cx
 		.update_window(window, |_, window, cx| {
