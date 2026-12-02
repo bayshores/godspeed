@@ -228,7 +228,9 @@ fn left_split(ctx: ProblemCtx<'_>, window: &mut Window, cx: &mut App) -> AnyElem
 		.pb(px(16.))
 		.pt(px(20.))
 		.gap(px(ctx.geom.gap))
-		.ml(px(slide_x))
+		// A relative offset, since a left margin would replace `mx_auto` and pin the split to the edge.
+		.relative()
+		.left(px(slide_x))
 		.child(div().w(px(ctx.geom.split_left_w)).h_full().min_h_0().flex_none().child(pane))
 		.child(right)
 		.test_support();

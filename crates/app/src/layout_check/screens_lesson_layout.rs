@@ -146,13 +146,15 @@ fn check_open_homework_split_and_pin() {
 			let is_left = cx.update_window(window, |_, window, _| window.try_find(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column")).is_some()).unwrap();
 			if window_width >= 1100. {
 				assert!(is_left, "wide window {window_width} should use 58% Left split");
-				let (split_w, left_w) = cx
+				let (split_w, left_w, split_x) = cx
 					.update_window(window, |_, window, _| {
 						let split = window.find(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column")).bounds();
 						let left = window.find(reg_fills("lesson:problem-left", "fills the 58% left split beside the lesson reading column")).bounds();
-						(f32::from(split.size.width), f32::from(left.size.width))
+						(f32::from(split.size.width), f32::from(left.size.width), f32::from(split.origin.x))
 					})
 					.unwrap();
+				// Centered in the room, so the problem sheet keeps the page's side away from the window's edge.
+				assert!(split_x >= 24., "left split starts {split_x} px from the window's left edge at {window_width}");
 				let share = left_w / split_w;
 				assert!((0.52..=0.62).contains(&share), "left split share {share:.3} outside ~58% at {window_width}");
 				if !reduce_motion && window_width == 1500. {
