@@ -4,13 +4,12 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, div, px};
 
 use super::keys::{Key, KeyKind};
-use super::marks::square;
+use super::marks::{check_box, square};
 use super::pixel::{self, SHEET_STEP};
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -148,16 +147,7 @@ fn single_head(deadline: &Deadline, color: usize, cx: &App) -> AnyElement {
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (main_ink, quiet_ink, unchecked_bg, check_fg) = (tokens.bar.ink, tokens.bar.muted, tokens.bar.border, tokens.text.on_space);
-	let box_fill = if checked { tokens.spaces[color_index].fill } else { unchecked_bg };
-	let check_box = div()
-		.size(px(16.))
-		.flex_none()
-		.rounded(tokens.radius.mark_key)
-		.bg(box_fill)
-		.flex()
-		.items_center()
-		.justify_center()
-		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(check_fg)));
+	let check_box = check_box(checked, (tokens.spaces[color_index].fill, unchecked_bg, check_fg), cx);
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();

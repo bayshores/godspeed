@@ -1,10 +1,12 @@
-//! The small signs: a space's color square, how far a thing is as a row of blocks, and how far a
-//! thing ticked done is in its done form.
+//! The small signs: a space's color square, a check box, how far a thing is as a row of blocks, and
+//! how far a thing ticked done is in its done form.
 
 use std::time::Duration;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::{App, Div, Hsla, Window, div, px};
 use gs_core::study::progress::TopicStatus;
 
@@ -12,6 +14,19 @@ use super::meters::status_color;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
+
+/// A 16 pt check box: `on` with a check in `mark` once checked, else `off`.
+pub(crate) fn check_box(checked: bool, (on, off, mark): (Hsla, Hsla, Hsla), cx: &App) -> Div {
+	div()
+		.size(px(16.))
+		.flex_none()
+		.rounded(cx.look().tokens.radius.mark_key)
+		.bg(if checked { on } else { off })
+		.flex()
+		.items_center()
+		.justify_center()
+		.children(checked.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(mark)))
+}
 
 /// The 10 pt square in the space color `color`, 0 to 7.
 pub(crate) fn square(color_index: usize, cx: &App) -> Div {

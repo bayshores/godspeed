@@ -10,6 +10,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use gs_core::spaces::file_state::FileKind;
 
 use super::model::{FILE_FILTER_FROM, KIND_OPTIONS, file_day_label, filter_dialog_files, mocks_removed_line};
+use crate::kit::marks::check_box;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
 use crate::kit::dialog::{self, Card, FootQuestion};
@@ -201,9 +202,7 @@ fn file_check_row(file: &SpaceFile, checked: bool, note: Option<String>, busy: b
 
 fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
-	let box_bg = if done { bar.ink } else { bar.border };
-	let mark = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(bar.fill));
-	let checkbox = div().size(px(16.)).flex_none().rounded(px(2.)).bg(box_bg).flex().items_center().justify_center().children(mark);
+	let checkbox = check_box(done, (bar.ink, bar.border, bar.fill), cx);
 	let e = entity.clone();
 	let mut key = Key::new(ctl(DIALOG_PAGE, "done"), KeyKind::Bar).h(px(32.)).px(px(6.)).gap(px(8.)).child(checkbox).child(Words::new("Done", Role::Ui, bar.ink).named(DIALOG_PAGE, "done"));
 	if !busy {
