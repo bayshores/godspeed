@@ -14,7 +14,10 @@ fn main() -> Result<(), String> {
 		return Err(format!("{cc} --print-resource-dir failed: {}", String::from_utf8_lossy(&out.stderr)));
 	}
 	let dir = String::from_utf8(out.stdout).map_err(|err| format!("{cc} --print-resource-dir: {err}"))?;
-	println!("cargo:rustc-link-search=native={}/lib/darwin", dir.trim());
+	let darwin = format!("{}/lib/darwin", dir.trim());
+	// The folder carries clang's version, so an Xcode update moves it.
+	println!("cargo:rerun-if-changed={darwin}/libclang_rt.osx.a");
+	println!("cargo:rustc-link-search=native={darwin}");
 	println!("cargo:rustc-link-lib=clang_rt.osx");
 	Ok(())
 }
