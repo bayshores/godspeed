@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { owningWorktree, staleBuildFolders } from "../../scripts/prune-builds.mjs";
+import { staleBuildFolders } from "../../scripts/prune-builds.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,14 +43,5 @@ describe("staleBuildFolders", () => {
 		copyAt(path.join(target, "debug/build/gs-json/only"), "lib-gs_json", Date.now() - 3 * DAY_MS);
 		assert.deepEqual(staleBuildFolders(target, new Set(["gs-json"]), Date.now() - DAY_MS), []);
 		fs.rmSync(target, { recursive: true, force: true });
-	});
-});
-
-describe("owningWorktree", () => {
-	it("gives the innermost worktree, since the main checkout holds the others", () => {
-		const worktrees = ["/repo", "/repo/.claude/worktrees/a"];
-		assert.equal(owningWorktree("/repo/.claude/worktrees/a/crates/app", worktrees), "/repo/.claude/worktrees/a");
-		assert.equal(owningWorktree("/repo/crates", worktrees), "/repo");
-		assert.equal(owningWorktree("/elsewhere", worktrees), undefined);
 	});
 });

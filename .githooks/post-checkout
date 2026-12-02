@@ -1,0 +1,8 @@
+#!/bin/sh
+# A new worktree (git worktree add checks out from nothing) gets a clone of the warmest debug build
+# in the background, so the hook returns at once. The log is in the git folder, beside the others.
+[ "$1" = 0000000000000000000000000000000000000000 ] || exit 0
+top=$(git rev-parse --show-toplevel) || exit 0
+log="$(git rev-parse --path-format=absolute --git-common-dir)/warm-worktree.log"
+nohup node "$top/scripts/warm-worktree.mjs" "$top" >>"$log" 2>&1 &
+exit 0

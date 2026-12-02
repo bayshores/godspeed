@@ -12,7 +12,7 @@ A rule that is only written down gets broken. A kind of mistake is stopped by a 
 | A push of any branch to GitHub | CI's `quality` job: `npm run check` and the skill's tests, about 8 minutes. | No. |
 | A push to `main` | GitHub's rule "main takes checked commits" refuses a commit until `quality` has passed on it. | No. |
 
-The hooks are the files in `.githooks`. `npm install` points git at them for every worktree. In a checkout where it never ran, run `node scripts/install-hooks.mjs` once.
+The hooks are the files in `.githooks`. `npm install` points git at them for every worktree. They are read from the main checkout's files, so a change to a hook works once that checkout has the commit. `post-checkout` is no check: it gives a new worktree a warm build ([development.md](development.md), `warm-worktree.mjs`). In a checkout where it never ran, run `node scripts/install-hooks.mjs` once.
 
 ## Landing a change on main
 
