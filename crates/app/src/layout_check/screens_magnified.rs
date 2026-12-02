@@ -83,11 +83,20 @@ pub(super) fn scroll(at: Point<Pixels>, dy: f32) -> PlatformInput {
 
 /// How many pixels inside `bounds` differ between two pictures of one window.
 fn changed(a: &Picture, b: &Picture, bounds: Bounds<Pixels>) -> usize {
+	changed_outside(a, b, bounds, &[])
+}
+
+/// How many pixels inside `bounds` and outside every box in `skip` differ between two pictures.
+fn changed_outside(a: &Picture, b: &Picture, bounds: Bounds<Pixels>, skip: &[Bounds<Pixels>]) -> usize {
 	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round() as u32;
 	let (right, bottom) = (to_pixel(bounds.right()).min(a.image.width()), to_pixel(bounds.bottom()).min(a.image.height()));
+	let skipped = |x: u32, y: u32| {
+		let at = point(px((x as f32 + 0.5) / a.scale), px((y as f32 + 0.5) / a.scale));
+		skip.iter().any(|part| part.contains(&at))
+	};
 	(to_pixel(bounds.top())..bottom)
 		.flat_map(|y| (to_pixel(bounds.left())..right).map(move |x| (x, y)))
-		.filter(|&(x, y)| a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 8))
+		.filter(|&(x, y)| !skipped(x, y) && a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 8))
 		.count()
 }
 
@@ -116,6 +125,14 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 	let (bar, strip, activity) = (region(&mut cx, window, "reg:top-bar"), region(&mut cx, window, "reg:strip"), region(&mut cx, window, "reg:activity"));
 	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:wordmark".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
+	// The bar changes only where it shows the page's size, and where its date and clock tick on. A
+	// tick can change the clock's width between two pictures, so its box in either one may change.
+	let moving = [ctl("head", "zoom"), ElementId::Name("txt:top-bar:date".into()), ElementId::Name("txt:top-bar:clock".into())];
+	let shown_boxes = |cx: &mut HeadlessAppContext| -> Vec<Bounds<Pixels>> {
+		cx.update_window(window, |_, window, _| moving.iter().filter_map(|id| window.try_find(id.clone()).map(|found| found.bounds())).collect()).unwrap()
+	};
+	// At 100% the bar shows no size word.
+	let plain_moving = shown_boxes(&mut cx);
 	let plain_ink = headless::ink_in(&plain, mark);
 	let plain_soft = soft_share(&plain, mark);
 
@@ -126,10 +143,11 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 		for (name, part) in [("strip", strip), ("Activity", activity)] {
 			assert_eq!(changed(&plain, &shown, part), 0, "the {name} changed at {zoom}x");
 		}
-		// The bar changes only where it shows the page's size, and where its date and clock tick on.
-		let moving = [ctl("head", "zoom"), ElementId::Name("txt:top-bar:date".into()), ElementId::Name("txt:top-bar:clock".into())];
-		let expected: usize = moving.into_iter().map(|id| changed(&plain, &shown, bounds_of(&mut cx, window, id).intersect(&bar))).sum();
-		assert_eq!(changed(&plain, &shown, bar), expected, "the top bar changed outside its size word, date and clock at {zoom}x");
+		let mut skip = plain_moving.clone();
+		let now_moving = shown_boxes(&mut cx);
+		assert_eq!(now_moving.len(), moving.len(), "the bar does not show its size word, date and clock at {zoom}x");
+		skip.extend(now_moving);
+		assert_eq!(changed_outside(&plain, &shown, bar, &skip), 0, "the top bar changed outside its size word, date and clock at {zoom}x");
 		let drawn = magnifier::transform(cam, page.origin).apply_bounds(mark);
 		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the wordmark is outside the page at {zoom}x: {drawn:?}");
 		let ink = headless::ink_in(&shown, drawn) as f32;
