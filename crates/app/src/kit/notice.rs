@@ -10,6 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
+use super::corner_room;
 use super::keys;
 use super::marks::square;
 use super::pixel::{self, SHEET_STEP};
@@ -91,6 +92,9 @@ impl NoticeStack {
 	/// stack at the window's foot, or nothing while both are empty.
 	pub(crate) fn draw_with_above(&mut self, above: Vec<AnyElement>, dismiss: impl Fn(u64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		self.prune(window, cx);
+		if above.is_empty() {
+			corner_room::clear(cx);
+		}
 		if above.is_empty() && self.entries.is_empty() {
 			return None;
 		}
@@ -100,7 +104,7 @@ impl NoticeStack {
 		let rows: Vec<AnyElement> = self.entries.iter().map(|entry| draw_entry(entry, max_w, &dismiss, window, cx)).collect();
 		let has_corner = !above.is_empty();
 		let mut slot = v_flex().id(reg("corner-slot")).gap(px(8.)).children(above);
-		slot = if has_corner { slot.items_end() } else { slot.items_center() };
+		slot = if has_corner { slot.items_end().relative().child(corner_room::measure(px(MARGIN))) } else { slot.items_center() };
 		if !rows.is_empty() {
 			let mut stack = v_flex().id(reg("notices")).gap(px(8.)).children(rows);
 			stack = if has_corner { stack.items_end() } else { stack.items_center() };

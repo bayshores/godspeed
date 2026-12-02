@@ -6,6 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
 
+use crate::kit::corner_room;
 use super::sparse;
 use crate::derive::mock::clock_text;
 use crate::frame::{Frame, go_to};
@@ -144,6 +145,7 @@ fn centered_scroll(page: &Entity<MockPage>, room: Room, card: AnyElement, cx: &A
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.child(col)
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

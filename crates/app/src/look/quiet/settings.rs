@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
+use crate::kit::corner_room;
 use crate::derive::settings_agent::SETTINGS_TWO_COL_MIN;
 use crate::frame::Frame;
 use crate::kit::keys;
@@ -133,6 +134,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 				.child(div().w_full().pt(px(32.)).child(nav))
 				.child(div().w_full().pt(px(24.)).child(content)),
 		)
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::activity_sections::{bar_main_key, costs_section, jobs_section, recent_section, section_head};
+use super::corner_room;
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -111,6 +112,7 @@ pub(crate) fn content(
 		.min_h_0()
 		.overflow_y_scroll()
 		.child(v_flex().id(reg("activity:list")).w_full().px(px(18.)).pt(px(12.)).pb(px(18.)).gap(px(24.)).children(sections).test_support())
+		.child(corner_room::foot(cx))
 		.test_support();
 	v_flex().size_full().bg(bg).child(head).child(list).into_any_element()
 }

@@ -23,7 +23,7 @@ use gs_services::spaces::deadline_requests::overdue_asked;
 use gs_services::spaces::gaps::open_gaps;
 use gs_services::talk::talk_chats;
 
-use super::reach::click_in_sight;
+use super::reach::{click_in_sight, every_key_clears_the_corner};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
@@ -203,6 +203,21 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 			let mut breaches = check_frame_rules(&mut cx, window, class, false);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "Floating OverdueCard (multi={multi}) at {width}:\n{}", breaches.join("\n"));
+		}
+	}
+}
+
+/// With corner cards up, every key in a page's scroll can be scrolled out from under them.
+#[test]
+fn every_page_key_scrolls_clear_of_the_corner_cards() {
+	let now = clock::now_ms();
+	let space = |page| Place::Space { id: "spc_span".into(), page };
+	for place in [space(SpacePage::Progress), space(SpacePage::Deadlines), space(SpacePage::Files), Place::Study, Place::Settings] {
+		for (width, _) in WIDTHS {
+			let (mut cx, window, _) = open_in(size(px(width), px(HEIGHT)), |_| floating_overdue_snapshot(now, true), place.clone());
+			settle(&mut cx, window);
+			assert!(shows(&mut cx, window, reg("overdue-notice")), "{place:?} at {width}: no corner card to scroll clear of");
+			every_key_clears_the_corner(&mut cx, window);
 		}
 	}
 }

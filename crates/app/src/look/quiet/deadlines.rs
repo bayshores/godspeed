@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::space_gaps::Gap;
 
+use crate::kit::corner_room;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
 use crate::kit::deadlines::model::{
@@ -93,6 +94,7 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 		.pt(px(24.))
 		.pb(px(64.))
 		.child(div().w_full().max_w(max_w).mx_auto().child(body))
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

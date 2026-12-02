@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use crate::kit::corner_room;
 use crate::derive::mock::{ResultVerdict, pause_line, spent_text, used_line};
 use crate::kit::fold::{FoldSpec, fold};
 use crate::kit::keys;
@@ -58,6 +59,7 @@ pub(crate) fn mock_results(
 		.pb(px(64.))
 		.items_center()
 		.child(layout)
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

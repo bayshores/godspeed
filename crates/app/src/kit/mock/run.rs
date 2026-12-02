@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Entity, Focusable as _, Pixels, SharedString, Te
 use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::run_file;
 
+use crate::kit::corner_room;
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
 use crate::kit::choice::{ChoiceOption, segmented_on_page};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -106,6 +107,7 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 			.gap(px(20.))
 			.child(q_panel)
 			.child(a_panel)
+			.child(corner_room::foot(cx))
 			.test_support()
 			.into_any_element()
 	};

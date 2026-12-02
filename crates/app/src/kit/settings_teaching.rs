@@ -10,6 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::corner_room;
 use crate::derive::settings_agent::{SETTINGS_TWO_COL_MIN, TeachingAreaMeta, area_edited, saved_day_label, teaching_areas, tool_switch_label};
 use crate::kit::choice::{ChoiceOption, segmented, switch};
 use crate::kit::error_line::error_line;
@@ -50,6 +51,7 @@ pub(crate) fn draw(page: &Entity<SettingsTeachingPage>, room: Room, window: &mut
 		.py(px(24.))
 		.items_center()
 		.child(div().w_full().max_w(px(960.)).child(content))
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

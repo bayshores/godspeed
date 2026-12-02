@@ -15,6 +15,7 @@ pub(crate) mod cheat_sheet;
 pub(crate) mod chips;
 pub(crate) mod choice;
 pub(crate) mod confidence;
+pub(crate) mod corner_room;
 pub(crate) mod date;
 pub(crate) mod deadline_keys;
 pub(crate) mod deadlines;

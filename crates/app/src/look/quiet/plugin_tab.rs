@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 
+use crate::kit::corner_room;
 use crate::frame::Frame;
 use crate::kit::keys;
 use crate::kit::not_built;
@@ -121,6 +122,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 		.pb(px(64.))
 		.items_center()
 		.child(card)
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

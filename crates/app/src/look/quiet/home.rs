@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
+use crate::kit::corner_room;
 use super::home_box::{study_box, wordmark};
 use super::home_next_card::next_deadline_sheet;
 use super::home_sparse::new_learner_row;
@@ -111,7 +112,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		.child(body);
 
 	let id = ElementId::Name(format!("reg:scroll:home:{}", room.width.name()).into());
-	div().id(id).size_full().overflow_y_scroll().child(page).test_support().into_any_element()
+	div().id(id).size_full().overflow_y_scroll().child(page).child(corner_room::foot(cx)).test_support().into_any_element()
 }
 
 fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {

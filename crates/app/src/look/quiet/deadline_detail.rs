@@ -12,6 +12,7 @@ use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::study::homework::has_problems;
 use gs_core::study::progress::{TopicStatus, topic_status};
 
+use crate::kit::corner_room;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, about_sheet, deadline_block, deadline_lessons_card, homework_card};
 use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
@@ -109,6 +110,7 @@ pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &
 		.pt(px(40.))
 		.pb(px(64.))
 		.child(div().w_full().max_w(max_w).mx_auto().child(body))
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

@@ -7,6 +7,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, TestSupportExt as _, Window, div, px};
 
+use super::corner_room;
 use crate::derive::settings_agent::{area_parts, comma_number, part_display_name, saved_day_label, tavily_usage_line, teaching_areas};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -370,6 +371,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 				.child(tab_row(reg("settings-teaching:parts"), tabs, cx))
 				.child(editor_sheet),
 		)
+		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

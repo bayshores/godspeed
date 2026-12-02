@@ -38,32 +38,66 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	steps
 }
 
+/// The corner cards, which stay until answered.
+const CARDS: [&str; 3] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice"];
+/// The corner cards and the notices that leave by themselves.
+const CARDS_AND_NOTICES: [&str; 4] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice", "reg:notices"];
+
 /// Scrolls the region `control` is in until the control is wholly in sight (and clear of any
 /// floating corner card), as a learner scrolls a long page. A click lands on a control's middle,
-/// which a half-shown control may not show.
+/// which a half-shown control may not show. A control its region cannot scroll out from under a
+/// corner card is a breach: the page's scroll lacks `corner_room::foot`.
 pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: &ElementId) {
-	cx.update_window(window, |_, window, cx| {
-		for _ in 0..4 {
-			let Some(found) = window.try_find(control.clone()) else { return };
-			let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return };
-			let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
-			let covered = window.elements().iter().any(|el| {
-				el.path().last().is_some_and(|id| {
-					matches!(id, ElementId::Name(name) if matches!(name.as_ref(), "reg:gap-notice" | "reg:overdue-notice" | "reg:space-notice" | "reg:notices"))
-				}) && el.bounds().intersects(&wanted)
-			});
-			if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !covered {
-				return;
+	let still_covered = cx
+		.update_window(window, |_, window, cx| {
+			// A card the control is part of does not cover it.
+			let under = |window: &gpui_kit::Window, own: &[ElementId], wanted: gpui_kit::Bounds<gpui_kit::Pixels>, names: &[&str]| {
+				window.elements().iter().any(|el| {
+					el.path().last().is_some_and(|id| !own.contains(id) && matches!(id, ElementId::Name(name) if names.contains(&name.as_ref()))) && el.bounds().intersects(&wanted)
+				})
+			};
+			for tries in 0..=4 {
+				let Some(found) = window.try_find(control.clone()) else { return None };
+				let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return None };
+				let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
+				if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !under(window, found.path(), wanted, &CARDS_AND_NOTICES) {
+					return None;
+				}
+				if tries == 4 {
+					return under(window, found.path(), wanted, &CARDS).then(|| format!("{control:?}"));
+				}
+				let shown_mid = shown.top() + shown.size.height / 2.;
+				let wanted_mid = wanted.top() + wanted.size.height / 2.;
+				let delta = shown_mid - wanted_mid;
+				window.scroll(region, ScrollDelta::Pixels(point(px(0.), delta)), cx);
+				window.render_frame(cx);
+				window.render_frame(cx);
 			}
-			let shown_mid = shown.top() + shown.size.height / 2.;
-			let wanted_mid = wanted.top() + wanted.size.height / 2.;
-			let delta = shown_mid - wanted_mid;
-			window.scroll(region, ScrollDelta::Pixels(point(px(0.), delta)), cx);
-			window.render_frame(cx);
-			window.render_frame(cx);
-		}
-	})
-	.unwrap();
+			None
+		})
+		.unwrap();
+	if let Some(name) = still_covered {
+		panic!("{name} stays under a corner card at the end of its scroll: give its page's scroll corner_room::foot");
+	}
+}
+
+/// Scrolls every key inside a page's scroll into sight, so `scroll_to` fails on any key its page
+/// leaves under a corner card.
+pub(super) fn every_key_clears_the_corner(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let keys: Vec<ElementId> = cx
+		.update_window(window, |_, window, _| {
+			let in_scroll = |path: &[ElementId]| path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")));
+			window
+				.elements()
+				.iter()
+				.filter(|el| in_scroll(el.path()) && el.path().last().is_some_and(|id| matches!(id, ElementId::Name(name) if name.starts_with("ctl:"))))
+				.filter_map(|el| el.path().last().cloned())
+				.collect()
+		})
+		.unwrap();
+	for key in &keys {
+		scroll_to(cx, window, key);
+	}
 }
 
 /// Clicks `control` once its region has scrolled it into sight.

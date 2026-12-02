@@ -8,6 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
+use crate::kit::corner_room;
 use crate::derive::study_suggestions::{COMING_UP_ROWS, Suggestion, suggestion_line};
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -101,7 +102,7 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 		.test_support();
 
 	let scroll_id = ElementId::Name(format!("reg:scroll:study:{}", room.width.name()).into());
-	let scrolling = div().id(scroll_id).size_full().overflow_y_scroll().track_scroll(&scroll).child(inner).test_support();
+	let scrolling = div().id(scroll_id).size_full().overflow_y_scroll().track_scroll(&scroll).child(inner).child(corner_room::foot(cx)).test_support();
 
 	let body = with_edge_fades(scrolling, &scroll, tokens.surface.page).size_full();
 	let picker = facts_picker_dialog(model, window, cx);

@@ -15,6 +15,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use crate::kit::corner_room;
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, segmented_on_page};
 use crate::kit::files_in::{DropSpec, drop_zone};
@@ -132,6 +133,7 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 		.pb(px(64.))
 		// The side room is outside the widest line, as on every other page.
 		.child(v_flex().w_full().max_w(max_w).mx_auto().gap(px(24.)).child(body))
+		.child(corner_room::foot(cx))
 		.test_support();
 	let inner = v_flex().size_full().min_h_0().child(scroll_col).children(foot);
 	let p_drop = model.page.clone();
