@@ -245,6 +245,12 @@ fn debug_helper() -> Option<OsString> {
 	}
 }
 
+/// Whether lessons play on the stand-in teacher, which only a debug build with `LH_CLAUDE_HELPER`
+/// set does; otherwise a lesson reaches the account's own agent.
+pub fn plays_on_stand_in() -> bool {
+	debug_helper().is_some_and(|file| !file.is_empty())
+}
+
 fn helper_to_run(bundled: &Path, named: Option<OsString>) -> PathBuf {
 	named.filter(|file| !file.is_empty()).map_or_else(|| bundled.to_path_buf(), PathBuf::from)
 }

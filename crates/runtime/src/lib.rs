@@ -25,5 +25,5 @@ mod update;
 pub use event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict};
 pub use health::{AgentHealth, Check, Outcome, Problem};
 pub use login::{Login, LoginControl};
-pub use session::{Runtime, Session, SessionSpec, ToolSpec};
+pub use session::{Runtime, Session, SessionSpec, ToolSpec, plays_on_stand_in};
 pub use update::Update;

@@ -6,9 +6,9 @@
  *   node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary>
  *
  * Verifies bundled runtime resources exist inside the package, runs `--self-test`, and passes when
- * every check but the lesson ones passed within 60 seconds. A release build's self-test plays no
- * lesson, so it reaches no agent; a debug build's `--self-test` with the stand-in teacher
- * (`LH_CLAUDE_HELPER`) runs those checks. Terminates any stray child process group and deletes the
+ * every check but the lesson ones passed within 60 seconds. A self-test plays a lesson only on the
+ * stand-in teacher, which a release build never loads, so it reaches no agent; a debug build's
+ * `--self-test` with `LH_CLAUDE_HELPER` set runs those checks. Terminates any stray child process group and deletes the
  * temp dir.
  */
 import { execFileSync, spawn } from "node:child_process";

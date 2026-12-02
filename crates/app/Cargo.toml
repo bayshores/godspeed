@@ -15,6 +15,7 @@ gs-json.workspace = true
 gs-base.workspace = true
 gs-core.workspace = true
 gs-services.workspace = true
+gs-runtime.workspace = true
 gs-shell-rpc.workspace = true
 # The grammars give fenced code its colors in the teacher's text.
 gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
