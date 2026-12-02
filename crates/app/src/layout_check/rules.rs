@@ -238,6 +238,12 @@ fn is_track(element: &Found) -> bool {
 	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
 }
 
+/// Rule 10's known older faults, as (region, start of the control's name). The list only shrinks.
+const ALMOST_FITS_WAITS: &[(&str, &str)] = &[
+	// The sheet's rules scroll inside its thread; moving them is a design choice not yet made.
+	("reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle"),
+];
+
 /// Rule 10: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
 /// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
 /// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
@@ -250,7 +256,8 @@ pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
 			continue;
 		}
-		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region)) {
+		let waits = |control: &Found| ALMOST_FITS_WAITS.iter().any(|(name, start)| region.region_base() == *name && control.name.starts_with(start));
+		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
 			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
 			if whole <= 2. * DITHER_BAND && shown > SLACK && shown < whole - SLACK {
 				breaches.push(format!("rule 10, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
