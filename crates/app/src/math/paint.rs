@@ -15,6 +15,7 @@ use ratex_types::path_command::PathCommand;
 
 use super::Laid;
 use super::fonts::{Face, face_for, file};
+use crate::kit::outline_text::{UnitOp, fill_path, read_outline, unit_path};
 
 /// The stroke of a path drawn as a line, as RaTeX's own renderer draws it.
 const STROKE: Pixels = px(1.5);
@@ -35,7 +36,7 @@ pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla,
 					Face::Outline => {
 						// A glyph with no outline, such as a space, draws nothing.
 						if let Some(outline) = outline_of(id, ch, cx).filter(|outline| !outline.is_empty()) {
-							draw_path(window, unit_path(&outline, origin_at, font_size), color);
+							fill_path(window, unit_path(&outline, |x, y| origin_at + point(font_size * x, font_size * y)), color, "math");
 						}
 					}
 				}
@@ -90,17 +91,6 @@ fn glyph(window: &mut Window, ch: char, font: Font, font_size: Pixels, at: Point
 	}
 }
 
-/// One outline drawing step normalized to em with y pointing down, stored in `f32` for direct
-/// scaling during paint.
-#[derive(Clone, Copy)]
-enum UnitOp {
-	Move(f32, f32),
-	Line(f32, f32),
-	Quad(f32, f32, f32, f32),
-	Cubic(f32, f32, f32, f32, f32, f32),
-	Close,
-}
-
 /// Loaded font bytes and extracted glyph outlines kept for the app's life. Each outline font file
 /// is read at most once, and each `(FontId, char)` outline is parsed at most once.
 #[derive(Default)]
@@ -143,67 +133,6 @@ fn outline_of(id: FontId, ch: char, cx: &mut App) -> Option<Rc<[UnitOp]>> {
 	cx.default_global::<Outlines>().glyph_outline(id, ch)
 }
 
-fn read_outline(bytes: &[u8], ch: char) -> Result<Vec<UnitOp>, String> {
-	let face = ttf_parser::Face::parse(bytes, 0).map_err(|err| format!("couldn't read a KaTeX font: {err}"))?;
-	let glyph = face.glyph_index(ch).ok_or_else(|| format!("{ch:?} is not in its KaTeX font"))?;
-	let mut pen = Pen { ops: Vec::new(), inv_em: 1.0 / f32::from(face.units_per_em()) };
-	face.outline_glyph(glyph, &mut pen);
-	Ok(pen.ops)
-}
-
-/// Writes a glyph's outline, in font units with y up, in em with y down.
-struct Pen {
-	ops: Vec<UnitOp>,
-	inv_em: f32,
-}
-
-impl Pen {
-	fn em(&self, x: f32, y: f32) -> (f32, f32) {
-		(x * self.inv_em, -y * self.inv_em)
-	}
-}
-
-impl ttf_parser::OutlineBuilder for Pen {
-	fn move_to(&mut self, x: f32, y: f32) {
-		let (x, y) = self.em(x, y);
-		self.ops.push(UnitOp::Move(x, y));
-	}
-
-	fn line_to(&mut self, x: f32, y: f32) {
-		let (x, y) = self.em(x, y);
-		self.ops.push(UnitOp::Line(x, y));
-	}
-
-	fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-		let ((x1, y1), (x, y)) = (self.em(x1, y1), self.em(x, y));
-		self.ops.push(UnitOp::Quad(x1, y1, x, y));
-	}
-
-	fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-		let ((x1, y1), (x2, y2), (x, y)) = (self.em(x1, y1), self.em(x2, y2), self.em(x, y));
-		self.ops.push(UnitOp::Cubic(x1, y1, x2, y2, x, y));
-	}
-
-	fn close(&mut self) {
-		self.ops.push(UnitOp::Close);
-	}
-}
-
-fn unit_path(ops: &[UnitOp], origin: Point<Pixels>, scale: Pixels) -> PathBuilder {
-	let at = |x: f32, y: f32| origin + point(scale * x, scale * y);
-	let mut path = PathBuilder::fill();
-	for op in ops {
-		match *op {
-			UnitOp::Move(x, y) => path.move_to(at(x, y)),
-			UnitOp::Line(x, y) => path.line_to(at(x, y)),
-			UnitOp::Quad(x1, y1, x, y) => path.curve_to(at(x, y), at(x1, y1)),
-			UnitOp::Cubic(x1, y1, x2, y2, x, y) => path.cubic_bezier_to(at(x, y), at(x1, y1), at(x2, y2)),
-			UnitOp::Close => path.close(),
-		}
-	}
-	path
-}
-
 /// `commands` as a path, each point placed by `at`, filled or drawn as a line.
 fn path_of(commands: &[PathCommand], at: impl Fn(f64, f64) -> Point<Pixels>, filled: bool) -> PathBuilder {
 	let mut path = if filled { PathBuilder::fill() } else { PathBuilder::stroke(STROKE) };
@@ -219,20 +148,13 @@ fn path_of(commands: &[PathCommand], at: impl Fn(f64, f64) -> Point<Pixels>, fil
 	path
 }
 
-fn draw_path(window: &mut Window, path: PathBuilder, color: Hsla) {
-	match path.build() {
-		Ok(path) => window.paint_path(path, color),
-		Err(err) => eprintln!("[math] couldn't build a shape: {err:?}"),
-	}
-}
-
 /// A shape from KaTeX's outlines. Each piece that starts with a move is filled on its own: KaTeX
 /// builds a stretchy arrow from pieces wound in opposite directions, and one fill would cancel
 /// them out where they overlap.
 fn shape(window: &mut Window, origin: Point<Pixels>, em: Pixels, commands: &[PathCommand], filled: bool, color: Hsla) {
 	let at = |x: f64, y: f64| origin + point(em * x as f32, em * y as f32);
 	for piece in commands.chunk_by(|_, next| !matches!(next, PathCommand::MoveTo { .. })) {
-		draw_path(window, path_of(piece, at, filled), color);
+		fill_path(window, path_of(piece, at, filled), color, "math");
 	}
 }
 

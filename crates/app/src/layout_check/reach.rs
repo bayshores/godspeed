@@ -178,6 +178,20 @@ fn top_bar_and_right_strip_hold_exact_geometry_across_widths() {
 	}
 }
 
+/// The teacher's name runs down the closed strip turned sideways, as Tauri's `vertical-rl` sets
+/// it, inside the strip's 28 px.
+#[test]
+fn the_strip_writes_the_teachers_name_sideways() {
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let strip = cx.update_window(window, |_, window, _| region_bounds(window, "reg:strip")).unwrap().expect("strip region");
+	let picture = headless::picture(&mut cx, window, "strip-name");
+	// Below the status square, where the name starts, down the length of a short name.
+	let name = Bounds::new(strip.origin + point(px(0.), px(30.)), gpui_kit::size(strip.size.width, px(60.)));
+	let background = picture.image.get_pixel((f32::from(strip.left() + px(1.)) * picture.scale) as u32, (f32::from(strip.bottom() - px(2.)) * picture.scale) as u32);
+	assert!(headless::differing(&picture, name, *background, 48) > 40, "no name is drawn down the strip");
+}
+
 #[test]
 fn activity_stays_open_until_the_learner_closes_it() {
 	let (hide, close) = (ctl("activity", "hide"), ctl("activity", "close"));

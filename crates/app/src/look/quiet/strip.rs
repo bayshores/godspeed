@@ -2,7 +2,7 @@
 //! edge under the top bar, zero left border, `8×8 px` stepped concave top-left corner nook,
 //! `28 → 34 px` hover widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` beckoning left
 //! every 4 s stepped when idle outside lessons (and 0.72 s on hover), breathing status square
-//! (`1.6 s` `1.0 ↔ 0.35`) when working, vertical teacher name down the strip, notice-arrival
+//! (`1.6 s` `1.0 ↔ 0.35`) when working, the teacher's name turned sideways down the strip, notice-arrival
 //! double highlight flash (`1.2 s` stepped), and hover/click Peek slide-out.
 
 use std::rc::Rc;
@@ -15,6 +15,7 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Hsla, Task, TestSupportExt a
 
 use crate::frame::Frame;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::outline_text;
 use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::OnAction;
@@ -22,6 +23,7 @@ use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_s
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
+use crate::look::fonts::MONO_REGULAR;
 use crate::look::compose::FrameParts;
 use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
@@ -134,20 +136,14 @@ fn doing_square(doing: &Doing, cx: &App) -> Hsla {
 	}
 }
 
-/// Vertical teacher name stacked down the 28 px right strip in crisp monospace glyphs.
-fn vertical_name(name: &str, color: Hsla, font: &'static str) -> AnyElement {
-	let letters: Vec<AnyElement> = name
-		.chars()
-		.take(16)
-		.map(|ch| {
-			let glyph = if ch == ' ' { "\u{00a0}".to_owned() } else { ch.to_string() };
-			div().font_family(font).text_size(px(11.)).line_height(px(12.)).text_color(color).child(glyph).into_any_element()
-		})
-		.collect();
-	v_flex().w_full().min_h_0().flex_shrink(1.).items_center().overflow_hidden().children(letters).into_any_element()
+/// The teacher's name down the strip, read from the top, in the mono face at Tauri's 13 px. A long
+/// name is cut where the strip ends.
+fn sideways_name(name: &str, color: Hsla, cx: &mut App) -> AnyElement {
+	let word = outline_text::sideways(MONO_REGULAR, name, px(13.), color, cx);
+	v_flex().w_full().min_h_0().flex_shrink(1.).items_center().overflow_hidden().child(word).into_any_element()
 }
 
-fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, mono_font: &'static str, cx: &App) -> Key {
+fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, name: AnyElement, cx: &App) -> Key {
 	let bar = cx.look().tokens.bar;
 	let arrow_deg = if open { 0 } else { 180 };
 	let status_tip = match &parts.doing {
@@ -178,7 +174,7 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 	if !open {
 		toggle = toggle
 			.child(div().size(px(8.)).flex_none().bg(sq_color))
-			.child(vertical_name(parts.teacher.as_ref(), bar.ink, mono_font));
+			.child(name);
 	}
 	toggle
 		.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
@@ -227,9 +223,9 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		false
 	};
 	let peek_shown = is_peek_shown(cx);
-	let (strip_w, bar, mono_font, hover_mv) = {
+	let (strip_w, bar, hover_mv) = {
 		let look = cx.look();
-		(look.tokens.size.strip_w, look.tokens.bar, look.tokens.fonts.mono, look.moves.hover.enter)
+		(look.tokens.size.strip_w, look.tokens.bar, look.moves.hover.enter)
 	};
 	let target_w = if hovered && !open && !peek_shown { strip_w + px(6.) } else { strip_w };
 	let cur_w = window.with_element_namespace("strip-anim", |window| motion::to("width", target_w, hover_mv, Travel::Place, window, cx));
@@ -256,7 +252,8 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		let frame = parts.frame.clone();
 		Rc::new(move |_, cx| frame.update(cx, Frame::toggle_activity))
 	};
-	let toggle = strip_toggle(parts, (open, on_press.clone()), sq_color, arrow_dx, mono_font, cx);
+	let name = sideways_name(parts.teacher.as_ref(), bar.ink, cx);
+	let toggle = strip_toggle(parts, (open, on_press.clone()), sq_color, arrow_dx, name, cx);
 	let has_items = parts.teacher_popover.has_items();
 	let peek = (has_items && !open).then(|| teacher_popover(&parts.frame, &parts.teacher_popover, (flash_lit, on_press), window, cx));
 	let hover_state = state.clone();

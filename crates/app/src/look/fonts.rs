@@ -13,6 +13,9 @@ use std::borrow::Cow;
 
 use gpui_kit::{App, Pixels};
 
+/// Monaspace Neon Regular, also drawn from its outlines where text is turned sideways.
+pub(crate) const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
+
 const FILES: [&[u8]; 12] = [
 	include_bytes!("../../fonts/literata/Literata-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Regular.ttf"),
@@ -24,7 +27,7 @@ const FILES: [&[u8]; 12] = [
 	include_bytes!("../../fonts/literata/Literata44-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata64-Light.ttf"),
 	include_bytes!("../../fonts/dotgothic16/DotGothic16-Regular.ttf"),
-	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf"),
+	MONO_REGULAR,
 	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Medium.otf"),
 ];
 
