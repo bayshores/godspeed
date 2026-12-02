@@ -1,5 +1,6 @@
-//! Sheet chat column for Cheat Sheet Studio (`sheet-chat.tsx`): collapsible rules chips with
-//! remove `✕`, learner message plates (pointed region note + image thumbnails / file chips),
+//! Sheet chat column for Cheat Sheet Studio (`sheet-chat.tsx`): a rules key fixed above the
+//! thread that opens the rule chips (with remove `✕`) in a capped region, learner message plates
+//! (pointed region note + image thumbnails / file chips),
 //! agent `TeacherText` replies with clickable `"Made version N · Show"` and saved-rule lines,
 //! live working indicator + `Stop`, `AskedOn::Sheet` Permission/Plan approval cards, failure +
 //! `Try again`, and the foot `WritingBox` with `PointedChip` and `"Ask <teacher>"`.
@@ -7,22 +8,26 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Bounds, Entity, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::PAGE;
 use super::approvals::sheet_approval_card;
-use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
+use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label, rules_open_cap};
 use crate::kit::corner_room;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
-use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
+use crate::motion::glide::glide;
 use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::records::cheat_sheet::{SheetFileRef, SheetMessageRecord, SheetRuleRecord, SheetStudioView};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+
+/// The space between the rules key and the open rules under it.
+const RULES_TOP: f32 = 8.;
 
 const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
 
@@ -35,7 +40,7 @@ pub(crate) fn bare_sheet_box(model: &CheatSheetModel, view: &SheetStudioView, cx
 
 /// Full side/bottom chat panel once the sheet has any version, message, or rule.
 pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, window: &mut Window, cx: &mut App) -> AnyElement {
-	let rules = (!view.rules.is_empty()).then(|| rules_section(model, &view.rules, cx));
+	let rules = (!view.rules.is_empty()).then(|| rules_parts(model, &view.rules, window, cx));
 	let empty_line = (view.current().is_some() && view.messages.is_empty()).then(|| {
 		Words::new(empty_chat_line(true), Role::Ui, cx.look().tokens.text.two).named(PAGE, "chat-empty").wraps()
 	});
@@ -58,6 +63,11 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let tokens = &cx.look().tokens;
 	let surface = tokens.surface.sheet;
 
+	// A thread read to its end stays at its end while the rules above it glide open or shut.
+	let chat = &model.chat_scroll;
+	if chat.offset().y <= -chat.max_offset().y + px(1.) {
+		chat.scroll_to_bottom();
+	}
 	let room = EndRoom { top: px(16.), bottom: px(16.) + corner_room::height(cx) };
 	let thread = v_flex()
 		.id(reg("scroll:cheat-sheet:thread"))
@@ -70,7 +80,6 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(&model.chat_scroll)
-		.children(rules)
 		.children(empty_line)
 		.children(messages)
 		.children(live)
@@ -80,6 +89,14 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let box_card = writing_card(model, view, cx);
 	let foot = v_flex().w_full().flex_none().gap(px(8.)).px(px(18.)).pt(px(8.)).pb(px(16.)).children(notes).child(box_card);
 
+	// Its own column, so the measure reads the rules key first and the foot last, not the
+	// sheet's backdrop.
+	let column = v_flex().size_full().min_h_0();
+	let column = match rules {
+		Some(RulesParts { key, region, measured }) => column.on_children_prepainted(move |children, _, cx| measure_rules_room(&measured, &children, cx)).child(key).child(region),
+		None => column,
+	};
+	let column = column.child(with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER))).child(foot);
 	sheet(None, cx)
 		.id(reg_fills("cheat-sheet:panel", "a chat log fills its column"))
 		.flex()
@@ -88,13 +105,45 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.min_w_0()
 		.min_h_0()
 		.overflow_hidden()
-		.child(with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER)))
-		.child(foot)
+		.child(column)
 		.test_support()
 		.into_any_element()
 }
 
-fn rules_section(model: &CheatSheetModel, rules: &[SheetRuleRecord], cx: &App) -> AnyElement {
+/// The panel's height and the height its rules and thread share, measured on the last frame.
+#[derive(Default, PartialEq)]
+struct RulesRoom {
+	panel: f32,
+	shared: f32,
+}
+
+/// The rules key, which stays above the thread and never scrolls, and the region under it that
+/// glides open with the rule chips.
+struct RulesParts {
+	key: AnyElement,
+	region: AnyElement,
+	measured: Entity<RulesRoom>,
+}
+
+/// Reads the column's first child (the rules key) and last (the foot): everything between them is
+/// the room the open rules and the thread share.
+fn measure_rules_room(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], cx: &mut App) {
+	let (Some(key), Some(foot)) = (children.first(), children.last()) else { return };
+	let room = RulesRoom { panel: f32::from(foot.bottom() - key.top()), shared: f32::from(foot.top() - key.bottom()) };
+	if *measured.read(cx) != room {
+		measured.update(cx, |measured, cx| {
+			*measured = room;
+			cx.notify();
+		});
+	}
+}
+
+fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut Window, cx: &mut App) -> RulesParts {
+	let measured = window.use_keyed_state("cheat-sheet:rules-room", cx, |_, _| RulesRoom::default());
+	let cap = {
+		let room = measured.read(cx);
+		rules_open_cap(room.panel, room.shared - RULES_TOP)
+	};
 	let tokens = &cx.look().tokens;
 	let toggle_page = model.page.clone();
 	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
@@ -104,13 +153,24 @@ fn rules_section(model: &CheatSheetModel, rules: &[SheetRuleRecord], cx: &App) -
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if model.rules_open { 90 } else { 0 }).color(tokens.text.two))
 		.child(Words::new(format!("This sheet's rules ({})", rules.len()), Role::Ui, tokens.text.two).named(PAGE, "rules-toggle"))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_rules(cx)));
+	let key = h_flex().id(reg("cheat-sheet:rules")).w_full().flex_none().px(px(12.)).pt(px(12.)).child(toggle).test_support().into_any_element();
 
-	let chips = model.rules_open.then(|| {
-		let items = rules.iter().enumerate().map(|(i, rule)| rule_chip(model, i, rule, cx));
-		v_flex().w_full().gap(px(6.)).children(items)
+	let surface = tokens.surface.sheet;
+	let open = model.rules_open.then(|| {
+		let chips = rules.iter().enumerate().map(|(i, rule)| rule_chip(model, i, rule, cx));
+		let list = v_flex()
+			.id(reg("scroll:cheat-sheet:rules"))
+			.w_full()
+			.max_h(px(cap))
+			.gap(px(6.))
+			.overflow_y_scroll()
+			.track_scroll(&model.rules_scroll)
+			.children(chips)
+			.test_support();
+		div().w_full().pt(px(RULES_TOP)).pl(px(18.)).pr(px(18. - SCROLL_GUTTER)).child(with_edge_fades(list, &model.rules_scroll, surface))
 	});
-
-	v_flex().id(reg("cheat-sheet:rules")).w_full().flex_none().gap(px(8.)).child(h_flex().child(toggle)).children(chips).test_support().into_any_element()
+	let region = glide("cheat-sheet:rules", div().w_full().children(open), window, cx);
+	RulesParts { key, region, measured }
 }
 
 fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &App) -> AnyElement {

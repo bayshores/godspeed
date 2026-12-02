@@ -47,6 +47,7 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
 	pub(crate) approvals: ApprovalUi,
 	pub(crate) chat_scroll: ScrollHandle,
+	pub(crate) rules_scroll: ScrollHandle,
 	pub(super) _events: Task<()>,
 	pub(super) _load: Task<()>,
 	pub(super) _action: Task<()>,
@@ -72,6 +73,7 @@ pub(crate) struct CheatSheetModel {
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
 	pub(crate) chat_scroll: ScrollHandle,
+	pub(crate) rules_scroll: ScrollHandle,
 }
 
 impl CheatSheetModel {
@@ -99,6 +101,7 @@ impl CheatSheetModel {
 			chat_pictures: state.chat_pictures.clone(),
 			teacher_texts: state.teacher_texts.clone(),
 			chat_scroll: state.chat_scroll.clone(),
+			rules_scroll: state.rules_scroll.clone(),
 		}
 	}
 }
@@ -118,7 +121,7 @@ impl CheatSheetPage {
 			pointing: false,
 			point_error: None,
 			pointed: None,
-			rules_open: true,
+			rules_open: false,
 			writing,
 			action_error: None,
 			busy_send: false,
@@ -132,6 +135,7 @@ impl CheatSheetPage {
 			teacher_texts: HashMap::new(),
 			approvals: ApprovalUi::new(),
 			chat_scroll: ScrollHandle::new(),
+			rules_scroll: ScrollHandle::new(),
 			_events: Task::ready(()),
 			_load: Task::ready(()),
 			_action: Task::ready(()),

@@ -250,35 +250,19 @@ fn is_track(element: &Found) -> bool {
 	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
 }
 
-/// Rule 11's known older faults, as (region, start of the control's name), read from the list
-/// `tests/repo/ratchet.test.ts` keeps from growing. Each name there is the two, split by a space.
-fn almost_fits_waits() -> Vec<(String, String)> {
-	let list = include_str!("../../../../tests/repo/exceptions/almost-fits.json");
-	let Ok(gs_json::Json::Obj(names)) = gs_json::parse(list) else { panic!("tests/repo/exceptions/almost-fits.json is not a JSON object") };
-	names
-		.keys()
-		.map(|name| {
-			let Some((region, control)) = name.split_once(' ') else { panic!("almost-fits.json: \"{name}\" is not \"<region> <control>\"") };
-			(region.to_owned(), control.to_owned())
-		})
-		.collect()
-}
-
 /// Rule 11: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
 /// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
 /// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
 /// rule 12, and so is a control taller than two fade bands (a whole diagram that opens on a click),
 /// since the fade hides only a sliver of it.
 pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
-	let waits = almost_fits_waits();
 	let mut breaches = Vec::new();
 	for region in found.iter().filter(|element| element.is(&["reg:scroll:"])) {
 		let over = overflow(found, region);
 		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
 			continue;
 		}
-		let waits = |control: &Found| waits.iter().any(|(name, start)| region.region_base() == name && control.name.starts_with(start.as_str()));
-		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
+		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region)) {
 			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
 			if whole <= 2. * DITHER_BAND && shown > SLACK && shown < whole - SLACK {
 				breaches.push(format!("rule 11, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));

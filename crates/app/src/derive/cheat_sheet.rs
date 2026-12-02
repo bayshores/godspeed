@@ -8,11 +8,27 @@ use gs_base::time::{local, parse_date};
 use gs_core::study::cheat_sheet::page_size_label;
 use gs_json::{Json, json};
 
+use crate::derive::lesson_layout::TALK_MIN_H;
+
 /// Prompt sent when clicking "Make it again" on a sheet written by an older build.
 pub(crate) const REMAKE_PROMPT: &str = "Make my cheat sheet again from what I asked before.";
 
 /// Canvas width below which the studio stacks the chat panel under the PDF canvas.
 pub(crate) const STUDIO_STACK_BELOW: f32 = 768.0;
+
+/// The share of the chat panel's height the open rules may take.
+const RULES_SHARE: f32 = 1.0 / 3.0;
+
+/// The open rules always show at least one chip row, even when the thread gets less than
+/// `TALK_MIN_H`.
+pub(crate) const RULES_OPEN_MIN: f32 = 36.0;
+
+/// How tall the open rules may be: a third of the chat panel `panel_h`, and never so tall that the
+/// thread, which shares `shared_h` with them, keeps less than `TALK_MIN_H`. Never below
+/// `RULES_OPEN_MIN`.
+pub(crate) fn rules_open_cap(panel_h: f32, shared_h: f32) -> f32 {
+	(panel_h * RULES_SHARE).min(shared_h - TALK_MIN_H).max(RULES_OPEN_MIN)
+}
 
 /// A PDF page's dimensions in points (72 per inch).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,6 +139,15 @@ fn short_timestamp(iso: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn open_rules_take_a_third_keep_the_thread_its_floor_and_always_show_one_row() {
+		assert_eq!(rules_open_cap(900., 700.), 300., "a tall panel gives the rules a third");
+		assert_eq!(rules_open_cap(600., 400.), 200., "a third that still leaves the thread 200");
+		assert_eq!(rules_open_cap(600., 300.), 140., "past the third the thread keeps 160");
+		assert_eq!(rules_open_cap(300., 160.), RULES_OPEN_MIN, "a short panel still shows one row");
+		assert_eq!(rules_open_cap(0., 0.), RULES_OPEN_MIN, "before the panel is measured");
+	}
 
 	#[test]
 	fn captions_pointed_labels_and_paper_sizes_match_today() {
