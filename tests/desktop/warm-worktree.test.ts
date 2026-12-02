@@ -18,7 +18,7 @@ function worktreeAt(root: string, name: string, mtimeMs?: number) {
 }
 
 describe("warmestDebugFolder", () => {
-	it("picks the other worktree whose app binary is newest, skipping busy ones and ones with no binary", () => {
+	it("picks the other worktree whose app binary is newest, skipping busy ones and ones with no binary, and prefers one with the same Cargo.lock", () => {
 		const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "warm-worktree-")));
 		const now = Date.now();
 		const fresh = path.join(root, "fresh");
@@ -31,19 +31,23 @@ describe("warmestDebugFolder", () => {
 		const busy = new Set([path.join(building, "target")]);
 		assert.equal(warmestDebugFolder(fresh, worktrees, busy), path.join(newest, "target", "debug"));
 		assert.equal(warmestDebugFolder(fresh, [fresh, empty], busy), undefined);
+		fs.writeFileSync(path.join(fresh, "Cargo.lock"), "same");
+		fs.writeFileSync(path.join(old, "Cargo.lock"), "same");
+		fs.writeFileSync(path.join(newest, "Cargo.lock"), "other");
+		assert.equal(warmestDebugFolder(fresh, worktrees, busy), path.join(old, "target", "debug"), "the same Cargo.lock wins over a newer binary");
 		fs.rmSync(root, { recursive: true, force: true });
 	});
 });
 
 describe("cloneList", () => {
-	it("leaves out the incremental folder and the workspace's own packages' build folders", () => {
+	it("leaves out the old layout's folders, the built programs and the workspace's own packages' build folders", () => {
 		const source = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "warm-clone-")));
-		for (const dir of ["incremental/gs_app-1", "deps", "build/gs-app/abc", "build/gpui/def", "build/tokio/ghi", ".fingerprint"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
+		for (const dir of ["incremental/gs_app-1", "deps", ".fingerprint", "examples", "build/gs-app/abc", "build/gs-base-0123456789abcdef", "build/gpui/def", "build/tokio-0123456789abcdef"]) fs.mkdirSync(path.join(source, dir), { recursive: true });
 		fs.writeFileSync(path.join(source, "godspeed-app"), "x");
-		const list = cloneList(source, "/new", new Set(["gs-app"]))
+		const list = cloneList(source, "/new", new Set(["gs-app", "gs-base"]))
 			.map(({ from, to }) => `${path.relative(source, from)} -> ${to}`)
 			.sort();
-		assert.deepEqual(list, [".fingerprint -> /new", "build/gpui -> /new/build", "build/tokio -> /new/build", "deps -> /new", "godspeed-app -> /new"]);
+		assert.deepEqual(list, ["build/gpui -> /new/build", "build/tokio-0123456789abcdef -> /new/build", "examples -> /new"]);
 		fs.rmSync(source, { recursive: true, force: true });
 	});
 });
