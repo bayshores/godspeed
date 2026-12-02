@@ -20,6 +20,7 @@
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
 		"deadcode": "knip",
+		"prune": "node scripts/prune-builds.mjs",
 		"check": "npm run typecheck && npm test && npm run lint && npm run deadcode && npm run rust:check",
 		"check:fast": "npm run typecheck && npm run lint && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
 		"prepare": "node scripts/install-hooks.mjs",
