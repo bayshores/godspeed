@@ -60,7 +60,7 @@ objc2-pdf-kit = { workspace = true, features = ["PDFDocument", "PDFPage", "objc2
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
 
 # Unpacks a Mac or Linux update; Windows runs the update's installer instead.
-[target.'cfg(not(target_os = "windows"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 tar = "0.4.46"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
