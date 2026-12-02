@@ -1,5 +1,6 @@
-//! What the teacher can be asked on the Ask page: the four contextual "Try asking" starter chips
-//! and the full four-group idea list, ported from `starter-model.ts`. Pure.
+//! What the teacher can be asked on the Ask page: up to four contextual "Try asking" starter chips
+//! and the full four-group idea list, from `starter-model.ts` without "Teach me a new topic" (Home's
+//! study box starts a new topic). Pure.
 
 use gpui_kit::SharedString;
 use gs_base::locale;
@@ -12,7 +13,6 @@ use crate::records::spaces::Space;
 
 const STUDY: &str = "What should I study?";
 const DUE: &str = "What's due?";
-const TEACH: &str = "Teach me a new topic";
 const FIND: &str = "Find something in my files";
 const SET_UP: &str = "Set up a space from my files";
 const UPDATE_ALL: &str = "Update my spaces";
@@ -115,16 +115,15 @@ fn update_starter(facts: &IdeaFacts) -> Option<SharedString> {
 
 fn space_starters(facts: &IdeaFacts) -> Vec<SharedString> {
 	if facts.spaces == 0 {
-		return vec![SET_UP.into(), TEACH.into(), PATH_LINE.into()];
+		return vec![SET_UP.into(), PATH_LINE.into()];
 	}
 	let Some(space) = &facts.space else {
-		return vec![STUDY.into(), TEACH.into(), ADD_DEADLINE.into()];
+		return vec![STUDY.into(), ADD_DEADLINE.into()];
 	};
 	let mut out = vec![SharedString::from(format!("What should I study in {}?", space.name)), SharedString::from(knows(&space.name))];
 	if space.files > 0 {
 		out.push(FIND.into());
 	}
-	out.push(TEACH.into());
 	out
 }
 
@@ -164,7 +163,6 @@ pub(crate) fn everything(facts: &IdeaFacts) -> Vec<IdeaGroup> {
 		IdeaGroup {
 			name: "Learn".into(),
 			ideas: vec![
-				can(TEACH),
 				can("Quiz me on what I've learned"),
 				can(PATH_LINE),
 				if facts.notes_folder { can(NOTE) } else { needs(NOTE, "needs Obsidian or a notes folder") },
@@ -216,10 +214,10 @@ mod tests {
 	#[test]
 	fn starters_adapt_to_spaces_active_space_files_and_gaps() {
 		let empty = IdeaFacts::default();
-		assert_eq!(starters_for(&empty), vec![SharedString::from(SET_UP), TEACH.into(), PATH_LINE.into()]);
+		assert_eq!(starters_for(&empty), vec![SharedString::from(SET_UP), PATH_LINE.into()]);
 
 		let no_active = IdeaFacts { spaces: 2, ..Default::default() };
-		assert_eq!(starters_for(&no_active), vec![SharedString::from(STUDY), TEACH.into(), ADD_DEADLINE.into()]);
+		assert_eq!(starters_for(&no_active), vec![SharedString::from(STUDY), ADD_DEADLINE.into()]);
 
 		let with_space = IdeaFacts {
 			space: Some(ActiveSpaceFact { id: "s1".into(), name: "Probability".into(), files: 3 }),
@@ -253,7 +251,7 @@ mod tests {
 		let groups = everything(&facts);
 		assert_eq!(groups.len(), 4);
 		assert_eq!(groups[0].name.as_ref(), "Learn");
-		assert_eq!(groups[0].ideas[3].needs.as_deref(), Some("needs Obsidian or a notes folder"));
+		assert_eq!(groups[0].ideas[2].needs.as_deref(), Some("needs Obsidian or a notes folder"));
 		assert_eq!(groups[1].ideas[2], can("Get me ready for Midterm"));
 		assert_eq!(groups[1].ideas[3], can("Help me with HW 4"));
 		assert_eq!(groups[1].ideas[4], can("Make a cheat sheet for Midterm"));
