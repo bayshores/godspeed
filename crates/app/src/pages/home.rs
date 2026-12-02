@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::component::calendar::{CalendarEvent, CalendarState};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
@@ -16,7 +17,9 @@ use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
 use crate::derive::time_left;
 use crate::derive::week::{Thing, WeekColumn, week_columns};
-use crate::frame::Frame;
+use crate::frame::{Frame, move_deadline};
+use crate::kit::date::{format_date, parse_date};
+use crate::kit::popup::PopupControl;
 use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
 use crate::motion::moment::Moment;
@@ -43,7 +46,15 @@ pub(crate) struct HomePage {
 	pub(crate) ticked: Option<SharedString>,
 	/// The block last clicked in the week, which the card above shows while it is listed.
 	pub(crate) picked: Option<Thing>,
+	/// The card's Change date calendar, for the deadline it last opened on.
+	date_pick: Option<DatePick>,
 	_field: Subscription,
+}
+
+struct DatePick {
+	id: SharedString,
+	calendar: Entity<CalendarState>,
+	_picked: Subscription,
 }
 
 impl HomePage {
@@ -61,7 +72,7 @@ impl HomePage {
 			}
 			_ => {}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, picked: None, _field }
+		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, picked: None, date_pick: None, _field }
 	}
 
 	/// Restores `topic` into the study field after a failed lesson start so the learner's words
@@ -88,6 +99,33 @@ impl HomePage {
 		self.ticked = None;
 		self.picked = Some(thing);
 		cx.notify();
+	}
+
+	/// The card's Change date calendar for the deadline `id` (named `name`, in the space color
+	/// `color`), on its day `day`: a day picked on it closes the card and moves the deadline there.
+	pub(crate) fn date_calendar(&mut self, (id, name, color): (&SharedString, &SharedString, Option<usize>), day: &str, card: PopupControl, window: &mut Window, cx: &mut Context<Self>) -> Entity<CalendarState> {
+		if let Some(pick) = self.date_pick.as_ref().filter(|pick| pick.id == *id) {
+			return pick.calendar.clone();
+		}
+		let calendar = cx.new(|cx| {
+			let mut calendar = CalendarState::new(window, cx);
+			if let Some(day) = parse_date(day) {
+				calendar.set_date(day, window, cx);
+			}
+			calendar
+		});
+		let (deadline, name) = (id.clone(), name.clone());
+		let picked = cx.subscribe_in(&calendar, window, move |page, _, event: &CalendarEvent, window, cx| {
+			let CalendarEvent::Selected(date) = event;
+			let Some(day) = date.start() else { return };
+			card.close(window, cx);
+			match page.frame.upgrade() {
+				Some(frame) => move_deadline(&frame, (&deadline, &name, color), &format_date(day), cx),
+				None => eprintln!("[home] couldn't move {deadline}: the window is gone"),
+			}
+		});
+		self.date_pick = Some(DatePick { id: id.clone(), calendar: calendar.clone(), _picked: picked });
+		calendar
 	}
 
 	pub(crate) fn unfold(&mut self, cx: &mut Context<Self>) {

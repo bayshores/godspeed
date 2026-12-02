@@ -7,6 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::home_change_date::change_date_key;
 use super::home::run_starter;
 use crate::frame::{go_to, mark_done};
 use crate::kit::ctl;
@@ -121,9 +122,10 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 	});
 
 	let main_key = (!starter.done).then(|| keys::big(KeyKind::Main, "home", "starter-deadline", key_words, cx).on_click(run_starter(starter.action.clone(), model.frame.clone())));
+	let date_key = card_words.as_ref().filter(|_| !starter.done).and_then(|(id, _)| change_date_key(model, id, color_index, narrow, window, cx));
 
 	let body = if narrow {
-		v_flex().w_full().px(px(20.)).py(px(16.)).gap(px(12.)).child(title_el).children(sub_el).children(main_key.map(|key| key.w_full().justify_center())).into_any_element()
+		v_flex().w_full().px(px(20.)).py(px(16.)).gap(px(12.)).child(title_el).children(sub_el).children(date_key).children(main_key.map(|key| key.w_full().justify_center())).into_any_element()
 	} else {
 		h_flex()
 			.flex_1()
@@ -133,7 +135,7 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 			.px(px(24.))
 			.py(px(12.))
 			.child(v_flex().flex_1().min_w_0().gap(px(4.)).pb(px(8.)).child(title_el).children(sub_el))
-			.children(main_key.map(|key| div().flex_none().child(key)))
+			.child(h_flex().flex_none().items_center().gap(px(8.)).children(date_key).children(main_key))
 			.into_any_element()
 	};
 

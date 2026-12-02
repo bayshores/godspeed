@@ -162,3 +162,23 @@ fn a_deadline_dragged_to_another_day_moves_there_keeping_its_time_and_undo_takes
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_final".into())).is_some()).unwrap(), "a deadline in Later cannot be dragged");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_lab".into())).is_none()).unwrap(), "a deadline done today can be dragged");
 }
+
+/// The card's Change date key opens a calendar on the deadline's day; a day picked moves it there
+/// and closes the calendar, with the same notice a drag raises.
+#[test]
+fn change_date_on_the_card_moves_the_deadline_to_the_day_picked() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(now), Place::Home);
+	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-date"));
+	headless::picture(&mut cx, window, "home-change-date");
+	let target = add_days(&local_day(now), 5);
+	let day_cell = cx
+		.update_window(window, |_, window, _| window.elements().into_iter().filter_map(|el| el.path().last().cloned()).find(|id| matches!(id, ElementId::Name(name) if name.starts_with(&format!("calendar-{target}-0-")))))
+		.unwrap()
+		.expect("the calendar does not show the day five days on");
+	click_and_settle(&mut cx, window, day_cell);
+	let mid = deadlines(&mut cx, &frame).open.into_iter().find(|deadline| deadline.id == "dl_mid").expect("the midterm is open");
+	assert_eq!(mid.date, target, "the day picked did not move the midterm");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:home-date")).is_none()).unwrap(), "the calendar stayed open after a day was picked");
+}
