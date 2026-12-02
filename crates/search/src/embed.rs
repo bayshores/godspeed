@@ -9,7 +9,7 @@
 //! batch), so a batch is embedded exactly as the caller grouped it.
 
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, mpsc};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use ort::environment::Environment;
@@ -93,24 +93,25 @@ const RUNTIME_LIBRARY: &str = "libonnxruntime.so";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const RUNTIME_LIBRARY: &str = "../Frameworks/libonnxruntime.dylib";
 
-/// ONNX Runtime allows one environment per process, ever, so it is built once and kept: the model
-/// thread drops its session when idle and is restarted after a crash. Linux and Intel Macs load the
-/// library first. A failure is kept too: it takes a reinstall, not another try.
+/// ONNX Runtime allows one environment per process, ever, so the first one built is kept until the
+/// process exits: the model thread drops its session when idle and is restarted after a crash.
+/// Linux and Intel Macs load the library first. A failed start is tried again on the next batch.
 fn environment(models: &Path) -> Result<Environment, String> {
-	static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
-	ENVIRONMENT
-		.get_or_init(|| {
-			#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
-			let builder = ort::init_from(models.with_file_name(RUNTIME_LIBRARY)).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
-			#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
-			let builder = {
-				// Linked in at build time: no library to find.
-				let _ = models;
-				ort::init()
-			};
-			builder.build().map_err(|e| format!("The search engine could not start: {e}"))
-		})
-		.clone()
+	static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
+	let mut kept = ENVIRONMENT.lock();
+	if let Some(environment) = kept.as_ref() {
+		return Ok(environment.clone());
+	}
+	#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
+	let builder = ort::init_from(models.with_file_name(RUNTIME_LIBRARY)).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
+	#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
+	let builder = {
+		// Linked in at build time: no library to find.
+		let _ = models;
+		ort::init()
+	};
+	let environment = builder.build().map_err(|e| format!("The search engine could not start: {e}"))?;
+	Ok(kept.insert(environment).clone())
 }
 
 /// Loads on the first batch (a failed load answers every batch with its error, like the worker's
