@@ -219,13 +219,13 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 /// The least a drag spacer keeps of the bar.
 const SPACER_MIN: f32 = 4.;
 
-fn drag_spacer() -> AnyElement {
-	drags(div().flex_1().min_w(px(SPACER_MIN)).h_full()).into_any_element()
+fn drag_spacer() -> gpui_kit::Div {
+	drags(div().flex_1().min_w(px(SPACER_MIN)).h_full())
 }
 
 /// The space strip's width and the drag spacer's after it, as last drawn. Their sum is the room
 /// the strip has whatever its tabs hold, since the spacer takes what the strip leaves.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct StripRoom {
 	strip: Pixels,
 	spacer: Pixels,
@@ -238,14 +238,15 @@ impl StripRoom {
 	}
 }
 
-/// A prepaint that keeps one of `room`'s widths and draws again when it changed.
-fn measure_room(room: &Rc<Cell<StripRoom>>, field: fn(&mut StripRoom) -> &mut Pixels) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
-	let room = room.clone();
+/// A prepaint that keeps what `keep` takes of the drawn bounds in `cell`, and draws again when
+/// that changed, since the next frame lays out with it.
+fn measure<T: Copy + PartialEq + 'static>(cell: &Rc<Cell<T>>, keep: impl Fn(&mut T, Bounds<Pixels>) + 'static) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+	let cell = cell.clone();
 	move |bounds, window, _| {
-		let mut cur = room.get();
-		if *field(&mut cur) != bounds.size.width {
-			*field(&mut cur) = bounds.size.width;
-			room.set(cur);
+		let mut next = cell.get();
+		keep(&mut next, bounds);
+		if next != cell.get() {
+			cell.set(next);
 			window.refresh();
 		}
 	}
@@ -357,21 +358,16 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		.min_w_0()
 		.items_center()
 		.overflow_hidden()
-		.on_prepaint(move |bounds, window, _| {
-			let mut cur = host_geom.get();
-			if cur.host_origin != Some(bounds.origin) || cur.host_width != bounds.size.width {
-				cur.host_origin = Some(bounds.origin);
-				cur.host_width = bounds.size.width;
-				host_geom.set(cur);
-				window.refresh();
-			}
-		})
+		.on_prepaint(measure(&host_geom, |geom, bounds| {
+			geom.host_origin = Some(bounds.origin);
+			geom.host_width = bounds.size.width;
+		}))
 		.children(marker)
 		.child(home)
 		.child(ask)
 		.child(spaces_strip)
 		.child(plus)
-		.child(drags(div().flex_1().min_w(px(SPACER_MIN)).h_full()).on_prepaint(measure_room(&room, |r| &mut r.spacer)))
+		.child(drag_spacer().on_prepaint(measure(&room, |room, bounds| room.spacer = bounds.size.width)))
 		.into_any_element()
 }
 
@@ -379,21 +375,16 @@ fn wrap_lit_measure(lit: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElemen
 	if !lit {
 		return child;
 	}
-	let geom = geom.clone();
 	div()
+		// The layout gate's rule 9 reads this name.
+		.id(reg("lit-tab"))
 		.flex_none()
 		.h_full()
 		.flex()
 		.items_center()
-		.on_prepaint(move |bounds: Bounds<Pixels>, window, _| {
-			let mut cur = geom.get();
-			if cur.lit_bounds != Some(bounds) {
-				cur.lit_bounds = Some(bounds);
-				geom.set(cur);
-				window.refresh();
-			}
-		})
+		.on_prepaint(measure(geom, |geom, bounds| geom.lit_bounds = Some(bounds)))
 		.child(child)
+		.test_support()
 		.into_any_element()
 }
 
@@ -422,7 +413,7 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, room: &Rc<Cell<StripRoom>>, window
 		.flex_shrink(1.)
 		.flex()
 		.items_center()
-		.on_prepaint(measure_room(room, |r| &mut r.strip))
+		.on_prepaint(measure(room, |room, bounds| room.strip = bounds.size.width))
 		.child(scroller)
 		.children(cut_left.then(|| div().absolute().top_0().bottom_0().left_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Left, bar_bg))))
 		.children(cut_right.then(|| div().absolute().top_0().bottom_0().right_0().w(px(DITHER_BAND)).child(pixel::dither_strip(DitherEdge::Right, bar_bg))))
@@ -507,8 +498,6 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let more = space_more_anchor(&parts.frame, space, &menu_id, window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
-		// Only the lit tab carries a kit name, which the layout gate's rule 9 reads.
-		.id(if cfg.lit { reg("lit-space") } else { ElementId::Name(format!("space-tab:{}", space.id).into()) })
 		.h_full()
 		.items_center()
 		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
@@ -522,7 +511,6 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		.child(tab)
 		.children(crumb)
 		.child(more)
-		.test_support()
 		.into_any_element()
 }
 
