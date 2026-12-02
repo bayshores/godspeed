@@ -13,7 +13,7 @@ use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
@@ -80,7 +80,8 @@ pub(super) fn chats_column(model: &AskModel, width: Option<Pixels>, window: &mut
 		.test_support();
 	// The rows reach 12 px past the card's left side, so their words line up with its title, and 8
 	// px past its right, where the scrollbar's gutter takes 12 more, leaving the bar 4 px from the edge.
-	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1().ml(px(-12.)).mr(px(-20.));
+	let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
+	let list_wrap = with_edge_fades_past(scroll, &model.chats_scroll, surface, room).flex_1().ml(px(-12.)).mr(px(-20.));
 
 	let card = sheet(None, cx)
 		.id(reg_fills("ask:chats", "fills the Chats card beside the active Ask chat"))

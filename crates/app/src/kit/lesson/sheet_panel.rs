@@ -15,7 +15,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pixel_icon::PixelGlyph;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -213,6 +213,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 				.into_any_element(),
 		);
 	}
+	let room = EndRoom { top: px(0.), bottom: px(16.) };
 	let region = v_flex()
 		.id(reg("scroll:sheet-panel:body"))
 		.w_full()
@@ -220,10 +221,10 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 		.min_h_0()
 		.gap(px(10.))
 		.pl(px(12.))
-		.pb(px(16.))
+		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(scroll)
 		.children(items)
 		.test_support();
-	with_edge_fades(region, scroll, cx.look().tokens.surface.raised).flex_1().into_any_element()
+	with_edge_fades_past(region, scroll, cx.look().tokens.surface.raised, room).flex_1().into_any_element()
 }

@@ -15,7 +15,7 @@ use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
 use crate::kit::corner_room;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
-use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
@@ -58,6 +58,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let tokens = &cx.look().tokens;
 	let surface = tokens.surface.sheet;
 
+	let room = EndRoom { top: px(16.), bottom: px(16.) + corner_room::height(cx) };
 	let thread = v_flex()
 		.id(reg("scroll:cheat-sheet:thread"))
 		.w_full()
@@ -65,8 +66,8 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.min_h_0()
 		.gap(px(14.))
 		.pl(px(18.))
-		.pt(px(16.))
-		.pb(px(16.) + corner_room::height(cx))
+		.pt(room.top)
+		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(&model.chat_scroll)
 		.children(rules)
@@ -87,7 +88,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.min_w_0()
 		.min_h_0()
 		.overflow_hidden()
-		.child(with_edge_fades(thread, &model.chat_scroll, surface).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER)))
+		.child(with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER)))
 		.child(foot)
 		.test_support()
 		.into_any_element()

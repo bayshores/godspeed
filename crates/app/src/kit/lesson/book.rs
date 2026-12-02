@@ -17,7 +17,7 @@ use crate::derive::lesson_layout::{SHEETS_GAP, problem_card_w};
 use crate::kit::corner_room;
 use crate::kit::demo_card::demo_block;
 use crate::kit::reg;
-use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
@@ -151,8 +151,8 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
 	// short room can shrink the scroller to nothing while each item keeps its index for Find.
 	let last = items.len().saturating_sub(1);
-	let foot = px(16.) + corner_room::height(cx);
-	let items = items.into_iter().enumerate().map(|(at, item)| div().w_full().when(at == 0, |item| item.pt(px(20.))).when(at == last, |item| item.pb(foot)).child(item).into_any_element());
+	let room = column_room(cx);
+	let items = items.into_iter().enumerate().map(|(at, item)| div().w_full().when(at == 0, |item| item.pt(room.top)).when(at == last, |item| item.pb(room.bottom)).child(item).into_any_element());
 	let page = page.clone();
 	let watch_handle = handle.clone();
 	let region = div()
@@ -178,7 +178,12 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		})
 		.children(items)
 		.test_support();
-	with_edge_fades(region, handle, cx.look().tokens.surface.sheet).flex_1().mr(px(-SCROLL_GUTTER)).into_any_element()
+	with_edge_fades_past(region, handle, cx.look().tokens.surface.sheet, room).flex_1().mr(px(-SCROLL_GUTTER)).into_any_element()
+}
+
+/// The room at the reading column's top and foot (the foot clears the corner card).
+pub(crate) fn column_room(cx: &App) -> EndRoom {
+	EndRoom { top: px(20.), bottom: px(16.) + corner_room::height(cx) }
 }
 
 /// How much of what waits over the writing row stays in sight in a short room, so the learner

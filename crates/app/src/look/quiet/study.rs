@@ -13,7 +13,7 @@ use crate::derive::study_suggestions::{COMING_UP_ROWS, Suggestion, suggestion_li
 use crate::frame::go_to;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{status_blocks, step_blocks};
-use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::study_page::facts_picker::facts_picker_dialog;
 use crate::kit::study_page::topic_box::topic_box;
@@ -28,6 +28,9 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::look::fonts::display_face;
 
 const COUNT_W: f32 = 96.;
+/// The room at the page's top and over the corner card at its foot.
+const STUDY_TOP: f32 = 40.;
+const STUDY_FOOT: f32 = 64.;
 
 /// Renders the `v0.6.83` Study page for `room`.
 pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -96,8 +99,8 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 		.mx_auto()
 		.pl(side)
 		.pr(side - px(SCROLL_GUTTER))
-		.pt(px(40.))
-		.pb(px(64.))
+		.pt(px(STUDY_TOP))
+		.pb(px(STUDY_FOOT))
 		.gap(px(32.))
 		.child(head)
 		.child(grid)
@@ -106,7 +109,8 @@ pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mu
 	let scroll_id = ElementId::Name(format!("reg:scroll:study:{}", room.width.name()).into());
 	let scrolling = div().id(scroll_id).size_full().overflow_y_scroll().track_scroll(&scroll).child(inner).child(corner_room::foot(cx)).test_support();
 
-	let body = with_edge_fades(scrolling, &scroll, tokens.surface.page).size_full();
+	let room = EndRoom { top: px(STUDY_TOP), bottom: px(STUDY_FOOT) + corner_room::height(cx) };
+	let body = with_edge_fades_past(scrolling, &scroll, tokens.surface.page, room).size_full();
 	let picker = facts_picker_dialog(model, window, cx);
 	div().id(reg("study:page")).size_full().relative().child(body).children(picker).test_support().into_any_element()
 }

@@ -225,7 +225,7 @@ Every corner is cut in pixel steps. Nothing is round, and nothing is outlined wi
 - On a dark background a floating pop-up has a 2 px rim (`--lh-pop-rim`), since the page is close to its color.
 - No `rounded` class: lint fails every one but `rounded-full`. A new small box takes `lh-notch`.
 - A line is 2 px or it is not there: no 1 px or 1.5 px edge. What a line would hold apart is held apart by a fill (`lh-well`) or by room.
-- An end that cuts content off (a scrolling box, a row of tabs) dissolves in the dither (`lib/dither.ts`: hard 2 px cells that thin toward the edge), never in a soft fade.
+- An end that cuts content off (a scrolling box, a row of tabs) dissolves in the dither (`lib/dither.ts`: hard 2 px cells that thin toward the edge), never in a soft fade. An end that hides only the box's own room at its top or foot shows no dither, since nothing there is left to read (`EndRoom` in `kit/scroll_edges.rs`).
 - A cut box cuts what sticks out of it. The cut lifts while keyboard focus is inside, so the focus ring shows whole. A box that holds something that hangs past its edge (the code editor's hints) stays square. Never put `lh-notch` on a `display: inline` element (WebKit can leave it unpainted until selected): give inline tags an explicit non-inline display class (`inline-block`, `inline-flex`, `block`, `flex`), or draw inline code's corners with layered backgrounds (`globals.css`, `[data-streamdown="inline-code"]`).
 - A field wears no ring. While it holds the keyboard, clicked or reached by Tab, it wears a 2 px edge in the ring's ink inside its box, arriving in `--lh-dur-fast`, so it keeps its size and its cut corner cuts the edge in the same steps. The lesson's typing box has a frame of its own (Type, below).
 

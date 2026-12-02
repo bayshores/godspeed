@@ -15,7 +15,7 @@ use crate::kit::keys;
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pixel_icon::PixelGlyph;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -189,6 +189,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 	}
 	let watch_scroll = scroll.clone();
 	let watch_page = page.clone();
+	let room = EndRoom { top: px(0.), bottom: px(16.) };
 	let region = v_flex()
 		.id(reg("scroll:doc-panel:pages"))
 		.w_full()
@@ -196,7 +197,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		.min_h_0()
 		.gap(px(12.))
 		.pl(px(12.))
-		.pb(px(16.))
+		.pb(room.bottom)
 		.overflow_y_scroll()
 		.track_scroll(scroll)
 		.on_scroll(move |_: &ScrollEvent, _, cx| {
@@ -213,5 +214,5 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		})
 		.children(items)
 		.test_support();
-	with_edge_fades(region, scroll, cx.look().tokens.surface.raised).flex_1().into_any_element()
+	with_edge_fades_past(region, scroll, cx.look().tokens.surface.raised, room).flex_1().into_any_element()
 }

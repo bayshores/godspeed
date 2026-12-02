@@ -20,7 +20,7 @@ use crate::kit::ask::approval::desk_block;
 use crate::kit::ask::writing::writing_row;
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
@@ -42,6 +42,9 @@ const WIDE_SIDE_AT: f32 = 1200.;
 const SIDE_STANDARD: f32 = 280.;
 const SIDE_WIDE: f32 = 340.;
 const THREAD_MAX_W: f32 = 820.;
+/// The room at the thread's top and over the corner card at its foot.
+const THREAD_TOP: f32 = 20.;
+const THREAD_FOOT: f32 = 16.;
 
 /// Scales the Ask writing-row glide duration (`110–320 ms`) by vertical travel distance (`dy`).
 pub(crate) fn glide_duration_ms(distance: f32) -> u64 {
@@ -287,8 +290,8 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.w_full()
 		.max_w(px(THREAD_MAX_W))
 		.mx_auto()
-		.pt(px(20.))
-		.pb(px(16.))
+		.pt(px(THREAD_TOP))
+		.pb(px(THREAD_FOOT))
 		.gap(px(16.))
 		.children(messages)
 		.children(desk_el)
@@ -305,7 +308,8 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.child(thread_inner)
 		.child(corner_room::foot(cx))
 		.test_support();
-	let thread_area = with_edge_fades(scroll, &model.thread_scroll, surface).flex_1().mr(px(-SCROLL_GUTTER));
+	let room = EndRoom { top: px(THREAD_TOP), bottom: px(THREAD_FOOT) + corner_room::height(cx) };
+	let thread_area = with_edge_fades_past(scroll, &model.thread_scroll, surface, room).flex_1().mr(px(-SCROLL_GUTTER));
 
 	let foot = gliding_foot(model, window, cx);
 

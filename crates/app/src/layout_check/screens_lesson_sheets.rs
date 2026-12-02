@@ -13,6 +13,9 @@ use super::reach::click_in_sight;
 use super::screens_lesson_layout::long_homework_problem;
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
+use crate::kit::lesson::book::column_room;
+use crate::kit::pixel::DitherEdge;
+use crate::kit::scroll_edges::cut_edges;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
 use crate::pages::Place;
@@ -110,9 +113,10 @@ fn an_unstarted_lesson_holds_its_plan_and_start_in_the_middle_and_the_row_glides
 		for reduce_motion in [false, true] {
 			let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 			cx.update(|cx| cx.set_reduce_motion(reduce_motion));
-			let page = load_arrival(&mut cx, &frame);
-			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::Start)), cx)));
+			let page = cx.update(|cx| frame.read(cx).lesson().clone());
+			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::unstarted_record(), false, cx)));
 			settle(&mut cx, window);
+			assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(Some(NextKey::Start)))), "a true unstarted lesson waits on Start");
 			if !reduce_motion {
 				headless::picture(&mut cx, window, &format!("unstarted-{width}"));
 			}
@@ -149,4 +153,31 @@ fn an_unstarted_lesson_holds_its_plan_and_start_in_the_middle_and_the_row_glides
 			assert!(after.is_empty(), "started lesson at {width}:\n{}", after.join("\n"));
 		}
 	}
+}
+
+#[test]
+fn a_column_with_only_its_foot_room_hidden_below_shows_no_bottom_band() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	settle(&mut cx, window);
+	let room = cx.update(|cx| column_room(cx));
+	let bottom_band = |cx: &mut gpui_kit::HeadlessAppContext| {
+		let (offset, max) = cx.update(|cx| {
+			let column = &page.read(cx).column;
+			(column.offset(), column.max_offset())
+		});
+		let cut = cut_edges(offset, max, room).into_iter().find(|(edge, _)| *edge == DitherEdge::Bottom).is_some_and(|(_, cut)| cut);
+		(max.y + offset.y, cut)
+	};
+	// Resting on step 2's top, the figure's source line is still below: a band is right.
+	let (below, cut) = bottom_band(&mut cx);
+	assert!(below > room.bottom + px(1.) && cut, "the arrival hides its figure's source line, {below:?} below, so its band shows");
+	// Scrolled down until only the foot room is hidden, nothing is left to read.
+	cx.update(|cx| {
+		let column = &page.read(cx).column;
+		column.set_offset(gpui_kit::point(px(0.), -(column.max_offset().y - room.bottom)));
+	});
+	settle(&mut cx, window);
+	let (below, cut) = bottom_band(&mut cx);
+	assert!(below > px(1.) && !cut, "with only the foot room hidden ({below:?}), no band says there is more to read");
 }
