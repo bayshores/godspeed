@@ -400,17 +400,6 @@ fn peek_overlay(
 	deferred(anchored().position(point(x, bar_h)).child(sheet)).with_priority(PEEK_LAYER).into_any_element()
 }
 
-/// The key that answers the teacher who needs the learner: a small key in the bar's ink.
-fn answer_key(cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("teacher-popover", "answer"), KeyKind::Bar)
-		.h(tokens.size.small_key)
-		.px(px(10.))
-		.fill(tokens.bar.ink)
-		.border_1()
-		.border_color(tokens.bar.ink)
-		.child(Words::new("Answer", Role::Key, tokens.bar.fill).named("teacher-popover", "answer"))
-}
 
 /// The pop-up's rows, and apart from them the row of the deadline due soon, which presses as a whole.
 fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAction, cx: &App) -> (Vec<AnyElement>, Option<AnyElement>) {
@@ -428,7 +417,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.items_center()
 				.bg(bar_t.highlight)
 				.child(div().flex_1().min_w_0().flex().child(Words::new(format!("{} needs you", model.teacher), Role::Ui, bar_t.ink).named("teacher-popover", "waits").cut()))
-				.child(answer_key(cx).on_click(move |_, window, cx| {
+				.child(dialog::main_key("teacher-popover", "answer", "Answer", cx).small().on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(place.clone(), cx));
 				}))

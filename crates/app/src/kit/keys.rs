@@ -39,12 +39,22 @@ pub(crate) enum KeyKind {
 	Main,
 	/// A red confirmation tile key: 2 px wrong border and 1 px checkerboard shadow.
 	Danger,
+	/// The main tile key in a dialog or pop-up: face and edge in the bar's ink, as `.lh-btn-main`
+	/// is inside `.lh-popup`.
+	MainOnPopup,
+	/// A red confirmation tile key in a dialog or pop-up.
+	DangerOnPopup,
 }
 
 impl KeyKind {
 	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
 	pub(crate) fn words_role(self) -> Role {
-		if matches!(self, KeyKind::Main | KeyKind::Danger) { Role::MainKey } else { Role::Key }
+		if self.is_tile() { Role::MainKey } else { Role::Key }
+	}
+
+	/// Whether this kind is a tile: a solid face, a 2 px edge and a checkerboard shadow.
+	pub(crate) fn is_tile(self) -> bool {
+		matches!(self, KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup)
 	}
 
 	/// The plate this kind is drawn as, from `keys`; none for a kind that is not a plate.
@@ -53,7 +63,7 @@ impl KeyKind {
 			KeyKind::Plain => Some(keys.plain),
 			KeyKind::OnRaised => Some(keys.on_raised),
 			KeyKind::OnPopup => Some(keys.on_popup),
-			KeyKind::Flat | KeyKind::Bar | KeyKind::Quiet | KeyKind::Main | KeyKind::Danger => None,
+			KeyKind::Flat | KeyKind::Bar | KeyKind::Quiet | KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup => None,
 		}
 	}
 }
@@ -227,10 +237,7 @@ impl Selectable for Key {
 
 impl RenderOnce for Key {
 	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let radius = match self.kind {
-			KeyKind::Main | KeyKind::Danger | KeyKind::Quiet => px(0.),
-			_ => self.corner.unwrap_or(cx.look().tokens.radius.key),
-		};
+		let radius = if self.kind.is_tile() || self.kind == KeyKind::Quiet { px(0.) } else { self.corner.unwrap_or(cx.look().tokens.radius.key) };
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
 		let pressed_down = !self.disabled && (held || self.pending);
@@ -249,7 +256,7 @@ impl RenderOnce for Key {
 		let mut key = self.base.relative().children(backdrops).children(lead).children(self.children).children(end).id(self.id);
 		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
 		match self.kind {
-			KeyKind::Main | KeyKind::Danger => {
+			kind if kind.is_tile() => {
 				let drop = if self.small { 3. } else { 4. };
 				let d = drop * frame.sink - 2. * frame.lift;
 				let (pt, pb) = vertical_pads(gt, gb, d, drop);
@@ -419,7 +426,7 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 /// main action and the plate beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
+	let tile = kind.is_tile();
 	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
 	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
 }

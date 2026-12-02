@@ -8,8 +8,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, div, px};
 
+use super::dialog;
 use super::keys::{Key, KeyKind};
-use super::marks::{check_box, square};
+use super::marks::check_box;
 use super::pixel::{self, SHEET_STEP};
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -49,7 +50,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 	let head = if multi {
 		Words::new("Which of these are done?", Role::Section, bar.ink).named("overdue-notice", "title").wraps().into_any_element()
 	} else {
-		single_head(&first.0, first.1, cx)
+		Words::new(format!("Is {} done?", first.0.name), Role::Section, bar.ink).named("overdue-notice", "title").wraps().into_any_element()
 	};
 	let list = multi.then(|| {
 		let rows: Vec<AnyElement> = model
@@ -67,8 +68,9 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 			.id(reg("overdue-notice"))
 			.relative()
 			.w(width)
-			.px(px(18.))
-			.py(px(16.))
+			.pl(px(18.))
+			.pr(px(16.))
+			.py(px(14.))
 			.gap(px(8.))
 			.occlude()
 			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
@@ -88,16 +90,10 @@ fn overdue_actions(
 	unticked: &[(SharedString, SharedString)],
 	cx: &App,
 ) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar = &tokens.bar;
 	let can_done = !model.busy && (!multi || !active_ticked.is_empty());
 	let can_not_yet = !model.busy && (!multi || active_ticked.len() < model.deadlines.len());
 	let done_key = {
-		let mut key = Key::new(ctl("overdue-notice", "done"), KeyKind::Bar)
-			.fill(bar.ink)
-			.h(tokens.size.small_key)
-			.px(px(12.))
-			.child(Words::new("Mark done", Role::Key, bar.fill).named("overdue-notice", "done"));
+		let mut key = dialog::plain_key("overdue-notice", "done", "Mark done", cx);
 		if can_done {
 			let frame = model.frame.clone();
 			let ids: Vec<SharedString> = if multi { active_ticked.iter().map(|(_, id)| id.clone()).collect() } else { vec![first.0.id.clone()] };
@@ -113,10 +109,7 @@ fn overdue_actions(
 		key
 	};
 	let not_yet_key = {
-		let mut key = Key::new(ctl("overdue-notice", "not-yet"), KeyKind::Bar)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.child(Words::new("Not yet", Role::Key, bar.muted).named("overdue-notice", "not-yet"));
+		let mut key = dialog::plain_key("overdue-notice", "not-yet", "Not yet", cx);
 		if can_not_yet {
 			let frame = model.frame.clone();
 			let targets = if multi { unticked.to_vec() } else { vec![(first.0.space_id.clone(), first.0.id.clone())] };
@@ -126,23 +119,9 @@ fn overdue_actions(
 		}
 		key
 	};
-	h_flex().w_full().gap(px(8.)).pt(px(2.)).child(done_key).child(not_yet_key).into_any_element()
+	h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(done_key).child(not_yet_key).into_any_element()
 }
 
-fn single_head(deadline: &Deadline, color: usize, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (main_ink, quiet_ink) = (tokens.bar.ink, tokens.bar.muted);
-	let title = format!("Is {} done?", deadline.name);
-	let title_words = Words::new(title, Role::Section, main_ink).named("overdue-notice", "title").wraps();
-	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", "space").cut();
-	v_flex()
-		.w_full()
-		.min_w_0()
-		.gap(px(2.))
-		.child(h_flex().w_full().min_w_0().items_start().gap(px(8.)).child(div().pt(px(5.)).flex_none().child(square(color, cx))).child(div().flex_1().min_w_0().child(title_words)))
-		.child(div().w_full().min_w_0().flex().child(space_words))
-		.into_any_element()
-}
 
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;

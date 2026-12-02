@@ -7,11 +7,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
-use super::keys::{Key, KeyKind};
 use super::pixel::{self, SHEET_STEP};
 use super::popup::OnAction;
 use super::words::{Role, Words};
-use super::{ctl, reg};
+use super::reg;
 use crate::look::ActiveLook as _;
 use crate::updater::{UpdateSnapshot, UpdateStatus};
 
@@ -83,17 +82,8 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 	let actions = ready.then(|| {
 		let on_later = model.on_later;
 		let on_restart = model.on_restart;
-		let later = Key::new(ctl(PAGE, "later"), KeyKind::Bar)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.child(Words::new("Later", Role::Key, bar.muted).named(PAGE, "later"))
-			.on_click(move |_, window, cx| on_later(window, cx));
-		let restart = Key::new(ctl(PAGE, "restart"), KeyKind::Bar)
-			.fill(bar.ink)
-			.h(tokens.size.small_key)
-			.px(px(12.))
-			.child(Words::new("Restart to update", Role::Key, bar.fill).named(PAGE, "restart"))
-			.on_click(move |_, window, cx| on_restart(window, cx));
+		let later = dialog::plain_key(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
+		let restart = dialog::main_key(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 

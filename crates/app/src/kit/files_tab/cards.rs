@@ -356,11 +356,7 @@ pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App
 		.px(px(12.))
 		.child(Words::new(clear_label, Role::Key, bar.muted).named(PAGE, "picked-clear"))
 		.on_click(move |_, _, cx| p_clear.update(cx, FilesPage::clear_picks));
-	let mut study = Key::new(ctl(PAGE, "picked-study"), KeyKind::Bar)
-		.h(tokens.size.key)
-		.px(tokens.space.key_side)
-		.fill(bar.ink)
-		.child(Words::new("Study", Role::Key, bar.fill).named(PAGE, "picked-study"));
+	let mut study = dialog::main_key(PAGE, "picked-study", "Study", cx);
 	if can_study {
 		study = study.on_click(move |_, _, cx| p_study.update(cx, FilesPage::study_picked));
 	} else {

@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Entity, Hsla, SharedString, Window, div, px};
 
 use super::ctl;
+use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::meters::{meter, problem_color, status_color};
 use super::popup::PopupControl;
@@ -38,14 +39,6 @@ fn popup_quiet(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 		.child(Words::new(words, Role::Key, tokens.bar.muted).named("card", thing))
 }
 
-fn popup_main(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("card", thing), KeyKind::Bar)
-		.h(tokens.size.small_key)
-		.px(px(12.))
-		.fill(tokens.bar.ink)
-		.child(Words::new(words, Role::Key, tokens.bar.fill).named("card", thing))
-}
 
 /// The card `shown`, for a block in the space color `color_index`, asking the teacher `teacher`.
 pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teacher: &SharedString, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -76,7 +69,7 @@ pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teac
 			let main = words.key.map(|key| {
 				let (frame, space_id, dl_id) = (frame.clone(), space_id.clone(), dl_id.clone());
 				let homework = key == crate::derive::home::MainKey::WorkOnIt;
-				popup_main("main", key.words(), cx).on_click(closing(control, move |_, cx| {
+				dialog::main_key("card", "main", key.words(), cx).small().on_click(closing(control, move |_, cx| {
 					frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone(), dl_id.clone(), homework, cx));
 				}))
 			});
@@ -89,7 +82,7 @@ pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teac
 			let wave = popup_quiet("answer", answer.clone(), cx).on_click(closing(control, move |_, cx| feed.update(cx, |feed, cx| feed.wave(&key, cx))));
 			let add = popup_quiet("add", "Add it myself", cx).on_click(closing(control, go(frame, Place::Space { id: space_id.clone(), page: SpacePage::Deadlines })));
 			let (frame, asks) = (frame.clone(), asks.clone());
-			let ask = popup_main("ask", format!("Ask {teacher}"), cx).on_click(closing(control, move |_, cx| frame.update(cx, |frame, cx| frame.ask_teacher(asks.clone(), cx))));
+			let ask = dialog::main_key("card", "ask", format!("Ask {teacher}"), cx).small().on_click(closing(control, move |_, cx| frame.update(cx, |frame, cx| frame.ask_teacher(asks.clone(), cx))));
 			v_flex().child(lines).child(keys.child(wave).child(add).child(div().flex_1()).child(ask)).into_any_element()
 		}
 	}

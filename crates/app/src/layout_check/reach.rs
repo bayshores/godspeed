@@ -57,8 +57,8 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 				})
 			};
 			for tries in 0..=4 {
-				let Some(found) = window.try_find(control.clone()) else { return None };
-				let Some(region) = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned() else { return None };
+				let found = window.try_find(control.clone())?;
+				let region = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned()?;
 				let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
 				if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !under(window, found.path(), wanted, &CARDS_AND_NOTICES) {
 					return None;

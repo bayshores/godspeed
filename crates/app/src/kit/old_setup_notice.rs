@@ -6,11 +6,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, px};
 
-use super::keys::{Key, KeyKind};
+use super::dialog;
 use super::popup::OnAction;
 use super::update_banner::BANNER_WIDTH;
 use super::words::{Role, Words};
-use super::{ctl, reg};
+use super::reg;
 use crate::look::ActiveLook as _;
 
 const PAGE: &str = "old-setup";
@@ -90,26 +90,13 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 
 	let actions = if model.removed.is_some() {
 		let on_dismiss = model.on_dismiss;
-		let ok_btn = Key::new(ctl(PAGE, "ok"), KeyKind::Bar)
-			.fill(bar.ink)
-			.h(tokens.size.small_key)
-			.px(px(12.))
-			.child(Words::new("OK", Role::Key, bar.fill).named(PAGE, "ok"))
-			.on_click(move |_, window, cx| on_dismiss(window, cx));
+		let ok_btn = dialog::plain_key(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
 		h_flex().w_full().justify_end().pt(px(4.)).child(ok_btn)
 	} else {
 		let on_dismiss = model.on_dismiss;
 		let on_remove = model.on_remove;
-		let dismiss = Key::new(ctl(PAGE, "dismiss"), KeyKind::Bar)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.child(Words::new("Dismiss", Role::Key, bar.muted).named(PAGE, "dismiss"))
-			.on_click(move |_, window, cx| on_dismiss(window, cx));
-		let mut remove = Key::new(ctl(PAGE, "remove"), KeyKind::Bar)
-			.fill(bar.ink)
-			.h(tokens.size.small_key)
-			.px(px(12.))
-			.child(Words::new(if model.busy { "Removing…" } else { "Remove old setup" }, Role::Key, bar.fill).named(PAGE, "remove"));
+		let dismiss = dialog::plain_key(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		let mut remove = dialog::plain_key(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
 		if model.busy {
 			remove = remove.opacity(0.5);
 		} else {

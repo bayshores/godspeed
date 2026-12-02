@@ -25,14 +25,6 @@ pub(super) fn section_head(title: impl Into<SharedString>, thing: &str, cx: &App
 	Words::new(title, Role::Section, cx.look().tokens.bar.ink).named("activity", thing)
 }
 
-pub(super) fn bar_main_key(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl("activity", thing), KeyKind::Bar)
-		.fill(tokens.bar.ink)
-		.h(tokens.size.small_key)
-		.px(px(12.))
-		.child(Words::new(words, Role::Key, tokens.bar.fill).named("activity", thing))
-}
 
 pub(super) fn jobs_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if live.feed.failed.is_empty() && live.feed.blobs.is_empty() {

@@ -111,24 +111,16 @@ pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>,
 	Key::new(ctl(page, thing), KeyKind::OnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
 }
 
-/// Bar-dark primary action key for use inside dialogs and pop-up cards (`bar.ink` fill / `bar.fill` text).
+/// The one main tile key in a dialog or pop-up card, in the bar's ink.
 pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Bar)
-		.h(tokens.size.key)
-		.px(px(18.))
-		.fill(tokens.bar.ink)
-		.child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::MainOnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
-/// Bar-dark destructive confirmation key for use inside dialogs and pop-up cards.
+/// A red confirmation tile key in a dialog or pop-up card.
 pub(crate) fn danger_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Bar)
-		.h(tokens.size.key)
-		.px(px(18.))
-		.fill(tokens.bar.wrong)
-		.child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::DangerOnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// Bar-dark icon key for use inside dialogs and pop-up cards.

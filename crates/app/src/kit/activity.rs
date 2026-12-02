@@ -10,7 +10,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::activity_sections::{bar_main_key, costs_section, jobs_section, recent_section, section_head};
+use super::activity_sections::{costs_section, jobs_section, recent_section, section_head};
 use super::corner_room;
 use super::dialog;
 use super::keys::{Key, KeyKind};
@@ -146,7 +146,7 @@ fn asked_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityP
 						.child(div().w_full().min_w_0().flex().child(Words::new(line.clone(), Role::Ui, bar.ink).named("activity", &format!("unsent-{i}")).cut()))
 						.child(Words::new("It didn't go through.", Role::Small, bar.wrong).named("activity", &format!("unsent-err-{i}"))),
 				)
-				.child(bar_main_key(&format!("retry-{i}"), "Try again", cx).on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), cx))))
+				.child(dialog::main_key("activity", &format!("retry-{i}"), "Try again", cx).small().on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), cx))))
 				.into_any_element()
 		})
 		.collect();
@@ -184,7 +184,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			}
 			key
 		}
-		AskedState::NeedsYou => bar_main_key(&format!("open-{}", row.id), "Answer", cx).on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
+		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
 		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::Ask(Some(row.id.clone())), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {

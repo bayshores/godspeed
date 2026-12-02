@@ -3,7 +3,7 @@
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AbsoluteLength, AnyElement, App, DefiniteLength, ElementId, Hsla, Pixels, Window, checkerboard, div, px, relative};
+use gpui_kit::{AbsoluteLength, AnyElement, App, DefiniteLength, ElementId, Hsla, Pixels, Window, checkerboard, div, px, relative, white};
 
 use super::keys::KeyKind;
 use super::pixel;
@@ -56,6 +56,8 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 			hover: tokens.status.wrong.blend(tokens.text.max.opacity(0.20)),
 			pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
 		},
+		KeyKind::MainOnPopup => KeyTones { rest: tokens.bar.ink, hover: tokens.bar.ink.blend(white().opacity(0.18)), pressed: tokens.bar.ink },
+		KeyKind::DangerOnPopup => KeyTones { rest: tokens.bar.wrong, hover: tokens.bar.wrong.blend(white().opacity(0.20)), pressed: tokens.bar.wrong },
 		KeyKind::Quiet => KeyTones { rest: tokens.surface.page.opacity(0.), hover: tokens.surface.page.opacity(0.), pressed: tokens.surface.page.opacity(0.) },
 		KeyKind::Bar => KeyTones { rest: tokens.bar.hover.opacity(0.), hover: tokens.bar.hover, pressed: tokens.bar.border },
 		// A flat key; the plates are answered above.
@@ -88,7 +90,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 				(false, false) => tones.rest,
 			};
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			let mixed = if plate || matches!(input.kind, KeyKind::Main | KeyKind::Danger) { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
+			let mixed = if plate || input.kind.is_tile() { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
 			mixed.opacity(share)
 		};
 		KeyFrame { fill, sink, lift, hover_t }
@@ -106,9 +108,15 @@ pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) 
 		return vec![div().absolute().top(px(top_y)).left_0().right_0().bottom_0().child(backdrop).into_any_element()];
 	}
 	match input.kind {
-		KeyKind::Main | KeyKind::Danger => {
+		kind if kind.is_tile() => {
 			let drop = if input.small { 3. } else { 4. };
-			let edge = if input.kind == KeyKind::Danger { tokens.status.wrong } else { tokens.active_spot };
+			let edge = match kind {
+				KeyKind::Danger => tokens.status.wrong,
+				KeyKind::DangerOnPopup => tokens.bar.wrong,
+				// On Paper light the active spot is too dark to see on the bar.
+				KeyKind::MainOnPopup if tokens.is_light => tokens.bar.ink,
+				_ => tokens.active_spot,
+			};
 			let d = drop * frame.sink - 2. * frame.lift;
 			let shadow = div().absolute().top(px(drop)).left(px(drop)).right_0().bottom_0().bg(checkerboard(edge.opacity(share), 1.));
 			let face = div().absolute().left(px(d)).top(px(d)).right(px(drop - d)).bottom(px(drop - d)).bg(frame.fill).border_2().border_color(edge.opacity(share));
