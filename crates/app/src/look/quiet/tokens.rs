@@ -78,6 +78,7 @@ pub(crate) fn tokens() -> Tokens {
 			(0xa9836a, 0xe7b18d),
 		]),
 		active_spot: hex(0xc7c4bd),
+		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
 		fonts: Fonts { ui: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
 		type_: type_scale(),
 		space: spacing(),

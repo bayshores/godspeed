@@ -23,7 +23,6 @@ use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_s
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::fonts::MONO_REGULAR;
 use crate::look::compose::FrameParts;
 use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
@@ -139,11 +138,11 @@ fn doing_square(doing: &Doing, cx: &App) -> Hsla {
 /// The teacher's name down the strip, read from the top, in the mono face at Tauri's 13 px. A long
 /// name is cut where the strip ends.
 fn sideways_name(name: &str, color: Hsla, cx: &mut App) -> AnyElement {
-	let word = outline_text::sideways(MONO_REGULAR, name, px(13.), color, cx);
+	let word = outline_text::sideways(ElementId::Name("txt:strip:name".into()), name, px(13.), color, cx);
 	v_flex().w_full().min_h_0().flex_shrink(1.).items_center().overflow_hidden().child(word).into_any_element()
 }
 
-fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, name: AnyElement, cx: &App) -> Key {
+fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, name: Option<AnyElement>, cx: &App) -> Key {
 	let bar = cx.look().tokens.bar;
 	let arrow_deg = if open { 0 } else { 180 };
 	let status_tip = match &parts.doing {
@@ -171,10 +170,8 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		.gap(px(10.))
 		.selected(open)
 		.tip(status_tip);
-	if !open {
-		toggle = toggle
-			.child(div().size(px(8.)).flex_none().bg(sq_color))
-			.child(name);
+	if let Some(name) = name {
+		toggle = toggle.child(div().size(px(8.)).flex_none().bg(sq_color)).child(name);
 	}
 	toggle
 		.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
@@ -252,7 +249,8 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 		let frame = parts.frame.clone();
 		Rc::new(move |_, cx| frame.update(cx, Frame::toggle_activity))
 	};
-	let name = sideways_name(parts.teacher.as_ref(), bar.ink, cx);
+	// The name shows only while the panel is closed.
+	let name = (!open).then(|| sideways_name(parts.teacher.as_ref(), bar.ink, cx));
 	let toggle = strip_toggle(parts, (open, on_press.clone()), sq_color, arrow_dx, name, cx);
 	let has_items = parts.teacher_popover.has_items();
 	let peek = (has_items && !open).then(|| teacher_popover(&parts.frame, &parts.teacher_popover, (flash_lit, on_press), window, cx));

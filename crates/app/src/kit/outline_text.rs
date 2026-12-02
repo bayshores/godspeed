@@ -5,7 +5,10 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, Global, Hsla, IntoElement as _, ParentElement as _, PathBuilder, Pixels, Point, Styled as _, Window, canvas, div, point, px};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ElementId, Global, Hsla, PathBuilder, Pixels, Point, TestSupportExt as _, Window, canvas, div, point, px};
+
+use crate::look::fonts::MONO_REGULAR;
 
 /// One outline drawing step in em, with y pointing down from the baseline.
 #[derive(Clone, Copy)]
@@ -21,9 +24,14 @@ pub(crate) enum UnitOp {
 pub(crate) fn read_outline(bytes: &[u8], ch: char) -> Result<Vec<UnitOp>, String> {
 	let face = ttf_parser::Face::parse(bytes, 0).map_err(|err| format!("couldn't read a font: {err}"))?;
 	let glyph = face.glyph_index(ch).ok_or_else(|| format!("{ch:?} is not in its font"))?;
+	Ok(outline(&face, glyph))
+}
+
+/// The outline of `glyph` in em with y down.
+fn outline(face: &ttf_parser::Face, glyph: ttf_parser::GlyphId) -> Vec<UnitOp> {
 	let mut pen = Pen { ops: Vec::new(), inv_em: 1.0 / f32::from(face.units_per_em()) };
 	face.outline_glyph(glyph, &mut pen);
-	Ok(pen.ops)
+	pen.ops
 }
 
 /// A fill path of `ops`, each em point placed on screen by `at`.
@@ -88,24 +96,24 @@ impl ttf_parser::OutlineBuilder for Pen {
 }
 
 /// A word laid out in one row, in em: each glyph's outline and where it starts, the row's length,
-/// and the font's ascent and descent (both down from the top of the line, descent below zero).
-pub(crate) struct Row {
+/// and the font's ascent and descent (both from the baseline, up positive, descent below zero).
+struct Row {
 	glyphs: Vec<(f32, Rc<[UnitOp]>)>,
-	pub(crate) length: f32,
+	length: f32,
 	ascent: f32,
 	descent: f32,
 }
 
 impl Row {
 	/// The line's thickness in em: ascent plus descent.
-	pub(crate) fn thickness(&self) -> f32 {
+	fn thickness(&self) -> f32 {
 		self.ascent - self.descent
 	}
 }
 
 /// `text` in the font `bytes`, by each glyph's advance. A letter the font lacks takes no room and
-/// is logged once.
-pub(crate) fn lay_row(bytes: &'static [u8], text: &str) -> Result<Row, String> {
+/// is logged.
+fn lay_row(bytes: &[u8], text: &str) -> Result<Row, String> {
 	let face = ttf_parser::Face::parse(bytes, 0).map_err(|err| format!("couldn't read a font: {err}"))?;
 	let inv_em = 1.0 / f32::from(face.units_per_em());
 	let mut x = 0.;
@@ -115,44 +123,44 @@ pub(crate) fn lay_row(bytes: &'static [u8], text: &str) -> Result<Row, String> {
 			eprintln!("[outline_text] {ch:?} is not in its font");
 			continue;
 		};
-		let mut pen = Pen { ops: Vec::new(), inv_em };
-		face.outline_glyph(id, &mut pen);
-		glyphs.push((x, Rc::from(pen.ops)));
+		glyphs.push((x, Rc::from(outline(&face, id))));
 		x += f32::from(face.glyph_hor_advance(id).unwrap_or(0)) * inv_em;
 	}
 	Ok(Row { glyphs, length: x, ascent: f32::from(face.ascender()) * inv_em, descent: f32::from(face.descender()) * inv_em })
 }
 
-/// Laid rows kept for the app's life, by font and text: the strip draws the same word every frame.
+/// Laid rows kept for the app's life, by text: the strip draws the same name every frame, and a
+/// teacher has few names over a run.
 #[derive(Default)]
-struct Rows(HashMap<(usize, String), Option<Rc<Row>>>);
+struct Rows(HashMap<String, Option<Rc<Row>>>);
 
 impl Global for Rows {}
 
-fn row_of(bytes: &'static [u8], text: &str, cx: &mut App) -> Option<Rc<Row>> {
-	let key = (bytes.as_ptr() as usize, text.to_owned());
-	cx.default_global::<Rows>()
-		.0
-		.entry(key)
-		.or_insert_with(|| match lay_row(bytes, text) {
-			Ok(row) => Some(Rc::new(row)),
-			Err(why) => {
-				eprintln!("[outline_text] {why}");
-				None
-			}
-		})
-		.clone()
+fn row_of(text: &str, cx: &mut App) -> Option<Rc<Row>> {
+	let rows = &mut cx.default_global::<Rows>().0;
+	if let Some(row) = rows.get(text) {
+		return row.clone();
+	}
+	let row = match lay_row(MONO_REGULAR, text) {
+		Ok(row) => Some(Rc::new(row)),
+		Err(why) => {
+			eprintln!("[outline_text] {why}");
+			None
+		}
+	};
+	rows.insert(text.to_owned(), row.clone());
+	row
 }
 
-/// `text` turned a quarter turn clockwise and read from the top, as the browser's
-/// `writing-mode: vertical-rl` sets it: the tops of the letters face right. Its box is the line's
-/// thickness wide and the word's length tall; a parent with less room clips the end.
-pub(crate) fn sideways(bytes: &'static [u8], text: &str, font_size: Pixels, color: Hsla, cx: &mut App) -> AnyElement {
-	let Some(row) = row_of(bytes, text, cx) else { return div().into_any_element() };
+/// `text` in the look's mono face, turned a quarter turn clockwise and read from the top, as the
+/// browser's `writing-mode: vertical-rl` sets it: the tops of the letters face right. Its box is
+/// the line's thickness wide and the word's length tall; a parent with less room clips the end.
+pub(crate) fn sideways(id: ElementId, text: &str, font_size: Pixels, color: Hsla, cx: &mut App) -> AnyElement {
+	let Some(row) = row_of(text, cx) else { return div().into_any_element() };
 	let em = f32::from(font_size);
 	let (width, height) = (px(row.thickness() * em), px(row.length * em));
-	let painted = row.clone();
 	div()
+		.id(id)
 		.flex_none()
 		.w(width)
 		.h(height)
@@ -161,9 +169,9 @@ pub(crate) fn sideways(bytes: &'static [u8], text: &str, font_size: Pixels, colo
 				|_, _, _| {},
 				move |bounds, (), window, _| {
 					// The baseline runs down the box, the ascent to its right.
-					let baseline_x = bounds.origin.x + px(-painted.descent * em);
+					let baseline_x = bounds.origin.x + px(-row.descent * em);
 					let top = bounds.origin.y;
-					for (start, ops) in &painted.glyphs {
+					for (start, ops) in &row.glyphs {
 						if ops.is_empty() {
 							continue;
 						}
@@ -174,13 +182,13 @@ pub(crate) fn sideways(bytes: &'static [u8], text: &str, font_size: Pixels, colo
 			)
 			.size_full(),
 		)
+		.test_support()
 		.into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::look::fonts::MONO_REGULAR;
 
 	#[test]
 	fn a_row_places_each_glyph_after_the_last_ones_advance() {

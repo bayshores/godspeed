@@ -179,17 +179,25 @@ fn top_bar_and_right_strip_hold_exact_geometry_across_widths() {
 }
 
 /// The teacher's name runs down the closed strip turned sideways, as Tauri's `vertical-rl` sets
-/// it, inside the strip's 28 px.
+/// it: one line of 13 px mono, so its box is a line's thickness wide (the stacked upright letters
+/// it replaces were a letter wide and 12 px a letter tall), inside the strip, and drawn.
 #[test]
 fn the_strip_writes_the_teachers_name_sideways() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	let strip = cx.update_window(window, |_, window, _| region_bounds(window, "reg:strip")).unwrap().expect("strip region");
+	let (strip, name) = cx
+		.update_window(window, |_, window, _| {
+			(region_bounds(window, "reg:strip").expect("strip region"), window.try_find(ElementId::Name("txt:strip:name".into())).map(|found| found.bounds()))
+		})
+		.unwrap();
+	let name = name.expect("the closed strip shows the teacher's name");
+	let (wide, tall) = (f32::from(name.size.width), f32::from(name.size.height));
+	assert!((13. ..=20.).contains(&wide), "the name is {wide} wide, not one 13 px line");
+	assert!(tall > wide * 2., "the name is {tall} tall and {wide} wide, not a word down the strip");
+	assert!(name.left() >= strip.left() && name.right() <= strip.right(), "the name at {name:?} spills out of the strip at {strip:?}");
 	let picture = headless::picture(&mut cx, window, "strip-name");
-	// Below the status square, where the name starts, down the length of a short name.
-	let name = Bounds::new(strip.origin + point(px(0.), px(30.)), gpui_kit::size(strip.size.width, px(60.)));
 	let background = picture.image.get_pixel((f32::from(strip.left() + px(1.)) * picture.scale) as u32, (f32::from(strip.bottom() - px(2.)) * picture.scale) as u32);
-	assert!(headless::differing(&picture, name, *background, 48) > 40, "no name is drawn down the strip");
+	assert!(headless::differing(&picture, name, *background, 48) > 40, "the name's box is empty");
 }
 
 #[test]
