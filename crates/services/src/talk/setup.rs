@@ -45,7 +45,12 @@ pub(crate) fn talk_setup(app: &Arc<App>, agent: FolderAgent, chat_id: &str) -> L
 	LessonSetup { prompt: talk_prompt(), host: ToolHost::new(tools, None, HashSet::new()), parts: None }
 }
 
-/// The first message of a new talk session: where the learner is now.
-pub(crate) fn talk_opening(app: &App) -> String {
-	current_agent_briefing(app, BRIEFING_MAX_CHARS)
+/// The first message of a new talk session: where the learner is now, and the space the learner
+/// picked for this chat, if any.
+pub(crate) fn talk_opening(app: &App, space_id: Option<&str>) -> String {
+	let briefing = current_agent_briefing(app, BRIEFING_MAX_CHARS);
+	match space_id.and_then(|id| app.stores.spaces.get_space(id)) {
+		Some(space) => format!("{briefing}\n\nThe learner started this chat in the space \"{}\" (space_id {}).", space["name"].str_or_empty(), space["id"].str_or_empty()),
+		None => briefing,
+	}
 }

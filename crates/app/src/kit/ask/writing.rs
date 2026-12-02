@@ -1,4 +1,4 @@
-//! `v0.6.83` Ask page writing row: crisp `.lh-sheet` input well (`WritingBox` + attachments),
+//! The Ask page's writing row: a crisp notched input well (`WritingBox` + attachments),
 //! optional Ideas pop-up trigger, upward `ModelKey` picker, Stop / Send row, and inline error well
 //! with retry.
 
@@ -13,7 +13,7 @@ use super::PAGE;
 use crate::derive::talk::{TalkRetry, talk_error};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
-use crate::kit::sheet::sheet;
+use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -97,12 +97,15 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 		.children(stop_btn)
 		.child(send_btn);
 
-	let box_card = sheet(None, cx)
+	// A notched well, a step lighter than the sheet the Ask page sets it on.
+	let box_card = div()
 		.id(reg("ask:writing"))
+		.relative()
 		.w_full()
 		.flex_none()
 		.flex()
 		.flex_col()
+		.child(pixel::notched_backdrop(cx.look().tokens.surface.hover, None))
 		.pt(px(12.))
 		.px(px(16.))
 		.pb(px(10.))

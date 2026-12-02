@@ -17,6 +17,7 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
 
 use super::ask::{AskPage, AskThreadItem};
+use crate::derive::ideas::Starter;
 use crate::bridge;
 use crate::derive::talk::SKIP_LINE;
 use crate::reading::TeacherText;
@@ -233,6 +234,12 @@ impl AskPage {
 		self.send_message(line.to_string(), Vec::new(), cx);
 	}
 
+	/// Starts a chat from a "Try asking" tile, in the space the tile names ("All spaces" is No space).
+	pub(crate) fn send_starter(&mut self, starter: Starter, cx: &mut Context<Self>) {
+		self.space = Some(starter.space);
+		self.send_line(starter.line, cx);
+	}
+
 	/// Sends `Skip, start the lesson` under the teacher's date question.
 	pub(crate) fn skip_date_question(&mut self, cx: &mut Context<Self>) {
 		self.send_line(SharedString::from(SKIP_LINE), cx);
@@ -260,6 +267,7 @@ impl AskPage {
 			text.clone()
 		};
 		let model = self.next_model().as_deref().map(str::to_owned);
+		let space = self.new_chat_space_id(cx);
 		self.sending = true;
 		self.failure = None;
 		cx.notify();
@@ -267,7 +275,7 @@ impl AskPage {
 		self._send = bridge::read(
 			cx,
 			"ask-create-chat",
-			move || create_talk_chat(&app, &title_seed, model.as_deref()),
+			move || create_talk_chat(&app, &title_seed, model.as_deref(), space.as_deref()),
 			move |page, result, cx| {
 				page.sending = false;
 				match result {
@@ -318,7 +326,7 @@ impl AskPage {
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
 			let (agent, model) = (self.health.agent.clone(), self.next_model());
 			if let Read::Ready(list) = &mut self.chats {
-				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent, model, running: false, asking: false });
+				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent, model, space_id: None, running: false, asking: false });
 			}
 			self.chat_id = Some(new_id.clone());
 			self.navigate_to_chat(new_id, cx);

@@ -346,7 +346,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		messages: context.clone(),
 		fresh,
 		notes: if talk { None } else { take_notes(app, chat_id) },
-		opening: talk.then(|| talk_opening(app)),
+		opening: talk.then(|| talk_opening(app, record["spaceId"].as_str())),
 		rules: (!talk).then(|| every_turn_rules_for(app, &record, effective, figures)),
 		due_today: if talk { None } else { due_today_line_for(app, &record) },
 	};

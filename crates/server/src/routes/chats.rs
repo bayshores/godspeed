@@ -114,11 +114,11 @@ async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandl
 /// deadline. With `fileIds` a lesson on files, which answers `continued: true` when an earlier
 /// lesson goes on, so the window sends no first message; refused with 400 and the reason. With
 /// `kind: "talk"` an Ask page chat for its first message, `text`, which names it, on
-/// `model` when one was picked first.
+/// `model` when one was picked first, about `spaceId` when the learner picked a space.
 async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	let body = fields(body).await?;
 	if ChatKind::of(&body) == ChatKind::Talk {
-		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str()) {
+		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str(), body["spaceId"].as_str()) {
 			Ok(created) => reply::json(200, &json!({ "id": created["id"], "title": created["title"] })),
 			Err(refused) => error(400, &refused),
 		});

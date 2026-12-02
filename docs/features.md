@@ -105,6 +105,7 @@ To add a row:
 | Ask page: the teacher's chats, one page for a new chat and for each | Ask, after Home in the top bar | `nav-ask` | | learner | `ask/:id?` |
 | Chat with the teacher outside lessons: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Ask | `talk-try` | Ask, a new chat | learner | |
 | A chat's model, by Send | Ask | `talk-model` | Ask, its model list | learner | |
+| A chat's space: picked for a new chat in its writing box, shown as a square on each chat row, and named under each Try asking idea | Ask | `nav-ask` | | learner | |
 | The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `activity-list` | Teacher's panel beside a lesson | learner | |
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `deadlines-update` | Deadlines, the teacher asked to update with the page's key | learner | |
 | Chats list, with New chat | Ask | `ask-chats` | Ask, a chat beside the chats | learner | |

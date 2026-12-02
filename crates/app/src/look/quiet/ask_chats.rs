@@ -1,6 +1,6 @@
-//! `v0.6.83` Chats `.lh-sheet` card for the Ask page: `.lh-card-head` (`28 px` Literata Light
-//! `"Chats"` + `"New chat"` key), newest-first scrolling list of talk chats inside the sheet,
-//! highlighted `"needs you"` chip, `"working"` label, and DotGothic16 relative timestamps.
+//! The Ask page's Chats card: its head (`28 px` Literata Light `"Chats"` and the `"New chat"`
+//! key), then the talk chats newest first as tiles, each with its space's color square (an empty
+//! one for No space), a highlighted `"needs you"` chip or `"working"` label, and a DotGothic16 age.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -10,6 +10,7 @@ use crate::derive::talk::{ChatRowState, agent_label, chat_state};
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::keys::{Key, KeyKind};
+use crate::kit::marks::square;
 use crate::kit::placeholder;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -59,8 +60,8 @@ pub(super) fn chats_column(model: &AskModel, width: Option<Pixels>, window: &mut
 		Read::Ready(list) => {
 			let picked = model.chat_id.as_ref().and_then(|id| list.iter().position(|chat| &chat.id == id));
 			let rows: Vec<AnyElement> = list.iter().enumerate().map(|(at, chat)| chat_row(model, chat, at, Some(at) == picked, window, cx)).collect();
-			let list_el = v_flex().w_full().gap(px(4.)).children(rows);
-			let tone = cx.look().tokens.surface.selected;
+			let list_el = v_flex().w_full().gap(px(6.)).children(rows);
+			let tone = cx.look().tokens.surface.highlight;
 			fill::sliding("ask-chats", list_el, picked, tone, window, cx)
 		}
 	};
@@ -120,15 +121,24 @@ fn chat_row(model: &AskModel, chat: &crate::records::ask::TalkChatSummary, at: u
 			.child(Words::new(model.chat_age(chat.updated_at), Role::Count, tokens.text.two).named(PAGE, &format!("chat-status-{at}")))
 			.into_any_element(),
 	};
+	// Each row is a tile; the picked one lets the sliding highlight under it show.
+	let space = chat.space_id.as_ref().and_then(|id| model.known.iter().find(|space| &space.id == id));
+	let mark = match space {
+		Some(space) => square(space.color_index, cx).flex_none(),
+		None => div().flex_none().size(px(10.)).border_1().border_color(tokens.text.four),
+	};
 	Key::new(ctl(PAGE, &format!("chat-{at}")), KeyKind::Flat)
 		.row_accent(tokens.active_spot)
 		.slid(is_picked)
+		.when(!is_picked, |key| key.fill(tokens.surface.hover))
 		.w_full()
 		.h_auto()
 		.px(px(12.))
-		.py(px(8.))
-		.gap(px(12.))
+		.py(px(10.))
+		.gap(px(10.))
+		.corner(tokens.radius.row)
 		.tip(chat.title.clone())
+		.child(mark)
 		.child(div().flex_1().min_w_0().flex().child(Words::new(title, Role::Ui, tokens.text.one).named(PAGE, &format!("chat-title-{at}")).cut()))
 		.child(status_el)
 		.on_click(go_to(&model.frame, Place::Ask(Some(chat.id.clone())), window))

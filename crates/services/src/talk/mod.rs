@@ -50,14 +50,20 @@ pub fn talk_chats(app: &App) -> Vec<Json> {
 	chats
 }
 
-/// POST /api/chats `{kind: "talk", text, model?}`: a new talk chat, named by the first line of
-/// the learner's words in the message it is made for (`name`), on the model picked before it was
-/// made. Err is the refusal.
-pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>) -> Result<Json, String> {
+/// POST /api/chats `{kind: "talk", text, model?, spaceId?}`: a new talk chat, named by the first
+/// line of the learner's words in the message it is made for (`name`), on the model picked before
+/// it was made, about the open space the learner picked. Err is the refusal.
+pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, space_id: Option<&str>) -> Result<Json, String> {
 	if model.is_some_and(|model| !usable_model(model)) {
 		return Err(MODEL_REFUSED.to_owned());
 	}
-	app.stores.chats.create_talk_chat(&name::chat_name(text), model)
+	let space_id = space_id.filter(|id| !id.is_empty());
+	if let Some(id) = space_id
+		&& !app.stores.spaces.get_space(id).is_some_and(|space| !space["closed"].truthy())
+	{
+		return Err(format!("no open space {id}"));
+	}
+	app.stores.chats.create_talk_chat(&name::chat_name(text), model, space_id)
 }
 
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";

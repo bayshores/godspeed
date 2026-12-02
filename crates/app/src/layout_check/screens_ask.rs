@@ -36,6 +36,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			updated_at: now - 4 * 60_000,
 			agent: "claude".into(),
 			model: Some("claude-sonnet-4-5".into()),
+			space_id: Some("spc_prob".into()),
 			running: false,
 			asking: false,
 		},
@@ -45,6 +46,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			updated_at: now - 55 * 60_000,
 			agent: "claude".into(),
 			model: Some("claude-opus-4-5".into()),
+			space_id: None,
 			running: true,
 			asking: true,
 		},
@@ -54,6 +56,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			updated_at: now - 2 * 86_400_000,
 			agent: "codex".into(),
 			model: None,
+			space_id: None,
 			running: false,
 			asking: false,
 		},
@@ -314,7 +317,7 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 	}
 	let root = std::fs::canonicalize(&dir).unwrap();
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5")).expect("create talk chat");
+	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None).expect("create talk chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 

@@ -11,12 +11,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::files_in::{DropSpec, drop_zone};
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
-use crate::kit::menu;
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::keys;
+use crate::kit::space_pick::space_pick;
 use crate::kit::pixel;
-use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -130,28 +127,7 @@ pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -
 }
 
 fn space_picker(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let trigger = match &model.active_space {
-		Some(space) => Key::new(ctl("study", "space"), KeyKind::Flat)
-			.h(tokens.size.key)
-			.min_w_0()
-			.max_w(px(200.))
-			.px(px(8.))
-			.gap(px(8.))
-			.child(square(space.color_index, cx))
-			.child(Words::new(space.name.clone(), Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
-		None => Key::new(ctl("study", "space"), KeyKind::Flat)
-			.h(tokens.size.key)
-			.min_w_0()
-			.px(px(8.))
-			.gap(px(6.))
-			.child(Words::new("No space", Role::Key, tokens.text.two).named("study", "space").cut())
-			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three)),
-	};
+	let chosen = model.active_space.as_ref().map(|space| (space.name.clone(), space.color_index));
 	let page = model.page.clone();
-	div()
-		.min_w_0()
-		.child(menu::spaces("study-space", trigger, &model.open_spaces, move |space, _, cx| page.update(cx, |p, cx| p.choose_space(Some(space), cx)), window, cx))
-		.into_any_element()
+	space_pick("study", chosen, &model.open_spaces, false, move |space, _, cx| page.update(cx, |p, cx| p.choose_space(space, cx)), window, cx)
 }

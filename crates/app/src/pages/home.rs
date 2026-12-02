@@ -300,7 +300,8 @@ impl HomeModel {
 	}
 }
 
-fn open_refs(data: &Snapshot) -> Vec<SpaceRef> {
+/// The open spaces, in the order the learner keeps them.
+pub(crate) fn open_refs(data: &Snapshot) -> Vec<SpaceRef> {
 	data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).map(SpaceRef::of).collect()
 }
 

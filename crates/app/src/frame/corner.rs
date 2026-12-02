@@ -75,6 +75,7 @@ impl Frame {
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
+		let space = self.new_chat_space_id(None, cx);
 		let failed_line = line;
 		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);
 		let ask_id = self.corner.next_ask;
@@ -84,7 +85,7 @@ impl Frame {
 			async move {
 				let app_create = app.clone();
 				let prompt_create = prompt.clone();
-				let chat = gs_base::tasks::spawn_blocking("create talk chat", move || create_talk_chat(&app_create, &prompt_create, None))
+				let chat = gs_base::tasks::spawn_blocking("create talk chat", move || create_talk_chat(&app_create, &prompt_create, None, space.as_deref()))
 					.await
 					.map_err(|err| err.to_string())??;
 				let chat_id = chat["id"].str_or_empty().to_owned();

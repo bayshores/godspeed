@@ -1,5 +1,5 @@
-//! Ask's `"Try asking"` row of starter lines, the `"All ideas"` key that unfolds every group, and
-//! an open chat's Ideas pop-up card.
+//! Ask's `"Try asking"` starter tiles, the `"All ideas"` key that unfolds every group, and an open
+//! chat's Ideas pop-up card.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -9,60 +9,94 @@ use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Windo
 use crate::derive::ideas::IdeaGroup;
 use crate::kit::ask::PAGE;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::marks::square;
 use crate::kit::popup::{self, PopupControl};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
+use crate::derive::ideas::Starter;
+use crate::motion::swap::Swap;
 use crate::pages::ask::AskModel;
 
-/// Renders `"Try asking"` and its starter lines under `NewChat`, then every group once unfolded.
-pub(super) fn try_asking(model: &AskModel, two_col: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Renders `"Try asking"` with `"All ideas"` across from it, the starter lines as tiles (three to a
+/// row when `wide`, each naming the new chat's space), then every group once unfolded. The tiles
+/// swap when the space or the lines change.
+pub(super) fn try_asking(model: &AskModel, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let askable = model.health.askable;
 	let tokens = &cx.look().tokens;
-	let head = Words::new("Try asking", Role::Section, tokens.text.two).upright().named(PAGE, "try-asking-head");
+	let head = Words::new("Try asking", Role::Title, tokens.text.one).named(PAGE, "try-asking-head");
 
-	let chips: Vec<AnyElement> = model
-		.starters
-		.iter()
-		.enumerate()
-		.map(|(at, line)| {
-			let (ask, text) = (model.ask.clone(), line.clone());
-			let tokens = &cx.look().tokens;
-			// As wide as its words, on the idea rows' tone (`IDEA_KEY`).
-			Key::new(ctl(PAGE, &format!("starter-{at}")), KeyKind::Flat)
-				.fill(tokens.surface.hover)
-				.max_w_full()
-				.h_auto()
-				.px(px(12.))
-				.py(px(8.))
-				.corner(tokens.radius.row)
-				.child(Words::new(line.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("starter-{at}")).wraps())
-				.on_click(move |_, _, cx| {
-					if askable {
-						ask.update(cx, |page, cx| page.send_line(text.clone(), cx));
-					}
-				})
-				.into_any_element()
-		})
-		.collect();
-
-	// "All ideas" ends the row and goes once it has unfolded every group under it.
+	// "All ideas" goes once it has unfolded every group under it.
 	let open = model.all_ideas_open;
 	let all_key = (!open).then(|| {
 		let ask = model.ask.clone();
 		keys::plain(PAGE, "all-ideas", "All ideas", cx).on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_all_ideas(cx)))
 	});
-	let groups = if open { idea_groups_view(model, &model.all_ideas, two_col, cx) } else { v_flex().w_full().into_any_element() };
+	let head_row = h_flex().w_full().items_center().justify_between().gap(px(12.)).child(head).children(all_key);
 
-	let row = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(div().pr(px(8.)).child(head)).children(chips).children(all_key);
+	let shown = model.starters.clone();
+	let swap = window.use_keyed_state("ask:starters-swap", cx, |_, _| Swap::new(shown.clone()));
+	let moves = cx.look().moves.next;
+	let drawn = swap.update(cx, |swap, cx| {
+		if *swap.shown() == shown { swap.renew(shown.clone()) } else { swap.swap_to(shown.clone(), cx) }
+		swap.drawn(moves, window, cx)
+	});
+	let per_row = if wide { 3 } else { 1 };
+	let tiles: Vec<AnyElement> = drawn.content.iter().enumerate().map(|(at, starter)| starter_tile(model, at, starter, cx)).collect();
+	let mut rows = Vec::new();
+	let mut tiles = tiles.into_iter().peekable();
+	while tiles.peek().is_some() {
+		let row: Vec<AnyElement> = tiles.by_ref().take(per_row).collect();
+		let blanks = per_row - row.len();
+		rows.push(h_flex().w_full().items_stretch().gap(px(8.)).children(row).children((0..blanks).map(|_| div().flex_1())).into_any_element());
+	}
+	let tiles_el = v_flex().w_full().gap(px(8.)).relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).children(rows);
+
+	let groups = if open { idea_groups_view(model, &model.all_ideas, wide, cx) } else { v_flex().w_full().into_any_element() };
 	v_flex()
 		.id(reg("ask:try-asking"))
 		.w_full()
+		.gap(px(12.))
 		.when(!askable, |el| el.opacity(0.45))
-		.child(row)
+		.child(head_row)
+		.child(tiles_el)
 		.child(glide("ask:all-ideas", groups, window, cx))
 		.test_support()
+		.into_any_element()
+}
+
+/// One starter line as a tile: the line, and under it the space it is about.
+fn starter_tile(model: &AskModel, at: usize, starter: &Starter, cx: &App) -> AnyElement {
+	let (ask, picked, askable) = (model.ask.clone(), starter.clone(), model.health.askable);
+	let line = &starter.line;
+	let tokens = &cx.look().tokens;
+	let space = starter.space.as_ref().and_then(|id| model.known.iter().find(|space| &space.id == id));
+	let note_row = match space {
+		Some(space) => h_flex().gap(px(8.)).items_center().child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space")).cut()),
+		None => h_flex().child(Words::new("All spaces", Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space"))),
+	};
+	Key::new(ctl(PAGE, &format!("starter-{at}")), KeyKind::Flat)
+		.fill(tokens.surface.hover)
+		.flex_1()
+		.min_w_0()
+		.h_auto()
+		.px(px(16.))
+		.py(px(14.))
+		.corner(tokens.radius.row)
+		.child(
+			v_flex()
+				.w_full()
+				.min_w_0()
+				.gap(px(6.))
+				.child(Words::new(line.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("starter-{at}")).wraps())
+				.child(note_row),
+		)
+		.on_click(move |_, _, cx| {
+			if askable {
+				ask.update(cx, |page, cx| page.send_starter(picked.clone(), cx));
+			}
+		})
 		.into_any_element()
 }
 

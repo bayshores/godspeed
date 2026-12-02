@@ -180,32 +180,53 @@ pub(crate) fn recent_rows(actions: &[AgentActionRecord], space_name_of: impl Fn(
 	rows
 }
 
-/// Relative time label (`now`, `2 min`, `1 hour`, `yesterday`, `3 days`, or `Nov 5`).
-pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
+/// How long ago something happened, as a label and in a sentence read the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Ago {
+	Now,
+	/// `2 min`, `1 hour` or `3 days`.
+	Since(String),
+	Yesterday,
+	/// `Nov 5`, with the year when it is not this one.
+	On(String),
+}
+
+/// How long ago `at_ms` was; None for a time that was never read.
+pub(crate) fn ago(at_ms: i64, now_ms: i64) -> Option<Ago> {
 	if at_ms <= 0 {
-		return String::new();
+		return None;
 	}
 	let mins = (now_ms - at_ms) / MINUTE_MS;
 	if mins < 1 {
-		return "now".to_owned();
+		return Some(Ago::Now);
 	}
 	if mins < 60 {
-		return format!("{mins} min");
+		return Some(Ago::Since(format!("{mins} min")));
 	}
 	let hours = mins / 60;
 	if hours < 24 {
-		return format!("{hours} hour{}", if hours == 1 { "" } else { "s" });
+		return Some(Ago::Since(format!("{hours} hour{}", if hours == 1 { "" } else { "s" })));
 	}
 	let days = hours / 24;
 	if days == 1 {
-		return "yesterday".to_owned();
+		return Some(Ago::Yesterday);
 	}
 	if days < 7 {
-		return format!("{days} days");
+		return Some(Ago::Since(format!("{days} days")));
 	}
 	let at = time::local(at_ms);
 	let now = time::local(now_ms);
-	if at.year() == now.year() { at.strftime("%b %-d").to_string() } else { at.strftime("%b %-d, %Y").to_string() }
+	Some(Ago::On(if at.year() == now.year() { at.strftime("%b %-d").to_string() } else { at.strftime("%b %-d, %Y").to_string() }))
+}
+
+/// Relative time label (`now`, `2 min`, `1 hour`, `yesterday`, `3 days`, or `Nov 5`).
+pub(crate) fn ago_label(at_ms: i64, now_ms: i64) -> String {
+	match ago(at_ms, now_ms) {
+		None => String::new(),
+		Some(Ago::Now) => "now".to_owned(),
+		Some(Ago::Yesterday) => "yesterday".to_owned(),
+		Some(Ago::Since(span) | Ago::On(span)) => span,
+	}
 }
 
 /// Status of an Ask chat listed under "You asked" in Activity.

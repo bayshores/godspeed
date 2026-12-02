@@ -19,7 +19,9 @@ use crate::kit::ask::approval::desk_block;
 use crate::kit::ask::writing::writing_row;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
+use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::derive::learner_files::LearnerFile;
@@ -90,13 +92,13 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 
 	let inner: AnyElement = if narrow {
 		if model.chat_id.is_some() {
-			chat_column(model, true, window, cx)
+			room_sheet(chat_column(model, true, window, cx), cx)
 		} else {
 			v_flex()
 				.size_full()
 				.gap(px(20.))
 				.child(chats_column(model, None, window, cx))
-				.child(new_chat_column(model, false, window, cx))
+				.child(room_sheet(new_chat_column(model, false, window, cx), cx))
 				.into_any_element()
 		}
 	} else {
@@ -109,9 +111,10 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 			.size_full()
 			.gap(px(24.))
 			.child(chats_column(model, Some(side_w), window, cx))
-			.child(right)
+			.child(room_sheet(right, cx))
 			.into_any_element()
 	};
+	let body = v_flex().size_full().gap(px(20.)).child(page_head(model, narrow, cx)).child(div().flex_1().min_h_0().w_full().child(inner));
 
 	div()
 		.id(reg_fills(&format!("ask:{}", room.width.name()), "pins the Ask writing row at the foot"))
@@ -121,7 +124,40 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 		.px(side_pad)
 		.pt(px(24.))
 		.pb(px(18.))
-		.child(inner)
+		.child(body)
+		.test_support()
+		.into_any_element()
+}
+
+/// The page title, "Ask", with the italic line beside it (the chats so far, or the open chat's name).
+fn page_head(model: &AskModel, narrow: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	h_flex()
+		.id(reg("ask:head"))
+		.w_full()
+		.flex_none()
+		.items_baseline()
+		.gap(px(22.))
+		.child(page_title(PAGE, "title", "Ask", narrow, cx))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(model.line.clone(), Role::Ui, tokens.text.two).italic().named(PAGE, "line").cut()))
+		.test_support()
+		.into_any_element()
+}
+
+/// The sheet that holds a new chat or the open chat, beside the Chats card.
+fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
+	sheet(None, cx)
+		.id(reg_fills("ask:room", "holds the Ask chat beside the Chats card, top to bottom"))
+		.flex_1()
+		.min_w_0()
+		.min_h_0()
+		.h_full()
+		.flex()
+		.flex_col()
+		.px(px(32.))
+		.pt(px(8.))
+		.pb(px(24.))
+		.child(content)
 		.test_support()
 		.into_any_element()
 }
@@ -140,8 +176,9 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 				}
 			}
 		})
-		.child(writing_row(model, None, window, cx));
+		.child(writing_row(model, space_key(model, window, cx), window, cx));
 	let ideas = try_asking(model, two_col_ideas, window, cx);
+	let title = Words::new("What do you want to ask?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
 
 	let group = v_flex()
 		.w_full()
@@ -149,8 +186,9 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.mx_auto()
 		.gap(px(16.))
 		.children(setup)
+		.child(title)
 		.child(box_el)
-		.child(ideas);
+		.child(div().pt(px(14.)).child(ideas));
 
 	let centered = v_flex()
 		.w_full()
@@ -169,6 +207,16 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.test_support();
 
 	v_flex().flex_1().min_w_0().min_h_0().h_full().child(scroll).into_any_element()
+}
+
+/// The space a new chat is about, picked from the open spaces; none while no space is open.
+fn space_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if model.open.is_empty() {
+		return None;
+	}
+	let ask = model.ask.clone();
+	let chosen = model.space.as_ref().map(|space| (space.name.clone(), space.color_index));
+	Some(space_pick(PAGE, chosen, &model.open, true, move |space, _, cx| ask.update(cx, |page, cx| page.choose_space(space, cx)), window, cx))
 }
 
 /// Active Ask chat column: optional narrow `< Chats` back key, scrollable thread aligned with the
@@ -236,7 +284,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.children(desk_el)
 		.children(skip_el);
 
-	let surface = cx.look().tokens.surface.page;
+	let surface = cx.look().tokens.surface.sheet;
 	let scroll = div()
 		.id(reg_fills("scroll:ask:thread", "scrolls the Ask chat thread"))
 		.flex_1()

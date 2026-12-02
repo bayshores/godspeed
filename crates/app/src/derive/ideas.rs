@@ -105,30 +105,42 @@ fn near(facts: &IdeaFacts) -> Vec<&Deadline> {
 	list
 }
 
-fn update_starter(facts: &IdeaFacts) -> Option<SharedString> {
+/// One "Try asking" line and the id of the space it is about; None for one about every space.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Starter {
+	pub(crate) line: SharedString,
+	pub(crate) space: Option<SharedString>,
+}
+
+fn starter(line: impl Into<SharedString>, space: Option<&SharedString>) -> Starter {
+	Starter { line: line.into(), space: space.cloned() }
+}
+
+fn update_starter(facts: &IdeaFacts) -> Option<Starter> {
 	match facts.gaps.as_slice() {
 		[] => None,
-		[(_, name)] => Some(SharedString::from(update_line(name))),
-		_ => Some(SharedString::from(UPDATE_ALL)),
+		[(id, name)] => Some(starter(update_line(name), Some(id))),
+		_ => Some(starter(UPDATE_ALL, None)),
 	}
 }
 
-fn space_starters(facts: &IdeaFacts) -> Vec<SharedString> {
+fn space_starters(facts: &IdeaFacts) -> Vec<Starter> {
 	if facts.spaces == 0 {
-		return vec![SET_UP.into(), PATH_LINE.into()];
+		return vec![starter(SET_UP, None), starter(PATH_LINE, None)];
 	}
 	let Some(space) = &facts.space else {
-		return vec![STUDY.into(), ADD_DEADLINE.into()];
+		return vec![starter(STUDY, None), starter(ADD_DEADLINE, None)];
 	};
-	let mut out = vec![SharedString::from(format!("What should I study in {}?", space.name)), SharedString::from(knows(&space.name))];
+	let id = Some(&space.id);
+	let mut out = vec![starter(format!("What should I study in {}?", space.name), id), starter(knows(&space.name), id)];
 	if space.files > 0 {
-		out.push(FIND.into());
+		out.push(starter(FIND, id));
 	}
 	out
 }
 
 /// At most four contextual starter lines that work immediately on the Ask page.
-pub(crate) fn starters_for(facts: &IdeaFacts) -> Vec<SharedString> {
+pub(crate) fn starters_for(facts: &IdeaFacts) -> Vec<Starter> {
 	let mut out = Vec::new();
 	if let Some(first) = update_starter(facts) {
 		out.push(first);
@@ -214,10 +226,11 @@ mod tests {
 	#[test]
 	fn starters_adapt_to_spaces_active_space_files_and_gaps() {
 		let empty = IdeaFacts::default();
-		assert_eq!(starters_for(&empty), vec![SharedString::from(SET_UP), PATH_LINE.into()]);
+		let lines = |facts: &IdeaFacts| starters_for(facts).into_iter().map(|s| (s.line.to_string(), s.space.map(|id| id.to_string()))).collect::<Vec<_>>();
+		assert_eq!(lines(&empty), [(SET_UP.to_owned(), None), (PATH_LINE.to_owned(), None)]);
 
 		let no_active = IdeaFacts { spaces: 2, ..Default::default() };
-		assert_eq!(starters_for(&no_active), vec![SharedString::from(STUDY), ADD_DEADLINE.into()]);
+		assert_eq!(lines(&no_active), [(STUDY.to_owned(), None), (ADD_DEADLINE.to_owned(), None)]);
 
 		let with_space = IdeaFacts {
 			space: Some(ActiveSpaceFact { id: "s1".into(), name: "Probability".into(), files: 3 }),
@@ -225,13 +238,14 @@ mod tests {
 			gaps: vec![("s1".into(), "Probability".into())],
 			..Default::default()
 		};
+		let s1 = Some("s1".to_owned());
 		assert_eq!(
-			starters_for(&with_space),
-			vec![
-				SharedString::from("Update Probability"),
-				"What should I study in Probability?".into(),
-				"What do I know in Probability?".into(),
-				FIND.into(),
+			lines(&with_space),
+			[
+				("Update Probability".to_owned(), s1.clone()),
+				("What should I study in Probability?".to_owned(), s1.clone()),
+				("What do I know in Probability?".to_owned(), s1.clone()),
+				(FIND.to_owned(), s1),
 			]
 		);
 	}

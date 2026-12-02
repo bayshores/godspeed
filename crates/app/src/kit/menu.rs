@@ -277,8 +277,14 @@ pub(crate) fn spaces<T>(
 where
 	T: Selectable + IntoElement + 'static,
 {
+	let items = space_items(id, spaces, pick);
+	menu(SharedString::from(format!("spaces:{id}")), trigger, Anchor::TopLeft, items, window, cx)
+}
+
+/// One row per space, each with its color square, handing `pick` the space's id.
+pub(crate) fn space_items(id: &str, spaces: &[SpaceRef], pick: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Vec<MenuItem> {
 	let pick = Rc::new(pick);
-	let items: Vec<MenuItem> = spaces
+	spaces
 		.iter()
 		.map(|space| {
 			let (pick, space_id) = (pick.clone(), space.id.clone());
@@ -292,6 +298,5 @@ where
 				on_pick: Rc::new(move |window, cx| pick(space_id.clone(), window, cx)),
 			}
 		})
-		.collect();
-	menu(SharedString::from(format!("spaces:{id}")), trigger, Anchor::TopLeft, items, window, cx)
+		.collect()
 }

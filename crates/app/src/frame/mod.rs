@@ -52,14 +52,14 @@ use crate::motion::moment::Moment;
 use crate::motion::travel::PlaceSlot;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityRow, ActivityState};
-use crate::pages::ask::AskPage;
+use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadlines::DeadlinesPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
-use crate::pages::home::{HomePage, focus_field};
+use crate::pages::home::{HomePage, focus_field, open_refs};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
@@ -542,6 +542,13 @@ impl Frame {
 
 	pub(crate) fn last_space(&self) -> Option<&SharedString> {
 		self.last_space.as_ref()
+	}
+
+	/// The id of the open space a new talk chat is about: `picked` on the Ask page, or else the
+	/// space whose page was open last.
+	pub(crate) fn new_chat_space_id(&self, picked: Option<&Option<SharedString>>, cx: &App) -> Option<String> {
+		let open = open_refs(self.feed().read(cx).data());
+		new_chat_space(picked, self.last_space(), &open).map(|space| space.id.to_string())
 	}
 
 	pub(crate) fn place(&self) -> Place {

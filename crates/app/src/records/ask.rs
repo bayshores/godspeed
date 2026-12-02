@@ -26,6 +26,8 @@ pub(crate) struct TalkChatSummary {
 	pub(crate) updated_at: i64,
 	pub(crate) agent: SharedString,
 	pub(crate) model: Option<SharedString>,
+	/// The space the chat is about; None for No space.
+	pub(crate) space_id: Option<SharedString>,
 	pub(crate) running: bool,
 	pub(crate) asking: bool,
 }
@@ -152,7 +154,8 @@ pub(crate) fn read_talk_chats(app: &App) -> Vec<TalkChatSummary> {
 			let model = chat["model"].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
 			let running = chat["running"].truthy();
 			let asking = lesson_work(app, &id).is_some_and(|work| !work["approvals"].items().is_empty());
-			TalkChatSummary { id, title: SharedString::from(title.to_owned()), updated_at, agent: SharedString::from(agent.to_owned()), model, running, asking }
+			let space_id = chat["spaceId"].as_str().filter(|id| !id.is_empty()).map(|id| SharedString::from(id.to_owned()));
+			TalkChatSummary { id, title: SharedString::from(title.to_owned()), updated_at, agent: SharedString::from(agent.to_owned()), model, space_id, running, asking }
 		})
 		.collect()
 }

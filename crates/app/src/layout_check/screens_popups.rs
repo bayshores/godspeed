@@ -92,11 +92,11 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus");
 	// Space chooser uses the same menu and switches the chosen space via arrows + Enter.
 	click_and_settle(&mut cx, window, ctl("home", "space"));
-	assert!(shows(&mut cx, window, reg("menu:spaces:box-space")), "space chooser menu did not open");
+	assert!(shows(&mut cx, window, reg("menu:spaces:home-space")), "space chooser menu did not open");
 	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("menu:spaces:box-space")), "Enter did not close space chooser");
+	assert!(!shows(&mut cx, window, reg("menu:spaces:home-space")), "Enter did not close space chooser");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home);
 	// Programmatic open (as on space-row right-click) runs on_open too, resetting the cursor to row 0.
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());

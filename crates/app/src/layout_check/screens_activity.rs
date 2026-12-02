@@ -312,7 +312,7 @@ impl LiveActivityHarness {
 fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 	let mut h = LiveActivityHarness::open();
 	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
-	let _ = create_talk_chat(&h.app, "Update Probability deadlines", None).unwrap();
+	let _ = create_talk_chat(&h.app, "Update Probability deadlines", None, None).unwrap();
 
 	let live = read_activity_snapshot(&h.app, Some(&space_id), Some("Probability".into()));
 	assert_eq!(live.talks.len(), 1, "read_activity_snapshot should read real talk_chats");
