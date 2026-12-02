@@ -14,6 +14,7 @@ use crate::kit::settings::PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
+use crate::look::derive_theme::BACKGROUND_PRESETS;
 use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
 use crate::records::settings_page::{
@@ -112,7 +113,8 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		// The seven Background tiles stay inside their card.
 		let (group, tiles) = cx
 			.update_window(window, |_, window, _| {
-				let tiles: Vec<_> = ["graphite", "night", "black", "midnight", "forest", "paper", "custom"].map(|t| window.find(ctl(PAGE, &format!("theme-{t}"))).bounds()).into();
+				let names = BACKGROUND_PRESETS.iter().map(|(name, _)| name.to_lowercase()).chain(["custom".to_owned()]);
+				let tiles: Vec<_> = names.map(|t| window.find(ctl(PAGE, &format!("theme-{t}"))).bounds()).collect();
 				(window.find(reg("settings:group-background")).bounds(), tiles)
 			})
 			.unwrap();

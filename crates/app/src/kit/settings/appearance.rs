@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -480,11 +480,12 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 fn app_icon_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, cx: &App) -> AnyElement {
 	let tiles: Vec<AnyElement> = ICON_CHOICES
 		.iter()
-		.map(|(name, icon)| {
+		.zip(ICON_PICTURES.iter())
+		.map(|((name, icon, _), picture)| {
 			let active = appearance.app_icon.as_deref() == *icon;
 			let (p, next_icon) = (page.clone(), icon.map(str::to_owned));
 			let base = appearance.clone();
-			icon_tile(name, icon.unwrap_or("graphite"), active, move |cx| {
+			icon_tile(name, icon.unwrap_or("graphite"), picture, active, move |cx| {
 				let mut next = base.clone();
 				next.app_icon = next_icon.clone();
 				p.update(cx, |p, cx| p.save_appearance(next, cx));
@@ -494,17 +495,12 @@ fn app_icon_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRec
 	settings_group("app-icon", "App icon", vec![h_flex().w_full().flex_wrap().gap(px(12.)).children(tiles).into_any_element()], cx)
 }
 
-/// The picker's pictures, the same ones the Mac icon is made from (`scripts/make-icons.mjs`).
-const ICON_PICTURES: [(&str, &[u8]); 3] = [
-	("graphite", include_bytes!("../../../../../public/app-icons/graphite.svg")),
-	("paper", include_bytes!("../../../../../public/app-icons/paper.svg")),
-	("classic", include_bytes!("../../../../../public/app-icons/classic.svg")),
-];
+/// The icon pictures, decoded once: Settings draws every frame while it is open.
+static ICON_PICTURES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| ICON_CHOICES.map(|(_, _, svg)| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))));
 
-fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
+fn icon_tile(name: &str, slug: &str, picture: &Arc<Image>, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let bytes = ICON_PICTURES.iter().find(|(s, _)| *s == slug).map_or(ICON_PICTURES[0].1, |(_, b)| *b);
-	let picture = img(ImageSource::Image(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec())))).size(px(56.));
+	let picture = img(ImageSource::Image(picture.clone())).size(px(56.));
 	let ring = if active { tokens.text.one } else { tokens.surface.track.opacity(0.) };
 	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Flat)
 		.h_auto()
