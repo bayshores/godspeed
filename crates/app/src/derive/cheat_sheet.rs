@@ -28,11 +28,11 @@ pub(crate) enum RulesOpen {
 	Whole(f32),
 }
 
-/// The open rules' shape: a box of a third of the chat panel `panel_h`, set `gap` under the key,
+/// The open rules' shape: a box of a third of the chat panel `panel_h`, with `chrome` around it,
 /// that leaves the thread its floor of the `shared_h` the two share, or, where that box would
 /// hold less than `two_rows_h` (two rule rows), all of `shared_h`.
-pub(crate) fn rules_open_shape(panel_h: f32, shared_h: f32, gap: f32, two_rows_h: f32) -> RulesOpen {
-	let cap = piece_cap(panel_h, RULES_SHARE, shared_h - gap);
+pub(crate) fn rules_open_shape(panel_h: f32, shared_h: f32, chrome: f32, two_rows_h: f32) -> RulesOpen {
+	let cap = piece_cap(panel_h, RULES_SHARE, shared_h - chrome);
 	if cap >= two_rows_h { RulesOpen::Box(cap) } else { RulesOpen::Whole(shared_h.max(0.)) }
 }
 

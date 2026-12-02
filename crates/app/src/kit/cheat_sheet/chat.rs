@@ -14,10 +14,11 @@ use super::PAGE;
 use super::approvals::sheet_approval_card;
 use crate::derive::cheat_sheet::{PointedRegion, RulesOpen, empty_chat_line, pointed_label, rules_open_shape};
 use crate::kit::corner_room;
+use crate::kit::pixel::DITHER_BAND;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::{inset, sheet};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -26,8 +27,20 @@ use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::records::cheat_sheet::{SheetFileRef, SheetMessageRecord, SheetRuleRecord, SheetStudioView};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
-/// The space between the rules key and the open rules under it.
-pub(crate) const RULES_TOP: f32 = 8.;
+/// The space between the rules key and the open rules' well under it.
+const RULES_TOP: f32 = 8.;
+
+/// The well's own padding above and below the rules, and left of them.
+const RULES_WELL_PAD: f32 = 6.;
+const RULES_WELL_LEFT: f32 = 8.;
+
+/// The space between the rules' well and the thread under it: a whole fade band, so the well's
+/// bottom fade and the thread's top fade never touch.
+pub(crate) const RULES_APART: f32 = DITHER_BAND;
+
+/// Everything around the rules list in the box shape: the space under the key, the well's padding
+/// and the space down to the thread.
+pub(crate) const RULES_CHROME: f32 = RULES_TOP + 2. * RULES_WELL_PAD + RULES_APART;
 
 /// A rule chip's remove key, the padding above and below it, and the gap between two chips.
 const RULE_REMOVE: f32 = 22.;
@@ -192,7 +205,7 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 	let measured = window.use_keyed_state("cheat-sheet:rules-room", cx, |_, _| RulesRoom::default());
 	let (shape, filled) = {
 		let room = *measured.read(cx);
-		(rules_open_shape(room.panel, room.shared(), RULES_TOP, two_rule_rows(cx)), room.region >= room.shared() - 1.)
+		(rules_open_shape(room.panel, room.shared(), RULES_CHROME, two_rule_rows(cx)), room.region >= room.shared() - 1.)
 	};
 	// The thread leaves only once the rules have glided over its room, and comes back at once on
 	// a fold, so the two never snap.
@@ -208,7 +221,7 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_rules(cx)));
 	let key = h_flex().id(reg("cheat-sheet:rules")).w_full().flex_none().px(px(12.)).pt(px(12.)).child(toggle).test_support().into_any_element();
 
-	let surface = tokens.surface.sheet;
+	let well_fill = tokens.surface.well;
 	let open = model.rules_open.then(|| {
 		let chips = rules.iter().enumerate().map(|(i, rule)| rule_chip(model, i, rule, cx));
 		let list = v_flex()
@@ -216,14 +229,18 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 			.w_full()
 			.map(|list| match shape {
 				RulesOpen::Box(cap) => list.max_h(px(cap)),
-				RulesOpen::Whole(room) => list.h(px(room)),
+				RulesOpen::Whole(room) => list.h(px(room - 2. * RULES_WELL_PAD)),
 			})
 			.gap(px(RULE_GAP))
 			.overflow_y_scroll()
 			.track_scroll(&model.rules_scroll)
 			.children(chips)
 			.test_support();
-		div().w_full().when(matches!(shape, RulesOpen::Box(_)), |region| region.pt(px(RULES_TOP))).pl(px(18.)).pr(px(18. - SCROLL_GUTTER)).child(with_edge_fades(list, &model.rules_scroll, surface))
+		// The rules sit in a well, so where both scroll the rules' bottom fade and the thread's top
+		// fade lie on different fills, a band apart.
+		let well = inset(cx).id(reg("cheat-sheet:rules-well")).w_full().flex().pl(px(RULES_WELL_LEFT)).py(px(RULES_WELL_PAD)).child(with_edge_fades(list, &model.rules_scroll, well_fill).flex_1().min_w_0()).test_support();
+		let boxed = matches!(shape, RulesOpen::Box(_));
+		div().w_full().when(boxed, |region| region.pt(px(RULES_TOP)).pb(px(RULES_APART))).pl(px(18. - RULES_WELL_LEFT)).pr(px(18. - SCROLL_GUTTER)).child(well)
 	});
 	// Rules that took the thread's room fill it, so the foot stays at the panel's foot while the
 	// window grows and the rules glide to the new room.

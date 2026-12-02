@@ -28,7 +28,7 @@ use crate::derive::talk_floor::TALK_MIN_H;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::cheat_sheet::PAGE;
-use crate::kit::cheat_sheet::chat::{RULES_TOP, panel_id, two_rule_rows};
+use crate::kit::cheat_sheet::chat::{RULES_APART, RULES_CHROME, panel_id, two_rule_rows};
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::cheat_sheet::{
@@ -269,11 +269,11 @@ fn rules_fixture(count: usize) -> SheetStudioView {
 	view
 }
 
-/// The rules key sits above the thread and never scrolls. Open rules in a roomy panel are a box
-/// within their cap that leaves the thread its floor; in a short panel (`whole`) they take all
-/// the room, at least two rows, and the thread is not drawn. The last message, scrolled to, ends
-/// above the pointed chip.
-fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, label: &str, whole: bool) {
+/// The rules key sits above the thread and never scrolls. Open rules take the shape
+/// `rules_open_shape` gives for the measured room (always the whole room under the sheet, `stacked`):
+/// a box within its cap, a band above the thread, which keeps its floor; or the whole room, at
+/// least two rows, with no thread drawn. The last message, scrolled to, ends above the pointed chip.
+fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, label: &str, stacked: bool) {
 	assert_clean(cx, window, frame, width, label);
 	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
 	cx.update(|cx| sheet.read(cx).chat_scroll.scroll_to_bottom());
@@ -284,11 +284,15 @@ fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fra
 	let foot = bounds(cx, reg("cheat-sheet:foot")).unwrap_or_else(|| panic!("{label}: no foot"));
 	let thread = bounds(cx, reg("scroll:cheat-sheet:thread"));
 	let rules = bounds(cx, reg("scroll:cheat-sheet:rules"));
-	if whole {
-		let rules = rules.unwrap_or_else(|| panic!("{label}: the open rules are not drawn"));
+	let (panel, shared) = (f32::from(foot.bottom() - row.top()), f32::from(foot.top() - row.bottom()));
+	let shape = cx.update(|cx| rules_open_shape(panel, shared, RULES_CHROME, two_rule_rows(cx)));
+	assert!(!stacked || rules.is_none() || matches!(shape, RulesOpen::Whole(_)), "{label}: the chat under the sheet should give open rules the whole room");
+	if rules.is_some() && matches!(shape, RulesOpen::Whole(_)) {
+		assert!(rules.is_some(), "{label}: the open rules are not drawn");
+		let well = bounds(cx, reg("cheat-sheet:rules-well")).unwrap_or_else(|| panic!("{label}: no rules well"));
 		let two = cx.update(|cx: &mut gpui_kit::App| two_rule_rows(cx));
 		assert!(thread.is_none(), "{label}: the thread is drawn under rules that take the whole room");
-		assert!(f32::from(rules.size.height) >= two - 0.5, "{label}: the rules show {:?}, under two rows ({two})", rules.size.height);
+		assert!(f32::from(well.size.height) >= two - 0.5, "{label}: the rules' well is {:?}, under two rows ({two})", well.size.height);
 		let _ = headless::picture(cx, window, label);
 		return;
 	}
@@ -298,11 +302,10 @@ fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fra
 	assert!(row.bottom() <= thread.top(), "{label}: the rules key is not above the thread");
 	assert!(message.bottom() <= chip.top() + px(0.5), "{label}: the pointed chip covers the last message ({:?} under {:?})", message.bottom(), chip.top());
 	if let Some(rules) = rules {
-		let panel = f32::from(foot.bottom() - row.top());
-		let shared = f32::from(foot.top() - row.bottom());
-		let RulesOpen::Box(cap) = cx.update(|cx| rules_open_shape(panel, shared, RULES_TOP, two_rule_rows(cx))) else {
-			panic!("{label}: a roomy panel should open the rules as a box")
-		};
+		let RulesOpen::Box(cap) = shape else { unreachable!("{label}: the whole shape returned above") };
+		let well = bounds(cx, reg("cheat-sheet:rules-well")).unwrap_or_else(|| panic!("{label}: no rules well"));
+		let apart = f32::from(thread.top() - well.bottom());
+		assert!(apart >= RULES_APART - 0.5, "{label}: the rules' well ends {apart} above the thread, so the two fades touch");
 		let (tall, talk) = (f32::from(rules.size.height), f32::from(thread.size.height));
 		assert!(tall <= cap + 1., "{label}: the open rules are {tall} tall, past their cap {cap}");
 		assert!(talk >= TALK_MIN_H - 1., "{label}: the thread keeps {talk}, under its floor");
@@ -378,7 +381,7 @@ fn open_rules_follow_the_window_as_it_grows() {
 		assert!(f32::from(panel.bottom() - foot.bottom()) < 10., "{label}: the foot floats {:?} above the panel's foot", panel.bottom() - foot.bottom());
 		let rules = bounds_of(&mut cx, window, reg("scroll:cheat-sheet:rules")).unwrap_or_else(|| panic!("{label}: the rules shut"));
 		let region = bounds_of(&mut cx, window, ElementId::Name("glide:cheat-sheet:rules".into())).unwrap_or_else(|| panic!("{label}: no rules region"));
-		let shape = cx.update(|cx| rules_open_shape(f32::from(foot.bottom() - row.top()), f32::from(foot.top() - row.bottom()), RULES_TOP, two_rule_rows(cx)));
+		let shape = cx.update(|cx| rules_open_shape(f32::from(foot.bottom() - row.top()), f32::from(foot.top() - row.bottom()), RULES_CHROME, two_rule_rows(cx)));
 		let thread = bounds_of(&mut cx, window, reg("scroll:cheat-sheet:thread"));
 		match shape {
 			RulesOpen::Box(cap) => {
