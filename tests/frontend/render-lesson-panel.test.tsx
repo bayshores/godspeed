@@ -66,7 +66,7 @@ const quizOptions = normalizeOptions(quizInput.options);
 const quizQD: QuestionData = { kind: "quiz", question: quizInput.question, mode: "single-select", options: quizOptions, correctIndices: resolveCorrect(quizInput.correctAnswer, quizOptions).indices };
 const written = { tool: "ask_user_question", toolCallId: "a1", input: { question: "Why does it converge?" } };
 const choice = { tool: "ask_user_question", toolCallId: "a2", input: { question: "How do you want to start?", options: [{ label: "From an example" }, { label: "From the definition" }] } };
-const problem = { toolCallId: "p1", statement: "Find E[N].", piece: null, choices: null, line: "Practice, problem 2", part: null, sent: false };
+const problem = { toolCallId: "p1", statement: "Find E[N].", piece: null, choices: null, part: null, sent: false };
 const NO_NEXT = { kind: "next", next: { line: null, key: null }, dim: false } as const;
 const atStop: TurnNext = { line: "Cross-validation is next.", key: { label: "Continue", action: "keep-going" } };
 const between: TurnNext = { line: null, key: { label: "Next problem", action: "next" } };
@@ -450,7 +450,7 @@ describe("Your turn in each state", () => {
 	it("an open practice problem shows whole above the box, worked on in the box", () => {
 		const out = html({ problem });
 		assert.match(out, /data-mode="practice"/);
-		assert.match(out, /<h2[^>]*>Practice, problem 2<\/h2>/, "the problem's number is the title");
+		assert.doesNotMatch(out, /<h2/, "the step line names the problem, so it has no tag");
 		assert.doesNotMatch(out, />Your turn</);
 		assert.match(out, /data-testid="open-problem"[\s\S]*data-testid="problem-statement"[\s\S]*Find E\[N\]\./);
 		assert.match(out, /Your work or a question/);
@@ -491,13 +491,13 @@ describe("Your turn in each state", () => {
 	});
 
 	it("a homework problem shows only its statement", () => {
-		const out = html({ problem: { ...problem, line: null, part: "b" } });
+		const out = html({ problem: { ...problem, part: "b" } });
 		assert.doesNotMatch(out, /problem-line|problem-source/);
 		assert.match(out, /Find E\[N\]\./);
 	});
 
 	it("a homework problem lies on a plate beside the text and pinned over it, with no key of its own for its page", () => {
-		const homework = { ...problem, line: null, part: "b" };
+		const homework = { ...problem, part: "b" };
 		assert.doesNotMatch(html({ problem: homework }), /<h2/, "a homework problem has no tag");
 		for (const place of ["beside", "pinned", "left"] as const) {
 			const plated = html({ problem: homework }, (n) => <TurnPlaceContext.Provider value={place}>{n}</TurnPlaceContext.Provider>);
@@ -520,7 +520,7 @@ describe("Your turn in each state", () => {
 
 	it("a homework problem folds the parts the learner is not on to their first line, and a click opens and folds one", async () => {
 		const statement = "Solve each equation.\n\n(a) First\n\n(b) Second\n\n(c) Third";
-		await mounted(turn({ problem: { ...problem, line: null, part: "b", statement } }), async (host) => {
+		await mounted(turn({ problem: { ...problem, part: "b", statement } }), async (host) => {
 			const head = (label: string) => host.querySelector(`[data-part-head="${label}"]`)!;
 			assert.equal(head("a").getAttribute("role"), "button");
 			assert.equal(head("a").getAttribute("aria-expanded"), "false");
@@ -531,10 +531,6 @@ describe("Your turn in each state", () => {
 			await act(async () => (head("a") as HTMLElement).click());
 			assert.equal(head("a").getAttribute("aria-expanded"), "false");
 		});
-	});
-
-	it("a problem without a line shows only the statement", () => {
-		assert.doesNotMatch(html({ problem: { ...problem, line: null } }), /problem-line/);
 	});
 
 	it("a quiz asked while a problem is still open (a strong topic's extra question) is answered first, then the problem is back until its conclude", async () => {
@@ -945,14 +941,14 @@ describe("the turn sheet", () => {
 	});
 
 	it("a problem that closes is kept where it stood, dimmed and not pressable, with no way out and no swap", async () => {
-		const keptProblem = { kind: "problem" as const, toolCallId: problem.toolCallId, statement: problem.statement, piece: null, line: problem.line, discarded: false };
+		const keptProblem = { kind: "problem" as const, toolCallId: problem.toolCallId, statement: problem.statement, piece: null, discarded: false };
 		await mounted(named(column({ problem })), async (host, show) => {
 			const statement = host.querySelector('[data-testid="open-problem"]')!;
 			await show(named(column({ busy: true, next: null, kept: keptProblem })));
 			assert.equal(swap(host).getAttribute("data-state"), "open", "the same problem, so nothing fades");
 			assert.equal(host.querySelector('[data-testid="open-problem"]'), statement, "its statement is not drawn anew");
 			assert.ok(host.querySelector('[data-testid="kept-problem"]')!.hasAttribute("inert"));
-			assert.match(host.querySelector("h2")!.textContent!, /Practice, problem 2/);
+			assert.ok(host.querySelector("h2") === null, "a kept problem has no tag either");
 			assert.ok(host.querySelector('[data-testid="discard-problem"]') === null);
 			assert.ok(host.querySelector('[data-testid="kept-problem-discarded"]') === null);
 			assert.ok(host.querySelector('[data-testid="turn-foot"]') === null, "no help keys while the teacher writes");
@@ -1206,11 +1202,11 @@ describe("Your turn with a problem printed in a file", () => {
 	const printedProblem = { ...problem, piece: problemPieceOf(PIECE_DETAILS)! };
 	const sheet = (host: HTMLElement) => host.querySelector('[data-testid="page-piece"]')!;
 
-	it("drawn to text, keeps the As printed key on the title line; pressed, it is a plate held down and the page one white sheet", async () => {
+	it("drawn to text, keeps the As printed key on the row over the problem; pressed, it is a plate held down and the page one white sheet", async () => {
 		await mounted(turn({ problem: printedProblem }), async (host) => {
 			const key = host.querySelector<HTMLElement>('[data-testid="piece-printed"]')!;
 			assert.equal(key.textContent, "As printed");
-			assert.equal(key.parentElement!.parentElement, host.querySelector("h2")!.parentElement);
+			assert.equal(key.parentElement!.getAttribute("data-testid"), "turn-keys");
 			assert.equal(key.getAttribute("aria-pressed"), "false");
 			assert.equal(key.className, "lh-btn lh-btn-small");
 			assert.doesNotMatch(sheet(host).className, /lh-printed/);

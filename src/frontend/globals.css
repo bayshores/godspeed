@@ -1244,15 +1244,13 @@ body {
 :is(.lh-lesson-room .lh-turn-fit, .lh-turn-top, .lh-turn-left) .lh-turn-task[data-sheet] [data-testid="problem-choices"] {
 	padding: 0 20px 20px;
 }
-/* The tag that names what waits: a question's kind, a problem's number. Not a chip: it heads what
-   is asked, the largest text on the page, so its words are interface size. */
+/* The tag that names what waits: a question's kind. Not a chip: it heads what is asked, the largest
+   text on the page, so its words are interface size, quiet ink with no fill. */
 .lh-kind {
-	clip-path: var(--lh-notch);
-	background: var(--color-highlight);
-	padding: 2px 8px;
 	font-size: var(--text-ui);
+	font-weight: 500;
 	line-height: 1.4;
-	color: var(--color-ink);
+	color: var(--color-ink-2);
 }
 
 /* The lesson's typing box is a blank on a form: a frame of two points with a key's cut corners

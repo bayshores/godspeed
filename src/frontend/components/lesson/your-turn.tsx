@@ -25,11 +25,10 @@ import { ErrorLine } from "@/frontend/components/error-line";
 
 type Pending = NonNullable<ReturnType<typeof findPendingToolCall>>;
 
-/** A finished task as "Your turn" keeps it: the question with the learner's answer, or the
- *  problem with its line ("Problem 2", practice only). */
+/** A finished task as "Your turn" keeps it: the question with the learner's answer, or the problem. */
 export type KeptTask =
 	| { kind: "question"; toolCallId: string; answer: QuestionAnswerData }
-	| { kind: "problem"; toolCallId: string; statement: string; piece: ProblemPieceText | null; line: string | null; discarded: boolean };
+	| { kind: "problem"; toolCallId: string; statement: string; piece: ProblemPieceText | null; discarded: boolean };
 
 export interface YourTurnProps {
 	pending: Pending | null;
@@ -40,9 +39,9 @@ export interface YourTurnProps {
 	onSkipQuestion: () => void;
 	/** His answer to a question from earlier was refused: it was no longer due. */
 	reviewRefused: boolean;
-	/** The open problem, with its line ("Problem 2", practice only), for a listed problem the part
-	 *  the learner is on, and whether he has sent something since it opened. */
-	problem: { toolCallId: string; statement: string; piece: ProblemPieceText | null; choices: ProblemChoices | null; line: string | null; part: string | null; sent: boolean } | null;
+	/** The open problem, for a listed problem the part the learner is on, and whether he has sent
+	 *  something since it opened. */
+	problem: { toolCallId: string; statement: string; piece: ProblemPieceText | null; choices: ProblemChoices | null; part: string | null; sent: boolean } | null;
 	/** What is picked among the open problem's choices. */
 	problemPicked: DockSelection;
 	onPickProblem: (picked: DockSelection) => void;
@@ -96,7 +95,7 @@ const KEY_HELD = "text-ink [--lh-key:var(--lh-key-hover)]";
  *   question with his answer, AnsweredTurn, or the problem as it stood);
  * - the line that says what is next (turnNext), dimmed while the teacher
  *   writes (turnShown), and the lesson's notes at its end.
- * A small tag names what waits ("Quiz", "Problem 3"), with the task's own
+ * A small tag names what waits ("Quiz", "My words"), with the task's own
  * keys at the row's end. With nothing to show it takes no room.
  *
  * The writing row is there in every state and stays still while the task
@@ -188,9 +187,10 @@ export function YourTurn({
 	const mode = pending ? "question" : problem ? "practice" : kept ? "kept" : "next";
 	const place = useContext(TurnPlaceContext);
 	const slots = useContext(TurnSlotsContext);
-	// The tag says what waits, in the word its answered card will carry. A question carries its own after its text; with nothing asked there is none.
+	// The tag says what waits, in the word its answered card will carry. A question carries its own after its text; a problem has
+	// none, since the step line already names it.
 	const questionTag = fromEarlier ? "From earlier" : pending ? questionKindLabel(pending.tool, normalizeQuizType((pending.input as { type?: unknown } | null)?.type)) : null;
-	const tag = pending ? null : ask ? "My words" : (problem?.line ?? keptProblem?.line ?? null);
+	const tag = !pending && ask ? "My words" : null;
 	// An open problem pinned over the text folds so the text keeps its window. One with answers to click stays whole, as a question does.
 	const folds = place === "pinned" && !pending && problem !== null && !problem.choices;
 	const folded = folds ? problemFolded(problem.sent, wholeChoice?.of === problem.toolCallId ? wholeChoice.whole : null) : undefined;
