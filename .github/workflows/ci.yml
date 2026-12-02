@@ -207,9 +207,10 @@ jobs:
           cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
 
   # The Mac's debug builds in the real app window, beside the release server build in the desktop
-  # job instead of after it. The layout walk is the longest step and a runner is too small to walk
-  # its parts side by side, so each part has a runner of its own; the last, the shortest, also
-  # runs the shell's and gpui app's tests.
+  # job instead of after it. Part 4 runs the shell's and gpui app's tests. The walk of the React
+  # screens (npm run layout) runs only in a run started by hand (gh workflow run ci.yml), since the
+  # React app is being replaced by the gpui app; it then takes all four parts, each on a runner of
+  # its own, as a runner is too small to walk them side by side.
   window:
     name: App window (mac, part ${{ matrix.part }} of 4)
     needs: changes
@@ -219,7 +220,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[1, 2, 3, 4]' || '[4]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -251,6 +252,7 @@ jobs:
           target/debug/godspeed --self-test
       # The screens in the real WebKit window on made-up data, checked for broken layout.
       - name: Layout check in the real app window
+        if: github.event_name == 'workflow_dispatch'
         env:
           LAYOUT_SHARE: ${{ matrix.part }}/4
         run: npm run layout
