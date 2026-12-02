@@ -39,7 +39,6 @@ fn popup_quiet(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 		.child(Words::new(words, Role::Key, tokens.bar.muted).named("card", thing))
 }
 
-
 /// The card `shown`, for a block in the space color `color_index`, asking the teacher `teacher`.
 pub(crate) fn card(shown: &Card, frame: &Entity<Frame>, color_index: usize, teacher: &SharedString, control: &PopupControl, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;

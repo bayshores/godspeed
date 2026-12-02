@@ -14,7 +14,6 @@ use gpui_kit::{Anchor, AnyElement, App, ClickEvent, Entity, Hsla, MouseButton, P
 
 use super::progress::PAGE;
 use crate::frame::go_to;
-use crate::kit::corner_room;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
@@ -290,7 +289,7 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		.child(body)
 		.test_support();
 	match beside {
-		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).child(corner_room::foot(cx)).test_support().into_any_element(),
+		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).test_support().into_any_element(),
 		None => detail.into_any_element(),
 	}
 }

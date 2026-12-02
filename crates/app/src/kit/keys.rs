@@ -426,7 +426,8 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 /// main action and the plate beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let tile = kind.is_tile();
+	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
+	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
 	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
 	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
 }

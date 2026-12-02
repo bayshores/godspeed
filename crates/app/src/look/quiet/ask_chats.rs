@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, Windo
 use crate::derive::talk::{ChatRowState, agent_label, chat_state};
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
+use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder;
@@ -75,6 +76,7 @@ pub(super) fn chats_column(model: &AskModel, width: Option<Pixels>, window: &mut
 		.overflow_y_scroll()
 		.track_scroll(&model.chats_scroll)
 		.child(body)
+		.child(corner_room::foot(cx))
 		.test_support();
 	// The rows reach 12 px past the card's sides, so their words line up with its title.
 	let list_wrap = with_edge_fades(scroll, &model.chats_scroll, surface).flex_1().w_auto().mx(px(-12.));

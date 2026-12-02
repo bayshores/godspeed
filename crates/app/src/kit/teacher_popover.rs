@@ -400,7 +400,6 @@ fn peek_overlay(
 	deferred(anchored().position(point(x, bar_h)).child(sheet)).with_priority(PEEK_LAYER).into_any_element()
 }
 
-
 /// The pop-up's rows, and apart from them the row of the deadline due soon, which presses as a whole.
 fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAction, cx: &App) -> (Vec<AnyElement>, Option<AnyElement>) {
 	let tokens = &cx.look().tokens;

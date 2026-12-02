@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::figure::{figure, visual_figure};
+use crate::kit::corner_room;
 use super::plan::{PlanAt, ProblemsAt};
 use super::record::{answered, filed_card, plate, step_block, thinking_row};
 use super::turn::{TurnParts, above, well};
@@ -164,7 +165,7 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		.flex_col()
 		.px(side)
 		.pt(px(24.))
-		.pb(bottom)
+		.pb(bottom + corner_room::height(cx))
 		.overflow_y_scroll()
 		.track_scroll(handle)
 		.on_scroll(move |event: &ScrollEvent, _, cx| {

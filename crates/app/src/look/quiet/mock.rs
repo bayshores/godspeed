@@ -137,7 +137,8 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 fn centered_scroll(page: &Entity<MockPage>, room: Room, card: AnyElement, cx: &App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
 	let scroll = page.read(cx).page_scroll.clone();
-	let col = sparse(v_flex().w_full().min_h(room.size.height).items_center().px(side), card, px(28.), cx);
+	// The room goes inside the column's least height, so a short card does not scroll.
+	let col = sparse(v_flex().w_full().min_h(room.size.height).items_center().px(side).pb(corner_room::height(cx)), card, px(28.), cx);
 	div()
 		.id(reg(&format!("scroll:mock:{}", room.width.name())))
 		.size_full()
@@ -145,7 +146,6 @@ fn centered_scroll(page: &Entity<MockPage>, room: Room, card: AnyElement, cx: &A
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		.child(col)
-		.child(corner_room::foot(cx))
 		.test_support()
 		.into_any_element()
 }

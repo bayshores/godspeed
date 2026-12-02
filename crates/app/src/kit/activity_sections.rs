@@ -25,7 +25,6 @@ pub(super) fn section_head(title: impl Into<SharedString>, thing: &str, cx: &App
 	Words::new(title, Role::Section, cx.look().tokens.bar.ink).named("activity", thing)
 }
 
-
 pub(super) fn jobs_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if live.feed.failed.is_empty() && live.feed.blobs.is_empty() {
 		return None;

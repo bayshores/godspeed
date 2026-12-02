@@ -47,11 +47,8 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 		.filter(|(d, _)| !model.ticked.contains(&d.id))
 		.map(|(d, _)| (d.space_id.clone(), d.id.clone()))
 		.collect();
-	let head = if multi {
-		Words::new("Which of these are done?", Role::Section, bar.ink).named("overdue-notice", "title").wraps().into_any_element()
-	} else {
-		Words::new(format!("Is {} done?", first.0.name), Role::Section, bar.ink).named("overdue-notice", "title").wraps().into_any_element()
-	};
+	let title = if multi { "Which of these are done?".to_owned() } else { format!("Is {} done?", first.0.name) };
+	let head = Words::new(title, Role::Section, bar.ink).named("overdue-notice", "title").wraps();
 	let list = multi.then(|| {
 		let rows: Vec<AnyElement> = model
 			.deadlines
@@ -121,7 +118,6 @@ fn overdue_actions(
 	};
 	h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(done_key).child(not_yet_key).into_any_element()
 }
-
 
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;

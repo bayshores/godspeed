@@ -93,7 +93,7 @@ impl NoticeStack {
 	pub(crate) fn draw_with_above(&mut self, above: Vec<AnyElement>, dismiss: impl Fn(u64, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 		self.prune(window, cx);
 		if above.is_empty() {
-			corner_room::clear(cx);
+			corner_room::clear(window, cx);
 		}
 		if above.is_empty() && self.entries.is_empty() {
 			return None;

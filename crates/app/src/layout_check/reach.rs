@@ -39,9 +39,9 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 }
 
 /// The corner cards, which stay until answered.
-const CARDS: [&str; 3] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice"];
-/// The corner cards and the notices that leave by themselves.
-const CARDS_AND_NOTICES: [&str; 4] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice", "reg:notices"];
+const CARDS: [&str; 5] = ["reg:gap-notice", "reg:overdue-notice", "reg:space-notice", "reg:update-banner", "reg:old-setup-notice"];
+/// The notices that leave by themselves, which a control is shown clear of but may end under.
+const NOTICES: &str = "reg:notices";
 
 /// Scrolls the region `control` is in until the control is wholly in sight (and clear of any
 /// floating corner card), as a learner scrolls a long page. A click lands on a control's middle,
@@ -51,20 +51,21 @@ pub(super) fn scroll_to(cx: &mut HeadlessAppContext, window: AnyWindowHandle, co
 	let still_covered = cx
 		.update_window(window, |_, window, cx| {
 			// A card the control is part of does not cover it.
-			let under = |window: &gpui_kit::Window, own: &[ElementId], wanted: gpui_kit::Bounds<gpui_kit::Pixels>, names: &[&str]| {
+			let under = |window: &Window, own: &[ElementId], wanted: Bounds<Pixels>, notices: bool| {
+				let covers = |name: &str| CARDS.contains(&name) || (notices && name == NOTICES);
 				window.elements().iter().any(|el| {
-					el.path().last().is_some_and(|id| !own.contains(id) && matches!(id, ElementId::Name(name) if names.contains(&name.as_ref()))) && el.bounds().intersects(&wanted)
+					el.path().last().is_some_and(|id| !own.contains(id) && matches!(id, ElementId::Name(name) if covers(name.as_ref()))) && el.bounds().intersects(&wanted)
 				})
 			};
 			for tries in 0..=4 {
 				let found = window.try_find(control.clone())?;
 				let region = found.path().iter().rev().find(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:"))).cloned()?;
 				let (shown, wanted) = (window.find(region.clone()).bounds(), found.bounds());
-				if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !under(window, found.path(), wanted, &CARDS_AND_NOTICES) {
+				if found.visible() && wanted.top() >= shown.top() && wanted.bottom() <= shown.bottom() && !under(window, found.path(), wanted, true) {
 					return None;
 				}
 				if tries == 4 {
-					return under(window, found.path(), wanted, &CARDS).then(|| format!("{control:?}"));
+					return under(window, found.path(), wanted, false).then(|| format!("{control:?}"));
 				}
 				let shown_mid = shown.top() + shown.size.height / 2.;
 				let wanted_mid = wanted.top() + wanted.size.height / 2.;

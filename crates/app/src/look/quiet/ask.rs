@@ -13,6 +13,7 @@ use super::ask_chats::chats_column;
 use super::ask_ideas::{ideas_popup, try_asking};
 use super::ask_setup::setup_foot;
 use crate::derive::talk::SKIP_LINE;
+use crate::kit::corner_room;
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::ask::approval::desk_block;
@@ -194,7 +195,8 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.w_full()
 		.min_h_full()
 		.justify_center()
-		.py(px(20.))
+		.pt(px(20.))
+		.pb(px(20.) + corner_room::height(cx))
 		.child(group);
 
 	let scroll = div()
@@ -293,6 +295,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.overflow_y_scroll()
 		.track_scroll(&model.thread_scroll)
 		.child(thread_inner)
+		.child(corner_room::foot(cx))
 		.test_support();
 	let thread_area = with_edge_fades(scroll, &model.thread_scroll, surface).flex_1();
 

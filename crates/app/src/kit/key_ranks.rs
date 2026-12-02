@@ -1,4 +1,4 @@
-//! Three-rank tactile key physics: `Main`/`Danger` checkerboard-shadow tiles, `Plain`/`OnRaised`/`OnPopup`
+//! Three-rank tactile key physics: checkerboard-shadow tiles (`KeyKind::is_tile`), `Plain`/`OnRaised`/`OnPopup`
 //! stepped-corner plates with bottom lip, and `Quiet` spot-ink highlighter sweeps.
 
 use gpui_kit::base::Interpolate as _;
@@ -56,6 +56,7 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 			hover: tokens.status.wrong.blend(tokens.text.max.opacity(0.20)),
 			pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
 		},
+		// Tauri mixes white into a pop-up tile under the pointer, whatever the look.
 		KeyKind::MainOnPopup => KeyTones { rest: tokens.bar.ink, hover: tokens.bar.ink.blend(white().opacity(0.18)), pressed: tokens.bar.ink },
 		KeyKind::DangerOnPopup => KeyTones { rest: tokens.bar.wrong, hover: tokens.bar.wrong.blend(white().opacity(0.20)), pressed: tokens.bar.wrong },
 		KeyKind::Quiet => KeyTones { rest: tokens.surface.page.opacity(0.), hover: tokens.surface.page.opacity(0.), pressed: tokens.surface.page.opacity(0.) },

@@ -213,8 +213,11 @@ fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: 
 /// moves down as the page scrolls past its top, so it stays in sight under the head.
 fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
 	let width = layout.side;
+	// The corner cards' room is no place for it: a key there could not be clicked.
+	let cards = corner_room::height(cx);
+	let room = layout.height - px(TOP * 2.) - cards;
 	let content = match &shown.detail {
-		Some(detail) => detail_view(model, detail, Some(layout.height - px(TOP * 2.)), window, cx),
+		Some(detail) => detail_view(model, detail, Some(room), window, cx),
 		None => v_flex().w_full().gap(px(SECTIONS)).children(side_content(model, shown, layout, window, cx)).into_any_element(),
 	};
 	let moves = cx.look().moves.next;
@@ -224,9 +227,6 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 	};
 	let stick = window.use_keyed_state("progress:stick", cx, |_, _| None::<Stick>);
 	let held = shown.detail.as_ref().map(|detail| detail.chat_id.clone());
-	// The corner cards' room is no place for it: a key there could not be clicked.
-	let cards = corner_room::height(cx);
-	let room = layout.height - px(TOP * 2.) - cards;
 	// The page's content, its bottom padding and the cards' room left out, as tall as the scroll says it is.
 	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - px(PAGE_END) - cards;
 	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, kept.held != held, bottom - kept.top - kept.height));

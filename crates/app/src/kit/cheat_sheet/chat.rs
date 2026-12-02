@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, ImageSource, SharedString, TestSupportExt as _, 
 use super::PAGE;
 use super::approvals::sheet_approval_card;
 use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
+use crate::kit::corner_room;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure::inked_image;
 use crate::kit::scroll_edges::with_edge_fades;
@@ -65,7 +66,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.gap(px(14.))
 		.px(px(18.))
 		.pt(px(16.))
-		.pb(px(16.))
+		.pb(px(16.) + corner_room::height(cx))
 		.overflow_y_scroll()
 		.track_scroll(&model.chat_scroll)
 		.children(rules)
