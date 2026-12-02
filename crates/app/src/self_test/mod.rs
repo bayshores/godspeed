@@ -13,6 +13,7 @@ pub(crate) mod measure;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, Keystroke, SharedString};
@@ -47,11 +48,11 @@ struct Run {
 }
 
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
-pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
+pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &Arc<gs_services::App>, cx: &mut App) {
 	let started = Instant::now();
 	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None, lesson_ran: false }));
 	// A lesson plays only on the stand-in teacher: a self-test must not reach the account's agent.
-	let plays_lesson = gs_runtime::plays_on_stand_in();
+	let plays_lesson = gs_services::app::agents::plays_on_stand_in(services);
 	if plays_lesson {
 		frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
 	}

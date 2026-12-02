@@ -138,6 +138,18 @@ impl Runtime {
 		}
 	}
 
+	/// Whether lessons play on a stand-in teacher, never the account's agent: the caller's pipes, or
+	/// Claude with the helper `LH_CLAUDE_HELPER` names, which only a debug build reads. Codex has
+	/// no stand-in.
+	pub fn plays_on_stand_in(&self) -> bool {
+		match &self.start {
+			Start::Claude { .. } => stand_in(debug_helper()).is_some(),
+			Start::Codex { .. } => false,
+			#[cfg(any(test, feature = "fake"))]
+			Start::Pipes(_) => true,
+		}
+	}
+
 	pub(crate) fn claude_helper(&self) -> Option<&PathBuf> {
 		match &self.start {
 			Start::Claude { helper, .. } => Some(helper),
@@ -245,14 +257,13 @@ fn debug_helper() -> Option<OsString> {
 	}
 }
 
-/// Whether lessons play on the stand-in teacher, which only a debug build with `LH_CLAUDE_HELPER`
-/// set does; otherwise a lesson reaches the account's own agent.
-pub fn plays_on_stand_in() -> bool {
-	debug_helper().is_some_and(|file| !file.is_empty())
+fn helper_to_run(bundled: &Path, named: Option<OsString>) -> PathBuf {
+	stand_in(named).unwrap_or_else(|| bundled.to_path_buf())
 }
 
-fn helper_to_run(bundled: &Path, named: Option<OsString>) -> PathBuf {
-	named.filter(|file| !file.is_empty()).map_or_else(|| bundled.to_path_buf(), PathBuf::from)
+/// The stand-in helper `named`, unless the name is empty.
+fn stand_in(named: Option<OsString>) -> Option<PathBuf> {
+	named.filter(|file| !file.is_empty()).map(PathBuf::from)
 }
 
 /// How Codex is started: its app server, with Codex's own memories off, so godspeed's remember and
@@ -352,5 +363,13 @@ mod tests {
 		assert_eq!(helper_to_run(bundled, None), bundled);
 		assert_eq!(helper_to_run(bundled, Some(OsString::new())), bundled);
 		assert_eq!(helper_to_run(bundled, Some("/lab/layout-helper.mjs".into())), Path::new("/lab/layout-helper.mjs"));
+	}
+
+	#[test]
+	fn codex_never_plays_on_a_stand_in_and_the_callers_pipes_always_do() {
+		let programs = crate::stand_ins::Programs::new("stand-in-codex");
+		assert!(!programs.codex_runtime(None).plays_on_stand_in());
+		assert!(crate::fake::FakeAgent::default().codex_runtime().plays_on_stand_in());
+		assert!(crate::fake::FakeAgent::default().runtime().plays_on_stand_in());
 	}
 }

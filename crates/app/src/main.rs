@@ -233,7 +233,7 @@ fn main() -> ExitCode {
 		}
 		match (opened, mode) {
 			// The first reads land on this thread after this callback returns, so the watch sees them.
-			(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, cx),
+			(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, &app, cx),
 			(Ok((window, frame)), Mode::Measure) => self_test::measure::run(window, &frame, started, cx),
 			(Ok(_), Mode::Shown) => {}
 			(Err(why), _) => {
