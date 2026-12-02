@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, BoxShadow, Context, Div, ElementId, Pixels, SharedString, TestSupportExt as _, Window, div, point, px, relative};
 
 use super::home_gap::dashed_outline;
 use super::keys::{self, Key, KeyKind};
@@ -16,7 +16,7 @@ use super::pixel;
 use super::words::{Role, Words, striking};
 use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
-use crate::frame::mark_done;
+use crate::frame::{mark_done, move_deadline};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
@@ -55,6 +55,44 @@ fn shown_deadline(model: &HomeModel) -> Option<SharedString> {
 	})
 }
 
+/// An open deadline held over the week: what a day column's drop moves, and the block drawn
+/// lifted under the pointer meanwhile.
+#[derive(Clone)]
+struct WeekDrag {
+	id: SharedString,
+	name: SharedString,
+	color_index: usize,
+	width: Pixels,
+}
+
+impl Render for WeekDrag {
+	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let tokens = &cx.look().tokens;
+		div()
+			.w(self.width)
+			.min_h(px(40.))
+			.px(px(6.))
+			.py(px(4.))
+			.bg(tokens.spaces[self.color_index].fill)
+			.border_2()
+			.border_color(tokens.text.one)
+			// Lifted off the week: a hard shadow, as the look draws a key's plate.
+			.shadow(vec![BoxShadow { color: gpui_kit::black().opacity(0.45), offset: point(px(4.), px(4.)), blur_radius: px(0.), spread_radius: px(0.), inset: false }])
+			.child(Words::new(self.name.clone(), Role::Small, tokens.text.on_space).clamped(3))
+	}
+}
+
+/// A day column takes a deadline dropped on it, lit in the highlighter while one is held over it;
+/// Later, with no single day, takes none.
+fn takes_drop(column_el: Div, model: &HomeModel, column: &WeekColumn, cx: &App) -> Div {
+	let Some(day) = column.day.clone() else { return column_el };
+	let lit = cx.look().tokens.surface.highlight;
+	let frame = model.frame.clone();
+	column_el
+		.drag_over::<WeekDrag>(move |style, _, _, _| style.bg(lit))
+		.on_drop(move |drag: &WeekDrag, _, cx| move_deadline(&frame, (&drag.id, &drag.name, Some(drag.color_index)), &day, cx))
+}
+
 /// The week inside Home's Deadlines card.
 pub(crate) fn week(model: &HomeModel, week: &Week, form: WeekForm, window: &mut Window, cx: &mut App) -> AnyElement {
 	let body = match form {
@@ -78,16 +116,8 @@ fn band(model: &HomeModel, week: &Week, wide: bool, window: &mut Window, cx: &mu
 		.enumerate()
 		.map(|(at, column)| {
 			let blocks = if quiet && column.date.is_some() { Vec::new() } else { blocks(model, (column, at), (column.date.is_none() || wide, wide), window, cx) };
-			v_flex()
-				.flex_1()
-				.flex_basis(px(0.))
-				.min_w_0()
-				.gap(px(4.))
-				.p(px(4.))
-				.bg(well_bg)
-				.child(head(column, at, cx))
-				.children(blocks)
-				.into_any_element()
+			let column_el = v_flex().flex_1().flex_basis(px(0.)).min_w_0().gap(px(4.)).p(px(4.)).bg(well_bg).child(head(column, at, cx)).children(blocks);
+			day_named(takes_drop(column_el, model, column, cx), column).into_any_element()
 		})
 		.collect();
 	let row = h_flex().w_full().items_stretch().gap(gap).children(columns);
@@ -113,19 +143,27 @@ fn agenda(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> 
 		.filter(|(_, column)| !column.items.is_empty() || column.today)
 		.map(|(at, column)| {
 			let blocks = blocks(model, (column, at), (true, false), window, cx);
-			h_flex()
+			let row_el = h_flex()
 				.w_full()
 				.items_start()
 				.gap(px(8.))
 				.p(px(4.))
 				.bg(well_bg)
 				.child(div().w(px(AGENDA_DAY)).flex_none().child(head(column, at, cx)))
-				.child(v_flex().flex_1().min_w_0().gap(px(4.)).children(blocks))
-				.into_any_element()
+				.child(v_flex().flex_1().min_w_0().gap(px(4.)).children(blocks));
+			day_named(takes_drop(row_el, model, column, cx), column).into_any_element()
 		})
 		.collect();
 	let quiet = !week.has_this_week();
 	v_flex().w_full().gap(px(6.)).children(quiet.then(|| nothing_this_week(cx))).children(rows).into_any_element()
+}
+
+/// A day's column named by its day ("day:week:2026-12-04"), for tests that drop a deadline on it.
+fn day_named(column_el: Div, column: &WeekColumn) -> AnyElement {
+	match &column.day {
+		Some(day) => column_el.id(ElementId::Name(format!("day:week:{day}").into())).test_support().into_any_element(),
+		None => column_el.into_any_element(),
+	}
 }
 
 /// A column's blocks: the first few of a full day and its "+N more", or all once unfolded.
@@ -223,5 +261,13 @@ fn block(model: &HomeModel, item: &WeekItem, (when, wide): (bool, bool), window:
 		.child(div().w_full().min_w_0().child(struck))
 		.children(when);
 	let (page, thing) = (model.page.clone(), item.thing.clone());
-	key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(thing.clone(), cx))).into_any_element()
+	let key = key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(thing.clone(), cx)));
+	// An open deadline can be dragged to another day; an outline or one done cannot.
+	match &item.thing {
+		Thing::Deadline(id) if !item.done => {
+			let drag = WeekDrag { id: id.clone(), name: item.name.clone(), color_index, width: px(140.) };
+			div().id(ElementId::Name(format!("drag:week:{id}").into())).w_full().on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())).child(key).test_support().into_any_element()
+		}
+		_ => key.into_any_element(),
+	}
 }

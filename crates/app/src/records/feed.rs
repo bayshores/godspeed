@@ -132,6 +132,22 @@ impl Feed {
 		true
 	}
 
+	/// Moves the open deadline `id` to `day` (YYYY-MM-DD), keeping its time, and saves only the
+	/// date. Its day before, or none when it is already on `day`, is not open, or its last move's
+	/// save is still out.
+	pub(crate) fn move_to(&mut self, id: &SharedString, day: &str, cx: &mut Context<Self>) -> Option<String> {
+		let (space, before) = self.read_deadlines.as_ref().and_then(|read| self.ticks.over(read).open.into_iter().find(|deadline| deadline.id == *id).map(|deadline| (deadline.space_id.to_string(), deadline.date)))?;
+		if before == day || !self.ticks.move_to(id, day) {
+			return None;
+		}
+		self.lay_ticks(cx);
+		let (deadline, day) = (id.to_string(), day.to_owned());
+		self.save(id, "Couldn't move it. Try again.", cx, Some(move |app: &Arc<gs_services::App>| {
+			crate::records::deadlines_page::update_deadline_now(app, &space, &deadline, &gs_json::json!({ "date": day })).map(|_| ()).map_err(|err| err.message)
+		}));
+		Some(before)
+	}
+
 	/// What the learner ticked, with each tick's moment.
 	pub(crate) fn ticks(&self) -> &Ticks {
 		&self.ticks

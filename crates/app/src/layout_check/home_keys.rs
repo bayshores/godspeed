@@ -4,8 +4,10 @@
 
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext};
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext};
+use gs_core::spaces::today_note::local_day;
+use gs_core::study::deadline_plan::add_days;
 use gs_base::clock;
 
 use super::{click_and_settle, open, settle, views};
@@ -135,4 +137,28 @@ fn mark_done_on_the_next_card_keeps_it_there_stamped_until_undo() {
 	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-undo"));
 	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), &ticked), (false, true), "Undo did not put the deadline back");
 	assert!(shows(&mut cx, "starter-deadline-done") && shows(&mut cx, "starter-deadline"), "Undo did not bring back Mark done and the main key");
+}
+
+/// A deadline dragged onto another day in the week moves there and keeps its time; the notice
+/// says where, and its Undo moves it back. Later and outlines take no drag.
+#[test]
+fn a_deadline_dragged_to_another_day_moves_there_keeping_its_time_and_undo_takes_it_back() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(now), Place::Home);
+	settle(&mut cx, window);
+	let (today, target) = (local_day(now), add_days(&local_day(now), 4));
+	let quiz = |cx: &mut HeadlessAppContext| deadlines(cx, &frame).open.into_iter().find(|deadline| deadline.id == "dl_quiz").expect("Quiz 3 is open");
+	cx.update_window(window, |_, window, cx| window.drag_to(ElementId::Name("drag:week:dl_quiz".into()), ElementId::Name(format!("day:week:{target}").into()), cx)).unwrap();
+	settle(&mut cx, window);
+	let moved = quiz(&mut cx);
+	assert_eq!((moved.date.as_str(), moved.time.as_deref()), (target.as_str(), Some("23:59")), "the drop did not move Quiz 3 to its new day at its own time");
+	headless::picture(&mut cx, window, "home-moved");
+	let undo = cx
+		.update_window(window, |_, window, _| window.elements().into_iter().filter_map(|el| el.path().last().cloned()).find(|id| matches!(id, ElementId::Name(name) if name.starts_with("ctl:notice:undo-"))))
+		.unwrap()
+		.expect("the move raised no notice with Undo");
+	click_and_settle(&mut cx, window, undo);
+	assert_eq!(quiz(&mut cx).date, today, "Undo did not move Quiz 3 back");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_final".into())).is_some()).unwrap(), "a deadline in Later cannot be dragged");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("drag:week:dl_lab".into())).is_none()).unwrap(), "a deadline done today can be dragged");
 }

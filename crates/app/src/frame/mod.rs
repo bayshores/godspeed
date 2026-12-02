@@ -6,6 +6,7 @@
 mod activity;
 mod appearance;
 mod corner;
+mod deadline_move;
 mod first_run;
 mod follow;
 mod keys;
@@ -18,6 +19,7 @@ mod popups;
 mod sound;
 pub(crate) mod window;
 
+pub(crate) use deadline_move::move_deadline;
 pub(crate) use saved::keep_later;
 
 use std::cell::Cell;

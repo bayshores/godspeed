@@ -72,6 +72,7 @@ To add a row:
 | A deadline's page | Deadline | `deadline-open` | Deadlines | learner | `space/deadline/:id` |
 | Edit a deadline | Deadline | `deadline-edit` | | learner | `update_space_deadline` |
 | Mark a deadline done | Home | `today-done` | | learner | |
+| Move a deadline to another day: drag its block in Home's week onto the day, its time stays, and the notice's Undo moves it back | Home | none: a drag of a week block only | | learner | |
 | Remove a deadline | Edit deadline | `deadline-remove` | | learner | `remove_space_deadline` |
 | What a deadline covers and leaves out | Deadline | `deadline-edit-files` | | learner | |
 | Ask the teacher to check what a deadline covers | Deadline | `deadline-ask` | | learner | |

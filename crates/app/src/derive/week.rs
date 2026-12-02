@@ -52,6 +52,8 @@ pub(crate) struct WeekColumn {
 	pub(crate) short: String,
 	/// The day of the month beside the short name ("Mon 23"); none for Later.
 	pub(crate) date: Option<u32>,
+	/// The column's day, YYYY-MM-DD, where a deadline dropped on it moves; none for Later.
+	pub(crate) day: Option<String>,
 	pub(crate) today: bool,
 	pub(crate) items: Vec<WeekItem>,
 }
@@ -79,6 +81,11 @@ fn by_time(mut items: Vec<WeekItem>) -> Vec<WeekItem> {
 }
 
 /// The day of `day`, YYYY-MM-DD, as a column names it: "Mon" and 16.
+/// "Thu Nov 26" for 2026-11-26.
+pub(crate) fn day_words(day: &str) -> String {
+	format!("{} {}", short_day(day).0, month_day(day))
+}
+
 fn short_day(day: &str) -> (String, u32) {
 	let noon = gs_base::time::parse_date(&format!("{day}T12:00")).unwrap_or_default();
 	(weekday(noon)[..3].to_owned(), gs_base::time::local(noon).day().unsigned_abs().into())
@@ -101,17 +108,17 @@ pub(crate) fn week_columns(lists: &HomeLists, outlines: &[Outline], now_ms: i64)
 			let expected = soon.iter().filter(|o| o.day == day).map(|o| outline(o, false));
 			if ahead > 0 {
 				let items = by_time(expected.chain(due_on(&day).into_iter().map(|d| item(d, now_ms, false, false, false))).collect());
-				return WeekColumn { short, date: Some(date), today: false, items };
+				return WeekColumn { short, date: Some(date), day: Some(day), today: false, items };
 			}
 			let late = by_due.iter().filter(|d| d.due_ms.is_some_and(|due| due <= now_ms)).map(|d| item(d, now_ms, true, false, false));
 			let still = by_time(expected.chain(due_on(&day).into_iter().filter(|d| d.due_ms.is_some_and(|due| due > now_ms)).map(|d| item(d, now_ms, false, false, false))).collect());
 			let done = lists.done.iter().map(|d| item(d, now_ms, false, true, false));
-			WeekColumn { short, date: Some(date), today: true, items: late.chain(still).chain(done).collect() }
+			WeekColumn { short, date: Some(date), day: Some(day.clone()), today: true, items: late.chain(still).chain(done).collect() }
 		})
 		.collect();
 	let later = by_time(after.iter().map(|o| outline(o, true)).chain(lists.later.iter().map(|d| item(d, now_ms, false, false, true))).collect());
 	if !later.is_empty() {
-		columns.push(WeekColumn { short: "Later".to_owned(), date: None, today: false, items: later });
+		columns.push(WeekColumn { short: "Later".to_owned(), date: None, day: None, today: false, items: later });
 	}
 	columns
 }
