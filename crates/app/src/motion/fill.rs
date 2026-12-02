@@ -6,19 +6,32 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, Window, div, px};
 
 use super::{Travel, to};
+use crate::kit::pixel;
 use crate::look::ActiveLook as _;
+use crate::look::moves::Move;
 
 /// `list` with a fill in `tone` behind its child `picked`. The list's first child must sit at its
 /// top left, since the others are measured from it.
 pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
-	let id = ElementId::Name(format!("fill:{id}").into());
 	let (radius, mv) = (cx.look().tokens.radius.key, cx.look().moves.fill);
+	slide(id, list, picked, mv, move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
+}
+
+/// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,
+/// gliding to the next one at hover speed. The same rule for `list` as in `sliding`.
+pub(crate) fn sliding_hover(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+	let mv = cx.look().moves.hover.enter;
+	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(pixel::notched_backdrop(tone, None)), window, cx)
+}
+
+fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnce(Bounds<Pixels>) -> Div, window: &mut Window, cx: &mut App) -> AnyElement {
+	let id = ElementId::Name(format!("fill:{id}").into());
 	let (fill, measured) = window.with_element_namespace(id.clone(), |window| {
 		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
 		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
 		let fill = target.map(|target| {
 			let at = to("slide", target, mv, Travel::Place, window, cx);
-			div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height).rounded(radius).bg(tone)
+			shape(at).absolute().left(at.origin.x).top(at.origin.y)
 		});
 		(fill, measured)
 	});

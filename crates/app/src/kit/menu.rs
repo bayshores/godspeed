@@ -1,7 +1,7 @@
 //! Menus: the app menu, `+` menu, each space's More menu, and open-spaces choosers. Built on
-//! `popup`, using bar-dark `.lh-popup` tones on every theme (including Paper light), eased hover
-//! with a 4 px `--lh-spot` left accent bar (`.lh-row`), and top-bar hanging menus with concave
-//! stepped nooks, 220 ms top-down clip reveal (110 ms exit), and staggered child rows.
+//! `popup`, using bar-dark tones on every theme (including Paper light), one notched highlight that
+//! glides to the row under the pointer or the keys, and top-bar hanging menus with concave stepped
+//! nooks, 220 ms top-down clip reveal (110 ms exit), and staggered child rows.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,7 +12,7 @@ use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, BoxShadow, ElementId, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, point, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::marks::square;
@@ -21,7 +21,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::{self, HostSpec, OnAction, OnKey, PopupControl, PopupPhase};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, Travel};
+use crate::motion::{Travel, fill};
 use crate::pages::home::SpaceRef;
 
 #[derive(Clone, Copy)]
@@ -123,12 +123,14 @@ where
 		trigger,
 		move |control, phase, window, cx| {
 			let picked = cursor.read(cx).picked.min(count.saturating_sub(1));
-			let host = RowHost { menu_ns: &menu_ns, cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
 			let rows: Vec<AnyElement> = items
 				.into_iter()
 				.enumerate()
-				.map(|(index, item)| menu_row(&host, index, item, index == picked, window, cx))
+				.map(|(index, item)| menu_row(&host, index, item, window, cx))
 				.collect();
+			let row_hover = cx.look().tokens.menu.row_hover;
+			let rows = fill::sliding_hover(&format!("menu:{menu_ns}"), v_flex().w_full().children(rows), Some(picked), row_hover, window, cx);
 			let (fill, rim_color, padding, width, enter_mv, leave_mv) = {
 				let look = cx.look();
 				let m = &look.tokens.menu;
@@ -149,7 +151,7 @@ where
 				.w(width)
 				.p(padding)
 				.child(pixel::stepped_popup_backdrop(fill, rim, corners))
-				.children(rows)
+				.child(rows)
 				.on_prepaint(move |bounds, _, _| {
 					measure_slot.set(Some(bounds.size.height));
 				});
@@ -185,27 +187,19 @@ fn hang_progress(phase: PopupPhase, enter_mv: crate::look::moves::Move, leave_mv
 }
 
 struct RowHost<'a> {
-	menu_ns: &'a SharedString,
 	cursor: &'a gpui_kit::Entity<MenuCursor>,
 	control: &'a PopupControl,
 	parent: gpui_kit::EntityId,
 	stagger: Option<PopupPhase>,
 }
 
-fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, highlighted: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (menu_ns, stagger, cursor, control, parent) = (host.menu_ns, host.stagger, host.cursor, host.control, host.parent);
-	let mv = {
-		let h = cx.look().moves.hover;
-		if highlighted { h.enter } else { h.leave }
-	};
-	let row_id = ElementId::Name(format!("menu-row:{menu_ns}:{}", item.id).into());
-	let hover_t = window.with_element_namespace(row_id, |window| motion::to("hover", if highlighted { 1. } else { 0. }, mv, Travel::Tone, window, cx));
-	let (spot, row_h, row_hover, word_color, icon_color, muted) = {
+fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
+	let (row_h, word_color, icon_color, muted) = {
 		let tokens = &cx.look().tokens;
-		let spot = tokens.popup_spot();
 		let wc = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
 		let ic = if item.danger { tokens.bar.wrong } else { tokens.bar.muted };
-		(spot, tokens.menu.row, tokens.menu.row_hover, wc, ic, tokens.bar.muted)
+		(tokens.menu.row, wc, ic, tokens.bar.muted)
 	};
 	let lead = match item.lead {
 		MenuLead::Icon(icon) => Icon::new(icon).size(px(15.)).flex_none().text_color(icon_color).into_any_element(),
@@ -243,10 +237,6 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, highlighted: bool,
 		.flex()
 		.items_center()
 		.cursor_pointer()
-		.children((hover_t > 0.01).then(|| pixel::notched_backdrop(row_hover.opacity(hover_t), None)))
-		.when(hover_t > 0.01, |el| {
-			el.shadow(vec![BoxShadow { color: spot.opacity(hover_t), offset: point(px(4.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true }])
-		})
 		.child(inner)
 		.on_hover(move |over, _, cx| {
 			if *over && cursor.read(cx).picked != index {
