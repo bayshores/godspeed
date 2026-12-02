@@ -37,6 +37,7 @@ pub(crate) mod home_gap;
 pub(crate) mod home_overdue;
 pub(crate) mod home_spaces;
 pub(crate) mod icons;
+pub(crate) mod ideas_card;
 mod key_ranks;
 pub(crate) mod keymap;
 pub(crate) mod keys;
@@ -79,6 +80,7 @@ pub(crate) mod update_banner;
 pub(crate) mod week;
 pub(crate) mod whats_new;
 pub(crate) mod words;
+pub(crate) mod writing_row;
 
 use gpui_kit::ElementId;
 

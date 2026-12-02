@@ -1,16 +1,17 @@
-//! Ask's `"Try asking"` starter tiles, the `"All ideas"` key that unfolds every group, and an open
-//! chat's Ideas pop-up card.
+//! Ask's `"Try asking"` starter tiles, the `"All ideas"` key that unfolds every group, and what a
+//! picked idea does.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use std::rc::Rc;
+
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
 use crate::derive::ideas::IdeaGroup;
 use crate::kit::ask::PAGE;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::ideas_card::{OnIdea, idea_rows};
 use crate::kit::marks::square;
-use crate::kit::popup::{self, PopupControl};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -100,39 +101,23 @@ fn starter_tile(model: &AskModel, at: usize, starter: &Starter, cx: &App) -> Any
 		.into_any_element()
 }
 
-/// Renders the `"Ideas"` trigger and upward `.lh-popup` card shown in an active chat's writing row.
-pub(super) fn ideas_popup(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let trigger = Key::new(ctl(PAGE, "ideas"), KeyKind::Plain)
-		.h(tokens.size.key)
-		.px(px(12.))
-		.gap(px(6.))
-		.child(Icon::new(IconName::Target).size(px(14.)).text_color(tokens.text.two))
-		.child(Words::new("Ideas", Role::Key, tokens.text.one).named(PAGE, "ideas"));
-
-	let groups = model.all_ideas.clone();
-	let ask = model.ask.clone();
-	let askable = model.health.askable;
-	popup::card(
-		"ask-ideas",
-		trigger,
-		Anchor::BottomLeft,
-		move |control, _, cx| {
-			let body = idea_groups_in_popup(&ask, askable, &groups, control, cx);
-			div().id(reg("ask:ideas-scroll")).w_full().max_h(px(360.)).overflow_y_scroll().child(body).test_support().into_any_element()
-		},
-		window,
-		cx,
-	)
+/// What a picked idea does on Ask: sends its line, while the agent can run.
+pub(super) fn send_idea(model: &AskModel) -> OnIdea {
+	let (ask, askable) = (model.ask.clone(), model.health.askable);
+	Rc::new(move |line, _, cx| {
+		if askable {
+			ask.update(cx, |page, cx| page.send_line(line, cx));
+		}
+	})
 }
 
 fn idea_groups_view(model: &AskModel, groups: &[IdeaGroup], two_col: bool, cx: &App) -> AnyElement {
-	let askable = model.health.askable;
+	let on_pick = send_idea(model);
 	let sections: Vec<AnyElement> = groups
 		.iter()
 		.enumerate()
 		.map(|(g_idx, group)| {
-			let rows = idea_rows(&model.ask, askable, (group, g_idx), (None, "fold"), cx);
+			let rows = idea_rows(PAGE, (group, g_idx), (None, "fold"), &on_pick, cx);
 			let tokens = &cx.look().tokens;
 			v_flex()
 				.flex_1()
@@ -157,76 +142,4 @@ fn idea_groups_view(model: &AskModel, groups: &[IdeaGroup], two_col: bool, cx: &
 	} else {
 		v_flex().w_full().pt(px(16.)).gap(px(16.)).children(sections).into_any_element()
 	}
-}
-
-fn idea_groups_in_popup(ask: &gpui_kit::Entity<crate::pages::ask::AskPage>, askable: bool, groups: &[IdeaGroup], control: PopupControl, cx: &App) -> AnyElement {
-	let sections: Vec<AnyElement> = groups
-		.iter()
-		.enumerate()
-		.map(|(g_idx, group)| {
-			let rows = idea_rows(ask, askable, (group, g_idx), (Some(control.clone()), "pop"), cx);
-			let bar_ink = cx.look().tokens.bar.ink;
-			v_flex()
-				.w_full()
-				.gap(px(6.))
-				.child(Words::new(group.name.clone(), Role::Section, bar_ink).named(PAGE, &format!("pop-group-{g_idx}")))
-				.child(v_flex().w_full().gap(px(4.)).children(rows))
-				.into_any_element()
-		})
-		.collect();
-	v_flex().w_full().gap(px(14.)).children(sections).into_any_element()
-}
-
-fn idea_rows(
-	ask: &gpui_kit::Entity<crate::pages::ask::AskPage>,
-	askable: bool,
-	(group, g_idx): (&IdeaGroup, usize),
-	(control, prefix): (Option<PopupControl>, &str),
-	cx: &App,
-) -> Vec<AnyElement> {
-	let in_popup = control.is_some();
-	group
-		.ideas
-		.iter()
-		.enumerate()
-		.map(|(i_idx, idea)| {
-			let tokens = &cx.look().tokens;
-			let (fg, muted, tile_bg, kind) = if in_popup {
-				(tokens.bar.ink, tokens.bar.muted, tokens.bar.card, KeyKind::Bar)
-			} else {
-				(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat)
-			};
-			let tag = format!("{prefix}-idea-{g_idx}-{i_idx}");
-			if let Some(needs) = &idea.needs {
-				return v_flex()
-					.w_full()
-					.px(px(12.))
-					.py(px(8.))
-					.gap(px(2.))
-					.rounded(tokens.radius.row)
-					.bg(tile_bg)
-					.child(Words::new(idea.line.clone(), Role::Ui, muted).named(PAGE, &tag).wraps())
-					.child(Words::new(needs.clone(), Role::Small, muted).named(PAGE, &format!("{tag}-needs")).wraps())
-					.into_any_element();
-			}
-			let (ask, line, control): (_, SharedString, _) = (ask.clone(), idea.line.clone(), control.clone());
-			Key::new(ctl(PAGE, &tag), kind)
-				.fill(tile_bg)
-				.w_full()
-				.min_h(px(36.))
-				.px(px(12.))
-				.py(px(6.))
-				.corner(tokens.radius.row)
-				.child(Words::new(idea.line.clone(), Role::Ui, fg).named(PAGE, &tag).wraps())
-				.on_click(move |_, window, cx| {
-					if let Some(ctrl) = &control {
-						ctrl.close(window, cx);
-					}
-					if askable {
-						ask.update(cx, |page, cx| page.send_line(line.clone(), cx));
-					}
-				})
-				.into_any_element()
-		})
-		.collect()
 }

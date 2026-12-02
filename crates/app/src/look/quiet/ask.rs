@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px, relative};
 
 use super::ask_chats::chats_column;
-use super::ask_ideas::{ideas_popup, try_asking};
+use super::ask_ideas::{send_idea, try_asking};
 use super::ask_setup::setup_foot;
 use crate::derive::talk::SKIP_LINE;
 use crate::kit::corner_room;
@@ -18,6 +18,7 @@ use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::ask::approval::desk_block;
 use crate::kit::ask::writing::writing_row;
+use crate::kit::ideas_card::ideas_card;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::settings::page_title;
@@ -314,7 +315,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 
 fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = setup_foot(model, window, cx);
-	let ideas_trigger = ideas_popup(model, window, cx);
+	let ideas_trigger = ideas_card(PAGE, model.all_ideas.clone(), send_idea(model), window, cx);
 	let box_el = writing_row(model, Some(ideas_trigger), window, cx);
 
 	let glide = glide_state(window, cx);
