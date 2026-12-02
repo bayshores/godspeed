@@ -139,9 +139,9 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	check_stages(&mut cx, window, 120, 400, "activity beside", check_drawn);
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("week", "dl_mid"));
+	click(&mut cx, window, ctl("week", "dl_ps4"));
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("card", "done"));
+	click(&mut cx, window, ctl("week", "dl_mid"));
 	check_stages(&mut cx, window, 100, 350, "home next swap", check_drawn);
 	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);

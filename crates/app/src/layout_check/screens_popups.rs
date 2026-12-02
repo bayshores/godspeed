@@ -11,7 +11,7 @@ use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Anchor, AnyWindowHandle, Context, ElementId, FocusHandle, HeadlessAppContext, Window, div, point, px, size};
+use gpui_kit::{Anchor, AnyWindowHandle, Context, ElementId, FocusHandle, HeadlessAppContext, TestSupportExt as _, Window, div, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
@@ -25,7 +25,8 @@ use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
-use crate::kit::{ctl, reg};
+use crate::kit::popup;
+use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::records::feed::tests::RUNTIME;
@@ -114,21 +115,34 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 }
 
+/// A pop-up card on its own key, as the app hangs one (the linked folder's, the Ask ideas').
+struct CardHost;
+
+impl Render for CardHost {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let trigger = Key::new(ctl("test", "open-card"), KeyKind::Plain).h(px(32.)).px(px(12.)).child("Card");
+		let card = popup::card("probe", trigger, Anchor::TopLeft, |_, _, _| div().w(px(240.)).h(px(80.)).into_any_element(), window, cx);
+		// Named as the app's page is, so a press outside the card lands on it.
+		div().id(reg_fills("page", "the stand-in's whole window, for a press outside the card")).size_full().p(px(40.)).child(card).test_support()
+	}
+}
+
 #[test]
 fn popup_card_opens_closes_on_esc_and_outside_and_restores_focus() {
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let mut cx = headless::context();
+	let (window, _view) = headless::open(&mut cx, size(px(1100.), px(HEIGHT)), |_, cx| cx.new(|_| CardHost));
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
-	assert!(shows(&mut cx, window, reg("card:week:dl_mid")), "week card did not open");
+	click_and_settle(&mut cx, window, ctl("test", "open-card"));
+	assert!(shows(&mut cx, window, reg("card:probe")), "the card did not open");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("card:week:dl_mid")), "Esc did not close week card");
-	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after week card");
-	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+	assert!(!shows(&mut cx, window, reg("card:probe")), "Esc did not close the card");
+	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after the card");
+	click_and_settle(&mut cx, window, ctl("test", "open-card"));
 	click_outside(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("card:week:dl_mid")), "outside press did not close week card");
-	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus after week card");
+	assert!(!shows(&mut cx, window, reg("card:probe")), "an outside press did not close the card");
+	assert_eq!(focused_handle(&mut cx, window), before, "an outside press did not restore focus after the card");
 }
 
 #[test]
@@ -382,13 +396,6 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
-
-		// 2. Pop-up card (week card) at 4 widths; narrow, the week sits below the next card.
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
-		settle(&mut cx, window);
-		super::reach::scroll_to(&mut cx, window, &ctl("week", "dl_mid"));
-		click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
-		check_overlay(&mut cx, window, "reg:card:week:dl_mid", &format!("week card at {width}"));
 
 		// 3. Ask first dialog (Delete space) at 4 widths.
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);

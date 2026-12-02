@@ -7,14 +7,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::home_gap::dashed_outline;
 use super::keys::{self, Key, KeyKind};
 use super::marks::done_share;
 use super::pixel;
-use super::popup;
-use super::week_card::card;
 use super::words::{Role, Words, striking};
 use super::{ctl, reg};
 use crate::derive::week::{Thing, WeekColumn, WeekItem, cut_column};
@@ -79,7 +77,7 @@ fn band(model: &HomeModel, week: &Week, wide: bool, window: &mut Window, cx: &mu
 		.iter()
 		.enumerate()
 		.map(|(at, column)| {
-			let blocks = if quiet && column.date.is_some() { Vec::new() } else { blocks(model, week, (column, at), (column.date.is_none() || wide, wide), window, cx) };
+			let blocks = if quiet && column.date.is_some() { Vec::new() } else { blocks(model, (column, at), (column.date.is_none() || wide, wide), window, cx) };
 			v_flex()
 				.flex_1()
 				.flex_basis(px(0.))
@@ -114,7 +112,7 @@ fn agenda(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> 
 		.enumerate()
 		.filter(|(_, column)| !column.items.is_empty() || column.today)
 		.map(|(at, column)| {
-			let blocks = blocks(model, week, (column, at), (true, false), window, cx);
+			let blocks = blocks(model, (column, at), (true, false), window, cx);
 			h_flex()
 				.w_full()
 				.items_start()
@@ -131,10 +129,10 @@ fn agenda(model: &HomeModel, week: &Week, window: &mut Window, cx: &mut App) -> 
 }
 
 /// A column's blocks: the first few of a full day and its "+N more", or all once unfolded.
-fn blocks(model: &HomeModel, week: &Week, (column, at): (&WeekColumn, usize), (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn blocks(model: &HomeModel, (column, at): (&WeekColumn, usize), (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let (first, rest) = cut_column(&column.items);
 	let shown = if model.unfolded { &column.items[..] } else { first };
-	let mut blocks: Vec<AnyElement> = shown.iter().map(|item| block(model, week, item, (when, wide), window, cx)).collect();
+	let mut blocks: Vec<AnyElement> = shown.iter().map(|item| block(model, item, (when, wide), window, cx)).collect();
 	if !rest.is_empty() {
 		let tokens = &cx.look().tokens;
 		let words = if model.unfolded { "Show less".to_owned() } else { format!("+{} more", rest.len()) };
@@ -163,7 +161,7 @@ fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyEl
 
 /// One thing due (`WeekBlock`): "late" first when past due, its name, and its time or date under it
 /// when `when`; `wide` sets the name at interface size.
-fn block(model: &HomeModel, week: &Week, item: &WeekItem, (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+fn block(model: &HomeModel, item: &WeekItem, (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let id = item.thing.id().clone();
 	let color_index = color_index_of(&model.open, &item.space_id);
@@ -175,7 +173,8 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (when, wide): (bool, b
 	let block_fill = space_fill.interpolate(&washed, check);
 	let on_block_ink = tokens.text.on_space.interpolate(&tokens.text.one, check);
 	// The block the card above shows is picked: framed in ink, as is one the teacher points at.
-	let picked = shown_deadline(model).as_ref() == Some(&id)
+	let shown = model.shown_outline.clone().or_else(|| shown_deadline(model));
+	let picked = shown.as_ref() == Some(&id)
 		|| model.frame.read(cx).is_target_lit(&format!("deadline:{id}"))
 		|| model.lit_deadline.as_ref().is_some_and(|(lit_id, moment)| {
 			let moves = &cx.look().moves.lesson;
@@ -223,11 +222,6 @@ fn block(model: &HomeModel, week: &Week, item: &WeekItem, (when, wide): (bool, b
 		.children(late)
 		.child(div().w_full().min_w_0().child(struck))
 		.children(when);
-	match week.cards.get(&id).cloned() {
-		None => key.into_any_element(),
-		Some(shown) => {
-			let (frame, teacher) = (model.frame.clone(), model.teacher.clone());
-			popup::card(format!("week:{id}"), key, Anchor::TopLeft, move |control, window, cx| card(&shown, &frame, color_index, &teacher, &control, window, cx), window, cx)
-		}
-	}
+	let (page, thing) = (model.page.clone(), item.thing.clone());
+	key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(thing.clone(), cx))).into_any_element()
 }

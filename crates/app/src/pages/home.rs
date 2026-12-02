@@ -14,7 +14,8 @@ use crate::later::update_later;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
-use crate::derive::week::{WeekColumn, week_columns};
+use crate::derive::time_left;
+use crate::derive::week::{Thing, WeekColumn, week_columns};
 use crate::frame::Frame;
 use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
@@ -40,6 +41,8 @@ pub(crate) struct HomePage {
 	lit_deadline: Option<(SharedString, Moment)>,
 	/// The deadline ticked done on the card, which stays on it until Home is left.
 	pub(crate) ticked: Option<SharedString>,
+	/// The block last clicked in the week, which the card above shows while it is listed.
+	pub(crate) picked: Option<Thing>,
 	_field: Subscription,
 }
 
@@ -58,7 +61,7 @@ impl HomePage {
 			}
 			_ => {}
 		});
-		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, _field }
+		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, picked: None, _field }
 	}
 
 	/// Restores `topic` into the study field after a failed lesson start so the learner's words
@@ -80,6 +83,13 @@ impl HomePage {
 	}
 
 	/// The "+2" under a full day: every block shows, or only the first few again.
+	/// Shows `thing` in the card above the week. A deadline ticked done there lets go, as Tauri's does.
+	pub(crate) fn pick(&mut self, thing: Thing, cx: &mut Context<Self>) {
+		self.ticked = None;
+		self.picked = Some(thing);
+		cx.notify();
+	}
+
 	pub(crate) fn unfold(&mut self, cx: &mut Context<Self>) {
 		self.unfolded = !self.unfolded;
 		cx.notify();
@@ -168,6 +178,8 @@ pub(crate) struct HomeModel {
 	/// The starter rows, read once everything they depend on is, so they never change under the
 	/// reader.
 	pub(crate) starters: Read<Vec<Starter>>,
+	/// The outline picked in the week, which the card above shows in place of a deadline.
+	pub(crate) shown_outline: Option<SharedString>,
 	pub(crate) week: Read<Week>,
 	pub(crate) spaces: Read<Vec<SpaceRow>>,
 	/// "No deadlines yet. Quigley can add them from your files."
@@ -199,7 +211,7 @@ impl SpaceRef {
 
 pub(crate) struct Week {
 	pub(crate) columns: Vec<WeekColumn>,
-	/// What each block's pop-up says, by the thing it stands for.
+	/// What the card above says for each block, by the thing it stands for.
 	pub(crate) cards: HashMap<SharedString, Card>,
 }
 
@@ -210,19 +222,13 @@ impl Week {
 	}
 }
 
-/// A block's pop-up.
+/// What the card above the week says for a block.
 #[derive(Clone)]
 pub(crate) enum Card {
 	Deadline {
-		id: SharedString,
-		space_id: SharedString,
 		words: CardWords,
-		/// Its topics' statuses, weakest first, or its problems.
-		meter: Meter,
-		done: bool,
 	},
 	Outline {
-		key: SharedString,
 		space_id: SharedString,
 		/// "HW7?"
 		title: SharedString,
@@ -231,6 +237,8 @@ pub(crate) enum Card {
 		answer: SharedString,
 		/// What asking the teacher about it asks.
 		asks: SharedString,
+		/// The time left to the end of the day it was expected: "in 2 days".
+		left: String,
 	},
 }
 
@@ -274,6 +282,17 @@ impl HomeModel {
 			_ => HomeForm::WithData,
 		};
 		let state = page.read(cx);
+		let week = data.deadlines.map(|lists| week(data, lists, &refs, now_ms));
+		// A picked outline takes the card's place while it is listed; a picked deadline that has
+		// gone lets the card fall back to the next thing to do.
+		let shown_outline = match &state.picked {
+			Some(Thing::Outline(key)) => week.ready().filter(|week| matches!(week.cards.get(key), Some(Card::Outline { .. }))).map(|_| key.clone()),
+			_ => None,
+		};
+		let picked_deadline = match &state.picked {
+			Some(Thing::Deadline(id)) => Some(id),
+			_ => None,
+		};
 		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher_name();
 		HomeModel {
@@ -283,8 +302,9 @@ impl HomeModel {
 			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
 			chip,
-			starters: starters(data, &refs, state.ticked.as_ref(), now_ms),
-			week: data.deadlines.map(|lists| week(data, lists, &refs, now_ms)),
+			starters: starters(data, &refs, picked_deadline.or(state.ticked.as_ref()), now_ms),
+			shown_outline,
+			week,
 			spaces: data.spaces.map(|_| space_rows(data, &open, view, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
@@ -350,12 +370,14 @@ fn week(data: &Snapshot, lists: &crate::records::deadlines::Deadlines, open: &[S
 	let mut cards = HashMap::new();
 	for (deadline, done) in home.today.iter().chain(&home.later).map(|d| (*d, false)).chain(home.done.iter().map(|d| (*d, true))) {
 		let found = progress.get(&*deadline.id).copied();
-		let card = Card::Deadline { id: deadline.id.clone(), space_id: deadline.space_id.clone(), words: next_card(deadline, done, found, now_ms, false), meter: meter_of(found), done };
+		let card = Card::Deadline { words: next_card(deadline, done, found, now_ms, false) };
 		cards.insert(deadline.id.clone(), card);
 	}
 	for outline in &lists.outlines {
 		let line = format!("{}. {}", space_name(&outline.space_id), outline.line);
-		cards.insert(outline.key.clone(), Card::Outline { key: outline.key.clone(), space_id: outline.space_id.clone(), title: outline.label.clone(), line, answer: outline.answer.clone(), asks: outline.title.clone() });
+		// Due, as a deadline with no time is, at the end of its day.
+		let left = gs_base::time::parse_date(&format!("{}T23:59", outline.day)).map(|due| time_left::long(due, now_ms)).unwrap_or_default();
+		cards.insert(outline.key.clone(), Card::Outline { space_id: outline.space_id.clone(), title: outline.label.clone(), line, answer: outline.answer.clone(), asks: outline.title.clone(), left });
 	}
 	Week { columns: week_columns(&home, &lists.outlines, now_ms), cards }
 }

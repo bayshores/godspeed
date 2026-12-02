@@ -23,11 +23,38 @@ use crate::pages::home_next::{Starter, StarterAction};
 
 /// The count block's width beside the words; a card narrower than `CARD_STRIP_BELOW` puts it above them as a strip.
 const COUNT_BLOCK_W: f32 = 208.;
-const CARD_STRIP_BELOW: Pixels = px(720.);
+pub(super) const CARD_STRIP_BELOW: Pixels = px(720.);
 
 fn count_parts(detail: &str) -> (&str, &str) {
 	let trimmed = detail.strip_prefix("in ").unwrap_or(detail);
 	trimmed.split_once(' ').unwrap_or((trimmed, ""))
+}
+
+/// The time left in a block of the space's color (`color_index`; the track's grey with none), flush
+/// with the card's left edge, or a strip over the card when `narrow`. `thing` names its words.
+pub(super) fn count_block(detail: &str, color_index: Option<usize>, narrow: bool, thing: &str, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let block_bg = color_index.map_or(tokens.surface.track, |idx| tokens.spaces[idx].fill);
+	let block_ink = if color_index.is_some() { tokens.text.on_space } else { tokens.text.one };
+	let (num, unit) = count_parts(detail);
+	let num_el = div()
+		.id(ElementId::Name(format!("txt:home:{thing}-when").into()))
+		.font_family(tokens.fonts.pixel)
+		.text_size(px(48.))
+		.line_height(px(52.))
+		.text_color(block_ink)
+		.whitespace_nowrap()
+		.flex_none()
+		.child(num.to_owned())
+		.test_support();
+	let unit_el = (!unit.is_empty()).then(|| Words::new(unit.to_owned(), Role::Count, block_ink).named("home", &format!("{thing}-unit")));
+	if narrow {
+		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Top);
+		h_flex().relative().w_full().items_baseline().justify_center().gap(px(12.)).py(px(8.)).px(px(16.)).child(fill).child(num_el).children(unit_el).into_any_element()
+	} else {
+		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Left);
+		v_flex().relative().w(px(COUNT_BLOCK_W)).flex_none().items_center().justify_center().px(px(12.)).py(px(14.)).child(fill).child(num_el).children(unit_el).into_any_element()
+	}
 }
 
 pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -40,29 +67,7 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 	let stamp = deadline_id.as_ref().filter(|_| starter.done).map(|id| done_block("home", "starter-deadline-done", BlockSize::Card, (&format!("home:{id}"), None), window, cx).into_any_element());
 	let tokens = &cx.look().tokens;
 	let color_index = starter.color_index;
-	let block_bg = color_index.map_or(tokens.surface.track, |idx| tokens.spaces[idx].fill);
-	let block_ink = if color_index.is_some() { tokens.text.on_space } else { tokens.text.one };
-	let (num, unit) = count_parts(&starter.detail);
-	let num_el = div()
-		.id(ElementId::Name("txt:home:starter-deadline-when".into()))
-		.font_family(tokens.fonts.pixel)
-		.text_size(px(48.))
-		.line_height(px(52.))
-		.text_color(block_ink)
-		.whitespace_nowrap()
-		.flex_none()
-		.child(num.to_owned())
-		.test_support();
-	let unit_el = (!unit.is_empty()).then(|| Words::new(unit.to_owned(), Role::Count, block_ink).named("home", "starter-deadline-unit"));
-	let count_block = if let Some(stamp) = stamp {
-		stamp
-	} else if narrow {
-		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Top);
-		h_flex().relative().w_full().items_baseline().justify_center().gap(px(12.)).py(px(8.)).px(px(16.)).child(fill).child(num_el).children(unit_el).into_any_element()
-	} else {
-		let fill = pixel::sheet_edge_fill(block_bg, SheetEdge::Left);
-		v_flex().relative().w(px(COUNT_BLOCK_W)).flex_none().items_center().justify_center().px(px(12.)).py(px(14.)).child(fill).child(num_el).children(unit_el).into_any_element()
-	};
+	let count_block = stamp.unwrap_or_else(|| count_block(&starter.detail, color_index, narrow, "starter-deadline", cx));
 
 	let card_words = match &starter.action {
 		StarterAction::Deadline { deadline_id, .. } => model.week.ready().and_then(|w| match w.cards.get(deadline_id) {

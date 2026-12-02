@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupp
 use crate::kit::corner_room;
 use super::home_box::{study_box, wordmark};
 use super::home_next_card::next_deadline_sheet;
+use super::home_next_outline::next_outline_sheet;
 use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
@@ -148,6 +149,9 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 /// Featured next-deadline `.lh-sheet` card with solid space-color DotGothic16 count block flush on
 /// its left edge, title, supporting line + ready chip, and Home's one bright main key.
 fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if let Some(key) = &model.shown_outline {
+		return next_outline_sheet(model, key, column, window, cx);
+	}
 	let content = |rows: &Vec<Starter>, window: &mut Window, cx: &mut App| {
 		let swap = window.use_keyed_state("home:starters-swap", cx, |_, _| Swap::new(rows.clone()));
 		let moves = cx.look().moves.next;

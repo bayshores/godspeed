@@ -11,7 +11,7 @@ use gs_base::clock;
 use super::{click_and_settle, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::deadlines::Deadlines;
 
@@ -58,31 +58,32 @@ fn mark_done_on_a_week_block_ticks_it_and_undo_takes_it_back() {
 	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_quiz"), (false, true), "Undo did not put Quiz 3 back");
 }
 
+/// A block clicked in the week shows in the card above it, as in Tauri: framed in ink in the
+/// week, and the card's check box, main key and title act on it.
 #[test]
-fn a_blocks_card_ticks_studies_and_opens() {
+fn a_picked_block_shows_in_the_card_above() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
-	headless::picture(&mut cx, window, "home-card");
-	click_and_settle(&mut cx, window, ctl("card", "done"));
-	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_mid"), (true, false), "the card's Mark done did not tick the midterm");
-	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
-	click_and_settle(&mut cx, window, ctl("card", "main"));
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the card's main key did not open the lesson");
+	headless::picture(&mut cx, window, "home-picked");
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-open"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Deadline("dl_mid".into()), "the card does not show the picked midterm");
 	click_and_settle(&mut cx, window, ctl("nav", "home"));
+	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline-done"));
+	assert_eq!(is_done_today(&deadlines(&mut cx, &frame), "dl_mid"), (true, false), "the card's check box did not tick the picked midterm");
 	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
-	click_and_settle(&mut cx, window, ctl("card", "open"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Deadline("dl_ps4".into()), "the card's Open did not open the deadline's page");
+	click_and_settle(&mut cx, window, ctl("home", "starter-deadline"));
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the card's main key did not open the picked deadline's lesson");
 }
 
-/// Marking the picked deadline done makes another one the next thing, and the starter rows swap:
-/// the new ones slide in from the right.
+/// Picking another deadline swaps the card: the new one slides in from the right.
 #[test]
 fn the_starters_swap_when_the_next_thing_changes() {
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	let left = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.find(ctl("home", "starter-deadline")).bounds().left())).unwrap();
+	click_and_settle(&mut cx, window, ctl("week", "dl_ps4"));
 	let at_rest = left(&mut cx);
-	click_and_settle(&mut cx, window, ctl("week", "dl_mid"));
-	cx.update_window(window, |_, window, cx| window.click(ctl("card", "done"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.click(ctl("week", "dl_mid"), cx)).unwrap();
 	cx.background_executor.advance_clock(Duration::from_millis(50));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	let moving = left(&mut cx);
@@ -98,7 +99,9 @@ fn an_outlines_answer_takes_it_off_the_week() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	let outline = deadlines(&mut cx, &frame).outlines[0].key.clone();
 	click_and_settle(&mut cx, window, ctl("week", &outline));
-	click_and_settle(&mut cx, window, ctl("card", "answer"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:outline")).is_some()).unwrap(), "the picked outline is not in the card above");
+	headless::picture(&mut cx, window, "home-picked-outline");
+	click_and_settle(&mut cx, window, ctl("home", "outline-answer"));
 	assert!(deadlines(&mut cx, &frame).outlines.is_empty(), "the outline's answer left it on the week");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("week", &outline)).is_none()).unwrap(), "the outline is still drawn");
 }

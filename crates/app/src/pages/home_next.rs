@@ -49,9 +49,9 @@ pub(crate) struct Starter {
 	pub(crate) action: StarterAction,
 }
 
-/// The starter rows. The deadline is the one `ticked` done on Home's card while it is listed,
-/// else the one Home picks.
-pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], ticked: Option<&SharedString>, now_ms: i64) -> Read<Vec<Starter>> {
+/// The starter rows. The deadline is `held` (picked in the week, or ticked done on Home's card)
+/// while it is listed, else the one Home picks.
+pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], held: Option<&SharedString>, now_ms: i64) -> Read<Vec<Starter>> {
 	let progress_since = open.iter().filter_map(|space| data.progress.get(&space.id)).chain([&data.no_space]).find_map(|read| match read {
 		Read::Waiting { since } => Some(*since),
 		_ => None,
@@ -64,8 +64,8 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], ticked: Option<&Share
 	};
 	let progress = deadline_progress(data);
 	let this_week: Vec<&Deadline> = lists.open.iter().filter(|deadline| due_this_week(deadline, now_ms)).collect();
-	let ticked = ticked.and_then(|id| lists.open.iter().map(|d| (d, false)).chain(lists.done_today.iter().map(|d| (d, true))).find(|(d, _)| &d.id == id));
-	let picked = ticked.or_else(|| main_row_id(&this_week, &progress, now_ms).and_then(|id| this_week.into_iter().find(|deadline| deadline.id == id)).map(|d| (d, false)));
+	let held = held.and_then(|id| lists.open.iter().map(|d| (d, false)).chain(lists.done_today.iter().map(|d| (d, true))).find(|(d, _)| &d.id == id));
+	let picked = held.or_else(|| main_row_id(&this_week, &progress, now_ms).and_then(|id| this_week.into_iter().find(|deadline| deadline.id == id)).map(|d| (d, false)));
 	// A deadline done is no longer continued from the card, so its lessons show below.
 	let picked_deadline = picked.filter(|(_, done)| !done).map(|(d, _)| d);
 	let mut starters = Vec::new();

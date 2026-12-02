@@ -76,7 +76,6 @@ pub(crate) mod study_page;
 pub(crate) mod teacher_popover;
 pub(crate) mod update_banner;
 pub(crate) mod week;
-pub(crate) mod week_card;
 pub(crate) mod whats_new;
 pub(crate) mod words;
 
