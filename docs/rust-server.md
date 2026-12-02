@@ -244,7 +244,7 @@ CONTRACT_SERVER_CMD="/bin/sh <lab>/contract/lib/rust-server.sh" CONTRACT_PORTS=4
 - Source marks read Markdown with the `markdown` crate (CommonMark plus math), whose code offsets match mdast-util-from-markdown's. A web mark is checked with the `url` crate in place of `URL.canParse`.
 - Unicode's last 2048 private-use code points (U+10F800 to U+10FFFF) are the lone-surrogate stand-ins and cannot appear as real text.
 - A mock's Run examples runs JavaScript with the computer's own `node` (PATH, then Homebrew's folders), since the desktop app has no Node. Without one it answers "godspeed couldn't find Node.js on this computer. Install Node.js, or answer in Python.". Python is found as Node is.
-- Search vectors: stored tables are kept across ONNX Runtime updates, which move vectors by under 0.002 in cosine, so a table can hold vectors from two runtimes. A table is rebuilt only for a new model or a new `FORMAT` (`crates/search/src/table.rs`).
+- Search vectors: stored tables are kept across an ONNX Runtime update that moves vectors only in their low bits (1.28 to 1.31 moved them by under 0.002 in cosine), so a table can hold vectors from two runtimes. A table is rebuilt only for a new model or a new `FORMAT` (`crates/search/src/table.rs`); an update that moves vectors further bumps `FORMAT`.
 - PDFs read before the switch keep their saved text. Only new PDFs go through the Rust reader.
 - ONNX Runtime's KleidiAI kernels stay on. Turning them off (`mlas.disable_kleidiai`) saved about 200 MB but changed the vectors by up to 0.014.
 - The search model is dropped after 5 quiet minutes and loaded again on the next search (about 40 ms). On a Mac this frees about 15 MB; ONNX Runtime keeps the rest of its memory for the life of the process.
