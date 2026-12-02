@@ -54,13 +54,6 @@ pub(crate) struct OpenProblem {
 	pub(crate) sent_after_open: bool,
 }
 
-impl OpenProblem {
-	/// Display heading for the problem tag (`"Problem 3"`, `"Ex. 4"`).
-	pub(crate) fn heading(&self) -> Option<String> {
-		self.number.as_deref().map(problem_title)
-	}
-}
-
 /// One problem in the lesson's homework problem list (`problems_view`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProblemListItem {
@@ -401,7 +394,7 @@ mod tests {
 			]
 		});
 		let open = extract_open_problem(&chat).expect("open problem");
-		assert_eq!(open.heading().as_deref(), Some("Problem 3"));
+		assert_eq!(open.number.as_deref(), Some("3"));
 		assert_eq!(open.part.as_deref(), Some("b"));
 		assert!(open.sent_after_open);
 		assert_eq!(open.choices.as_ref().map(|c| c.labels.len()), Some(2));

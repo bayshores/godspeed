@@ -68,14 +68,6 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let tokens = &cx.look().tokens;
 	let problem = pane.problem;
 	let spot = tokens.spot(pane.space_color);
-	let heading = problem.heading().map(|title| {
-		div()
-			.relative()
-			.px(px(8.))
-			.py(px(2.))
-			.child(pixel::notched_backdrop(tokens.surface.highlight, None))
-			.child(Words::new(title, Role::Count, tokens.text.one).named("lesson", "problem-head"))
-	});
 	let part_tag = problem.part.as_ref().map(|part| {
 		div()
 			.relative()
@@ -103,12 +95,11 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.child(Words::new(label, Role::Key, tokens.text.one).named("lesson", "turn-whole"))
 			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_problem_whole))
 	});
-	let head = (heading.is_some() || part_tag.is_some() || printed_key.is_some() || fold_key.is_some()).then(|| {
+	let head = (part_tag.is_some() || printed_key.is_some() || fold_key.is_some()).then(|| {
 		h_flex()
 			.w_full()
 			.gap(px(8.))
 			.items_center()
-			.children(heading)
 			.children(part_tag)
 			.child(div().flex_1())
 			.children(printed_key)

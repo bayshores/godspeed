@@ -118,7 +118,7 @@ fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyEl
 }
 
 /// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
-/// notched tag under it, its choices or drawn answer, and the `"Stuck?"` row.
+/// kind tag under it, its choices or drawn answer, and the `"Stuck?"` row.
 fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let short = asking.question.question.len() <= 140;
@@ -141,14 +141,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.font_weight(FontWeight::LIGHT)
 		.child(math_line("lesson-question", asking.question.question.clone()))
 		.test_support();
-	let kind_tag = asking.question.tag().map(|tag| {
-		div()
-			.relative()
-			.px(px(8.))
-			.py(px(2.))
-			.child(pixel::notched_backdrop(tokens.surface.highlight, None))
-			.child(Words::new(tag, Role::Count, tokens.text.one).named("lesson", "question-kind"))
-	});
+	let kind_tag = asking.question.tag().map(|tag| Words::new(tag, Role::Count, tokens.text.two).named("lesson", "question-kind"));
 	let question = v_flex()
 		.w_full()
 		.items_start()
