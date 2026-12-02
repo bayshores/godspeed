@@ -1,8 +1,9 @@
 //! `godspeed-app --self-test`: the app as it starts on its data folder, with its window opened
 //! hidden (no Dock icon and no menu bar on the Mac). Home reads the folder's spaces through the
-//! services, a real lesson runs and lays out its text, the lesson's first plugin and its demo each
-//! open in a hidden browser window, then the window draws a frame after each move between places,
-//! and last a key of the app's list pressed in the window leads where it goes. One line on stderr
+//! services, a real lesson runs and lays out its text (in a debug build only), the lesson's first
+//! plugin and its demo each open in a hidden browser window, then the window draws a frame after
+//! each move between places, and last a key of the app's list pressed in the window leads where it
+//! goes. One line on stderr
 //! says how each check went, with how long the frames it drew took, which no check holds to a
 //! limit, and the exit code is 0 when all passed, else 1. `measure` is the hidden measure run,
 //! which shares its window and its way of waiting.
@@ -30,6 +31,9 @@ const RUN_LIMIT: Duration = Duration::from_secs(30);
 const SELF_TEST_TOPIC: &str = "Two-step equations";
 
 const SPACES: &str = "Home reads the data folder's spaces";
+/// A release build plays no lesson: it never loads the stand-in teacher, and a self-test must not
+/// reach the account's own agent.
+const PLAYS_LESSON: bool = cfg!(debug_assertions);
 const LESSON: &str = "the hidden window lays out the lesson text";
 const MOVES: &str = "the window draws a frame after each move between places";
 const LESSON_UI: &str = "the lesson opens its More menu, stats card, and picks a choice";
@@ -49,7 +53,9 @@ struct Run {
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
 	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None, lesson_ran: false }));
-	frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
+	if PLAYS_LESSON {
+		frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
+	}
 	let (feed, lesson_entity, bar) = {
 		let frame = frame.read(cx);
 		(frame.feed().clone(), frame.lesson().clone(), frame.bar().cloned())
@@ -63,7 +69,11 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App
 		}
 	})
 	.detach();
-	watch_lesson(window, frame.clone(), lesson_entity, run.clone(), cx);
+	if PLAYS_LESSON {
+		watch_lesson(window, frame.clone(), lesson_entity, run.clone(), cx);
+	} else {
+		report(&run, LESSON, Err("a release build plays no lesson".to_owned()));
+	}
 	moves(window, frame.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),

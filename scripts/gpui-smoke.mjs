@@ -6,10 +6,10 @@
  *   node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary>
  *
  * Verifies bundled runtime resources exist inside the package, runs `--self-test`, and passes when
- * every check but the lesson ones passed within 60 seconds. A release build never loads the
- * stand-in teacher (`LH_CLAUDE_HELPER`) and the script hides any real agent, so a package plays no
- * lesson; a debug build's `--self-test` with that variable runs those checks. Terminates any stray
- * child process group and deletes the temp dir.
+ * every check but the lesson ones passed within 60 seconds. A release build's self-test plays no
+ * lesson, so it reaches no agent; a debug build's `--self-test` with the stand-in teacher
+ * (`LH_CLAUDE_HELPER`) runs those checks. Terminates any stray child process group and deletes the
+ * temp dir.
  */
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -36,13 +36,6 @@ export function smokeVerdict(stderr, exitCode) {
 	if (!stderr.includes("self-test: pass:")) return `--self-test exited with code ${exitCode} without reporting any passing checks`;
 	if (exitCode !== (failed.length > 0 ? 1 : 0)) return `--self-test exited with code ${exitCode}`;
 	return null;
-}
-
-/** A PATH with only the system's own folders, so the app finds no `claude` or `codex` to run. */
-function systemPath() {
-	if (process.platform !== "win32") return "/usr/bin:/bin:/usr/sbin:/sbin";
-	const root = process.env.SystemRoot ?? "C:\\Windows";
-	return `${root}\\System32;${root}`;
 }
 
 /** Resolves a `.app` bundle or direct executable path to `{ binary, resourcesDir }`. */
@@ -97,12 +90,8 @@ async function runSmoke(targetArg) {
 	fs.mkdirSync(dataDir, { recursive: true });
 	fs.mkdirSync(tmpDir, { recursive: true });
 
-	// No agent on the PATH: a release build ignores the stand-in teacher, and a lesson must not
-	// reach the account's own.
-	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"));
 	const env = {
-		...inherited,
-		PATH: systemPath(),
+		...process.env,
 		HOME: homeDir,
 		USERPROFILE: homeDir,
 		TMPDIR: tmpDir,
