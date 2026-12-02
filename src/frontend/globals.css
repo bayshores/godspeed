@@ -1227,8 +1227,11 @@ body {
 }
 .lh-turn-cornered {
 	grid-template-columns: minmax(0, 1fr) fit-content(45%);
-	align-items: start;
 	column-gap: 16px;
+}
+/* Only the keys sit at the top: the problem stretches to the capped row, so it scrolls instead of spilling. */
+.lh-turn-cornered > [data-testid="turn-keys"] {
+	align-self: start;
 }
 /* A problem lies on a plate, so the lesson's text is never read as part of it. A problem printed in
    its file is its page, edge to edge: the plate is the page's sheet, and its choices keep the
