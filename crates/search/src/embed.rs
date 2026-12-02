@@ -9,9 +9,10 @@
 //! batch), so a batch is embedded exactly as the caller grouped it.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
+use ort::environment::Environment;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 use parking_lot::Mutex;
@@ -75,13 +76,12 @@ impl Embedder {
 		if !weights.exists() {
 			return Err(format!("The search model is missing ({}). Reinstall or update godspeed to get it back (from source: run `node scripts/fetch-model.mjs`).", weights.display()));
 		}
-		#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
-		load_runtime(&self.models)?;
+		let environment = environment(&self.models)?;
 		let (tx, rx) = mpsc::channel::<Job>();
 		let dir = self.models.join(MODEL_ID);
 		std::thread::Builder::new()
 			.name("embed".to_owned())
-			.spawn(move || serve(&dir, &rx))
+			.spawn(move || serve(&environment, &dir, &rx))
 			.map_err(|e| e.to_string())?;
 		Ok(worker.insert(tx))
 	}
@@ -93,17 +93,22 @@ const RUNTIME_LIBRARY: &str = "libonnxruntime.so";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const RUNTIME_LIBRARY: &str = "../Frameworks/libonnxruntime.dylib";
 
-/// Linux and Intel Macs load ONNX Runtime at run time, once per process. After a failed load
-/// ort's library slot is left unusable, so the first answer stands.
-#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
-fn load_runtime(models: &Path) -> Result<(), String> {
-	static LOADED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-	LOADED
+/// ONNX Runtime allows one environment per process, ever, so it is built once and kept: the model
+/// thread drops its session when idle and is restarted after a crash. Linux and Intel Macs load the
+/// library first. A failure is kept too: it takes a reinstall, not another try.
+fn environment(models: &Path) -> Result<Environment, String> {
+	static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
+	ENVIRONMENT
 		.get_or_init(|| {
-			let library = models.with_file_name(RUNTIME_LIBRARY);
-			let environment = ort::init_from(&library).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
-			environment.commit();
-			Ok(())
+			#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
+			let builder = ort::init_from(models.with_file_name(RUNTIME_LIBRARY)).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
+			#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
+			let builder = {
+				// Linked in at build time: no library to find.
+				let _ = models;
+				ort::init()
+			};
+			builder.build().map_err(|e| format!("The search engine could not start: {e}"))
 		})
 		.clone()
 }
@@ -111,14 +116,14 @@ fn load_runtime(models: &Path) -> Result<(), String> {
 /// Loads on the first batch (a failed load answers every batch with its error, like the worker's
 /// rejected `ready`), then embeds what arrives. After a quiet spell it hands the arena's free
 /// memory back; after a long one it drops the model, and the next batch loads it again.
-fn serve(dir: &Path, jobs: &mpsc::Receiver<Job>) {
+fn serve(environment: &Environment, dir: &Path, jobs: &mpsc::Receiver<Job>) {
 	let mut model: Option<Result<Model, String>> = None;
 	let mut grown = false;
 	let mut quiet = Duration::ZERO;
 	loop {
 		match jobs.recv_timeout(IDLE) {
 			Ok(job) => {
-				let out = match model.get_or_insert_with(|| Model::load(dir)) {
+				let out = match model.get_or_insert_with(|| Model::load(environment, dir)) {
 					Ok(m) => m.embed(&job.texts, false),
 					Err(e) => Err(e.clone()),
 				};
@@ -150,11 +155,11 @@ struct Model {
 }
 
 impl Model {
-	fn load(dir: &Path) -> Result<Model, String> {
+	fn load(environment: &Environment, dir: &Path) -> Result<Model, String> {
 		let tokenizer = load_tokenizer(dir)?;
 		// Every batch has its own shape, so a memory plan kept per shape only grows the arena: an
 		// index rebuild peaked about 250 MB higher with it.
-		let session = Session::builder()
+		let session = Session::builder(environment)
 			.map_err(|e| e.to_string())?
 			.with_memory_pattern(false)
 			.map_err(|e| e.to_string())?
