@@ -25,8 +25,8 @@ const MEMORY_LIMIT: usize = 128 * 1024 * 1024;
 const MAX_STACK_SIZE: usize = 4 * 1024 * 1024;
 const WORKER_STACK_SIZE: usize = 8 * 1024 * 1024;
 /// First load parses the bundle and constructs `ComputeEngine`; each calculation caps at 2 s.
-const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
-const WORK_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const WORK_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Job {
 	version: u64,

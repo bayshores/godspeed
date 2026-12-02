@@ -15,11 +15,14 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::writing::WritingBox;
+use crate::writing::calc_engine::{LOAD_TIMEOUT, WORK_TIMEOUT};
 
 fn wait_for_calc_preview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
 	cx.background_executor.advance_clock(Duration::from_millis(130));
+	// The first calculation also starts the engine, which may take its whole load time on a busy machine.
+	let limit = LOAD_TIMEOUT + WORK_TIMEOUT + Duration::from_secs(5);
 	let start = Instant::now();
-	while start.elapsed() < Duration::from_secs(15) {
+	while start.elapsed() < limit {
 		cx.run_until_parked();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		if cx.update(|cx| writing.read(cx).has_calc_preview()) {
@@ -28,7 +31,7 @@ fn wait_for_calc_preview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, w
 		}
 		std::thread::sleep(Duration::from_millis(15));
 	}
-	panic!("inline calculator preview did not arrive within 15s");
+	panic!("inline calculator preview did not arrive within {limit:?}");
 }
 
 fn focus_writing(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<WritingBox> {
