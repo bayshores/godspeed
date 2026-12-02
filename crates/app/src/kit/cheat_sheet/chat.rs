@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Bounds, Entity, ImageSource, Pixels, SharedStrin
 
 use super::PAGE;
 use super::approvals::sheet_approval_card;
-use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label, rules_open_cap};
+use crate::derive::cheat_sheet::{PointedRegion, RulesOpen, empty_chat_line, pointed_label, rules_open_shape};
 use crate::kit::corner_room;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
@@ -28,6 +28,17 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// The space between the rules key and the open rules under it.
 const RULES_TOP: f32 = 8.;
+
+/// A rule chip's remove key, the padding above and below it, and the gap between two chips.
+const RULE_REMOVE: f32 = 22.;
+const RULE_PAD_Y: f32 = 4.;
+const RULE_GAP: f32 = 6.;
+
+/// The height of two one-line rule chips and the gap between them.
+pub(crate) fn two_rule_rows(cx: &App) -> f32 {
+	let row = f32::from(cx.look().tokens.type_.ui.line).max(RULE_REMOVE) + 2. * RULE_PAD_Y;
+	2. * row + RULE_GAP
+}
 
 const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
 
@@ -92,11 +103,14 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	// Its own column, so the measure reads the rules key first and the foot last, not the
 	// sheet's backdrop.
 	let column = v_flex().size_full().min_h_0();
-	let column = match rules {
-		Some(RulesParts { key, region, measured }) => column.on_children_prepainted(move |children, _, cx| measure_rules_room(&measured, &children, cx)).child(key).child(region),
-		None => column,
+	let (column, thread_hidden) = match rules {
+		Some(RulesParts { key, region, measured, thread_hidden }) => {
+			(column.on_children_prepainted(move |children, _, cx| measure_rules_room(&measured, &children, cx)).child(key).child(region), thread_hidden)
+		}
+		None => (column, false),
 	};
-	let column = column.child(with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER))).child(foot);
+	let thread = (!thread_hidden).then(|| with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER)));
+	let column = column.children(thread).child(foot);
 	sheet(None, cx)
 		.id(reg_fills("cheat-sheet:panel", "a chat log fills its column"))
 		.flex()
@@ -115,6 +129,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 struct RulesRoom {
 	panel: f32,
 	shared: f32,
+	region: f32,
 }
 
 /// The rules key, which stays above the thread and never scrolls, and the region under it that
@@ -123,13 +138,15 @@ struct RulesParts {
 	key: AnyElement,
 	region: AnyElement,
 	measured: Entity<RulesRoom>,
+	/// The open rules have grown over all the room they share with the thread.
+	thread_hidden: bool,
 }
 
-/// Reads the column's first child (the rules key) and last (the foot): everything between them is
-/// the room the open rules and the thread share.
+/// Reads the column's first child (the rules key), second (the rules) and last (the foot):
+/// everything between the key and the foot is the room the open rules and the thread share.
 fn measure_rules_room(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], cx: &mut App) {
-	let (Some(key), Some(foot)) = (children.first(), children.last()) else { return };
-	let room = RulesRoom { panel: f32::from(foot.bottom() - key.top()), shared: f32::from(foot.top() - key.bottom()) };
+	let (Some(key), Some(rules), Some(foot)) = (children.first(), children.get(1), children.last()) else { return };
+	let room = RulesRoom { panel: f32::from(foot.bottom() - key.top()), shared: f32::from(foot.top() - key.bottom()), region: f32::from(rules.size.height) };
 	if *measured.read(cx) != room {
 		measured.update(cx, |measured, cx| {
 			*measured = room;
@@ -140,10 +157,13 @@ fn measure_rules_room(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>],
 
 fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut Window, cx: &mut App) -> RulesParts {
 	let measured = window.use_keyed_state("cheat-sheet:rules-room", cx, |_, _| RulesRoom::default());
-	let cap = {
+	let (shape, filled) = {
 		let room = measured.read(cx);
-		rules_open_cap(room.panel, room.shared - RULES_TOP)
+		(rules_open_shape(room.panel, room.shared, RULES_TOP, two_rule_rows(cx)), room.region >= room.shared - 1.)
 	};
+	// The thread leaves only once the rules have glided over its room, and comes back at once on
+	// a fold, so the two never snap.
+	let thread_hidden = model.rules_open && filled && matches!(shape, RulesOpen::Whole(_));
 	let tokens = &cx.look().tokens;
 	let toggle_page = model.page.clone();
 	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
@@ -161,16 +181,19 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 		let list = v_flex()
 			.id(reg("scroll:cheat-sheet:rules"))
 			.w_full()
-			.max_h(px(cap))
-			.gap(px(6.))
+			.map(|list| match shape {
+				RulesOpen::Box(cap) => list.max_h(px(cap)),
+				RulesOpen::Whole(room) => list.h(px(room)),
+			})
+			.gap(px(RULE_GAP))
 			.overflow_y_scroll()
 			.track_scroll(&model.rules_scroll)
 			.children(chips)
 			.test_support();
-		div().w_full().pt(px(RULES_TOP)).pl(px(18.)).pr(px(18. - SCROLL_GUTTER)).child(with_edge_fades(list, &model.rules_scroll, surface))
+		div().w_full().when(matches!(shape, RulesOpen::Box(_)), |region| region.pt(px(RULES_TOP))).pl(px(18.)).pr(px(18. - SCROLL_GUTTER)).child(with_edge_fades(list, &model.rules_scroll, surface))
 	});
 	let region = glide("cheat-sheet:rules", div().w_full().children(open), window, cx);
-	RulesParts { key, region, measured }
+	RulesParts { key, region, measured, thread_hidden }
 }
 
 fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &App) -> AnyElement {
@@ -178,7 +201,7 @@ fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &A
 	let rm_page = model.page.clone();
 	let text_to_remove = rule.text.clone();
 	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Flat)
-		.size(px(22.))
+		.size(px(RULE_REMOVE))
 		.justify_center()
 		.tip("Remove rule")
 		.child(Icon::new(IconName::Close).size(px(12.)).text_color(tokens.text.three))
@@ -191,7 +214,7 @@ fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &A
 		.gap(px(6.))
 		.pl(px(10.))
 		.pr(px(4.))
-		.py(px(4.))
+		.py(px(RULE_PAD_Y))
 		.rounded(tokens.radius.row)
 		.bg(tokens.surface.raised)
 		.child(div().flex_1().min_w_0().child(Words::new(rule.text.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-{idx}")).wraps()))

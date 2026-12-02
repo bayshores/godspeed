@@ -241,6 +241,7 @@ impl CheatSheetPage {
 	fn apply_view(&mut self, view: SheetStudioView, cx: &mut Context<Self>) {
 		let live_ids: Vec<SharedString> = view.approvals.iter().map(|a| a.id.clone()).collect();
 		self.approvals.prune(&live_ids);
+		self.fold_rules_for_a_new_question(&view);
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);
@@ -248,6 +249,15 @@ impl CheatSheetPage {
 		self.ensure_chat_pictures_loaded(cx);
 		self.scroll_chat_to_end(cx);
 		cx.notify();
+	}
+
+	/// A new question from the teacher is never hidden behind open rules, which in a short panel
+	/// take the chat's room.
+	fn fold_rules_for_a_new_question(&mut self, view: &SheetStudioView) {
+		let asked_before = |id: &SharedString| self.view.ready().is_some_and(|old| old.approvals.iter().any(|a| &a.id == id));
+		if view.approvals.iter().any(|a| !asked_before(&a.id)) {
+			self.rules_open = false;
+		}
 	}
 
 	fn scroll_chat_to_end(&self, cx: &mut Context<Self>) {
@@ -427,6 +437,7 @@ impl CheatSheetPage {
 		self.point_error = None;
 		self.action_error = None;
 		self.busy_send = false;
+		self.fold_rules_for_a_new_question(&view);
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);

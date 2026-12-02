@@ -16,18 +16,24 @@ pub(crate) const REMAKE_PROMPT: &str = "Make my cheat sheet again from what I as
 /// Canvas width below which the studio stacks the chat panel under the PDF canvas.
 pub(crate) const STUDIO_STACK_BELOW: f32 = 768.0;
 
-/// The share of the chat panel's height the open rules may take.
+/// The share of the chat panel's height the open rules may take as a box.
 const RULES_SHARE: f32 = 1.0 / 3.0;
 
-/// The open rules always show at least one chip row, even when the thread gets less than
-/// `TALK_MIN_H`.
-pub(crate) const RULES_OPEN_MIN: f32 = 36.0;
+/// How the open rules sit in the chat panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RulesOpen {
+	/// A box at most this tall above the thread.
+	Box(f32),
+	/// All the room the rules share with the thread, which is not drawn while they are open.
+	Whole(f32),
+}
 
-/// How tall the open rules may be: a third of the chat panel `panel_h`, and never so tall that the
-/// thread, which shares `shared_h` with them, keeps less than `TALK_MIN_H`. Never below
-/// `RULES_OPEN_MIN`.
-pub(crate) fn rules_open_cap(panel_h: f32, shared_h: f32) -> f32 {
-	(panel_h * RULES_SHARE).min(shared_h - TALK_MIN_H).max(RULES_OPEN_MIN)
+/// The open rules' shape: a box of a third of the chat panel `panel_h`, set `gap` under the key,
+/// that leaves the thread `TALK_MIN_H` of the `shared_h` the two share, or, where that box would
+/// hold less than `two_rows_h` (two rule rows), all of `shared_h`.
+pub(crate) fn rules_open_shape(panel_h: f32, shared_h: f32, gap: f32, two_rows_h: f32) -> RulesOpen {
+	let cap = (panel_h * RULES_SHARE).min(shared_h - gap - TALK_MIN_H);
+	if cap >= two_rows_h { RulesOpen::Box(cap) } else { RulesOpen::Whole(shared_h.max(0.)) }
 }
 
 /// A PDF page's dimensions in points (72 per inch).
@@ -141,12 +147,12 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn open_rules_take_a_third_keep_the_thread_its_floor_and_always_show_one_row() {
-		assert_eq!(rules_open_cap(900., 700.), 300., "a tall panel gives the rules a third");
-		assert_eq!(rules_open_cap(600., 400.), 200., "a third that still leaves the thread 200");
-		assert_eq!(rules_open_cap(600., 300.), 140., "past the third the thread keeps 160");
-		assert_eq!(rules_open_cap(300., 160.), RULES_OPEN_MIN, "a short panel still shows one row");
-		assert_eq!(rules_open_cap(0., 0.), RULES_OPEN_MIN, "before the panel is measured");
+	fn open_rules_take_a_third_keep_the_thread_its_floor_or_take_the_whole_room() {
+		assert_eq!(rules_open_shape(900., 708., 8., 70.), RulesOpen::Box(300.), "a tall panel gives the rules a third");
+		assert_eq!(rules_open_shape(600., 308., 8., 70.), RulesOpen::Box(140.), "past the third the thread keeps 160");
+		assert_eq!(rules_open_shape(600., 237., 8., 70.), RulesOpen::Whole(237.), "a box under two rows takes the whole room");
+		assert_eq!(rules_open_shape(296., 72., 8., 70.), RulesOpen::Whole(72.), "a short panel shows the rules instead of the chat");
+		assert_eq!(rules_open_shape(0., 0., 8., 70.), RulesOpen::Whole(0.), "before the panel is measured");
 	}
 
 	#[test]
