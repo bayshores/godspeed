@@ -1,6 +1,5 @@
 //! Headless Mac tests for Wave P3 craft:
 //! - `pencil.rs` primitives under reduced motion (0 frames at rest)
-//! - `.lh-answer-box` focus checkerboard shadow on focus / blur
 //! - Open-book choice plates, 58% homework split, waiting desk (`WorkStripes`, `BrailleSpinner`,
 //!   `PencilLine`, `.lh-paper`), and collapsible 1-line `AnsweredCard` + superscript citations.
 //!
@@ -185,7 +184,7 @@ fn pencil_primitives_render_and_ask_zero_frames_under_reduced_motion() {
 }
 
 #[test]
-fn answer_box_focus_shadow_choice_plates_and_visual_shots() {
+fn choice_plates_and_visual_shots() {
 	let mut cx = headless::context();
 	let (window, _frame, page) = open_lesson_window(&mut cx, false);
 	cx.update(|cx| {
@@ -201,20 +200,7 @@ fn answer_box_focus_shadow_choice_plates_and_visual_shots() {
 	let cite_count = cx.update_window(window, |_, window, _| window.find_all(("source-mark", 1_usize)).len()).unwrap();
 	assert!(cite_count >= 1, "superscript citation [1] must render as an inline source-mark element");
 
-	// Before focus: checkerboard shadow is tucked under the answer box.
-	let has_shadow = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find("lesson:answer-shadow").is_some()).unwrap();
-	assert!(!has_shadow(&mut cx), "answer box shadow must be hidden while blurred");
-
-	// Focus the writing input: shadow slides out (+4px, +4px) in 110ms.
-	cx.update_window(window, |_, window, cx| {
-		let input = page.read(cx).writing.read(cx).input().clone();
-		input.update(cx, |input, cx| input.focus(window, cx));
-		window.render_frame(cx);
-	})
-	.unwrap();
-	advance(&mut cx, window, 200);
-	assert!(has_shadow(&mut cx), "focused answer box must display checkerboard shadow");
-	maybe_save(&mut cx, window, "p3-1-open-book-choices-answer-box");
+	maybe_save(&mut cx, window, "p3-1-open-book-choices");
 
 	// Expand the answered card to verify collapsible toggle + solid verdict chip + superscript citations.
 	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answered-toggle-1"), cx)).unwrap();

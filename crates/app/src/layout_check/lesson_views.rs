@@ -18,7 +18,7 @@ use crate::pages::lesson::{LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxAction;
 
-pub(super) const LESSON_ARMS: usize = 16;
+pub(super) const LESSON_ARMS: usize = 17;
 
 pub(super) const LESSON_STATES: [LessonShows; LESSON_ARMS] = [
 	LessonShows::First,
@@ -35,6 +35,7 @@ pub(super) const LESSON_STATES: [LessonShows; LESSON_ARMS] = [
 	LessonShows::Allow,
 	LessonShows::TypedWrong,
 	LessonShows::Continue,
+	LessonShows::ContinueTyped,
 	LessonShows::End,
 	LessonShows::Error,
 ];
@@ -62,6 +63,7 @@ pub(super) fn lesson_screen(state: LessonShows) -> (usize, Screen) {
 		LessonShows::Continue => (13, prep!(Continue), false),
 		LessonShows::End => (14, prep!(End), false),
 		LessonShows::Error => (15, prep!(Error), false),
+		LessonShows::ContinueTyped => (16, prep!(ContinueTyped), false),
 	};
 	(arm, Screen::lesson(state.picture(), Place::SavedLesson(CHAT_ID.into()), prep, animating))
 }
@@ -97,6 +99,8 @@ pub(super) enum LessonShows {
 	TypedWrong,
 	/// Both questions answered: "Continue".
 	Continue,
+	/// "Continue" with words typed in the box, so the ask key is the bright one.
+	ContinueTyped,
 	/// The last step written: "Done for today".
 	End,
 	/// A failed turn showing its error line and "Try again" key.
@@ -120,6 +124,7 @@ impl LessonShows {
 			LessonShows::Allow => "c-lesson-allow",
 			LessonShows::TypedWrong => "c-lesson-typed-wrong",
 			LessonShows::Continue => "c-lesson-continue",
+			LessonShows::ContinueTyped => "c-lesson-continue-typed",
 			LessonShows::End => "c-lesson-end",
 			LessonShows::Error => "c-lesson-error",
 		}
@@ -224,13 +229,16 @@ pub(super) fn prepare(shows: LessonShows, cx: &mut HeadlessAppContext, window: A
 			play_for(cx, window, QUIET);
 		}
 		LessonShows::TypedBand | LessonShows::Allow | LessonShows::TypedWrong => prepare_typed(shows, cx, window, &page),
-		LessonShows::Continue => {
+		LessonShows::Continue | LessonShows::ContinueTyped => {
 			cx.update(|cx| {
 				page.update(cx, |page, cx| {
 					page.apply_record(lesson_fixture::after_choice_record(), false, cx);
 					page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
 				});
 			});
+			if matches!(shows, LessonShows::ContinueTyped) {
+				type_in(cx, window, &page, "Why does the base rate matter?");
+			}
 			play_for(cx, window, QUIET);
 		}
 		LessonShows::End => {

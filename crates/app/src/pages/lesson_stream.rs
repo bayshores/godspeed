@@ -681,6 +681,7 @@ mod mac_fixtures {
 		pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
 			self.waits = waits;
 			self.waits_changed = Some(Moment::now(cx));
+			self.sync_writing_box(cx);
 			cx.notify();
 		}
 

@@ -12,7 +12,8 @@ use super::figure::{figure, visual_figure};
 use crate::kit::corner_room;
 use super::plan::{PlanAt, ProblemsAt};
 use super::record::{answered, filed_card, plate, step_block, thinking_row};
-use super::turn::{TurnParts, above, well};
+use super::foot::foot;
+use super::turn::{TurnParts, above, stuck};
 use super::wait::{WaitShow, wait_block};
 use crate::derive::lesson_layout::LEFT_SHARE;
 use crate::kit::demo_card::demo_block;
@@ -188,11 +189,17 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 	with_edge_fades(region, handle, cx.look().tokens.surface.page).flex_1().mr(from_pad - px(SCROLL_GUTTER)).into_any_element()
 }
 
-/// Your turn on the open page: what waits scrolls above the pinned `.lh-answer-box` writing row.
+/// Your turn: what waits over the writing row, scrolling there: a waiting question, with its
+/// "Stuck?" row pinned under it, or the end notes. With neither, the row stands alone.
 pub(crate) fn turn_panel(parts: &TurnParts, max_height: Pixels, padding: Pixels, docked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let above = above(parts, window, cx);
-	let well = well(parts, window, cx);
-	let tokens = &cx.look().tokens;
+	let stuck = stuck(parts, cx);
+	let foot = foot(parts, window, cx);
+	let page = cx.look().tokens.surface.page;
+	let above = above.map(|above| {
+		let region = div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support();
+		with_edge_fades(region, parts.scroll, page).flex_shrink(1.).mr(px(-SCROLL_GUTTER))
+	});
 	v_flex()
 		.id(reg("lesson:turn"))
 		.w_full()
@@ -200,9 +207,10 @@ pub(crate) fn turn_panel(parts: &TurnParts, max_height: Pixels, padding: Pixels,
 		.py(padding)
 		.when(!docked, |el| el.px(padding))
 		.gap(px(20.))
-		.bg(tokens.surface.page)
-		.child(with_edge_fades(div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support(), parts.scroll, tokens.surface.page).flex_shrink(1.).mr(px(-SCROLL_GUTTER)))
-		.child(well)
+		.bg(page)
+		.children(above)
+		.children(stuck)
+		.child(foot)
 		.test_support()
 		.into_any_element()
 }

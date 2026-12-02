@@ -1,7 +1,5 @@
-//! Your turn's content: what waits (a question with its answer control, or "Your turn" with the
-//! "Try asking" lines), the stuck keys, the key that moves the lesson on (with 9-step `print_reveal`
-//! on the lesson-complete line), any turn failure line with "Try again", and the framed
-//! `.lh-answer-box` writing row with its `110ms` frame transition and checkerboard focus shadow.
+//! Your turn's content above the writing row: a waiting question with its answer control and the
+//! stuck keys, or the end notes, and what the writing row is drawn from.
 
 use std::time::Duration;
 
@@ -10,22 +8,19 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
-pub(crate) use super::answer_box::well;
 use super::choices::choices;
 use super::end_notes::end_notes;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pencil::print_reveal;
+use crate::kit::keys::{self, Key};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg};
+use crate::kit::reg;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
-use crate::pages::lesson_next::NextKey;
-use crate::pages::lesson_state::{BoxView, TRY_ASKING};
+use crate::pages::lesson_state::BoxView;
 use crate::reading::math_line;
 use crate::records::lesson_sheets::EndNotesData;
 use crate::writing::{TypedMath, WritingBox};
@@ -58,63 +53,31 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) width: Pixels,
 }
 
-/// Everything above the well, coming in as what waits changes.
-pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
+/// What waits above the writing row, coming in as it changes: a question with its answer control,
+/// or with nothing asked only the end notes. None when there is nothing.
+pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let body: Vec<AnyElement> = match parts.waits {
+		Waits::Asking(asking) => {
+			// Docked, the key that folds the question sits beside its first line, or alone once folded.
+			let fold = parts.docked.map(|folded| {
+				let page = parts.page.clone();
+				let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
+				keys::icon("lesson", "fold", icon, if folded { "Show the question" } else { "Fold the question" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
+			});
+			if parts.docked == Some(true) {
+				let bar = cx.look().tokens.size.bar_key;
+				return Some(h_flex().w_full().min_h(bar).child(div().flex_1()).children(fold).into_any_element());
+			}
+			asking_parts(parts, asking, fold, window, cx)
+		}
+		Waits::Nothing(_) => parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx)).into_iter().collect(),
+	};
+	if body.is_empty() {
+		return None;
+	}
 	let moves = cx.look().moves.lesson;
 	let (shown, risen) = parts.changed.map_or((1., 1.), |changed| (changed.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), changed.at(moves.turn, Duration::ZERO, Travel::Place, window, cx)));
-	let tokens = &cx.look().tokens;
-	let label = match parts.waits {
-		Waits::Nothing(_) if parts.docked == Some(true) => Some(Words::new("Your turn", Role::Ui, tokens.text.two).named("lesson", "your-turn").into_any_element()),
-		_ => None,
-	};
-	let folded = parts.docked == Some(true);
-	let fold = parts.docked.map(|folded| {
-		let page = parts.page.clone();
-		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
-		keys::icon("lesson", "fold", icon, if folded { "Show Your turn" } else { "Fold Your turn" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
-	});
-	// While a question waits, the fold key sits beside its first line; otherwise it heads the panel.
-	let (fold_head, fold_beside) = if label.is_some() || folded || matches!(parts.waits, Waits::Nothing(_)) { (fold, None) } else { (None, fold) };
-	let head = (label.is_some() || fold_head.is_some()).then(|| h_flex().w_full().min_h(tokens.size.bar_key).gap(px(8.)).children(label).child(div().flex_1()).children(fold_head));
-	if folded {
-		return v_flex().w_full().children(head).into_any_element();
-	}
-	let mut body: Vec<AnyElement> = match parts.waits {
-		Waits::Asking(asking) => asking_parts(parts, asking, fold_beside, window, cx),
-		Waits::Nothing(next) => {
-			let notes = parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx));
-			let next_el = next
-				.as_ref()
-				.filter(|_| !parts.busy)
-				.map(|next| next_row(parts.page, next, parts.changed, window, cx));
-			let ideas = (!parts.busy && !matches!(next, Some(NextKey::Start))).then(|| try_asking(parts.page, cx));
-			notes.into_iter().chain(next_el).chain(ideas).collect()
-		}
-	};
-	if let Some(error) = parts.failure.filter(|_| !parts.busy) {
-		body.push(error_row(parts.page, error, cx));
-	}
-	v_flex().w_full().gap(px(16.)).pt(cx.look().moves.lesson.rise * (1. - risen)).opacity(shown).children(head).children(body).into_any_element()
-}
-
-/// The failed-turn error line with its "Try again" key on a notched `.lh-well`.
-fn error_row(page: &Entity<LessonPage>, error: &SharedString, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let page = page.clone();
-	let retry = keys::main("lesson", "retry", "Try again", cx).small().on_click(move |_, _, cx| page.update(cx, LessonPage::retry));
-	h_flex()
-		.id(reg("lesson:error"))
-		.relative()
-		.w_full()
-		.px(px(14.))
-		.py(px(10.))
-		.gap(px(12.))
-		.items_center()
-		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
-		.child(div().flex_1().min_w_0().child(Words::new(error.clone(), Role::Ui, tokens.status.wrong).named("lesson", "error").wraps()))
-		.child(retry)
-		.test_support()
-		.into_any_element()
+	Some(v_flex().w_full().gap(px(16.)).pt(moves.rise * (1. - risen)).opacity(shown).children(body).into_any_element())
 }
 
 /// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
@@ -154,8 +117,13 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 	} else {
 		asking.sent.as_ref().map(|(answer, _)| typed_answer(answer, asking.judged.and(asking.sent.as_ref()).map(|(_, verdict)| *verdict), asking.typed_right.as_ref(), cx))
 	};
-	let stuck = (asking.sent.is_none() || parts.busy).then(|| stuck_keys(parts.page, parts.busy || asking.sent.is_some(), cx));
-	[question].into_iter().chain(control).chain(stuck).collect()
+	[question].into_iter().chain(control).collect()
+}
+
+/// The `"Stuck?"` row while a question waits, pinned over the writing row so no scroll cuts it.
+pub(crate) fn stuck(parts: &TurnParts, cx: &App) -> Option<AnyElement> {
+	let Waits::Asking(asking) = parts.waits else { return None };
+	(parts.docked != Some(true) && (asking.sent.is_none() || parts.busy)).then(|| stuck_keys(parts.page, parts.busy || asking.sent.is_some(), cx))
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given
@@ -214,42 +182,4 @@ fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 			.child(simpler.1.on_click(said(simpler.0)))
 	};
 	h_flex().w_full().items_baseline().gap(px(10.)).child(label).child(keys_row).into_any_element()
-}
-
-/// The key that moves the lesson on, at the right, with the line of what comes next before it.
-/// When the lesson finishes (`DoneForToday`), the completion line prints in 9 steps (`print_reveal`).
-fn next_row(page: &Entity<LessonPage>, next: &NextKey, changed: Option<crate::motion::moment::Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let text_one = cx.look().tokens.text.one;
-	let page = page.clone();
-	let key = keys::main("lesson", "next", next.words(), cx).on_click(move |_, _, cx| page.update(cx, LessonPage::press_next));
-	let line = next.line().map(|line| {
-		let words = Words::new(line, Role::Section, text_one).named("lesson", "next-line").wraps().into_any_element();
-		let shown = if matches!(next, NextKey::DoneForToday) {
-			print_reveal("lesson:complete-line", changed, 0, words, window, cx)
-		} else {
-			words
-		};
-		div().flex_1().min_w_0().child(shown)
-	});
-	h_flex().w_full().items_center().gap(px(12.)).justify_end().children(line).child(key).into_any_element()
-}
-
-/// `"Try asking"` row over the writing well: small quiet word keys that send their line on click.
-fn try_asking(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let keys = TRY_ASKING.iter().enumerate().map(|(at, line)| {
-		let page = page.clone();
-		let thing = format!("try-{at}");
-		Key::new(ctl("lesson", &thing), KeyKind::Quiet)
-			.small()
-			.child(Words::new(*line, Role::Key, tokens.text.two).named("lesson", &thing))
-			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.say(SharedString::from(*line), cx)))
-	});
-	h_flex()
-		.w_full()
-		.items_baseline()
-		.gap(px(10.))
-		.child(div().mr(px(4.)).flex_none().child(Words::new("Try asking", Role::Ui, tokens.text.two).named("lesson", "try-asking")))
-		.child(h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(10.)).children(keys))
-		.into_any_element()
 }

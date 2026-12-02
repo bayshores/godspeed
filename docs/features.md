@@ -92,7 +92,7 @@ To add a row:
 | Stuck keys, over the writing row while a question or problem waits | Lesson | `help-hint` | | learner | |
 | As printed: a problem shown as its PDF page turns into the page's own white paper, at the end of the step line | Lesson | `piece-printed` | Homework lesson with a problem's page as printed | learner | |
 | Whole problem: a long problem pinned over the lesson text in a room under 1000 points wide folds, and one key on its plate opens it and folds it again | Lesson | `turn-whole` | Lesson with a long problem folded over the text | learner | |
-| A figure the teacher draws under its reply, in the theme's colors ("Draw it" asks for one) | Lesson | `lesson-idea` | Homework lesson with a figure under the method | teacher | |
+| A figure the teacher draws under its reply, in the theme's colors ("Draw it" in the writing row's Ideas asks for one) | Lesson | `lesson-idea` | Homework lesson with a figure under the method | teacher | |
 | Answer a question with the keyboard | Lesson | `question-option` | | learner | `question-focus`, `question-next-row`, `question-prev-row`, `question-pick-row`, `question-submit`, `question-pick-number` |
 | Rename a lesson | Lesson | `lesson-title` | Lesson with a 40-letter title among five open spaces | learner | `rename-session` |
 | Lesson menu: skip the waiting question or discard the open problem (its first line, in an open lesson), export, move, stats, delete | Lesson, Progress | `lesson-more` | Lesson, its menu | learner | |

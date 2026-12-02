@@ -73,7 +73,8 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 		.child(controls)
 		.test_support();
 	let column = v_flex().w_full().gap(px(10.)).children(error).child(well);
-	glide(&format!("{page}:writing"), column, window, cx)
+	// The row keeps its height in a column that caps its own; what is above it gives way.
+	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
 }
 
 /// A key of the writing row, 40 high and as wide as its words.

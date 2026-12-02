@@ -179,6 +179,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::choice_tiles_level(&found),
 		rules::hollow_boxes(&found),
 		rules::under_the_scrollbar(&found),
+		rules::almost_fits(&found),
 		rules::control_over_region(&found),
 	]
 	.concat();

@@ -97,7 +97,7 @@ fn check_study_layout_and_facts_picker() {
 			let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 			let part = rules::within(found, "reg:dialog:facts-picker");
 			assert!(!part.is_empty(), "facts picker dialog region not drawn at {width}");
-			let dialog_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::under_the_scrollbar(&part), rules::control_over_region(&part)].concat();
+			let dialog_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::under_the_scrollbar(&part), rules::almost_fits(&part), rules::control_over_region(&part)].concat();
 			assert!(dialog_breaches.is_empty(), "facts picker breaches at {width} (reduce={reduce_motion}):\n{}", dialog_breaches.join("\n"));
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "study-facts-picker-1500");

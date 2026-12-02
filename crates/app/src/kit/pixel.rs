@@ -14,7 +14,7 @@ const KEY_STEP: f32 = 3.;
 /// Side length of an inner concave corner nook (two 4 px steps).
 pub(crate) const NOOK_SIZE: f32 = 8.;
 /// Depth of a dissolving scroll-edge dither band.
-const DITHER_BAND: f32 = 24.;
+pub(crate) const DITHER_BAND: f32 = 24.;
 /// Size of one ordered dither cell in points.
 const DITHER_CELL: f32 = 2.;
 /// Kept share of content (in sixteenths) in each quarter of a dissolving band, from edge inward.

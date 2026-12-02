@@ -415,8 +415,8 @@ impl LessonPage {
 					BoxTurn::Written { takes_files: asking.question.takes_files() }
 				}
 			}
-			Waits::Asking(_) => BoxTurn::Ask { next_key: false },
-			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.is_some() },
+			Waits::Asking(_) => BoxTurn::Ask { next_key: None, problem: false },
+			Waits::Nothing(next) => BoxTurn::Ask { next_key: next.as_ref().map(|next| next.words().to_string()), problem: self.homework.has_pinned_problem(&self.waits) },
 		};
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
@@ -433,13 +433,15 @@ impl LessonPage {
 	}
 
 	/// Presses a key of the writing box: Submit sends the waiting question's answer; Send sends
-	/// a question, side question, picked homework problem choices, or mid-turn steer.
+	/// a question, side question, picked homework problem choices, or mid-turn steer; Next moves
+	/// the lesson on.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
 		if self.sending {
 			return;
 		}
 		match action {
 			BoxAction::Submit => self.submit_answer(cx),
+			BoxAction::Next => self.press_next(cx),
 			BoxAction::Send => {
 				let raw = self.writing.read(cx).text(cx);
 				let use_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();

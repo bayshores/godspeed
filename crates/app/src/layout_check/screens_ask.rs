@@ -183,7 +183,26 @@ fn check_state_across_widths(label: &str, place: Place, make_fixture: impl Fn(i6
 			}
 		}
 		assert!(breaches.is_empty(), "{label} in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
+		save_png(&mut cx, window, &format!("{label}-{width}.png"));
 	}
+}
+
+/// A chat after a failed turn: the error well with "Try again" over the writing row.
+#[test]
+fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
+	check_state_across_widths(
+		"ask-error",
+		Place::Ask(Some("talk_midterm".into())),
+		|now| AskFixture {
+			chats: sample_chats(now),
+			active_id: Some("talk_midterm".into()),
+			active: Some(AskChatLoad { failure: Some("model error".into()), ..active_date_chat() }),
+			models: sample_models(),
+			health: AgentHealthSummary::default(),
+			earlier: Vec::new(),
+		},
+		false,
+	);
 }
 
 #[test]

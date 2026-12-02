@@ -143,7 +143,7 @@ fn check_unstarted_start_key() {
 
 		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(Some(NextKey::Start)))), "unstarted record should offer NextKey::Start");
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "next")).is_some()).unwrap(), "Start button missing");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "try-0")).is_none()).unwrap(), "Try asking should be hidden before Start");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_none()).unwrap(), "Ideas should be hidden before Start");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "unstarted lesson breaches at {width}:\n{}", breaches.join("\n"));
@@ -219,7 +219,7 @@ fn check_live_start_and_approval_steering() {
 	env.until("unstarted lesson to show Start key", |cx, frame| {
 		cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Nothing(Some(NextKey::Start))))
 	});
-	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(ctl("lesson", "try-0")).is_none()).unwrap());
+	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_none()).unwrap());
 
 	// Click Start -> live Turn 1 starts and pauses on Bash approval -> steer via Instead… -> settles cleanly.
 	click_in_sight(&mut env.cx, env.window, ctl("lesson", "next"));

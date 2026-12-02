@@ -414,7 +414,7 @@ fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
 }
 
 #[test]
-fn continue_try_asking_and_done_for_today_work_as_labeled() {
+fn continue_ideas_and_done_for_today_work_as_labeled() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
@@ -423,7 +423,14 @@ fn continue_try_asking_and_done_for_today_work_as_labeled() {
 	});
 	lesson.play(300);
 	for (at, line) in TRY_ASKING.iter().enumerate() {
-		lesson.press(&format!("try-{at}"));
+		lesson.press("ideas");
+		if at == 0 {
+			let card = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("card:lesson-ideas")).map(|card| card.bounds())).unwrap();
+			let row = lesson.cx.update_window(lesson.window, |_, window, _| window.find(reg("lesson:writing")).bounds()).unwrap();
+			assert!(card.is_some_and(|card| card.bottom() <= row.bottom()), "the Ideas card did not open upward from the writing row");
+			headless::picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
+		}
+		lesson.press(&format!("pop-idea-0-{at}"));
 		assert_eq!(lesson.plates().last().map(String::as_str), Some(*line));
 		lesson.press("stop");
 	}

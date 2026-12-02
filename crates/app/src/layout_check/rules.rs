@@ -5,6 +5,7 @@
 use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{Bounds, ElementId, Pixels, Size, point, px};
 
+use crate::kit::pixel::DITHER_BAND;
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
 use crate::pages::activity::ActivityRoom;
@@ -221,13 +222,55 @@ fn overflows(found: &[Found], region: &Found) -> bool {
 	found.iter().filter(|element| element.inside(region)).any(|element| f32::from(element.bounds.top()) < top || f32::from(element.bounds.bottom()) > bottom)
 }
 
+/// How far the content of the scrolling region `region` reaches past its top and its bottom, together.
+fn overflow(found: &[Found], region: &Found) -> f32 {
+	let inside = found.iter().filter(|element| element.inside(region));
+	let (top, bottom) = inside.fold((f32::from(region.bounds.top()), f32::from(region.bounds.bottom())), |(top, bottom), element| (top.min(f32::from(element.bounds.top())), bottom.max(f32::from(element.bounds.bottom()))));
+	(f32::from(region.bounds.top()) - top) + (bottom - f32::from(region.bounds.bottom()))
+}
+
+/// Whether `track` is the scrollbar gutter of `region`: just right of it, from its top.
+fn gutter_of(track: &Found, region: &Found) -> bool {
+	(f32::from(region.bounds.right()) - f32::from(track.bounds.left())).abs() < SLACK && (f32::from(region.bounds.top()) - f32::from(track.bounds.top())).abs() < SLACK
+}
+
+fn is_track(element: &Found) -> bool {
+	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
+}
+
+/// Rule 10's known faults, each a region and the start of a control's name, with why it waits: the
+/// lesson's turn panel takes its height cap from the sheets layout still to come, and the cheat
+/// sheet's chat holds its Rules key inside the thread it scrolls.
+const ALMOST_FITS_WAITS: &[(&str, &str)] = &[("reg:scroll:lesson:turn", "ctl:lesson:choice-"), ("reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle")];
+
+/// Rule 10: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
+/// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
+/// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
+/// rule 11.
+pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for region in found.iter().filter(|element| element.is(&["reg:scroll:"])) {
+		let over = overflow(found, region);
+		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
+			continue;
+		}
+		let waits = |control: &Found| ALMOST_FITS_WAITS.iter().any(|(name, start)| region.region_base() == *name && control.name.starts_with(start));
+		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
+			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
+			if shown > SLACK && shown < whole - SLACK {
+				breaches.push(format!("rule 10, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
+			}
+		}
+	}
+	breaches
+}
+
 /// Rule 9: while a `reg:scroll:` region's content overflows it, so its scrollbar shows, no control
 /// or text lies on the bar, the right `SCROLLBAR_W` of the gutter just right of the region.
 pub(super) fn under_the_scrollbar(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
-	for track in found.iter().filter(|element| element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)) {
-		let beside = |region: &&Found| (f32::from(region.bounds.right()) - f32::from(track.bounds.left())).abs() < SLACK && (f32::from(region.bounds.top()) - f32::from(track.bounds.top())).abs() < SLACK;
-		let Some(region) = found.iter().filter(|element| element.is(&["reg:scroll:"])).find(beside) else { continue };
+	for track in found.iter().filter(|element| is_track(element)) {
+		let Some(region) = found.iter().filter(|element| element.is(&["reg:scroll:"])).find(|region| gutter_of(track, region)) else { continue };
 		if !overflows(found, region) {
 			continue;
 		}
@@ -429,6 +472,28 @@ mod tests {
 		assert_eq!(under_the_scrollbar(&scroller(900., on_bar)).len(), 1, "a key on the bar of a list that scrolls fails");
 		assert!(under_the_scrollbar(&scroller(200., on_bar)).is_empty(), "no bar shows while nothing overflows");
 		assert!(under_the_scrollbar(&scroller(900., (360., 10., 40., 20.))).is_empty(), "a key that ends where the gutter starts is clear");
+	}
+
+	#[test]
+	fn almost_fits_catches_a_key_cut_by_a_region_a_few_points_too_short() {
+		let panel = |content_h: f32, key: (f32, f32, f32, f32), shown_h: f32| {
+			let mut key = found_item("ctl:panel:next", &["reg:panel", "reg:scroll:panel", "ctl:panel:next"], key);
+			key.shown.size.height = px(shown_h);
+			vec![
+				found_item("reg:panel", &["reg:panel"], (0., 0., 400., 300.)),
+				found_item("reg:scroll:panel", &["reg:panel", "reg:scroll:panel"], (0., 0., 400., 300.)),
+				found_item("txt:panel:words", &["reg:panel", "reg:scroll:panel", "txt:panel:words"], (0., 0., 400., content_h)),
+				found_item("reg:scroll-track", &["reg:panel", "reg:scroll-track"], (400., 0., 12., 300.)),
+				key,
+			]
+		};
+		assert_eq!(almost_fits(&panel(320., (0., 280., 120., 40.), 20.)).len(), 1, "a key half under the foot of a region 20 pt too short fails");
+		assert!(almost_fits(&panel(320., (0., 200., 120., 40.), 40.)).is_empty(), "a key shown whole is fine");
+		assert!(almost_fits(&panel(900., (0., 280., 120., 40.), 20.)).is_empty(), "a region with a long way to scroll is read by scrolling");
+		assert!(almost_fits(&panel(300., (0., 200., 120., 40.), 40.)).is_empty(), "a region that fits has nothing cut");
+		let mut no_fades = panel(320., (0., 280., 120., 40.), 20.);
+		no_fades.retain(|element| !is_track(element));
+		assert!(almost_fits(&no_fades).is_empty(), "a region with no edge fades is not dimmed where it cuts");
 	}
 
 	#[test]
