@@ -12,8 +12,9 @@ permissions:
 
 # A newer push cancels a branch's older run. On main a started run finishes, so the slow jobs check
 # main even when it moves every half hour; a newer push waits, and only the newest one waiting runs.
+# A run started by hand has a group of its own, so a push never cancels its walk of the screens.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -216,7 +217,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true' && (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: macos-15
-    timeout-minutes: 60
+    # A run started by hand builds the server and the shell's screens cold after the gpui tests, as
+    # main's cache, saved by runs without the walk, does not hold them.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -257,7 +260,7 @@ jobs:
           LAYOUT_SHARE: ${{ matrix.part }}/4
         run: npm run layout
       - name: Keep the layout report and pictures
-        if: failure()
+        if: failure() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: layout-part-${{ matrix.part }}
