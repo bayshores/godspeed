@@ -1,14 +1,15 @@
 //! Settings -> Appearance: all 6 Background presets (Graphite, Night, Black, Midnight, Forest,
 //! Paper light) + Custom hex color, anchored `.lh-pop` Reading font picker, `v0.6.83` interactive
-//! `2 px`-track + `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon tiles
+//! `2 px`-track + `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon pictures
 //! with `18 px` `.lh-icon-ring`, and a live lesson Preview card.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, img, point, px, relative, size};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::motion::fill;
@@ -134,11 +135,15 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 /// ink when it is the one shown.
 fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let (fill, _, ink) = preset_swatch(hex);
+	// Fractions of a 70 px box, so a narrow tile shrinks its lines instead of pushing the row
+	// past the card: a fixed width is a floor in a flex row.
 	let swatch = v_flex()
+		.w_full()
+		.max_w(px(70.))
 		.gap(px(6.))
-		.child(div().h(px(5.)).w(px(40.)).bg(ink))
-		.child(div().h(px(3.)).w(px(70.)).max_w_full().bg(ink))
-		.child(div().h(px(3.)).w(px(54.)).max_w_full().bg(ink));
+		.child(div().h(px(5.)).w(relative(40. / 70.)).bg(ink))
+		.child(div().h(px(3.)).w_full().bg(ink))
+		.child(div().h(px(3.)).w(relative(54. / 70.)).bg(ink));
 	tile(&format!("theme-{}", name.to_lowercase()), name, (fill, active), swatch, cx).on_click(move |_, _, cx| on_pick(cx)).into_any_element()
 }
 
@@ -489,13 +494,17 @@ fn app_icon_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRec
 	settings_group("app-icon", "App icon", vec![h_flex().w_full().flex_wrap().gap(px(12.)).children(tiles).into_any_element()], cx)
 }
 
+/// The picker's pictures, the same ones the Mac icon is made from (`scripts/make-icons.mjs`).
+const ICON_PICTURES: [(&str, &[u8]); 3] = [
+	("graphite", include_bytes!("../../../../../public/app-icons/graphite.svg")),
+	("paper", include_bytes!("../../../../../public/app-icons/paper.svg")),
+	("classic", include_bytes!("../../../../../public/app-icons/classic.svg")),
+];
+
 fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (bg, mark) = match slug {
-		"paper" => (preset_swatch("#c9c7bd").0, preset_swatch("#c9c7bd").2),
-		"classic" => (tokens.spaces[0].fill, tokens.text.on_space),
-		_ => (preset_swatch(GRAPHITE_HEX).0, preset_swatch(GRAPHITE_HEX).2),
-	};
+	let bytes = ICON_PICTURES.iter().find(|(s, _)| *s == slug).map_or(ICON_PICTURES[0].1, |(_, b)| *b);
+	let picture = img(ImageSource::Image(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec())))).size(px(56.));
 	let ring = if active { tokens.text.one } else { tokens.surface.track.opacity(0.) };
 	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Flat)
 		.h_auto()
@@ -506,23 +515,7 @@ fn icon_tile(name: &str, slug: &str, active: bool, on_pick: impl Fn(&mut App) + 
 				.w_full()
 				.items_center()
 				.gap(px(6.))
-				.child(
-					div()
-						.p(px(4.))
-						.rounded(px(ICON_RING_RADIUS))
-						.border_2()
-						.border_color(ring)
-						.child(
-							div()
-								.size(px(56.))
-								.rounded(px(14.))
-								.bg(bg)
-								.flex()
-								.items_center()
-								.justify_center()
-								.child(Words::new("g", Role::Display, mark).named(PAGE, &format!("icon-g-{slug}"))),
-						),
-				)
+				.child(div().p(px(4.)).rounded(px(ICON_RING_RADIUS)).border_2().border_color(ring).child(picture))
 				.child(Words::new(SharedString::from(name.to_owned()), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("icon-lbl-{slug}"))),
 		)
 		.on_click(move |_, _, cx| on_pick(cx))

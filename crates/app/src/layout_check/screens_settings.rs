@@ -109,6 +109,16 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		settle(&mut cx, window);
 		let page_l = cx.update(|cx| cx.look().tokens.surface.page.l);
 		assert!(page_l > 0.7, "Paper preset must derive light Quiet surface at {width}, got l={page_l}");
+		// The seven Background tiles stay inside their card.
+		let (group, tiles) = cx
+			.update_window(window, |_, window, _| {
+				let tiles: Vec<_> = ["graphite", "night", "black", "midnight", "forest", "paper", "custom"].map(|t| window.find(ctl(PAGE, &format!("theme-{t}"))).bounds()).into();
+				(window.find(reg("settings:group-background")).bounds(), tiles)
+			})
+			.unwrap();
+		for tile in &tiles {
+			assert!(tile.right() <= group.right() + px(0.5), "a Background tile ends past its card at {width}: {tile:?} in {group:?}");
+		}
 		let mut app_breaches = check_frame_rules(&mut cx, window, class, false);
 		let asked_app = frames_asked_at_rest(&mut cx, window);
 		if asked_app > 0 {
