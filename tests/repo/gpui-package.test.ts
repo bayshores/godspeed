@@ -18,7 +18,7 @@ import {
 	resolveNativeLib,
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
-import { LESSON_CHECKS, resolveSmokeTarget, smokeFailures } from "../../scripts/gpui-smoke.mjs";
+import { LESSON_CHECKS, resolveSmokeTarget, smokeVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
 describe("standalone GPUI packaging templates and naming", () => {
@@ -136,17 +136,16 @@ describe("standalone GPUI packaging templates and naming", () => {
 		}
 	});
 
-	it("fails a package's smoke test on any failed check but the lesson ones", () => {
-		const out = [
-			"self-test: pass: Home reads the data folder's spaces (0 read)",
-			`self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`,
-			`self-test: FAIL: ${LESSON_CHECKS[1]}: no answer in 30 s`,
-			"self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s",
-		].join("\n");
-		assert.deepEqual(smokeFailures(out), {
-			failed: ["self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s"],
-			lesson: [`self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`, `self-test: FAIL: ${LESSON_CHECKS[1]}: no answer in 30 s`],
-		});
+	it("passes a package's smoke test only when nothing but the lesson checks failed, and the run exited for that", () => {
+		const pass = "self-test: pass: Home reads the data folder's spaces (0 read)";
+		const lessonFailed = [pass, `self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`, `self-test: FAIL: ${LESSON_CHECKS[1]}: no question came`].join("\n");
+		assert.equal(smokeVerdict(pass, 0), null);
+		assert.equal(smokeVerdict(lessonFailed, 1), null);
+		assert.equal(smokeVerdict(lessonFailed, 101), "--self-test exited with code 101", "a crash fails even when only lesson checks did");
+		assert.equal(smokeVerdict(pass, 1), "--self-test exited with code 1");
+		const moves = "self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s";
+		assert.equal(smokeVerdict(`${lessonFailed}\n${moves}`, 1), `--self-test failed 1 check(s) a package can run:\n${moves}`);
+		assert.match(smokeVerdict("", 1) ?? "", /without reporting any passing checks/);
 	});
 
 	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {

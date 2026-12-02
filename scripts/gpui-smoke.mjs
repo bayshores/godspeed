@@ -7,9 +7,9 @@
  *
  * Verifies bundled runtime resources exist inside the package, runs `--self-test`, and passes when
  * every check but the lesson ones passed within 60 seconds. A release build never loads the
- * stand-in teacher (`LH_CLAUDE_HELPER`), so a package cannot play a lesson; a debug build's
- * `--self-test` with that variable runs those checks. Terminates any stray child process group and
- * deletes the temp dir.
+ * stand-in teacher (`LH_CLAUDE_HELPER`) and the script hides any real agent, so a package plays no
+ * lesson; a debug build's `--self-test` with that variable runs those checks. Terminates any stray
+ * child process group and deletes the temp dir.
  */
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -23,11 +23,26 @@ const TIMEOUT_MS = 60_000;
 /** The self-test's checks that play a lesson, which need the stand-in teacher. */
 export const LESSON_CHECKS = ["the hidden window lays out the lesson text", "the lesson opens its More menu, stats card, and picks a choice"];
 
-/** The checks of a self-test's output that failed, the lesson ones apart. */
-export function smokeFailures(stderr) {
+/**
+ * Why a package's self-test run fails the smoke test, or null when it passes: every check passed
+ * and the run exited 0, or only lesson checks failed and it exited 1 for them. Any other exit,
+ * such as a crash's, fails.
+ */
+export function smokeVerdict(stderr, exitCode) {
 	const failed = stderr.split("\n").filter((line) => line.startsWith("self-test: FAIL: "));
 	const lesson = (line) => LESSON_CHECKS.some((check) => line.startsWith(`self-test: FAIL: ${check}:`));
-	return { failed: failed.filter((line) => !lesson(line)), lesson: failed.filter(lesson) };
+	const others = failed.filter((line) => !lesson(line));
+	if (others.length > 0) return `--self-test failed ${others.length} check(s) a package can run:\n${others.join("\n")}`;
+	if (!stderr.includes("self-test: pass:")) return `--self-test exited with code ${exitCode} without reporting any passing checks`;
+	if (exitCode !== (failed.length > 0 ? 1 : 0)) return `--self-test exited with code ${exitCode}`;
+	return null;
+}
+
+/** A PATH with only the system's own folders, so the app finds no `claude` or `codex` to run. */
+function systemPath() {
+	if (process.platform !== "win32") return "/usr/bin:/bin:/usr/sbin:/sbin";
+	const root = process.env.SystemRoot ?? "C:\\Windows";
+	return `${root}\\System32;${root}`;
 }
 
 /** Resolves a `.app` bundle or direct executable path to `{ binary, resourcesDir }`. */
@@ -82,8 +97,12 @@ async function runSmoke(targetArg) {
 	fs.mkdirSync(dataDir, { recursive: true });
 	fs.mkdirSync(tmpDir, { recursive: true });
 
+	// No agent on the PATH: a release build ignores the stand-in teacher, and a lesson must not
+	// reach the account's own.
+	const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"));
 	const env = {
-		...process.env,
+		...inherited,
+		PATH: systemPath(),
 		HOME: homeDir,
 		USERPROFILE: homeDir,
 		TMPDIR: tmpDir,
@@ -125,16 +144,8 @@ async function runSmoke(targetArg) {
 				else resolve(code ?? 1);
 			});
 		});
-		const { failed, lesson } = smokeFailures(stderr);
-		if (failed.length > 0) {
-			throw new Error(`--self-test failed ${failed.length} check(s) a package can run:\n${failed.join("\n")}`);
-		}
-		if (!stderr.includes("self-test: pass:")) {
-			throw new Error(`--self-test exited with code ${exitCode} without reporting any passing checks`);
-		}
-		if (exitCode !== 0 && lesson.length === 0) {
-			throw new Error(`--self-test exited with code ${exitCode}`);
-		}
+		const why = smokeVerdict(stderr, exitCode);
+		if (why) throw new Error(why);
 		console.log(`[gpui-smoke] PASS: ${binary} passed every check a package can run, with bundled resources at ${resourcesDir}`);
 		console.log(`[gpui-smoke] Not run here: ${LESSON_CHECKS.length} lesson checks. A release build never loads the stand-in teacher; run a debug build's --self-test with LH_CLAUDE_HELPER=scripts/layout-helper.mjs for those.`);
 	} finally {

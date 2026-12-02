@@ -293,13 +293,15 @@ fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 impl Render for TeacherText {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
+		// The size of the text this passage lies in, which inline code and the cursor are sized from.
+		let body = window.text_style().font_size.to_pixels(window.rem_size());
 		let view = with_math(
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
 				.selectable(true)
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
 				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
-				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, window.text_style().font_size.to_pixels(window.rem_size())))
+				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
 			Some(self.width.clone()),
@@ -322,7 +324,7 @@ impl Render for TeacherText {
 			}
 			let lit = stream_cursor_visible(elapsed_ms, reduced);
 			let tokens = &cx.look().tokens;
-			let em = f32::from(tokens.type_.reading.size);
+			let em = f32::from(body);
 			div()
 				.id(reg("reading:stream-cursor"))
 				.mt(px(4.))
