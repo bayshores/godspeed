@@ -23,12 +23,12 @@ use gs_services::spaces::add_space_deadline;
 
 use super::lesson_fixture::PAGE_BYTES;
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
-use crate::derive::cheat_sheet::{PointedRegion, SheetPageSize, SheetRegion, RulesOpen, rules_open_shape};
-use crate::derive::lesson_layout::TALK_MIN_H;
+use crate::derive::cheat_sheet::{PointedRegion, SheetPageSize, SheetRegion, RulesOpen, STUDIO_STACK_BELOW, rules_open_shape};
+use crate::derive::talk_floor::TALK_MIN_H;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::cheat_sheet::PAGE;
-use crate::kit::cheat_sheet::chat::two_rule_rows;
+use crate::kit::cheat_sheet::chat::{RULES_TOP, panel_id, two_rule_rows};
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::cheat_sheet::{
@@ -281,10 +281,9 @@ fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fra
 	let last = cx.update(|cx| sheet.read(cx).view.ready().map(|view| view.messages.len())).unwrap_or(0).saturating_sub(1);
 	let bounds = |cx: &mut HeadlessAppContext, id: ElementId| cx.update_window(window, |_, window, _| window.try_find(id).map(|found| found.bounds())).unwrap();
 	let row = bounds(cx, reg("cheat-sheet:rules")).unwrap_or_else(|| panic!("{label}: no rules key"));
-	let writing = bounds(cx, reg("cheat-sheet:writing")).unwrap_or_else(|| panic!("{label}: no writing box"));
+	let foot = bounds(cx, reg("cheat-sheet:foot")).unwrap_or_else(|| panic!("{label}: no foot"));
 	let thread = bounds(cx, reg("scroll:cheat-sheet:thread"));
 	let rules = bounds(cx, reg("scroll:cheat-sheet:rules"));
-	let region = bounds(cx, ElementId::Name("glide:cheat-sheet:rules".into())).unwrap_or_else(|| panic!("{label}: no rules region"));
 	if whole {
 		let rules = rules.unwrap_or_else(|| panic!("{label}: the open rules are not drawn"));
 		let two = cx.update(|cx: &mut gpui_kit::App| two_rule_rows(cx));
@@ -299,9 +298,9 @@ fn assert_rules_layout(cx: &mut HeadlessAppContext, window: AnyWindowHandle, fra
 	assert!(row.bottom() <= thread.top(), "{label}: the rules key is not above the thread");
 	assert!(message.bottom() <= chip.top() + px(0.5), "{label}: the pointed chip covers the last message ({:?} under {:?})", message.bottom(), chip.top());
 	if let Some(rules) = rules {
-		let panel = f32::from(writing.bottom() - row.top()) + 16.;
-		let shared = f32::from(thread.bottom() - row.bottom());
-		let RulesOpen::Box(cap) = cx.update(|cx| rules_open_shape(panel, shared, f32::from(rules.top() - region.top()), two_rule_rows(cx))) else {
+		let panel = f32::from(foot.bottom() - row.top());
+		let shared = f32::from(foot.top() - row.bottom());
+		let RulesOpen::Box(cap) = cx.update(|cx| rules_open_shape(panel, shared, RULES_TOP, two_rule_rows(cx))) else {
 			panic!("{label}: a roomy panel should open the rules as a box")
 		};
 		let (tall, talk) = (f32::from(rules.size.height), f32::from(thread.size.height));
@@ -332,30 +331,91 @@ fn cheat_sheet_rules_key_stays_on_top_and_opens_within_its_cap() {
 			assert_rules_layout(&mut cx, window, &frame, width, &format!("cheat-sheet-rules-folded-{size}"), false);
 			toggle_rules(&mut cx, window);
 			assert!(rules_shown(&mut cx, window), "the key opens the rules at {size}");
-			assert_rules_layout(&mut cx, window, &frame, width, &format!("cheat-sheet-rules-open-{size}"), width < 768.);
+			assert_rules_layout(&mut cx, window, &frame, width, &format!("cheat-sheet-rules-open-{size}"), width < STUDIO_STACK_BELOW);
 		}
 	}
 }
 
+fn bounds_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+	cx.update_window(window, |_, window, _| window.try_find(id).map(|found| found.bounds())).unwrap()
+}
+
 #[test]
-fn rules_that_take_a_short_panel_keep_the_chat_where_it_was_and_give_way_to_a_question() {
+fn rules_that_take_a_short_panel_keep_the_chat_where_it_was() {
 	let (mut cx, window, frame) = open_studio_sized(720., HEIGHT, rules_fixture(RULES_MAX), sample_pages_png(), Some(sample_pointed()));
 	let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
 	cx.update(|cx| sheet.read(cx).chat_scroll.set_offset(gpui_kit::point(px(0.), px(-40.))));
 	settle(&mut cx, window);
 	let before = cx.update(|cx| sheet.read(cx).chat_scroll.offset());
 	toggle_rules(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("scroll:cheat-sheet:thread")).is_none()).unwrap(), "the open rules replace the chat");
+	assert!(bounds_of(&mut cx, window, reg("scroll:cheat-sheet:thread")).is_none(), "the open rules replace the chat");
 	toggle_rules(&mut cx, window);
 	assert_eq!(cx.update(|cx| sheet.read(cx).chat_scroll.offset()), before, "folding the rules brings the chat back where it was");
+}
 
-	toggle_rules(&mut cx, window);
+/// Rules opened in a short panel follow the window: the foot stays at the panel's foot, and where
+/// the panel grows room for a box, the box comes back with the thread under it.
+#[test]
+fn open_rules_follow_the_window_as_it_grows() {
+	for (width, height) in [(720., 1400.), (1100., HEIGHT)] {
+		let (mut cx, window, _frame) = open_studio_sized(720., HEIGHT, rules_fixture(RULES_MAX), sample_pages_png(), Some(sample_pointed()));
+		toggle_rules(&mut cx, window);
+		assert!(bounds_of(&mut cx, window, reg("scroll:cheat-sheet:thread")).is_none(), "720x900 opens the rules over the chat");
+		// The headless window fires its resize callback only through a scale change, so the same
+		// scale is set again once the new size is in place.
+		let scale = cx.update_window(window, |_, window, _| {
+			window.resize(size(px(width), px(height)));
+			window.scale_factor()
+		});
+		cx.simulate_window_scale_factor_change(window, scale.unwrap());
+		cx.background_executor.advance_clock(Duration::from_secs(1));
+		settle(&mut cx, window);
+		let label = format!("cheat-sheet-rules-grown-{width}x{height}");
+		let row = bounds_of(&mut cx, window, reg("cheat-sheet:rules")).unwrap_or_else(|| panic!("{label}: no rules key"));
+		let foot = bounds_of(&mut cx, window, reg("cheat-sheet:foot")).unwrap_or_else(|| panic!("{label}: no foot"));
+		let panel = cx.update_window(window, |_, window, _| window.find(panel_id()).bounds()).unwrap();
+		// Only the sheet's lip lies under the foot; a floating foot leaves hundreds of points.
+		assert!(f32::from(panel.bottom() - foot.bottom()) < 10., "{label}: the foot floats {:?} above the panel's foot", panel.bottom() - foot.bottom());
+		let rules = bounds_of(&mut cx, window, reg("scroll:cheat-sheet:rules")).unwrap_or_else(|| panic!("{label}: the rules shut"));
+		let region = bounds_of(&mut cx, window, ElementId::Name("glide:cheat-sheet:rules".into())).unwrap_or_else(|| panic!("{label}: no rules region"));
+		let shape = cx.update(|cx| rules_open_shape(f32::from(foot.bottom() - row.top()), f32::from(foot.top() - row.bottom()), RULES_TOP, two_rule_rows(cx)));
+		let thread = bounds_of(&mut cx, window, reg("scroll:cheat-sheet:thread"));
+		match shape {
+			RulesOpen::Box(cap) => {
+				assert!(thread.is_some(), "{label}: the thread does not come back beside a box");
+				assert!(f32::from(rules.size.height) <= cap + 1., "{label}: the rules are past their cap {cap}");
+			}
+			RulesOpen::Whole(room) => {
+				assert!(thread.is_none(), "{label}: the thread is drawn under rules that take the room");
+				assert!((f32::from(region.size.height) - room).abs() <= 1., "{label}: the rules take {:?} of {room}", region.size.height);
+			}
+		}
+		let _ = headless::picture(&mut cx, window, &label);
+	}
+}
+
+/// Every move of the teacher's turn the thread must show folds open rules.
+#[test]
+fn the_teachers_turn_folds_open_rules() {
+	let rules = rules_fixture(RULES_MAX);
+	let started = SheetStudioView { running: Some(SharedString::from("m9")), ..rules_fixture(RULES_MAX) };
+	let failed = SheetStudioView { error: Some(SharedString::from("The sheet did not build.")), ..rules_fixture(RULES_MAX) };
+	let mut made = rules_fixture(RULES_MAX);
+	let mut third = made.versions[1].clone();
+	third.n = 3;
+	made.versions.push(third);
 	let mut asked = approval_fixture();
-	asked.rules = rules_fixture(RULES_MAX).rules;
-	cx.update(|cx| sheet.update(cx, |page, cx| page.set_fixture(asked, sample_pages_png(), Some(sample_pointed()), cx)));
-	settle(&mut cx, window);
-	assert!(!rules_shown(&mut cx, window), "a new question from the teacher folds the rules");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(PAGE, "plan-item-tex")).is_some()).unwrap(), "the question shows");
+	asked.running = None;
+	asked.rules = rules.rules.clone();
+	for (what, next) in [("a send starting", started), ("a failure", failed), ("a new version", made), ("a new question", asked)] {
+		let (mut cx, window, frame) = open_studio_sized(720., HEIGHT, rules_fixture(RULES_MAX), sample_pages_png(), Some(sample_pointed()));
+		let sheet = cx.update(|cx| frame.read(cx).cheat_sheet().clone());
+		toggle_rules(&mut cx, window);
+		assert!(rules_shown(&mut cx, window), "the rules open before {what}");
+		cx.update(|cx| sheet.update(cx, |page, cx| page.set_fixture(next, sample_pages_png(), Some(sample_pointed()), cx)));
+		settle(&mut cx, window);
+		assert!(!rules_shown(&mut cx, window), "{what} folds the rules");
+	}
 }
 
 #[test]

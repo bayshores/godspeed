@@ -241,7 +241,7 @@ impl CheatSheetPage {
 	fn apply_view(&mut self, view: SheetStudioView, cx: &mut Context<Self>) {
 		let live_ids: Vec<SharedString> = view.approvals.iter().map(|a| a.id.clone()).collect();
 		self.approvals.prune(&live_ids);
-		self.fold_rules_for_a_new_question(&view);
+		self.fold_rules_when_the_turn_moves(&view);
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);
@@ -251,11 +251,15 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// A new question from the teacher is never hidden behind open rules, which in a short panel
-	/// take the chat's room.
-	fn fold_rules_for_a_new_question(&mut self, view: &SheetStudioView) {
-		let asked_before = |id: &SharedString| self.view.ready().is_some_and(|old| old.approvals.iter().any(|a| &a.id == id));
-		if view.approvals.iter().any(|a| !asked_before(&a.id)) {
+	/// What the teacher's turn shows next (a send starting, a new question, a failure, a new version)
+	/// is never hidden behind open rules, which in a short panel take the thread's room.
+	fn fold_rules_when_the_turn_moves(&mut self, next: &SheetStudioView) {
+		let Some(old) = self.view.ready() else { return };
+		let asked = next.approvals.iter().any(|a| !old.approvals.iter().any(|seen| seen.id == a.id));
+		let started = next.running.is_some() && next.running != old.running;
+		let failed = next.error.is_some() && next.error != old.error;
+		let made = next.versions.len() > old.versions.len();
+		if asked || started || failed || made {
 			self.rules_open = false;
 		}
 	}
@@ -437,7 +441,7 @@ impl CheatSheetPage {
 		self.point_error = None;
 		self.action_error = None;
 		self.busy_send = false;
-		self.fold_rules_for_a_new_question(&view);
+		self.fold_rules_when_the_turn_moves(&view);
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);

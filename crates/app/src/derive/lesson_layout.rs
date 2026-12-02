@@ -12,6 +12,7 @@ use gpui_kit::SharedString;
 use gs_json::Json;
 
 use crate::derive::lesson::letter;
+use crate::derive::talk_floor::{TALK_MIN_H, piece_cap};
 
 /// Room width from which the lesson lays its sheets side by side.
 pub(crate) const WIDE_ROOM: f32 = 1000.0;
@@ -25,8 +26,6 @@ pub(crate) const SHEETS_GAP: f32 = 24.0;
 const CARD_SHARE: f32 = 0.34;
 const CARD_MIN_W: f32 = 360.0;
 const CARD_MAX_W: f32 = 520.0;
-/// The conversation keeps at least this much height above its writing row beside a pinned strip.
-pub(crate) const TALK_MIN_H: f32 = 160.0;
 /// The strip, open, takes at most this share of the sheets' height.
 const STRIP_SHARE: f32 = 0.6;
 
@@ -65,7 +64,7 @@ pub(crate) fn problem_card_w(pair_w: f32, printed_page: bool) -> f32 {
 /// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
 /// `chrome` for the paddings and gap around them). Never below `OPEN_MIN`.
 pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
-	(area_h * STRIP_SHARE).min(area_h - foot_h - TALK_MIN_H - chrome).max(OPEN_MIN)
+	piece_cap(area_h, STRIP_SHARE, area_h - foot_h - chrome).max(OPEN_MIN)
 }
 
 /// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room

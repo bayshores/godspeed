@@ -8,7 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
-use crate::derive::lesson_layout::{SHEETS_GAP, TALK_MIN_H, TurnPlace, WIDE_ROOM, excerpt_lines, strip_open_cap, turn_place};
+use crate::derive::lesson_layout::{SHEETS_GAP, TurnPlace, WIDE_ROOM, excerpt_lines, strip_open_cap, turn_place};
+use crate::derive::talk_floor::TALK_MIN_H;
 use crate::kit::lesson::book::{BookGeometry, BookMode, BookMotion, MEASURE, asked_floor, book_geometry, book_motion, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::plan::plan;

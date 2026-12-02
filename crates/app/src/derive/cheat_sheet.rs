@@ -8,7 +8,7 @@ use gs_base::time::{local, parse_date};
 use gs_core::study::cheat_sheet::page_size_label;
 use gs_json::{Json, json};
 
-use crate::derive::lesson_layout::TALK_MIN_H;
+use crate::derive::talk_floor::piece_cap;
 
 /// Prompt sent when clicking "Make it again" on a sheet written by an older build.
 pub(crate) const REMAKE_PROMPT: &str = "Make my cheat sheet again from what I asked before.";
@@ -29,10 +29,10 @@ pub(crate) enum RulesOpen {
 }
 
 /// The open rules' shape: a box of a third of the chat panel `panel_h`, set `gap` under the key,
-/// that leaves the thread `TALK_MIN_H` of the `shared_h` the two share, or, where that box would
+/// that leaves the thread its floor of the `shared_h` the two share, or, where that box would
 /// hold less than `two_rows_h` (two rule rows), all of `shared_h`.
 pub(crate) fn rules_open_shape(panel_h: f32, shared_h: f32, gap: f32, two_rows_h: f32) -> RulesOpen {
-	let cap = (panel_h * RULES_SHARE).min(shared_h - gap - TALK_MIN_H);
+	let cap = piece_cap(panel_h, RULES_SHARE, shared_h - gap);
 	if cap >= two_rows_h { RulesOpen::Box(cap) } else { RulesOpen::Whole(shared_h.max(0.)) }
 }
 

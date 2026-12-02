@@ -1,4 +1,4 @@
-//! Sheet chat column for Cheat Sheet Studio (`sheet-chat.tsx`): a rules key fixed above the
+//! Sheet chat column for Cheat Sheet Studio: a rules key fixed above the
 //! thread that opens the rule chips (with remove `✕`) in a capped region, learner message plates
 //! (pointed region note + image thumbnails / file chips),
 //! agent `TeacherText` replies with clickable `"Made version N · Show"` and saved-rule lines,
@@ -27,7 +27,7 @@ use crate::records::cheat_sheet::{SheetFileRef, SheetMessageRecord, SheetRuleRec
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 /// The space between the rules key and the open rules under it.
-const RULES_TOP: f32 = 8.;
+pub(crate) const RULES_TOP: f32 = 8.;
 
 /// A rule chip's remove key, the padding above and below it, and the gap between two chips.
 const RULE_REMOVE: f32 = 22.;
@@ -38,6 +38,11 @@ const RULE_GAP: f32 = 6.;
 pub(crate) fn two_rule_rows(cx: &App) -> f32 {
 	let row = f32::from(cx.look().tokens.type_.ui.line).max(RULE_REMOVE) + 2. * RULE_PAD_Y;
 	2. * row + RULE_GAP
+}
+
+/// The chat panel, which fills its column.
+pub(crate) fn panel_id() -> gpui_kit::ElementId {
+	reg_fills("cheat-sheet:panel", "a chat log fills its column")
 }
 
 const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
@@ -74,7 +79,8 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let tokens = &cx.look().tokens;
 	let surface = tokens.surface.sheet;
 
-	// A thread read to its end stays at its end while the rules above it glide open or shut.
+	// A thread read to its end stays at its end while the rules above it glide open or shut. The
+	// page's `scroll_chat_to_end` lands on one layout; the glide shrinks the thread over many.
 	let chat = &model.chat_scroll;
 	if chat.offset().y <= -chat.max_offset().y + px(1.) {
 		chat.scroll_to_bottom();
@@ -98,21 +104,29 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 
 	let notes = box_notes(model, view, cx);
 	let box_card = writing_card(model, view, cx);
-	let foot = v_flex().w_full().flex_none().gap(px(8.)).px(px(18.)).pt(px(8.)).pb(px(16.)).children(notes).child(box_card);
+	let foot = v_flex().id(reg("cheat-sheet:foot")).w_full().flex_none().gap(px(8.)).px(px(18.)).pt(px(8.)).pb(px(16.)).children(notes).child(box_card).test_support();
 
-	// Its own column, so the measure reads the rules key first and the foot last, not the
+	// Its own column, so the measures read the column whole and its key, rules and foot, not the
 	// sheet's backdrop.
 	let column = v_flex().size_full().min_h_0();
+	let mut panel = sheet(None, cx);
 	let (column, thread_hidden) = match rules {
 		Some(RulesParts { key, region, measured, thread_hidden }) => {
-			(column.on_children_prepainted(move |children, _, cx| measure_rules_room(&measured, &children, cx)).child(key).child(region), thread_hidden)
+			let whole = measured.clone();
+			panel = panel.on_children_prepainted(move |children, _, cx| {
+				if let Some(column) = children.last() {
+					remeasure(&whole, cx, |room| room.panel = f32::from(column.size.height));
+				}
+			});
+			let column = column.on_children_prepainted(move |children, _, cx| measure_rules_parts(&measured, &children, cx));
+			(column.child(key).child(region), thread_hidden)
 		}
 		None => (column, false),
 	};
 	let thread = (!thread_hidden).then(|| with_edge_fades_past(thread, &model.chat_scroll, surface, room).flex_1().min_h_0().pr(px(18. - SCROLL_GUTTER)));
 	let column = column.children(thread).child(foot);
-	sheet(None, cx)
-		.id(reg_fills("cheat-sheet:panel", "a chat log fills its column"))
+	panel
+		.id(panel_id())
 		.flex()
 		.flex_col()
 		.size_full()
@@ -124,12 +138,22 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 		.into_any_element()
 }
 
-/// The panel's height and the height its rules and thread share, measured on the last frame.
-#[derive(Default, PartialEq)]
+/// The chat column's height and its rules key, open rules and foot, measured on the last frame.
+/// The column's height holds whether or not the thread is drawn, so the rules' shape follows the
+/// window as it grows or shrinks.
+#[derive(Clone, Copy, Default, PartialEq)]
 struct RulesRoom {
 	panel: f32,
-	shared: f32,
+	key: f32,
 	region: f32,
+	foot: f32,
+}
+
+impl RulesRoom {
+	/// The room the open rules and the thread share.
+	fn shared(self) -> f32 {
+		self.panel - self.key - self.foot
+	}
 }
 
 /// The rules key, which stays above the thread and never scrolls, and the region under it that
@@ -142,11 +166,20 @@ struct RulesParts {
 	thread_hidden: bool,
 }
 
-/// Reads the column's first child (the rules key), second (the rules) and last (the foot):
-/// everything between the key and the foot is the room the open rules and the thread share.
-fn measure_rules_room(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], cx: &mut App) {
+/// Reads the column's first child (the rules key), second (the rules) and last (the foot).
+fn measure_rules_parts(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], cx: &mut App) {
 	let (Some(key), Some(rules), Some(foot)) = (children.first(), children.get(1), children.last()) else { return };
-	let room = RulesRoom { panel: f32::from(foot.bottom() - key.top()), shared: f32::from(foot.top() - key.bottom()), region: f32::from(rules.size.height) };
+	remeasure(measured, cx, |room| {
+		room.key = f32::from(key.size.height);
+		room.region = f32::from(rules.size.height);
+		room.foot = f32::from(foot.size.height);
+	});
+}
+
+/// Writes a measure, and draws again only when it changed.
+fn remeasure(measured: &Entity<RulesRoom>, cx: &mut App, change: impl FnOnce(&mut RulesRoom)) {
+	let mut room = *measured.read(cx);
+	change(&mut room);
 	if *measured.read(cx) != room {
 		measured.update(cx, |measured, cx| {
 			*measured = room;
@@ -158,8 +191,8 @@ fn measure_rules_room(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>],
 fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut Window, cx: &mut App) -> RulesParts {
 	let measured = window.use_keyed_state("cheat-sheet:rules-room", cx, |_, _| RulesRoom::default());
 	let (shape, filled) = {
-		let room = measured.read(cx);
-		(rules_open_shape(room.panel, room.shared, RULES_TOP, two_rule_rows(cx)), room.region >= room.shared - 1.)
+		let room = *measured.read(cx);
+		(rules_open_shape(room.panel, room.shared(), RULES_TOP, two_rule_rows(cx)), room.region >= room.shared() - 1.)
 	};
 	// The thread leaves only once the rules have glided over its room, and comes back at once on
 	// a fold, so the two never snap.
@@ -192,7 +225,9 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 			.test_support();
 		div().w_full().when(matches!(shape, RulesOpen::Box(_)), |region| region.pt(px(RULES_TOP))).pl(px(18.)).pr(px(18. - SCROLL_GUTTER)).child(with_edge_fades(list, &model.rules_scroll, surface))
 	});
-	let region = glide("cheat-sheet:rules", div().w_full().children(open), window, cx);
+	// Rules that took the thread's room fill it, so the foot stays at the panel's foot while the
+	// window grows and the rules glide to the new room.
+	let region = div().w_full().flex_none().when(thread_hidden, |region| region.flex_1().min_h_0()).child(glide("cheat-sheet:rules", div().w_full().children(open), window, cx)).into_any_element();
 	RulesParts { key, region, measured, thread_hidden }
 }
 
