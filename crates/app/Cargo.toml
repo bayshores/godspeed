@@ -47,7 +47,6 @@ reqwest.workspace = true
 # Draws the teacher's SVG figures in the look's colors.
 resvg.workspace = true
 rodio.workspace = true
-tar = "0.4.46"
 tokio.workspace = true
 ttf-parser.workspace = true
 wry.workspace = true
@@ -59,6 +58,10 @@ objc2-app-kit = { workspace = true, features = ["NSApplication", "NSButton", "NS
 objc2-foundation = { workspace = true, features = ["NSData", "NSError", "NSGeometry", "NSObjCRuntime", "NSString", "NSURL", "block2"] }
 objc2-pdf-kit = { workspace = true, features = ["PDFDocument", "PDFPage", "objc2-app-kit"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
+
+# Unpacks a Mac or Linux update; Windows runs the update's installer instead.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+tar = "0.4.46"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
@@ -73,6 +76,8 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gd
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "print", "raw_handle", "wayland"] }
 
 [dev-dependencies]
+# The updater's tests build archives on every platform.
+tar = "0.4.46"
 gpui-kit = { workspace = true, features = ["test-support"] }
 gs-runtime = { workspace = true, features = ["fake"] }
 gs-services = { workspace = true, features = ["stand-in"] }
