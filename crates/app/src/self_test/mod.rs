@@ -41,12 +41,14 @@ struct Run {
 	waiting: Vec<&'static str>,
 	failed: bool,
 	lesson_chat: Option<SharedString>,
+	/// Whether the lesson laid out its text: without it no question comes to answer.
+	lesson_ran: bool,
 }
 
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None }));
+	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None, lesson_ran: false }));
 	frame.update(cx, |frame, cx| frame.study_topic(None, SELF_TEST_TOPIC.to_owned(), cx));
 	let (feed, lesson_entity, bar) = {
 		let frame = frame.read(cx);
@@ -105,6 +107,7 @@ fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<cr
 		})
 		.await
 		.and_then(|inner| inner);
+		run.borrow_mut().lesson_ran = outcome.is_ok();
 		report(&run, LESSON, outcome);
 	})
 	.detach();
@@ -136,12 +139,18 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 			}
 		}
 		report(&run, MOVES, Ok(drawn.join(", ")));
-		let lesson_entity = cx.update(|cx| frame.read(cx).lesson().clone());
-		let ready = browser::until(cx, "waiting choice question after returning to the lesson", RUN_LIMIT, |cx| {
-			matches!(&lesson_entity.read(cx).waits, Waits::Asking(asking) if asking.question.is_choice()).then_some(())
-		})
-		.await;
-		let lesson_ui = ready.and_then(|()| cx.update(|cx| check_lesson_ui(window, &frame, cx)));
+		// A lesson that never ran asks nothing: waiting for its question would spend the run's time
+		// the checks after this one need.
+		let lesson_ui = if run.borrow().lesson_ran {
+			let lesson_entity = cx.update(|cx| frame.read(cx).lesson().clone());
+			let ready = browser::until(cx, "waiting choice question after returning to the lesson", RUN_LIMIT, |cx| {
+				matches!(&lesson_entity.read(cx).waits, Waits::Asking(asking) if asking.question.is_choice()).then_some(())
+			})
+			.await;
+			ready.and_then(|()| cx.update(|cx| check_lesson_ui(window, &frame, cx)))
+		} else {
+			Err("the lesson did not lay out its text, so no question came".to_owned())
+		};
 		report(&run, LESSON_UI, lesson_ui);
 		// Home's field takes the keys once the move is over, as it does for a learner.
 		let home = cx.update(|cx| {

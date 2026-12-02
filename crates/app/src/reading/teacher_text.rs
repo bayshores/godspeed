@@ -299,7 +299,7 @@ impl Render for TeacherText {
 				.selectable(true)
 				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
 				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
-				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover))
+				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, window.text_style().font_size.to_pixels(window.rem_size())))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
 			Some(self.width.clone()),

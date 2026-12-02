@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, disabled semantics (NOTICE-MODIFICATIONS.md).
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -1444,6 +1444,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    // Modified for godspeed: a control that takes no input says so to assistive technology.
+    /// Mark this element disabled for assistive technology.
+    fn aria_disabled(mut self, disabled: bool) -> Self {
+        self.interactivity().aria.disabled = disabled;
+        self
+    }
+
     /// Set the expanded state for this element.
     fn aria_expanded(mut self, expanded: bool) -> Self {
         self.interactivity().aria.expanded = Some(expanded);
@@ -2200,6 +2207,8 @@ pub(crate) struct AriaProperties {
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
+    // Modified for godspeed: disabled semantics.
+    pub(crate) disabled: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
@@ -3657,6 +3666,10 @@ impl Interactivity {
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
+        }
+        // Modified for godspeed: disabled semantics.
+        if self.aria.disabled {
+            node.set_disabled();
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);

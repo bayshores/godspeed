@@ -18,7 +18,7 @@ import {
 	resolveNativeLib,
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
-import { resolveSmokeTarget } from "../../scripts/gpui-smoke.mjs";
+import { LESSON_CHECKS, resolveSmokeTarget, smokeFailures } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
 describe("standalone GPUI packaging templates and naming", () => {
@@ -134,6 +134,19 @@ describe("standalone GPUI packaging templates and naming", () => {
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}
+	});
+
+	it("fails a package's smoke test on any failed check but the lesson ones", () => {
+		const out = [
+			"self-test: pass: Home reads the data folder's spaces (0 read)",
+			`self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`,
+			`self-test: FAIL: ${LESSON_CHECKS[1]}: no answer in 30 s`,
+			"self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s",
+		].join("\n");
+		assert.deepEqual(smokeFailures(out), {
+			failed: ["self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s"],
+			lesson: [`self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`, `self-test: FAIL: ${LESSON_CHECKS[1]}: no answer in 30 s`],
+		});
 	});
 
 	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {

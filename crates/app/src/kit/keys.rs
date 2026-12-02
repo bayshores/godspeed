@@ -285,7 +285,7 @@ impl RenderOnce for Key {
 			if self.kind != KeyKind::Quiet {
 				key = key.opacity(0.5);
 			}
-			return key.test_support().into_any_element();
+			return key.aria_disabled(true).test_support().into_any_element();
 		}
 		let set = move |change: fn(&mut Pointer)| {
 			let pointer = pointer.clone();
@@ -502,7 +502,7 @@ mod tests {
 	fn disabled_key_ignores_clicks_while_enabled_and_pending_keys_render_cleanly() {
 		use std::cell::Cell;
 
-		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 		use gpui_kit::{AppContext as _, Context, Render, size};
 
 		struct Probe {
@@ -527,6 +527,9 @@ mod tests {
 		let (window, _) = crate::headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| Probe { clicks: c }));
 		cx.update_window(window, |_, window, cx| {
 			window.render_frame(cx);
+			let disabled = |id: ElementId| window.elements().into_iter().find(|element| element.path().last() == Some(&id)).and_then(|element| element.disabled());
+			assert_eq!(disabled(ctl("probe", "off")), Some(true), "a disabled key must say so to assistive technology");
+			assert_eq!(disabled(ctl("probe", "ok")), None, "an enabled key must not read as disabled");
 			window.click(ctl("probe", "off"), cx);
 			assert_eq!(clicks.get(), 0, "disabled key must not fire on_click");
 			window.click(ctl("probe", "ok"), cx);

@@ -123,16 +123,16 @@ fn pseudocode_that_numbers_its_own_lines_gets_neither_numbers_nor_their_room() {
 }
 
 #[test]
-fn inline_code_keeps_six_points_of_room_on_either_side_and_cuts_its_corners() {
-	let (mut cx, window) = open_passage("`    `", 760.);
+fn inline_code_is_nine_tenths_of_the_text_with_six_points_of_room_on_either_side_and_cut_corners() {
+	let (mut cx, window) = open_passage("`        `", 760.);
 	let (passage, body, mono) = cx
 		.update_window(window, |_, window, cx| (window.find("code-passage").bounds(), cx.look().tokens.type_.reading.size, BaseTheme::global(cx).tokens.typography.mono.clone()))
 		.unwrap();
 	let spaces = cx
 		.update_window(window, |_, window, _| {
-			let size = body * 0.875;
-			let run = TextRun { len: 4, font: font(mono), color: gpui_kit::black(), background_color: None, underline: None, strikethrough: None };
-			window.text_system().shape_line("    ".into(), size, &[run], None).width
+			let size = body * 0.9;
+			let run = TextRun { len: 8, font: font(mono), color: gpui_kit::black(), background_color: None, underline: None, strikethrough: None };
+			window.text_system().shape_line("        ".into(), size, &[run], None).width
 		})
 		.unwrap();
 	let picture = headless::picture(&mut cx, window, "reading-inline-code");

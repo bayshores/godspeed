@@ -26,6 +26,14 @@ A uniform scale and shift that an element can draw its children through, the way
 
 The tests are in `src/window/paint_transform.rs` and in the `paint_transform` module at the end of the tests in `src/window.rs`.
 
+## Disabled semantics
+
+gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.
+
+| Where | Change |
+|---|---|
+| `src/elements/div.rs` | `aria_disabled`, which marks the element's accessibility node disabled. |
+
 ## Test modules switched off
 
 The test modules of `src/svg_renderer.rs` and `src/style.rs` read files from Zed's repo (fonts and `util_macros`) that the published crate leaves out, so they are off and the rest of gpui's tests build: `cargo test -p gpui-pre --lib`.

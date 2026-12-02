@@ -24,6 +24,7 @@ import { HELP_LINES } from "../../src/frontend/components/lesson/lesson-box-mode
 import { STATUS_LEGEND } from "../../src/frontend/components/overview/overview-model.ts";
 import { CHANGE_PATH_LINE, PATH_LINE } from "../../src/frontend/components/teacher/starter-model.ts";
 import { DATE_TOOL, LESSON_TOOL, SKIP_LINE } from "../../src/frontend/components/teacher/talk-model.ts";
+import { LESSON_CHECKS } from "../../scripts/gpui-smoke.mjs";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
 const ts = (name: string) => read(`src/shared/core/${name}.ts`);
@@ -513,5 +514,12 @@ describe("teacher done sound in the gpui app", () => {
 		const browser = number(read("src/frontend/components/teacher/done-sound-model.ts"), "DONE_GAP_MS");
 		const gpui = number(read("crates/app/src/sound/done.rs"), "DONE_GAP_MS");
 		assert.equal(gpui, browser);
+	});
+});
+
+describe("the packaged gpui app's smoke test", () => {
+	it("names the self-test's lesson checks as the app does", () => {
+		const selfTest = read("crates/app/src/self_test/mod.rs");
+		assert.deepEqual(LESSON_CHECKS, [...strings(selfTest, "LESSON"), ...strings(selfTest, "LESSON_UI")]);
 	});
 });

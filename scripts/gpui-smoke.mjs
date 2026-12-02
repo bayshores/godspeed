@@ -5,9 +5,11 @@
  * Usage:
  *   node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary>
  *
- * Verifies bundled runtime resources exist inside the package, runs `--self-test` with the
- * stand-in helper (`scripts/layout-helper.mjs`) so zero network/user data is touched, ensures
- * exit 0 within 60 seconds, terminates any stray child process group, and deletes the temp dir.
+ * Verifies bundled runtime resources exist inside the package, runs `--self-test`, and passes when
+ * every check but the lesson ones passed within 60 seconds. A release build never loads the
+ * stand-in teacher (`LH_CLAUDE_HELPER`), so a package cannot play a lesson; a debug build's
+ * `--self-test` with that variable runs those checks. Terminates any stray child process group and
+ * deletes the temp dir.
  */
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
@@ -17,6 +19,16 @@ import { pathToFileURL } from "node:url";
 import { APP_NAME, REPO_ROOT } from "./gpui-package-common.mjs";
 
 const TIMEOUT_MS = 60_000;
+
+/** The self-test's checks that play a lesson, which need the stand-in teacher. */
+export const LESSON_CHECKS = ["the hidden window lays out the lesson text", "the lesson opens its More menu, stats card, and picks a choice"];
+
+/** The checks of a self-test's output that failed, the lesson ones apart. */
+export function smokeFailures(stderr) {
+	const failed = stderr.split("\n").filter((line) => line.startsWith("self-test: FAIL: "));
+	const lesson = (line) => LESSON_CHECKS.some((check) => line.startsWith(`self-test: FAIL: ${check}:`));
+	return { failed: failed.filter((line) => !lesson(line)), lesson: failed.filter(lesson) };
+}
 
 /** Resolves a `.app` bundle or direct executable path to `{ binary, resourcesDir }`. */
 export function resolveSmokeTarget(inputPath) {
@@ -70,12 +82,6 @@ async function runSmoke(targetArg) {
 	fs.mkdirSync(dataDir, { recursive: true });
 	fs.mkdirSync(tmpDir, { recursive: true });
 
-	const probePlugin = path.join(REPO_ROOT, "tests", "fixtures", "plugins", "probe");
-	if (fs.existsSync(probePlugin)) {
-		fs.cpSync(probePlugin, path.join(dataDir, "plugins", "probe"), { recursive: true });
-	}
-
-	const layoutHelper = path.join(REPO_ROOT, "scripts", "layout-helper.mjs");
 	const env = {
 		...process.env,
 		HOME: homeDir,
@@ -84,8 +90,9 @@ async function runSmoke(targetArg) {
 		TEMP: tmpDir,
 		TMP: tmpDir,
 		LH_DATA_DIR: dataDir,
-		LH_CLAUDE_HELPER: layoutHelper,
 	};
+	// The plugin and demo checks open the probe plugin's page.
+	fs.cpSync(path.join(REPO_ROOT, "tests", "fixtures", "plugins", "probe"), path.join(dataDir, "plugins", "probe"), { recursive: true });
 
 	const windows = process.platform === "win32";
 	const child = spawn(binary, ["--self-test"], {
@@ -118,13 +125,18 @@ async function runSmoke(targetArg) {
 				else resolve(code ?? 1);
 			});
 		});
-		if (exitCode !== 0) {
-			throw new Error(`--self-test exited with code ${exitCode}`);
+		const { failed, lesson } = smokeFailures(stderr);
+		if (failed.length > 0) {
+			throw new Error(`--self-test failed ${failed.length} check(s) a package can run:\n${failed.join("\n")}`);
 		}
 		if (!stderr.includes("self-test: pass:")) {
-			throw new Error("--self-test exited 0 without reporting any passing checks");
+			throw new Error(`--self-test exited with code ${exitCode} without reporting any passing checks`);
 		}
-		console.log(`[gpui-smoke] PASS: ${binary} passed --self-test with bundled resources at ${resourcesDir}`);
+		if (exitCode !== 0 && lesson.length === 0) {
+			throw new Error(`--self-test exited with code ${exitCode}`);
+		}
+		console.log(`[gpui-smoke] PASS: ${binary} passed every check a package can run, with bundled resources at ${resourcesDir}`);
+		console.log(`[gpui-smoke] Not run here: ${LESSON_CHECKS.length} lesson checks. A release build never loads the stand-in teacher; run a debug build's --self-test with LH_CLAUDE_HELPER=scripts/layout-helper.mjs for those.`);
 	} finally {
 		stopTree(child);
 		fs.rmSync(scratch, { recursive: true, force: true });
