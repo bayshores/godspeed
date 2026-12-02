@@ -207,7 +207,6 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		}
 	};
 	let slip = animated_follow_slip(&parts.frame, parts.follow_slip.as_ref(), window, cx);
-	let show_dots = !matches!(parts.place, Place::SavedLesson(_));
 	let tokens = &cx.look().tokens;
 	let bar_bg = tokens.surface.bar;
 	let left_nook = dock_left.is_some().then(|| div().absolute().top_0().left_0().child(pixel::nook(NookKind::TopLeft, bar_bg)));
@@ -219,7 +218,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.h_full()
 		.bg(tokens.surface.page)
 		.overflow_hidden()
-		.children(show_dots.then(|| pixel::dot_grid_backdrop(tokens.text.one)))
+		.child(pixel::dot_grid_backdrop(tokens.text.one))
 		.child(div().relative().flex_1().min_h_0().w_full().child(area))
 		.children(slip)
 		.children(left_nook)

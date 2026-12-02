@@ -589,11 +589,13 @@ impl LessonPage {
 }
 
 /// What the enlarged view over the lesson shows: a diagram by its Mermaid source, a figure the
-/// teacher drew by its SVG and the space color it is inked in, or the plan.
+/// teacher drew by its SVG and the space color it is inked in, a printed problem page, or the plan.
 #[derive(Clone)]
 pub(crate) enum Enlarged {
 	Diagram(SharedString),
 	Figure(SharedString, gpui_kit::Hsla),
+	/// The open problem's printed page, drawn as the page shows it (as printed or in the look's ink).
+	Page(std::sync::Arc<[u8]>),
 	/// The lesson's plan as a map, drawn from the page's plan so it changes as the learner answers.
 	Plan,
 }

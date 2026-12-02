@@ -13,7 +13,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::{Answer, Asking, LessonPage};
 
-const EDITOR_HEIGHT: f32 = 260.;
+const EDITOR_HEIGHT: f32 = 232.;
 
 /// Events emitted by `CodeEditorBox` when the learner edits code.
 pub(crate) enum CodeEvent {

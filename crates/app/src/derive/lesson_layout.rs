@@ -1,6 +1,7 @@
 //! Pure layout and projection models for the lesson page, matching `docs/architecture/05.2-the-lesson-page.md`:
-//! - `turn_place`: where Your turn stands (`Left` 58% split, `Pinned`, `Beside`, `Tight`, `Alone`, `Under`)
-//! - `problem_folded` & `fold_room`: pinned problem folding on single-column rooms
+//! - `turn_place`: where the turn stands (`Left` problem card, `Pinned` strip, `Beside`, `Under`)
+//! - `problem_card_w`: the problem card's width beside the lesson sheet
+//! - `problem_folded`: whether the pinned strip is folded
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
 //! - `themed_figure` & `figure_size`: recoloring teacher-drawn SVG figures into Quiet's palette
@@ -12,63 +13,57 @@ use gs_json::Json;
 
 use crate::derive::lesson::letter;
 
-/// Room width from which the lesson opens as two columns (two pages or 58% left problem split).
+/// Room width from which the lesson lays its sheets side by side.
 pub(crate) const WIDE_ROOM: f32 = 1000.0;
-/// Room height under the step line below which the right page does not keep a finished task.
-pub(crate) const KEEP_ROOM: f32 = 520.0;
-/// Width share taken by an open problem in `TurnPlace::Left`.
-pub(crate) const LEFT_SHARE: f32 = 0.58;
-/// Three lines of a problem's text: the minimum height a folded pinned problem keeps.
+/// Three lines of a problem's text: the height a folded strip keeps.
 pub(crate) const FOLD_MIN: f32 = 96.0;
+/// Gap between sheets side by side, as on the Ask page.
+pub(crate) const SHEETS_GAP: f32 = 24.0;
+/// The problem card's share of the sheets' width, and its narrowest and widest.
+const CARD_SHARE: f32 = 0.34;
+const CARD_MIN_W: f32 = 360.0;
+const CARD_MAX_W: f32 = 520.0;
+/// The conversation keeps at least this much height above its writing row beside a pinned strip.
+pub(crate) const TALK_MIN_H: f32 = 160.0;
+/// The strip, open, takes at most this share of the sheets' height.
+const STRIP_SHARE: f32 = 0.6;
 
-/// Where the turn's task stands on the lesson page (`turn-place.ts`).
+/// Where the turn's task stands on the lesson page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnPlace {
-	/// Wide room (`>= 1000` pt), open book: right page at its foot over the writing row.
+	/// Wide room with a question waiting: the turn's own sheet beside the reading sheet.
 	Beside,
-	/// As `Beside`, with under `520` pt of room under the step line (finished task not kept there).
-	Tight,
-	/// Wide room while the lesson text draws nothing yet: centred at the turn's width.
-	Alone,
-	/// Wide room (`>= 1000` pt) with an open problem and no waiting question: 58% left split.
+	/// Wide room with an open problem: the problem card left of the lesson sheet.
 	Left,
-	/// Single column (`< 1000` pt) with an open problem and no waiting question: pinned under step line.
+	/// Narrow room with an open problem: the problem strip pinned over the lesson sheet.
 	Pinned,
-	/// Single column in every other case: under the text over the docked writing row.
+	/// One lesson sheet, with the writing row and anything asked at its foot.
 	Under,
 }
 
-/// Inputs that determine `TurnPlace` for the current lesson room.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TurnPlaceInput {
-	/// Width left for the lesson page itself (after sidebar, Activity, and any docked panel).
-	pub(crate) room_width: f32,
-	/// Height left under the step line.
-	pub(crate) room_height: f32,
-	/// An open homework/practice problem waits and no question overrides it.
-	pub(crate) pin_problem: bool,
-	/// Whether the reading column draws at least one block.
-	pub(crate) has_text: bool,
-	/// Whether the wide book is open (waiting question, open problem, or kept finished task).
-	pub(crate) book_open: bool,
+/// Decides where the turn's task stands from the room's width, whether an open problem shows, and
+/// whether a question waits.
+pub(crate) fn turn_place(room_width: f32, pin_problem: bool, asking: bool) -> TurnPlace {
+	let wide = room_width >= WIDE_ROOM;
+	match (pin_problem, wide) {
+		(true, true) => TurnPlace::Left,
+		(true, false) => TurnPlace::Pinned,
+		(false, true) if asking => TurnPlace::Beside,
+		_ => TurnPlace::Under,
+	}
 }
 
-/// Decides where the turn's task stands (`05.2-the-lesson-page.md`, Where the turn stands).
-pub(crate) fn turn_place(input: TurnPlaceInput) -> TurnPlace {
-	let wide = input.room_width >= WIDE_ROOM;
-	if input.pin_problem {
-		return if wide { TurnPlace::Left } else { TurnPlace::Pinned };
-	}
-	if !wide {
-		return TurnPlace::Under;
-	}
-	if !input.book_open {
-		return TurnPlace::Under;
-	}
-	if !input.has_text {
-		return TurnPlace::Alone;
-	}
-	if input.room_height < KEEP_ROOM { TurnPlace::Tight } else { TurnPlace::Beside }
+/// The problem card's width for sheets `pair_w` wide: a third, or the widest for a printed page,
+/// which reads too small in a narrower card.
+pub(crate) fn problem_card_w(pair_w: f32, printed_page: bool) -> f32 {
+	if printed_page { CARD_MAX_W } else { (pair_w * CARD_SHARE).round().clamp(CARD_MIN_W, CARD_MAX_W) }
+}
+
+/// How tall the open strip's problem may be: a share of the sheets' height `area_h`, and never so
+/// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
+/// `chrome` for the paddings and gap around them). Never below the folded height.
+pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
+	(area_h * STRIP_SHARE).min(area_h - foot_h - TALK_MIN_H - chrome).max(FOLD_MIN)
 }
 
 /// Whether a pinned problem is folded (`turn-fold-model.ts`): honors the learner's choice for this
@@ -78,12 +73,6 @@ pub(crate) fn problem_folded(sent: bool, whole: Option<bool>) -> bool {
 		Some(choice) => !choice,
 		None => sent,
 	}
-}
-
-/// Maximum height a folded pinned problem gets: half of the room left under the step line after
-/// subtracting `rest` (pin chrome, padding, writing row), clamped to at least `FOLD_MIN`.
-pub(crate) fn fold_room(room: f32, rest: f32) -> f32 {
-	((room - rest) / 2.0).floor().max(FOLD_MIN)
 }
 
 /// Whether a sheet's hanging label counts a plan step or a problem.
@@ -305,29 +294,34 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn turn_place_covers_all_six_variants_and_docked_room_fallback() {
-		let mk = |w, h, pin, text, open| TurnPlaceInput { room_width: w, room_height: h, pin_problem: pin, has_text: text, book_open: open };
-		assert_eq!(turn_place(mk(1200., 800., false, true, true)), TurnPlace::Beside);
-		assert_eq!(turn_place(mk(1200., 500., false, true, true)), TurnPlace::Tight);
-		assert_eq!(turn_place(mk(1200., 800., false, false, true)), TurnPlace::Alone);
-		assert_eq!(turn_place(mk(1000., 800., true, true, true)), TurnPlace::Left);
-		assert_eq!(turn_place(mk(1000., 800., true, false, true)), TurnPlace::Left);
-		// A docked panel or Activity reducing room below 1000 pt falls back to single column.
-		assert_eq!(turn_place(mk(999., 800., true, true, true)), TurnPlace::Pinned);
-		assert_eq!(turn_place(mk(760., 800., true, true, true)), TurnPlace::Pinned);
-		assert_eq!(turn_place(mk(760., 800., false, true, true)), TurnPlace::Under);
-		assert_eq!(turn_place(mk(1200., 800., false, true, false)), TurnPlace::Under);
+	fn turn_place_picks_the_sheets_layout_by_room_problem_and_question() {
+		assert_eq!(turn_place(1200., false, true), TurnPlace::Beside);
+		assert_eq!(turn_place(1000., true, true), TurnPlace::Left);
+		assert_eq!(turn_place(1000., true, false), TurnPlace::Left);
+		// A docked panel or Activity taking the room below 1000 pt lays one column.
+		assert_eq!(turn_place(999., true, true), TurnPlace::Pinned);
+		assert_eq!(turn_place(760., false, true), TurnPlace::Under);
+		assert_eq!(turn_place(1200., false, false), TurnPlace::Under);
 	}
 
 	#[test]
-	fn problem_folded_and_fold_room_follow_turn_fold_model() {
+	fn problem_card_takes_a_third_clamped_and_the_widest_for_a_printed_page() {
+		assert_eq!(problem_card_w(1008., false), 360.);
+		assert_eq!(problem_card_w(1408., false), 479.);
+		assert_eq!(problem_card_w(1460., false), 496.);
+		assert_eq!(problem_card_w(1700., false), 520.);
+		assert_eq!(problem_card_w(1008., true), 520.);
+	}
+
+	#[test]
+	fn problem_folded_and_strip_cap_follow_the_fold_model() {
 		assert!(!problem_folded(false, None), "new problem starts whole");
 		assert!(problem_folded(true, None), "folds after learner sends");
 		assert!(!problem_folded(true, Some(true)), "Whole problem overrides fold");
 		assert!(problem_folded(false, Some(false)), "Less overrides initial whole");
-		assert_eq!(fold_room(700., 200.), 250.);
-		assert_eq!(fold_room(240., 200.), FOLD_MIN);
-		assert_eq!(fold_room(100., 200.), FOLD_MIN);
+		assert_eq!(strip_open_cap(1000., 120., 80.), 600.);
+		assert_eq!(strip_open_cap(600., 120., 80.), 240.);
+		assert_eq!(strip_open_cap(300., 120., 80.), FOLD_MIN);
 	}
 
 	#[test]

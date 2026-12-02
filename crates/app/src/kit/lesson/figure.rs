@@ -129,6 +129,18 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: u
 	figure_sheet(&format!("lesson:visual-{at}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
 }
 
+/// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over
+/// the lesson.
+pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let fill = cx.look().tokens.surface.sheet;
+	picture_on(bytes, printed, fill, cx).map(|image| {
+		let natural = image.size(0);
+		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
+		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill };
+		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
+	})
+}
+
 /// The figure fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
 pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inks = figure_inks(accent, cx);

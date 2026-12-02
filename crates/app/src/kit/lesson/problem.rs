@@ -1,17 +1,19 @@
-//! The open homework or practice problem pane:
-//! - In wide rooms (`TurnPlace::Left`, `>= 1000` pt): 58% left split from under the step line to
-//!   the room's foot level with the writing row, scrolling internally.
-//! - In single-column rooms (`TurnPlace::Pinned`): pinned under the step line, folding to
-//!   `fold_room` after the learner sends once, with a `"Whole problem"` / `"Less"` toggle key
-//!   (`ctl("lesson", "turn-whole")`) gliding height via `motion::glide::glide`.
-//! - Printed PDF problems reuse `kit/lesson/figure_image::inked_image` with Quiet's `"As printed"` toggle.
+//! The open homework or practice problem on its own sheet:
+//! - From 1000 points of room (`TurnPlace::Left`), a card left of the lesson sheet, as tall as it,
+//!   scrolling inside when the problem is longer.
+//! - In one column (`TurnPlace::Pinned`), a strip over the lesson sheet. Folded it shows three
+//!   lines; "Whole problem" glides it open to its text, up to its cap, and then reads "Less".
+//! - A printed problem page carries "As printed" and "Enlarge" in the sheet's head row.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::figure_image::inked_image;
+use crate::derive::lesson_layout::FOLD_MIN;
+use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::choices::parse_choice_key;
 use crate::kit::pixel;
@@ -21,38 +23,34 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
-use crate::pages::lesson::LessonPage;
+use crate::pages::lesson::{Enlarged, LessonPage};
 use crate::reading::math_line;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices};
 
-/// Inputs for rendering the open homework problem pane.
+/// Inputs for drawing the open problem's sheet.
 pub(crate) struct ProblemPane<'a> {
 	pub(crate) page: &'a Entity<LessonPage>,
 	pub(crate) problem: &'a OpenProblem,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) printed: bool,
-	/// True when `"As printed"` is already shown at the end of the step line above.
-	pub(crate) printed_in_step_line: bool,
 	/// The picked choices and the row the keys walked to.
 	pub(crate) picked: (&'a [usize], Option<usize>),
 	pub(crate) space_color: Option<usize>,
-	/// `Some(max_height)` in `TurnPlace::Pinned` when folded; `None` in `TurnPlace::Left` or when whole.
-	pub(crate) pinned_fold: Option<PinnedFold>,
+	/// `Some` for the strip over the lesson sheet; `None` for the card beside it.
+	pub(crate) strip: Option<StripFold>,
 }
 
-/// Folding controls when the problem is pinned above the lesson text on single-column rooms.
+/// How the strip folds.
 #[derive(Clone, Copy)]
-pub(crate) struct PinnedFold {
+pub(crate) struct StripFold {
 	pub(crate) folded: bool,
-	pub(crate) fold_height: f32,
-	/// Maximum height even when unfolded so the reading column below remains usable.
-	pub(crate) open_height: f32,
-	/// Show `"Whole problem"` / `"Less"` only when the problem exceeds its folded room.
-	pub(crate) overflows: bool,
+	/// The most the problem takes open; past it the problem scrolls inside the strip.
+	pub(crate) open_cap: f32,
 }
 
-/// Estimates whether a problem exceeds `fold_height` so `"Whole problem"` / `"Less"` shows only when needed.
-pub(crate) fn problem_exceeds_fold(problem: &OpenProblem, fold_height: f32) -> bool {
+/// Whether a problem may be longer than the folded strip, so "Whole problem" is worth showing.
+/// A problem with choices never folds.
+pub(crate) fn problem_exceeds_fold(problem: &OpenProblem) -> bool {
 	if problem.choices.is_some() {
 		return false;
 	}
@@ -60,10 +58,10 @@ pub(crate) fn problem_exceeds_fold(problem: &OpenProblem, fold_height: f32) -> b
 		return true;
 	}
 	let line_count = problem.statement.lines().map(|l| (l.len() / 56).max(1)).sum::<usize>();
-	(line_count as f32 * 28.0 + 32.0) > fold_height
+	(line_count as f32 * 28.0 + 32.0) > FOLD_MIN
 }
 
-/// Renders the open problem plate for `TurnPlace::Left` (wide 58% split) or `TurnPlace::Pinned` (narrow).
+/// The open problem's sheet: the card in a wide room, the strip in one column.
 pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let problem = pane.problem;
@@ -76,17 +74,15 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.child(pixel::notched_backdrop(tokens.surface.well, None))
 			.child(Words::new(format!("Part {part}"), Role::Count, spot).named("lesson", "problem-part"))
 	});
-	let has_printed_piece = problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some();
-	let printed_key = (has_printed_piece && !pane.printed_in_step_line).then(|| {
-		let page = pane.page.clone();
-		Key::new(ctl("lesson", "piece-printed"), KeyKind::OnRaised)
-			.h(tokens.size.small_key)
-			.px(px(10.))
-			.selected(pane.printed)
-			.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "piece-printed"))
-			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed))
+	let printed_bytes = problem.piece.as_ref().and_then(|p| p.bytes.clone());
+	let printed_keys = printed_bytes.map(|bytes| {
+		let tone = tokens.text.two;
+		let (toggle_page, enlarge_page) = (pane.page.clone(), pane.page.clone());
+		let as_printed = figure_key("lesson", "piece-printed", IconName::File, "As printed", tone).selected(pane.printed).on_click(move |_, _, cx| toggle_page.update(cx, LessonPage::toggle_printed));
+		let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone()), window, cx)));
+		[as_printed, enlarge]
 	});
-	let fold_key = pane.pinned_fold.filter(|f| f.overflows).map(|fold| {
+	let fold_key = pane.strip.filter(|_| problem_exceeds_fold(problem)).map(|fold| {
 		let page = pane.page.clone();
 		let label = if fold.folded { "Whole problem" } else { "Less" };
 		Key::new(ctl("lesson", "turn-whole"), KeyKind::OnRaised)
@@ -95,14 +91,15 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.child(Words::new(label, Role::Key, tokens.text.one).named("lesson", "turn-whole"))
 			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_problem_whole))
 	});
-	let head = (part_tag.is_some() || printed_key.is_some() || fold_key.is_some()).then(|| {
+	let head = (part_tag.is_some() || printed_keys.is_some() || fold_key.is_some()).then(|| {
 		h_flex()
 			.w_full()
+			.flex_none()
 			.gap(px(8.))
 			.items_center()
 			.children(part_tag)
 			.child(div().flex_1())
-			.children(printed_key)
+			.children(printed_keys.into_iter().flatten())
 			.children(fold_key)
 	});
 
@@ -111,33 +108,28 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let inner = v_flex().w_full().gap(px(14.)).child(body).children(choices);
 	let sheet_bg = cx.look().tokens.surface.sheet;
 
-	if let Some(fold) = pane.pinned_fold {
-		let limit = if fold.folded { px(fold.fold_height) } else { px(fold.open_height) };
-		let scroller = div()
-			.id(reg("scroll:lesson:problem"))
-			.w_full()
-			.max_h(limit)
-			.overflow_y_scroll()
-			.track_scroll(pane.scroll)
-			.child(inner)
-			.test_support();
+	if let Some(fold) = pane.strip {
+		let limit = if fold.folded { FOLD_MIN } else { fold.open_cap };
+		let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(limit)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
 		let framed = with_edge_fades(scroller, pane.scroll, sheet_bg);
-		let card = sheet(pane.space_color, cx)
-			.id(reg("lesson:problem-pinned"))
+		return sheet(pane.space_color, cx)
+			.id(reg("lesson:problem-strip"))
 			.w_full()
+			.flex_none()
 			.flex()
 			.flex_col()
-			.p(px(20.))
+			.px(px(24.))
+			.pt(px(16.))
+			.pb(px(20.))
 			.gap(px(12.))
 			.children(head)
 			.child(div().mr(px(-SCROLL_GUTTER)).child(glide("lesson:problem-pin", framed, window, cx)))
-			.test_support();
-		return card.into_any_element();
+			.test_support()
+			.into_any_element();
 	}
 
-	// Wide `TurnPlace::Left`: fills the 58% left split from under the step line to the foot.
 	let scroller = div()
-		.id(reg_fills("scroll:lesson:problem", "scrolls the open homework problem inside the 58% left split"))
+		.id(reg_fills("scroll:lesson:problem", "scrolls the open problem inside its card"))
 		.w_full()
 		.flex_1()
 		.min_h_0()
@@ -146,7 +138,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		.child(inner)
 		.test_support();
 	sheet(pane.space_color, cx)
-		.id(reg_fills("lesson:problem-left", "fills the 58% left split beside the lesson reading column"))
+		.id(reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it"))
 		.size_full()
 		.flex()
 		.flex_col()

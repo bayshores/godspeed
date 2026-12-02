@@ -5,11 +5,10 @@
 
 use std::time::Duration;
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, Entity, Hsla, SharedString, Window, div, px, relative};
 
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
@@ -42,8 +41,8 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
 	pub(crate) open: bool,
-	/// Show `"As printed"` at the end of the step line while a printed homework problem is open.
-	pub(crate) printed_toggle: Option<bool>,
+	/// The row is a key that folds and unfolds the plan; before the lesson starts it only shows it.
+	pub(crate) folds: bool,
 	/// A lesson with a problem list shows its problems in place of steps.
 	pub(crate) problems: Option<ProblemsAt<'a>>,
 }
@@ -74,23 +73,18 @@ fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Opt
 
 /// The plan's row, folded or open, in `color` for the current step. None when the lesson has no plan.
 pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let key = match at.problems {
-		Some(problems) => problem_row(page, problems, at.open, color, cx)?,
+	let content = match at.problems {
+		Some(problems) => problem_row(page, problems, at, color, cx)?,
 		None if at.steps.is_empty() => return None,
 		None => steps_row(page, at, color, window, cx),
 	};
-	let tokens = &cx.look().tokens;
-	let printed_key = at.printed_toggle.map(|printed| {
-		let page = page.clone();
-		Key::new(ctl("lesson", "piece-printed"), KeyKind::Plain)
-			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.selected(printed)
-			.child(Words::new("As printed", Role::Key, tokens.text.one).named("lesson", "piece-printed"))
-			.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed))
-	});
-	let row = h_flex().w_full().min_w_0().gap(px(8.)).items_center().child(key).children(printed_key);
-	Some(glide("lesson:plan", row, window, cx))
+	let row: AnyElement = if at.folds {
+		let plan_page = page.clone();
+		Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(content).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan)).into_any_element()
+	} else {
+		content.into_any_element()
+	};
+	Some(glide("lesson:plan", h_flex().w_full().min_w_0().child(row), window, cx))
 }
 
 /// A step's color in the row: done in ink, the current one in the space's `color`, the rest light.
@@ -104,8 +98,8 @@ pub(crate) fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Token
 	}
 }
 
-/// A plan lesson's row as the key that folds and unfolds it.
-fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Key {
+/// A plan lesson's row, folded or open.
+fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> Div {
 	let lit = lit_share(at.lit, window, cx);
 	let map = if at.open { mini_map(page, at, color, cx) } else { None };
 	let tokens = &cx.look().tokens;
@@ -181,20 +175,18 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 			.child(h_flex().flex_1().min_w_0().gap(px(4.)).children(segments))
 			.children(name)
 			.child(div().flex_none().child(count))
-			.child(chevron)
+			.when(at.folds, |row| row.child(chevron))
 			.into_any_element()
 	};
 	// Folded, the whole row lights, since its one name is the current step's.
 	let fill = lit.filter(|_| !at.open).map_or(gpui_kit::transparent_black(), |(_, share)| tokens.surface.selected.opacity(share));
-	let plan_page = page.clone();
-	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content);
-	Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan))
+	div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content)
 }
 
 /// A problem list's row (`problemListRow` in plan-row-model.ts): folded, one segment per problem
 /// and the open one's number and title, or how many are done; open, every problem as a key that
 /// opens it, or takes the learner to the work when it is the open one.
-fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, open: bool, color: Hsla, cx: &App) -> Option<Key> {
+fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'_>, color: Hsla, cx: &App) -> Option<Div> {
 	if problems.list.is_empty() {
 		return None;
 	}
@@ -209,7 +201,7 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, open: bool, 
 			tokens.surface.border
 		}
 	};
-	let content = if open {
+	let content = if at.open {
 		let cells: Vec<AnyElement> = problems
 			.list
 			.iter()
@@ -269,10 +261,8 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, open: bool, 
 			.child(h_flex().flex_none().gap(px(4.)).children(segments))
 			.child(line)
 			.child(div().flex_1())
-			.child(chevron)
+			.when(at.folds, |row| row.child(chevron))
 			.into_any_element()
 	};
-	let plan_page = page.clone();
-	let lit_row = div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(content);
-	Some(Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(lit_row).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan)))
+	Some(div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(content))
 }

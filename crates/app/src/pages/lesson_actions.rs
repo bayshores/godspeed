@@ -15,7 +15,7 @@ use crate::bridge;
 use crate::derive::lesson::{EscTarget, Verdict, esc_target};
 use crate::kit::dialog::Open;
 use crate::kit::files_out::save_as;
-use crate::kit::lesson::figure::enlarged_figure;
+use crate::kit::lesson::figure::{enlarged_figure, enlarged_page};
 use crate::kit::lesson::focus::{Shows, focus_over};
 use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
@@ -127,6 +127,12 @@ impl LessonPage {
 				let (svg, accent) = (svg.clone(), *accent);
 				let shows = Shows { name: "figure-focus", title: "Figure" };
 				let body = move |height, window: &mut Window, cx: &mut App| enlarged_figure((&svg, accent, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
+				Some(focus_over(open, shows, room_h, body, close, window, cx))
+			}
+			Enlarged::Page(bytes) => {
+				let (bytes, printed) = (bytes.clone(), self.printed);
+				let shows = Shows { name: "page-focus", title: "Problem page" };
+				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
 				Some(focus_over(open, shows, room_h, body, close, window, cx))
 			}
 			Enlarged::Plan => None,

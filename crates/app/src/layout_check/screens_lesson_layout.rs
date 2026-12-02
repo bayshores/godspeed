@@ -1,7 +1,6 @@
 //! Headless layout and interaction checks for lesson homework, figure, jump-to-end, and vault-notes layouts:
-//! - Wide (`1500`, `2200`) 58% `Left` open homework problem split beside reading column & writing row
-//! - Single-column (`720`, `1100`) `Pinned` open homework problem with "Whole problem"/"Less" height
-//!   glide settling at 0 frames at rest
+//! - Wide (`1100` and up): the problem card, 360 to 520 wide, ending on the lesson sheet's line
+//! - Single column (`720`): the problem strip with "Whole problem" and "Less" gliding to rest
 //! - Printed PDF problem with "As printed" toggle
 //! - Teacher-drawn themed SVG `visual` figure + jump-to-end key + multi-step plan fold
 //! - End-of-lesson vault notes row + status line
@@ -143,37 +142,34 @@ fn check_open_homework_split_and_pin() {
 			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
 			assert!(breaches.is_empty(), "homework problem breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 
-			let is_left = cx.update_window(window, |_, window, _| window.try_find(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column")).is_some()).unwrap();
+			let card_id = || reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it");
+			let is_card = cx.update_window(window, |_, window, _| window.try_find(card_id()).is_some()).unwrap();
 			if window_width >= 1100. {
-				assert!(is_left, "wide window {window_width} should use 58% Left split");
-				let (split_w, left_w, split_x) = cx
-					.update_window(window, |_, window, _| {
-						let split = window.find(reg_fills("lesson:left-split", "splits the wide room into a 58% open problem column and the reading column")).bounds();
-						let left = window.find(reg_fills("lesson:problem-left", "fills the 58% left split beside the lesson reading column")).bounds();
-						(f32::from(split.size.width), f32::from(left.size.width), f32::from(split.origin.x))
-					})
+				assert!(is_card, "wide window {window_width} should show the problem card");
+				let (card, lesson) = cx
+					.update_window(window, |_, window, _| (window.find(card_id()).bounds(), window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds()))
 					.unwrap();
-				// Centered in the room, so the problem sheet keeps the page's side away from the window's edge.
-				assert!(split_x >= 24., "left split starts {split_x} px from the window's left edge at {window_width}");
-				let share = left_w / split_w;
-				assert!((0.52..=0.62).contains(&share), "left split share {share:.3} outside ~58% at {window_width}");
+				let card_w = f32::from(card.size.width);
+				assert!((359.5..=520.5).contains(&card_w), "problem card {card_w} wide at {window_width}, not 360 to 520");
+				let (card_foot, lesson_foot) = (f32::from(card.bottom()), f32::from(lesson.bottom()));
+				assert!((card_foot - lesson_foot).abs() < 1., "the card ends at {card_foot}, the lesson sheet at {lesson_foot}, at {window_width}");
 				if !reduce_motion && window_width == 1500. {
-					headless::picture(&mut cx, window, "homework-left-split-1500");
+					headless::picture(&mut cx, window, "homework-card-1500");
 				}
 			} else {
-				assert!(!is_left, "single-column room at {window_width} should pin problem");
-				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_some()).unwrap(), "pinned folded problem at {window_width} should show Whole problem key");
-				// Toggle Whole problem -> Less -> Whole problem and confirm zero frames at rest.
+				assert!(!is_card, "single-column room at {window_width} should pin the problem as a strip");
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_some()).unwrap(), "folded strip at {window_width} should show Whole problem key");
+				// Whole problem, then Less, each gliding to rest with no frames asked after.
 				click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
 				play_for(&mut cx, window, 400);
 				settle(&mut cx, window);
-				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "pinned problem still animating after unfolding at {window_width}");
+				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after unfolding at {window_width}");
 				let after_open = check_frame_rules(&mut cx, window, expected_width, false);
-				assert!(after_open.is_empty(), "unfolded pinned problem breaches at {window_width}:\n{}", after_open.join("\n"));
+				assert!(after_open.is_empty(), "unfolded strip breaches at {window_width}:\n{}", after_open.join("\n"));
 				click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
 				play_for(&mut cx, window, 400);
 				settle(&mut cx, window);
-				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "pinned problem still animating after refolding at {window_width}");
+				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after refolding at {window_width}");
 			}
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework screen asks frames at rest ({window_width})");
 		}

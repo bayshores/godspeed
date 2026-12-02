@@ -326,7 +326,7 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 }
 
 /// Quiet's jump-to-end key shown cleanly at the foot of the reading column when scrolled above rest.
-pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, side: Pixels, cx: &App) -> AnyElement {
+pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Plain)
@@ -335,7 +335,7 @@ pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, side: Pixels, cx: &App)
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))
 		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
 		.on_click(move |_, _, cx| page.update(cx, LessonPage::jump_to_end));
-	h_flex().w_full().flex_none().justify_end().px(side).py(px(4.)).child(key).into_any_element()
+	h_flex().w_full().flex_none().justify_end().py(px(4.)).child(key).into_any_element()
 }
 
 #[cfg(test)]

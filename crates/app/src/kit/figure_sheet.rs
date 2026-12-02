@@ -14,7 +14,7 @@ use super::{ctl, reg};
 /// A key on a figure's bar, `ctl:<page>:<thing>`: an icon and its words in `tone`.
 pub(crate) fn figure_key(page: &str, thing: &str, icon: IconName, words: impl Into<SharedString>, tone: Hsla) -> Key {
 	Key::new(ctl(page, thing), KeyKind::OnRaised)
-		.h(px(26.))
+		.min_h(px(26.))
 		.px(px(8.))
 		.gap(px(5.))
 		.child(Icon::new(icon).size(px(13.)).text_color(tone))

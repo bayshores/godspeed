@@ -238,17 +238,11 @@ fn is_track(element: &Found) -> bool {
 	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
 }
 
-/// Rule 10's known faults: the screens they show on, the region, the start of the control's name,
-/// and why each waits. The branch lands only once this list is empty.
-const ALMOST_FITS_WAITS: &[(&str, &str, &str, &str)] = &[
-	("lesson, a short window and the error screen docked", "reg:scroll:lesson:turn", "ctl:lesson:choice-", "step 4 sets the turn panel's cap"),
-	("cheat sheet studio", "reg:scroll:cheat-sheet:thread", "ctl:cheat-sheet:rules-toggle", "cheat sheet thread, to be fixed in step 4"),
-];
-
 /// Rule 10: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
 /// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
 /// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
-/// rule 11.
+/// rule 11, and so is a control taller than two fade bands (a whole diagram that opens on a click),
+/// since the fade hides only a sliver of it.
 pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	for region in found.iter().filter(|element| element.is(&["reg:scroll:"])) {
@@ -256,10 +250,9 @@ pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
 		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
 			continue;
 		}
-		let waits = |control: &Found| ALMOST_FITS_WAITS.iter().any(|(_, name, start, _)| region.region_base() == *name && control.name.starts_with(start));
-		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region) && !waits(element)) {
+		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region)) {
 			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
-			if shown > SLACK && shown < whole - SLACK {
+			if whole <= 2. * DITHER_BAND && shown > SLACK && shown < whole - SLACK {
 				breaches.push(format!("rule 10, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
 			}
 		}
@@ -493,6 +486,7 @@ mod tests {
 		assert!(almost_fits(&panel(320., (0., 200., 120., 40.), 40.)).is_empty(), "a key shown whole is fine");
 		assert!(almost_fits(&panel(900., (0., 280., 120., 40.), 20.)).is_empty(), "a region with a long way to scroll is read by scrolling");
 		assert!(almost_fits(&panel(300., (0., 200., 120., 40.), 40.)).is_empty(), "a region that fits has nothing cut");
+		assert!(almost_fits(&panel(320., (0., 100., 400., 210.), 200.)).is_empty(), "a tall control with a sliver under the fade is still seen");
 		let mut no_fades = panel(320., (0., 280., 120., 40.), 20.);
 		no_fades.retain(|element| !is_track(element));
 		assert!(almost_fits(&no_fades).is_empty(), "a region with no edge fades is not dimmed where it cuts");
