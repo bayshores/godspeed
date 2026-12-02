@@ -42,6 +42,7 @@ pub(crate) fn print_pdf(window: &Window, app: &gs_services::App, pdf: &Printable
 	}
 	#[cfg(target_os = "windows")]
 	{
+		use gpui_kit::AppContext as _;
 		let printed = win::print(window, app.pdf.clone(), pdf_path.to_owned());
 		let file = pdf_path.to_owned();
 		cx.background_spawn(async move { settle(printed.await, &file) })
