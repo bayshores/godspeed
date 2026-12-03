@@ -160,23 +160,24 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let label = Words::new("Stuck?", Role::Ui, tokens.text.two).named("lesson", "stuck-label");
-	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).small();
+	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).small().disabled(off);
 	let dont_know = key("dont-know", DONT_KNOW);
 	let hint = (HINT_LINE, key("hint", HINT_LINE));
 	let simpler = (SIMPLER_LINE, key("simpler", SIMPLER_LINE));
-	let keys_row = h_flex().flex_1().min_w_0().flex_wrap().items_center().gap(px(6.));
-	let keys_row = if off {
-		keys_row.opacity(0.5).child(dont_know).child(hint.1).child(simpler.1)
-	} else {
-		let said = |line: &'static str| {
-			let page = page.clone();
-			move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.say(line.into(), cx))
-		};
-		let knows = page.clone();
-		keys_row
-			.child(dont_know.on_click(move |_, _, cx| knows.update(cx, LessonPage::dont_know)))
-			.child(hint.1.on_click(said(hint.0)))
-			.child(simpler.1.on_click(said(simpler.0)))
+	// A disabled key takes no click, so the handlers can stay on while the teacher answers.
+	let said = |line: &'static str| {
+		let page = page.clone();
+		move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, |page, cx| page.say(line.into(), cx))
 	};
+	let knows = page.clone();
+	let keys_row = h_flex()
+		.flex_1()
+		.min_w_0()
+		.flex_wrap()
+		.items_center()
+		.gap(px(6.))
+		.child(dont_know.on_click(move |_, _, cx| knows.update(cx, LessonPage::dont_know)))
+		.child(hint.1.on_click(said(hint.0)))
+		.child(simpler.1.on_click(said(simpler.0)));
 	h_flex().w_full().items_baseline().gap(px(10.)).child(label).child(keys_row).into_any_element()
 }
