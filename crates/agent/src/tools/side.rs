@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use gs_core::session::tool_switches::filter_enabled_tools;
+use gs_core::session::tool_switches::{VISUAL_TOOL, filter_enabled_tools, switched_off};
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
@@ -41,6 +41,11 @@ pub struct LessonSide {
 }
 
 impl LessonSide {
+	/// What draws a problem's figure, while the teacher may draw (the visual tool is on).
+	pub(crate) fn figures(&self, enabled: Option<&Json>) -> Option<Arc<dyn HeadlessApi>> {
+		self.visual.clone().filter(|_| !switched_off(enabled, VISUAL_TOOL))
+	}
+
 	pub fn tools(&self) -> Vec<FnTool> {
 		let mut tools = Vec::new();
 		if let Some(space) = &self.space {

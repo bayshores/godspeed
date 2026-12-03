@@ -12,6 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
 
+use super::figure::visual_figure;
 use super::figure_image::picture_on;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
@@ -67,14 +68,14 @@ fn current_paragraph(problem: &OpenProblem) -> Option<(usize, &str)> {
 }
 
 /// Whether the folded excerpt of `lines` lines, `line_h` tall each, leaves part of the problem
-/// unseen, so "Whole problem" shows: other paragraphs or a printed page, or the current part
+/// unseen, so "Whole problem" shows: other paragraphs, a printed page or a figure, or the current part
 /// drawn taller than the excerpt on the last frame (`part_h`, none before it is first drawn). A
 /// problem with choices never folds.
 pub(crate) fn excerpt_hides(problem: &OpenProblem, lines: usize, line_h: f32, part_h: Option<f32>) -> bool {
 	if problem.choices.is_some() {
 		return false;
 	}
-	if lines == 0 || paragraphs(problem).count() > 1 || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+	if lines == 0 || paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		return true;
 	}
 	part_h.is_none_or(|drawn| drawn > line_h * lines as f32 + 1.)
@@ -148,8 +149,11 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	});
 
 	let body = problem_body(problem, pane.printed, spot, &part_h, cx);
+	// The folded strip shows text only, so its figure is not drawn.
+	let folded = pane.strip.is_some_and(|fold| fold.folded);
+	let figure = problem.figure.as_ref().filter(|_| !folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
 	let choices = problem.choices.as_ref().map(|choices| problem_choices(pane.page, choices, pane.picked, cx));
-	let inner = v_flex().w_full().gap(px(14.)).child(body).children(choices);
+	let inner = v_flex().w_full().gap(px(14.)).child(body).children(figure).children(choices);
 	let sheet_bg = cx.look().tokens.surface.sheet;
 
 	if let Some(fold) = pane.strip {

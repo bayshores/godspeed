@@ -56,6 +56,7 @@ fn owners_problem() -> OpenProblem {
 		part: Some(SharedString::from("a")),
 		piece: None,
 		choices: None,
+		figure: None,
 		sent_after_open: true,
 	}
 }

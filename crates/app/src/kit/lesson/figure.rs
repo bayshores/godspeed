@@ -89,19 +89,19 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 pub(crate) const FIGURE_FILE: &str = "figure.svg";
 
 /// A teacher-drawn `visual` SVG figure on its sheet in Quiet's colors, with Download and Enlarge
-/// above it, or a quiet notice if it failed.
-pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: usize, accent: Hsla, cx: &mut App) -> AnyElement {
+/// above it, or a quiet notice if it failed. `name` keys its parts (`visual-3`, `problem-figure`).
+pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name: &str, accent: Hsla, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if let Some(reason) = &fig.failed {
 		return v_flex()
-			.id(reg(&format!("lesson:visual-failed-{at}")))
+			.id(reg(&format!("lesson:{name}-failed")))
 			.w_full()
 			.p(px(14.))
 			.gap(px(4.))
 			.rounded(tokens.radius.row)
 			.bg(tokens.surface.raised)
-			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.status.wrong).named("lesson", &format!("visual-failed-head-{at}")))
-			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("visual-failed-body-{at}")).wraps())
+			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.status.wrong).named("lesson", &format!("{name}-failed-head")))
+			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{name}-failed-body")).wraps())
 			.test_support()
 			.into_any_element();
 	}
@@ -117,16 +117,16 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, at: u
 	};
 	let svg = shown_svg(&fig.svg, inks);
 	let (save_page, open_page, open_svg) = (page.clone(), page.clone(), fig.svg.clone());
-	let download = figure_key("lesson", &format!("visual-download-{at}"), IconName::Download, "Download", tone).on_click(move |_, _, cx| {
+	let download = figure_key("lesson", &format!("{name}-download"), IconName::Download, "Download", tone).on_click(move |_, _, cx| {
 		let bytes = svg.as_bytes().to_vec();
 		save_page.update(cx, |page, cx| page.save_file(FIGURE_FILE, bytes, cx));
 	});
-	let enlarge = figure_key("lesson", &format!("visual-open-{at}"), IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| {
+	let enlarge = figure_key("lesson", &format!("{name}-open"), IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| {
 		let svg = SharedString::from(open_svg.to_string());
 		open_page.update(cx, |page, cx| page.enlarge(Enlarged::Figure(svg, accent), window, cx));
 	});
-	let picture = div().id(reg(&format!("lesson:visual-image-{at}"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support();
-	figure_sheet(&format!("lesson:visual-{at}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
+	let picture = div().id(reg(&format!("lesson:{name}-image"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support();
+	figure_sheet(&format!("lesson:{name}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
 }
 
 /// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over

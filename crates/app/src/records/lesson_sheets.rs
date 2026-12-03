@@ -50,6 +50,8 @@ pub(crate) struct OpenProblem {
 	pub(crate) piece: Option<ProblemPiece>,
 	/// Clickable choices on the problem plate, when the problem declares choices.
 	pub(crate) choices: Option<ProblemChoices>,
+	/// The teacher's figure, shown under the statement.
+	pub(crate) figure: Option<VisualFigure>,
 	/// True once the learner has sent any message after this problem opened.
 	pub(crate) sent_after_open: bool,
 }
@@ -147,18 +149,14 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 		.or_else(|| args["text"].as_str())
 		.unwrap_or("")
 		.to_owned();
-	let piece = messages
-		.iter()
-		.find(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == Some(call_id) && !m["isError"].truthy())
-		.and_then(|res| {
-			let details = &res["details"];
-			if statement.is_empty()
-				&& let Some(text) = details["text"].as_str()
-			{
-				statement = text.to_owned();
-			}
-			parse_problem_piece(&details["piece"])
-		});
+	let details = messages.iter().find(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == Some(call_id) && !m["isError"].truthy()).map(|res| &res["details"]);
+	if statement.is_empty()
+		&& let Some(text) = details.and_then(|d| d["text"].as_str())
+	{
+		statement = text.to_owned();
+	}
+	let piece = details.and_then(|d| parse_problem_piece(&d["piece"]));
+	let figure = details.and_then(|d| d["figure"].as_str()).filter(|svg| !svg.is_empty()).map(|svg| drawn_figure(call_id, svg));
 	let clean: HashSet<&str> = messages.iter().filter(|m| Role::ToolResult.is(m) && !m["isError"].truthy()).filter_map(|m| m["toolCallId"].as_str()).collect();
 	let owner_pos = messages.iter().position(|m| Role::Assistant.is(m) && m["content"].items().iter().any(|b| b["id"].as_str() == Some(call_id))).unwrap_or(0);
 	let part = messages[owner_pos..]
@@ -179,7 +177,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 		});
 	let sent_after_open = messages[owner_pos + 1..].iter().any(|m| Role::User.is(m));
 	let choices = parse_problem_choices(args);
-	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, sent_after_open })
+	Some(OpenProblem { tool_call_id: SharedString::from(active.tool_call_id), number, statement: SharedString::from(statement), part, piece, choices, figure, sent_after_open })
 }
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
@@ -227,7 +225,11 @@ pub(crate) fn extract_visual_result(msg: &Json) -> Option<VisualFigure> {
 		let notes = details["notes"].as_str().unwrap_or("The figure could not be drawn.");
 		return Some(VisualFigure { tool_call_id: SharedString::from(call_id.to_owned()), svg: SharedString::default(), failed: Some(SharedString::from(notes.to_owned())) });
 	}
-	Some(VisualFigure { tool_call_id: SharedString::from(call_id.to_owned()), svg: SharedString::from(svg.to_owned()), failed: None })
+	Some(drawn_figure(call_id, svg))
+}
+
+fn drawn_figure(call_id: &str, svg: &str) -> VisualFigure {
+	VisualFigure { tool_call_id: SharedString::from(call_id.to_owned()), svg: SharedString::from(svg.to_owned()), failed: None }
 }
 
 /// Fetches rendered PNG bytes for `piece` from `gs_services::spaces::citations::cited_page`.
@@ -364,7 +366,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn extract_open_problem_reads_statement_part_piece_choices_and_sent_flag() {
+	fn extract_open_problem_reads_statement_part_piece_choices_figure_and_sent_flag() {
 		let chat = json!({
 			"id": "chat_hw",
 			"messages": [
@@ -380,7 +382,8 @@ mod tests {
 					"toolName": "problem",
 					"isError": false,
 					"details": {
-						"piece": { "fileId": "f_hw1", "parts": [{ "page": 2, "crop": [0.1, 0.2, 0.9, 0.6], "aspect": 1.8 }] }
+						"piece": { "fileId": "f_hw1", "parts": [{ "page": 2, "crop": [0.1, 0.2, 0.9, 0.6], "aspect": 1.8 }] },
+						"figure": "<svg width=\"10\" height=\"10\"></svg>"
 					}
 				},
 				{ "role": "user", "content": "I used the power rule." },
@@ -401,6 +404,7 @@ mod tests {
 		let piece = open.piece.expect("piece");
 		assert_eq!(piece.file_id.as_ref(), "f_hw1");
 		assert_eq!(piece.page, 2);
+		assert_eq!(open.figure.map(|f| f.svg.to_string()).as_deref(), Some("<svg width=\"10\" height=\"10\"></svg>"));
 	}
 
 	#[test]

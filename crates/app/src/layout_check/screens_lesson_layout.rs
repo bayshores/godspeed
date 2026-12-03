@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{SharedString, px, size};
+use gpui_kit::{HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID, PAGE_BYTES};
@@ -38,6 +38,7 @@ pub(super) fn long_homework_problem() -> OpenProblem {
 		part: Some(SharedString::from("b")),
 		piece: None,
 		choices: None,
+		figure: None,
 		sent_after_open: true,
 	}
 }
@@ -57,6 +58,7 @@ fn printed_homework_problem() -> OpenProblem {
 			caption: SharedString::from("Week 6 slides.pdf, p. 12"),
 		}),
 		choices: None,
+		figure: None,
 		sent_after_open: false,
 	}
 }
@@ -190,6 +192,31 @@ fn check_printed_problem_visual_jump_and_end_notes() {
 		assert!(cx.update(|cx| page.read(cx).printed), "As printed toggle did not switch printed state");
 		let breaches_after = check_frame_rules(&mut cx, window, expected_width, false);
 		assert!(breaches_after.is_empty(), "printed problem (as printed) breaches at {window_width}:\n{}", breaches_after.join("\n"));
+	}
+
+	// 2b. A typed problem with the teacher's figure under it, opened whole where the strip folds it.
+	for (window_width, expected_width) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		let problem = OpenProblem {
+			statement: SharedString::from("A right triangle has legs $3$ and $4$. How long is its hypotenuse?"),
+			part: None,
+			figure: Some(VisualFigure { tool_call_id: SharedString::from("p_hw_3"), svg: SharedString::from(SAMPLE_SVG), failed: None }),
+			..long_homework_problem()
+		};
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+		settle(&mut cx, window);
+		let shown = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-figure")).is_some()).unwrap();
+		if !shown(&mut cx) {
+			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+			settle(&mut cx, window);
+		}
+		assert!(shown(&mut cx), "problem figure missing at {window_width}");
+		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+		assert!(breaches.is_empty(), "problem figure breaches at {window_width}:\n{}", breaches.join("\n"));
+		if window_width == 1500. {
+			headless::picture(&mut cx, window, "problem-figure-1500");
+		}
 	}
 
 	// 3. Visual SVG figure + jump-to-end key + multi-step plan fold across all 4 widths.

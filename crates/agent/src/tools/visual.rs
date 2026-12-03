@@ -1,6 +1,7 @@
 //! visual, the teacher's figure: the teacher writes the finished SVG, the server checks it, cuts
 //! its view box to the drawing, draws it once and hands the render back, and the lesson shows it
-//! under the reply. Every rule is checked before the drawing, so a refused call lists all its
+//! under the reply. A problem's `figure` goes through the same checks and shows under the problem;
+//! it rides the pose, which ends the turn. Every rule is checked before the drawing, so a refused call lists all its
 //! problems at once. A figure never ends the turn: the teacher sees its render at once and ends
 //! the turn itself.
 
@@ -215,28 +216,65 @@ fn for_the_check(svg: &str) -> String {
 	FIGURE_COLORS.iter().zip(CHECK_COLORS).fold(svg.to_owned(), |svg, (name, color)| svg.replace(name, color))
 }
 
-async fn draw(headless: &dyn HeadlessApi, args: &Json) -> Json {
-	let svg = match check(args["svg"].str_or_empty()) {
-		Ok(svg) => svg,
-		Err(problems) => return invalid_input_result(VISUAL_TOOL, &problems),
-	};
+/// The figure checked, cut to its drawing and sized as it is stored, with the render the teacher
+/// looks at; else every problem with it.
+async fn checked_figure(headless: &dyn HeadlessApi, svg: &str) -> Result<(String, Vec<u8>), Vec<String>> {
+	let svg = with_defaults(check(svg)?);
 	// Measuring reads fonts and lays out text: off the async threads. A figure this renderer
 	// cannot read keeps its view box, and the drawing below says why if nothing can draw it.
-	let svg = with_defaults(svg);
 	let colored = for_the_check(&svg);
 	let drawn = match gs_base::tasks::spawn_blocking("figure", move || drawn_box(&colored)).await {
-		Ok(Ok(None)) => return invalid_input_result(VISUAL_TOOL, &["The figure draws nothing.".to_owned()]),
+		Ok(Ok(None)) => return Err(vec!["The figure draws nothing.".to_owned()]),
 		Ok(Ok(Some(drawn))) => Some(drawn),
 		Ok(Err(_)) | Err(_) => None,
 	};
 	let svg = sized(&svg, drawn);
 	match headless.render_svg(&for_the_check(&svg)).await {
-		Ok(png) => json!({
-			"content": [text_block(SHOWN_TEXT), { "type": "image", "data": base64::encode(&png), "mimeType": "image/png" }],
-			"details": { "svg": svg },
-		}),
-		Err(error) => invalid_input_result(VISUAL_TOOL, &[format!("The figure cannot be drawn: {error}")]),
+		Ok(png) => Ok((svg, png)),
+		Err(error) => Err(vec![format!("The figure cannot be drawn: {error}")]),
 	}
+}
+
+fn image_block(png: &[u8]) -> Json {
+	json!({ "type": "image", "data": base64::encode(png), "mimeType": "image/png" })
+}
+
+async fn draw(headless: &dyn HeadlessApi, args: &Json) -> Json {
+	match checked_figure(headless, args["svg"].str_or_empty()).await {
+		Ok((svg, png)) => json!({ "content": [text_block(SHOWN_TEXT), image_block(&png)], "details": { "svg": svg } }),
+		Err(problems) => invalid_input_result(VISUAL_TOOL, &problems),
+	}
+}
+
+const ON_PROBLEM_TEXT: &str = "The figure under the problem, as the learner sees it. Wrong or hard to read: first thing next turn, say so in one line and draw it right with visual.";
+
+/// The problem tools' `figure` field, offered while the teacher may draw.
+pub(crate) fn with_figure_field(mut parameters: Json) -> Json {
+	if let Some(properties) = parameters.get_mut("properties").and_then(Json::as_obj_mut) {
+		properties.insert("figure", string("A figure shown under the statement while the learner works: the complete <svg viewBox=\"0 0 W H\">…</svg>, by the visual tool's rules. Never a Markdown image in the statement: the learner cannot see one."));
+	}
+	parameters
+}
+
+/// The pose's `figure` checked and drawn: None without one, the tool's refusal when it breaks a
+/// rule or figures are off (no `headless`).
+pub(crate) async fn problem_figure(headless: Option<&dyn HeadlessApi>, args: &Json, tool: &str) -> Result<Option<(String, Vec<u8>)>, Json> {
+	let Some(svg) = args["figure"].as_str().filter(|svg| !svg.trim().is_empty()) else { return Ok(None) };
+	let Some(headless) = headless else { return Err(invalid_input_result(tool, &["figure: the learner switched figures off. Pose it without one.".to_owned()])) };
+	checked_figure(headless, svg).await.map(Some).map_err(|problems| invalid_input_result(tool, &problems))
+}
+
+/// A posed problem's result with its figure: the render for the teacher, the SVG in `details`
+/// beside any page piece.
+pub(crate) fn with_figure(mut result: Json, figure: Option<(String, Vec<u8>)>) -> Json {
+	let Some((svg, png)) = figure else { return result };
+	let mut content = result["content"].items().to_vec();
+	content.extend([text_block(ON_PROBLEM_TEXT), image_block(&png)]);
+	result.set("content", content);
+	let mut details = if result["details"].as_obj().is_some() { result["details"].clone() } else { json!({}) };
+	details.set("figure", svg);
+	result.set("details", details);
+	result
 }
 
 pub(crate) fn visual_tool(headless: &Arc<dyn HeadlessApi>) -> FnTool {

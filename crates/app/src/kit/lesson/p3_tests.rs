@@ -215,6 +215,7 @@ fn choice_plates_and_visual_shots() {
 		part: Some("b".into()),
 		piece: None,
 		choices: None,
+		figure: None,
 		sent_after_open: false,
 	};
 	cx.update(|cx| {

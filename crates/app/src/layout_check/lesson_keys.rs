@@ -279,7 +279,7 @@ fn a_figure_enlarges_and_esc_closes_it() {
 		})
 	});
 	lesson.play(300);
-	lesson.press(&format!("visual-open-{at}"));
+	lesson.press(&format!("visual-{at}-open"));
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
 	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
@@ -373,6 +373,7 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 		part: None,
 		piece: None,
 		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
+		figure: None,
 		sent_after_open: false,
 	};
 	lesson.cx.update(|cx| {

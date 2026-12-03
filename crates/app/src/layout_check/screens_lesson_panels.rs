@@ -241,6 +241,7 @@ fn check_inline_rename_and_more_dialogs() {
 						caption: SharedString::from("Page 1"),
 					}),
 					choices: None,
+					figure: None,
 					sent_after_open: false,
 				}),
 				cx,
@@ -323,7 +324,7 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 	for (part, cut) in [(short, false), (long, true)] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = seed_panels(&mut cx, &frame);
-		let problem = OpenProblem { tool_call_id: SharedString::from("p_long_part"), number: Some(SharedString::from("1")), statement: SharedString::from(part), part: Some(SharedString::from("a")), piece: None, choices: None, sent_after_open: true };
+		let problem = OpenProblem { tool_call_id: SharedString::from("p_long_part"), number: Some(SharedString::from("1")), statement: SharedString::from(part), part: Some(SharedString::from("a")), piece: None, choices: None, figure: None, sent_after_open: true };
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 		settle(&mut cx, window);
 		click_in_sight(&mut cx, window, ctl("head", "document"));

@@ -149,7 +149,7 @@ pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<L
 	let recall = free_recall(enabled);
 	let question = if recall { study_explain_tool(&ctx.teacher.plan, &order) } else { parts.guessing(study_quiz_tool(&ctx.teacher.plan, &order)) };
 	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan);
-	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref()));
+	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), ctx.teacher.side.figures(enabled)));
 	if !recall {
 		tools.push(plot_tool(parts));
 	}
