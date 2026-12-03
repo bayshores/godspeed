@@ -46,7 +46,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			title: "Update CSE 21 deadlines from the syllabus".into(),
 			updated_at: now - 55 * 60_000,
 			agent: "claude".into(),
-			model: Some("claude-opus-4-5".into()),
+			model: Some("opus".into()),
 			space_id: None,
 			running: true,
 			asking: true,
@@ -66,10 +66,11 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 
 fn sample_models() -> Vec<Model> {
 	vec![
-		// Claude Code's own default row as the runtime names it, then two models.
+		// Claude Code's list as the runtime reads it: its own default row, named for the model it
+		// runs, then its alias rows.
 		Model { id: "default".into(), name: "Default (Opus 5.5)".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: None },
-		Model { id: "claude-opus-4-5".into(), name: "Opus 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
-		Model { id: "claude-haiku-4-5".into(), name: "Haiku 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "opus".into(), name: "Opus".into(), default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "haiku".into(), name: "Haiku".into(), default: false, efforts: Vec::new(), default_effort: None },
 	]
 }
 
@@ -117,7 +118,7 @@ fn active_date_chat() -> AskChatLoad {
 
 fn active_plan_chat() -> AskChatLoad {
 	AskChatLoad {
-		model: Some("claude-opus-4-5".into()),
+		model: Some("opus".into()),
 		effort: None,
 		lines: vec![TalkLine {
 			key: "u1".into(),
@@ -225,7 +226,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	save_png(cx, window, "ask-model-menu-1500.png");
 	click_and_settle(cx, window, ctl("menu", "ask-effort-3"));
 	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
-	// Switch to Opus 4.5, which takes no effort: its menu lists no effort levels.
+	// Switch to Opus, which takes no effort: its menu lists no effort levels.
 	click_and_settle(cx, window, ctl("ask", "model"));
 	click_and_settle(cx, window, ctl("menu", "ask-model-1"));
 	click_and_settle(cx, window, ctl("ask", "model"));

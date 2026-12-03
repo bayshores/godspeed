@@ -8,7 +8,6 @@ use gpui_kit::SharedString;
 use gs_core::messages::native_messages::{failed_output_call_ids, user_facing_text_of};
 use gs_core::messages::role::Role;
 use gs_json::Json;
-use gs_services::app::agent_models::Model;
 
 use crate::derive::learner_files::{LearnerFile, learner_said};
 
@@ -203,16 +202,6 @@ pub(crate) fn other_agent(agent: &str) -> (&'static str, &'static str) {
 	}
 }
 
-/// The model label shown on `ModelKey`: the name of the model `current` names, or of the agent's
-/// default for None, else the raw id when the list hasn't loaded yet.
-pub(crate) fn shown_model(models: &[Model], current: Option<&str>) -> Option<SharedString> {
-	let current = current.filter(|id| !id.is_empty());
-	match Model::find(models, current) {
-		Some(model) => Some(model.name.clone().into()),
-		None => current.map(|id| SharedString::from(id.to_owned())),
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
@@ -279,20 +268,11 @@ mod tests {
 	}
 
 	#[test]
-	fn talk_error_and_model_labels_match_expected_wording() {
+	fn talk_errors_and_agent_labels_match_expected_wording() {
 		assert_eq!(talk_error("Stream connection lost").retry, Some(TalkRetry::Read));
 		assert_eq!(talk_error("Your input could not be saved.").retry, None);
 		assert_eq!(talk_error("model error").retry, Some(TalkRetry::Again));
 
-		let row = |id: &str, name: &str, default: bool| Model { id: id.into(), name: name.into(), default, efforts: Vec::new(), default_effort: None };
-		let models = vec![row("sonnet", "Sonnet 4.5", true), row("opus", "Opus 4.5", false)];
-		assert_eq!(shown_model(&models, None).as_deref(), Some("Sonnet 4.5"));
-		assert_eq!(shown_model(&models[1..], None), None, "no default row names no model");
-		assert_eq!(shown_model(&models, Some("opus")).as_deref(), Some("Opus 4.5"));
-		assert_eq!(shown_model(&models, Some("custom")).as_deref(), Some("custom"));
-		// Claude Code's own default row, as the runtime names it, for no pick and a saved `default`.
-		let claude = vec![row("default", "Default (Opus 5.5)", true), row("sonnet", "Sonnet 5.5", false)];
-		assert_eq!((shown_model(&claude, None).as_deref(), shown_model(&claude, Some("default")).as_deref()), (Some("Default (Opus 5.5)"), Some("Default (Opus 5.5)")));
 		assert_eq!(agent_label("claude"), "Claude Code");
 		assert_eq!(other_agent("claude"), ("codex", "Codex"));
 	}

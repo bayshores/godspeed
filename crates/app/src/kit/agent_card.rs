@@ -14,7 +14,8 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::agent_models::Model;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
-use crate::derive::effort::{EffortChoice, effort_choices, model_choices};
+use crate::derive::effort::{EffortChoice, effort_choices};
+use crate::derive::models::model_choices;
 use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_label, agent_ready, card_rows, compact_card};
 use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select};
 use crate::kit::field::field;
@@ -267,7 +268,7 @@ fn draw_model_row(state: &Entity<AgentSetupState>, models: &[Model], saved: Opti
 	let ids: Vec<Option<String>> = choices.into_iter().map(|choice| choice.model).collect();
 	let pick_state = state.clone();
 	let control = select(
-		SelectSpec { id: "agent-model".into(), page: PAGE, thing: "model".into(), placeholder: "Default".into(), options, picked: Some(picked) },
+		SelectSpec { id: "agent-model".into(), page: PAGE, thing: "model".into(), placeholder: saved.unwrap_or("Default").to_owned().into(), options, picked },
 		Rc::new(move |idx, _, cx| {
 			let choice = ids.get(idx).cloned().flatten();
 			pick_state.update(cx, |s, cx| s.pick_model(choice, cx));

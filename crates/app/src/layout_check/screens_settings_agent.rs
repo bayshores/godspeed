@@ -19,7 +19,6 @@ use gs_services::app::agent_models::Model;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
-use crate::derive::effort::model_choices;
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
 use crate::kit::keys::{Key, KeyKind};
@@ -167,7 +166,7 @@ pub(super) fn sample_folder() -> AgentFolderView {
 		short: "~/godspeed".to_owned(),
 		start_commands: HashMap::new(),
 		picked_agent: Some(FolderAgent::Claude),
-		models: HashMap::from([("claude", "claude-sonnet-4-6".to_owned())]),
+		models: HashMap::from([("claude", "sonnet".to_owned())]),
 		efforts: HashMap::from([("claude", "high".to_owned())]),
 	}
 }
@@ -175,11 +174,12 @@ pub(super) fn sample_folder() -> AgentFolderView {
 pub(super) fn sample_models() -> AgentModelsList {
 	AgentModelsList {
 		agent: FolderAgent::Claude,
-		// Claude Code's own default row as the runtime names it, then two models.
+		// Claude Code's list as the runtime reads it: its own default row, named for the model it
+		// runs, then its alias rows.
 		models: vec![
 			Model { id: "default".to_owned(), name: "Default (Opus 5.5)".to_owned(), default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
-			Model { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), default: false, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
-			Model { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), default: false, efforts: Vec::new(), default_effort: None },
+			Model { id: "sonnet".to_owned(), name: "Sonnet".to_owned(), default: false, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
+			Model { id: "haiku".to_owned(), name: "Haiku".to_owned(), default: false, efforts: Vec::new(), default_effort: None },
 		],
 	}
 }
@@ -399,9 +399,6 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 /// The Model picker lists one Default row, which names the model it runs, then the models; Claude
 /// Code's own `default` row is that Default row, not a second one.
 fn check_model_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	let (choices, _) = model_choices(&sample_models().models, None);
-	assert!(choices.iter().all(|choice| !choice.label.contains("Default (Default")), "{choices:?}");
-	assert_eq!(choices[0].label, "Default (Opus 5.5)");
 	super::click_and_settle(cx, window, ctl("agent", "model"));
 	let rows = cx
 		.update_window(window, |_, window, _| {
@@ -412,7 +409,7 @@ fn check_model_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 			}).collect::<Vec<_>>()
 		})
 		.unwrap();
-	assert_eq!(rows, ["ctl:menu:model-default", "ctl:menu:model-claude-sonnet-4-6", "ctl:menu:model-claude-opus-4-6"], "one Default row, then the models");
+	assert_eq!(rows, ["ctl:menu:model-default", "ctl:menu:model-sonnet", "ctl:menu:model-haiku"], "one Default row, then the models");
 	headless::picture(cx, window, "settings-teacher-model-open-1500");
 	super::click_and_settle(cx, window, ctl("agent", "model"));
 }
@@ -434,7 +431,7 @@ fn check_effort_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, har
 		harness.update(cx, |h, cx| {
 			let setup = h.teacher.read(cx).agent_setup.clone();
 			let mut folder = sample_folder();
-			folder.models.insert("claude", "claude-opus-4-6".to_owned());
+			folder.models.insert("claude", "haiku".to_owned());
 			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(folder), Some(sample_models()), None, cx));
 			cx.notify();
 		});
