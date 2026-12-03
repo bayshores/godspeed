@@ -2,7 +2,7 @@
 //! Dock or the Start menu has its stderr thrown away, so its stderr goes to this file instead:
 //! every `eprintln`, a panic's message and place, and the C++ runtime's last line before an abort.
 //! The redirect is at the file-descriptor level, so code outside Rust writes there too. A start
-//! that finds the file over 5 MB moves it to `main.log.1` first.
+//! that finds the file over 5 MB moves it to `main.old.log` first.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
@@ -32,14 +32,14 @@ pub(crate) fn send_stderr_to_file(data: &Path) {
 	}
 }
 
-/// Opens `main.log` for appending, after moving a file over the cap to `main.log.1`, and writes
+/// Opens `main.log` for appending, after moving a file over the cap to `main.old.log`, and writes
 /// the start line.
 fn open(folder: &Path) -> io::Result<File> {
 	std::fs::create_dir_all(folder)?;
 	let path = folder.join("main.log");
 	if std::fs::metadata(&path).is_ok_and(|meta| over_cap(meta.len())) {
-		// Replaces an older `main.log.1` on every OS.
-		std::fs::rename(&path, folder.join("main.log.1"))?;
+		// Replaces an older `main.old.log` on every OS.
+		std::fs::rename(&path, folder.join("main.old.log"))?;
 	}
 	let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
 	file.write_all(start_line(&gs_base::time::iso_now(), std::process::id()).as_bytes())?;
@@ -145,10 +145,10 @@ mod tests {
 		let text = std::fs::read_to_string(logs.join("main.log")).unwrap();
 		assert_eq!(text.matches(" started (").count(), 2, "{text}");
 
-		gs_base::fsx::write_text_atomic(&logs.join("main.log.1"), "older").unwrap();
+		gs_base::fsx::write_text_atomic(&logs.join("main.old.log"), "older").unwrap();
 		gs_base::fsx::write_atomic(&logs.join("main.log"), &vec![b'x'; 5 * 1024 * 1024 + 1], None).unwrap();
 		drop(open(&logs).unwrap());
-		assert_eq!(std::fs::metadata(logs.join("main.log.1")).unwrap().len(), 5 * 1024 * 1024 + 1);
+		assert_eq!(std::fs::metadata(logs.join("main.old.log")).unwrap().len(), 5 * 1024 * 1024 + 1);
 		assert!(std::fs::read_to_string(logs.join("main.log")).unwrap().starts_with('['));
 		std::fs::remove_dir_all(&root).unwrap();
 	}
