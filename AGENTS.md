@@ -51,18 +51,18 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **Where code goes**
 - `src/frontend`: what the browser runs, built by Vite (`index.html`, `main.tsx`, `routes/` for the router and its screens, `components/`, `lib/`, `globals.css`, `fonts/`). `src/shared/core`: pure TypeScript logic, only what the frontend uses. `crates/`: all Rust. `crates/shell`: the desktop app (Tauri). Server crates: see `docs/rust-server.md`.
-- Tests sit in the matching place: `tests/frontend`, `tests/shared`, `tests/desktop` (the shim and `scripts/`), `tests/repo` (checks of the repo itself). Rust tests sit beside their crate. Shared helpers and `fixtures/` stay in `tests/` itself.
+- Tests sit in the matching place: `tests/frontend`, `tests/shared`, `tests/desktop` (`scripts/` and the Claude helper), `tests/repo` (checks of the repo itself). Rust tests sit beside their crate. Shared helpers and `fixtures/` stay in `tests/` itself.
 
 **One job per file**
 - Pure logic lives in `src/shared/core` (or a `*-model.ts` next to its component) with unit tests. Components render, hooks fetch. `src/frontend/routes` holds the router, its loaders and screens. Server crates own everything behind `/api`.
-- No import cycles. Keep the import law (`eslint.config.mjs`).
+- No import cycles. In the React screens, keep the import law (`eslint.config.mjs`), which lint no longer checks.
 - Split a file that does two jobs when you touch it. Never grow it further.
 
 **One owner, one way**
 - Search before you write (`graphify query`): a helper, hook, type or component that does the job is used, not copied. The second copy is the moment to make the shared one.
 - Server data has one owner in the browser (a provider or one hook). Every other component reads from it. Never fetch the same record a second time and keep the copies in step with an event.
-- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`. Lint fails any other `fetch`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason.
-- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. Lint fails any other `localStorage` or `sessionStorage`.
+- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason. Lint no longer checks it.
+- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. Lint no longer checks it.
 - A hook that loads server data is built on `useServerResource` (newest read wins, reloads on the events it names and on reconnect). A request started by a click runs through `useGuardedAction` (busy, error line, no double send).
 - To change one field, send that field; the server merges it under its lock (as `PATCH /api/settings/general` does). Never read a record, change it and send the whole thing back.
 - A fixed set of values (a role, a status, a kind) is one type with its values named once, never the same strings compared in many files. Saved text stays the same.
@@ -74,7 +74,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **Failures are seen**
 - No silent failure: an error is shown, logged with where it happened, or handled for a stated reason. A damaged data file is kept aside, never read as empty and overwritten. Rust specifics: `docs/rust-server.md`.
-- A box allowed to stretch past what it holds carries `data-fills="<reason>"`, which the layout check reads. Nothing else exempts a box from its hollow-box finding.
+- A box in the gpui app allowed to stretch past what it holds is registered with `reg_fills` and its reason, which the layout gate reads. Nothing else exempts a box from its hollow-box finding.
 
 **Plain names and short comments**
 - One name per idea, everywhere (UI, code, tools, tests). Example: "deadline", never mixed with "exam" or "assignment".

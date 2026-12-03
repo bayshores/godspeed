@@ -35,17 +35,21 @@ jobs:
         with:
           fetch-depth: 0
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
-      # downloaded files are kept in the cache, one copy per runner image.
+      # downloaded files are kept in the cache, one copy per runner image. The key is CI's own, as
+      # release.yml installs more packages and must not restore this smaller set. This job seldom
+      # runs on main, so it falls back on release.yml's fuller set.
       - name: Runner image
         id: image
-        run: echo "key=apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
         id: apt
         uses: actions/cache/restore@v6
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
-          restore-keys: apt-
+          restore-keys: |
+            gpui-apt-
+            apt-
       # The gpui app's web view links against WebKitGTK, its X11 keyboard code against xkbcommon-x11
       # and its audio playback against ALSA; ONNX Runtime's download at build time needs OpenSSL.
       - name: Linux packages for the gpui app
@@ -69,6 +73,8 @@ jobs:
         run: rustup toolchain install
       # Other branches and pull requests restore main's caches but save none, so they never push
       # main's out of the repository's 10 GB.
+      # On main this job seldom runs, so the Rust cache branches restore is mostly the one release.yml's
+      # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids equal.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -153,7 +159,7 @@ jobs:
       - name: This week's key for the downloaded Linux packages
         if: runner.os == 'Linux'
         id: debs
-        run: echo "key=debs-jammy-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        run: echo "key=gpui-debs-jammy-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
         if: runner.os == 'Linux'
         id: debs-restore
@@ -161,7 +167,7 @@ jobs:
         with:
           path: /var/cache/debs
           key: ${{ steps.debs.outputs.key }}
-          restore-keys: debs-jammy-
+          restore-keys: gpui-debs-jammy-
       - name: Linux packages (Ubuntu 22.04 container)
         if: runner.os == 'Linux'
         run: |

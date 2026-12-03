@@ -56,7 +56,7 @@ A change is done when `npm run check` passes in CI. It reaches `main` by the ste
 
 ## Heavy jobs on the Mac
 
-Several agent panes share one Mac, and two heavy jobs at once have crashed it. `npm run check`, `npm run rust:check` and `npm run layout` take the lock themselves. Run every other cargo build or test through `node scripts/heavy.mjs "<command>"`. Heavy jobs then run one at a time across all panes and worktrees, in the order they asked.
+Several agent panes share one Mac, and two heavy jobs at once have crashed it. `npm run check`, `npm run rust:check`, `npm run rust:check:shell` and `npm run layout` take the lock themselves. Run every other cargo build or test through `node scripts/heavy.mjs "<command>"`. Heavy jobs then run one at a time across all panes and worktrees, in the order they asked.
 
 | Rule | Why |
 |---|---|

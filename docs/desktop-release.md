@@ -118,7 +118,7 @@ It then fetches the model and pdfium, compiles the icon, runs `stage-app.mjs --a
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, lint, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. None of it checks the React screens or the Tauri shell, which are deprecated; the release workflow below still builds them.
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, lint, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. None of it checks the React screens or the Tauri shell, which are deprecated; the release workflow below still builds them and checks the shell.
 - `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it.
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
@@ -137,7 +137,7 @@ Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache
 
 Push tag `v<package.json version>`.
 
-1. `quality` checks the tag matches `package.json`, then runs `npm run check`.
+1. `quality` checks the tag matches `package.json`, then runs `npm run check` and `npm run rust:check:shell`, the Tauri shell's tests and clippy runs, which `npm run check` leaves out ([checks.md](checks.md#the-old-app)). The shell is checked only here until releases ship the gpui app.
 2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `src/shared/changelog.json`. A version with no notes, a published release or two matching releases fail it.
 3. The four `package` jobs check every secret is set, then build, sign, check and upload their downloads to the draft.
 4. The four `checks` jobs run the debug checks beside them.

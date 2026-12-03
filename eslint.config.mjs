@@ -3,8 +3,9 @@ import tsParser from "@typescript-eslint/parser";
 import importPlugin from "eslint-plugin-import";
 
 /**
- * ESLint with one job here: enforce the import law (docs/architecture/02-layers-and-the-import-law.md).
- * It is not a style linter.
+ * The import law of the React screens (docs/architecture/02-layers-and-the-import-law.md). It is not
+ * a style linter. The React screens are deprecated (the gpui app replaces them) and left out below,
+ * so these rules check nothing today; lint only parses the kept TypeScript.
  *
  *   src/frontend/**   imports only "@/shared/core" (the pure core barrel)
  *   src/frontend/**   talks to the server only through lib/api.ts and keeps browser
@@ -12,8 +13,7 @@ import importPlugin from "eslint-plugin-import";
  *   src/frontend/**   opens no right-click menu: every action has a visible control
  *   src/frontend/**   takes its sizes, corners, timings and layers from the names in globals.css
  *
- * tests/ and scripts/ are outside the law. The React screens, their tests and their build are
- * deprecated (the gpui app replaces them), so they are not linted.
+ * tests/ and scripts/ are outside the law.
  */
 
 const FRONTEND_MESSAGE =
@@ -69,6 +69,7 @@ const FETCH_ALLOWED = [
 
 export default defineConfig([
 	globalIgnores(["node_modules/**", "data/**", "scripts/**", "dist/**", "dist-ui/**", ".claude/**", "crates/**", "target/**", ".stage/**", ".dev-resources/**"]),
+	// The old app (docs/checks.md, "The old app").
 	globalIgnores(["src/**", "tests/frontend/**", "tests/shared/**", "tests/perf/**", "tests/*.{ts,tsx}", "vite.config.ts"]),
 	{
 		files: ["**/*.{js,mjs,ts,tsx}"],

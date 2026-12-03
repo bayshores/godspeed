@@ -2,7 +2,14 @@
 
 What stops messy code, when each check runs, and how a change reaches `main`. Read before landing a branch, adding a check or adding an exception.
 
-A rule that is only written down gets broken. A kind of mistake is stopped by a check in `npm run check`, so each row below names the check, not the rule. The checks cover the gpui app, the Rust crates but the Tauri shell, the scripts and the repo itself; the deprecated React screens (`src/`, `tests/frontend`, `tests/shared`) and the Tauri shell (`crates/shell`) are no longer checked.
+A rule that is only written down gets broken. A kind of mistake is stopped by a check in `npm run check`, so each row below names the check, not the rule. The checks cover the gpui app, the Rust crates, the scripts and the repo itself, and leave out the old app (below).
+
+## The old app
+
+The deprecated React screens and the Tauri shell are the old app: `src/`, `tests/frontend`, `tests/shared`, `tests/perf`, the test files at the top of `tests/`, `vite.config.ts` and `crates/shell`. `npm run check` and CI's `ci.yml` leave it out, each tool by its own setting: the `npm test` globs and `--exclude gs-shell` in `package.json`, `tsconfig.check.json`, the ignores in `eslint.config.mjs`, and `OLD_APP` in `tests/repo/repo-source.ts` for the repo checks. A change to the set changes all five.
+
+- The Tauri shell is checked only at release, until releases ship the gpui app: the release workflow's gates (`release.yml`, `quality`) run `npm run rust:check:shell`, its tests and clippy runs.
+- The React checks moved to `tests/frontend`, where nothing runs them. Their lists stay in `tests/repo/exceptions/` (`core-tests-reach-inside`, `css-unused`, `own-headings`, `small-labels`), still guarded by the ratchet.
 
 ## When the checks run
 

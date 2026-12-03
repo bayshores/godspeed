@@ -13,12 +13,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { EXTENSION, leadsTo, readRepo, type Repo, wordsOf } from "./repo-source.ts";
+import { EXTENSION, leadsTo, OLD_APP, readRepo, type Repo, wordsOf } from "./repo-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/comment-names.json";
-// The deprecated React screens, their tests and the Tauri shell are no longer checked.
-const OLD_APP = /^(?:src\/|tests\/(?:frontend|shared|perf)\/|tests\/[^/]+\.tsx?$|crates\/shell\/|vite\.config\.ts$)/;
 // The letter is a capital alone, so "a round of work" and "round a corner" stay.
 const HISTORY = /\b(?:[Oo]wner ruling|[Ff]or now|(?:[Pp]hase|[Rr]ound|[Ww]ave) (?:\d+|[A-H]))\b/g;
 

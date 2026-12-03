@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
-      # downloaded files are kept in the cache, one copy per runner image (shared with CI).
+      # downloaded files are kept in the cache, one copy per runner image.
       - name: Runner image
         id: image
         run: echo "key=apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
@@ -91,6 +91,8 @@ jobs:
       - run: node scripts/fetch-onnxruntime.mjs
       - run: node scripts/fetch-pdfium.mjs
       - run: npm run check
+      # The Tauri shell this workflow packages, which npm run check leaves out (docs/checks.md).
+      - run: npm run rust:check:shell
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 
