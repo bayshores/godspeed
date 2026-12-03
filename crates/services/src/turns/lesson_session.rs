@@ -6,7 +6,8 @@
 //! which gets the summary and the kept tail. A session with no hash and nothing seen is a chat
 //! from the teacher's terminal, which goes on as it is. An open session stays open between turns
 //! and closes after 10 idle minutes. A reasoning effort the model does not offer is not sent, so
-//! the model's own default runs.
+//! the model's own default runs. Where the agent names its default (Codex), a new or resumed
+//! session is sent it, since a resumed one would otherwise keep the effort it last had.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -115,7 +116,7 @@ impl SessionPlan {
 			cwd: self.cwd.clone(),
 			read_dirs: vec![self.attachments.clone()],
 			model: self.model.clone(),
-			effort: effort.sent.clone(),
+			effort: effort.sent.clone().or_else(|| effort.default.clone()),
 			instructions: self.prompt.clone(),
 			tools: self.tools.clone(),
 			resume: resume.map(str::to_owned),
@@ -148,11 +149,12 @@ impl Effort {
 	}
 }
 
-/// The effort the plan's turn sends. The model's levels are looked up only when an effort is
-/// wanted or the chat's open session has one, since Claude Code starts a program to list them.
+/// The effort the plan's turn sends. Claude Code starts a program to list its models and names
+/// no default, so its levels are looked up only when an effort is wanted or the chat's open
+/// session has one. Codex lists them on its open connection, and its default is always needed.
 async fn effort_for(app: &App, plan: &SessionPlan) -> Effort {
 	let open_has_one = app.turns.sessions.lock().get(&plan.chat_id).is_some_and(|kept| kept.effort.is_some());
-	if plan.effort.is_none() && !open_has_one {
+	if plan.effort.is_none() && !open_has_one && plan.runtime.agent() == FolderAgent::Claude {
 		return Effort { sent: None, default: None };
 	}
 	let model = plan.runtime.model(plan.model.as_deref()).await.unwrap_or_else(|err| {

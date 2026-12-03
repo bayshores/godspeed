@@ -420,6 +420,23 @@ async fn a_new_lesson_session_starts_on_the_picked_model() {
 	}
 }
 
+/// A Codex thread with no effort saved is sent its model's default with its first turn, opened or
+/// resumed, so a resumed thread cannot keep an effort it had before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_thread_runs_at_its_models_default_effort_when_none_is_saved() {
+	let fx = lesson_on("session-codex-effort", None, vec![vec![text("Sets.")], vec![text("More.")], vec![text("Again.")]], FakeAgent::codex_runtime);
+	for words in ["Teach me sets", "Go on"] {
+		fx.say(words).await;
+		fx.settled().await;
+	}
+	fx.app.turns.sessions.lock().clear();
+	fx.say("And again").await;
+	fx.settled().await;
+	assert_eq!(fx.requests("thread/resume").len(), 1, "the last turn resumed the thread");
+	let efforts: Vec<Json> = fx.requests("turn/start").iter().map(|start| start["params"]["effort"].clone()).collect();
+	assert_eq!(efforts, [json!("medium"), Json::Null, json!("medium")]);
+}
+
 /// Try again after a failed reply runs on from the record on a new session: the agent hears the
 /// learner's line once and answers it once, and the record holds the line once.
 #[tokio::test(flavor = "multi_thread")]
