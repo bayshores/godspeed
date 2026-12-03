@@ -19,10 +19,34 @@ pub struct Model {
 	pub default_effort: Option<String>,
 }
 
+/// The id of the row that stands for the agent's own default instead of naming one model (Claude
+/// Code's `default`). A saved model of this id reads as no pick.
+pub(crate) const OWN_DEFAULT: &str = "default";
+
+/// The words for the default that runs `model`.
+pub(crate) fn default_name(model: &str) -> String {
+	format!("Default ({model})")
+}
+
 impl Model {
 	/// The model `id` names, or the agent's default for None.
 	pub fn find<'a>(models: &'a [Model], id: Option<&str>) -> Option<&'a Model> {
 		models.iter().find(|model| id.map_or(model.default, |id| model.id == id))
+	}
+
+	/// Whether the row only stands for the agent's own default, which a picker's Default row
+	/// already is.
+	pub fn stands_for_default(&self) -> bool {
+		self.id == OWN_DEFAULT
+	}
+
+	/// The Default row's label, what runs when no model is saved: "Default (Opus 5.5)".
+	pub fn default_label(models: &[Model]) -> String {
+		match Model::find(models, None) {
+			Some(model) if model.stands_for_default() => model.name.clone(),
+			Some(model) => default_name(&model.name),
+			None => "Default".to_owned(),
+		}
 	}
 
 	/// Whether the model takes `level`: one it does not is never sent, so its default runs.
@@ -78,5 +102,17 @@ mod tests {
 		assert_eq!((found(Some("sonnet")), found(None), found(Some("gone"))), (Some("sonnet"), Some("default"), None));
 		assert!(models[0].offers("high"));
 		assert!(!models[0].offers("max") && !models[1].offers("high"));
+	}
+
+	#[test]
+	fn the_default_row_names_the_model_it_runs_once() {
+		let mut claude = [model("default", true, &[]), model("sonnet", false, &[])];
+		claude[0].name = "Default (Opus 5.5)".into();
+		assert_eq!(Model::default_label(&claude), "Default (Opus 5.5)");
+		assert!(claude[0].stands_for_default() && !claude[1].stands_for_default());
+		let codex = [model("gpt-5.5", true, &[]), model("gpt-5.5-mini", false, &[])];
+		assert_eq!(Model::default_label(&codex), "Default (GPT-5.5)");
+		assert!(!codex[0].stands_for_default());
+		assert_eq!(Model::default_label(&codex[1..]), "Default");
 	}
 }

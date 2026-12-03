@@ -17,6 +17,7 @@ pub(crate) mod lesson;
 pub(crate) mod lesson_dock;
 pub(crate) mod lesson_layout;
 pub(crate) mod mock;
+pub(crate) mod models;
 pub(crate) mod next;
 pub(crate) mod plan_map;
 pub(crate) mod progress;

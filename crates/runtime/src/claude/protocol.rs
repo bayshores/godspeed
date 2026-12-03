@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gs_json::{Json, json};
 
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict, token_count};
-use crate::models::Model;
+use crate::models::{Model, OWN_DEFAULT, default_name};
 use crate::session::SessionSpec;
 
 /// The helper's MCP server for godspeed's tools; Claude Code names them `mcp__<server>__<tool>`.
@@ -57,17 +57,32 @@ pub(crate) fn models(id: &str, program: &ClaudeProgram) -> Json {
 /// Claude Code's own default (its `default` row), and its effort levels. The SDK names no model's
 /// default level.
 fn model_list(models: &Json) -> Vec<Model> {
-	models
-		.items()
+	let items = models.items();
+	items
 		.iter()
-		.map(|model| Model {
-			id: model["value"].str_or_empty().to_owned(),
-			name: model["displayName"].str_or_empty().to_owned(),
-			default: model["value"].as_str() == Some("default"),
-			efforts: model["supportedEffortLevels"].strs().into_iter().map(str::to_owned).collect(),
-			default_effort: None,
+		.map(|model| {
+			let default = model["value"].as_str() == Some(OWN_DEFAULT);
+			Model {
+				id: model["value"].str_or_empty().to_owned(),
+				name: if default { default_row_name(model, items) } else { model["displayName"].str_or_empty().to_owned() },
+				default,
+				efforts: model["supportedEffortLevels"].strs().into_iter().map(str::to_owned).collect(),
+				default_effort: None,
+			}
 		})
 		.collect()
+}
+
+/// The `default` row's name, which names the model it runs ("Default (Opus 5.5)"), since its own
+/// ("Default (recommended)") does not: the model its description starts with ("Opus 5.5 · Best for
+/// everyday, complex tasks"), else the name of the listed row it resolves to, else "Default".
+fn default_row_name(row: &Json, items: &[Json]) -> String {
+	let described = row["description"].as_str().and_then(|text| text.split_once(" · ")).map(|(name, _)| name.trim());
+	let listed = || {
+		let resolved = row["resolvedModel"].as_str().filter(|id| !id.is_empty())?;
+		items.iter().find(|model| model["value"].as_str() != Some(OWN_DEFAULT) && model["resolvedModel"].as_str() == Some(resolved))?["displayName"].as_str()
+	};
+	described.filter(|name| !name.is_empty()).or_else(listed).filter(|name| !name.is_empty()).map_or_else(|| "Default".to_owned(), default_name)
 }
 
 /// Whether an SDK message says Claude Code's sign-in was refused.

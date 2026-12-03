@@ -4,6 +4,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::protocol::{FromHelper, from_helper};
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::session::{Runtime, Session, SessionSpec};
 use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
@@ -223,18 +224,33 @@ async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_
 		// What the SDK's supportedModels() gives, trimmed.
 		let models = json!([
 			{ "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
-			{ "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "description": "Most efficient for simpler tasks" },
+			{ "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "description": "Sonnet 5.5 · Most efficient for everyday tasks" },
 		]);
 		peer.send(&json!({ "type": "models", "id": "m1", "models": models })).await;
 	});
 	let listed: Vec<(String, String, bool, Vec<String>)> = models.unwrap().into_iter().map(|model| (model.id, model.name, model.default, model.efforts)).collect();
 	let efforts = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
-	assert_eq!(listed, [("default".to_owned(), "Default (recommended)".to_owned(), true, efforts), ("sonnet".to_owned(), "Sonnet 5.5".to_owned(), false, Vec::new())]);
+	// The default row names the model its description starts with, not "Default (recommended)".
+	assert_eq!(listed, [("default".to_owned(), "Default (Opus 5.5)".to_owned(), true, efforts), ("sonnet".to_owned(), "Sonnet".to_owned(), false, Vec::new())]);
 	// The list is kept: no second question, and None names the default row.
-	assert_eq!(runtime.model(Some("sonnet")).await.unwrap().map(|model| model.name), Some("Sonnet 5.5".to_owned()));
+	assert_eq!(runtime.model(Some("sonnet")).await.unwrap().map(|model| model.name), Some("Sonnet".to_owned()));
 	let default = runtime.model(None).await.unwrap().unwrap();
 	assert_eq!((default.id.as_str(), default.default_effort), ("default", None), "Claude Code names no default level");
 	assert_eq!(runtime.model(Some("haiku")).await, Ok(None));
+}
+
+#[test]
+fn the_default_row_names_its_described_model_else_the_listed_row_it_resolves_to_else_plain_default() {
+	let names = |models: gs_json::Json| match from_helper(&gs_json::stringify(&json!({ "type": "models", "id": "m1", "models": models }))) {
+		Ok(FromHelper::Models { models: Ok(models), .. }) => models.into_iter().map(|model| model.name).collect::<Vec<_>>(),
+		other => panic!("{other:?}"),
+	};
+	// The shape Claude Code lists: its alias rows say only "Opus", the version is in the description.
+	let default = |description: &str| json!({ "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": description });
+	let opus = json!({ "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus", "description": "Opus 5.5 · Most capable for ambitious work" });
+	assert_eq!(names(json!([default("Opus 5.5 · Best for everyday, complex tasks"), opus.clone()])), ["Default (Opus 5.5)", "Opus"]);
+	assert_eq!(names(json!([default("Use the default model"), opus])), ["Default (Opus)", "Opus"]);
+	assert_eq!(names(json!([default("Use the default model")])), ["Default"]);
 }
 
 #[tokio::test]
