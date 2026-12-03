@@ -3,19 +3,21 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Entity, Pixels, TestSupportExt as _, div, px};
 
+use crate::frame::Frame;
 use crate::kit::keys;
-use crate::kit::not_built;
 use crate::kit::reg;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
-/// The new learner's `"Your spaces"` sheet card with `"Add a space"`.
-pub(super) fn new_learner_row(width: Pixels, cx: &App) -> AnyElement {
+/// The new learner's `"Your spaces"` sheet card with `"Add a space"`, which opens the same dialog as
+/// the `+` menu's Add a space.
+pub(super) fn new_learner_row(frame: &Entity<Frame>, width: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let add = keys::main("home", "add-space", "Add a space", cx).tip(not_built::tip("Add a space"));
+	let frame = frame.clone();
+	let add = keys::main("home", "add-space", "Add a space", cx).on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_add_space(window, cx)));
 	let head = h_flex()
 		.w_full()
 		.min_h(px(48.))
