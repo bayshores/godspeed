@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, Window, px};
 
 use super::PAGE;
-use crate::derive::talk::{TalkRetry, talk_error};
+use crate::derive::talk::TalkRetry;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem, MenuLead};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -21,9 +21,8 @@ use crate::pages::ask::AskModel;
 /// Ask's writing row with `leading` at its left (the space picker on a new chat, Ideas in an open
 /// one), then the model picker, Stop while the teacher works, and Send.
 pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let failure = model.failure.as_ref().map(|raw| {
-		let (sentence, retry) = talk_error(raw);
-		let retry = retry.map(|kind| {
+	let failure = model.failure.as_ref().map(|line| {
+		let retry = line.retry.map(|kind| {
 			let reload_only = kind == TalkRetry::Read;
 			let ask = model.ask.clone();
 			RowKey {
@@ -34,7 +33,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 				on_press: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.retry_turn(reload_only, cx))),
 			}
 		});
-		Failure { sentence, retry }
+		Failure { sentence: line.sentence.clone(), retry }
 	});
 	let mut trailing: Vec<AnyElement> = model_key(model, window, cx).into_iter().collect();
 	if model.running {

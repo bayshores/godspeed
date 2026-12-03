@@ -1,17 +1,15 @@
 //! Live `gs_services` lesson streaming and turn actions for `LessonPage`: event subscriptions,
-//! `TurnHandle::subscribe` delta pushing into `TeacherText`, `handle_chat_input`, stop, steer,
+//! `TurnHandle::subscribe` delta pushing into `TeacherText`, `send_input`, stop, steer,
 //! tool approvals, keep-going and retry.
 
-use std::sync::Arc;
 
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
-use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
-use gs_services::turns::chat_handler::handle_chat_input;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{abort_turn, attach_turn, clear_turn_failure, running_turn};
@@ -30,6 +28,7 @@ use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
+use crate::records::send::send_input;
 
 impl LessonPage {
 	/// Subscribes to server events for `chat_id` so live work, turn start/settle and record
@@ -428,7 +427,7 @@ impl LessonPage {
 					}
 					Err(why) => {
 						eprintln!("[lesson] steer failed: {why}");
-						page.failure = Some(SharedString::from("Your message didn't go through."));
+						page.failure = Some(SharedString::from(crate::derive::talk::NOT_SENT));
 						cx.notify();
 					}
 				}
@@ -551,7 +550,7 @@ impl LessonPage {
 		self._send = bridge::run(
 			cx,
 			"lesson-send",
-			async move { send_chat_input(&app, &id, input).await },
+			async move { send_input(&app, &id, input).await },
 			move |page, result, cx| {
 				page.sending = false;
 				if page.chat_id.as_ref() != Some(&chat_id) {
@@ -597,15 +596,6 @@ fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<gs_core::messages::a
 	(!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect())
 }
 
-async fn send_chat_input(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput) -> Result<(), String> {
-	let reply = handle_chat_input(app, chat_id, TurnInput::Chat(input)).await;
-	if reply.ok() {
-		return Ok(());
-	}
-	let body = reply.text();
-	eprintln!("[lesson] {chat_id} refused the input: {body}");
-	Err(crate::derive::talk::refused_sentence(&body))
-}
 
 #[cfg(all(test, target_os = "macos"))]
 mod mac_fixtures {

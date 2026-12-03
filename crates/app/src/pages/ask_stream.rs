@@ -7,25 +7,25 @@ use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
 use gs_core::messages::attachments::ChatAttachment;
-use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
 use gs_services::talk::{create_talk_chat, set_talk_model};
-use gs_services::turns::chat_handler::handle_chat_input;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
 
 use super::ask::{AskPage, AskThreadItem};
 use crate::derive::ideas::Starter;
 use crate::bridge;
-use crate::derive::talk::SKIP_LINE;
+use crate::derive::talk::{FailLine, NOT_SENT, SKIP_LINE, talk_error};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_agent_models, read_ask_work, read_talk_chat, read_talk_chats};
 use crate::records::lesson::{StreamEvent, parse_sse_line};
 use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::writing::attachments::DraftAttachment;
+use crate::records::send::send_input;
 
 struct TurnRollback {
 	text: Option<String>,
@@ -130,7 +130,7 @@ impl AskPage {
 					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] could not read {chat_id}: {why}");
-						page.failure = Some(SharedString::from("Couldn't load this chat."));
+						page.failure = Some(FailLine::said("Couldn't load this chat."));
 						cx.notify();
 					}
 				}
@@ -282,7 +282,7 @@ impl AskPage {
 					Ok(Ok(created)) => {
 						let new_id = SharedString::from(created["id"].str_or_empty().to_owned());
 						if new_id.is_empty() {
-							page.failure = Some(SharedString::from("Your message didn't go through."));
+							page.failure = Some(FailLine::said(NOT_SENT));
 							page.restore_composer(Some(text), drafts, cx);
 							cx.notify();
 							return;
@@ -299,7 +299,7 @@ impl AskPage {
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] could not create talk chat: {why}");
 						page.restore_composer(Some(text), drafts, cx);
-						page.failure = Some(SharedString::from(why));
+						page.failure = Some(FailLine::said(NOT_SENT));
 						cx.notify();
 					}
 				}
@@ -364,8 +364,7 @@ impl AskPage {
 			cx,
 			"ask-send",
 			async move {
-				let reply = handle_chat_input(&app, &id, TurnInput::Chat(input)).await;
-				if reply.ok() { Ok(()) } else { Err(reply.text()) }
+				send_input(&app, &id, input).await
 			},
 			move |page, result, cx| {
 				page.sending = false;
@@ -382,7 +381,7 @@ impl AskPage {
 						}
 						page.sync_writing_box(cx);
 						page.restore_composer(rollback.text, rollback.drafts, cx);
-						page.failure = Some(SharedString::from(why));
+						page.failure = Some(FailLine::said(why));
 						cx.notify();
 					}
 				}
@@ -406,7 +405,7 @@ impl AskPage {
 					eprintln!("[ask] steer was not delivered to {chat_id}");
 					if page.chat_id.as_ref() == Some(&chat_id) {
 						page.restore_composer(Some(restore), Vec::new(), cx);
-						page.failure = Some(SharedString::from("Couldn't send that note. Try again."));
+						page.failure = Some(FailLine::said("Couldn't send that note. Try again."));
 						cx.notify();
 					}
 				}
@@ -414,7 +413,7 @@ impl AskPage {
 					eprintln!("[ask] steer failed: {why}");
 					if page.chat_id.as_ref() == Some(&chat_id) {
 						page.restore_composer(Some(restore), Vec::new(), cx);
-						page.failure = Some(SharedString::from("Couldn't send that note. Try again."));
+						page.failure = Some(FailLine::said("Couldn't send that note. Try again."));
 						cx.notify();
 					}
 				}
@@ -477,7 +476,7 @@ impl AskPage {
 				Ok(false) => {
 					eprintln!("[ask] answer_approval was not accepted for {chat_id}");
 					if page.chat_id.as_ref() == Some(&chat_id) {
-						page.failure = Some(SharedString::from("Couldn't send that answer. Try again."));
+						page.failure = Some(FailLine::said("Couldn't send that answer. Try again."));
 						page.reload_work(chat_id, cx);
 						cx.notify();
 					}
@@ -485,7 +484,7 @@ impl AskPage {
 				Err(why) => {
 					eprintln!("[ask] answer_approval failed: {why}");
 					if page.chat_id.as_ref() == Some(&chat_id) {
-						page.failure = Some(SharedString::from("Couldn't send that answer. Try again."));
+						page.failure = Some(FailLine::said("Couldn't send that answer. Try again."));
 						page.reload_work(chat_id, cx);
 						cx.notify();
 					}
@@ -505,7 +504,7 @@ impl AskPage {
 			|page, result, cx| {
 				if let Ok(Err(why)) | Err(why) = result {
 					eprintln!("[ask] set_talk_model failed: {why}");
-					page.failure = Some(SharedString::from(why));
+					page.failure = Some(FailLine::said("Couldn't change the model. Try again."));
 					cx.notify();
 				}
 			},
@@ -553,7 +552,7 @@ impl AskPage {
 								true
 							}
 							StreamEvent::Error(why) => {
-								page.failure = Some(SharedString::from(why));
+								page.failure = Some(talk_error(&why));
 								page.close_stream(cx);
 								cx.notify();
 								false

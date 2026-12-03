@@ -8,11 +8,68 @@ use gs_base::time;
 use gs_json::{Json, Obj};
 
 use gs_json::js_text::js_string;
+use crate::messages::native_messages::problem_input_for_conclude;
 use crate::messages::role::{Role, is_ok_tool_result};
 use crate::messages::tool_calls;
 use super::question_core::posed_statement;
 
-const OUTCOMES: [&str; 5] = ["solved", "solvedWithHints", "movedOn", "surrendered", "dismissed"];
+/// How a practice problem ended, as its `conclude` call says. Dismissed is the learner setting it
+/// aside, not an ending the teacher judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+	Solved,
+	SolvedWithHints,
+	MovedOn,
+	Surrendered,
+	Dismissed,
+}
+
+impl Outcome {
+	pub fn parse(saved: &str) -> Option<Self> {
+		match saved {
+			"solved" => Some(Outcome::Solved),
+			"solvedWithHints" => Some(Outcome::SolvedWithHints),
+			"movedOn" => Some(Outcome::MovedOn),
+			"surrendered" => Some(Outcome::Surrendered),
+			"dismissed" => Some(Outcome::Dismissed),
+			_ => None,
+		}
+	}
+
+	/// The outcome read as prose, as the export and the lesson show it.
+	pub fn label(self) -> &'static str {
+		match self {
+			Outcome::Solved => "Solved",
+			Outcome::SolvedWithHints => "Solved with hints",
+			Outcome::MovedOn => "Moved on",
+			Outcome::Surrendered => "Surrendered",
+			Outcome::Dismissed => "Dismissed",
+		}
+	}
+
+	/// Whether the learner got there, hints or not.
+	pub fn solved(self) -> bool {
+		matches!(self, Outcome::Solved | Outcome::SolvedWithHints)
+	}
+}
+
+/// What one `conclude` call says: its outcome, the teacher's verdict, and the model solution
+/// committed when the problem was posed.
+pub struct Conclusion {
+	pub outcome: Option<Outcome>,
+	pub verdict: Option<String>,
+	pub solution: Option<String>,
+}
+
+/// The conclusion of the `conclude` call `call_id` with `args`, read from the lesson's messages.
+pub fn conclusion_of(messages: &[Json], call_id: &str, args: &Json) -> Conclusion {
+	let text = |v: &Json| v.as_str().map(gs_base::text::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+	Conclusion {
+		outcome: args["outcome"].as_str().map(gs_base::text::trim).and_then(Outcome::parse),
+		verdict: text(&args["verdict"]),
+		solution: problem_input_for_conclude(messages, call_id).and_then(|input| text(&input["modelSolution"])),
+	}
+}
 
 struct Call<'a> {
 	message_id: Option<&'a Json>,
@@ -82,7 +139,7 @@ pub fn practice_outcomes_with_skipped(messages: &[Json]) -> (Vec<Json>, usize) {
 			open = Some(OpenProblem { message_id: call.message_id, call_id, args: call.args, statement: posed_statement(call.args, &m["details"]) });
 			continue;
 		}
-		let Some(outcome) = call.args["outcome"].as_str().filter(|o| OUTCOMES.contains(o)) else { continue };
+		let Some(outcome) = call.args["outcome"].as_str().filter(|o| Outcome::parse(o).is_some()) else { continue };
 		let Some(problem) = open.take() else { continue };
 		// Stored results always carry a millisecond number; a damaged one without a time cannot be
 		// placed on the record, and the rest of the lesson still counts.
@@ -122,6 +179,20 @@ mod tests {
 
 	fn result(call: &str, at: i64, is_error: bool) -> Json {
 		json!({ "role": "toolResult", "toolCallId": call, "timestamp": at, "isError": is_error })
+	}
+
+	#[test]
+	fn an_outcome_reads_as_prose_and_a_conclude_brings_its_solution() {
+		assert_eq!(Outcome::parse("solvedWithHints").map(Outcome::label), Some("Solved with hints"));
+		assert_eq!(Outcome::parse("partial"), None);
+		assert!(Outcome::SolvedWithHints.solved() && !Outcome::MovedOn.solved() && !Outcome::Dismissed.solved());
+		let messages = [
+			assistant("m1", json!([{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": { "statement": "S", "modelSolution": " x = 2 " } }])),
+			result("p1", 1, false),
+			assistant("m2", json!([{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "movedOn", "verdict": "  " } }])),
+		];
+		let ended = conclusion_of(&messages, "c1", &messages[2]["content"][0]["arguments"]);
+		assert_eq!((ended.outcome, ended.verdict, ended.solution.as_deref()), (Some(Outcome::MovedOn), None, Some("x = 2")));
 	}
 
 	#[test]

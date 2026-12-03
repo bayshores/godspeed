@@ -93,7 +93,8 @@ impl LessonHomework {
 }
 
 impl LessonPage {
-	/// Applies supplemental homework problem, problem list, and end-of-lesson vault notes.
+	/// Applies supplemental homework problem, problem list, and end-of-lesson vault notes, before the
+	/// record, whose go-ahead and box words read them.
 	pub(super) fn apply_extras(&mut self, mut extras: LessonExtras, cx: &mut Context<Self>) {
 		let prev_id = self.homework.open_problem.as_ref().map(|p| p.tool_call_id.clone());
 		let next_id = extras.open_problem.as_ref().map(|p| p.tool_call_id.clone());
@@ -111,10 +112,7 @@ impl LessonPage {
 		}
 		self.homework.open_problem = extras.open_problem;
 		self.homework.problem_list = extras.problem_list;
-		self.refresh_go();
 		self.homework.end_notes = extras.end_notes;
-		// The box's words depend on the open problem, which only now is current.
-		self.sync_writing_box(cx);
 		self.maybe_load_problem_piece(cx);
 	}
 

@@ -97,7 +97,7 @@ pub(crate) enum Block {
 	Answered(AnsweredBlock),
 	Concluded(ConcludedRecord),
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded".
-	Note(SharedString),
+	Aside(SharedString),
 	Thinking { id: SharedString, text: SharedString },
 }
 
@@ -419,11 +419,12 @@ impl LessonPage {
 	/// Applies a loaded snapshot of a persisted lesson and its live work.
 	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
 		self.failure = load.failure;
+		// The open problem first, so the record's go-ahead and box words read the current one.
+		self.apply_extras(load.extras, cx);
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
 		self.hydrate_review_marker(&load.reviews);
-		self.apply_extras(load.extras, cx);
 		self.apply_work(load.work, load.running, cx);
 		self.refresh_frame(cx);
 		cx.notify();
@@ -466,7 +467,7 @@ impl LessonPage {
 				}
 				RecordItem::Learner(text, files) => self.blocks.push(Block::Plate(text, files)),
 				RecordItem::Concluded(concluded) => self.blocks.push(Block::Concluded(concluded)),
-				RecordItem::Note(line) => self.blocks.push(Block::Note(line)),
+				RecordItem::Aside(line) => self.blocks.push(Block::Aside(line)),
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Thinking { id, text } => self.blocks.push(Block::Thinking { id, text }),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),

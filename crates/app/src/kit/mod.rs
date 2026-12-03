@@ -4,7 +4,8 @@
 //! Every control, text and region the layout check reads has a test id: `ctl:<page>:<thing>`,
 //! `txt:<page>:<thing>` (`cut:` for a line the design cuts with an ellipsis) and `reg:<name>`
 //! (`reg:scroll:` for a region that scrolls; `reg_fills` marks a region allowed to stretch past
-//! what it holds, with the reason). `test_support()` adds no layout node.
+//! what it holds, with the reason; `clipping` a box that clips what it holds on purpose).
+//! `test_support()` adds no layout node.
 
 pub(crate) mod activity;
 mod activity_sections;
@@ -82,7 +83,8 @@ pub(crate) mod whats_new;
 pub(crate) mod words;
 pub(crate) mod writing_row;
 
-use gpui_kit::ElementId;
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, ElementId, Stateful};
 
 pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
 	ElementId::Name(format!("ctl:{page}:{thing}").into())
@@ -90,6 +92,13 @@ pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
 
 pub(crate) fn reg(name: &str) -> ElementId {
 	ElementId::Name(format!("reg:{name}").into())
+}
+
+/// `el` as a box that clips what it holds on purpose (math cut to its first row, the folded
+/// problem's excerpt), named `reg:clip:<name>`: the layout check calls no text cut off in it. The
+/// name and the clip come only together, so neither is set alone.
+pub(crate) fn clipping(el: Div, name: &str) -> Stateful<Div> {
+	el.id(ElementId::Name(format!("reg:clip:{name}").into())).overflow_hidden()
 }
 
 /// A region allowed to stretch past what it holds, with `why` stating the reason, as `data-fills`

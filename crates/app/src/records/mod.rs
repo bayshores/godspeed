@@ -21,6 +21,7 @@ pub(crate) mod lesson_start;
 pub(crate) mod mock;
 pub(crate) mod plugins_runtime;
 pub(crate) mod progress;
+pub(crate) mod send;
 pub(crate) mod settings_agent;
 pub(crate) mod settings_page;
 pub(crate) mod settings_plugins;

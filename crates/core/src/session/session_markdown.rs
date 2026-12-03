@@ -8,9 +8,7 @@
 //! Message-id anchors are not ported: every caller asked for the document without them.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
 
-use gs_base::re::Re;
 use gs_json::{Json, Obj};
 
 use crate::messages::role::{Role, is_custom};
@@ -18,7 +16,8 @@ use super::code_question::fenced_code;
 use super::question_core::posed_statement;
 use gs_json::js_text::{field_text, js_string, or_empty};
 use crate::contracts::chat::TOPIC_DONE_TOOL;
-use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, failed_output_call_ids, problem_input_for_conclude, user_facing_text_of};
+use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, failed_output_call_ids, user_facing_text_of};
+use super::practice_outcomes::{Outcome, conclusion_of};
 use crate::messages::tool_calls;
 use crate::study::topic_end::shown_openers;
 
@@ -42,18 +41,6 @@ fn markdown_context(messages: &[Json]) -> MarkdownContext<'_> {
 		}
 	}
 	MarkdownContext { messages, calls, failed_output_calls: failed_output_call_ids(messages), openers: shown_openers(messages) }
-}
-
-/// solvedWithHints becomes "Solved with hints": the outcome enum read as prose.
-fn outcome_label(outcome: &str) -> String {
-	static CAMEL_HUMP: LazyLock<Re> = LazyLock::new(|| Re::new("([a-z])([A-Z])", "g"));
-	let spaced = CAMEL_HUMP.replace_with(outcome, |c| format!("{} {}", c.get(1).unwrap_or_default(), c.get(2).unwrap_or_default().to_lowercase()));
-	let mut chars = spaced.chars();
-	match chars.next() {
-		// The first UTF-16 unit of an astral character is half a pair and has no case.
-		Some(first) if first.len_utf16() == 1 => first.to_uppercase().chain(chars).collect(),
-		_ => spaced,
-	}
 }
 
 /// A string field, trimmed, when it holds anything but whitespace.
@@ -153,16 +140,14 @@ fn tool_result_body(result: &Json, ctx: &MarkdownContext) -> (&'static str, Vec<
 	}
 
 	if tool == Some(PRACTICE_CONCLUDE_TOOL) {
-		let outcome = trimmed(&call_args["outcome"]).unwrap_or_default();
-		let verdict = trimmed(&call_args["verdict"]);
-		if outcome == "dismissed" {
+		let ended = conclusion_of(ctx.messages, call_id.unwrap_or_default(), call_args);
+		if ended.outcome == Some(Outcome::Dismissed) {
 			return ("Concluded", vec!["The learner skipped this problem.".to_owned()]);
 		}
-		let label = if outcome.is_empty() { "**Concluded.**".to_owned() } else { format!("**{}.**", outcome_label(outcome)) };
-		let mut body = vec![verdict.map_or_else(|| label.clone(), |v| format!("{label} {v}"))];
+		let label = ended.outcome.map_or_else(|| "**Concluded.**".to_owned(), |outcome| format!("**{}.**", outcome.label()));
+		let mut body = vec![ended.verdict.map_or_else(|| label.clone(), |v| format!("{label} {v}"))];
 		// The reveal: the solution committed at pose time, by the newest cleanly posed problem.
-		let input = call_id.and_then(|id| problem_input_for_conclude(ctx.messages, id));
-		if let Some(solution) = input.as_ref().and_then(|i| trimmed(&i["modelSolution"])) {
+		if let Some(solution) = ended.solution {
 			body.push(format!("> **Model solution**\n>\n> {}", solution.replace('\n', "\n> ")));
 		}
 		return ("Concluded", body);
@@ -241,14 +226,6 @@ mod tests {
 	use gs_json::json;
 
 	use super::*;
-
-	#[test]
-	fn outcomes_read_as_prose() {
-		assert_eq!(outcome_label("solvedWithHints"), "Solved with hints");
-		assert_eq!(outcome_label("movedOn"), "Moved on");
-		assert_eq!(outcome_label("x"), "X");
-		assert_eq!(outcome_label(""), "");
-	}
 
 	fn assistant(blocks: Json) -> Json {
 		json!({ "role": "assistant", "content": blocks })

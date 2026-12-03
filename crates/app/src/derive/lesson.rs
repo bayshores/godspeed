@@ -42,45 +42,22 @@ impl Verdict {
 	}
 }
 
-/// How a problem ended, as the teacher's `conclude` said. A discarded problem is not one: the
-/// learner set it aside, and the column says so on its own line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
-	Solved,
-	SolvedWithHints,
-	MovedOn,
-	Surrendered,
-}
-
-impl Outcome {
-	pub(crate) fn parse(saved: &str) -> Option<Self> {
-		match saved {
-			"solved" => Some(Outcome::Solved),
-			"solvedWithHints" => Some(Outcome::SolvedWithHints),
-			"movedOn" => Some(Outcome::MovedOn),
-			"surrendered" => Some(Outcome::Surrendered),
-			_ => None,
-		}
-	}
-
-	/// The export's words for it (`outcome_label` in session_markdown.rs).
-	pub(crate) fn word(self) -> &'static str {
-		match self {
-			Outcome::Solved => "Solved",
-			Outcome::SolvedWithHints => "Solved with hints",
-			Outcome::MovedOn => "Moved on",
-			Outcome::Surrendered => "Surrendered",
-		}
-	}
-
-	pub(crate) fn solved(self) -> bool {
-		matches!(self, Outcome::Solved | Outcome::SolvedWithHints)
-	}
-}
-
-/// The quiet line where the learner discarded a problem: "Problem 3 discarded".
+/// The quiet line where the learner discarded a problem: "Problem 3 discarded", "Ex. 4 discarded".
 pub(crate) fn discarded_line(number: Option<&str>) -> String {
-	number.map_or_else(|| "Problem discarded".to_owned(), |n| format!("Problem {n} discarded"))
+	format!("{} discarded", number.map_or_else(|| "Problem".to_owned(), capital_problem_name))
+}
+
+/// A problem by its number as the assignment writes it: "problem 3", or "Ex. 4" when the
+/// assignment names it so (`problemName` in plan-row-model.ts).
+fn problem_name(number: &str) -> String {
+	if number.starts_with(|c: char| c.is_ascii_digit()) { format!("problem {number}") } else { number.to_owned() }
+}
+
+/// `problem_name` at the start of a line: "Problem 3".
+fn capital_problem_name(number: &str) -> String {
+	let name = problem_name(number);
+	let mut chars = name.chars();
+	chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
 /// A choice's letter, from its place in the order the learner saw.
@@ -127,7 +104,7 @@ pub(crate) fn go_ahead(kind: ChatKind, (problem_list, next_problem): (bool, Opti
 
 /// "Start problem 3", or "Start Ex. 4" when the assignment names it so.
 pub(crate) fn start_problem(number: &str) -> String {
-	if number.starts_with(|c: char| c.is_ascii_digit()) { format!("Start problem {number}") } else { format!("Start {number}") }
+	format!("Start {}", problem_name(number))
 }
 
 /// What one Esc does in a lesson when nothing is open (`escAbortTarget` in chat-helpers.ts).
@@ -179,11 +156,8 @@ mod tests {
 	}
 
 	#[test]
-	fn a_conclude_reads_its_outcome_and_a_discard_names_its_problem() {
-		assert_eq!(Outcome::parse("solvedWithHints").map(Outcome::word), Some("Solved with hints"));
-		assert_eq!(Outcome::parse("dismissed"), None, "a discard has its own line");
-		assert!(Outcome::SolvedWithHints.solved() && !Outcome::MovedOn.solved());
-		assert_eq!((discarded_line(Some("3")), discarded_line(None)), ("Problem 3 discarded".to_owned(), "Problem discarded".to_owned()));
+	fn a_discard_names_its_problem_as_start_does() {
+		assert_eq!([discarded_line(Some("3")), discarded_line(Some("Ex. 4")), discarded_line(None)], ["Problem 3 discarded", "Ex. 4 discarded", "Problem discarded"]);
 	}
 
 	#[test]

@@ -19,7 +19,7 @@ use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg};
+use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::math::Formula;
@@ -28,7 +28,7 @@ use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::records::lesson_items::ConcludedRecord;
-use crate::reading::{has_math, math_line};
+use crate::reading::{fitted_math, has_math, math_line};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
@@ -116,10 +116,10 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
-	let summary_question = tool_text(("lesson-asked", at), &format!("answered-{at}-q"), &block.question, (role, q_ink, !open), cx);
+	let summary_question = tool_text(&format!("answered-{at}-q"), &block.question, (role, q_ink, !open), page, window, cx);
 
 	let show_given = !(block.dont_know && block.verdict.is_some());
-	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().overflow_hidden().child(answer));
+	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, page, window, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().child(answer));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
@@ -145,7 +145,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.children(compact_answer)
 		.child(toggle_btn);
 
-	let details = open.then(|| answered_details(block, at, show_given, a_ink, status_right, cx));
+	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, status_right), page, window, cx));
 	let details_glided = glide(&format!("lesson:answered-details-{at}"), div().w_full().children(details), window, cx);
 	let thinking = block
 		.thinking
@@ -169,7 +169,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
 /// outcome chip and verdict, and the model solution folded behind "Show solution".
-pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
 	let (plate_fill, text_one, text_two, status_right, selected, on_main, chip_h) = {
@@ -186,9 +186,12 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 			.flex()
 			.items_center()
 			.child(pixel::notched_backdrop(bg, None))
-			.child(Words::new(outcome.word(), Role::Small, fg).named("lesson", &format!("concluded-{at}-outcome")).medium())
+			.child(Words::new(outcome.label(), Role::Small, fg).named("lesson", &format!("concluded-{at}-outcome")).medium())
 	});
-	let verdict = block.verdict.as_ref().map(|verdict| in_role(Role::Talk, text_one, cx).w_full().child(math_line(("lesson-verdict", at), verdict.clone())));
+	let verdict = block.verdict.as_ref().map(|verdict| {
+		let line = fitted_math(&format!("lesson-verdict-{at}"), verdict.clone(), page.downgrade(), window, cx);
+		in_role(Role::Talk, text_one, cx).w_full().child(line)
+	});
 	let toggle = block.solution.as_ref().map(|_| {
 		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
 		let words = if open { "Hide solution" } else { "Show solution" };
@@ -205,7 +208,10 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 				});
 			})
 	});
-	let solution = block.solution.as_ref().filter(|_| open).map(|solution| in_role(Role::Talk, text_one, cx).w_full().pt(px(4.)).child(math_line(("lesson-solution", at), solution.clone())));
+	let solution = block.solution.as_ref().filter(|_| open).map(|solution| {
+		let line = fitted_math(&format!("lesson-solution-{at}"), solution.clone(), page.downgrade(), window, cx);
+		in_role(Role::Talk, text_one, cx).w_full().pt(px(4.)).child(line)
+	});
 	let solution = glide(&format!("lesson:solution-{at}"), div().w_full().children(solution), window, cx);
 	v_flex()
 		.id(reg(&format!("lesson:concluded-{at}")))
@@ -223,16 +229,16 @@ pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window,
 }
 
 /// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded".
-pub(crate) fn note(line: &SharedString, at: usize, cx: &App) -> AnyElement {
+pub(crate) fn aside(line: &SharedString, at: usize, cx: &App) -> AnyElement {
 	let ink = cx.look().tokens.text.two;
-	div().id(reg(&format!("lesson:note-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("note-{at}")).wraps()).test_support().into_any_element()
+	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps()).test_support().into_any_element()
 }
 
-fn answered_details(block: &AnsweredBlock, at: usize, show_given: bool, a_ink: Hsla, status_right: Hsla, cx: &App) -> AnyElement {
-	let given = show_given.then(|| shown_answer(block, at, a_ink, cx)).flatten();
+fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let given = show_given.then(|| shown_answer(block, at, a_ink, page, window, cx)).flatten();
 	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
-			tool_text(("lesson-right", at), &format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), cx)
+			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), page, window, cx)
 		} else if let Some(typed) = &block.typed_right {
 			drawn(typed, a_ink)
 		} else {
@@ -244,28 +250,31 @@ fn answered_details(block: &AnsweredBlock, at: usize, show_given: bool, a_ink: H
 }
 
 /// The folded card's answer, on one line cut to its room.
-fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option<AnyElement> {
+fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if block.dont_know {
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		return Some(drawn(typed, ink));
+		// Drawn math has no ellipsis: the row shows its start and clips the rest, on purpose.
+		return Some(clipping(div(), &format!("lesson:answered-{at}-typed")).w_full().min_w_0().child(drawn(typed, ink)).test_support().into_any_element());
 	}
-	block.answer_text.as_ref().map(|text| tool_text(("lesson-answer-row", at), &format!("answered-{at}"), text, (Role::Ui, ink, true), cx))
+	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), page, window, cx))
 }
 
-/// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping.
-fn tool_text(id: (&'static str, usize), name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), cx: &App) -> AnyElement {
+/// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping with
+/// the math fitted to the card.
+fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	if !has_math(text) {
 		let words = Words::new(text.clone(), role, ink).named("lesson", name);
 		return if one_line { words.cut() } else { words.wraps() }.into_any_element();
 	}
-	let line = math_line(id, text.clone());
 	if !one_line {
+		let line = fitted_math(&format!("lesson-{name}"), text.clone(), page.downgrade(), window, cx);
 		return in_role(role, ink, cx).w_full().min_w_0().child(line).into_any_element();
 	}
+	let line = math_line(SharedString::from(format!("lesson-{name}")), text.clone());
 	// Math has no ellipsis: the line shows its first row and clips the rest, on purpose.
-	in_role(role, ink, cx).id(reg(&format!("clip:lesson:{name}"))).w_full().min_w_0().overflow_hidden().child(line.max_lines(1)).test_support().into_any_element()
+	clipping(in_role(role, ink, cx), &format!("lesson:{name}")).w_full().min_w_0().child(line.max_lines(1)).test_support().into_any_element()
 }
 
 /// Unified Quiet "Your thinking" collapsible row shared across earlier answered turns, standalone
@@ -331,7 +340,7 @@ pub(crate) fn thinking_row(
 	box_el.test_support().into_any_element()
 }
 
-fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option<AnyElement> {
+fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let tokens = &cx.look().tokens;
 	if block.dont_know {
 		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Talk, tokens.text.two).named("lesson", &format!("answered-{at}")).into_any_element());
@@ -339,7 +348,7 @@ fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option
 	if let Some(typed) = &block.typed_answer {
 		return Some(drawn(typed, ink));
 	}
-	block.answer_text.as_ref().map(|text| tool_text(("lesson-answer", at), &format!("answered-{at}"), text, (Role::Talk, ink, false), cx))
+	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), page, window, cx))
 }
 
 /// Wraps a task card released from Your turn into the reading column: glides in over 220 ms

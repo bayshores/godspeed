@@ -24,7 +24,7 @@ use crate::kit::pixel;
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{clipping, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::lesson::{Enlarged, LessonPage};
@@ -55,7 +55,7 @@ pub(crate) struct StripFold {
 	pub(crate) folded: bool,
 	/// The most the problem takes open; past it the problem scrolls inside the strip.
 	pub(crate) open_cap: f32,
-	/// The whole lines of the current part the folded strip shows; none leaves its head alone.
+	/// The whole lines of the current part the folded strip shows, never fewer than two.
 	pub(crate) lines: usize,
 }
 
@@ -235,7 +235,7 @@ fn excerpt(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, (lines,
 		let (at, para) = current_paragraph(problem)?;
 		v_flex().w_full().child(column.sensor()).child(measured(paragraph(problem, at, para, column, cx), part_h.clone())).into_any_element()
 	};
-	Some(v_flex().id(reg("clip:lesson:problem-excerpt")).w_full().max_h(px(line_h * lines as f32)).overflow_hidden().child(shown).test_support().into_any_element())
+	Some(clipping(v_flex(), "lesson:problem-excerpt").w_full().max_h(px(line_h * lines as f32)).child(shown).test_support().into_any_element())
 }
 
 /// One paragraph of a problem's statement, the part the learner is on marked at its left, its

@@ -149,24 +149,30 @@ pub(crate) fn asks_date(messages: &[Json]) -> bool {
 /// What the learner reads when the server turned their input away.
 pub(crate) const NOT_SENT: &str = "Your message didn't go through.";
 
-/// The sentence for a refused input, from the server's `{"error": ...}` body: a reason written for
-/// the learner ends with a full stop ("b.pdf is not a PDF.") and shows as it is; the server's
-/// notes to itself ("next input requires no active problem") become `NOT_SENT`.
-pub(crate) fn refused_sentence(body: &str) -> String {
-	let reason = gs_json::parse(body).ok().and_then(|json| json["error"].as_str().map(str::to_owned));
-	reason.filter(|why| why.ends_with('.')).unwrap_or_else(|| NOT_SENT.to_owned())
-}
-
 /// Classifies a turn failure into the plain sentence and retry action shown above the writing row.
-pub(crate) fn talk_error(message: &str) -> (SharedString, Option<TalkRetry>) {
+pub(crate) fn talk_error(message: &str) -> FailLine {
 	let lower = message.to_ascii_lowercase();
 	if lower.contains("connection") || lower.contains("stream") || lower.contains("lost") || lower.contains("disconnect") {
-		return (SharedString::from("The app lost its connection to the reply."), Some(TalkRetry::Read));
+		return FailLine { sentence: "The app lost its connection to the reply.".into(), retry: Some(TalkRetry::Read) };
 	}
 	if lower.contains("not saved") || lower.contains("could not be saved") || lower.contains("didn't go through") || lower.contains("busy") || lower.contains("running") {
-		return (SharedString::from(NOT_SENT), None);
+		return FailLine::said(NOT_SENT);
 	}
-	(SharedString::from("The reply stopped with an error."), Some(TalkRetry::Again))
+	FailLine { sentence: "The reply stopped with an error.".into(), retry: Some(TalkRetry::Again) }
+}
+
+/// The failure line over a writing row: its sentence, and the key that fixes it, if one does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FailLine {
+	pub(crate) sentence: SharedString,
+	pub(crate) retry: Option<TalkRetry>,
+}
+
+impl FailLine {
+	/// A sentence already worded for the learner, with no key.
+	pub(crate) fn said(sentence: impl Into<SharedString>) -> Self {
+		FailLine { sentence: sentence.into(), retry: None }
+	}
 }
 
 /// Priority status for a chat row: `NeedsYou` wins over `Working`, which wins over `Idle`.
@@ -274,17 +280,10 @@ mod tests {
 	}
 
 	#[test]
-	fn a_refused_input_shows_a_sentence_for_the_learner_never_the_servers_json() {
-		assert_eq!(refused_sentence(r#"{"error":"next input requires no active problem"}"#), NOT_SENT);
-		assert_eq!(refused_sentence(r#"{"error":"b.pdf is not a PDF."}"#), "b.pdf is not a PDF.");
-		assert_eq!(refused_sentence("Gateway down"), NOT_SENT);
-	}
-
-	#[test]
 	fn talk_error_and_model_labels_match_expected_wording() {
-		assert_eq!(talk_error("Stream connection lost").1, Some(TalkRetry::Read));
-		assert_eq!(talk_error("Your input could not be saved.").1, None);
-		assert_eq!(talk_error("model error").1, Some(TalkRetry::Again));
+		assert_eq!(talk_error("Stream connection lost").retry, Some(TalkRetry::Read));
+		assert_eq!(talk_error("Your input could not be saved.").retry, None);
+		assert_eq!(talk_error("model error").retry, Some(TalkRetry::Again));
 
 		let models = vec![("sonnet".into(), "Sonnet 4.5".into(), true), ("opus".into(), "Opus 4.5".into(), false)];
 		assert_eq!(shown_model(&models, None).as_deref(), Some("Sonnet 4.5"));

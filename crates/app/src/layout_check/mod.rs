@@ -30,6 +30,7 @@ mod screens_files;
 mod screens_first_run;
 mod screens_graph;
 mod screens_home_live;
+mod screens_lesson_close;
 mod screens_lesson_layout;
 mod screens_lesson_sheets;
 mod screens_lesson_panels;

@@ -122,24 +122,26 @@ fn sheet_header(
 	h_flex().w_full().flex_none().items_center().gap(px(6.)).px(px(12.)).py(px(10.)).child(left).children(open_full).child(close).into_any_element()
 }
 
-/// One section of the sheet, its math fitted to the section's text column, measured into `width`.
-fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, (width, page): (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
+/// One section of the sheet, its math fitted to the cards' text width.
+fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, width: &Arc<AtomicU32>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.id(reg(&format!("sheet-panel:section-{i}")))
 		.w_full()
-		.p(px(12.))
+		.p(px(CARD_PAD))
 		.gap(px(6.))
 		.rounded(tokens.radius.row)
 		.bg(tokens.surface.page)
 		.child(Words::new(heading, Role::Ui, tokens.text.two).named("sheet-panel", &format!("sec-head-{i}")).medium())
-		.child(width_sensor(width.clone(), page.downgrade()))
 		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-section", i), body, width.clone())))
 		.test_support()
 		.into_any_element()
 }
 
-fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, column: (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
+/// The padding of a rule or section card, so its text is the body's width less twice this.
+const CARD_PAD: f32 = 12.;
+
+fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page): (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let Some(sheet) = view else {
 		return div()
@@ -181,15 +183,17 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, column: (&Arc
 		(None, n) if n > 0 => format!("Version {n}"),
 		(None, _) => "No PDF version yet".to_owned(),
 	};
-	items.push(Words::new(meta, Role::Ui, tokens.text.three).named("sheet-panel", "meta").into_any_element());
+	// The sensor under the meta line measures the cards' text width once for every rule and section.
+	let sensor = div().w_full().px(px(CARD_PAD)).child(width_sensor(width.clone(), page.downgrade()));
+	items.push(v_flex().w_full().child(Words::new(meta, Role::Ui, tokens.text.three).named("sheet-panel", "meta")).child(sensor).into_any_element());
 	if !sheet.rules.is_empty() {
 		let rule_rows = sheet.rules.iter().enumerate().map(|(i, rule)| {
 			div()
 				.w_full()
-				.p(px(10.))
+				.p(px(CARD_PAD))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.page)
-				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-rule", i), rule.clone(), column.0.clone())))
+				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-rule", i), rule.clone(), width.clone())))
 		});
 		items.push(
 			v_flex()
@@ -203,7 +207,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, column: (&Arc
 		);
 	}
 	for (i, sec) in sheet.sections.iter().enumerate() {
-		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), column, cx));
+		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), width, cx));
 	}
 	if sheet.rules.is_empty() && sheet.sections.is_empty() && !sheet.running {
 		items.push(

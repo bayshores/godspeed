@@ -71,7 +71,7 @@ impl RenderOnce for Formula {
 		);
 		match clip_width {
 			Some((owner, place, max_width)) => div()
-				.id(ElementId::Name(format!("reg:pan:math-{owner}-{place}").into()))
+				.id(ElementId::Name(format!("reg:sideways:math-{owner}-{place}").into()))
 				.flex_none()
 				.w(max_width)
 				.h(area.height)

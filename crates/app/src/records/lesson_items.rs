@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::TOPIC_DONE_TOOL;
-use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, problem_input_for_conclude, user_facing_text_of};
+use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
+use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_core::study::topic_end::shown_openers;
 use gs_json::Json;
 
@@ -16,7 +17,7 @@ use super::lesson_questions::choice_options_descriptions_and_right;
 use super::lesson_sheets::{VisualFigure, extract_visual_result};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
-use crate::derive::lesson::{Outcome, Verdict, discarded_line};
+use crate::derive::lesson::{Verdict, discarded_line};
 
 /// An answered question kept in the reading column.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +61,7 @@ pub(crate) enum RecordItem {
 	Answered(AnsweredRecord),
 	Concluded(ConcludedRecord),
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded".
-	Note(SharedString),
+	Aside(SharedString),
 	/// The learner's words and the files sent with them.
 	Learner(SharedString, Vec<LearnerFile>),
 	Thinking { id: SharedString, text: SharedString },
@@ -80,12 +81,12 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 	}
 	let openers = shown_openers(messages);
 	let mut items = Vec::new();
-	let mut teacher_spoke = false;
+	let mut wrote = false;
 	for msg in messages {
 		match Role::of(msg) {
 			Some(Role::Assistant) => {
 				for text in user_facing_text_of(&msg["content"], Some(failed)) {
-					teacher_spoke = true;
+					wrote = true;
 					items.push(RecordItem::Teacher(SharedString::from(text)));
 				}
 			}
@@ -119,7 +120,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 			}
 			Some(Role::Custom) if is_custom(msg, "problem-dismissed") => {
 				let problem = calls.get(msg["details"]["problemCallId"].str_or_empty()).filter(|(name, _)| *name == PRACTICE_PROBLEM_TOOL);
-				items.push(RecordItem::Note(SharedString::from(discarded_line(problem.and_then(|(_, args)| args["number"].as_str())))));
+				items.push(RecordItem::Aside(SharedString::from(discarded_line(problem.and_then(|(_, args)| args["number"].as_str())))));
 			}
 			// Only answers to a shown opener; a skip (a null answer) leaves nothing to show.
 			Some(Role::Custom) if is_custom(msg, "opener-answer") => {
@@ -146,18 +147,16 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 			}
 		}
 	}
-	(items, teacher_spoke)
+	(items, wrote)
 }
 
 /// A problem's close, or None for a discard, whose marker already left its line.
 fn project_concluded(messages: &[Json], call_id: &str, args: &Json) -> Option<ConcludedRecord> {
-	let saved = args["outcome"].str_or_empty();
-	if saved == "dismissed" {
+	let ended = conclusion_of(messages, call_id, args);
+	if ended.outcome == Some(Outcome::Dismissed) {
 		return None;
 	}
-	let text = |v: &Json| v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| SharedString::from(t.to_owned()));
-	let solution = problem_input_for_conclude(messages, call_id).and_then(|input| text(&input["modelSolution"]));
-	Some(ConcludedRecord { tool_call_id: SharedString::from(call_id.to_owned()), outcome: Outcome::parse(saved), verdict: text(&args["verdict"]), solution })
+	Some(ConcludedRecord { tool_call_id: SharedString::from(call_id.to_owned()), outcome: ended.outcome, verdict: ended.verdict.map(SharedString::from), solution: ended.solution.map(SharedString::from) })
 }
 
 fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
@@ -228,7 +227,7 @@ mod tests {
 		});
 		let record = project_chat(&chat);
 		let concluded = ConcludedRecord { tool_call_id: "c1".into(), outcome: Some(Outcome::SolvedWithHints), verdict: Some("Correct, but two gaps.".into()), solution: Some("Split at the middle.".into()) };
-		assert_eq!(record.items, [RecordItem::Learner("Here is my proof.".into(), Vec::new()), RecordItem::Concluded(concluded), RecordItem::Note("Problem 2 discarded".into())]);
+		assert_eq!(record.items, [RecordItem::Learner("Here is my proof.".into(), Vec::new()), RecordItem::Concluded(concluded), RecordItem::Aside("Problem 2 discarded".into())]);
 	}
 
 	#[test]

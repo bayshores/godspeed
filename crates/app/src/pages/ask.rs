@@ -13,7 +13,7 @@ use crate::derive::learner_files::LearnerFile;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
-use crate::derive::talk::{Speaker, TalkLine, shown_model};
+use crate::derive::talk::{FailLine, Speaker, TalkLine, shown_model, talk_error};
 use crate::frame::{Frame, keep_later};
 use crate::pages::Place;
 use crate::pages::home::{SpaceRef, open_refs};
@@ -58,7 +58,7 @@ pub(crate) struct AskModel {
 	pub(crate) asks_date: bool,
 	pub(crate) running: bool,
 	pub(crate) desk: Option<AskDesk>,
-	pub(crate) failure: Option<SharedString>,
+	pub(crate) failure: Option<FailLine>,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) can_send: bool,
 	pub(crate) models: Vec<AgentModelOption>,
@@ -219,7 +219,7 @@ pub(crate) struct AskPage {
 	pub(super) running: bool,
 	pub(super) sending: bool,
 	pub(super) desk: Option<AskDesk>,
-	pub(super) failure: Option<SharedString>,
+	pub(super) failure: Option<FailLine>,
 	pub(super) writing: Entity<WritingBox>,
 	pub(super) pre_model: Option<SharedString>,
 	/// The model picked for a new chat in an earlier run, as `(agent, model)`, until a chat takes it.
@@ -477,7 +477,7 @@ impl AskPage {
 		self.chat_model = load.model;
 		self.asks_date = load.asks_date;
 		self.running = load.running;
-		self.failure = load.failure;
+		self.failure = load.failure.as_deref().map(talk_error);
 		self.sync_approvals(&load.desk);
 		self.desk = Some(load.desk);
 		self.rebuild_thread(&load.lines, cx);

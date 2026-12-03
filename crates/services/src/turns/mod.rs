@@ -4,6 +4,7 @@
 pub mod agent_catch_up;
 pub mod attachments;
 pub mod chat_handler;
+pub mod chat_reply;
 pub mod chats;
 pub mod compaction;
 pub mod deadline_lesson;
@@ -40,7 +41,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 pub use agent_catch_up::catch_up;
-pub use chat_handler::{ChatReply, handle_chat_input};
+pub use chat_handler::handle_chat_input;
 pub(crate) use chat_handler::send_first_message;
 pub use lesson_setup::every_turn_rules_for;
 pub use lessons::create_lesson;

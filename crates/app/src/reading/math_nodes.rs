@@ -44,7 +44,7 @@ pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, width: Option<Ar
 
 /// A column's measured width, kept under `key` across frames, for `width_sensor` to write and
 /// `math_line_within` to read.
-pub(crate) fn column_width(key: &'static str, window: &mut Window, cx: &mut App) -> Arc<AtomicU32> {
+pub(crate) fn column_width(key: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Arc<AtomicU32> {
 	window.use_keyed_state(key, cx, |_, _| Arc::new(AtomicU32::new(0))).read(cx).clone()
 }
 
@@ -85,6 +85,13 @@ pub(crate) fn math_line(id: impl Into<ElementId>, text: impl Into<SharedString>)
 /// scale to stay inside the column rather than the window.
 pub(crate) fn math_line_within(id: impl Into<ElementId>, text: impl Into<SharedString>, width: Arc<AtomicU32>) -> TextView {
 	line_with_math(id.into(), text.into(), Some(width))
+}
+
+/// A tool-written text whose math fits the column it is drawn in: `math_line_within` with its own
+/// `width_sensor`, the width kept under `key`.
+pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, owner: WeakEntity<T>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
+	let width = column_width(ElementId::Name(format!("{key}:w").into()), window, cx);
+	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
 }
 
 fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>>) -> TextView {
@@ -175,7 +182,7 @@ impl MarkdownPlugin for DisplayMath {
 		// The row lets the inner box take the formula's width, so a wide one scrolls from its start
 		// instead of spilling past both edges; a narrow one centres.
 		div()
-			.id(ElementId::Name(format!("reg:pan:math-display-{}-{place}", self.owner).into()))
+			.id(ElementId::Name(format!("reg:sideways:math-display-{}-{place}", self.owner).into()))
 			.w_full()
 			.min_w_0()
 			.flex()
