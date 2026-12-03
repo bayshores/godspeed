@@ -89,13 +89,19 @@ const assets = path.join(ICONS, "icon.icon", "Assets");
 write(path.join(assets, "g.svg"), svg(layer(GRAPHITE.g, G_PATH)));
 write(path.join(assets, "trail.svg"), svg(layer(GRAPHITE.trail, TRAIL_PATH)));
 
-// icon.icns, for macOS older than 26.
-const iconset = path.join(work, "icon.iconset");
-for (const points of [16, 32, 128, 256, 512]) {
-	png(forMac(DRAWINGS.graphite), points, path.join(iconset, `icon_${points}x${points}.png`));
-	png(forMac(DRAWINGS.graphite), points * 2, path.join(iconset, `icon_${points}x${points}@2x.png`));
+/** A Mac icon file with the drawing at every size a Mac icon holds. */
+function icns(drawing, file) {
+	const iconset = path.join(work, `${path.basename(file, ".icns")}.iconset`);
+	for (const points of [16, 32, 128, 256, 512]) {
+		png(forMac(drawing), points, path.join(iconset, `icon_${points}x${points}.png`));
+		png(forMac(drawing), points * 2, path.join(iconset, `icon_${points}x${points}@2x.png`));
+	}
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	execFileSync("iconutil", ["-c", "icns", iconset, "-o", file]);
 }
-execFileSync("iconutil", ["-c", "icns", iconset, "-o", path.join(ICONS, "icon.icns")]);
+
+// icon.icns, for macOS older than 26.
+icns(DRAWINGS.graphite, path.join(ICONS, "icon.icns"));
 
 // Windows and Linux.
 png(filled(DRAWINGS.graphite), 512, path.join(ICONS, "icon.png"));
@@ -107,7 +113,12 @@ const sizes = [16, 24, 32, 48, 64, 128, 256].map((size) => {
 execFileSync("magick", [...sizes, path.join(ICONS, "icon.ico")]);
 
 // What the Mac stamps on the app for a picked icon. Graphite is the app's own icon and needs none.
-for (const name of ["paper", "classic"]) png(forMac(DRAWINGS[name]), 1024, path.join(ICONS, "choices", `${name}.png`));
+// The gpui app stamps the icon file: handed the one big picture, the Mac logs a fault for each
+// size and saves none of the small sharp-screen ones.
+for (const name of ["paper", "classic"]) {
+	png(forMac(DRAWINGS[name]), 1024, path.join(ICONS, "choices", `${name}.png`));
+	icns(DRAWINGS[name], path.join(ICONS, "choices", `${name}.icns`));
+}
 
 // The page: its own icon, and the picker's pictures.
 fs.copyFileSync(path.join(ICONS, "icon.png"), path.join(ROOT, "public", "icon.png"));

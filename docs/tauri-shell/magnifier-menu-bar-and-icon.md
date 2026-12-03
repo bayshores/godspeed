@@ -37,6 +37,6 @@ Mac only. Settings, Appearance, App icon offers the app's own icon (Graphite) an
 
 - A custom icon adds the file `Icon\r` and a Finder flag to the bundle. `codesign --verify --deep` still passes; `--strict` does not.
 - A build run from `target/` has no bundle: only the Dock changes, until quit.
-- The gpui app hands the bundle the picture in all ten sizes a Mac icon holds (`crates/app/src/os/mac/app_icon.rs`). Handed the one 1024 pixel picture, the Mac logs a fault for each size and saves none of the small sharp-screen ones.
+- The gpui app hands the Dock and the bundle the choice's icon file (`crates/shell/icons/choices/*.icns`), which holds the drawing at all ten sizes a Mac icon has. Handed the one 1024 pixel picture, the Mac logs a fault for each size and saves none of the small sharp-screen ones.
 - A bundle that cannot be written (a read-only disk) keeps its icon. The pick shows an error line in Settings; at start the failure goes to the log.
 - macOS draws a custom icon as it is: no Dark, Clear or Tinted look.
