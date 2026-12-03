@@ -235,8 +235,10 @@ fn main() -> ExitCode {
 	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(quit_mode);
 	let hidden = mode != Mode::Shown;
-	if hidden {
-		// On the Mac this is the Accessory policy: no Dock icon and no menu bar, so nothing on screen changes.
+	// On the Mac this is the Accessory policy: no Dock icon and no menu bar, so nothing on screen
+	// changes. Windows' headless platform opens no window at all, not even the hidden ones the
+	// self-test draws, so there the hidden run stays windowed.
+	if hidden && !cfg!(target_os = "windows") {
 		application = application.with_windowing(WindowingRequest::Headless);
 	}
 	if mode == Mode::Shown {
