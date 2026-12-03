@@ -35,6 +35,9 @@ jobs:
   quality:
     name: Release gates
     runs-on: ubuntu-24.04
+    # The same as CI's quality job, so the Rust cache this job saves is the one CI's branches restore.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     timeout-minutes: 60
     steps:
       # The whole history: the ratchet check compares the commit with origin/main.
@@ -84,7 +87,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref_type != 'tag' }}
-      - run: cargo install cargo-machete --locked --version 0.9.2
+      # A built cargo-machete from its release, instead of compiling it on every run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete@0.9.2
       - run: npm ci
       # The search and PDF tests load their libraries from .stage/.
       - run: node scripts/fetch-model.mjs
@@ -280,7 +286,7 @@ jobs:
       # Tag runs restore what a rehearsal on main saved: a tag's own cache can never be restored
       # by another run. Only the Intel Mac and Windows keep one. The Apple chip Mac spends its
       # time linking, not on dependencies, and Linux built from nothing still finishes first, so
-      # they leave room in the repository's 10 GB.
+      # they leave room in the repository's 20 GB.
       - uses: Swatinem/rust-cache@v2
         if: matrix.platform == 'mac-intel' || matrix.platform == 'windows'
         with:
