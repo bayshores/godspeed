@@ -10,13 +10,14 @@ use gs_json::Json;
 use gs_services::App;
 use gs_services::app::agent_folder::agent_folder_view;
 use gs_services::app::agent_health::health_view;
-use gs_services::app::agent_models::agent_models;
-use gs_services::talk::{earlier_words, talk_chats};
+use gs_services::app::agent_models::Model;
+use gs_services::talk::{earlier_words, talk_chats, talk_effort, talk_model};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
 
 use crate::derive::talk::{TalkLine, agent_label, asks_date, read_earlier, talk_lines};
+use crate::records::settings_agent::{parse_folder_view, read_agent_models};
 
 /// One row in the Ask page's Chats list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,14 +31,6 @@ pub(crate) struct TalkChatSummary {
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) running: bool,
 	pub(crate) asking: bool,
-}
-
-/// One model choice offered by the active agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AgentModelOption {
-	pub(crate) id: SharedString,
-	pub(crate) label: SharedString,
-	pub(crate) default: bool,
 }
 
 /// What `SetupFoot`'s primary fix button does when the agent check fails.
@@ -130,6 +123,9 @@ pub(crate) struct AskDesk {
 #[derive(Clone, Debug)]
 pub(crate) struct AskChatLoad {
 	pub(crate) model: Option<SharedString>,
+	/// The effort the chat's next reply asks for, as the server works it out; None is the model's
+	/// own default.
+	pub(crate) effort: Option<SharedString>,
 	pub(crate) lines: Vec<TalkLine>,
 	pub(crate) asks_date: bool,
 	pub(crate) running: bool,
@@ -170,8 +166,9 @@ pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<AskChatLoad, St
 	let running = is_turn_running(app, chat_id);
 	let failure = turn_failure(app, chat_id).map(SharedString::from);
 	let desk = read_ask_work(app, chat_id);
-	let model = raw["model"].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
-	Ok(AskChatLoad { model, lines, asks_date: asks, running, failure, desk })
+	let model = talk_model(app, &raw).map(SharedString::from);
+	let effort = talk_effort(app, &raw).map(SharedString::from);
+	Ok(AskChatLoad { model, effort, lines, asks_date: asks, running, failure, desk })
 }
 
 /// Reads the live desk steps and permission/plan approval cards for `chat_id`.
@@ -323,27 +320,23 @@ pub(crate) fn parse_agent_health(raw: &Json) -> AgentHealthSummary {
 	}
 }
 
-/// Fetches the picked agent's available models and its saved starting model.
-pub(crate) async fn read_agent_models(app: &Arc<App>) -> (SharedString, Vec<AgentModelOption>, Option<SharedString>) {
-	let folder = agent_folder_view(app);
-	let agent = folder["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("claude").to_owned();
-	let saved = folder["model"][agent.as_str()].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
-	let models = match agent_models(app).await {
-		Ok(raw) => raw["models"]
-			.items()
-			.iter()
-			.filter_map(|item| {
-				let id = item["id"].as_str().filter(|id| !id.is_empty())?;
-				let label = item["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(id);
-				Some(AgentModelOption { id: SharedString::from(id.to_owned()), label: SharedString::from(label.to_owned()), default: item["default"].truthy() })
-			})
-			.collect(),
-		Err(why) => {
-			eprintln!("[ask] could not list models for {agent}: {why}");
-			Vec::new()
-		}
-	};
-	(SharedString::from(agent), models, saved)
+/// The picked agent's models, and the model and effort the learner saved for new chats.
+pub(crate) struct AskModels {
+	pub(crate) models: Vec<Model>,
+	pub(crate) saved_model: Option<SharedString>,
+	pub(crate) saved_effort: Option<SharedString>,
+}
+
+/// Fetches the picked agent's models and its saved model and effort.
+pub(crate) async fn read_ask_models(app: &Arc<App>) -> AskModels {
+	let folder = parse_folder_view(&agent_folder_view(app));
+	let agent = folder.picked_agent.unwrap_or(FolderAgent::Claude);
+	let saved = |value: Option<&str>| value.map(|value| SharedString::from(value.to_owned()));
+	let models = read_agent_models(app.clone()).await.map(|list| list.models).unwrap_or_else(|why| {
+		eprintln!("[ask] could not list models for {}: {why}", agent.name());
+		Vec::new()
+	});
+	AskModels { models, saved_model: saved(folder.saved_model(agent)), saved_effort: saved(folder.saved_effort(agent)) }
 }
 
 /// Parses an agent identifier string into `FolderAgent`.

@@ -44,7 +44,9 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 	writing_row::writing_row(WritingRow { page: PAGE, writing: model.writing.clone().into_any_element(), leading, trailing, failure, dim: !model.health.askable }, window, cx)
 }
 
-/// Model picker button opening upward above the writing row (`Anchor::BottomRight`).
+/// Model picker button opening upward above the writing row (`Anchor::BottomRight`): the agent's
+/// models, then under an "Effort" heading the current model's effort levels, which hold for this
+/// chat only.
 fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if model.models.is_empty() {
 		return None;
@@ -64,18 +66,34 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 		.iter()
 		.enumerate()
 		.map(|(at, option)| {
-			let picked = active_id.map_or(option.default, |id| id == option.id.as_ref());
-			let (ask, next_id) = (model.ask.clone(), option.id.clone());
+			let picked = active_id.map_or(option.default, |id| id == option.id);
+			let (ask, next_id) = (model.ask.clone(), SharedString::from(option.id.clone()));
 			MenuItem {
 				id: SharedString::from(format!("ask-model-{at}")),
 				square: None,
 				end: picked.then_some(MenuEnd::Picked),
-				label: option.label.clone(),
+				label: option.name.clone().into(),
 				danger: false,
 				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_model(next_id.clone(), cx))),
 			}
 		})
+		.chain(model.efforts.iter().enumerate().map(|(at, choice)| {
+			let (ask, level) = (model.ask.clone(), choice.level.clone().map(SharedString::from));
+			MenuItem {
+				id: SharedString::from(format!("ask-effort-{at}")),
+				square: None,
+				end: (at == model.effort_picked).then_some(MenuEnd::Picked),
+				label: choice.label.clone().into(),
+				danger: false,
+				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_effort(level.clone(), cx))),
+			}
+		}))
 		.collect();
 
-	Some(menu::menu("ask-model", trigger, Anchor::BottomRight, items, window, cx))
+	let first_effort = model.models.len();
+	Some(if model.efforts.is_empty() {
+		menu::menu("ask-model", trigger, Anchor::BottomRight, items, window, cx)
+	} else {
+		menu::menu_headed("ask-model", trigger, Anchor::BottomRight, items, (first_effort, "Effort".into()), window, cx)
+	})
 }

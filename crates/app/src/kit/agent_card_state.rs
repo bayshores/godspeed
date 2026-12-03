@@ -10,7 +10,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use crate::bridge;
 use crate::derive::settings_agent::agent_ready;
 use crate::records::settings_agent::{
-	AgentFolderView, AgentHealthView, AgentModelsList, AgentUpdateState, cancel_agent_login, parse_update, pick_agent_model, pick_folder_agent, read_agent_folder,
+	AgentFolderView, AgentHealthView, AgentModelsList, AgentUpdateState, cancel_agent_login, parse_update, pick_agent_effort, pick_agent_model, pick_folder_agent, read_agent_folder,
 	read_agent_health, read_agent_models, send_agent_login_code, start_agent_login, start_agent_update, trigger_health_check,
 };
 
@@ -239,6 +239,18 @@ impl AgentSetupState {
 	}
 
 	pub(crate) fn pick_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
+		self.save_pick("pick agent model", model, pick_agent_model, cx);
+	}
+
+	/// None goes back to the model's own default effort.
+	pub(crate) fn pick_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
+		self.save_pick("pick agent effort", effort, pick_agent_effort, cx);
+	}
+
+	fn save_pick<F>(&mut self, label: &'static str, value: Option<String>, save: fn(Arc<gs_services::App>, FolderAgent, Option<String>) -> F, cx: &mut Context<Self>)
+	where
+		F: Future<Output = Result<AgentFolderView, String>> + Send + 'static,
+	{
 		if self.busy {
 			return;
 		}
@@ -249,8 +261,8 @@ impl AgentSetupState {
 		cx.notify();
 		self._action = Some(bridge::run(
 			cx,
-			"pick agent model",
-			async move { pick_agent_model(app, agent, model).await },
+			label,
+			async move { save(app, agent, value).await },
 			|this, res, cx| {
 				this.busy = false;
 				match res {

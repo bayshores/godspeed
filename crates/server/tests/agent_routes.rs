@@ -57,7 +57,7 @@ async fn the_card_reads_the_checks_and_models_and_saves_a_model() {
 	assert_eq!((code, again["checking"].clone()), (200, Json::Bool(true)), "Check again starts a check");
 	checked(port).await;
 	let (code, models) = call(port, "GET", "/api/agent/models", "").await;
-	assert_eq!((code, stringify(&models)), (200, r#"{"agent":"claude","models":[{"id":"default","name":"Default (recommended)","default":true},{"id":"sonnet","name":"Sonnet 5.5","default":false}]}"#.to_owned()));
+	assert_eq!((code, stringify(&models)), (200, r#"{"agent":"claude","models":[{"id":"default","name":"Default (recommended)","default":true,"efforts":["low","medium","high","xhigh","max"],"defaultEffort":null},{"id":"sonnet","name":"Sonnet 5.5","default":false,"efforts":[],"defaultEffort":null}]}"#.to_owned()));
 
 	let (code, folder) = call(port, "PATCH", "/api/agent-folder", r#"{"model":{"claude":"sonnet"}}"#).await;
 	assert_eq!((code, stringify(&folder["model"])), (200, r#"{"claude":"sonnet"}"#.to_owned()));

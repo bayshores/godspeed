@@ -97,6 +97,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 				cwd: std::env::temp_dir(),
 				read_dirs: Vec::new(),
 				model: None,
+				effort: None,
 				instructions: String::new(),
 				tools: Vec::new(),
 				resume: None,

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::keys;
@@ -43,6 +43,15 @@ pub(crate) struct MenuItem {
 	pub(crate) on_pick: OnAction,
 }
 
+/// How a menu hangs and groups its rows.
+enum MenuKind {
+	Plain,
+	/// The rows from this one on are a group under a quiet word.
+	Headed(usize, SharedString),
+	/// Hanging from a key in a bar.
+	Hanging,
+}
+
 /// A menu or item name as the part of its id: "Check for Updates…" is `check-for-updates`.
 pub(crate) fn slug(name: &str) -> String {
 	name.trim_end_matches('…').to_lowercase().replace(' ', "-")
@@ -61,12 +70,18 @@ fn cursor_key(id: &str) -> ElementId {
 
 /// A menu named `id` floating off `trigger` with `items`.
 pub(crate) fn menu<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with(id.into(), trigger, anchor, items, false, window, cx)
+	menu_with(id.into(), trigger, anchor, items, MenuKind::Plain, window, cx)
+}
+
+/// A menu like `menu` whose rows from the one at `heading.0` on are a group under the quiet word
+/// `heading.1`, which is not a row: the keys and the highlight pass over it.
+pub(crate) fn menu_headed<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, heading: (usize, SharedString), window: &mut Window, cx: &mut App) -> AnyElement {
+	menu_with(id.into(), trigger, anchor, items, MenuKind::Headed(heading.0, heading.1), window, cx)
 }
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with(id.into(), trigger, anchor, items, true, window, cx)
+	menu_with(id.into(), trigger, anchor, items, MenuKind::Hanging, window, cx)
 }
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
@@ -81,7 +96,8 @@ fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usize> {
 	}
 }
 
-fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Vec<MenuItem>, hang: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Vec<MenuItem>, kind: MenuKind, window: &mut Window, cx: &mut App) -> AnyElement {
+	let hang = matches!(kind, MenuKind::Hanging);
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor::default());
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
@@ -120,7 +136,8 @@ fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Ve
 		move |control, phase, window, cx| {
 			let lit = cursor.read(cx).lit;
 			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
-			let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(&host, index, item, window, cx)).collect();
+			let mut rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(&host, index, item, window, cx)).collect();
+			let lit = add_heading(&mut rows, &kind, lit, &id, cx);
 			let (look, row_hover) = {
 				let m = &cx.look().tokens.menu;
 				(Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }, m.row_hover)
@@ -133,6 +150,35 @@ fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Ve
 	)
 }
 
+/// Puts the heading before its row, if the menu has one, and gives the lit row's place in the
+/// list, where the highlight finds a row and the heading takes one place.
+fn add_heading(rows: &mut Vec<AnyElement>, kind: &MenuKind, lit: Option<usize>, menu: &str, cx: &App) -> Option<usize> {
+	match kind {
+		MenuKind::Headed(at, word) if *at < rows.len() => {
+			rows.insert(*at, menu_heading(menu, word.clone(), cx));
+			lit.map(|lit| lit + usize::from(lit >= *at))
+		}
+		_ => lit,
+	}
+}
+
+/// A group's word in a row's frame, in the menu's quiet ink, so it lines up with the rows' words.
+fn menu_heading(menu: &str, word: SharedString, cx: &App) -> AnyElement {
+	let muted = cx.look().tokens.bar.muted;
+	row_frame(cx).child(row_line().child(Words::new(word, Role::Ui, muted).named("menu", &format!("{menu}-heading")))).into_any_element()
+}
+
+/// A row's box: its height and side room.
+fn row_frame(cx: &App) -> Div {
+	let menu = &cx.look().tokens.menu;
+	div().relative().w_full().h(menu.row).px(menu.side).flex().items_center()
+}
+
+/// A row's line of square, words and end.
+fn row_line() -> Div {
+	h_flex().relative().w_full().items_center().gap(px(10.))
+}
+
 struct RowHost<'a> {
 	cursor: &'a gpui_kit::Entity<MenuCursor>,
 	control: &'a PopupControl,
@@ -142,10 +188,10 @@ struct RowHost<'a> {
 
 fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
-	let (row_h, side, word_color, muted, row_hover) = {
+	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
 		let ink = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
-		(tokens.menu.row, tokens.menu.side, ink, tokens.bar.muted, tokens.menu.row_hover)
+		(ink, tokens.bar.muted, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
 	let picked = matches!(item.end, Some(MenuEnd::Picked));
@@ -162,25 +208,15 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		}
 		None => (1., px(0.)),
 	};
-	let inner = h_flex()
-		.relative()
+	let inner = row_line()
 		.top(row_dy)
 		.opacity(row_opacity)
-		.w_full()
-		.items_center()
-		.gap(px(10.))
 		.children(square)
 		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
 		.children(end);
 	let (cursor, control) = (cursor.clone(), control.clone());
-	div()
+	row_frame(cx)
 		.id(ctl("menu", &item.id))
-		.relative()
-		.w_full()
-		.h(row_h)
-		.px(side)
-		.flex()
-		.items_center()
 		.cursor_pointer()
 		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
 		.child(inner)

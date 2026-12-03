@@ -420,6 +420,32 @@ async fn a_new_lesson_session_starts_on_the_picked_model() {
 	}
 }
 
+/// A Codex thread with no effort saved is sent its model's default with its first turn, opened or
+/// resumed, so a resumed thread cannot keep an effort it had before. A model that offers no
+/// levels is sent none, its named default included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_thread_runs_at_its_models_default_effort_when_none_is_saved() {
+	let turns = ["Sets.", "More.", "Faster.", "Again."].map(|words| vec![text(words)]).to_vec();
+	let fx = lesson_on("session-codex-effort", None, turns, FakeAgent::codex_runtime);
+	let say = |words: &'static str| {
+		let fx = &fx;
+		async move {
+			fx.say(words).await;
+			fx.settled().await;
+		}
+	};
+	say("Teach me sets").await;
+	say("Go on").await;
+	set_agent_models(&fx.app, &json!({ "codex": "gpt-6-luna" })).unwrap();
+	say("Faster now").await;
+	fx.app.turns.sessions.lock().clear();
+	say("And again").await;
+	assert_eq!(fx.requests("thread/resume").len(), 1, "the last turn resumed the thread");
+	let sent = |field: &str| fx.requests("turn/start").iter().map(|start| start["params"][field].clone()).collect::<Vec<_>>();
+	assert_eq!(sent("model"), [Json::Null, Json::Null, json!("gpt-6-luna"), Json::Null]);
+	assert_eq!(sent("effort"), [json!("medium"), Json::Null, Json::Null, Json::Null], "gpt-6-luna offers no levels");
+}
+
 /// Try again after a failed reply runs on from the record on a new session: the agent hears the
 /// learner's line once and answers it once, and the record holds the line once.
 #[tokio::test(flavor = "multi_thread")]

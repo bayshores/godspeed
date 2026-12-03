@@ -123,6 +123,7 @@ To add a row:
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | | teacher | `remember` |
 | Settings | Menu | `settings-entry` | | learner | `settings`, `open-settings` |
 | Pick the teacher's agent and model, and see whether it can teach | Settings, Teacher; onboarding | `agent-card` | Settings, Teacher | learner | |
+| How hard the teacher thinks (effort): picked under Model for lessons and new chats, and for one chat in its model list by Send; only the levels the model offers, Default when none is picked | Settings, Teacher; Ask | `agent-card` | Settings, Teacher | learner | |
 | While the agent can't run, the Ask page's writing row says why, with the key that fixes it and the other agent | Ask | `talk-setup` | Ask while the agent isn't logged in | learner | |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `agent-row-account` | Settings, Teacher, logged out | learner | |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `agent-row-version` | Settings, Teacher, too old | learner | |
