@@ -5,7 +5,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, TestSupportExt as _, Window, div, px, relative};
 
 use super::ask_chats::chats_column;
 use super::ask_ideas::{send_idea, try_asking};
@@ -41,6 +41,8 @@ const THREAD_MAX_W: f32 = 820.;
 /// The room at the thread's top and over the corner card at its foot.
 const THREAD_TOP: f32 = 20.;
 const THREAD_FOOT: f32 = 16.;
+/// The least of a new chat's ideas kept in sight under the writing row.
+const IDEAS_LEAST: f32 = 120.;
 /// The writing row's glide from a new chat's middle to the thread's foot.
 const GLIDE: &str = "ask:writing-glide";
 
@@ -145,36 +147,39 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 	let title = Words::new("What do you want to ask?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
 
 	// The ideas alone scroll, so the title and the writing row stay in sight in a short window.
-	let ideas = div()
-		.id(reg_fills("scroll:ask:new", "scrolls the starter ideas under the new Ask chat"))
-		.w_full()
-		.min_h_0()
-		.overflow_y_scroll()
-		.child(ideas)
-		.test_support();
+	let ideas = div().id(ideas_scroll()).w_full().min_h(px(IDEAS_LEAST)).overflow_y_scroll().child(ideas).test_support();
 
+	// Auto margins centre the group and, unlike a centred column, never push its top out of reach.
 	let group = v_flex()
 		.w_full()
 		.max_w(px(THREAD_MAX_W))
 		.max_h_full()
-		.min_h_0()
 		.mx_auto()
+		.my_auto()
 		.gap(px(16.))
 		.children(setup.map(|setup| div().flex_none().child(setup)))
 		.child(div().flex_none().child(title))
 		.child(box_el.flex_none())
 		.child(div().pt(px(14.)).min_h_0().flex().flex_col().child(ideas));
 
-	let centered = v_flex()
+	let padded = v_flex().w_full().h_full().pt(px(20.)).pb(px(20.) + corner_room::height(cx)).child(group);
+
+	// In a room too short for the title, the writing row and a band of ideas, all of it scrolls.
+	let scroll = div()
+		.id(reg_fills("scroll:ask:new", "scrolls a new Ask chat too tall for its room"))
 		.flex_1()
 		.min_h_0()
 		.w_full()
-		.justify_center()
-		.pt(px(20.))
-		.pb(px(20.) + corner_room::height(cx))
-		.child(group);
+		.overflow_y_scroll()
+		.child(padded)
+		.test_support();
 
-	v_flex().flex_1().min_w_0().min_h_0().h_full().child(centered).into_any_element()
+	v_flex().flex_1().min_w_0().min_h_0().h_full().child(scroll).into_any_element()
+}
+
+/// The region that scrolls a new chat's ideas under its writing row.
+pub(crate) fn ideas_scroll() -> ElementId {
+	reg_fills("scroll:ask:ideas", "scrolls the starter ideas under the new Ask chat")
 }
 
 /// The space a new chat is about, picked from the open spaces; none while no space is open.

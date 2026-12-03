@@ -43,6 +43,8 @@ use crate::look::ActiveLook as _;
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::ask::ask;
+#[cfg(test)]
+pub(crate) use self::ask::ideas_scroll;
 pub(crate) use self::cheat_sheet::cheat_sheet;
 pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
 pub(crate) use self::deadlines::{DeadlinesModel, deadlines};

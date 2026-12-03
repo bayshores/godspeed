@@ -20,7 +20,8 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::{EarlierWord, SKIP_LINE, Speaker, TalkLine};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{ctl, reg};
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
 use crate::records::ask::{
@@ -390,7 +391,7 @@ fn a_short_new_chat_scrolls_its_ideas_under_the_writing_row() {
 	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
 	settle(&mut cx, window);
 	settle(&mut cx, window);
-	let ideas = reg_fills("scroll:ask:new", "scrolls the starter ideas under the new Ask chat");
+	let ideas = crate::look::quiet::ideas_scroll();
 	let tops = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, _| {
 			let top = |id| f32::from(window.find(id).bounds().top());
@@ -409,4 +410,14 @@ fn a_short_new_chat_scrolls_its_ideas_under_the_writing_row() {
 	assert!(list_now < list - 50., "the ideas scrolled: {list_now} from {list}");
 	assert!(title_now == title && send_now == send, "the title and Send stayed: {title_now} from {title}, {send_now:?} from {send:?}");
 	assert!(title >= 96. && f32::from(send.bottom()) <= 520., "and both are in the window: {title}, {send:?}");
+
+	// In the smallest window, with the setup lines over the writing row, everything is still reached.
+	let fixture = AskFixture { chats: sample_chats(now), active_id: None, active: None, models: sample_models(), health: unhealthy_setup(), earlier: Vec::new() };
+	let (mut cx, window, frame) = open_in(size(px(640.), px(480.)), move |_| views::with_data(now), Place::Ask(None));
+	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+	assert!(breaches.is_empty(), "a new chat with setup lines in 640x480:\n{}", breaches.join("\n"));
 }

@@ -65,7 +65,7 @@ To add a row:
 | The cheat sheet canvas: every kept version's pages on a dotted plane, newest on the left, a drag or scroll pans, a pinch or Ctrl and a scroll zooms, and −, the percent, +, Fit and Point at the sheet below | Cheat sheet | `cheat-sheet-zoom` | | learner | |
 | Deadlines | Deadlines | `nav-deadlines` | | learner | `space/deadlines` |
 | Add a deadline | Home, Deadlines | `home-add-deadline` | Home, the Add deadline menu | learner | `add_space_deadline` |
-| A card when a space looks to be missing a deadline | Home and that space's pages | `gap-notice` | Files while the top bar asks about a missing deadline | learner | |
+| A card when a space looks to be missing a deadline | Home and that space's tabs | `gap-notice` | Files while the top bar asks about a missing deadline | learner | |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `week-gap` | Home with the outline of a missing deadline | learner | |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `gap-row` | Deadlines with the outline of a missing deadline | learner | |
 | Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `deadlines-update` | Deadlines, the key that asks the teacher to update | learner | |

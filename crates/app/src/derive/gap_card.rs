@@ -32,8 +32,8 @@ pub(crate) fn update_line(space_name: &str) -> String {
 
 /// The one missing-deadline gap whose corner card shows on `place`: the first of `gaps` whose
 /// space is in `open_spaces`, not already handed to the teacher (`updated`), at home on `place`
-/// (Home, or a page of the gap's own space) and not drawn inline by `place` itself. A rhythm gap
-/// is an outline on Home and its own space's Deadlines tab.
+/// (Home, or a tab of the gap's own space; a deadline's own page shows none) and not drawn inline
+/// by `place` itself. A rhythm gap is an outline on Home and its own space's Deadlines tab.
 pub(crate) fn gap_to_show<'a>(
 	gaps: &'a [Gap],
 	place: &Place,
@@ -48,16 +48,10 @@ pub(crate) fn gap_to_show<'a>(
 		Place::Space { id, .. } | Place::Plugin { space: id, .. } => id.as_ref() == gap.space_id.as_str(),
 		_ => false,
 	};
-	let drawn_here = |gap: &Gap| {
-		is_rhythm_gap(gap)
-			&& match place {
-				Place::Home => true,
-				Place::Space { id, page: SpacePage::Deadlines } => id.as_ref() == gap.space_id.as_str(),
-				_ => false,
-			}
-	};
+	// Where a rhythm gap is an outline in the page, at home there by the test above.
+	let outline_here = matches!(place, Place::Home | Place::Space { page: SpacePage::Deadlines, .. });
 	gaps.iter()
-		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap) && !drawn_here(gap))
+		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap) && !(outline_here && is_rhythm_gap(gap)))
 }
 
 /// The overdue deadlines to ask about: open, past due by at most a week, and not answered "Not
