@@ -296,3 +296,22 @@ fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in
 		assert!(breaches.is_empty(), "{name}:\n{}", breaches.join("\n"));
 	}
 }
+
+/// A written question in the same short window keeps the problem strip, since its answer is often
+/// about the problem.
+#[test]
+fn a_written_question_under_a_pinned_problem_in_a_short_window_keeps_the_problem() {
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
+	settle(&mut cx, window);
+	let question = Asking::new(lesson_fixture::typed_question());
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
+	play_for(&mut cx, window, 400);
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "written-question-pinned-720x560");
+	let strip = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:problem-strip")).is_some()).unwrap();
+	assert!(strip, "a written question hid the problem strip");
+	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	assert!(breaches.is_empty(), "written-question-pinned-720x560:\n{}", breaches.join("\n"));
+}

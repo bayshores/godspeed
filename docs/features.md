@@ -1,6 +1,6 @@
 # Features
 
-Every feature a learner can use, and the control that reaches it. A feature is finished only when its Home is a control a learner can see before the feature exists. `tests/repo/features.test.ts` fails when a teacher tool is in no row, or a row names a tool that is gone. Home holds the gpui id of the control, and Shown by holds the layout check file that draws or presses it.
+Every feature a learner can use, and the control that reaches it. A feature is finished only when its Home is a control a learner can see before the feature exists. `tests/repo/features.test.ts` fails when a teacher tool is in no row, a row names a tool that is gone, a Home id is made nowhere in the app's code, or a Shown by file is not a layout check. Home holds the gpui id of the control, and Shown by holds the layout check file that draws or presses it.
 
 To add a row:
 

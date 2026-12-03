@@ -1,6 +1,6 @@
-//! What godspeed does by itself at the server's start: lessons whose last stretch never reached
-//! the graph (queued runs do not survive a restart) are extracted, and lessons left with new
-//! answers queue their notes.
+//! What godspeed does by itself at start (the server's, or the app's shown window): lessons whose
+//! last stretch never reached the graph (queued runs do not survive a restart) are extracted, and
+//! lessons left with new answers queue their notes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -47,7 +47,7 @@ fn catch_up_lessons(app: &Arc<App>, now: i64) -> Result<(), String> {
 	Ok(())
 }
 
-/// At the server's start.
+/// At start (the server's, or the app's shown window).
 pub fn catch_up(app: &Arc<App>) {
 	if let Err(err) = catch_up_lessons(app, clock::now_ms()) {
 		eprintln!("[catch-up] failed: {err}");

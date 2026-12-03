@@ -111,7 +111,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),
 	("tab-order:lesson", tab_order::tab_reaches_every_control_of_a_lesson_once_in_order),
-	("tab-order:not-built", tab_order::tab_reaches_every_control_of_a_page_not_built_once_in_order),
+	("tab-order:settings", tab_order::tab_reaches_every_control_of_settings_once_in_order),
 	("tab-order:ring", tab_order::the_ring_shows_after_tab_and_not_after_a_click),
 ];
 

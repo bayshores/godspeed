@@ -11,6 +11,7 @@ use std::sync::Arc;
 use gs_base::config::{Paths, env_path};
 use gs_base::{clock, data_lock, tasks};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinHandle;
 
 use crate::os::{log_file, shell_bridge};
 use crate::os::single_instance::{self, InstanceHandle};
@@ -131,26 +132,27 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool) -> Result
 	}
 	// Only for the learner's window, so a self-test or measure run never sets an agent working.
 	if mode == Mode::Shown {
-		catch_up(&app);
+		let jobs = catch_up(&app);
+		tasks::detach("start catch-up", async move {
+			if let Err(err) = jobs.await {
+				eprintln!("[start catch-up] stopped: {err}");
+			}
+		});
 	}
 	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
 }
 
-/// What a closed app left undone, in the server's order: mocks that ended or ran out of time get
-/// their questions or grades asked for again, the agent is checked, and lessons and notes the
-/// graph has not seen are handed to it. On a blocking thread, so the window does not wait.
-fn catch_up(app: &Arc<gs_services::App>) {
+/// What a closed app left undone: the agent is checked before the window can ask for its health,
+/// so it is checked once (the check runs on its own task). Then, on a blocking thread so the window
+/// does not wait, mocks that ended or ran out of time get their questions or grades asked for
+/// again, and lessons and notes the graph has not seen are handed to it.
+fn catch_up(app: &Arc<gs_services::App>) -> JoinHandle<()> {
+	gs_services::app::agent_health::check_health(app);
 	let app = app.clone();
-	tasks::detach("start catch-up", async move {
-		let jobs = tasks::spawn_blocking("start catch-up", move || {
-			gs_services::mocks::mocks::ask_waiting_mocks(&app);
-			gs_services::app::agent_health::check_health(&app);
-			gs_services::turns::catch_up(&app);
-		});
-		if let Err(err) = jobs.await {
-			eprintln!("[start catch-up] stopped: {err}");
-		}
-	});
+	tasks::spawn_blocking("start catch-up", move || {
+		gs_services::mocks::mocks::ask_waiting_mocks(&app);
+		gs_services::turns::catch_up(&app);
+	})
 }
 
 /// Returns the OS application data folder a packaged build opens by default, matching the Tauri
@@ -225,16 +227,16 @@ fn has_bundled_resources(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
 	use std::fs;
-	use std::sync::LazyLock;
 
 	use gs_base::events::EventKind;
 	use gs_base::ids;
 	use gs_json::json;
 	use gs_runtime::fake::FakeAgent;
+	use gs_services::app::agent_health;
 	use gs_services::app::agents::use_runtime;
 
 	use super::*;
-	use crate::records::feed::tests::RUNTIME;
+	use crate::records::feed::tests::{RUNTIME, scratch_app};
 
 	/// A temporary folder removed when the test ends.
 	struct TempDir(PathBuf);
@@ -249,13 +251,7 @@ mod tests {
 	/// is checked, by the start's catch-up.
 	#[test]
 	fn the_start_asks_for_a_waiting_mocks_grades_and_checks_the_agent() {
-		LazyLock::force(&RUNTIME);
-		let root = TempDir(std::env::temp_dir().join(format!("gs-start-catch-up-{}", ids::uuid())));
-		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
-		for dir in [&data, &home, &tmp, &res] {
-			fs::create_dir_all(dir).unwrap();
-		}
-		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+		let (_scratch, app) = scratch_app();
 		let agent = FakeAgent::default();
 		use_runtime(&app, agent.runtime());
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
@@ -276,17 +272,22 @@ mod tests {
 		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
 		let mut events = app.events.subscribe();
 
-		catch_up(&app);
+		RUNTIME.block_on(catch_up(&app)).unwrap();
 
 		let asked_grades = || agent.sent().iter().any(|sent| sent["type"].as_str() == Some("send") && sent["content"][0]["text"].str_or_empty().contains("What is a closure?"));
+		let mut checked = false;
+		// Until the grades were asked for and both the grading run and the agent's check ended, so
+		// nothing writes to the scratch folder once it is gone.
 		for _ in 0..500 {
-			if asked_grades() {
+			checked |= std::iter::from_fn(|| events.try_recv().ok()).any(|event| event.kind == EventKind::AgentHealth);
+			let grading = gs_services::mocks::mocks::mock_view(&app, &space_id, "mock_0a0b0c0d").is_ok_and(|view| view["working"].as_bool() == Some(true));
+			let checking = agent_health::health_view(&app)["checking"].as_bool() == Some(true);
+			if asked_grades() && checked && !grading && !checking {
 				break;
 			}
 			std::thread::sleep(std::time::Duration::from_millis(10));
 		}
 		assert!(asked_grades(), "the start did not ask for the mock's grades");
-		let checked = std::iter::from_fn(|| events.try_recv().ok()).any(|event| event.kind == EventKind::AgentHealth);
 		assert!(checked, "the start did not check the agent");
 	}
 

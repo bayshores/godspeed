@@ -111,7 +111,7 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "more");
 	assert!(matches!(lesson.place(), Place::SavedLesson(_)), "More left the lesson");
-	assert!(lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("menu:lesson-more")).is_some()).unwrap(), "More did not open the lesson's menu");
+	assert!(lesson.shows(reg("menu:lesson-more")), "More did not open the lesson's menu");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "find");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();

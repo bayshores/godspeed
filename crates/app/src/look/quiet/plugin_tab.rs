@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, 
 use crate::kit::corner_room;
 use crate::frame::Frame;
 use crate::kit::keys;
-use crate::kit::not_built;
+use crate::kit::gone;
 use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
@@ -31,7 +31,7 @@ pub(crate) struct PluginTabModel {
 /// uninstalled or switched off.
 pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> AnyElement {
 	let Some(bar_entity) = &model.bar else {
-		return not_built::gone(&model.frame);
+		return gone::gone(&model.frame);
 	};
 	let (shown, status) = {
 		let bar = bar_entity.read(cx);
@@ -40,7 +40,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 		(shown, status)
 	};
 	let Some(shown) = shown else {
-		return not_built::gone(&model.frame);
+		return gone::gone(&model.frame);
 	};
 
 	let tokens = &cx.look().tokens;

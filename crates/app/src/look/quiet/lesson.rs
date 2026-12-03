@@ -27,6 +27,7 @@ use crate::look::compose::{Room, is_short};
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonModel, Waits};
+use crate::records::lesson::QuestionKind;
 use crate::records::lesson_sheets::OpenProblem;
 
 /// The writing row's glide from an unstarted lesson's middle to the sheet's foot.
@@ -197,15 +198,13 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	let items = reading_column(parts.model, seen, (parts.space_color, parts.accent), show_paper, window, cx).into_iter().map(centered).collect();
 	let jump = seen.scrolled_up.then(|| centered(jump_to_end_row(&parts.model.page, cx)));
 	// What waits above the writing row stops where the conversation would keep under `TALK_MIN_H`,
-	// but never hides what is asked: in a short room the conversation gives way instead. In a short
-	// window a waiting question takes the whole sheet, so its first choice shows; the conversation
-	// comes back once it is answered.
+	// but never hides what is asked: in a short room the conversation gives way instead, and in a
+	// short window it steps aside for any waiting question (`question_alone`).
 	let room = *parts.measured.read(cx);
 	let asking = matches!(seen.waits, Waits::Asking(_));
 	let waits_above = asking || seen.end_notes.is_some();
 	let floor = if waits_above { room.foot - f32::from(seen.turn_scroll.bounds().size.height) + f32::from(asked_floor(&seen.turn_scroll)) } else { room.foot };
-	let alone = asking && is_short(window);
-	let talk_min = if alone { 0. } else { TALK_MIN_H };
+	let talk_min = if question_alone(seen, window).is_some() { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
 	let panel = turn_w.map(|width| {
 		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), width), window, cx);
@@ -327,15 +326,33 @@ fn place_of(mode: BookMode) -> TurnPlace {
 	}
 }
 
+/// How much of the column a waiting question takes in a short window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Alone {
+	/// A written or code question: the conversation steps aside, and the problem stays, since the
+	/// answer is often about it.
+	Writing,
+	/// A choice question: the problem strip steps aside too, so the first choice shows. It glides
+	/// back once the question is gone.
+	WithChoices,
+}
+
+/// In a short window a waiting question takes the column; `None` when no question waits or the
+/// window is tall enough for both.
+fn question_alone(seen: &LessonSeen, window: &Window) -> Option<Alone> {
+	let Waits::Asking(asking) = &seen.waits else { return None };
+	if !is_short(window) {
+		return None;
+	}
+	Some(if matches!(asking.question.kind, QuestionKind::MultiChoice(_)) { Alone::WithChoices } else { Alone::Writing })
+}
+
 /// Under 1000 points of room: the problem strip, gliding in and out, over the lesson sheet, which
 /// takes the rest of the height.
 fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let measured = parts.measured.clone();
 	let column_w = px((parts.geom.pair_w - 2. * SHEET_SIDE).min(MEASURE));
-	// In a short window a waiting question takes the whole column: the strip steps aside with the
-	// conversation, so the question's first choice shows, and glides back once the question is gone.
-	let question_alone = matches!(parts.seen.waits, Waits::Asking(_)) && is_short(window);
-	let strip = parts.seen.open_problem.as_ref().filter(|_| parts.place == TurnPlace::Pinned && !question_alone).map(|problem| {
+	let strip = parts.seen.open_problem.as_ref().filter(|_| parts.place == TurnPlace::Pinned && question_alone(parts.seen, window) != Some(Alone::WithChoices)).map(|problem| {
 		let room = *measured.read(cx);
 		let chrome = strip_chrome(cx);
 		let open_cap = strip_open_cap(room.area, room.foot, chrome);

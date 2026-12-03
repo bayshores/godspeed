@@ -352,7 +352,7 @@ describe("addresses in the gpui app", () => {
 	});
 	it("say an address leads nowhere in today's words", () => {
 		bothWrite("crates/app/src/pages/mod.rs", `"This page doesn't exist."`, "src/frontend/routes/not-found.tsx", "This page doesn&apos;t exist.");
-		bothWrite("crates/app/src/kit/not_built.rs", '"Go to Home"', "src/frontend/routes/not-found.tsx", "Go to Home");
+		bothWrite("crates/app/src/kit/gone.rs", '"Go to Home"', "src/frontend/routes/not-found.tsx", "Go to Home");
 	});
 });
 
