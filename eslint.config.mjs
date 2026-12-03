@@ -12,7 +12,8 @@ import importPlugin from "eslint-plugin-import";
  *   src/frontend/**   opens no right-click menu: every action has a visible control
  *   src/frontend/**   takes its sizes, corners, timings and layers from the names in globals.css
  *
- * tests/ and scripts/ are outside the law.
+ * tests/ and scripts/ are outside the law. The React screens, their tests and their build are
+ * deprecated (the gpui app replaces them), so they are not linted.
  */
 
 const FRONTEND_MESSAGE =
@@ -68,6 +69,7 @@ const FETCH_ALLOWED = [
 
 export default defineConfig([
 	globalIgnores(["node_modules/**", "data/**", "scripts/**", "dist/**", "dist-ui/**", ".claude/**", "crates/**", "target/**", ".stage/**", ".dev-resources/**"]),
+	globalIgnores(["src/**", "tests/frontend/**", "tests/shared/**", "tests/perf/**", "tests/*.{ts,tsx}", "vite.config.ts"]),
 	{
 		files: ["**/*.{js,mjs,ts,tsx}"],
 		languageOptions: {

@@ -70,7 +70,7 @@ A feature has a control a learner can see.
 
 - A key, gesture, right-click or hover may repeat a visible control. It is never the only way to something.
 - A thing only the teacher makes has its asking control on the page where it will show, drawn before the thing exists.
-- Before calling a UI change finished, run `tests/repo/features.test.ts`, and read the changed screen for a control at rest that reaches each feature it touches.
+- Before calling a UI change finished, read the changed screen for a control at rest that reaches each feature it touches.
 
 ## Look at the real window
 
@@ -130,7 +130,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 | Card | `.lh-card` on a sheet: inset `--lh-inset` (24) on the sides and bottom, 20 on top | Every card with a title or plain content |
 | Card head | `.lh-card-head`: one 48-point line for the title (28, light) and its key, 12 points above the content | Every card title, and a section title outside a card |
 | Card title | `.lh-card-title`: 28, light | Every card, section, dialog and pop-up title |
-| Heading inside a card | `.lh-inner-title`: 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title classes; `tests/repo/headings.test.ts` fails one drawn with classes of its own |
+| Heading inside a card | `.lh-inner-title`: 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title classes, never classes of its own |
 | Dialog | `DialogSheet` (`components/ui/dialog-sheet.tsx`): the card title, Close, one padding, the page dimmed under it; 560 wide, or 780 with `wide` for a list or a document | Every dialog; a picture shown full size covers the page in paper instead |
 | Tabs | `.lh-tabs` and `.lh-tab`: 17-point words on a 2-point line | A space's pages, Settings' sections, the parts of an area's full instructions |
 | End of a page | `--lh-page-end` (64) under the last card | Every page that scrolls |
@@ -236,7 +236,7 @@ Interface and lesson text are one face, Literata, so they stay apart by size, we
 - Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and large interface text is light (a page's title, a card's title, `text-ask`), labels medium. A lesson's own question is reading text and keeps its sizes (Page layout). Nothing in the interface is heavier than medium, except the legend of a main or danger key.
 - Text is set as a book sets it: old-style figures in running words, lining figures where numbers line up (a count, code, math), a 1.6 line, and no word alone on a paragraph's last line.
 - Ink is never pure white. Every ink is a soft paper color, half warm and half the background's own hue (`src/shared/core/ink.ts`), so it is warm on a gray page and close to gray on a blue one, and each still reaches its contrast: 7 to 1 for words, 4.5 for quiet words and for a space's second ink, 3 for an edge. Words on a space's color are in one dark ink (`--lh-on-space`) that reaches 4.5 on all eight.
-- No small grey label: a line the learner needs is `text-ui` even when it is quiet, and one that says what is already clear is cut. Only code may be small and quiet (`tests/repo/small-labels.test.ts`).
+- No small grey label: a line the learner needs is `text-ui` even when it is quiet, and one that says what is already clear is cut. Only code may be small and quiet.
 - Every text size is a rung of the ladder in `globals.css` (`@theme`). A component never sets a size, a line height, a corner, a timing or a layer of its own: lint fails `text-[15px]`, `leading-[1.4]`, `rounded-[3px]`, `duration-300`, `ease-out` and `z-[41]`. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
 
 | Class | Size | For |

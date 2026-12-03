@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { it } from "node:test";
 import ts from "typescript";
-import { parseTs, tsFiles } from "./ts-source.ts";
+import { parseTs, tsFiles } from "../repo/ts-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const coreDir = path.join(root, "src/shared/core");
@@ -53,7 +53,7 @@ function identifiersOf(file: string): Set<string> {
 }
 
 /** Browser logic whose single steps or measuring tool tests need to reach, with the reason each stays. */
-const TESTS_REACH_INSIDE = new Map(Object.entries(JSON.parse(readFileSync(path.join(import.meta.dirname, "exceptions/core-tests-reach-inside.json"), "utf-8")) as Record<string, string>));
+const TESTS_REACH_INSIDE = new Map(Object.entries(JSON.parse(readFileSync(path.join(import.meta.dirname, "../repo/exceptions/core-tests-reach-inside.json"), "utf-8")) as Record<string, string>));
 
 it("every name the core exports is used by the frontend or by another core file", () => {
 	const exported = exportsOf(path.join(coreDir, "index.ts"));

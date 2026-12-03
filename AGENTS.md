@@ -69,8 +69,8 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **Two languages, one truth**
 - The server decides, the browser shows. No TypeScript copy of logic the Rust server runs. A number or text the server knows is sent by the server.
-- Code only tests call is dead code, and knip cannot see it. An export in `src/shared/core` needs a user in `src/frontend` (`tests/repo/core-is-used.test.ts` fails otherwise).
-- A name, limit or text that must be written in both languages gets a line in `tests/repo/rust-twins.test.ts` (event names: `event-names.test.ts`; desktop commands: `bridge-names.test.ts` and `crates/shell/tests/command_lists.rs`).
+- Code only tests call is dead code, and knip cannot see it.
+- A name, limit or text that must be written in both languages gets a line in `tests/repo/rust-twins.test.ts`.
 
 **Failures are seen**
 - No silent failure: an error is shown, logged with where it happened, or handled for a stated reason. A damaged data file is kept aside, never read as empty and overwritten. Rust specifics: `docs/rust-server.md`.
@@ -81,12 +81,11 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac).
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). None of it checks the deprecated React screens or Tauri shell.
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
 - A branch push runs only CI's Linux `quality` job. Mac-only code (the gpui layout gate, `#[cfg(target_os = "macos")]`) is checked before landing by step 2 of `docs/checks.md` on the Mac.
-- The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `demo_webview.rs`, `crates/shell/src/linux/`). After touching such a file, the change is finished only when CI's check job is green, or the same lint passed on the build box.
-- `npm run check` does not run `npm run layout`, whose stand-in helper (`scripts/layout-helper.mjs`, started through `LH_CLAUDE_HELPER` in a debug build) plays every lesson. After changing what the teacher is sent or refused (a tool refusal, a reply sent back, a work item, a lesson tool), run `npm run layout` on the Mac before merging.
+- The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `#[cfg(target_os = "linux")]`). After touching such code in the gpui app or a crate it uses, the change is finished only when CI's `desktop` job is green, or the same lint passed on the build box.
 - Before calling a change finished, reread the diff and cut anything unused, duplicated or over-built. Ask of each new piece: is this data already loaded somewhere, does a helper already do this, does the server already know this, can two copies disagree?
 - Before a branch lands, a fresh agent that did not write it reviews it with `docs/review.md` as its whole brief. Fix what it finds, and report its findings with the change.
 - A new class of mistake gets a check in `npm run check`, in the same change that fixes it, with its row in `docs/checks.md`. A rule written here alone gets broken; write one only where no check can see the mistake.

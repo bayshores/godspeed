@@ -1,6 +1,7 @@
 /**
  * A comment names only what exists, and holds no history. In the comments of every TypeScript,
- * JavaScript and Rust file of the repo outside `vendor/`:
+ * JavaScript and Rust file of the repo outside `vendor/` and the deprecated React screens and Tauri
+ * shell (OLD_APP):
  * - A name in backticks that looks like code (a case change inside it, or an underscore) is written
  *   in the repo's code, or in the type declarations of a package the repo installs, which covers
  *   the Node and library calls a comment cites. Commands, flags and plain words in backticks are
@@ -16,6 +17,8 @@ import { EXTENSION, leadsTo, readRepo, type Repo, wordsOf } from "./repo-source.
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/comment-names.json";
+// The deprecated React screens, their tests and the Tauri shell are no longer checked.
+const OLD_APP = /^(?:src\/|tests\/(?:frontend|shared|perf)\/|tests\/[^/]+\.tsx?$|crates\/shell\/|vite\.config\.ts$)/;
 // The letter is a capital alone, so "a round of work" and "round a corner" stay.
 const HISTORY = /\b(?:[Oo]wner ruling|[Ff]or now|(?:[Pp]hase|[Rr]ound|[Ww]ave) (?:\d+|[A-H]))\b/g;
 
@@ -68,7 +71,7 @@ it("every comment names only code that exists, and holds no history", () => {
 	const found = new Map<string, { count: number; lines: string[] }>();
 	for (const comment of repo.comments) {
 		// Vendored crates keep their authors' comments, so a later update of the copy stays a plain diff.
-		if (comment.file.startsWith("vendor/")) continue;
+		if (comment.file.startsWith("vendor/") || OLD_APP.test(comment.file)) continue;
 		for (const name of untrue(comment.text, comment.file, known)) {
 			const key = `${comment.file}: ${name}`;
 			const seen = found.get(key) ?? { count: 0, lines: [] };
