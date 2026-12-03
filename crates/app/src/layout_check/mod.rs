@@ -56,6 +56,7 @@ mod screens_top_bar;
 mod shortcuts;
 mod tab_order;
 mod views;
+mod window_drag;
 
 use std::time::{Duration, Instant};
 
